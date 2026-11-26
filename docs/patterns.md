@@ -18,12 +18,13 @@ Database tests run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Post
 
 Contents: [API route](#add-an-api-route) · [Web screen](#add-a-web-screen) ·
 [Plugin](#add-a-plugin) · [Automation step](#add-an-automation-step) ·
-[Bundled agent or skill](#add-a-bundled-agent-or-skill) · [MCP tool](#add-an-mcp-tool)
+[Bundled agent or skill](#add-a-bundled-agent-or-skill) · [MCP tool](#add-an-mcp-tool) ·
+[Run a command](#run-a-command)
 
 ## Add an API route
 
-**Copy from:** `apps/api/src/routes/skills.ts`, a small, complete domain: list, create, read,
-patch, delete.
+**Copy from:** `apps/api/src/modules/skills/skills.routes.ts`, a small, complete domain: list,
+create, read, patch, delete.
 
 1. **The shape.** Add or extend the zod schemas in `packages/shared/src/<domain>.ts`:
    `<thing>Schema` for what goes out, `<thing>InputSchema` and `<thing>PatchSchema` for what comes
@@ -32,17 +33,19 @@ patch, delete.
    [db README](../packages/db/README.md): a hand-written migration for each backend, and
    repository functions in `packages/db/src/repos/<domain>.ts` (exported in their `(space, …)`
    form from the index) with a test.
-3. **The mapper.** Add `<thing>Dto(row)` to `apps/api/src/dto/map.ts`. Rows are mapped to DTOs
-   there and nowhere else.
-4. **The route.** In `apps/api/src/routes/<domain>.ts`, export
-   `<domain>Routes(app: ZApp, ctx: RouteContext)`. Per route:
+3. **The mapper.** Add `<thing>Dto(row)` to `apps/api/src/dto/map.ts`, or to `<domain>.ts` beside
+   it. Rows are mapped to DTOs in `apps/api/src/dto/` and nowhere else.
+4. **The route.** In `apps/api/src/modules/<domain>/<domain>.routes.ts`, export
+   `<domain>Routes(app: ZApp, ctx: RouteContext)`. A helper only this module uses goes in the same
+   folder; one that another module needs goes to `src/http/`, `src/dto/` or a named file at
+   `src/` ([AGENTS.md](../AGENTS.md#where-code-goes)). Per route:
    - declare `schema: { params, querystring, body, response }` with the shared schemas;
    - reach the database through `@polvo/db`'s functions with `spaceOf(req)`; when several
      statements must be one transaction, add a usecase in `packages/db/src/usecases/api.ts`;
    - throw `notFound(...)`, `conflict(...)` or `invalid(...)` from `src/http/errors.ts`. Do not
      build an error response by hand.
-5. **Register it.** A new module is imported and called in `apps/api/src/app.ts`, next to the
-   others.
+5. **Register it.** A new route file is imported and called in `apps/api/src/app.ts`, next to the
+   others. `apps/api/test/module-layout.test.ts` fails on one that is not.
 6. **A package behind it.** A route reaches a package only through `ctx.deps`
    (`apps/api/src/deps.ts`). Something new is added there and built in `apps/api/src/compose.ts`.
 7. **Guard options.** Sign-in, the space check and CSRF are done for you by the guard. A route
@@ -53,10 +56,12 @@ patch, delete.
    `apps/web/src/mock/domains/<domain>.ts`.
 9. **Tests.** A contract test in `apps/api/test/contract/<domain>.test.ts` (copy
    `skills.test.ts`). It drives the real server with the web app's own client and parses each
-   answer with the shared schema.
+   answer with the shared schema. A new or changed route also changes
+   `apps/api/test/fixtures/route-table.txt`: rewrite it with `POLVO_UPDATE_ROUTE_TABLE=1 pnpm
+   --filter @polvo/api exec vitest run test/route-table.test.ts` and commit the diff.
 10. **Docs.** Add the route to the table in `apps/api/README.md`.
 
-A streaming route: copy `GET /api/runs/:id/events` in `apps/api/src/routes/runs.ts` and use
+A streaming route: copy `GET /api/runs/:id/events` in `apps/api/src/modules/runs/runs.routes.ts` and use
 `streamRun` from `apps/api/src/http/sse.ts`.
 
 ## Add a web screen
@@ -265,3 +270,25 @@ were granted it.
 Tools that are part of the engine itself (`delegate`, `wait`, `permission`) are host tools
 registered through the engine's extension point (`packages/engine/src/extension/`). `wait` and
 `permission` are reserved names.
+
+## Run a command
+
+Nothing starts a process except through the `Launcher` of `@polvo/kernel/harness`. Only the local
+launcher (`packages/kernel/src/harness/local/`) imports `node:child_process`; lint rule
+`polvo/no-spawn` fails anywhere else in `apps/api/src` and `packages/**/src`.
+
+**Copy from:** `checkCli` in `packages/plugins/claude/src/harness.ts` for a short command;
+`copyAs` in `packages/engine/src/harness-login/file.ts` for `launcher.exec` with a run user.
+
+1. **A short command whose output you read** (a `--version`, a status): `execCapture(bin, args,
+   { env, timeoutMs, runAs? })`. It never rejects for a command that fails; read `ok`, `code`,
+   `stdout`, `stderr` and `error`. Stdout is capped at 8 MiB.
+2. **Anything else** goes to `launcher.exec(spec)` (bounded, captured) or `launcher.spawn(spec)`
+   (long-lived, stdout as chunks). Take the launcher you were handed (`EngineDeps.launcher`, an
+   option), else `currentLauncher()`. A spec names a `label`, the `argv`, the whole `env`, a
+   `cwd` and who runs it: `HOST` for the app's own user, `runIdentity(runAs)` for a run user.
+   `exec` needs a `timeoutMs`.
+3. **Stopping:** a `spawn` handle's `cancel(graceMs)` stops its whole tree; `launcher.sweep`
+   stops every process of a run user. Never `process.kill` a process group yourself.
+4. **Test it** with `createFakeLauncher` from `@polvo/kernel/testing` (it records each spec and
+   answers from your handlers), or `createLocalLauncher({ spawnFn })` to check a command line.

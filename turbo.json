@@ -85,7 +85,8 @@
     },
     "//#lint:root": {
       "inputs": ["eslint.config.js", "eslint-rules/**", "vitest.shared.ts", "tsconfig.base.json", "scripts/**"],
-      "outputs": []
+      "outputs": [],
+      "cache": false
     }
   }
 }

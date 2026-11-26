@@ -93,7 +93,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       sweep:
         config.isolation === "users"
           ? {
-              stop: (uid) => stopUidProcesses(uid, { graceMs: config.limits.killGraceMs }),
+              stop: (uid) => stopUidProcesses(uid, { graceMs: config.limits.killGraceMs }, r.launcher),
               engineUid: process.getuid?.() ?? null,
               pool: config.agentPool ?? null,
             }
@@ -104,8 +104,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           "could not confirm that the space's run user has no process left: its runs ask as usual, and a run with a credential after one working without asking is refused",
         ),
     });
-  // Review N2: every spawn as a run user (workspaces' git and file calls, checks, the copy into a
-  // sandbox slot, the isolation probes) holds that user here, so a sweep never stops polvo's own
+  // Review N2: every `exec` as a run user (workspaces' git and file calls, checks, a sandbox slot's
+  // commands, the isolation probes) holds that user here, so a sweep never stops polvo's own
   // tasks. Only with run users; removed at shutdown.
   const dropRunUserHold =
     config.isolation === "users" ? addRunUserHold((runAs) => envGuard.hold(runAs)) : () => {};
@@ -251,7 +251,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       running: slots.running(),
       queued: queues.first.length + queues.background.length,
     }),
-    autonomyHost: () => hostAutonomy(config, deps.isolation),
+    autonomyHost: () => hostAutonomy(config, r.launcher.capabilities()),
     isComputerRun(sessionId) {
       const runId = bySession.get(sessionId);
       return !!(runId && active.get(runId)?.computer?.box);

@@ -16,8 +16,8 @@ runs the agent loop itself.
 3. [docs/patterns.md](docs/patterns.md): recipes for the common jobs, with files to copy from.
 4. The README of the package you are about to change.
 
-`docs/plans/`, `docs/research/` and `docs/design/` are build history. Read them for background;
-do not treat them as current instructions, and do not edit them.
+`docs/plans/`, `docs/research/`, `docs/design/` and `docs/reviews/` are build history. Read them
+for background; do not treat them as current instructions, and do not edit them.
 
 ## Rules
 
@@ -60,6 +60,49 @@ do not treat them as current instructions, and do not edit them.
 - Secrets never enter model context, logs, fixtures or git. Do not read or print `.env` files.
 - Every command, path, port and environment variable you write into a doc must exist in the code.
   Check it. Say what is uncertain or untested instead of guessing.
+
+## Where code goes
+
+One home for each kind of file. The check named in brackets fails when the rule is broken.
+
+- **An API route** is in `apps/api/src/modules/<domain>/<domain>.routes.ts`. It exports one
+  `<name>Routes(app, ctx)`, imported and called in `apps/api/src/app.ts`. A second route file of
+  the same domain is `<sub-resource>.routes.ts` in that folder. No controller, service or schema
+  files, and no `index.ts`.
+- **A module** holds its route files and what only they use. It never imports another module,
+  and only `app.ts` and tests import it. When a second module, `compose/`, `config/` or `ops/`
+  needs a helper, move it out: Fastify plumbing to `src/http/`, a mapper to `src/dto/`, anything
+  else to a file or folder at `apps/api/src/` named for what it does (`market/`, `push/`,
+  `spaces.ts`). [`apps/api/test/module-layout.test.ts`]
+- **Shapes and mappers.** A wire shape is a zod schema in `packages/shared/src/<domain>.ts`. A
+  row becomes a DTO in `apps/api/src/dto/` and nowhere else.
+- **A web feature** is `apps/web/src/routes/<area>/`: its screens, components, hooks and CSS, and
+  an `index.tsx` that exports its routes. It reaches the server through
+  `apps/web/src/api/<domain>.ts`, with the same route in `apps/web/src/mock/domains/<domain>.ts`.
+  What more than one area uses goes to `lib/` (helpers), `components/` (components) or `layout/`
+  (the shell).
+- **File names.** Server files are kebab-case (`agent-profile.routes.ts`). In the web app a
+  component is `PascalCase.tsx`; other files match their folder.
+- **Tests** are in the package's `test/`, named `<subject>.test.ts(x)`. An API module's routes
+  are covered by `apps/api/test/contract/<domain>.test.ts`. Move or rename a test in the commit
+  that moves its subject.
+- **Across packages** import `@polvo/<pkg>` or an entry in its `exports`, never `src/` or `dist/`
+  [ESLint]. A new entry is a line in `exports` and in `docs/coding-standards.md`.
+- **A process** starts only through the `Launcher` (`@polvo/kernel/harness`): `execCapture`,
+  `launcher.exec`, `launcher.spawn`. Nothing else imports `node:child_process`. Tests and scripts
+  are exempt. [ESLint `polvo/no-spawn`]
+- **A new package needs a second consumer**, or a dependency rule a folder cannot enforce. Try a
+  folder with a check first.
+- **Who may import whom** is written in three places and nowhere else: each `package.json`'s
+  `dependencies` (three fixed rules checked by `scripts/package-edges.mjs`), the module test above,
+  and the `polvo/engine-areas` rule for the engine's areas (`ENGINE_AREAS` in `eslint.config.js`).
+  A new edge is a change to one of them, named in the commit message.
+- **An exception** is an entry with a one-line reason in the list beside the check (`ALLOWED` in
+  the module test, `except` in `ENGINE_AREAS`, `EXTRA_DEPENDENTS`). There are no exceptions in
+  prose.
+- **When you move or rename a file**, fix the scripts, lint blocks and deploy files that name its
+  path in the same commit. `node scripts/path-keys.mjs` (part of `pnpm lint:root`) fails on a
+  path that matches nothing.
 
 ## Look and voice
 

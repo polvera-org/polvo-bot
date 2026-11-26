@@ -6,8 +6,10 @@
 // are a fake process table, and on Linux the real `setsid` process in it is one the test spawned.
 import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { addRunUserHold, withRunUser } from "@polvo/kernel/harness";
+import { addRunUserHold } from "@polvo/kernel/harness";
+import { createFakeLauncher, withRunUser } from "@polvo/kernel/testing";
 
+import { killUidProcesses, stopUidProcesses } from "../../src/sandbox/index.js";
 import {
   AUTONOMY_UNSWEPT,
   AUTONOMY_YIELDS,
@@ -478,6 +480,38 @@ describe("the sweep of a space's run user (review N2)", () => {
     await entering;
     expect(entered).toBe(true);
     expect(g.claim("s1", "r2", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
+  });
+
+  it("the runner's sweep is the launcher's: the space's uid as a run identity, with the run's grace", async () => {
+    // As runs/runner.ts wires it, through a fake launcher whose sweep answers what the test says.
+    let confirmed = false;
+    const launcher = createFakeLauncher({ sweep: () => confirmed });
+    const g = createRunEnvGuard({
+      sweep: {
+        stop: (uid) => stopUidProcesses(uid, { graceMs: 300 }, launcher),
+        engineUid: ENGINE_UID,
+        pool: POOL,
+      },
+    });
+    await g.enter("s1", "r1", S1);
+    g.claim("s1", "r1", { ...GRANT, runAs: S1 }, ON);
+    g.release("s1", "r1");
+    await g.settled("s1");
+    expect(launcher.calls).toEqual([
+      { kind: "sweep", as: { kind: "run", runAs: S1 }, graceMs: 300 },
+      { kind: "sweep", as: { kind: "run", runAs: S1 }, graceMs: 300 },
+    ]);
+    // Not confirmed by the launcher: the next autonomous run asks as usual.
+    await g.enter("s1", "r2", S1);
+    expect(g.claim("s1", "r2", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: UNSWEPT });
+    g.release("s1", "r2");
+    await g.settled("s1");
+    confirmed = true;
+    await g.enter("s1", "r3", S1);
+    expect(g.claim("s1", "r3", { ...GRANT, runAs: S1 }, ON)).toEqual({ ok: true, autonomy: ON });
+    // A slot or a deleted space's user: the same sweep with no grace.
+    expect(await killUidProcesses(S2.uid, launcher)).toBe(true);
+    expect(launcher.calls.at(-1)).toEqual({ kind: "sweep", as: { kind: "run", runAs: S2 }, graceMs: 0 });
   });
 
   it("without a run user (development), nothing is ever swept and the N1 rules stand", async () => {

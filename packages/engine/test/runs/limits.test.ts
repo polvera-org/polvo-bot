@@ -8,7 +8,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 
-import { ISOLATION_CHECK_IDS, type IsolationReport } from "../../src/isolation/index.js";
+import { ISOLATION_CHECK_IDS, isolationProof, type IsolationReport } from "../../src/isolation/index.js";
 import { decideAutonomy, type AutonomyInput } from "../../src/runs/autonomy.js";
 import {
   RUN_PROCESS_LIMITS,
@@ -53,9 +53,10 @@ describe("per-run process limits", () => {
       reason: null,
       lines: ISOLATION_CHECK_IDS.map((id) => ({ id, name: id, ok: true, reason: "ok" })),
     };
+    const config = { isolation: "users" as const, workspaceContainer: true, autonomyOff: false, dataDir: root };
     const input: AutonomyInput = {
-      config: { isolation: "users", workspaceContainer: true, autonomyOff: false, dataDir: root },
-      selfTest: { report: () => report },
+      config,
+      isolation: isolationProof(config, { report: () => report }).isolation,
       agentSetting: true,
       harness: { name: "Claude Code", capabilities: { autonomy: true } },
       profile: "standard",
@@ -69,7 +70,7 @@ describe("per-run process limits", () => {
     const yes = await decideAutonomy(input);
     expect(yes.on).toBe(true);
     // The runner's order: limits from the same config and run user the gate saw, then the gate.
-    const limits = processLimitsFor(input.config, input.runAs);
+    const limits = processLimitsFor(config, input.runAs);
     expect(limits).not.toBeNull();
     expect(autonomyUnderLimits(yes, limits)).toEqual({ on: true, reason: null });
     // Without limits, no: whatever the gate said.
@@ -81,7 +82,11 @@ describe("per-run process limits", () => {
     // A no stays exactly that no, limits or not (W11's fail-closed gate is untouched).
     const untrusted = await decideAutonomy({ ...input, profile: "untrusted" });
     expect(autonomyUnderLimits(untrusted, limits)).toEqual(untrusted);
-    const outside = await decideAutonomy({ ...input, config: { ...input.config, workspaceContainer: false } });
+    const outside = await decideAutonomy({
+      ...input,
+      isolation: isolationProof({ ...config, workspaceContainer: false }, { report: () => report }).isolation,
+    });
+    expect(outside.on).toBe(false);
     expect(autonomyUnderLimits(outside, limits)).toEqual(outside);
     expect(autonomyUnderLimits({ on: false, reason: null }, limits)).toEqual({ on: false, reason: null });
   });

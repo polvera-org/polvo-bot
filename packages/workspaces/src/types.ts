@@ -1,6 +1,7 @@
 // The public types of `createWorkspaces` and its operations. Split from workspaces.ts, which
 // re-exports them.
 import type { Logger } from "@polvo/kernel";
+import type { Launcher } from "@polvo/kernel/harness";
 
 import type { RunAs } from "./proc.js";
 import type { FetchLike } from "./remote.js";
@@ -109,7 +110,8 @@ export interface WorkspacesOptions {
   fetch?: FetchLike;
   /** Trust-on-first-use known_hosts file for ssh credentials stored without host keys. */
   knownHostsFile?: string;
-  setprivBin?: string;
+  /** What starts every git and file command. Default: the bound launcher (`currentLauncher()`). */
+  launcher?: Launcher;
   /** Where temporary credential files go. Default os.tmpdir(). Must not be agent-readable. */
   tmpDir?: string;
   /** Clone, fetch and push timeout. Default 10 minutes. */

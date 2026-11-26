@@ -76,17 +76,27 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
 
 - `base` imports nothing. Every other package may import it; its `.` entry runs in the browser
   too, and `@polvo/base/node` is for server code only.
-- `kernel` imports `base` only. Plugins import `kernel` and never the engine.
+- `kernel` imports `base` only. Plugins import `kernel` and never the engine. The Claude Code,
+  Codex and Antigravity plugins also import `acp`; the GitHub plugin imports `db`,
+  `automations` and `shared`; the research plugin imports `db`, `automations` and `web-tools`.
 - `engine` imports `kernel`, `db` and `workspaces`. It does not import Fastify, a plugin or
-  `shared`.
-- `automations` and `pages` import `kernel` and `db`. They reach the engine only through the
-  kernel's service keys.
+  `shared`. Inside it, areas import one way by group:
+  [coding-standards.md](coding-standards.md#module-layout) has the rule, `polvo/engine-areas`
+  checks it. The core imports no product area (delegation, orchestration, proposals, checks,
+  the queue); those register with it through `engine.extend`.
+- `automations` imports `kernel`, `db` and `shared`; `pages` imports `kernel`, `db` and
+  `site-kit`. They reach the engine only through the kernel's service keys.
 - `shared` and `router` import `zod` and `base` only.
 - `apps/api` is the only place that imports everything and wires it together.
 - `apps/web` imports `shared` and `ui`. It never imports a server package.
 
-Across packages, import the public entry (`@polvo/<pkg>`) only. ESLint refuses
-`@polvo/*/src` and `@polvo/*/dist/*`.
+Across packages, import the public entry (`@polvo/<pkg>`) or an entry in its `exports`. ESLint
+refuses `@polvo/*/src` and `@polvo/*/dist/*`. Package edges are the `dependencies` of each
+`package.json`; a new edge is a change there.
+
+A package's edges are the workspace packages in its `package.json`. `scripts/package-edges.mjs`
+(part of `pnpm lint:root`) checks three of them: only `apps/api` depends on `engine` or on a
+plugin, and `kernel` depends on `base` only. The other lines above are kept by review.
 
 ## Ports and processes
 
@@ -169,6 +179,10 @@ A route validates its input and its response with zod schemas from `@polvo/share
 repository or a package, maps rows to DTOs, and returns. Errors are always
 `{ error: { code, message, details? } }`.
 
+Routes are grouped by domain in `apps/api/src/modules/<domain>/`, one folder per resource
+family, and registered by hand in `apps/api/src/app.ts`. A module imports host code (`http/`,
+`dto/`, `market/`, `push/`) and packages, never another module.
+
 ## A message becomes a run
 
 ```mermaid
@@ -249,9 +263,14 @@ and never knows which CLI is behind it.
 - The prompt and the tokens never go on the command line where that can be avoided.
 - The event stream never throws, and a run that ends by itself emits exactly one `result`, last.
 
-`@polvo/kernel/harness` has the shared process helpers (spawn in its own process group, JSON
-lines, timeouts, kill the tree). `@polvo/kernel/testing` has a fake harness, a stand-in CLI that
-replays recorded output, and a conformance suite every harness must pass. See
+`@polvo/kernel/harness` has the shared process helpers (JSON lines, timeouts) and the `Launcher`:
+every process polvo starts, a harness run, a probe or a file helper, goes through it. The local
+launcher (`src/harness/local/`) runs it on this host, in its own process group, as a run user
+through the privilege drop, and is the only code that imports `node:child_process` (lint rule
+`polvo/no-spawn`); a plugin never sees a launcher, only `runHarnessProcess`, `runHarnessDuplex`
+and `execCapture`. `@polvo/kernel/testing` has a fake harness, a fake launcher, a stand-in CLI
+that replays recorded output, and the conformance suites every harness and every launcher must
+pass; ESLint refuses it in production sources, as it does `@polvo/db/testing`. See
 [the kernel README](../packages/kernel/README.md#harness).
 
 **Harnesses over ACP.** Codex, Antigravity and Claude Code's `acp` transport are written on
@@ -311,7 +330,10 @@ Detail: [engine README, "Delegation"](../packages/engine/README.md#delegation).
 Delegation is one helper, in the caller's folder, while the caller waits. Orchestration is the
 other shape: a lead starts **children** that work in parallel, in the background, and report back.
 It is an engine extension (`packages/engine/src/orchestration/`), registered next to delegation
-in `apps/api/src/compose.ts`; the API reaches it through `OrchestrationService`.
+in `apps/api/src/compose.ts`; the API reaches it through `OrchestrationService`. Pull request
+proposals come with it: `createOrchestration` builds them and registers them through
+`engine.extend` as the `proposals` extension, whose `pullRequests` port the owner's "Open a pull
+request" card reads. The API reads them as `orchestration.proposals`.
 
 - **Who leads.** An agent with `can_lead`, in its own chat (depth 0, not a child chat). Only the
   owner sets `can_lead`; setup sets it for the main agent.

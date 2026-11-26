@@ -27,7 +27,7 @@ export function createAgentGitOps(core: WsCore, snap: SnapshotOps) {
     maxAdoptBytes,
     allowLocal,
     allowHttp,
-    setprivBin,
+    launcher,
     mirrorLocks,
     indexLocks,
     checkoutLocks,
@@ -54,7 +54,7 @@ export function createAgentGitOps(core: WsCore, snap: SnapshotOps) {
   function agentGit(c: CheckoutRef, gitDir: string, mirror: string) {
     return (args: string[], extra: Partial<GitCall> = {}) =>
       git(args, {
-        setprivBin,
+        launcher,
         ...extra,
         gitDir,
         runAs: c.runAs,
@@ -163,7 +163,7 @@ export function createAgentGitOps(core: WsCore, snap: SnapshotOps) {
       try {
         const G = (args: string[], x: Partial<GitCall> = {}) =>
           git(args, {
-            setprivBin,
+            launcher,
             ...x,
             gitDir: s.mirror,
             workTree: s.checkout,

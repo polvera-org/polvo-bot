@@ -51,7 +51,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
 
   const mergeOps = createMergeOps({
     log: core.log,
-    setprivBin: core.setprivBin,
+    launcher: core.launcher,
     maxFileBytes: core.maxFileBytes,
     checkoutLocks,
     mirrorLocks: core.mirrorLocks,

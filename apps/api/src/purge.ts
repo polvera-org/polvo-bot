@@ -41,7 +41,7 @@ import type { FastifyBaseLogger } from "fastify";
 
 import type { ApiDeps } from "./deps.js";
 import { holdUid } from "./ops/held-uids.js";
-import { spaceRefOf } from "./routes/instance.js";
+import { spaceRefOf } from "./spaces.js";
 
 /** Folders under the data folder that hold one sub-folder per space, named by its hex. */
 export const PER_SPACE_ROOTS = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy", "pages/spaces"] as const;

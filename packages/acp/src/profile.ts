@@ -6,11 +6,11 @@ import type {
   HarnessCapabilities,
   HarnessModel,
   Logger,
+  RunPermissionsService,
   RunRequest,
   SpaceRef,
   UpstreamAuth,
 } from "@polvo/kernel";
-import type { RunPermissionsService } from "@polvo/kernel/harness";
 
 /**
  * How a run signs in. Lent for the length of one call, never returned (`AcpAuthLender`).

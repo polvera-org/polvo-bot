@@ -10,35 +10,51 @@ plugin, no `@polvo/shared`.
 ## Layout
 
 Each area is a folder under `src/` with its own `index.ts`. `src/index.ts` re-exports each
-folder with one line. A new area adds a folder and a line; it never exports from inside another
-area's folder. Tests live in `test/<area>/`.
+folder with one line. A new area adds a folder, a line and its group in `ENGINE_AREAS`
+(`eslint.config.js`); it never exports from inside another area's folder. Tests live in
+`test/<area>/`.
 
-| Folder           | Step            | What                                                          |
-| ---------------- | --------------- | ------------------------------------------------------------- |
-| `src/secrets/`   | `engine-safety` | Credential storage, envelope encryption, slots                |
-| `src/redact/`    | `engine-safety` | The redactor, streaming redaction, log sinks                  |
-| `src/budget/`    | `engine-safety` | Caps, the cost estimator, the run meter, `Budget`             |
-| `src/egress/`    | `engine-safety` | The CONNECT-only egress proxy and its policy                  |
-| `src/core/`      | `engine-core`   | Config, injected deps, data-dir layout, errors                |
-| `src/events/`    | `engine-core`   | The run event log and the live hub                            |
-| `src/runs/`      | `engine-core`   | `Runs`: start, resume, stop, limits, cost, folding            |
-| `src/threads/`   | `engine-core`   | Threads, segments, commands, compaction, presence             |
-| `src/sessions/`  | `engine-core`   | `Sessions`: working folders and session actions               |
-| `src/tools/`     | `engine-core`   | `Tools`: pipeline, MCP proxy, held calls, `permission`        |
-| `src/approvals/` | `engine-core`   | `Approvals`                                                   |
-| `src/routing/`   | `engine-core`   | The router hook (types only)                                  |
-| `src/intake/`    | `engine-core`   | `Intake`: channel messages                                    |
-| `src/audit/`     | `engine-core`   | `Audit`                                                       |
-| `src/recovery/`  | `engine-core`   | What a restart interrupted                                    |
-| `src/extension/` | `engine-core`   | EXTENSION POINT for host tools and run hooks                  |
-| `src/compose/`   | `engine-core`   | `createEngine`: wires all of the above                        |
-| `src/delegation` | `delegation`    | The `delegate` host tool (registers through `src/extension/`) |
-| `src/orchestration` | `orchestration` | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
-| `src/checks`     | `orchestration` | The folder's check command (`createChecks`)                   |
-| `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
-| `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProven` (design 9.3) |
-| `src/harness-install` | `workspace-container` | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
-| `src/harness-login` | `workspace-container`, `acp` | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
+Groups import one way, checked by the lint rule `polvo/engine-areas`: safety imports no area,
+not even another safety area; the run environment and harness operations import safety; the core
+imports safety and the run environment, never product or harness operations; product imports
+everything but harness operations. The imports that break this today are listed in `except`
+beside the groups, each with its reason; none starts in the core or in safety (the rule's tree
+test fails on one). The core reaches product code only through the extension point (`pullRequests`
+below).
+
+| Folder | Group | What |
+| --- | --- | --- |
+| `src/secrets/` | safety | Credential storage, envelope encryption, slots |
+| `src/redact/` | safety | The redactor, streaming redaction, log sinks |
+| `src/budget/` | safety | Caps, the cost estimator, the run meter, `Budget` |
+| `src/egress/` | safety | The CONNECT-only egress proxy and its policy |
+| `src/core/` | core | Config, injected deps, data-dir layout, errors |
+| `src/events/` | core | The run event log and the live hub |
+| `src/runs/` | core | `Runs`: start, resume, stop, limits, cost, folding |
+| `src/threads/` | core | Threads, segments, commands, compaction, presence |
+| `src/sessions/` | core | `Sessions`: working folders and session actions |
+| `src/tools/` | core | `Tools`: pipeline, MCP proxy, held calls, `permission` |
+| `src/approvals/` | core | `Approvals` |
+| `src/routing/` | core | The router hook (types only) |
+| `src/intake/` | core | `Intake`: channel messages |
+| `src/audit/` | core | `Audit` |
+| `src/recovery/` | core | What a restart interrupted |
+| `src/work/` | core | The work watcher: `session_work` as GitHub has it, and the sweep of `run_egress` |
+| `src/extension/` | core | EXTENSION POINT for host tools and run hooks |
+| `src/compose/` | core | `createEngine`: wires all of the above |
+| `src/publish.ts` | core | Publishing an agent's fix of an unvetted change (the GitHub plugin's fix checks) |
+| `src/workspaces-service.ts` | core | Workspaces a plugin owns, provided as the `ManagedWorkspaces` service |
+| `src/sandbox/` | run environment | Sandbox slots: repository code (a fix's checks) run as a slot uid in a copy, with a network namespace of its own |
+| `src/isolation/` | run environment | The boot self-test of the walls; `isolationProof`, the launcher's capabilities it proves (design 9.3) |
+| `src/computer/` | run environment | The agent's computer: the credential broker, the tools a computer run is not offered, the egress log |
+| `src/testdb/` | run environment | A test database per run slot (`POLVO_TEST_PG_URL`) |
+| `src/harness-install/` | harness operations | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
+| `src/harness-login/` | harness operations | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
+| `src/delegation/` | product | The `delegate` host tool (registers through `src/extension/`) |
+| `src/orchestration/` | product | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
+| `src/proposals/` | product | Pull request proposals: a chat's branch, pinned at a commit, that goes out once the owner approves it |
+| `src/checks/` | product | The folder's check command (`createChecks`) |
+| `src/queue/` | product | The review queue: everything that waits on the owner, in one ordered list |
 
 Tests that need a database run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Postgres
 from `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run slot provides), and skip
@@ -317,6 +333,7 @@ const engine = createEngine({
   events: kernel.events,
   services: kernel.services,
   router, // optional, see "Router hook"
+  launcher, // optional: what starts the engine's own processes, and whose capabilities() the autonomy and computer gates read; default the bound one (currentLauncher)
 });
 engine.provide(); // Runs, Sessions, Tools, Approvals, Intake, Audit on kernel.services
 await engine.start(); // MCP proxy on 127.0.0.1, approval sweeper
@@ -431,7 +448,12 @@ without the grant; its agent can then read and copy that sign-in, and the space'
 sign-ins too (below). There is no separate opt-in: the agent's switch is the consent, and the agent
 editor shows `ownLoginWarning` beside it, naming the space's other own sign-ins it reaches.
 Every other condition still holds (run user not root or the engine's, edit run, not untrusted or a
-summary, the host's walls, folders under the data folder, process limits). The decision carries
+summary, the host's walls, folders under the data folder, process limits). The host's walls are
+the launcher's `isolation` capability (`launcher.capabilities()`, read at each decision); the host
+proves it from the boot self-test with `isolationProof(config, selfTest)`, whose reason for each
+cause is the sentence `hostAutonomy` returns (`runs.autonomyHost()`, the line under the switch).
+The agent's computer reads the `computer` capability the same way. A launcher nobody proved says
+"Isolation has not been checked on this server yet." and lets nothing through. The decision carries
 `ownLogin: true`, and the run log says once at start which sign-ins the agent can read and copy
 (`ownLoginNotice`: its own first, then the space's other harnesses on their own sign-in).
 While another sign-in is in use (a developer's login) the agent's switch is refused for that
@@ -731,7 +753,9 @@ then SIGKILL after `limits.killGraceMs`, only when `ps` shows that the pid still
 that its command line contains the recorded binary, and that it started after the run row was
 written. Anything else (no such process, another command, an older process, `ps` unreadable) is
 left alone; there is never a kill by pid alone. Runs whose process was stopped are listed in
-`processes` (absent when none). `stopOrphanProcess` is exported for hosts and tests.
+`processes` (absent when none). The stop is the engine launcher's `reap`
+(`{ label: "run:<id>", pid, command, since, graceMs }`); the local launcher's checks above live in
+`@polvo/kernel`'s `harness/local/reap.ts`.
 
 ### Extension point (`src/extension/`)
 
@@ -756,10 +780,18 @@ parentRunId } }, { parent: scope, grants?, parentRemainingMicrousd?, shareParent
   untrusted run.
 - `spaceOpened(space)` (optional): called at the end of `engine.openSpace`, after the engine's own
   recovery.
+- `pullRequests` (optional, one extension at most; a second one throws at `extend`): pull request
+  proposals behind the owner's cards, `{ refuse, propose, approveFromCard }`. The session actions
+  read it at each call, so the order of construction does not matter. The `proposals` extension
+  (`createProposalExtension`, registered by `createOrchestration`) provides it. With none
+  registered, "Open a pull request" is a plain card (the push and the pull request on approval,
+  as "Push branch" and extra folders get), and a card bound to a proposal tells the chat the push
+  did not go through.
 
 `engine.internals` (`deps`, `spaces`, `workdirs`, `actions`) is for extensions that are part of
-this package (orchestration), not for plugins. `actions.onPublished(fn)` is told at the end of
-every approved push or pull request, whether it worked or not.
+this package (orchestration, proposals), not for plugins. It carries no proposals service.
+`actions.onPublished(fn)` is told at the end of every approved push or pull request, whether it
+worked or not.
 
 ---
 
@@ -1007,9 +1039,11 @@ helper, the budget bound, approvals through three levels, the events the chat fo
 
 ## Pull request proposals and the review queue
 
-`src/proposals/` holds `engine.proposals` (`propose`, `update`, `withdraw`, `decide`,
-`approveStack`, `list`, `forThread`, `diff`), the publish step, stack rules, the watcher
-(`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
+`src/proposals/` holds the proposals service, `orchestration.proposals` (`propose`, `update`,
+`withdraw`, `decide`, `approveStack`, `list`, `forThread`, `diff`), made by
+`createProposalExtension` (`extension.ts`) with the denied-card listener and the `pullRequests`
+port; the publish step (around `publishBranch` of `src/sessions/publish.ts`, which the plain
+card uses too), stack rules, the watcher (`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
 `update_pull_request`, `withdraw_pull_request`, `list_pull_requests`). `src/queue/` is the read
 model behind `GET /api/review`: sources for approvals, review items, children and proposals,
 and `waitingCount`, the one number the badge and the pill share. Guide:
@@ -1030,8 +1064,9 @@ kernel.services.provide(OrchestrationService, orchestration);
 ```
 
 The extension is `{ name: "orchestration", hostTools, recoverSpace, spaceOpened, planRun, guide }`.
-`Orchestration` adds `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`,
-`count`, `decide`), `idle()` and `dispose()`. `decide` and `merge` are called only from the
+`Orchestration` adds `proposals` (the pull request proposals it registers as the `proposals`
+extension), `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`, `count`,
+`decide`), `idle()` and `dispose()`. `decide` and `merge` are called only from the
 owner's routes (`requireSpaceOwner`); no tool, hook or listener calls them.
 
 | File | Holds |
@@ -1081,7 +1116,7 @@ lead's `onIdle`, `spaceOpened`.
 without the proxy variables, so the child's code gets no network and never the lead's egress
 token. The result is kept only if the child did not move during the check.
 
-**API.** `apps/api/src/routes/children.ts` and `review.ts`; push notice `review.requested`; a
+**API.** `apps/api/src/modules/children/children.routes.ts` and `modules/review/review.routes.ts`; push notice `review.requested`; a
 child thread's runs send no run notification.
 
 ### Test databases (`src/testdb/`)
@@ -1102,17 +1137,21 @@ since. After a restart of the test server (its data is in memory) `template1` is
 
 ### The check command (`src/checks/`)
 
-`createChecks({ spaces, workspaces, redactor, log, isActive, timeoutMs?, audit? })` →
+`createChecks({ spaces, workspaces, redactor, log, isActive, timeoutMs?, audit?, launcher? })` →
 `run(space, sessionId, { env, signal?, lease? })`. With `audit`, a result that ran (not `not_run`)
 is recorded as the audit action `session.checks` (target: the session id; detail: result, sha,
 dirty, detail), which the PR writeup reads for "Checks done". A `signal` already aborted, or
 aborted while the copy is read, gives `not_run` ("Stopped before it started."): the check never
 starts. `not_run` when the segment has no copy, is in
 Scratch, the folder has no `check_command`, or the copy is busy and no lease was given. Otherwise
-`/bin/sh -c <command>` in the copy as the harness user, in its own process group, with exactly
-`env`; the group is killed when it ends, on the timeout (`POLVO_CHECK_TIMEOUT_MS`, default 20
-minutes) or on the signal. Answers `{ result, sha, dirty, detail, tail, durationMs }`; `tail` is the
-last 200 lines, redacted.
+`/bin/sh -c <command>` in the copy as the harness user, with exactly `env`: one `exec` of the
+launcher (default the bound one), labelled `check:<sessionId>`, with the copy as its one folder
+and the network the env's proxy variables name (none for a run user without them). The launcher
+holds the run user while it runs, so the space's sweep never stops it. The process group is
+killed when the command ends, on the timeout (`POLVO_CHECK_TIMEOUT_MS`, default 20 minutes) or on
+the signal (SIGTERM, then SIGKILL after 5 s), and the answer comes once nothing of it is left.
+Answers `{ result, sha, dirty, detail, tail, durationMs }`; `tail` is the last 200 lines of
+stdout and stderr together, redacted.
 
 **Scratch children.** `spawn` with `folder: "none"`, or a lead with no folder, makes a child of
 kind `scratch` (`children.kind`, migration 0010): `workspaceId` null, no copy, no branch. Its
@@ -1144,6 +1183,19 @@ no ask. The PR review checkout (`workdir.ts`) diffs against the pull request's o
 extension seams), `test/runs/slots.test.ts`, `test/checks/`, `test/testdb/` (skipped without a
 reachable Postgres), and `apps/api/test/e2e/orchestration.test.ts` over the composed stack, with a
 restart.
+
+## Sandbox slots (`src/sandbox/`)
+
+`Sandbox.exec` (contract G8) runs a fix's checks in a slot uid of `POLVO_UNTRUSTED_POOL`;
+`slot.ts` has the folder layout and the reasons. Every command of a slot is one `exec` of the
+engine's launcher (`SlotOps.exec`, `slotExec`): as the slot, or as the space's run user for the
+git reads, its process group killed on the timeout, the batch's signal and its exit. The
+extract, the copy's repository and the steps run under `SLOT_LIMITS`. The copy of the checkout and of its history are two `exec`s
+joined by a stream (`git archive` into `tar`, `pack-objects` into `index-pack`); one side failing
+stops the other. A step's command line comes from the `StepRuntime` (`runtime.ts`: the network
+namespace launcher, `netns.ts`) without a privilege drop or limits; `runStep` starts it as the
+slot, with the limits and leave to make a user namespace. Before and after each batch,
+`killUidProcesses` (the launcher's `sweep`) stops every process of the slot uid.
 
 ## Harness installer (`src/harness-install/`)
 
@@ -1190,11 +1242,16 @@ installer.idsOf(plugin): string[]   // the recipe ids one plugin owns, in recipe
 
 ## Harness sign-in (`src/harness-login/`)
 
-`createHarnessLogin({ recipes, loginAs, homeRoot, binPath, egress, spaceState?, ... })` runs a
-harness CLI's own sign-in command on the server, as the reserved sign-in uid, in a fresh HOME of
-its own, through the egress proxy with the recipe's hosts only. session.ts has the walls (one
-sign-in at a time, every end kills the uid's processes and empties the HOME, nothing the CLI
-prints is logged). Two kinds of recipe share that machinery:
+`createHarnessLogin({ recipes, loginAs, homeRoot, binPath, egress, spaceState?, launcher?, ... })`
+runs a harness CLI's own sign-in command on the server, as the reserved sign-in uid, in a fresh
+HOME of its own, through the egress proxy with the recipe's hosts only. session.ts has the walls
+(one sign-in at a time, every end kills the uid's processes and empties the HOME, nothing the CLI
+prints is logged). Every child goes through the launcher (default the bound one): the terminal is
+a `spawn` labelled `sign-in:<id>`, as `runIdentity(loginAs)`, with the HOME as its one folder, the
+proxy's port as its one endpoint, stdin open for the pasted code and stderr merged into the
+output the reader sees; a cancel is the handle's `cancel`, then the uid's sweep (`stopUid`). The
+file commands (`find -delete`, `test -f`, the copy) are `exec`s through the same launcher. Two
+kinds of recipe share that machinery:
 
 | Kind | The CLI | Done when | Then |
 | --- | --- | --- | --- |
@@ -1210,7 +1267,8 @@ a token recipe); a run linked to it then reports not signed in.
 
 The login file (file.ts) is never read by polvo: the sign-in HOME is the sign-in uid's (0700), so
 the check (`test -f`, not a link, not empty) and the copy run as that uid, the copy being `cat`
-writing into a file polvo opened (`wx`, 0600) and handed over as its stdout. Once the CLI has
+whose output the launcher streams into a file polvo opened (`wx`, 0600); the bytes pass through
+polvo's memory on the way and nowhere else. Once the CLI has
 exited (or 5 s after the file appeared), the copy is renamed into place:
 
 ```

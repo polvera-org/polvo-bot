@@ -42,8 +42,8 @@ import { createResearchPlugin } from "@polvo/plugin-research";
 import { slackPlugin } from "@polvo/plugin-slack";
 
 /**
- * The GitHub plugin's process-wide services, for `routes/github.ts` (contract §1). Re-exported here
- * so no other file imports a plugin package.
+ * The GitHub plugin's process-wide services, for `modules/github/github.routes.ts` (contract
+ * §1). Re-exported here so no other file imports a plugin package.
  */
 export {
   GitHubControl,

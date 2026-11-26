@@ -39,6 +39,9 @@ export interface Writeup {
   fromAgent: boolean;
 }
 
+/** The audit action of a recorded check result; its target is the session id. */
+export const CHECKS_AUDIT_ACTION = "session.checks";
+
 /** The folder check the PR's tip had (`run_checks`), from the audit log. */
 export interface ChecksNote {
   result: "passed" | "failed" | "not_run";

@@ -4,7 +4,6 @@
 import { CodedError } from "@polvo/base";
 
 import type { SlotOps, SlotPaths } from "./slot.js";
-import { run } from "./slot-procs.js";
 import { BASE_PATH, HOUSEKEEPING_TIMEOUT_MS, WIPE_SCRIPT } from "./slot-scripts.js";
 
 /** `aborted`: the batch's signal stopped the copy; `failed`: anything else that left no slot. */
@@ -62,6 +61,11 @@ export const housekeeping = (p: SlotPaths) => ({
 
 /** Empties `dirs` of the slot, as the slot (WIPE_SCRIPT). */
 export async function wipe(ops: SlotOps, p: SlotPaths, uid: number, dirs: string[]): Promise<boolean> {
-  const r = await run(ops.command(["/bin/sh", "-c", WIPE_SCRIPT, "polvo-wipe", ...dirs], { uid, gid: uid }, false), housekeeping(p));
+  const r = await ops.exec({
+    argv: ["/bin/sh", "-c", WIPE_SCRIPT, "polvo-wipe", ...dirs],
+    as: { uid, gid: uid },
+    limits: false,
+    ...housekeeping(p),
+  });
   return r.code === 0;
 }

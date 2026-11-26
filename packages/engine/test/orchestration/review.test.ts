@@ -361,7 +361,7 @@ describe.skipIf(!reachable)("an independent child", () => {
     await leadRun(t, f.lead, [merge(f)]);
     return { f, remote };
   }
-  const proposals = () => t.engine.internals.actions.proposals;
+  const proposals = () => t.orch.proposals;
   /** The child's pull request proposal, on its lead's chat. */
   const proposalOf = async (f: Family) =>
     (await proposals().forThread(t.space, f.leadThreadId)).find(

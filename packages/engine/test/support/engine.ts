@@ -19,6 +19,8 @@ import type {
 } from "@polvo/kernel";
 import { createMemoryLogger, createMemoryPluginStateStore } from "@polvo/kernel/testing";
 import type { MemoryLogger } from "@polvo/kernel/testing";
+import { createLocalLauncher } from "@polvo/kernel/harness";
+import type { Launcher } from "@polvo/kernel/harness";
 import { createAgent, createWorkspace, getSpace } from "@polvo/db";
 import type { Agent, AgentCreate, Workspace } from "@polvo/db";
 import { createWorkspaces } from "@polvo/workspaces";
@@ -30,6 +32,7 @@ import {
   createEngine,
   createSecretRedactor,
   isSensitivePath,
+  isolationProof,
 } from "../../src/index.js";
 import type {
   CredentialStore,
@@ -84,6 +87,20 @@ export interface TestEngineOptions {
   freeDisk?: (dir: string) => Promise<number>;
   /** The space's run guard (EngineDeps.runEnvGuard): a test claims a run working without asking. */
   runEnvGuard?: RunEnvGuard;
+  /**
+   * What starts the engine's own processes (EngineDeps.launcher), and whose capabilities its gates
+   * read. Default: a local launcher whose proof is the test config's with no self-test
+   * (`isolationProof(config, null)`), as a host that never ran one: never proven, with the reason
+   * the config gives (POLVO_ISOLATION=none by default).
+   */
+  launcher?: Launcher;
+}
+
+/** A local launcher that proves what `config` and no self-test prove: nothing, with the config's reason. */
+function configProven(config: EngineConfig): Launcher {
+  const launcher = createLocalLauncher();
+  launcher.prove(() => isolationProof(config, null));
+  return launcher;
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -155,6 +172,7 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     ...(o.router ? { router: o.router } : {}),
     ...(o.freeDisk ? { freeDisk: o.freeDisk } : {}),
     ...(o.runEnvGuard ? { runEnvGuard: o.runEnvGuard } : {}),
+    launcher: o.launcher ?? configProven(config),
   });
   engine.provide();
   await engine.start();

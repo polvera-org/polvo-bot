@@ -1,12 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { dropPrivileges } from "@polvo/kernel/harness";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
-  SETPRIV_BIN,
   CheckoutLocks,
   KeyedMutex,
   assertPushable,
@@ -18,7 +26,6 @@ import {
   isSensitivePath,
   makeSlug,
   parseGithubRemote,
-  privilegedCommand,
   pushFailureDetail,
   pushFailureHint,
   pushRefspec,
@@ -26,7 +33,7 @@ import {
   sniffImage,
   stripUserInfo,
 } from "../src/index.js";
-import { uploadPackFor } from "../src/proc.js";
+import { SAFE_PATH, assertRunAs, git, hostGit, uploadPackFor } from "../src/proc.js";
 import { makeFixture, newCheckout, sh, type Fixture } from "./helpers.js";
 
 const PNG = Buffer.concat([
@@ -42,21 +49,11 @@ const WEBP = Buffer.concat([
 ]);
 
 describe("pure helpers", () => {
-  test("privilege drop is the kernel's dropPrivileges, whose flags its own test asserts", () => {
-    const runAs = { uid: 1001, gid: 2001 };
-    expect(privilegedCommand("git", ["status"], null)).toEqual({ bin: "git", args: ["status"] });
-    expect(privilegedCommand("git", ["status"], runAs)).toEqual(
-      dropPrivileges("git", ["status"], runAs),
-    );
-    expect(privilegedCommand("git", ["status"], runAs).bin).toBe(SETPRIV_BIN);
-    expect(privilegedCommand("git", ["status"], runAs, "/fake/setpriv")).toEqual(
-      dropPrivileges("git", ["status"], runAs, "/fake/setpriv"),
-    );
-    expect(privilegedCommand("unshare", [], runAs, SETPRIV_BIN, { allowUserNamespace: true })).toEqual(
-      dropPrivileges("unshare", [], runAs, SETPRIV_BIN, { allowUserNamespace: true }),
-    );
-    expect(() => privilegedCommand("git", [], { uid: -1, gid: 0 })).toThrow();
-    expect(() => privilegedCommand("git", [], { uid: 1.5, gid: 0 })).toThrow();
+  test("a run user is refused before anything starts unless both ids are non-negative integers", () => {
+    expect(() => assertRunAs({ uid: 1001, gid: 2001 })).not.toThrow();
+    expect(() => assertRunAs(null)).not.toThrow();
+    expect(() => assertRunAs({ uid: -1, gid: 0 })).toThrow(/invalid runAs/);
+    expect(() => assertRunAs({ uid: 1.5, gid: 0 })).toThrow(/invalid runAs/);
   });
 
   test("git env is built from scratch with hooks, fsmonitor and protocols off", () => {
@@ -453,5 +450,61 @@ describe("credentials", () => {
         () => Promise.resolve(),
       ),
     ).rejects.toMatchObject({ code: "config" });
+  });
+});
+
+/** True while `pid` runs. A zombie waiting for its parent counts as gone (Linux reads its state). */
+function running(pid: number): boolean {
+  if (existsSync("/proc/self/stat")) {
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch {
+      // ignore: no such process
+      return false;
+    }
+    return stat.charAt(stat.lastIndexOf(")") + 2) !== "Z";
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    // ignore: no such process
+    return false;
+  }
+}
+
+describe("processes", () => {
+  test.skipIf(process.platform === "win32")(
+    "a git child that leaves a background process has it killed at exit (its whole group)",
+    async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), "polvo-group-"));
+      try {
+        const pidFile = path.join(dir, "pid");
+        // A shell alias: git starts sh, which leaves `sleep` running and exits at once.
+        const alias = `alias.linger=!sleep 30 >/dev/null 2>&1 & echo $! > '${pidFile}'`;
+        const r = await git(["-c", alias, "linger"], { cwd: dir });
+        expect(r.code).toBe(0);
+        const pid = Number(readFileSync(pidFile, "utf8").trim());
+        expect(pid).toBeGreaterThan(0);
+        const until = Date.now() + 2000;
+        while (running(pid) && Date.now() < until) await new Promise((res) => setTimeout(res, 20));
+        expect(running(pid)).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("hostGit finds git on the host's PATH even when that PATH reaches into HOME", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "polvo-home-"));
+    try {
+      mkdirSync(path.join(home, "bin"));
+      // The launcher refuses a bare program name here (it could be one a run planted in HOME).
+      const r = await hostGit(home, ["--version"], { home, path: `${home}/bin:${SAFE_PATH}` });
+      expect(r.stdout).toMatch(/^git version /);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

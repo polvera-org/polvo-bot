@@ -9,7 +9,8 @@
 //   2. The run's profile is not `untrusted`, and it is not a short ask (summary, writeup, hand-over).
 //   3. The autonomy gate said yes for this run, after the space's run-env claim (G5: a computer
 //      run is an autonomous run for `createRunEnvGuard`, through the one `claim`, no second path).
-//   4. The computer self-test lines passed in this process (G1, G2: `computerSelfTestPassed`).
+//   4. The computer self-test lines passed in this process (G1, G2): the launcher's `computer`
+//      capability (`isolation/`, `isolationProof`).
 //   5. Who started it: the space's owner in the app; a child, helper or report wake-up of a
 //      computer run (it inherits its grants); a schedule routine the owner enabled and wrote, in a
 //      run fired by its schedule or by the owner's Run now or Retry, decided on the editors the
@@ -116,7 +117,7 @@ export interface ComputerInput {
   summary: boolean;
   /** The autonomy gate's answer after the run-env claim. */
   autonomyOn: boolean;
-  /** `computerSelfTestPassed(...).passed`. */
+  /** The launcher's `computer` capability is ok (`capabilities().computer.ok`). */
   selfTestPassed: boolean;
   /** Null: not known (a short ask, or the switch is off and nobody looked). Never a computer. */
   origin: ComputerOrigin | null;

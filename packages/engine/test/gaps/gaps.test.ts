@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Budget, Redact, createServices } from "@polvo/kernel";
 import type { BudgetService, SpaceRef } from "@polvo/kernel";
-import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import { createFakeHarness, createFakeLauncher, fakeScripts } from "@polvo/kernel/testing";
 import {
   agentSpendSince,
   createRun,
@@ -28,7 +28,6 @@ import {
   HELPER_SESSION_REFUSAL,
   createDbRuleStore,
   createFileRuleStore,
-  stopOrphanProcess,
 } from "../../src/index.js";
 import type { RouterRequest } from "../../src/index.js";
 import { owner, startEngine, until } from "../support/engine.js";
@@ -59,59 +58,8 @@ const alive = (pid: number) => {
 };
 const exited = (pid: number) => until(() => !alive(pid), `process ${pid} to exit`, 15_000);
 
-describe("gap 10: stopping a leftover harness process group", () => {
-  it("stops a group that is the recorded process, never one that is not", async () => {
-    const child = longRunner();
-    const pid = child.pid!;
-    try {
-      // A different command line: left alone.
-      expect(
-        await stopOrphanProcess({
-          pid,
-          command: "/no/such/claude",
-          since: new Date(),
-          graceMs: 200,
-        }),
-      ).toBe("mismatch");
-      // Started long after the run row: a reused pid, left alone.
-      const later = new Date(Date.now() + 60_000);
-      expect(
-        await stopOrphanProcess({ pid, command: process.execPath, since: later, graceMs: 200 }),
-      ).toBe("mismatch");
-      // `ps` that cannot answer: left alone.
-      expect(
-        await stopOrphanProcess({
-          pid,
-          command: process.execPath,
-          since: new Date(Date.now() - 60_000),
-          graceMs: 200,
-          inspect: () => Promise.reject(new Error("no ps")),
-        }),
-      ).toBe("unknown");
-      expect(alive(pid)).toBe(true);
-
-      expect(
-        await stopOrphanProcess({
-          pid,
-          command: process.execPath,
-          since: new Date(Date.now() - 60_000),
-          graceMs: 200,
-        }),
-      ).toBe("stopped");
-      await exited(pid);
-      expect(
-        await stopOrphanProcess({
-          pid,
-          command: process.execPath,
-          since: new Date(0),
-          graceMs: 200,
-        }),
-      ).toBe("gone");
-    } finally {
-      if (alive(pid)) process.kill(-pid, "SIGKILL");
-    }
-  });
-});
+// Gap 10's check of the stop itself (which group is stopped, which is left) moved to
+// packages/kernel/test/launcher.test.ts with the code: it is the local launcher's `reap`.
 
 describe.skipIf(!reachable)("engine gaps", () => {
   let db: TestDb;
@@ -450,6 +398,46 @@ describe.skipIf(!reachable)("engine gaps", () => {
       }
     } finally {
       if (alive(pid)) process.kill(-pid, "SIGKILL");
+      await first.dispose().catch(() => undefined);
+    }
+  });
+
+  it("gap 10: recovery asks the engine's launcher to reap the run's harness, by label, pid and binary", async () => {
+    const space = await db.space();
+    const first = await startEngine({ space, harnesses: [createFakeHarness()] });
+    try {
+      const agent = await first.agent();
+      const session = await createSession(first.space, { agentId: agent.id });
+      const created = await createRun(first.space, { sessionId: session.id, agentId: agent.id, harness: "fake" });
+      if (!created.ok) throw new Error("not created");
+      const runId = created.run.id;
+      await markRunRunning(first.space, runId);
+      await setRunProcess(first.space, runId, { pid: 424242, command: "/opt/polvo-harness/claude" });
+      first.crash();
+
+      const launcher = createFakeLauncher({ reap: () => "stopped" });
+      const second = await startEngine({
+        space,
+        harnesses: [createFakeHarness()],
+        dataDir: first.dataDir,
+        launcher,
+      });
+      try {
+        expect(launcher.calls).toContainEqual({
+          kind: "reap",
+          orphan: {
+            label: `run:${runId}`,
+            pid: 424242,
+            command: "/opt/polvo-harness/claude",
+            since: expect.any(Date),
+            graceMs: 300,
+          },
+        });
+        expect(second.recovered.processes).toEqual([runId]);
+      } finally {
+        await second.dispose();
+      }
+    } finally {
       await first.dispose().catch(() => undefined);
     }
   });

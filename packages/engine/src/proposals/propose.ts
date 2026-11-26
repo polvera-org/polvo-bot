@@ -15,6 +15,7 @@ import {
 import type { Proposal, ProposalPatch, ProposalState, Proposer } from "@polvo/db";
 
 import { EngineError, isEngineError } from "../core/errors.js";
+import { refuseOnMergedChild } from "../orchestration/refusals.js";
 import { asEngineError } from "../sessions/errors.js";
 import { branchSlug, composePrBody } from "../sessions/writeup.js";
 import type { Writeup } from "../sessions/writeup.js";
@@ -117,7 +118,7 @@ export async function proposeLocked(
       "refused",
       "This is a helper's part of the work. Propose the pull request from the chat that asked for it.",
     );
-  await c.session.refuseOnMergedChild(space, session);
+  await refuseOnMergedChild(space, session);
   if (child?.closedAt)
     throw refused(
       "closed",

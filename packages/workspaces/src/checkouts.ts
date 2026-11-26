@@ -16,7 +16,7 @@ import type { CheckoutRef } from "./types.js";
 export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
   const {
     log,
-    setprivBin,
+    launcher,
     mirrorLocks,
     dataDir,
     hostGit,
@@ -92,7 +92,7 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
             protocols: ["file"],
             safeDirs: [mirror],
             cwd: path.dirname(target),
-            setprivBin,
+            launcher,
             timeoutMs: 300_000,
           },
         );
@@ -109,7 +109,7 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
           workTree: target,
           runAs: o.runAs,
           safeDirs: [mirror],
-          setprivBin,
+          launcher,
           timeoutMs: 300_000,
         });
         const p = (x: string) => path.join(target, ".polvo", x);

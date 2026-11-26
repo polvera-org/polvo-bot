@@ -1,6 +1,11 @@
 // Why an orchestration tool call was refused (design 11.2). Every refusal has a stable code (tests
 // assert on it) and one plain sentence that says what to do next, for the model and for the owner,
 // who sees it on the tool's row in the transcript. The shape is delegation's.
+import type { SpaceRef } from "@polvo/kernel";
+import { getAgent, getChildByThread, getThread } from "@polvo/db";
+import type { Session } from "@polvo/db";
+
+import { EngineError } from "../core/errors.js";
 import type { HostToolResult } from "../extension/index.js";
 
 export const ORCHESTRATION_REFUSALS = [
@@ -151,3 +156,27 @@ export const sentences = {
  * and branch are gone, and its work goes out with the lead's pull request.
  */
 export const MERGED_INTO_LEAD_REFUSAL = "merged_into_lead";
+
+/**
+ * A stacked child its lead merged has no copy or branch left: its work is in the lead's branch
+ * and goes out with the lead's pull request. Said as that, not as "no workspace folder".
+ */
+export async function refuseOnMergedChild(space: SpaceRef, session: Session): Promise<void> {
+  if (!session.threadId) return;
+  const threadId = session.threadId;
+  const merged = await (async () => {
+    const child = await getChildByThread(space, threadId);
+    if (child?.state !== "merged") return null;
+    const lead = await getThread(space, child.parentThreadId);
+    const leadAgent = lead?.agentId ? await getAgent(space, lead.agentId) : null;
+    const title = lead
+      ? lead.title.trim() || (lead.isDefault ? (leadAgent?.name ?? "the lead") : "New chat")
+      : "the lead's chat";
+    return { leadThreadId: child.parentThreadId, title };
+  })();
+  if (!merged) return;
+  throw new EngineError("refused", sentences.mergedIntoLead(merged.title), {
+    reason: MERGED_INTO_LEAD_REFUSAL,
+    leadThreadId: merged.leadThreadId,
+  });
+}

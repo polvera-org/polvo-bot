@@ -28,6 +28,7 @@ import {
   createWorkWatcher,
   WorkWatcherService,
   createIsolationSelfTest,
+  isolationProof,
   createSecretRedactor,
   isSensitivePath,
 } from "@polvo/engine";
@@ -43,6 +44,7 @@ import type {
 } from "@polvo/engine";
 import { Budget, BundledAgents, PluginFailures, Redact, createKernel } from "@polvo/kernel";
 import type { Kernel, Plugin } from "@polvo/kernel";
+import { bindLauncher, createLocalLauncher } from "@polvo/kernel/harness";
 import {
   createDbPagesRepo,
   createDbSpaceResolver,
@@ -76,7 +78,7 @@ import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isol
 import { GitHubWork, firstPartyPlugins } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
-import { spaceRefOf } from "./routes/instance.js";
+import { spaceRefOf } from "./spaces.js";
 import { webKeys } from "./web-keys.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -212,6 +214,11 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     log: log.child({ area: "workspaces" }),
     ...(loopbackGitBase ? { allowLoopbackHttp: { base: loopbackGitBase } } : {}),
   });
+  // Every process the app starts goes through this launcher (@polvo/kernel/harness): bound for
+  // the whole process before anything below can start one, put back when the app stops. The
+  // isolation self-test below proves its capabilities, which the engine's gates read.
+  const launcher = createLocalLauncher();
+  const unbindLauncher = bindLauncher(launcher);
   let egress: EgressProxy | null = null;
   let egressPort: number | null = null;
   // Each CONNECT's decision goes to the engine's egress log (`run_egress`, agent's computer design
@@ -250,6 +257,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       ? { database: config.database, dataDir }
       : null,
     log: log.child({ area: "isolation" }),
+    probeOptions: { launcher },
     ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),
   });
   try {
@@ -257,8 +265,12 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   } catch (err) {
     if (egress) await egress.close();
     await database.close();
+    unbindLauncher();
     throw err;
   }
+  // The gates read the self-test's latest report at each decision: `polvo verify` re-runs it, and
+  // a failed re-run shuts "Work without asking" and the computer at once.
+  launcher.prove(() => isolationProof(engineConfig, isolation));
 
   const buildPath = harnessBuildPath(config, dataDir);
 
@@ -347,7 +359,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     budget,
     workspaces,
     egress,
-    isolation,
+    launcher,
     router: routerHook(createRouter({ ...routerCfg, redact })),
   };
   const engine = createEngine(engineOptions);
@@ -515,6 +527,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         await harnessLogin.close();
         if (egress) await egress.close();
         await database.close();
+        unbindLauncher();
       })();
       return stopped;
     },

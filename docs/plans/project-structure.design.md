@@ -2,6 +2,14 @@
 
 Status: draft revised after review, awaiting owner sign-off. No code has been moved yet.
 
+Revised by the specs: [`project-structure/`](project-structure/README.md) turns the four steps
+into sub-steps and departs from this plan in five places, each an open owner decision there
+(L1, L3, M1, M2, X1): a local lint rule instead of `no-restricted-imports` blocks; seven
+back-edges, not six; `market/`, `push/` and `plugins/registry.ts` stay outside `modules/`, so
+step 4 no longer waits for step 2; step 2 covers every process, not only those of a run user;
+two guards this plan does not have (a package table, a path-keys check). Where they differ, the
+specs are newer.
+
 The first draft split `@polvo/engine` and `@polvo/kernel` into five new packages. A review against
 the code, and a read of Sandcrab itself, reduced it: **no new packages now**. The seam Sandcrab
 needs is an interface, not a package, and most of the code the new packages would have held is

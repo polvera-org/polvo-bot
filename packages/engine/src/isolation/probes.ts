@@ -1,6 +1,7 @@
-// The real probes behind the boot self-test. Every child runs through the kernel's one privilege
-// drop (`dropPrivileges`, `probeChildCaps`): this file builds no setpriv line of its own.
-// Tests swap `setprivBin` for a stub, or replace a probe outright.
+// The real probes behind the boot self-test. Every child is a launcher `exec` as the uid it probes
+// (`runIdentity`): the launcher drops to that user and holds it until the child has ended, and
+// this file builds no command line of its own. Tests pass a launcher with a stub setpriv, or
+// replace a probe outright.
 import { lookup } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
@@ -8,7 +9,8 @@ import { networkInterfaces } from "node:os";
 
 import { errorMessage } from "@polvo/base";
 import type { RunAs } from "@polvo/kernel";
-import { dropPrivileges, execCapture, probeChildCaps } from "@polvo/kernel/harness";
+import { currentLauncher, runIdentity } from "@polvo/kernel/harness";
+import type { Launcher } from "@polvo/kernel/harness";
 
 import { netnsArgv } from "../sandbox/netns.js";
 
@@ -150,8 +152,8 @@ export type UserNamespaceOutcome =
   | { kind: "failed"; reason: string };
 
 export interface ProbeOptions {
-  /** Default `/usr/bin/setpriv`. Tests point it at a stub. */
-  setprivBin?: string;
+  /** What starts each child. Default: the process's bound one (`currentLauncher`). */
+  launcher?: Launcher;
   /** The node binary the connecting child runs. Default this process's own. */
   nodeBin?: string;
   /** Room for the child's own start on top of the connection's bound. Default 4000 ms. */
@@ -397,21 +399,70 @@ export function parseStatus(text: string): Record<string, string> {
   return out;
 }
 
+const CAP_FIELDS = ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"];
+
+/** How a probe's child ended, as `execCapture` reports it. */
+interface ChildResult {
+  /** It ran and exited 0. */
+  ok: boolean;
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  /** Why it did not run to a clean exit: `ENOENT`, `timeout`, `exit 3`. */
+  error: string | null;
+  /** The program could not be started: `ENOENT`, `EACCES`. */
+  spawnError: string | null;
+}
+
 export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
   const nodeBin = o.nodeBin ?? process.execPath;
   const slack = o.startSlackMs ?? 4000;
+  // Asked at each probe, as `execCapture` does: a host binds its launcher before the self-test runs.
+  const launcher = () => o.launcher ?? currentLauncher();
 
-  /** A node child as `runAs`, through the kernel's privilege drop. */
-  async function runChild(script: string, args: string[], runAs: RunAs, timeoutMs: number) {
-    const cmd = dropPrivileges(nodeBin, ["-e", script, ...args], runAs, o.setprivBin);
-    return execCapture(cmd.bin, cmd.args, {
+  /**
+   * One child as `runAs`, through the launcher: its privilege drop, its own process group killed
+   * as a tree at the bound, and a hold on the user until it has ended. `userNamespace`: the
+   * sandbox step launcher only.
+   */
+  async function execAs(
+    label: string,
+    argv: string[],
+    runAs: RunAs,
+    timeoutMs: number,
+    userNamespace = false,
+  ): Promise<ChildResult> {
+    const r = await launcher().exec({
+      label: `probe:${label}`,
+      argv,
       env: { PATH: "/usr/bin:/bin" },
       cwd: "/",
-      timeoutMs: timeoutMs + slack,
+      as: runIdentity(runAs),
+      timeoutMs,
+      killGraceMs: 500,
+      ...(userNamespace ? { local: { userNamespace: true } } : {}),
     });
+    const error = r.spawnError
+      ? r.spawnError
+      : r.timedOut
+        ? "timeout"
+        : r.overflow
+          ? "output too large"
+          : r.code === 0
+            ? null
+            : r.signal
+              ? `signal ${r.signal}`
+              : `exit ${r.code}`;
+    const stdout = Buffer.from(r.stdout).toString("utf8");
+    return { ok: error === null, code: r.code, stdout, stderr: r.stderr, error, spawnError: r.spawnError };
   }
 
-  /** One node child as `runAs`, through the kernel's privilege drop, printing one outcome line. */
+  /** A node child as `runAs`. */
+  function runChild(script: string, args: string[], runAs: RunAs, timeoutMs: number) {
+    return execAs("node", [nodeBin, "-e", script, ...args], runAs, timeoutMs + slack);
+  }
+
+  /** One node child as `runAs`, printing one outcome line. */
   async function childProbe(
     script: string,
     runAs: RunAs,
@@ -419,19 +470,7 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
     port: number,
     timeoutMs: number,
   ): Promise<ConnectOutcome> {
-    const cmd = dropPrivileges(
-      nodeBin,
-      ["-e", script, host, String(port), String(timeoutMs)],
-      runAs,
-      o.setprivBin,
-    );
-    // The command is already dropped: execCapture runs it as is, in its own process group,
-    // killed as a tree at the outer bound.
-    const res = await execCapture(cmd.bin, cmd.args, {
-      env: { PATH: "/usr/bin:/bin" },
-      cwd: "/",
-      timeoutMs: timeoutMs + slack,
-    });
+    const res = await runChild(script, [host, String(port), String(timeoutMs)], runAs, timeoutMs);
     if (res.error === "timeout") return { kind: "timeout", ms: timeoutMs + slack };
     if (!res.ok)
       return {
@@ -442,7 +481,19 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
   }
 
   return {
-    childCaps: (runAs) => probeChildCaps(runAs, o.setprivBin ? { setprivBin: o.setprivBin } : {}),
+    // The child's own /proc/self/status, started exactly like a harness child.
+    async childCaps(runAs) {
+      const r = await execAs("child-caps", ["/bin/cat", "/proc/self/status"], runAs, 30_000);
+      if (r.spawnError) throw new Error(`cap probe could not start: ${r.spawnError}`);
+      if (r.code !== 0) throw new Error(`cap probe exited ${r.code}: ${r.stderr.trim().slice(0, 200)}`);
+      const status = parseStatus(r.stdout);
+      const caps: Record<string, string> = {};
+      for (const f of CAP_FIELDS) {
+        const v = status[f];
+        if (v !== undefined) caps[f] = v;
+      }
+      return caps;
+    },
 
     connectAs: (runAs, host, port, timeoutMs) =>
       childProbe(CONNECT_SCRIPT, runAs, host, port, timeoutMs),
@@ -535,12 +586,7 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
     },
 
     async userNamespaceAs(runAs, timeoutMs) {
-      const cmd = dropPrivileges("/usr/bin/unshare", ["--user", "/bin/true"], runAs, o.setprivBin);
-      const res = await execCapture(cmd.bin, cmd.args, {
-        env: { PATH: "/usr/bin:/bin" },
-        cwd: "/",
-        timeoutMs,
-      });
+      const res = await execAs("userns", ["/usr/bin/unshare", "--user", "/bin/true"], runAs, timeoutMs);
       if (res.ok) return { kind: "created" };
       const detail = res.stderr.trim().slice(0, 160);
       if (res.error === "timeout" || res.code === null)
@@ -558,13 +604,9 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
         relay: { port: q.relayPort, socket: q.socket },
         nodeBin,
       });
-      const cmd = dropPrivileges(argv[0]!, argv.slice(1), runAs, o.setprivBin, { allowUserNamespace: true });
-      // Every target is tried in turn, each within `timeoutMs`.
-      const res = await execCapture(cmd.bin, cmd.args, {
-        env: { PATH: "/usr/bin:/bin" },
-        cwd: "/",
-        timeoutMs: timeoutMs * (q.targets.length + 2) + slack,
-      });
+      // Every target is tried in turn, each within `timeoutMs`. The namespace launcher makes the
+      // step's user namespace, so the drop lets this one child make one.
+      const res = await execAs("sandbox-network", argv, runAs, timeoutMs * (q.targets.length + 2) + slack, true);
       if (!res.ok)
         return {
           kind: "failed",

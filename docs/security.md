@@ -68,8 +68,13 @@ Each step of a sandboxed check runs in a fresh user and network namespace
   inside its namespace; a relay there forwards to the egress proxy's unix socket, whose per-step
   token allows the registry hosts alone. A step with network `off` has no relay. Without the
   socket the step does not run.
+- **How it starts.** `runStep` (`packages/engine/src/sandbox/slot-copy.ts`) hands the launcher
+  the namespace command the `StepRuntime` builds, as the slot uid, with `SLOT_LIMITS` and
+  leave to make a user namespace (`local.userNamespace`). The local launcher wraps it as
+  `setpriv … -- prlimit … -- unshare -rn node <launcher> … -- <step>`: the privilege drop and the
+  limits are the launcher's, the namespace is the runtime's.
 - **No namespace of its own making.** The command runs as the slot uid with no capability, under
-  `NO_USERNS` (`packages/kernel/src/harness/proc.ts`): it cannot create a nested user namespace,
+  `NO_USERNS` (`packages/kernel/src/harness/local/privileges.ts`): it cannot create a nested user namespace,
   and with it cannot gain `CAP_NET_ADMIN` over nf_tables (review M1).
 - **Fails closed.** When the namespace or `lo` cannot be set up the step fails (exit 125, "polvo
   sandbox: ..."); it never runs on the container's network.
@@ -149,6 +154,27 @@ never before: a run on a harness that can works without asking; a run on one tha
 usual, and the chat says so ("Asks as usual: Cursor cannot work without asking from this switch:
 ..."). The switch only asks; every condition below still has to hold for each run.
 
+**The host's walls.** The gate needs the boot self-test passed in this API process. It reads that
+as the launcher's `isolation` capability (`capabilities()` in `@polvo/kernel/harness`), which
+`apps/api/src/compose.ts` proves from the self-test's latest report (`isolationProof` in
+`packages/engine/src/isolation/self-test.ts`). The capability is read at each decision and never
+kept, so a `polvo verify` that fails shuts the gate for the next run at once. Its reason is the
+line under the agent's switch: "This server runs agents without isolation (POLVO_ISOLATION=none),
+so they always ask.", "This server does not run in polvo's workspace container, so agents always
+ask." or "The isolation self-test has not passed on this server (polvo verify), so agents always
+ask.". `GET /api/instance/isolation` and `polvo verify` still show the self-test's own report.
+
+**What the launcher does not wall off.** A launch spec names the process's `folders` and
+`network`. The local launcher (`packages/kernel/src/harness/local/`) checks their shape (absolute
+paths, no folder inside another, a run's `spawn` must name its folders, real port numbers) but
+does not enforce them: the process can read and reach whatever its uid can. On Linux in `users`
+mode the walls are the file modes, one uid per space, and the firewall rules in
+`deploy/workspace/polvo.nft`, which give each pool uid the three proxies and nothing else. And
+the login file of a file sign-in passes through the API process: the last step runs `cat` as the
+sign-in uid and the API writes its output into the stored file
+(`packages/engine/src/harness-login/file.ts`). The bytes are in the API's memory only on their way
+there, and never reach a log or a reply.
+
 **Codex and Antigravity: the agent holds the sign-in.** Claude Code reaches its model through
 polvo's model proxy, so its sign-in stays in the host. Codex and Antigravity have no such route:
 their sign-in (the space's own, stored by the sign-in on the plugin page, or an API key saved in
@@ -196,10 +222,12 @@ counts every run of a space, from before its folders are made (`enter`) until it
 ended (`release`), and:
 
 - When the space's last run ends, polvo stops every process of the space's run user (SIGTERM,
-  then SIGKILL, `stopUidProcesses` in `packages/engine/src/sandbox/slot-procs.ts`) and checks that none
-  is left. At boot it does the same for each space before any run of it starts
-  (`engine.openSpace`). Only a uid inside `POLVO_AGENT_POOL` is ever swept, never root, the API's
-  own uid or another space's uid (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
+  then SIGKILL: the launcher's `sweep`, through `stopUidProcesses` in
+  `packages/engine/src/sandbox/slot-procs.ts`; the local one is
+  `packages/kernel/src/harness/local/sweep.ts`) and checks that none is left. At boot it does
+  the same for each space before any run of it starts (`engine.openSpace`). Only a uid inside
+  `POLVO_AGENT_POOL` is ever swept, never root, the API's own uid or another space's uid
+  (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
   nothing is swept; autonomy is off there anyway.
 - A run that would work without asking does so only when the run user was confirmed empty the
   last time no run was active, and no run with a credential has run since. Otherwise it asks as
@@ -211,13 +239,15 @@ ended (`release`), and:
   restart, a run user that changed.
 
 polvo's own tasks that run as a run user hold that user from before they spawn until they have
-exited (`holdRunUser` in `packages/kernel/src/harness/run-user-holds.ts`): every git and file
-call of `@polvo/workspaces` (`exec`), a folder's check command, the copy of a checkout into a
-sandbox slot, and the isolation self-test's probes. A sweep starts only when no run is counted
-and nothing holds the user; a task that starts while a sweep runs waits for it. So a sweep never
-stops polvo's own work, and a run that is starting waits for the sweep to finish. Holds change no
-claim. If a task still holds the user 2 minutes after the last run ended, the next run starts
-without that sweep, and the space counts as not swept (it fails closed as above). A process
+exited (`holdRunUser` in `packages/kernel/src/harness/local/holds.ts`): every `exec` of the
+local launcher with a run user (`execCapture` with `runAs`: the file helpers before and after an
+ACP run, Cursor's home checks, the installer's version check, the cap probe), every git and file
+call of `@polvo/workspaces` (`exec`), a folder's check command, every command of a sandbox slot
+(the copy of a checkout into it included), and the isolation self-test's probes. A sweep starts
+only when no run is counted and nothing holds the user; a task that starts while a sweep runs
+waits for it. So a sweep never stops polvo's own work, and a run that is starting waits for the
+sweep to finish. Holds change no claim. If a task still holds the user 2 minutes after the last
+run ended, the next run starts without that sweep, and the space counts as not swept (it fails closed as above). A process
 started outside these paths as a run user would not be held; the runs' harnesses are counted as
 runs instead.
 
@@ -268,7 +298,9 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    every condition of [the gate above](#work-without-asking-one-space-no-secrets-beside-it),
    after the space's run-env claim. A computer run is an autonomous run for `createRunEnvGuard`,
    through the same one claim.
-5. **The computer self-test passed** in this API process (four lines, below).
+5. **The computer self-test passed** in this API process (four lines, below): the launcher's
+   `computer` capability, read at each decision like `isolation` above, and never ok while
+   `isolation` is not.
 6. **The egress proxy is running.** Without it there is no computer.
 7. **Who started it:**
 
@@ -488,7 +520,7 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   runs in a network namespace of its own (`packages/engine/src/sandbox/netns.ts`), so
   `deploy/workspace/seccomp.json` allows `unshare`/`clone` with `CLONE_NEWUSER` and `CLONE_NEWNET`
   (nothing else). Every other run-user child, and the check's own command, starts through
-  `NO_USERNS` (`packages/kernel/src/harness/proc.ts`), a seccomp filter that refuses it a user
+  `NO_USERNS` (`packages/kernel/src/harness/local/privileges.ts`), a seccomp filter that refuses it a user
   namespace (and with it `CAP_NET_ADMIN` over nf_tables); the boot self-test asserts both. This
   delta is removed when the sandbox runtime moves to Sandcrab (the `StepRuntime` seam,
   `packages/engine/src/sandbox/runtime.ts`). The egress proxy and its unix socket stay.

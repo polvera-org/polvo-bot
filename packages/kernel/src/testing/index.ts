@@ -76,3 +76,16 @@ export { createToolContext, toolConformance, type ToolFixtures } from "./conform
 export { channelConformance, type ChannelFixtures } from "./conformance/channel.js";
 export { createNodeRunContext, nodeConformance, type NodeFixtures } from "./conformance/node.js";
 export { pluginConformance, type PluginFixtures } from "./conformance/plugin.js";
+export {
+  createFakeLauncher,
+  type FakeExecAnswer,
+  type FakeLauncher,
+  type FakeLauncherOptions,
+  type FakeLaunchCall,
+} from "./fake-launcher.js";
+export { launcherConformance, type LauncherConformanceOptions } from "./conformance/launcher.js";
+// The local launcher's own pieces, for tests that assert its command line or start a child
+// beside it. Production code goes through a `Launcher` (@polvo/kernel/harness), which no longer
+// exports these.
+export { SETPRIV_BIN, dropPrivileges, spawnHarness, withRunUser } from "../harness/local/index.js";
+export { probeChildCaps } from "../harness/proc.js";

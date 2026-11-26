@@ -57,10 +57,22 @@ should.
 - A package is `src/`, `test/` and a `README.md`. `src/index.ts` is the public entry and the only
   thing other packages import. A few packages have a second entry declared in `exports`
   (`@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`, `@polvo/pages/testing`,
-  `@polvo/base/node`).
+  `@polvo/base/node`). A `/testing` entry is for tests: ESLint refuses every one in production
+  sources, except in another package's own testing entry.
 - Larger packages are split by area: a folder with its own `index.ts`, re-exported from
   `src/index.ts` with one line (`packages/engine/src/`). An area never exports from inside another
   area's folder.
+- The engine's areas are in five groups that import one way: safety imports no area; the run
+  environment and harness operations import safety; the core imports safety and the run
+  environment, never product. Product imports all but harness operations; `src/index.ts` re-exports them all. `ENGINE_AREAS` in
+  `eslint.config.js` lists them, with each accepted exception (`except`) and its reason. No
+  exception starts in the core or in safety: when the core needs product code at run time, the
+  product side registers it through the extension point (`EngineExtension`, such as
+  `pullRequests`), and the core works without it.
+- A new package needs a second consumer, or a dependency rule that a folder cannot enforce. A
+  folder with a check comes first.
+- When a file moves, the scripts and lint blocks that name its path change in the same commit.
+  `scripts/path-keys.mjs` fails on a path that matches no file.
 - Dependencies point one way. The kernel imports nothing of ours; plugins import the kernel and
   never the engine; packages reach the engine through the kernel's service keys. The full list is
   in [architecture.md](architecture.md#who-may-import-whom).
@@ -82,8 +94,8 @@ should.
 | Package | `@polvo/<name>`; plugins `@polvo/plugin-<name>` in `packages/plugins/<name>` | `@polvo/plugin-slack` |
 | Factory | `create<Thing>` | `createKernel`, `createPagesService` |
 | Definition helper | `define<Thing>` | `definePlugin`, `defineTool`, `defineNode` |
-| Route module | `<domain>Routes(app, ctx)` in `apps/api/src/routes/<domain>.ts` | `skillRoutes` |
-| DTO mapper | `<thing>Dto(row)` in `apps/api/src/dto/map.ts` | `skillDto` |
+| Route module | `<name>Routes(app, ctx)` in `apps/api/src/modules/<domain>/<domain>.routes.ts` | `skillRoutes` in `modules/skills/skills.routes.ts` |
+| DTO mapper | `<thing>Dto(row)` in `apps/api/src/dto/` (`map.ts`, or `<domain>.ts` beside it) | `skillDto` |
 | Shared schema | `<thing>Schema` (output), `<thing>InputSchema`, `<thing>PatchSchema`; types `<Thing>Dto`, `<Thing>Input`, `<Thing>Patch` | `skillSchema`, `SkillPatch` |
 | React component | `PascalCase.tsx` | `SkillRow.tsx` |
 | Hook | `use<Thing>` | `useSkills`, `useSpaceQuery` |
@@ -95,8 +107,9 @@ should.
 | CSS class in the kit | `polvo-<component>`, `polvo-<component>--<variant>` | `polvo-button--sky` |
 | Design token | `--polvo-<name>` | `--polvo-text-muted` |
 
-Other file names follow their neighbours. Both `camelCase.ts` and `kebab-case.ts` exist; match the
-folder you are in.
+Server files are kebab-case; `apps/api/test/module-layout.test.ts` checks `apps/api/src`.
+`packages/shared` keeps two older names (`agentProfile.ts`, `agentStyle.ts`). In the web app and
+the kit a component is `PascalCase.tsx` and other files match the folder they are in.
 
 Units go in the name: money is an integer number of micro-dollars (`costMicrousd`), and durations
 are milliseconds (`timeoutMs`).
@@ -202,8 +215,8 @@ Signatures are in the [base README](../packages/base/README.md).
 ## The `polvo/*` lint rules
 
 `eslint-rules/index.js` is a local ESLint plugin, registered as `polvo` in `eslint.config.js`. Its
-four rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packages/ui`, not
-`src/testing/**`):
+rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packages/ui`, not
+`src/testing/**`), except `polvo/engine-areas`, which covers `packages/engine/src` only:
 
 | Rule | Reports |
 | --- | --- |
@@ -211,13 +224,18 @@ four rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packag
 | `polvo/log-shape` | a message built with `${}` or `+`; `err`, `error` or `reason` set to `errorMessage(…)`, `String(…)`, `.message`, a redacted copy or an `instanceof Error` conditional; a caught error under `error` or `reason` instead of `err` |
 | `polvo/no-helper-copies` | a local `errorMessage`, `errorText`, `errText`, `sleep`, `isRecord`, `isObject` or `sha256Hex`; `x instanceof Error ? x.message : …`; `new Promise((r) => setTimeout(r, …))`; a one-shot `createHash("sha256")…digest("hex")` |
 | `polvo/no-process-env` | `process.env` outside `apps/api/src/main.ts` and `apps/api/src/ops/cli.ts` |
+| `polvo/engine-areas` | an import, `export … from`, `import()` or `import("…").T` from one engine area into another that its group may not import (`ENGINE_AREAS`) and that `except` does not list; an area in no group |
+| `polvo/no-spawn` | an import, `export … from`, `import()` or `require()` of `node:child_process`, `child_process`, `node:cluster` or `execa`, and `process.kill` of a process group (`-pid`), outside the local launcher (`packages/kernel/src/harness/local/`) |
 
-Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
+Their tests are `eslint-rules/index.test.mjs`, and `eslint-rules/engine-areas.test.mjs`, which
+holds `ENGINE_AREAS` to the folders on disk and its `except` list to the real imports, with no
+line from the core or safety. `pnpm lint` runs them (`lint:root`).
 
 ## Tests
 
 - Tests live in a `test/` folder beside `src/`, not next to the files they test. The engine keeps
-  `test/<area>/` to mirror `src/<area>/`.
+  `test/<area>/` to mirror `src/<area>/`. The API keeps one contract test per module,
+  `test/contract/<domain>.test.ts`. A test moves in the commit that moves its subject.
 - Everything runs under Vitest with no browser. UI tests use jsdom and Testing Library. Do not add
   browser automation; visual review is done by a person.
 - **Database tests run on a real database, both backends.** `POLVO_TEST_DB=sqlite` gives each
@@ -241,9 +259,16 @@ Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
 
 ## Routes and services (`apps/api`)
 
-- A route module is a function `xRoutes(app, ctx)` registered in `src/app.ts`. `ctx` carries
-  `deps` (`src/deps.ts`): the packages, already built. A route can reach a package only through
-  what `deps` lists.
+- A route module is a folder, `src/modules/<domain>/`, with `<domain>.routes.ts` and the helpers
+  only its routes use. A route file exports one function `xRoutes(app, ctx)`, registered by hand
+  in `src/app.ts`. `ctx` carries `deps` (`src/deps.ts`): the packages, already built. A route can
+  reach a package only through what `deps` lists.
+- A module never imports another module, and nothing but `src/app.ts` imports a module. Code
+  that two modules share, or that boot, config or the ops CLI also needs, is host code outside
+  `modules/`: `src/http/` for Fastify plumbing and errors, `src/dto/` for mappers, a named file or
+  folder at `src/` for the rest (`market/`, `push/`, `spaces.ts`).
+  `test/module-layout.test.ts` checks both rules; an exception is an entry in its `ALLOWED` list
+  with a reason.
 - Routes are thin: validate, call, map, answer. Logic lives in a package or a repository.
 - A route declares zod schemas for its `params`, `querystring` and `body`, and for its `response`
   where it answers JSON of one shape. The shapes come from `@polvo/shared`. Fastify validates the
@@ -251,7 +276,10 @@ Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
 - Database access goes through `@polvo/db`'s functions with the request's space,
   `spaceOf(req)` from `src/http/context.ts`. Several statements that must be one transaction are
   one usecase in `packages/db/src/usecases/api.ts`, not a loop of calls in the route.
-- Rows are mapped to DTOs in `src/dto/map.ts` and nowhere else.
+- Rows are mapped to DTOs in `src/dto/` and nowhere else.
+- The route table is pinned in `test/fixtures/route-table.txt`. A new or changed route updates it
+  (`POLVO_UPDATE_ROUTE_TABLE=1` on `test/route-table.test.ts`), so the API surface shows in the
+  diff.
 - Authentication, the space check and the CSRF check are one global guard
   (`src/http/guard.ts`). A route does not check them again. A host-level route opts out of the
   space check with `config: { space: "none" }`.
@@ -276,6 +304,13 @@ Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
   its repositories and usecases; their tests use `@polvo/db/testing`. ESLint and
   `scripts/db-boundary.mjs` fail the build otherwise.
 - Plugins do not own migrations: every table is in the tenant schema folder.
+- **The process boundary:** nothing starts a process except through the
+  `Launcher` (`@polvo/kernel/harness`): `execCapture`, `launcher.exec`, `launcher.spawn`. Only
+  the local launcher (`packages/kernel/src/harness/local/`) imports `node:child_process`; the
+  local rule `polvo/no-spawn` fails the build anywhere else. Tests and scripts are exempt.
+  The privilege drop and the spawn that `@polvo/kernel/testing` exports are for tests: ESLint
+  refuses that entry in production sources. [patterns.md](patterns.md#run-a-command) has the
+  recipe.
 
 The full conventions are in the [db README](../packages/db/README.md).
 

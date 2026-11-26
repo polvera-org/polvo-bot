@@ -21,17 +21,13 @@ import { delimiter, join } from "node:path";
 import { approvalsFromSettings, approvalsSettingsField } from "@polvo/acp";
 import {
   definePlugin,
+  RunPermissions,
   type Harness,
   type Plugin,
   type PluginFacts,
   type SpaceContext,
 } from "@polvo/kernel";
-import {
-  billingFromSettings,
-  billingSettingsFields,
-  buildHarnessEnv,
-  RunPermissions,
-} from "@polvo/kernel/harness";
+import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { CLAUDE_ACP_BIN, CLAUDE_CLI_BIN, NODE_BIN } from "./acp.js";
 import { createClaudeAcpHarness, type ClaudeTransport } from "./acp-harness.js";
@@ -181,9 +177,9 @@ export function createClaudePlugin(): Plugin {
   // One record per space of whether the stored sign-in is an API key (which forces metered
   // billing). Read when the plugin is enabled and at each health check. Saving a key on the
   // plugin's page runs a health check right after the save while the plugin is on
-  // (apps/api/src/routes/plugins.ts, `checkNow`). A run that starts in between, with the key
-  // already swapped, is caught by the harness: its proxy grant and its start refuse an uncapped
-  // run on an API key (`withUpstreamAuth`, `uncappedOnApiKey`).
+  // (apps/api/src/modules/plugins/plugins.routes.ts, `checkNow`). A run that starts in between,
+  // with the key already swapped, is caught by the harness: its proxy grant and its start refuse
+  // an uncapped run on an API key (`withUpstreamAuth`, `uncappedOnApiKey`).
   const credentials = new Map<string, ClaudeCredential>();
   const credentialOf = (ctx: SpaceContext): ClaudeCredential => {
     let c = credentials.get(ctx.space.id);

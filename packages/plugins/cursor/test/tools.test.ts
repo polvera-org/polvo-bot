@@ -23,12 +23,13 @@ import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { MCP_SERVER_NAME, PluginConfigError, type RunRequest } from "@polvo/kernel";
-import { buildHarnessEnv, SETPRIV_BIN, type SpawnFn } from "@polvo/kernel/harness";
+import { buildHarnessEnv, createLocalLauncher, type SpawnFn } from "@polvo/kernel/harness";
 import {
   collectRun,
   createTestHost,
   FAKE_CLI_PATH,
   removeRunDirs,
+  SETPRIV_BIN,
   tempRunRequest,
   type TestHost,
 } from "@polvo/kernel/testing";
@@ -459,7 +460,7 @@ describe("what a run with polvo's tools gets", () => {
         });
         return child as never;
       };
-      return { calls, spawnFn };
+      return { calls, launcher: createLocalLauncher({ spawnFn }) };
     };
     // The host's own gid: the link's parent is chowned to it, which a test can do unprivileged.
     const runAs = { uid: 2001, gid: process.getgid?.() ?? 0 };
@@ -467,12 +468,12 @@ describe("what a run with polvo's tools gets", () => {
 
     it("checks as the run user and links what it finds", async () => {
       const home = temp();
-      const { calls, spawnFn } = statAs((f) =>
+      const { calls, launcher } = statAs((f) =>
         f.endsWith(".config/cursor")
           ? { code: 0 }
           : { code: 1, stderr: `stat: cannot statx '${f}': No such file or directory\n` },
       );
-      await linkSignIn(from, home, { runAs }, { spawnFn });
+      await linkSignIn(from, home, { runAs }, { launcher });
       expect(calls.map((c) => c.args.at(-1))).toEqual(SIGN_IN_PATHS.map((p) => join(from, p)));
       for (const c of calls) {
         expect(c.bin).toBe(SETPRIV_BIN);
@@ -483,11 +484,11 @@ describe("what a run with polvo's tools gets", () => {
     });
 
     it("an answer other than 'no such file' fails, never signed out", async () => {
-      const { spawnFn } = statAs((f) => ({
+      const { launcher } = statAs((f) => ({
         code: 1,
         stderr: `stat: cannot statx '${f}': Permission denied\n`,
       }));
-      await expect(linkSignIn(from, temp(), { runAs }, { spawnFn })).rejects.toThrow(
+      await expect(linkSignIn(from, temp(), { runAs }, { launcher })).rejects.toThrow(
         /could not check for a Cursor sign-in at .*Permission denied/,
       );
     });

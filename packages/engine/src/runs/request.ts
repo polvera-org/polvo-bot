@@ -13,7 +13,6 @@ import { harnessCostCap } from "../budget/index.js";
 import type { SpaceRuntime } from "../core/context.js";
 import { computerToolNames } from "../computer/index.js";
 import { egressPolicy } from "../egress/index.js";
-import { computerSelfTestPassed } from "../isolation/index.js";
 import type { RunScope } from "../tools/scope.js";
 import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.js";
 import { decideComputer } from "./computer.js";
@@ -260,7 +259,8 @@ export function createRequestOps(
     const wanted = agentSetting || (!x.summary && approvalsAskGate(x.harness));
     const gate = await decideRunAutonomy({
       config,
-      selfTest: deps.isolation,
+      // The launcher's proof, read at this decision: a `polvo verify` that failed shuts it at once.
+      isolation: r.launcher.capabilities().isolation,
       agentSetting: wanted,
       harness: x.harness,
       engineUid: process.getuid?.() ?? null,
@@ -297,8 +297,7 @@ export function createRequestOps(
         profile: req.profile ?? "standard",
         summary: x.summary === true,
         autonomyOn: autonomy.on,
-        selfTestPassed:
-          config.computerOn === true && computerSelfTestPassed(config, deps.isolation).passed,
+        selfTestPassed: config.computerOn === true && r.launcher.capabilities().computer.ok,
         origin: x.computerOrigin ?? null,
       });
       let computer = decided.computer;

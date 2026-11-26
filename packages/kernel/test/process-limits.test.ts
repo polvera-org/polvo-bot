@@ -7,20 +7,8 @@ import { PassThrough } from "node:stream";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import {
-  CHOOM_BIN,
-  NO_USERNS,
-  PYTHON_BIN,
-  PRLIMIT_BIN,
-  RUN_OOM_SCORE,
-  SETPRIV_BIN,
-  describeLimitStop,
-  runHarnessProcess,
-  spawnHarness,
-  withOomScore,
-  withProcessLimits,
-  type SpawnFn,
-} from "../src/harness/index.js";
+import { createLocalLauncher, describeLimitStop, runHarnessProcess, type SpawnFn } from "../src/harness/index.js";
+import { CHOOM_BIN, PRLIMIT_BIN } from "../src/harness/local/index.js";
 import type { PreparedRun, ProcessLimits, RunRequest } from "../src/index.js";
 import { collectRun, removeRunDirs, tempRunRequest } from "../src/testing/index.js";
 
@@ -40,7 +28,10 @@ const prepared = (argv: string[], env: Record<string, string> = {}): PreparedRun
   cleanup: () => Promise.resolve(),
 });
 
-/** A child that writes `stderr`, then closes with `code` and `signal`; records what was spawned. */
+/**
+ * A local launcher whose child writes `stderr`, then closes with `code` and `signal`; records what
+ * was spawned. The privilege drop's own flags are asserted in launcher.test.ts.
+ */
 function fakeSpawn(end: { code: number | null; signal: string | null; stderr?: string }) {
   const spawned: { bin: string; args: string[] }[] = [];
   const spawnFn: SpawnFn = (bin, args) => {
@@ -58,57 +49,10 @@ function fakeSpawn(end: { code: number | null; signal: string | null; stderr?: s
     });
     return child as never;
   };
-  return { spawnFn, spawned };
+  return { launcher: createLocalLauncher({ spawnFn }), spawned };
 }
 
 describe("process limits on a harness child", () => {
-  it("prlimit runs inside setpriv, as the run user, with all four limits, then the CLI", () => {
-    expect(PRLIMIT_BIN).toBe("/usr/bin/prlimit");
-    expect(withProcessLimits("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
-    expect(withProcessLimits("claude", ["-p"], LIMITS)).toEqual({
-      bin: PRLIMIT_BIN,
-      args: [
-        "--nproc=1024",
-        `--data=${8 * GIB}`,
-        `--fsize=${GIB}`,
-        "--nofile=8192",
-        "--",
-        "claude",
-        "-p",
-      ],
-    });
-
-    const { spawnFn, spawned } = fakeSpawn({ code: 0, signal: null });
-    spawnHarness({ bin: "claude", args: ["-p"], env: {}, runAs: { uid: 61000, gid: 61000 }, limits: LIMITS, spawnFn });
-    expect(spawned[0]!.bin).toBe(SETPRIV_BIN);
-    const args = spawned[0]!.args;
-    // The drop first (so the run user can only lower them), prlimit next, the CLI last.
-    const dash = args.indexOf("--");
-    expect(args.slice(0, dash)).toContain("--reuid=61000");
-    // NO_USERNS outermost (review M1): the child may not create a user namespace.
-    expect(args.slice(dash + 1)).toEqual([PYTHON_BIN, ...NO_USERNS, PRLIMIT_BIN, ...withProcessLimits("claude", ["-p"], LIMITS).args]);
-  });
-
-  it("choom goes innermost: setpriv, then prlimit, then choom -n 800, then the CLI (G3)", () => {
-    expect(CHOOM_BIN).toBe("/usr/bin/choom");
-    expect(RUN_OOM_SCORE).toBe(800);
-    expect(withOomScore("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
-    expect(withOomScore("claude", ["-p"], 800)).toEqual({
-      bin: CHOOM_BIN,
-      args: ["-n", "800", "--", "claude", "-p"],
-    });
-    expect(() => withOomScore("claude", [], 2000)).toThrow(/oom score/);
-
-    const { spawnFn, spawned } = fakeSpawn({ code: 0, signal: null });
-    spawnHarness({ bin: "claude", args: ["-p"], env: {}, runAs: { uid: 61000, gid: 61000 }, limits: LIMITS, oomScore: 800, spawnFn });
-    const args = spawned[0]!.args;
-    expect(spawned[0]!.bin).toBe(SETPRIV_BIN);
-    const afterDrop = args.slice(args.indexOf("--") + 1 + 1 + NO_USERNS.length);
-    expect(afterDrop[0]).toBe(PRLIMIT_BIN);
-    const afterLimits = afterDrop.slice(afterDrop.indexOf("--") + 1);
-    expect(afterLimits).toEqual([CHOOM_BIN, "-n", "800", "--", "claude", "-p"]);
-  });
-
   it("runHarnessProcess puts a run user's child under choom, and a child with no run user not", async () => {
     const dropped = fakeSpawn({ code: 0, signal: null });
     await collectRun(
@@ -117,21 +61,21 @@ describe("process limits on a harness child", () => {
         prepared: prepared(["claude", "-p"]),
         name: "claude",
         map: () => [],
-        spawnFn: dropped.spawnFn,
+        launcher: dropped.launcher,
       }),
     );
     expect(dropped.spawned[0]!.args).toEqual(expect.arrayContaining([CHOOM_BIN, "-n", "800"]));
   });
 
   it("runHarnessProcess fails the run, without spawning, for a bare binary when PATH reaches into HOME", async () => {
-    const { spawnFn, spawned } = fakeSpawn({ code: 0, signal: null });
+    const { launcher, spawned } = fakeSpawn({ code: 0, signal: null });
     const events = await collectRun(
       runHarnessProcess({
         req: request(),
         prepared: prepared(["claude", "-p"], { HOME: "/h", PATH: "/usr/bin:/h/.local/bin" }),
         name: "claude",
         map: () => [],
-        spawnFn,
+        launcher,
       }),
     );
     expect(spawned).toEqual([]);
@@ -146,7 +90,7 @@ describe("process limits on a harness child", () => {
         prepared: prepared(["claude", "-p"]),
         name: "claude",
         map: () => [],
-        spawnFn: limited.spawnFn,
+        launcher: limited.launcher,
       }),
     );
     expect(limited.spawned[0]!.args).toContain(PRLIMIT_BIN);
@@ -159,7 +103,7 @@ describe("process limits on a harness child", () => {
         prepared: prepared(["claude", "-p"]),
         name: "claude",
         map: () => [],
-        spawnFn: plain.spawnFn,
+        launcher: plain.launcher,
       }),
     );
     expect(plain.spawned[0]).toEqual({ bin: "claude", args: ["-p"] });
@@ -175,14 +119,14 @@ describe("process limits on a harness child", () => {
     ["processes", { code: 2, signal: null, stderr: "/bin/sh: 1: Cannot fork" }, /limit of 1024 processes for this space's runs together\.$/],
     ["open files", { code: 1, signal: null, stderr: "Error: EMFILE: too many open files" }, /limit of 8192 open files per process\.$/],
   ])("a child stopped at a limit (%s) ends the run with that limit in words", async (_name, end, why) => {
-    const { spawnFn } = fakeSpawn(end);
+    const { launcher } = fakeSpawn(end);
     const { events } = await collectRun(
       runHarnessProcess({
         req: request({ processLimits: LIMITS }),
         prepared: prepared(["claude"]),
         name: "claude",
         map: () => [],
-        spawnFn,
+        launcher,
       }),
     );
     const last = events.at(-1);
@@ -193,9 +137,9 @@ describe("process limits on a harness child", () => {
 
   it("a crash with no sign of a limit, or a run without limits, reads as before", async () => {
     for (const req of [request({ processLimits: LIMITS }), request()]) {
-      const { spawnFn } = fakeSpawn({ code: 3, signal: null, stderr: "kaboom" });
+      const { launcher } = fakeSpawn({ code: 3, signal: null, stderr: "kaboom" });
       const { events } = await collectRun(
-        runHarnessProcess({ req, prepared: prepared(["claude"]), name: "claude", map: () => [], spawnFn }),
+        runHarnessProcess({ req, prepared: prepared(["claude"]), name: "claude", map: () => [], launcher }),
       );
       expect(events.at(-1)).toEqual({
         kind: "error",

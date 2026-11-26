@@ -6,7 +6,8 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { dropPrivileges, probeChildCaps } from "@polvo/kernel/harness";
+import { createLocalLauncher } from "@polvo/kernel/harness";
+import { dropPrivileges, probeChildCaps } from "@polvo/kernel/testing";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {
@@ -15,12 +16,14 @@ import {
   REFUSED_PORT_CANDIDATES,
   allowedBy,
   allowedPorts,
+  ISOLATION_NONE_REASON,
+  NOT_IN_CONTAINER_REASON,
+  SELF_TEST_NOT_PASSED_REASON,
   canonicalAddress,
-  computerSelfTestPassed,
   createIsolationSelfTest,
   databaseEndpoint,
   defaultIsolationProbes,
-  isolationProven,
+  isolationProof,
   parseConnectLine,
   parseReadLine,
   parseReadableFiles,
@@ -30,10 +33,14 @@ import {
   parseResolvConf,
   procNetAddress,
 } from "../../src/isolation/index.js";
+// The two halves of `isolationProof`, private to the folder and its tests.
+import { computerSelfTestPassed, isolationProven } from "../../src/isolation/self-test.js";
+import { hostAutonomy } from "../../src/runs/autonomy.js";
 import type {
   ConnectOutcome,
   IsolationProbes,
   IsolationReport,
+  IsolationSelfTest,
   ProbeListener,
 } from "../../src/isolation/index.js";
 
@@ -1168,7 +1175,140 @@ describe("isolationProven", () => {
   });
 });
 
-describe("real probes through a stub setpriv", () => {
+// What the launcher's capabilities say (01-launcher spec, 2e): the same yes or no as the two
+// predicates in every case they are tested on above, and for isolation the exact sentence the
+// autonomy gate showed for each host cause before the gates read capabilities.
+describe("isolationProof", () => {
+  const ok = { ok: true, reason: null };
+  const passed = {
+    report: (): IsolationReport => ({
+      status: "passed",
+      ran: true,
+      ranAt: "x",
+      passed: true,
+      probeUid: 61001,
+      reason: null,
+      lines: ISOLATION_CHECK_IDS.map((id) => ({ id, name: "", ok: true, reason: "" })),
+    }),
+  };
+  const partial = {
+    report: (): IsolationReport => ({ ...passed.report(), lines: [{ id: "child-caps", name: "", ok: true, reason: "" }] }),
+  };
+  const failed = {
+    report: (): IsolationReport => ({ ...passed.report(), status: "failed", passed: false }),
+  };
+  const notRun = createIsolationSelfTest({ config: CONTAINER, probeAs: RUN_AS, egressPort: 4422, probes: holding() });
+
+  it("words each host cause as the autonomy gate always has", () => {
+    expect(ISOLATION_NONE_REASON).toBe(
+      "This server runs agents without isolation (POLVO_ISOLATION=none), so they always ask.",
+    );
+    expect(NOT_IN_CONTAINER_REASON).toBe(
+      "This server does not run in polvo's workspace container, so agents always ask.",
+    );
+    expect(SELF_TEST_NOT_PASSED_REASON).toBe(
+      "The isolation self-test has not passed on this server (polvo verify), so agents always ask.",
+    );
+  });
+
+  it.each([
+    ["users", true, passed, null],
+    ["users", true, partial, SELF_TEST_NOT_PASSED_REASON],
+    ["users", true, failed, SELF_TEST_NOT_PASSED_REASON],
+    ["users", true, notRun, SELF_TEST_NOT_PASSED_REASON],
+    ["users", true, null, SELF_TEST_NOT_PASSED_REASON],
+    ["users", false, passed, NOT_IN_CONTAINER_REASON],
+    ["users", undefined, passed, NOT_IN_CONTAINER_REASON],
+    ["users", false, null, NOT_IN_CONTAINER_REASON],
+    ["none", true, passed, ISOLATION_NONE_REASON],
+    ["none", false, passed, ISOLATION_NONE_REASON],
+    ["none", undefined, null, ISOLATION_NONE_REASON],
+  ] as const)("isolation %s, container %s: as isolationProven, with its reason", (isolation, workspaceContainer, test, reason) => {
+    const config = { isolation, workspaceContainer };
+    const want = isolationProven(config, test);
+    expect(want).toBe(reason === null);
+    expect(isolationProof(config, test).isolation).toEqual(want ? ok : { ok: false, reason });
+  });
+
+  it("computer: as computerSelfTestPassed, naming what did not pass, and never ok without isolation", async () => {
+    const all = COMPUTER_CHECK_IDS.join(", ");
+    expect(isolationProof(CONTAINER, null).computer).toEqual({
+      ok: false,
+      reason: `The computer self-test has not passed on this server (polvo verify): isolation, ${all}.`,
+    });
+    const plain = selfTest(holding());
+    await plain.run();
+    expect(isolationProof(CONTAINER, plain)).toEqual({
+      isolation: ok,
+      computer: { ok: false, reason: `The computer self-test has not passed on this server (polvo verify): ${all}.` },
+    });
+    const t = computerTest(holding());
+    await t.run();
+    expect(isolationProof(CONTAINER, t)).toEqual({ isolation: ok, computer: ok });
+    expect(computerSelfTestPassed(CONTAINER, t).passed).toBe(true);
+    expect(isolationProof({ ...CONTAINER, isolation: "none" }, t)).toEqual({
+      isolation: { ok: false, reason: ISOLATION_NONE_REASON },
+      computer: { ok: false, reason: "The computer self-test has not passed on this server (polvo verify): isolation." },
+    });
+    const broken = computerTest(holding({ childCaps: () => Promise.resolve({ ...CLEAN, CapEff: "1" }) }));
+    await broken.run();
+    expect(isolationProof(CONTAINER, broken)).toEqual({
+      isolation: { ok: false, reason: SELF_TEST_NOT_PASSED_REASON },
+      computer: { ok: false, reason: "The computer self-test has not passed on this server (polvo verify): isolation." },
+    });
+  });
+
+  it("the gates answer as they did before over every host: the host half and the computer line", async () => {
+    // Before 2e, as runs/autonomy.ts `hostAutonomy` read the self-test, and runs/request.ts the
+    // computer line. Kept here as the reference the capabilities must match.
+    const before = (
+      config: { isolation: "users" | "none"; workspaceContainer?: boolean; autonomyOff: boolean },
+      test: Pick<IsolationSelfTest, "report"> | null,
+    ): string | null => {
+      if (config.autonomyOff) return "Work without asking is switched off on this server (POLVO_AUTONOMY).";
+      if (config.isolation !== "users")
+        return "This server runs agents without isolation (POLVO_ISOLATION=none), so they always ask.";
+      if (config.workspaceContainer !== true)
+        return "This server does not run in polvo's workspace container, so agents always ask.";
+      if (!isolationProven(config, test))
+        return "The isolation self-test has not passed on this server (polvo verify), so agents always ask.";
+      return null;
+    };
+    const withComputer = computerTest(holding());
+    await withComputer.run();
+    const tests = [passed, partial, failed, notRun, null, withComputer];
+    let n = 0;
+    for (const isolation of ["users", "none"] as const)
+      for (const workspaceContainer of [true, false, undefined])
+        for (const autonomyOff of [false, true])
+          for (const test of tests) {
+            const config = { isolation, workspaceContainer, autonomyOff };
+            const caps = isolationProof(config, test);
+            expect(hostAutonomy(config, caps)).toBe(before(config, test));
+            for (const computerOn of [false, true])
+              expect(computerOn && caps.computer.ok).toBe(
+                computerOn && computerSelfTestPassed(config, test).passed,
+              );
+            n++;
+          }
+    expect(n).toBe(2 * 3 * 2 * tests.length);
+  });
+
+  it("reads the latest report each time: a re-run that fails takes the proof back", async () => {
+    let caps = { ...CLEAN };
+    const t = computerTest(holding({ childCaps: () => Promise.resolve(caps) }));
+    const proof = () => isolationProof(CONTAINER, t);
+    expect(proof().isolation).toEqual({ ok: false, reason: SELF_TEST_NOT_PASSED_REASON });
+    await t.run();
+    expect(proof()).toEqual({ isolation: ok, computer: ok });
+    caps = { ...CLEAN, CapBnd: "1" };
+    await t.run();
+    expect(proof().isolation).toEqual({ ok: false, reason: SELF_TEST_NOT_PASSED_REASON });
+    expect(proof().computer.ok).toBe(false);
+  });
+});
+
+describe("real probes through a launcher with a stub setpriv", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "polvo-isolation-"));
   const calls = path.join(dir, "calls.log");
   /** Logs its arguments, skips to `--` and runs the rest as this user: no drop, no firewall. */
@@ -1188,6 +1328,8 @@ describe("real probes through a stub setpriv", () => {
     chmodSync(f, 0o755);
     return f;
   };
+  /** A local launcher whose privilege drop is `setpriv`, a stub here. */
+  const through = (setpriv: string) => createLocalLauncher({ bins: { setpriv } });
   let egress: Server;
   afterAll(() => {
     egress?.close();
@@ -1202,10 +1344,10 @@ describe("real probes through a stub setpriv", () => {
       config: CONTAINER,
       probeAs: RUN_AS,
       egressPort,
-      probeOptions: { setprivBin: passThrough },
-      // The real `probeChildCaps`, through a stub that prints a clean status (no /proc here).
+      probeOptions: { launcher: through(passThrough) },
+      // The kernel's `probeChildCaps`, through a stub that prints a clean status (no /proc here).
       probes: {
-        childCaps: (runAs) => probeChildCaps(runAs, { setprivBin: capsStub(ZERO) }),
+        childCaps: (runAs) => probeChildCaps(runAs, { launcher: through(capsStub(ZERO)) }),
         // Loopback, so the test never touches this machine's real resolver or the network.
         nameservers: () => Promise.resolve(["127.0.0.1"]),
         // Kept off this machine's network: no gateway, so that line fails without a packet.
@@ -1254,14 +1396,14 @@ describe("real probes through a stub setpriv", () => {
       config: CONTAINER,
       probeAs: RUN_AS,
       egressPort: null,
-      probeOptions: { setprivBin: capsStub("00000000000001e1") },
+      probeOptions: { launcher: through(capsStub("00000000000001e1")) },
     });
     const r = await t.run();
     expect(lineOf(r, "child-caps").reason).toMatch(/still holds capabilities: CapInh=0+1e1/);
   });
 
   it("the read and walk probes run through the drop and report without reading content", async () => {
-    const probes = defaultIsolationProbes({ setprivBin: passThrough });
+    const probes = defaultIsolationProbes({ launcher: through(passThrough) });
     const mine = path.join(dir, "mine.txt");
     writeFileSync(mine, "SECRET=do-not-print\n");
     expect(await probes.readAs(RUN_AS, mine, 3000)).toEqual({ kind: "read" });

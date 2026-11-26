@@ -5,6 +5,7 @@ import type { CheckoutStatus, Workspaces } from "@polvo/workspaces";
 import type { EngineApprovals } from "../../approvals/index.js";
 import type { EngineAudit } from "../../audit/index.js";
 import type { Spaces } from "../../core/context.js";
+import type { PullRequestProposals } from "../../extension/index.js";
 import type { SecretRedactor } from "../../redact/index.js";
 import type { CredentialStore } from "../../secrets/index.js";
 import type { IsComputerRun } from "../adopt.js";
@@ -40,8 +41,8 @@ export interface PrBinding {
   /**
    * The owner's "Open a pull request" makes a proposal and this card approves it (pr-proposals
    * design 2.3): approving the card is `proposals.decide("approve")` for `tipSha`, `title` and
-   * `body`. Absent on a "Push branch" card, a card of an extra folder, and cards made before
-   * proposals.
+   * `body`. Absent on a "Push branch" card, a card of an extra folder, a card made with no
+   * proposals registered (`pullRequests`), and cards made before proposals.
    */
   proposalId?: string;
   /** The proposal's text version when the card was made (title, body and draft). */
@@ -70,6 +71,8 @@ export interface SessionActionsDeps {
    * `commitRef` then adopts the agent's commits first. Absent: never (standard runs).
    */
   isComputerRun?: IsComputerRun;
+  /** The registered proposals, read at each call. Absent or null: plain cards only. */
+  pullRequests?: () => PullRequestProposals | null;
 }
 
 /** One folder of a chat, against its base branch (`GET /sessions/:id/freshness`). */

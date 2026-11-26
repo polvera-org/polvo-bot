@@ -19,9 +19,10 @@ import { useSpaceQuery } from "./hooks";
 import { spaceKey } from "./queryClient";
 
 /**
- * The agent's computer, read-only (agent-computer design 8.5 and 10; the API's `routes/work.ts`
- * and `routes/runs.ts`). Nothing here changes anything: the host keeps these rows from GitHub and
- * from the egress proxy, and any member of the space may read them.
+ * The agent's computer, read-only (agent-computer design 8.5 and 10; the API's
+ * `modules/work/work.routes.ts` and `modules/runs/runs.routes.ts`). Nothing here changes anything:
+ * the host keeps these rows from GitHub and from the egress proxy, and any member of the space may
+ * read them.
  *
  * - `GET /api/threads/:id/work` → `{ items }`: the chat's folders with pushed or unpushed work,
  *   then its children's. The Work strip.

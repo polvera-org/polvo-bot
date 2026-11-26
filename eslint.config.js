@@ -89,6 +89,23 @@ const healthRatchet = [
   { files: ["packages/pages/src/{markup,tar,validate}.ts"], rules: { complexity: "off" } },
 ];
 
+// ---------- no spawn outside the launcher (docs/plans/project-structure/01-launcher.spec.md) ----------
+//
+// Every process polvo starts goes through a `Launcher` (@polvo/kernel/harness); only the local
+// launcher (packages/kernel/src/harness/local/) imports node:child_process. A local rule, not
+// no-restricted-imports: a later block setting that rule would replace dbBoundary's options.
+// The local launcher's own pieces (dropPrivileges, spawnHarness, ...) are not exported by
+// @polvo/kernel/harness, so the typecheck refuses them; no file is exempt from the rule.
+const NO_SPAWN = { modules: ["node:child_process", "child_process", "node:cluster", "execa"] };
+// Exported for eslint-rules/index.test.mjs, which lints probe files with it.
+export const noSpawn = [
+  {
+    files: ["apps/api/src/**/*.ts", "packages/**/src/**/*.ts"],
+    ignores: ["packages/kernel/src/harness/local/**", "**/src/testing/**", "packages/ui/**"],
+    rules: { "polvo/no-spawn": ["error", NO_SPAWN] },
+  },
+];
+
 // ---------- health policy (docs/plans/health.design.md, 1.7 and 4.3) ----------
 //
 // The repository's own rules (eslint-rules/). Errors: every health step cleared its paths, and
@@ -111,6 +128,7 @@ const healthPolicy = [
   { files: ["packages/base/src/**/*.ts"], rules: { "polvo/no-helper-copies": "off" } },
   // The process entry and the ops CLI read the environment by design (design 1.7).
   { files: ["apps/api/src/main.ts", "apps/api/src/ops/cli.ts"], rules: { "polvo/no-process-env": "off" } },
+  ...noSpawn,
 ];
 
 // ---------- database boundary ----------
@@ -164,15 +182,31 @@ const DRIVER_SPECIFIER = String.raw`/^(pg|node:sqlite|sqlite-vec|better-sqlite3|
 // Specifiers that name nothing but a driver: banned as any string, so `const m = "node:sqlite";
 // await import(m)` is caught too. ("pg" alone is too short to ban as any string.)
 const DRIVER_NAME = String.raw`/^(node:sqlite|sqlite-vec|better-sqlite3|kysely|drizzle-orm)([^\w-].*)?$/`;
-const TESTING = {
-  name: "@polvo/db/testing",
-  message: "@polvo/db/testing is for tests: production code goes through repositories and usecases.",
-};
-const banDrivers = (keys, extraPaths = []) => [
+// Test-only entries production sources never import.
+const TESTING = [
+  {
+    name: "@polvo/db/testing",
+    message: "@polvo/db/testing is for tests: production code goes through repositories and usecases.",
+  },
+  {
+    name: "@polvo/kernel/testing",
+    message:
+      "@polvo/kernel/testing is for tests: its fakes and the launcher's internals (dropPrivileges, spawnHarness, withRunUser) never run in production. Start a process through the Launcher.",
+  },
+];
+// Every other package's testing entry (`@polvo/pages/testing`, `@polvo/plugin-slack/testing`):
+// the two above keep their own message.
+const TESTING_PATTERNS = [
+  {
+    group: ["@polvo/*/testing", ...TESTING.map((t) => `!${t.name}`)],
+    message: "A package's testing entry is for tests: its fakes never run in production.",
+  },
+];
+const banDrivers = (keys, extraPaths = [], extraPatterns = []) => [
   DB_LEVEL,
   {
     paths: [...keys.flatMap((k) => DRIVER[k].paths ?? []), ...extraPaths],
-    patterns: keys.flatMap((k) => DRIVER[k].patterns ?? []),
+    patterns: [...keys.flatMap((k) => DRIVER[k].patterns ?? []), ...extraPatterns],
   },
 ];
 const NO_SQL_OUTSIDE_DB = [
@@ -229,17 +263,27 @@ export const dbBoundary = [
       "no-restricted-syntax": NO_SQL_OUTSIDE_DB,
     },
   },
-  // Production sources: no `@polvo/db/testing` (its generic row helpers bypass the repositories).
+  // Production sources: no `@polvo/db/testing` (its generic row helpers bypass the repositories),
+  // no `@polvo/kernel/testing` (fakes, and the launcher's internals exported for tests), and no
+  // other package's testing entry. A package's own testing entry (`src/testing.ts`, `src/testing/`)
+  // is test code: `@polvo/acp/testing` builds on the kernel's.
   {
     files: ["apps/*/src/**/*.{ts,tsx}", "packages/**/src/**/*.{ts,tsx}"],
-    ignores: ["packages/db/**", "**/*.test.{ts,tsx}", "**/test/**"],
-    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS, [TESTING]) },
+    ignores: [
+      "packages/db/**",
+      "**/*.test.{ts,tsx}",
+      "**/test/**",
+      "packages/acp/src/testing.ts",
+      "**/src/testing.ts",
+      "**/src/testing/**",
+    ],
+    rules: { "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING, TESTING_PATTERNS) },
   },
   {
     files: ["packages/db/src/**/*.ts"],
     ignores: ["packages/db/src/testing.ts"],
     rules: {
-      "no-restricted-imports": banDrivers(ALL_DRIVERS, [TESTING]),
+      "no-restricted-imports": banDrivers(ALL_DRIVERS, TESTING, TESTING_PATTERNS),
       "no-restricted-syntax": NO_DRIVER_CALLS,
     },
   },
@@ -259,6 +303,61 @@ export const dbBoundary = [
     files: ["packages/db/src/sqlite/**/*.ts"],
     rules: { "no-restricted-imports": banDrivers(["drizzle", "pg"]), "no-restricted-syntax": "off" },
   },
+];
+
+// ---------- engine areas (docs/plans/project-structure/02-engine-boundaries.spec.md) ----------
+//
+// The folders of packages/engine/src are areas, each in one group, and a group imports only the
+// groups in its `may` (and its own, unless it is in `alone`). The core never imports a product
+// area, so the product layer can leave the package. A local rule, not no-restricted-imports: it
+// resolves the file an import names, fails on a folder in no group, and replaces no other rule's
+// options. eslint-rules/engine-areas.test.mjs holds this list to the disk and to the real imports.
+export const ENGINE_AREAS = {
+  root: "packages/engine/src",
+  package: "@polvo/engine",
+  groups: {
+    safety: ["secrets", "redact", "budget", "egress"],
+    environment: ["sandbox", "isolation", "computer", "testdb"],
+    core: [
+      "core", "events", "routing", "approvals", "audit", "extension", "tools", "runs",
+      "threads", "sessions", "intake", "recovery", "work", "compose",
+      "publish.ts", "workspaces-service.ts",
+    ],
+    product: ["delegation", "orchestration", "proposals", "checks", "queue"],
+    "harness-ops": ["harness-install", "harness-login"],
+    entry: ["index.ts"],
+  },
+  may: {
+    safety: [],
+    environment: ["safety"],
+    core: ["safety", "environment"],
+    product: ["safety", "environment", "core"],
+    "harness-ops": ["safety"],
+    entry: ["safety", "environment", "core", "product", "harness-ops"],
+  },
+  /** Groups whose areas do not import each other either. */
+  alone: ["safety"],
+  /**
+   * One line per accepted import (file to file, under root), with the reason. A new line is a
+   * reviewed change; the test fails on a line no import needs, and on a line from the core or
+   * safety (those never get one). `until`: the change that removes a temporary line; a line
+   * without one stays until Sandcrab.
+   */
+  except: [
+    // The run environment and harness operations into the core: accepted, not inverted.
+    { from: "sandbox/index.ts", to: "core/context.ts", why: "EngineConfig and SpaceRuntime types; a local slice would be a second type to keep in step" },
+    { from: "sandbox/index.ts", to: "core/errors.ts", why: "the engine's error type; core/errors.ts imports @polvo/base only" },
+    { from: "isolation/ports.ts", to: "core/context.ts", why: "the EngineConfig type; most of isolation/ goes with Sandcrab" },
+    { from: "isolation/self-test.ts", to: "core/context.ts", why: "the EngineConfig type; most of isolation/ goes with Sandcrab" },
+    { from: "isolation/ports.ts", to: "runs/slots.ts", why: "the run slots' port numbers; most of isolation/ goes with Sandcrab" },
+    { from: "computer/broker.ts", to: "audit/index.ts", why: "the EngineAudit type; audit/ imports one type of redact/ and nothing else" },
+    { from: "testdb/index.ts", to: "runs/index.ts", why: "the EnvProvider type: testdb is an env provider for runs" },
+    { from: "harness-login/file.ts", to: "runs/harness-state.ts", why: "ensureHarnessState; the ownership work in this file goes with Sandcrab" },
+    { from: "harness-login/file.ts", to: "runs/untrusted-home.ts", why: "defaultHomeOps; runs/untrusted-home.ts is on Sandcrab's deleted list" },
+  ],
+};
+export const engineAreas = [
+  { files: ["packages/engine/src/**/*.ts"], rules: { "polvo/engine-areas": ["error", ENGINE_AREAS] } },
 ];
 
 export default tseslint.config(
@@ -398,4 +497,5 @@ export default tseslint.config(
   ...healthRatchet,
   ...healthPolicy,
   ...dbBoundary,
+  ...engineAreas,
 );

@@ -106,7 +106,7 @@ describe.skipIf(!reachable)("pull request tools", () => {
   let db: TestDb;
   let t: Crew;
   let restore: () => void;
-  const p = (): Proposals => t.engine.internals.actions.proposals;
+  const p = (): Proposals => t.orch.proposals;
   const by = () => ({ userId: t.ownerId });
   /** What a card shows now: its commit and its text version. */
   const seenOf = (v: { tipSha: string; textVersion: string }) => ({ tipSha: v.tipSha, textVersion: v.textVersion });
@@ -237,7 +237,7 @@ describe.skipIf(!reachable)("pull request tools", () => {
       agentId: agent.id,
       checkoutPath: t.dataDir,
     } as unknown as RunScope;
-    const tools = proposalTools(t.engine);
+    const tools = proposalTools(t.engine, { proposals: t.orch.proposals });
     expect(tools.map((x) => x.name)).toEqual(expect.arrayContaining(TOOLS));
     for (const tool of tools) {
       expect(await tool.available?.(scope), tool.name).toBe(true);

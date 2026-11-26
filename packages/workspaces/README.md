@@ -127,14 +127,16 @@ configured in its own `.git/config`, as the harness user only.
 
 Pure helpers: `slugify` (re-exported from `@polvo/base`), `isSensitivePath`, `ciConfigPaths`,
 `assertPushable`, `pushRefspec`, `classifyRemoteUrl`, `stripUserInfo`, `parseGithubRemote`,
-`compareUrl`, `sniffImage`, `privilegedCommand`, `buildGitEnv`.
+`compareUrl`, `sniffImage`, `buildGitEnv`.
 
 `hostGit(cwd, args, { home?, path?, timeoutMs?, ok? })` runs git in a host folder that is neither a
 mirror nor a checkout (the owner's project folder, a new empty project), with the same hardened env
 as every other git call here: no system or global config, no hooks, no prompt. `home` and `path`
-replace `HOME` and `PATH` so git is found where the host has it. An exit code not in `ok`
+replace `HOME` and `PATH` so git is found where the host has it; git is looked up on that `PATH`
+before the start, because the launcher refuses a bare program name when `PATH` reaches into
+`HOME`. An exit code not in `ok`
 (default `[0]`) throws `WorkspaceError("git")`. The API's settings routes use it
-(`apps/api/src/settings/folders.ts`) with the host's `HOME` and `PATH` from its config.
+(`apps/api/src/modules/settings/folders.ts`) with the host's `HOME` and `PATH` from its config.
 
 ## Security notes
 
@@ -152,6 +154,13 @@ replace `HOME` and `PATH` so git is found where the host has it. An exit code no
 - Writes inside an agent-writable folder (`.polvo/` dirs, the memory link, attachments) run as the
   harness user. With `runAs: null` the attachment writer refuses symlinks on the way and opens the
   file with `O_EXCL | O_NOFOLLOW`.
+- Every git and file command starts through the launcher (`launcher.exec` from
+  `@polvo/kernel/harness`; the bound one, or the `launcher` option of `createWorkspaces`), as the
+  harness user when `runAs` is set and as the app otherwise. The launcher holds the harness user
+  for the command's life, so the engine's sweep of a space's run user never stops it. Each command
+  leads its own process group: at its timeout (60 s by default), past its stdout cap (64 MB by
+  default) and when it exits, the whole group is killed, so nothing a command left in the
+  background outlives it.
 - Every git child gets an env built from scratch (never `process.env`): `GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM`, `GIT_ATTR_NOSYSTEM`, no prompts, `GIT_ASKPASS`/`GIT_SSH_COMMAND` set to
   `false` unless a credential is in use, `GIT_PAGER=cat`, `GIT_EDITOR=false`,
@@ -220,7 +229,11 @@ replace `HOME` and `PATH` so git is found where the host has it. An exit code no
 
 Not verifiable here (one OS user, no `setpriv`), to check on the homelab:
 
-- `setpriv` exists only on Linux; on macOS `runAs` must be null. The flags follow architecture 14.2.
+- `setpriv` exists only on Linux; on macOS `runAs` must be null. The local launcher builds the
+  command line (`packages/kernel/src/harness/local/privileges.ts`); its flags follow architecture
+  14.2. The tests here pass `createLocalLauncher({ bins: { setpriv } })` with a stand-in that runs
+  the command as the test's own user; the real drop is tested in the workspace container
+  (`packages/engine/test/isolation/`).
 - The harness user must pass git's ownership check: `safe.directory` for the mirror (owned by
   `polvo`) is set on every harness-user command (git 2.45.1, and 2.39.4 in the older lines, refuses
   local clones of repos owned by another user, CVE-2024-32004). Over the local transport git starts

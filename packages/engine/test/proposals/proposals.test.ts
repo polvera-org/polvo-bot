@@ -120,7 +120,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
   let t: Crew;
   let opened: OpenPrInput[] = [];
   let restore: () => void;
-  const p = (): Proposals => t.engine.internals.actions.proposals;
+  const p = (): Proposals => t.orch.proposals;
   const by = () => ({ userId: t.ownerId });
   /** What a card shows now: its commit and its text version. */
   const seenOf = (v: { tipSha: string; textVersion: string }) => ({ tipSha: v.tipSha, textVersion: v.textVersion });
@@ -408,6 +408,20 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     // An open proposal is not rejected by a denied update: it stays open with its commits unpushed.
     await t.settle();
     expect(await p().get(t.space, proposalId)).toMatchObject({ state: "open", unpushed: true });
+  });
+
+  it("denying the card of a proposal that waits rejects it; nothing is pushed", async () => {
+    const remote = await withRemote();
+    const { threadId } = await rootChat();
+    const s = await ensureCurrentSegment(t.space, threadId);
+    await t.engine.sessions.commit(t.space, s.id, { message: "docs: root", by: by() });
+    const asked = await t.engine.sessions.requestPr(t.space, s.id, { title: "Denied", body: "", by: by() });
+    const card = await t.engine.approvals.get(t.space, asked.approvalId);
+    const proposalId = (card.binding as { proposalId: string }).proposalId;
+    expect(await p().get(t.space, proposalId)).toMatchObject({ state: "proposed" });
+    await t.engine.approvals.decide(t.space, asked.approvalId, "deny", { userId: t.ownerId, via: "app" });
+    await until(async () => (await p().get(t.space, proposalId))?.state === "rejected", "the rejection");
+    expect(heads(remote)).toBe("");
   });
 
   async function stacked(o: { leadFile?: [string, string] } = {}): Promise<Family> {

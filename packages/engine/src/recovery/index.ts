@@ -6,8 +6,8 @@
 //   for calls left open -> report (stored cost, fresh diff stat) -> run.status failed / restart
 //
 // A harness process the engine recorded for the run and that is still alive (the host crashed
-// without its supervisor killing the tree) is stopped first, after checking it is that process
-// (./processes.ts).
+// without its supervisor killing the tree) is stopped first, by the launcher's `reap`, which
+// checks it is that process (@polvo/kernel/harness, local/reap.ts).
 //
 // Nothing else is touched: checkouts, conversation ids and HOMEs stay, so the owner's next
 // message resumes the same conversation in the same folder. Queued messages stay queued; they do
@@ -23,6 +23,7 @@ import {
   recordThreadActivity,
 } from "@polvo/db";
 import type { Run } from "@polvo/db";
+import type { Launcher } from "@polvo/kernel/harness";
 import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineApprovals } from "../approvals/index.js";
@@ -30,7 +31,6 @@ import type { Spaces } from "../core/context.js";
 import { RunLog } from "../events/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
-import { stopOrphanProcess } from "./processes.js";
 import type { Presence } from "../threads/presence.js";
 
 export interface RecoveryReport {
@@ -54,6 +54,8 @@ export interface RecoveryDeps {
   log: Logger;
   /** Runs this process is executing: never orphans. */
   isLive(runId: string): boolean;
+  /** Stops a leftover harness (`reap`). */
+  launcher: Launcher;
   /** How long a leftover harness gets between SIGTERM and SIGKILL. Default 5 s. */
   killGraceMs?: number;
 }
@@ -84,7 +86,8 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
   /** A harness that outlived the crash is still spending: stop it, if it is certainly that one. */
   async function stopLeftover(run: Run): Promise<void> {
     if (!run.pid || !run.harnessCommand) return;
-    const result = await stopOrphanProcess({
+    const result = await d.launcher.reap({
+      label: `run:${run.id}`,
       pid: run.pid,
       command: run.harnessCommand,
       since: run.createdAt,
@@ -197,6 +200,3 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
     return cancelled.map((a) => a.id);
   }
 }
-
-export { inspectProcess, parseElapsed, stopOrphanProcess } from "./processes.js";
-export type { OrphanProcessResult, ProcessInfo } from "./processes.js";

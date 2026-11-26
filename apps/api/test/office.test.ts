@@ -10,7 +10,7 @@ import { delegationEdgeSchema, officeSchema, spaceSchema } from "@polvo/shared";
 import type { OfficeDto } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { askerOf, officeAgents } from "../src/routes/office.js";
+import { askerOf, officeAgents } from "../src/modules/office/office.routes.js";
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
 import type { World } from "./support/world.js";
 

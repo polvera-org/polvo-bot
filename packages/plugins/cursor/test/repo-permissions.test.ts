@@ -17,8 +17,8 @@ import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
-import { NO_USERNS, PYTHON_BIN, SETPRIV_BIN, type SpawnFn } from "@polvo/kernel/harness";
-import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
+import { NO_USERNS, PYTHON_BIN, createLocalLauncher, type SpawnFn } from "@polvo/kernel/harness";
+import { collectRun, FAKE_CLI_PATH, removeRunDirs, SETPRIV_BIN, tempRunRequest } from "@polvo/kernel/testing";
 
 import { fixedAuth } from "../src/auth.js";
 import { configDirFor } from "../src/files.js";
@@ -228,7 +228,7 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
         });
         return child as never;
       };
-      return { calls, spawnFn };
+      return { calls, launcher: createLocalLauncher({ spawnFn }) };
     };
     const home = "/srv/polvo/homes/s1";
     const files = HOME_EXEC_FILES.map((n) => join(home, ".cursor", n));
@@ -238,8 +238,8 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
     });
 
     it("calls stat through setpriv as the run user, once per file", async () => {
-      const { calls, spawnFn } = statAs(enoent);
-      expect(await homeExecFiles(home, { runAs, spawnFn })).toEqual([]);
+      const { calls, launcher } = statAs(enoent);
+      expect(await homeExecFiles(home, { runAs, launcher })).toEqual([]);
       expect(calls.map((c) => c.args.at(-1))).toEqual(files);
       for (const c of calls) {
         expect(c.bin).toBe(SETPRIV_BIN);
@@ -250,28 +250,28 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
     });
 
     it("a file stat finds is present", async () => {
-      const { spawnFn } = statAs((f) => (f.endsWith("mcp.json") ? { code: 0 } : enoent(f)));
-      expect(await homeExecFiles(home, { runAs, spawnFn })).toEqual([files[0]]);
+      const { launcher } = statAs((f) => (f.endsWith("mcp.json") ? { code: 0 } : enoent(f)));
+      expect(await homeExecFiles(home, { runAs, launcher })).toEqual([files[0]]);
     });
 
     it("refuseConfigDirExec (M1) looks directly inside the folder, the same way", async () => {
       const configDir = "/var/lib/polvo/harness-state/ab/cursor/0123456789abcdef";
       const clean = statAs(enoent);
-      await refuseConfigDirExec(configDir, { runAs, spawnFn: clean.spawnFn });
+      await refuseConfigDirExec(configDir, { runAs, launcher: clean.launcher });
       expect(clean.calls.map((c) => c.args.at(-1))).toEqual(
         HOME_EXEC_FILES.map((n) => join(configDir, n)),
       );
       for (const c of clean.calls) expect(c.bin).toBe(SETPRIV_BIN);
       const planted = statAs((f) => (f.endsWith("hooks.json") ? { code: 0 } : enoent(f)));
       await expect(
-        refuseConfigDirExec(configDir, { runAs, spawnFn: planted.spawnFn }),
+        refuseConfigDirExec(configDir, { runAs, launcher: planted.launcher }),
       ).rejects.toThrow(join(configDir, "hooks.json"));
       const denied = statAs((f) => ({
         code: 1,
         stderr: `/usr/bin/stat: cannot statx '${f}': Permission denied\n`,
       }));
       await expect(
-        refuseConfigDirExec(configDir, { runAs, spawnFn: denied.spawnFn }),
+        refuseConfigDirExec(configDir, { runAs, launcher: denied.launcher }),
       ).rejects.toThrow(/could not check whether .*Permission denied/);
     });
 
@@ -280,11 +280,11 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
         code: 1,
         stderr: `/usr/bin/stat: cannot statx '${f}': Permission denied\n`,
       }));
-      await expect(homeExecFiles(home, { runAs, spawnFn: denied.spawnFn })).rejects.toThrow(
+      await expect(homeExecFiles(home, { runAs, launcher: denied.launcher })).rejects.toThrow(
         /could not check whether .*Permission denied/,
       );
       const crashed = statAs(() => ({ code: 127 }));
-      await expect(homeExecFiles(home, { runAs, spawnFn: crashed.spawnFn })).rejects.toThrow(
+      await expect(homeExecFiles(home, { runAs, launcher: crashed.launcher })).rejects.toThrow(
         /could not check whether .*exit 127/,
       );
     });

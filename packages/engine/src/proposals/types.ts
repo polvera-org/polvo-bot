@@ -219,7 +219,7 @@ export interface ProposalChange {
 
 export type AuditActor = { kind: "owner" | "agent" | "system"; ref?: string | null };
 
-/** What the service needs from the session actions (they create it). */
+/** What the service needs from the session actions (`createProposalExtension` passes them). */
 export interface ProposalSessionOps {
   load(
     space: SpaceRef,
@@ -251,8 +251,6 @@ export interface ProposalSessionOps {
     ref: CheckoutRef,
     o: { slug: string; tipSha: string; pushedBefore: boolean },
   ): Promise<string>;
-  /** Throws `merged_into_lead` for a stacked child its lead merged. */
-  refuseOnMergedChild(space: SpaceRef, session: Session): Promise<void>;
   /**
    * `base..tip` of a folder's mirror, patches redacted (the checkout's `.env` values too, when
    * `checkoutPath` is given) and size-capped: a proposal's "View changes".

@@ -1,12 +1,12 @@
 // The runs area's public types and constants. `runner.ts` re-exports them, so `runs/index.ts` and
 // every importer stay as they are.
-import type { RunNetworkService } from "@polvo/kernel/harness";
 import type {
   Disposable,
   EndReason,
   Grants,
   Harness,
   Origin,
+  RunNetworkService,
   RunOutcome,
   RunService,
   RunState,
@@ -15,6 +15,7 @@ import type {
   StartedRun,
   UpstreamAuth,
 } from "@polvo/kernel";
+import type { Launcher } from "@polvo/kernel/harness";
 import type { Run, Session } from "@polvo/db";
 import type { Release } from "@polvo/workspaces";
 
@@ -191,6 +192,8 @@ export interface SlotInfo {
 
 export interface RunnerDeps {
   deps: EngineDeps;
+  /** `deps.launcher`, resolved: sweeps the space's run user (review N2). */
+  launcher: Launcher;
   spaces: Spaces;
   hub: EventHub;
   scopes: ScopeRegistry;
