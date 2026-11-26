@@ -14,14 +14,13 @@ import {
   createJsonLineParser,
   createLocalLauncher,
   createRunWatchdog,
-  dropPrivileges,
   execCapture,
   failedHandle,
   parseJsonLine,
-  probeChildCaps,
-  spawnHarness,
   type SpawnFn,
 } from "../src/harness/index.js";
+import { dropPrivileges, spawnHarness } from "../src/harness/local/index.js";
+import { probeChildCaps } from "../src/harness/proc.js";
 import { harnessEventSchema, summaryRequest, type RunRequest } from "../src/index.js";
 import {
   FAKE_CLI_PATH,

@@ -10,35 +10,50 @@ plugin, no `@polvo/shared`.
 ## Layout
 
 Each area is a folder under `src/` with its own `index.ts`. `src/index.ts` re-exports each
-folder with one line. A new area adds a folder and a line; it never exports from inside another
-area's folder. Tests live in `test/<area>/`.
+folder with one line. A new area adds a folder, a line and its group in `ENGINE_AREAS`
+(`eslint.config.js`); it never exports from inside another area's folder. Tests live in
+`test/<area>/`.
 
-| Folder           | Step            | What                                                          |
-| ---------------- | --------------- | ------------------------------------------------------------- |
-| `src/secrets/`   | `engine-safety` | Credential storage, envelope encryption, slots                |
-| `src/redact/`    | `engine-safety` | The redactor, streaming redaction, log sinks                  |
-| `src/budget/`    | `engine-safety` | Caps, the cost estimator, the run meter, `Budget`             |
-| `src/egress/`    | `engine-safety` | The CONNECT-only egress proxy and its policy                  |
-| `src/core/`      | `engine-core`   | Config, injected deps, data-dir layout, errors                |
-| `src/events/`    | `engine-core`   | The run event log and the live hub                            |
-| `src/runs/`      | `engine-core`   | `Runs`: start, resume, stop, limits, cost, folding            |
-| `src/threads/`   | `engine-core`   | Threads, segments, commands, compaction, presence             |
-| `src/sessions/`  | `engine-core`   | `Sessions`: working folders and session actions               |
-| `src/tools/`     | `engine-core`   | `Tools`: pipeline, MCP proxy, held calls, `permission`        |
-| `src/approvals/` | `engine-core`   | `Approvals`                                                   |
-| `src/routing/`   | `engine-core`   | The router hook (types only)                                  |
-| `src/intake/`    | `engine-core`   | `Intake`: channel messages                                    |
-| `src/audit/`     | `engine-core`   | `Audit`                                                       |
-| `src/recovery/`  | `engine-core`   | What a restart interrupted                                    |
-| `src/extension/` | `engine-core`   | EXTENSION POINT for host tools and run hooks                  |
-| `src/compose/`   | `engine-core`   | `createEngine`: wires all of the above                        |
-| `src/delegation` | `delegation`    | The `delegate` host tool (registers through `src/extension/`) |
-| `src/orchestration` | `orchestration` | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
-| `src/checks`     | `orchestration` | The folder's check command (`createChecks`)                   |
-| `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
-| `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProof`, the launcher's capabilities it proves (design 9.3) |
-| `src/harness-install` | `workspace-container` | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
-| `src/harness-login` | `workspace-container`, `acp` | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
+Groups import one way, checked by the lint rule `polvo/engine-areas`: safety imports no area,
+not even another safety area; the run environment and harness operations import safety; the core
+imports safety and the run environment, never product or harness operations; product imports
+everything but harness operations. The imports that break this today are listed in `except`
+beside the groups, each with its reason; the core's imports of product are temporary, each
+marked with the change that removes it (`until`).
+
+| Folder | Group | What |
+| --- | --- | --- |
+| `src/secrets/` | safety | Credential storage, envelope encryption, slots |
+| `src/redact/` | safety | The redactor, streaming redaction, log sinks |
+| `src/budget/` | safety | Caps, the cost estimator, the run meter, `Budget` |
+| `src/egress/` | safety | The CONNECT-only egress proxy and its policy |
+| `src/core/` | core | Config, injected deps, data-dir layout, errors |
+| `src/events/` | core | The run event log and the live hub |
+| `src/runs/` | core | `Runs`: start, resume, stop, limits, cost, folding |
+| `src/threads/` | core | Threads, segments, commands, compaction, presence |
+| `src/sessions/` | core | `Sessions`: working folders and session actions |
+| `src/tools/` | core | `Tools`: pipeline, MCP proxy, held calls, `permission` |
+| `src/approvals/` | core | `Approvals` |
+| `src/routing/` | core | The router hook (types only) |
+| `src/intake/` | core | `Intake`: channel messages |
+| `src/audit/` | core | `Audit` |
+| `src/recovery/` | core | What a restart interrupted |
+| `src/work/` | core | The work watcher: `session_work` as GitHub has it, and the sweep of `run_egress` |
+| `src/extension/` | core | EXTENSION POINT for host tools and run hooks |
+| `src/compose/` | core | `createEngine`: wires all of the above |
+| `src/publish.ts` | core | Publishing an agent's fix of an unvetted change (the GitHub plugin's fix checks) |
+| `src/workspaces-service.ts` | core | Workspaces a plugin owns, provided as the `ManagedWorkspaces` service |
+| `src/sandbox/` | run environment | Sandbox slots: repository code (a fix's checks) run as a slot uid in a copy, with a network namespace of its own |
+| `src/isolation/` | run environment | The boot self-test of the walls; `isolationProof`, the launcher's capabilities it proves (design 9.3) |
+| `src/computer/` | run environment | The agent's computer: the credential broker, the tools a computer run is not offered, the egress log |
+| `src/testdb/` | run environment | A test database per run slot (`POLVO_TEST_PG_URL`) |
+| `src/harness-install/` | harness operations | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
+| `src/harness-login/` | harness operations | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
+| `src/delegation/` | product | The `delegate` host tool (registers through `src/extension/`) |
+| `src/orchestration/` | product | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
+| `src/proposals/` | product | Pull request proposals: a chat's branch, pinned at a commit, that goes out once the owner approves it |
+| `src/checks/` | product | The folder's check command (`createChecks`) |
+| `src/queue/` | product | The review queue: everything that waits on the owner, in one ordered list |
 
 Tests that need a database run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Postgres
 from `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run slot provides), and skip

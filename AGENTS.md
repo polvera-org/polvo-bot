@@ -88,13 +88,18 @@ One home for each kind of file. The check named in brackets fails when the rule 
   that moves its subject.
 - **Across packages** import `@polvo/<pkg>` or an entry in its `exports`, never `src/` or `dist/`
   [ESLint]. A new entry is a line in `exports` and in `docs/coding-standards.md`.
+- **A process** starts only through the `Launcher` (`@polvo/kernel/harness`): `execCapture`,
+  `launcher.exec`, `launcher.spawn`. Nothing else imports `node:child_process`. Tests and scripts
+  are exempt. [ESLint `polvo/no-spawn`]
 - **A new package needs a second consumer**, or a dependency rule a folder cannot enforce. Try a
   folder with a check first.
-- **Who may import whom** is written in two places and nowhere else: each `package.json`'s
-  `dependencies`, and the module test above. A new edge is a change to one of them, named in the
+- **Who may import whom** is written in three places and nowhere else: each `package.json`'s
+  `dependencies`, the module test above, and the `polvo/engine-areas` rule for the engine's areas
+  (`ENGINE_AREAS` in `eslint.config.js`). A new edge is a change to one of them, named in the
   commit message.
 - **An exception** is an entry with a one-line reason in the list beside the check (`ALLOWED` in
-  the module test, `EXTRA_DEPENDENTS`). There are no exceptions in prose.
+  the module test, `except` in `ENGINE_AREAS`, `EXTRA_DEPENDENTS`). There are no exceptions in
+  prose.
 - **When you move or rename a file**, fix the scripts, lint blocks and deploy files that name its
   path in the same commit. `node scripts/path-keys.mjs` (part of `pnpm lint:root`) fails on a
   path that matches nothing.

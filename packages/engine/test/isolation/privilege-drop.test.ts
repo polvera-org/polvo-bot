@@ -5,8 +5,8 @@
 // workspace container only (support.ts).
 import { readFile, readdir } from "node:fs/promises";
 
-import { createLocalLauncher, dropPrivileges, execCapture, probeChildCaps, runIdentity } from "@polvo/kernel/harness";
-import { launcherConformance, registerConformance } from "@polvo/kernel/testing";
+import { createLocalLauncher, execCapture, runIdentity } from "@polvo/kernel/harness";
+import { dropPrivileges, launcherConformance, probeChildCaps, registerConformance } from "@polvo/kernel/testing";
 import { describe, expect, it } from "vitest";
 
 import { A, B, IN_CONTAINER, SWEPT, as } from "./support.js";

@@ -13,9 +13,11 @@ import type {
 } from "../points/harness.js";
 import { currentLauncher } from "./bound.js";
 import { linesOf, parseJsonLine } from "./jsonl.js";
-import { launchSpecOf } from "./launch-spec.js";
+import { binOutsideHomeError, launchSpecOf } from "./launch-spec.js";
 import type { LaunchHandle, Launcher } from "./launcher.js";
-import { binOutsideHomeError, describeLimitStop, eventQueue, type ProcExit } from "./proc.js";
+import type { ProcExit } from "./local/index.js";
+import { describeLimitStop } from "./proc.js";
+import { eventQueue } from "./queue.js";
 
 export interface ProcessRunOptions {
   req: RunRequest;

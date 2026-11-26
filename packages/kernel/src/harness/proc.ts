@@ -8,10 +8,6 @@ import { HOST, runIdentity, type Launcher } from "./launcher.js";
 import type { ProcExit } from "./local/index.js";
 import type { ProcessLimits, RunAs } from "../points/harness.js";
 
-export { binOutsideHomeError } from "./launch-spec.js";
-export { eventQueue, type EventQueue } from "./queue.js";
-export type { ProcExit } from "./local/index.js";
-
 const GIB = 1024 ** 3;
 const amount = (bytes: number) =>
   bytes % GIB === 0 ? `${bytes / GIB} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`;

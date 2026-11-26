@@ -17,8 +17,7 @@ import {
  * Refuses a bare binary name when the child's PATH has a folder inside its HOME (G4). A computer
  * run puts tool homes on PATH, and HOME is shared with the space's untrusted runs, so a name looked
  * up there could be a program a run planted. Harness CLIs come from `/opt/polvo-harness` by
- * absolute path. Returns the reason, or null when `bin` is safe to start. Moved from proc.ts,
- * which re-exports it.
+ * absolute path. Returns the reason, or null when `bin` is safe to start. Moved from proc.ts.
  */
 export function binOutsideHomeError(bin: string, env: Record<string, string>): string | null {
   if (isAbsolute(bin)) return null;

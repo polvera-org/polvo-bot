@@ -80,7 +80,9 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
   Codex and Antigravity plugins also import `acp`; the GitHub plugin imports `db`,
   `automations` and `shared`; the research plugin imports `db`, `automations` and `web-tools`.
 - `engine` imports `kernel`, `db` and `workspaces`. It does not import Fastify, a plugin or
-  `shared`.
+  `shared`. Inside it, areas import one way by group:
+  [coding-standards.md](coding-standards.md#module-layout) has the rule, `polvo/engine-areas`
+  checks it.
 - `automations` imports `kernel`, `db` and `shared`; `pages` imports `kernel`, `db` and
   `site-kit`. They reach the engine only through the kernel's service keys.
 - `shared` and `router` import `zod` and `base` only.

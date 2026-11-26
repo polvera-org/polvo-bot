@@ -61,6 +61,10 @@ should.
 - Larger packages are split by area: a folder with its own `index.ts`, re-exported from
   `src/index.ts` with one line (`packages/engine/src/`). An area never exports from inside another
   area's folder.
+- The engine's areas are in five groups that import one way: safety imports no area; the run
+  environment and harness operations import safety; the core imports safety and the run
+  environment, never product. Product imports all but harness operations; `src/index.ts` re-exports them all. `ENGINE_AREAS` in
+  `eslint.config.js` lists them, with each accepted exception (`except`) and its reason.
 - A new package needs a second consumer, or a dependency rule that a folder cannot enforce. A
   folder with a check comes first.
 - When a file moves, the scripts and lint blocks that name its path change in the same commit.
@@ -207,8 +211,8 @@ Signatures are in the [base README](../packages/base/README.md).
 ## The `polvo/*` lint rules
 
 `eslint-rules/index.js` is a local ESLint plugin, registered as `polvo` in `eslint.config.js`. Its
-four rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packages/ui`, not
-`src/testing/**`):
+rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packages/ui`, not
+`src/testing/**`), except `polvo/engine-areas`, which covers `packages/engine/src` only:
 
 | Rule | Reports |
 | --- | --- |
@@ -216,8 +220,12 @@ four rules are errors in `apps/api/src/**` and `packages/**/src/**` (not `packag
 | `polvo/log-shape` | a message built with `${}` or `+`; `err`, `error` or `reason` set to `errorMessage(…)`, `String(…)`, `.message`, a redacted copy or an `instanceof Error` conditional; a caught error under `error` or `reason` instead of `err` |
 | `polvo/no-helper-copies` | a local `errorMessage`, `errorText`, `errText`, `sleep`, `isRecord`, `isObject` or `sha256Hex`; `x instanceof Error ? x.message : …`; `new Promise((r) => setTimeout(r, …))`; a one-shot `createHash("sha256")…digest("hex")` |
 | `polvo/no-process-env` | `process.env` outside `apps/api/src/main.ts` and `apps/api/src/ops/cli.ts` |
+| `polvo/engine-areas` | an import, `export … from`, `import()` or `import("…").T` from one engine area into another that its group may not import (`ENGINE_AREAS`) and that `except` does not list; an area in no group |
+| `polvo/no-spawn` | an import, `export … from`, `import()` or `require()` of `node:child_process`, `child_process`, `node:cluster` or `execa`, and `process.kill` of a process group (`-pid`), outside the local launcher (`packages/kernel/src/harness/local/`) |
 
-Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
+Their tests are `eslint-rules/index.test.mjs`, and `eslint-rules/engine-areas.test.mjs`, which
+holds `ENGINE_AREAS` to the folders on disk and its `except` list to the real imports. `pnpm lint`
+runs them (`lint:root`).
 
 ## Tests
 
@@ -292,6 +300,11 @@ Their tests are `eslint-rules/index.test.mjs`, run by `pnpm lint` (`lint:root`).
   its repositories and usecases; their tests use `@polvo/db/testing`. ESLint and
   `scripts/db-boundary.mjs` fail the build otherwise.
 - Plugins do not own migrations: every table is in the tenant schema folder.
+- **The process boundary:** nothing starts a process except through the
+  `Launcher` (`@polvo/kernel/harness`): `execCapture`, `launcher.exec`, `launcher.spawn`. Only
+  the local launcher (`packages/kernel/src/harness/local/`) imports `node:child_process`; the
+  local rule `polvo/no-spawn` fails the build anywhere else. Tests and scripts are exempt.
+  [patterns.md](patterns.md#run-a-command) has the recipe.
 
 The full conventions are in the [db README](../packages/db/README.md).
 

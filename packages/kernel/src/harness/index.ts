@@ -35,16 +35,9 @@ export {
   type LocalLauncher,
   type LocalLauncherOptions,
 } from "./local/index.js";
-export {
-  binOutsideHomeError,
-  describeLimitStop,
-  eventQueue,
-  execCapture,
-  probeChildCaps,
-  type EventQueue,
-  type ExecResult,
-  type ProcExit,
-} from "./proc.js";
+export { describeLimitStop, execCapture, type ExecResult } from "./proc.js";
+export { binOutsideHomeError } from "./launch-spec.js";
+export { eventQueue, type EventQueue } from "./queue.js";
 export { createJsonLineParser, createLineSplitter, linesOf, parseJsonLine } from "./jsonl.js";
 export { frameNonce, runContextBlock, withRunContext } from "./context.js";
 export { failedHandle, runHarnessProcess, type ProcessRunOptions } from "./run.js";
@@ -53,27 +46,10 @@ export { createRunWatchdog, type RunWatchdog } from "./watchdog.js";
 export { addRunUserHold, type RunUserHold } from "./local/index.js";
 // The fixed text of the local launcher's `sweep`, for tests that read it.
 export { BUSY_SCRIPT, KILL_SCRIPT, STOP_SCRIPT } from "./local/index.js";
-// The local launcher's pieces, still used outside it until every caller goes through a
-// `Launcher`. Lint rule `polvo/no-spawn` refuses each of these names outside the files that wait
-// for that (eslint.config.js). `NO_USERNS`, `PYTHON_BIN` (sandbox/netns.ts) and `SpawnFn` (tests)
-// stay.
-export {
-  CHOOM_BIN,
-  NO_USERNS,
-  PRLIMIT_BIN,
-  PYTHON_BIN,
-  RUN_OOM_SCORE,
-  SETPRIV_BIN,
-  dropPrivileges,
-  holdRunUser,
-  spawnHarness,
-  withOomScore,
-  withProcessLimits,
-  withRunUser,
-  type SpawnFn,
-  type SpawnHarnessOptions,
-  type SpawnedHarness,
-} from "./local/index.js";
+// What a child that ended left behind (`describeLimitStop` reads it); the user namespace filter
+// and the python a sandbox step's network setup runs (engine sandbox/netns.ts); the spawn stand-in
+// a test hands `createLocalLauncher`. The rest of the local launcher stays inside it.
+export { NO_USERNS, PYTHON_BIN, type ProcExit, type SpawnFn } from "./local/index.js";
 export {
   BILLING_KEY,
   DEFAULT_SUBSCRIPTION_MAX_TURNS,
