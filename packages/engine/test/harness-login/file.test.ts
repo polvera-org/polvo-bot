@@ -319,4 +319,20 @@ describe("file sign-ins", () => {
     expect(existsSync(path.join(dir, STORE))).toBe(false);
     expect(existsSync(path.join(dir, STORE) + ".new")).toBe(false);
   });
+
+  it("a copy whose file could not be written (a full disk) is not kept, though cat exited 0", async () => {
+    const dir = stateDir("space-w");
+    const launcher = createFakeLauncher({
+      // Part of the file arrived before the disk filled: the size check alone would keep it.
+      exec: async (spec) => {
+        await new Promise<void>((resolve) => spec.output!.write("CUT", () => resolve()));
+        return { code: 0, outputError: "ENOSPC" };
+      },
+    });
+    await expect(
+      storeLoginFile({ src: path.join(scratch, "nope"), state: { dir, runAs: null }, store: STORE, loginAs: null, launcher }),
+    ).rejects.toThrow(/could not be written: ENOSPC/);
+    expect(existsSync(path.join(dir, STORE))).toBe(false);
+    expect(existsSync(path.join(dir, STORE) + ".new")).toBe(false);
+  });
 });

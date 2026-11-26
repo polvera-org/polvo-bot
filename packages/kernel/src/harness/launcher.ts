@@ -124,7 +124,8 @@ export interface ExecSpec extends LaunchBase {
   input?: string | Uint8Array | Readable;
   /**
    * Stdout goes here instead of being captured. `exec` ends it and resolves after it was flushed.
-   * A write that returns false holds the command's output back until `drain`.
+   * A write that returns false holds the command's output back until `drain`. `exec` listens for
+   * its `error` from the start: one stops the tree and is the outcome's `outputError`.
    */
   output?: Writable;
   /** Default 8 MiB of captured stdout. */
@@ -149,6 +150,12 @@ export interface ExecOutcome {
   /** Stdout went over `maxOutputBytes`. */
   overflow: boolean;
   spawnError: string | null;
+  /**
+   * `output` failed (`ENOSPC`, `EIO`, or the error's message); the tree was stopped if it still
+   * ran. Null otherwise. Set, the outcome is a failure whatever `code` says: what reached `output`
+   * may be cut short.
+   */
+  outputError: string | null;
   unavailable: boolean;
 }
 

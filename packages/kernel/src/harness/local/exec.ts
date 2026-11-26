@@ -40,11 +40,20 @@ function capture(max: number, keepTail: boolean) {
   };
 }
 
-/** Ends `out` and waits until it flushed (or failed: the outcome still arrives). */
-function finish(out: Writable): Promise<void> {
+/** An output's error as the outcome says it: its code (`ENOSPC`), else its message. */
+const errorName = (err: Error): string => (err as NodeJS.ErrnoException).code ?? err.message;
+
+/** Ends `out` and waits until it flushed. Resolves with its error when it failed, never rejects. */
+function finish(out: Writable): Promise<Error | null> {
+  // Already gone (it failed, or its owner destroyed it): nothing to end, its error if it had one.
+  if (out.destroyed || out.errored) return Promise.resolve(out.errored);
   return new Promise((resolve) => {
-    out.once("error", () => resolve());
-    out.end(() => resolve());
+    const done = (err?: Error | null) => {
+      out.off("error", done);
+      resolve(err ?? null);
+    };
+    out.once("error", done);
+    out.end(done);
   });
 }
 
@@ -65,6 +74,14 @@ export async function runBounded(
   // Set from callbacks: an object, so the end of this function does not read it as never set.
   const stopped: { p: Promise<void> | null } = { p: null };
   const grace = spec.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
+  let outputError: string | null = null;
+  // Listened to before the command starts: a failing output (a full or failing disk) stops the
+  // command and fails the outcome. Unheard, its `error` would end this whole process.
+  const onOutputError = (err: Error) => {
+    outputError ??= errorName(err);
+    if (!gone) void stop();
+  };
+  spec.output?.on("error", onOutputError);
 
   const proc = startProcess({
     cmd,
@@ -78,6 +95,7 @@ export async function runBounded(
       spec.onOutput?.(chunk, stream);
       if (stream === "stderr") return;
       if (spec.output) {
+        if (outputError) return;
         // A slow reader (the other side of a pipeline) pauses the command instead of piling its
         // output up in this process.
         if (!spec.output.write(chunk) && !paused && !gone) {
@@ -126,7 +144,13 @@ export async function runBounded(
     await sleep(20);
   }
   if (stopped.p) await stopped.p;
-  if (spec.output) await finish(spec.output);
+  if (spec.output) {
+    const failed = await finish(spec.output);
+    // A failed stream keeps the listener: its `error` may still be on its way, and nothing else
+    // hears it. A flushed one is left as it came.
+    if (failed) outputError ??= errorName(failed);
+    else spec.output.off("error", onOutputError);
+  }
   return {
     code: exit.code,
     signal: exit.signal,
@@ -136,6 +160,7 @@ export async function runBounded(
     aborted,
     overflow: overflow || (out?.over() ?? false),
     spawnError: exit.spawnError,
+    outputError,
     unavailable: false,
   };
 }

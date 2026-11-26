@@ -80,6 +80,8 @@ async function copyAs(src: string, fd: number, loginAs: RunAs | null, launcher: 
   });
   if (r.spawnError) throw new Error(`the copy of the login file did not start: ${r.spawnError}`);
   if (r.unavailable) throw new Error("the copy of the login file did not start: the launcher is unavailable");
+  // Before the exit code: a write that failed after `cat` exited 0 leaves a file cut short.
+  if (r.outputError) throw new Error(`the copy of the login file could not be written: ${r.outputError}`);
   if (r.timedOut || r.code !== 0)
     throw new Error(`the copy of the login file ended with ${r.timedOut ? "a timeout" : (r.code ?? "a signal")}`);
 }

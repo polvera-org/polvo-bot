@@ -66,6 +66,7 @@ function outcomeOf(a: FakeExecAnswer): ExecOutcome {
     aborted: false,
     overflow: false,
     spawnError: null,
+    outputError: null,
     unavailable: false,
     ...a,
     stdout,
