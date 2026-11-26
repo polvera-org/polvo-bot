@@ -1,0 +1,91 @@
+---
+slug: sandcrab-launcher
+name: Sandcrab launcher
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Sandcrab launcher — Execution Plan
+
+Polvo gets a second `Launcher`: it runs everything an agent controls in a Sandcrab sandbox and
+hands every `host` command to the local launcher it wraps. When it has passed live on a VPS and a
+Mac, the uid pools, `setpriv`, the firewall rules and the seccomp change are deleted.
+
+Design: [sandcrab-launcher.design.md](./sandcrab-launcher.design.md). Nothing is built. Sandcrab's
+server and TypeScript SDK are not built either; their flow is
+`sandcrab:docs/plans/sdk-milestone.flow.yaml`.
+
+<PhaseTimeline src="./sandcrab-launcher.flow.yaml" />
+
+## Flow
+
+Steps side by side run in parallel. Arrows are real dependencies.
+
+<ExecutionFlowchart src="./sandcrab-launcher.flow.yaml" />
+
+## Work
+
+<TodoList src="./sandcrab-launcher.flow.yaml" />
+
+## What waits for Sandcrab
+
+A step's `notes` names the Sandcrab steps it needs. They are not edges of this flow.
+
+| Step here | Needs these Sandcrab steps done | Why |
+| --- | --- | --- |
+| `group-key`, `suite`, `folders-*`, `adapter` | none | They land on the local launcher, or run against a fake in this repository |
+| `sdk` | `ts-sdk` | The tarball and its fake server |
+| `template` | `byo-image` | External templates and `sandcrab template pin` |
+| `pilot-skeleton` | `ts-contract` | A real server with process streams, on Docker |
+| `pilot-docker` | `ts-e2e`, `live-linux` | Mounts, forwards, the self-test, a root server with another sandbox user |
+| `pilot-libkrun` | `ts-e2e`, `live-mac` | The same on libkrun |
+| `deploy-linux` | `server-ops` | The unit and the server's config reference |
+| `deploy-mac` | `server-ops`, `live-mac` | The server as a child process |
+
+`pilot-docker` and `pilot-libkrun` together are Sandcrab's `adopter-pilot`, its exit test.
+
+## The pool, in short
+
+- A `spawn` (a run, a sign-in) gets a sandbox of its own: made at spawn, destroyed at exit,
+  labelled with the spec's label so `reap` finds it.
+- An `exec` gets a pooled sandbox keyed by group, user, mounts, network and limits. It is reused
+  while warm and destroyed after 60 s idle.
+- The group is `uid:<uid>` while uid pools exist, an explicit name after. `sweep` destroys by the
+  group label and answers true only when the server confirms nothing is left.
+- Every short command as a run identity gains folders. Workspace calls share one set per space.
+- At most 16 mounts per sandbox: a run fits with up to 4 extra folders.
+
+## Order, and why
+
+1. **Suite, grouping key, folders** first, on the local launcher. They change nothing for an
+   install and each stays green there. Without them no sandbox launcher can pass the suite or
+   know what to mount.
+2. **The adapter against a fake** needs nothing from Sandcrab, so it does not wait.
+3. **Pilot**: a walking skeleton as soon as Sandcrab has process streams, then the exit test on
+   both backends.
+4. **Deployment and the mode** on Linux, with the uid pools still there as sandbox users. Going
+   back is one variable.
+5. **No run uids**: needed for the Mac, and the end state on Linux. On Linux it is a one-time
+   `chown`, so it comes after the VPS has run live.
+6. **Default flips, then the deletions**, engine first, kernel and deployment after it side by
+   side.
+
+## Risks & open questions for you
+
+1. **The refactor is not merged.** This flow's first code step waits for
+   `docs/plans/project-structure.flow.yaml` to finish and `refactor/structure` to merge.
+2. **Probes on a Mac** (open point O3). A plugin's health probe runs the harness CLI as `host`.
+   On a Mac that is a Linux program. The design proposes a probe identity the host sets. It
+   changes what a probe can read; your call.
+3. **Podman** (O5). The Sandcrab mode needs rootful Docker on Linux. Installs on Podman cannot
+   move, which blocks deleting `users` for them. Drop Podman, or keep `users` longer.
+4. **Workspace calls see the whole space** (design 2.2): one warm sandbox per space mounts
+   `checkouts/<hex>`. That is what the space's uid reads today. It depends on Sandcrab keeping no
+   rule about nesting across sandboxes.
+5. **Mirrors** (O4): one read-only mount per checkout, so at most 4 extra folders in a run.
+6. **A sandbox user that is not the server's user**, on Docker, is the only configuration the
+   Linux transition uses, and Sandcrab has not run it yet.
+7. **Polvo on a Mac as a host process** has no installer and nothing that keeps it running today.
+   `deploy-mac` has to design that; it is not in the design page.
+8. **Cold start is not measured.** A sandbox per run, and a fresh one per sandboxed check step,
+   are fine only if a start is well under a few seconds on both backends. The pilot measures it.

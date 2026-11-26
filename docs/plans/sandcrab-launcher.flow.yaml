@@ -1,0 +1,339 @@
+# ministack execution flow: the Sandcrab launcher.
+# RULE: parallelism is the ABSENCE of a dependency edge. Steps that share files have an edge.
+#
+# A `notes` line that starts with "Sandcrab:" names steps of the sibling repository's flow
+# (sandcrab:docs/plans/sdk-milestone.flow.yaml) that must be `done` before this step can start.
+# They are not edges of this file: the orchestrator checks them by hand.
+#
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/sandcrab-launcher.flow.yaml
+
+slug: sandcrab-launcher
+name: Sandcrab launcher
+summary: >-
+  Put the Sandcrab sandbox runtime behind polvo's `Launcher`: a second launcher that runs every
+  `run` identity in a sandbox and wraps the local one for `host`. First the conformance suite and
+  the folder and grouping-key changes, on the local launcher; then the adapter against a fake SDK;
+  then the pilot against a real server on Docker and on libkrun; then deployment, the transition
+  behind `POLVO_ISOLATION=sandcrab`, and the deletion of the uid, setpriv and nftables machinery.
+  Design in docs/plans/sandcrab-launcher.design.md.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: design
+    phase: plan
+    agent: nova
+    title: "Adapter design: spike S6 from the code (folder sets, labels, calls without folders), grouping key, sandbox pool, field mapping, suite changes, endpoints, template, deployment, deletion list, open points"
+    depends_on: []
+    artifacts: [docs/plans/sandcrab-launcher.design.md]
+    status: done
+
+  - id: signoff
+    phase: plan
+    agent: nova
+    title: "Owner sign-off on the design and its open points O1 to O10 (where the adapter lives, probes as a run identity, mirrors per checkout, Podman, mount roots)"
+    depends_on: [design]
+    status: todo
+    notes: "Waits for the refactor: step `docs` of docs/plans/project-structure.flow.yaml done and refactor/structure merged. This flow's branches are cut from the merged result."
+
+  # --- On the local launcher: nothing changes for an install -----------------------------------
+
+  - id: group-key
+    phase: implement
+    agent: ada
+    title: "Grouping key: `group` on the run identity, `runIdentity(runAs, group?)`, `groupOf` (default `uid:<uid>`), `RunRequest.group`; the local launcher ignores it; recovery calls `reap` by label when a run has no pid and the backend is not local"
+    depends_on: [signoff]
+    artifacts:
+      - packages/kernel/src/harness/launcher.ts
+      - packages/kernel/src/harness/launch-spec.ts
+      - packages/kernel/src/points/harness.ts
+      - packages/engine/src/recovery/index.ts
+    status: todo
+    notes: "Design 2.1, 3.2. The local launcher's suites stay green unchanged."
+
+  - id: suite
+    phase: implement
+    agent: ada
+    title: "Conformance suite: a `program` option for node's path where a run process runs; the two pid lookups (lines 207, 229) only when `orphan` is not null; the sweep case for an identity with a group; `strictFolders` on the fake launcher; one fatal error for a missing CLI in duplex"
+    depends_on: [group-key]
+    artifacts:
+      - packages/kernel/src/testing/conformance/launcher.ts
+      - packages/kernel/src/testing/fake-launcher.ts
+      - packages/kernel/src/harness/duplex.ts
+      - packages/kernel/test/launcher.test.ts
+    status: todo
+    notes: "Design 10, 2.3, open point O2. Both local runs of the suite stay green: packages/kernel/test/launcher.test.ts and packages/engine/test/isolation/privilege-drop.test.ts (the second needs `pnpm test:isolation`)."
+
+  - id: folders-run
+    phase: implement
+    agent: ada
+    title: "A run declares what it uses: each checkout's mirror read-only (`RunRequest.readDirs`), the test database port among its endpoints; a run with more than 4 extra folders is refused with a sentence"
+    depends_on: [suite]
+    artifacts:
+      - packages/kernel/src/harness/launch-spec.ts
+      - packages/kernel/src/points/harness.ts
+      - packages/engine/src/runs/request.ts
+    status: todo
+    notes: "Design 1.2, 2.2, 3.3, 5. Shares launch-spec.ts and points/harness.ts with group-key (serialized through suite)."
+
+  - id: folders-kernel
+    phase: implement
+    agent: ada
+    title: "`execCapture` takes `folders` and `network`; the ACP delete helpers and Cursor's path check pass the run's folder set"
+    depends_on: [suite]
+    artifacts:
+      - packages/kernel/src/harness/proc.ts
+      - packages/acp/src/local.ts
+      - packages/plugins/cursor/src/permissions.ts
+    status: todo
+    notes: "Design 1.3, 2.2. No file in common with folders-run or folders-workspaces."
+
+  - id: folders-workspaces
+    phase: implement
+    agent: ada
+    title: "Workspace git and file calls as a run user declare one folder set per space: checkouts, scratch and memory read-write, repos read-only; suites run with `strictFolders`"
+    depends_on: [suite]
+    artifacts:
+      - packages/workspaces/src/proc.ts
+      - packages/workspaces/src
+    status: todo
+    notes: "Design 2.2. The call sites were listed, not read line by line: the strict fake finds the ones that leave the four roots."
+
+  - id: folders-engine
+    phase: implement
+    agent: ada
+    title: "Engine calls declare folders and network: checks (mirror), `SlotExec` and the batch (slot folder, shim folder, checkout and mirror for git reads, the step's network as an endpoint), sign-in file commands, sign-out, the install check with its HOME outside the harness root; node's folder for a step's PATH from config"
+    depends_on: [folders-kernel]
+    artifacts:
+      - packages/engine/src/checks/index.ts
+      - packages/engine/src/sandbox
+      - packages/engine/src/harness-login/file.ts
+      - packages/engine/src/harness-install/installer.ts
+    status: todo
+    notes: "Design 1.4, 2.2, 4.4. Uses folders-kernel's `execCapture` options. `StepRuntime` keeps its shape; the pass-through runtime itself comes with `mode`."
+
+  # --- The adapter, against a fake ---------------------------------------------------------------
+
+  - id: adapter
+    phase: implement
+    agent: ada
+    title: "`createSandcrabLauncher` against the `SandcrabPort` interface and an in-repository fake: host specs to the local launcher, the pool (key, idle time, TTL renewal, exclusive spawns), labels, sweep and reap, field mapping, exits (`started` true, `orphan` null, `spawnError`, `unavailable`, `lost`), mount cap, synchronous capabilities; the conformance suite passes through it on the fake"
+    depends_on: [suite]
+    artifacts:
+      - packages/kernel/src/harness/sandcrab
+      - packages/kernel/src/testing/fake-sandcrab.ts
+      - packages/kernel/test/sandcrab-launcher.test.ts
+    status: todo
+    notes: "Design 3, 4. New files only, plus one export line in packages/kernel/src/harness/index.ts and packages/kernel/src/testing/index.ts. No Sandcrab step needed: the fake stands in for the SDK."
+
+  - id: sdk
+    phase: implement
+    agent: ada
+    title: "Vendor the `@sandcrab/sdk` tarball with its integrity hash, bind `SandcrabPort` to the real client, run the adapter's tests against `@sandcrab/sdk/testing`; a lint rule: only the adapter's folder imports the SDK"
+    depends_on: [adapter]
+    artifacts:
+      - packages/kernel/package.json
+      - packages/kernel/src/harness/sandcrab
+      - eslint.config.js
+    status: todo
+    notes: "Sandcrab: ts-sdk. Names in the design are from Sandcrab's design, not from built code: expect renames here."
+
+  - id: template
+    phase: implement
+    agent: ada
+    title: "The `polvo` template: an external manifest that names the `base` stage of deploy/workspace/Dockerfile, the build and pin commands for amd64 and arm64, and whether the release publishes that stage"
+    depends_on: [signoff]
+    artifacts:
+      - deploy/sandcrab/templates/polvo/sandcrab.toml
+    status: todo
+    notes: "Sandcrab: byo-image. Design 6. New files under deploy/sandcrab only."
+
+  - id: pilot-skeleton
+    phase: verify
+    agent: nova
+    title: "Walking skeleton: the conformance suite through the Sandcrab launcher against a real server on Docker, on the check host. No folders, no forwards"
+    depends_on: [sdk]
+    status: todo
+    notes: "Sandcrab: ts-contract (which needs server-streams). The suite's specs have no folders, so this runs before mounts and forwards exist. Uses a stock Sandcrab template that has node."
+
+  # --- The mode ----------------------------------------------------------------------------------
+
+  - id: mode
+    phase: implement
+    agent: ada
+    title: "`POLVO_ISOLATION=sandcrab`: config (`POLVO_SANDCRAB_SOCKET`, `POLVO_SANDCRAB_TEMPLATE`), compose.ts builds and binds the Sandcrab launcher around the local one, the pass-through `StepRuntime`, boot check through `ready()`, polvo's four own lines for `computer`, `polvo verify` and the ops socket, every `isolation === \"users\"` site sorted into \"runs are isolated\" or \"run uids exist\""
+    depends_on: [sdk, folders-run, folders-workspaces, folders-engine]
+    artifacts:
+      - apps/api/src/compose.ts
+      - apps/api/src/config/isolation.ts
+      - apps/api/src/ops/isolation.ts
+      - packages/engine/src/isolation
+      - packages/engine/src/sandbox/slot.ts
+    status: todo
+    notes: "Design 4.4, 4.5, 7, 8.1. `users` stays the default. Uid pools stay configured: the sandbox user is the uid the local launcher would have used."
+
+  - id: pilot-docker
+    phase: verify
+    agent: nova
+    title: "Exit test, Linux without KVM: the suite and the extra cases from inside polvo's hardened container, server as a root service on Docker, data directory bound at the same path, the `polvo` template. Extra cases: a paused 200 MB pipeline between two sandboxes, a check with live output under a tail cap, a duplex process idle for 30 minutes, a clone over the 64 MB cap, 407 through a forward and an undeclared port refused, sweep by group, client killed then reaped, server restarted mid-run (`lost`, not `unavailable`), a server one minor behind"
+    depends_on: [mode, template]
+    status: todo
+    notes: "Sandcrab: ts-e2e, live-linux (and so docker-backend, server-ops, byo-image). This step and pilot-libkrun together are Sandcrab's `adopter-pilot`. Pass: no skipped case, five runs in a row green, the self-test green on the `polvo` template, cold-start and warm-exec numbers written down."
+
+  - id: pilot-libkrun
+    phase: verify
+    agent: nova
+    title: "Exit test, Mac: the same suite and extra cases with the test process on the host, the server started by the test as a child, on libkrun, a data directory under a resolved path"
+    depends_on: [mode, template]
+    status: todo
+    notes: "Sandcrab: ts-e2e, live-mac (and so libkrun-backend). Suite level only: a real run on a Mac waits for no-uids and deploy-mac. Settles design 12 point 3 (mount points on a read-only rootfs)."
+
+  # --- Deployment and transition -----------------------------------------------------------------
+
+  - id: deploy-linux
+    phase: implement
+    agent: ada
+    title: "Linux deployment: compose.sandcrab.yaml (host directories bound at the same path, the socket's directory, the socket group's gid), server.toml with eight mount roots, the unit, `install.sh --sandcrab` with the one-time copy of the two volumes, backup, restore and the `polvo` script on host directories"
+    depends_on: [mode, template]
+    artifacts:
+      - deploy/workspace/compose.sandcrab.yaml
+      - deploy/workspace/install.sh
+      - deploy/workspace/backup.sh
+      - deploy/workspace/restore.sh
+      - deploy/workspace/polvo
+      - deploy/workspace/README.md
+    status: todo
+    notes: "Sandcrab: server-ops (the unit example and docs/hosting.md). Design 8.2. Rootful Docker only (open point O5)."
+
+  - id: live-linux
+    phase: verify
+    agent: nova
+    title: "Live on the VPS with `POLVO_ISOLATION=sandcrab`, pools still configured: a run of each harness, a check, a sandbox batch with a registry step, a sign-in, an install; file owners identical to `users`; switch back to `users` and forward again with no repair; stop polvo, upgrade the server, start"
+    depends_on: [deploy-linux, pilot-docker]
+    status: todo
+    notes: "Sandcrab: live-linux, docs."
+
+  - id: no-uids
+    phase: implement
+    agent: ada
+    title: "The engine without run uids under `sandcrab`: identities with `runAs: null` and explicit groups (`space:<hex>`, `slot:<n>`, `sign-in`, `install-check`, `install`, `probe`), `@polvo/workspaces` takes an identity where it takes `runAs`, slots as numbered folders, no `chown`, the installer managed outside the container with `POLVO_HARNESS_DIR`, its `gpgv`, `tar` and `npm ci` and the plugins' probes as run identities"
+    depends_on: [live-linux]
+    artifacts:
+      - packages/engine/src
+      - packages/workspaces/src
+      - packages/kernel/src/harness/proc.ts
+      - apps/api/src/compose/harness.ts
+    status: todo
+    notes: "Design 8.3, 9 step 5, open point O3 (needs the owner's answer from signoff). Large: split by package when it is specified. After live-linux, because on Linux it comes with a one-time chown and ends the cheap rollback."
+
+  - id: deploy-mac
+    phase: implement
+    agent: ada
+    title: "Mac deployment: polvo as a host process starts `sandcrab server --lifeline-stdin` as a child through the local launcher, writes its config, resolves the data directory, builds and pins the arm64 template; how polvo itself is installed and kept running on a Mac"
+    depends_on: [no-uids]
+    artifacts:
+      - apps/api/src/compose.ts
+      - deploy/workspace/install.sh
+      - deploy/workspace/README.md
+    status: todo
+    notes: "Sandcrab: server-ops, live-mac. Design 8.3. The launchd unit and the install path are not designed yet. Shares compose.ts with mode and install.sh with deploy-linux (both upstream)."
+
+  - id: live-mac
+    phase: verify
+    agent: nova
+    title: "Live on the Mac: a run of each harness, a check, a sandbox batch, a sign-in, an install of the Linux CLIs into the mounted folder; a folder edited from the host mid-run; the laptop sleeps and wakes with a run open"
+    depends_on: [deploy-mac, pilot-libkrun]
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA and security review: a run gets its folders and endpoints and nothing more, the pooled sandboxes share nothing across groups, sweep and reap cannot touch another install, `lost` is never read as retry, capabilities close the gates when the server is gone or too old, no secret in a label or a log, the mount roots leave out the database"
+    depends_on: [live-linux, live-mac]
+    artifacts: [docs/plans/sandcrab-launcher.review.md]
+    status: todo
+
+  - id: docs-mode
+    phase: document
+    agent: rosetta
+    title: "Docs for the new mode: docs/architecture.md (the harness contract), docs/security.md (what a sandbox gives, the pooled /tmp, the mount roots), deploy/workspace/README.md (install, upgrade order, verify), packages/kernel/README.md, AGENTS.md"
+    depends_on: [review]
+    artifacts:
+      - docs/architecture.md
+      - docs/security.md
+      - deploy/workspace/README.md
+      - packages/kernel/README.md
+      - AGENTS.md
+    status: todo
+
+  - id: default-flip
+    phase: implement
+    agent: ada
+    title: "`sandcrab` becomes the default of `POLVO_ISOLATION`; `users` stays by name; the installer sets up the server on a fresh install"
+    depends_on: [review, docs-mode]
+    artifacts:
+      - apps/api/src/config/isolation.ts
+      - deploy/workspace/compose.yaml
+      - deploy/workspace/install.sh
+    status: todo
+    notes: "The owner decides when: after a soak on the VPS and the Mac."
+
+  # --- Deletions ---------------------------------------------------------------------------------
+
+  - id: delete-app
+    phase: implement
+    agent: ada
+    title: "Delete from the engine and the API: sandbox/netns.ts, the slot uid pool and slot-procs.ts, most of isolation/ and test/isolation, runs/untrusted-home.ts, the ownership work in harness-state.ts and run-dir.ts, autonomy conditions 1, 2 and 5 and the run-env guard, ops/harness-user.ts, ops/held-uids.ts, the pools in config/isolation.ts, `runAs` in @polvo/workspaces"
+    depends_on: [default-flip]
+    artifacts:
+      - packages/engine/src
+      - packages/workspaces/src/proc.ts
+      - apps/api/src/ops
+      - apps/api/src/config/isolation.ts
+    status: todo
+    notes: "Design 9. `users` is refused by name from here on."
+
+  - id: delete-kernel
+    phase: implement
+    agent: ada
+    title: "Delete from the kernel: local/privileges.ts, local/holds.ts, local/sweep.ts, `probeChildCaps`, `LaunchBase.local`, `RunAs` in the identity, `RunRequest.runAs` and the plugins' chown calls, `runs.pid` and `runs.harness_command`"
+    depends_on: [delete-app]
+    artifacts:
+      - packages/kernel/src/harness
+      - packages/kernel/src/points/harness.ts
+      - packages/plugins
+      - packages/db
+    status: todo
+    notes: "After delete-app: the engine imports what goes here. The two columns need a migration for both backends."
+
+  - id: delete-deploy
+    phase: implement
+    agent: ada
+    title: "Delete from the deployment: polvo.nft and its rendering, the seccomp change for namespaces, the uid pools of the image, the extra capabilities, compose.isolation.yaml, scripts/test-isolation.mjs; `pnpm test:isolation` goes or becomes the pilot's suite"
+    depends_on: [delete-app]
+    artifacts:
+      - deploy/workspace
+      - scripts/test-isolation.mjs
+      - scripts/ci-scope.mjs
+      - package.json
+    status: todo
+    notes: "No file in common with delete-kernel. `node scripts/path-keys.mjs` must pass: scripts and lint blocks name the deleted paths."
+
+  - id: review-final
+    phase: verify
+    agent: nebula
+    title: "Review after the deletions and a live pass on the VPS and the Mac: nothing reads a uid pool, the container runs with no added capability, the checks are green, an upgrade from the last `users` release works"
+    depends_on: [delete-kernel, delete-deploy]
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs after the deletions: remove the uid, firewall and seccomp sections from docs/security.md and deploy/workspace/README.md; docs/architecture.md, docs/coding-standards.md and AGENTS.md name one launcher path; the deferred table of project-structure.design.md is answered in a new note"
+    depends_on: [review-final]
+    artifacts:
+      - docs/security.md
+      - docs/architecture.md
+      - docs/coding-standards.md
+      - deploy/workspace/README.md
+      - AGENTS.md
+    status: todo
