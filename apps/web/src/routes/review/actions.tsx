@@ -84,9 +84,12 @@ function ApprovalActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: 
   const invalidate = useInvalidateSpace();
   const { toast } = useToast();
   const answered = (status: ApprovalStatus) => {
-    if (status === "expired")
+    // Too late is not a decision: nothing is counted, and the queue read again drops the entry.
+    if (status === "expired") {
       toast({ title: "Too late: nobody answered in time, so it was not done.", variant: "info" });
-    else if (status === "approved") toast({ title: "Allowed.", variant: "success" });
+      return;
+    }
+    if (status === "approved") toast({ title: "Allowed.", variant: "success" });
     else if (status === "denied") toast({ title: "Not done.", variant: "info" });
     onDecided?.();
   };

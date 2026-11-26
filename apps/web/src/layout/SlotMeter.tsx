@@ -9,7 +9,7 @@ export function slotWords(c: CapacityDto): string {
   return c.queued > 0 ? `${running} · ${c.queued} waiting` : running;
 }
 
-/** "3 out of 6 running · 2 waiting": the sidebar's line, after "Overview". */
+/** "3 out of 6 running · 2 waiting": the sidebar's line, after "Home". */
 export function meterWords(c: CapacityDto): string {
   const running = `${Math.min(c.running, c.max)} out of ${c.max} running`;
   return c.queued > 0 ? `${running} · ${c.queued} waiting` : running;
@@ -17,7 +17,7 @@ export function meterWords(c: CapacityDto): string {
 
 /**
  * How busy the machine is, in words only, at the top of the chat list:
- * "OVERVIEW · 3 OUT OF 6 RUNNING · 2 WAITING". On a phone, Overview is a link to the office
+ * "HOME · 3 OUT OF 6 RUNNING · 2 WAITING". On a phone, Home is a link to the office
  * (`/office`), where the team is drawn live; wider screens reach it from the strip of places, so
  * here it is a plain word. Says nothing until the numbers are in.
  */
@@ -34,10 +34,10 @@ export function SlotMeter() {
     >
       {phone ? (
         <NavLink className="polvo-link slot-meter__link" to="/office">
-          Overview
+          Home
         </NavLink>
       ) : (
-        <span>Overview</span>
+        <span>Home</span>
       )}
       <span aria-hidden="true"> · </span>
       <span className="slot-meter__words" role="status" aria-label={`Run slots: ${words}`}>

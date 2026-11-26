@@ -1,19 +1,28 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { ArrowRightIcon } from "@phosphor-icons/react/dist/csr/ArrowRight";
-import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
-import { waitsOnOwner } from "@polvo/shared";
-import { AgentAvatar, Button, Icon, ScrollArea, SegmentedControl, StatusPill } from "@polvo/ui";
-import { useEffect, useState } from "react";
+import { SpeakerHighIcon } from "@phosphor-icons/react/dist/csr/SpeakerHigh";
+import { SpeakerSlashIcon } from "@phosphor-icons/react/dist/csr/SpeakerSlash";
+import { Button, EmptyState, FilterChip, Icon, SegmentedControl } from "@polvo/ui";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
-import { useReview, type QueueEntry, type QueueKind } from "../../api";
+import { useReview, type QueueEntry } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
-import { useAgentLook } from "../../lib/agents";
-import { formatStamp, relativeDay } from "../../lib/dates";
-import { safeHref } from "../../lib/links";
-import { Actions, ProposalEntry } from "./actions";
+import { useActiveSpaceId } from "../../state/activeSpace";
+import { QueueItem } from "./Entry";
+import { useDecisionLog } from "./history";
+import {
+  filterCounts,
+  matches,
+  nextAfterDecision,
+  skipTarget,
+  splitQueue,
+  type QueueFilter,
+} from "./queue";
+import { Rhythm } from "./Rhythm";
+import { playTone, primeSound, setSoundOn, useSoundOn } from "./sound";
 
 import "./review.css";
 
@@ -27,48 +36,175 @@ import "./review.css";
  * from, what yes does, and carries its own decisions; they go to the route of its kind. The server
  * orders it: what holds a run first.
  *
+ * Above the queue, the owner's rhythm (`Rhythm`): a streak, 16 weeks of decisions as a matrix and
+ * this visit's progress, from the decisions taken on this page in this browser (`history.ts`). A
+ * decision plays a short sound, and emptying the queue a chime (`sound.ts`), unless muted.
+ *
  * Two ways to go through it: the list, and one by one (`?focus=<entry id>`), where deciding an
- * entry moves on to the next and Previous / Next (or the arrow keys) step through.
+ * entry moves on to the next, Previous / Next (or the arrow keys, j / k) step through, and Skip
+ * (or S) moves on without deciding. Filter chips narrow either view to one kind. Both walk only
+ * what waits on the owner (`waitsOnOwner`, the rule behind `count`); what is decided and being
+ * carried out is listed after the queue, under "Under way".
  */
 export function ReviewPage() {
   const review = useReview();
+  const on = useSoundOn();
+  // When this visit to the page began: its progress counts decisions from here.
+  const [visitStart] = useState(() => Date.now());
   return (
     <PageScaffold
       title="Review"
       description="Everything that waits on you: approvals, merges and pull requests. Nothing here goes ahead until you say so."
+      actions={
+        <Button
+          variant="ghost"
+          size="sm"
+          className="review-sound"
+          aria-pressed={on}
+          title="A short sound when you decide, and a chime when nothing is left"
+          leadingIcon={<Icon icon={on ? SpeakerHighIcon : SpeakerSlashIcon} size={16} />}
+          onClick={() => {
+            setSoundOn(!on);
+            if (!on) {
+              primeSound();
+              playTone("skip");
+            }
+          }}
+        >
+          <span className="review-sound__label">Sound</span>
+        </Button>
+      }
     >
-      <QueryView
-        query={review}
-        label="the review queue"
-        isEmpty={(d) => d.entries.length === 0}
-        empty={{
-          icon: <Icon icon={ListChecksIcon} size={40} />,
-          title: "Nothing waits on you",
-          description:
-            "An agent's or an automation's request for your OK, a helper's merge that is past a limit or touches a sensitive file, a helper that finished with changes, and a pull request to open or tick off all wait here for you.",
-        }}
+      {/* Any touch of the page lets the sounds play later, when the server has answered. A click
+          too: on a touch screen the pointer going down does not count as a gesture, the tap does. */}
+      <div
+        className="review-page"
+        onPointerDownCapture={primeSound}
+        onClickCapture={primeSound}
+        onKeyDownCapture={primeSound}
       >
-        {(d) => <Queue entries={d.entries} count={d.count} />}
-      </QueryView>
+        {/* Never "empty" here: the rhythm stays on top, and `ReviewBody` says when nothing waits. */}
+        <QueryView
+          query={review}
+          label="the review queue"
+          isEmpty={() => false}
+          empty={{ title: "Nothing waits on you" }}
+        >
+          {(d) => <ReviewBody entries={d.entries} visitStart={visitStart} />}
+        </QueryView>
+      </div>
     </PageScaffold>
   );
 }
 
-/** Waits on the owner (what `count` counts): something to decide, or to settle on GitHub. */
-const decidable = (e: QueueEntry) => waitsOnOwner(e);
+/** How long after a decision an emptied queue still earns its chime. */
+const CHIME_WINDOW_MS = 15_000;
 
-/** Typing in a field or answering a dialog: the arrow keys are theirs. */
-function keysBusy(target: EventTarget | null): boolean {
+/**
+ * The rhythm on top, then the queue, or the empty state once nothing waits on the owner; then what
+ * is under way. Everything on the page counts the same entries: those that wait on the owner.
+ */
+function ReviewBody({ entries, visitStart }: { entries: QueueEntry[]; visitStart: number }) {
+  const spaceId = useActiveSpaceId();
+  const { log, record } = useDecisionLog(spaceId);
+  const [pulse, setPulse] = useState(0);
+  const thisVisit = log.filter((d) => d.at >= visitStart).length;
+  const { queue, underWay } = splitQueue(entries);
+  const waiting = queue.length;
+
+  // The chime: when the queue empties after a decision taken here. Played as the count goes to
+  // none, so two quick decisions cannot miss it, and never on the first read of the page.
+  const decidedAt = useRef(0);
+  const before = useRef(waiting);
+  useEffect(() => {
+    const was = before.current;
+    before.current = waiting;
+    if (was > 0 && waiting === 0 && Date.now() - decidedAt.current < CHIME_WINDOW_MS)
+      playTone("zero");
+  }, [waiting]);
+
+  const decided = (entry: QueueEntry) => {
+    const now = Date.now();
+    decidedAt.current = now;
+    record({ at: now, kind: entry.kind, waited: Math.max(0, now - Date.parse(entry.since)) });
+    setPulse((p) => p + 1);
+    // The last one gets the chime instead, once the queue is read again.
+    if (waiting > 1) playTone("decided");
+  };
+
+  return (
+    <div className="review-body">
+      <Rhythm log={log} count={waiting} decidedThisVisit={thisVisit} pulse={pulse} />
+      {waiting === 0 ? (
+        <EmptyState
+          icon={<Icon icon={ListChecksIcon} size={40} />}
+          title="Nothing waits on you"
+          description={
+            <>
+              {thisVisit > 0
+                ? `You decided ${thisVisit === 1 ? "1 thing" : `${thisVisit} things`} on this visit. What comes next waits here.`
+                : "An agent's or an automation's request for your OK, a helper's merge that is past a limit or touches a sensitive file, a helper that finished with changes, and a pull request to open or tick off all wait here for you."}
+              {underWay.length > 0 ? (
+                <>
+                  {" "}
+                  <span data-testid="review-underway-count">
+                    {underWay.length} under way, listed below.
+                  </span>
+                </>
+              ) : null}
+            </>
+          }
+          action={
+            thisVisit > 0 ? (
+              <Link className="review-link" to="/office">
+                Back to Home
+              </Link>
+            ) : undefined
+          }
+        />
+      ) : (
+        <Queue entries={queue} onDecided={decided} />
+      )}
+      {underWay.length > 0 ? (
+        <section className="review-underway" aria-labelledby="review-underway-title">
+          <h2 className="review-underway__title polvo-label" id="review-underway-title">
+            Under way
+          </h2>
+          <ol className="review-list">
+            {underWay.map((e) => (
+              <QueueItem key={e.id} entry={e} />
+            ))}
+          </ol>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Typing in a field or answering a dialog: the keys are theirs. In a set of options (the view
+ * switch, a GitHub answer's choices) and in the matrix the arrow keys move the choice, so only
+ * they are left alone.
+ */
+function keysBusy(target: EventTarget | null, key: string): boolean {
   if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return true;
   if (!(target instanceof HTMLElement)) return false;
   return (
     target.isContentEditable ||
     ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
-    target.closest('[role="radiogroup"]') !== null
+    (key.startsWith("Arrow") &&
+      target.closest('[role="radiogroup"], .review-matrix__grid') !== null)
   );
 }
 
-function Queue({ entries, count }: { entries: QueueEntry[]; count: number }) {
+/** The queue: only entries that wait on the owner come in here. */
+function Queue({
+  entries: all,
+  onDecided,
+}: {
+  entries: QueueEntry[];
+  onDecided: (entry: QueueEntry) => void;
+}) {
   const [params, setParams] = useSearchParams();
   const focus = params.get("focus");
   const setFocus = (id: string | null) =>
@@ -81,6 +217,17 @@ function Queue({ entries, count }: { entries: QueueEntry[]; count: number }) {
       },
       { replace: true },
     );
+  const [filter, setFilter] = useState<QueueFilter | null>(null);
+  // An address that comes to point at an entry the filter hides: show every entry again. Only
+  // when the address changes: picking a filter moves the address itself, a moment later.
+  const [seen, setSeen] = useState(focus);
+  if (seen !== focus) {
+    setSeen(focus);
+    if (filter !== null && focus !== null && all.some((e) => e.id === focus && !matches(e, filter)))
+      setFilter(null);
+  }
+  const entries = all.filter((e) => matches(e, filter));
+
   // Where the focused entry was. Once it leaves the queue (decided here or elsewhere), the entry
   // that moved up into its place is the next one, and the address follows it.
   const [last, setLast] = useState(0);
@@ -94,23 +241,42 @@ function Queue({ entries, count }: { entries: QueueEntry[]; count: number }) {
     if (moved) setFocus(moved);
   });
 
+  const first = (list: readonly QueueEntry[]) => list[0]?.id ?? null;
   const step = (by: 1 | -1) => {
     const next = entries[at + by];
     if (next) setFocus(next.id);
   };
+  const skip = () => {
+    const next = skipTarget(entries, at);
+    if (!next) return;
+    playTone("skip");
+    setFocus(next.id);
+  };
   // After a decision: the next entry still waiting on the owner, after this one first.
   const advance = (decided: string) => {
-    const i = entries.findIndex((e) => e.id === decided);
-    const rest = [...entries.slice(i + 1), ...entries.slice(0, Math.max(0, i))];
-    const next = rest.find(decidable) ?? rest[0];
+    const next = nextAfterDecision(entries, decided);
     if (next) setFocus(next.id);
   };
+  const pickFilter = (next: QueueFilter | null) => {
+    setFilter(next);
+    if (one) {
+      const id = first(all.filter((e) => matches(e, next)));
+      if (id) setFocus(id);
+    }
+  };
 
-  // The arrow keys (and j / k) step through, one by one only.
+  // One by one: the arrow keys (and j / k) step through, S skips.
   useEffect(() => {
     if (!one) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || keysBusy(event.target)) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || keysBusy(event.target, event.key))
+        return;
+      if (event.key === "s" || event.key === "S") {
+        event.preventDefault();
+        primeSound();
+        skip();
+        return;
+      }
       const by = ({ ArrowRight: 1, j: 1, ArrowLeft: -1, k: -1 } as const)[
         event.key as "ArrowRight" | "j" | "ArrowLeft" | "k"
       ];
@@ -122,63 +288,60 @@ function Queue({ entries, count }: { entries: QueueEntry[]; count: number }) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const chips = filterCounts(all);
   return (
     <div className="review-queue">
       <div className="review-queue__bar">
-        <p className="review-queue__count" data-testid="review-count">
-          {count === 0
-            ? "Nothing waits on you"
-            : count === 1
-              ? "1 waits on you"
-              : `${count} wait on you`}
-        </p>
+        {chips.length > 0 ? (
+          <div className="review-filters" role="group" aria-label="Show only">
+            {chips.map((c) => (
+              <FilterChip
+                key={c.value}
+                selected={filter === c.value}
+                count={c.count}
+                onSelectedChange={(on) => pickFilter(on ? c.value : null)}
+              >
+                {c.label}
+              </FilterChip>
+            ))}
+          </div>
+        ) : null}
         <SegmentedControl
           aria-label="View"
           size="sm"
+          className="review-queue__view"
           value={one ? "one" : "list"}
-          onValueChange={(v) =>
-            setFocus(v === "one" ? ((entries.find(decidable) ?? entries[0])?.id ?? null) : null)
-          }
+          onValueChange={(v) => setFocus(v === "one" ? first(entries) : null)}
           options={[
-            { value: "list", label: "List" },
             { value: "one", label: "One by one" },
+            { value: "list", label: "List" },
           ]}
         />
       </div>
 
-      {one && current ? (
-        <section className="review-one" aria-label="One by one">
-          <div className="review-one__nav">
-            <span className="review-one__where" aria-live="polite">
-              {at + 1} of {entries.length}
-            </span>
-            <Button
-              variant="secondary"
-              size="sm"
-              leadingIcon={<Icon icon={ArrowLeftIcon} size={14} />}
-              disabled={at === 0}
-              onClick={() => step(-1)}
-            >
-              Previous
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              trailingIcon={<Icon icon={ArrowRightIcon} size={14} />}
-              disabled={at >= entries.length - 1}
-              onClick={() => step(1)}
-            >
-              Next
-            </Button>
-          </div>
-          <ol className="review-list" aria-label="Waiting for your decision">
-            <QueueItem key={current.id} entry={current} onDecided={() => advance(current.id)} />
-          </ol>
-        </section>
+      {entries.length === 0 ? (
+        <p className="review-queue__none">
+          Nothing of this kind waits.{" "}
+          <Button variant="ghost" size="sm" onClick={() => pickFilter(null)}>
+            Show all {all.length}
+          </Button>
+        </p>
+      ) : one && current ? (
+        <OneByOne
+          entries={entries}
+          at={at}
+          onPick={setFocus}
+          onStep={step}
+          onSkip={entries.length > 1 ? skip : undefined}
+          onDecided={() => {
+            onDecided(current);
+            advance(current.id);
+          }}
+        />
       ) : (
         <ol className="review-list" aria-label="Waiting for your decision">
           {entries.map((e) => (
-            <QueueItem key={e.id} entry={e} />
+            <QueueItem key={e.id} entry={e} onDecided={() => onDecided(e)} />
           ))}
         </ol>
       )}
@@ -186,176 +349,73 @@ function Queue({ entries, count }: { entries: QueueEntry[]; count: number }) {
   );
 }
 
-/** What kind of thing it is, as the entry's first line says it. */
-const KIND_WORDS: Record<QueueKind, string> = {
-  approval: "Needs your OK",
-  merge: "Merge past a limit",
-  ready_child: "Ready to merge",
-  child_pr: "Ready for a pull request",
-  proposal: "Pull request proposal",
-  pr_tick: "Pull request to tick off",
-  github: "On GitHub",
-};
-
-/** Where it came from, in words. */
-function fromWords(from: QueueEntry["from"]): string {
-  switch (from.kind) {
-    case "chat":
-      return `From the chat ${from.label}`;
-    case "routine":
-      return `From the routine ${from.label}`;
-    case "child":
-      return `From the helper ${from.label}`;
-    case "automation":
-      return `From the automation ${from.label}`;
-  }
-}
-
-/** The pill: a problem in flame, work already under way in sky, else lime (it waits on you). */
-function EntryState({ entry }: { entry: QueueEntry }) {
-  if (entry.problem) return <StatusPill tone="failed">{entry.problem}</StatusPill>;
-  if (entry.state === "in_progress") return <StatusPill tone="working">In progress</StatusPill>;
-  if (entry.blocking)
-    return (
-      <StatusPill tone="needs" data-testid="review-blocking">
-        {entry.from.kind === "automation" ? "Holding an automation" : "Holding a run"}
-      </StatusPill>
-    );
-  return <StatusPill tone="needs">Needs you</StatusPill>;
-}
-
-/** A fact long enough to need lines of its own (a pull request's description, notes). */
-const isLong = (value: string) => value.includes("\n") || value.length > 240;
-
-/** Facts whose value is a page on GitHub: shown as a link out. */
-const LINKED = new Set(["Pull request", "Fix pull request"]);
-
-/** The entry's facts: hairline rows, a small label and the value. A long value scrolls in place. */
-function Facts({ details }: { details: QueueEntry["details"] }) {
-  if (details.length === 0) return null;
+/** One by one: the entries as numbered pips, where you are, the steps either way, the entry. */
+function OneByOne({
+  entries,
+  at,
+  onPick,
+  onStep,
+  onSkip,
+  onDecided,
+}: {
+  entries: QueueEntry[];
+  at: number;
+  onPick: (id: string) => void;
+  onStep: (by: 1 | -1) => void;
+  onSkip?: () => void;
+  onDecided: () => void;
+}) {
+  const current = entries[at]!;
   return (
-    <dl className="review-facts">
-      {details.map((d) => {
-        const href = LINKED.has(d.label) ? safeHref(d.value) : undefined;
-        return (
-          <div key={d.label}>
-            <dt>{d.label}</dt>
-            <dd>
-              {href ? (
-                <a className="review-link" href={href} target="_blank" rel="noreferrer">
-                  {d.value}
-                </a>
-              ) : isLong(d.value) ? (
-                <ScrollArea
-                  maxHeight={220}
-                  className="review-facts__long"
-                  tabIndex={0}
-                  role="region"
-                  aria-label={d.label}
-                >
-                  {d.value}
-                </ScrollArea>
-              ) : (
-                d.value
-              )}
-            </dd>
-          </div>
-        );
-      })}
-    </dl>
-  );
-}
-
-/** One entry, printed on the page: what it is, where from, what yes does, its facts, its buttons. */
-function QueueItem({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
-  const look = useAgentLook();
-  const agent = entry.from.agentId ? look(entry.from.agentId) : null;
-  const titleId = `review-${entry.id.replace(/[^a-zA-Z0-9-]/g, "-")}`;
-  const classes = [
-    "review-item",
-    entry.blocking ? "review-item--blocking" : "",
-    entry.problem ? "review-item--problem" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return (
-    <li
-      className={classes}
-      data-testid="review-entry"
-      data-kind={entry.kind}
-      aria-labelledby={titleId}
-    >
-      <div className="review-item__head">
-        {/* No character on an approval: it is a consent surface. */}
-        {agent && entry.kind !== "approval" ? <AgentAvatar seed={agent.seed} size={40} /> : null}
-        <div className="review-item__what">
-          <p className="review-item__kind polvo-label">
-            {KIND_WORDS[entry.kind]} · {relativeDay(entry.since)}
-          </p>
-          <h2 className="review-item__title" id={titleId}>
-            {entry.title}
-          </h2>
-          <p className="review-item__by">
-            {fromWords(entry.from)}
-            {entry.expiresAt ? ` · answer by ${formatStamp(entry.expiresAt)}` : ""}
-          </p>
+    <section className="review-one" aria-label="One by one">
+      <div className="review-one__nav">
+        <div className="review-one__pips" role="group" aria-label="Entries">
+          {entries.map((e, i) => (
+            <Button
+              key={e.id}
+              variant="ghost"
+              size="sm"
+              className={`review-pip${i === at ? " review-pip--current" : ""}`}
+              aria-current={i === at ? "true" : undefined}
+              aria-label={`${i + 1}: ${e.title}${e.blocking ? ", holding a run" : ""}`}
+              onClick={() => onPick(e.id)}
+            >
+              {e.blocking ? <span className="review-pip__dot" aria-hidden="true" /> : null}
+              {i + 1}
+            </Button>
+          ))}
         </div>
-        <EntryState entry={entry} />
+        <span className="review-one__where" aria-live="polite">
+          {at + 1} of {entries.length}
+        </span>
+        <div className="review-one__steps">
+          <Button
+            variant="secondary"
+            size="sm"
+            leadingIcon={<Icon icon={ArrowLeftIcon} size={14} />}
+            disabled={at === 0}
+            onClick={() => onStep(-1)}
+          >
+            Previous
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            trailingIcon={<Icon icon={ArrowRightIcon} size={14} />}
+            disabled={at >= entries.length - 1}
+            onClick={() => onStep(1)}
+          >
+            Next
+          </Button>
+        </div>
       </div>
-
-      <div className="review-item__body">
-        <p className="review-item__asks">{entry.asks}</p>
-        {entry.kind === "proposal" ? (
-          <ProposalEntry
-            entry={entry}
-            onDecided={onDecided}
-            fallback={<Facts details={entry.details} />}
-          />
-        ) : (
-          <Facts details={entry.details} />
-        )}
-        <p className="review-item__links">
-          <EntryLinks entry={entry} />
-        </p>
-        <Actions entry={entry} onDecided={onDecided} />
-      </div>
-    </li>
+      <p className="review-one__keys" aria-hidden="true">
+        <kbd className="review-kbd">←</kbd>
+        <kbd className="review-kbd">→</kbd> step <kbd className="review-kbd">S</kbd> skip
+      </p>
+      <ol className="review-list" aria-label="Waiting for your decision">
+        <QueueItem key={current.id} entry={current} focused onSkip={onSkip} onDecided={onDecided} />
+      </ol>
+    </section>
   );
-}
-
-/**
- * Where the entry opens. A `github` entry opens its page on GitHub (the thread, the fix pull
- * request, the pull request), and its run in the app when it has one; anything else, its `link`.
- */
-function EntryLinks({ entry }: { entry: QueueEntry }) {
-  const out = entry.kind === "github" ? safeHref(entry.url) : undefined;
-  const run = entry.link.startsWith("/automations/");
-  return (
-    <>
-      {out ? (
-        <a className="review-link" href={out} target="_blank" rel="noreferrer">
-          {githubWords(entry)} <Icon icon={ArrowUpRightIcon} size={14} />
-        </a>
-      ) : null}
-      {entry.kind !== "github" || run ? (
-        <Link className="review-link" to={entry.link}>
-          {entry.kind === "github" ? "Open the run" : openWords(entry)} <Icon icon={ArrowUpRightIcon} size={14} />
-        </Link>
-      ) : null}
-    </>
-  );
-}
-
-/** What a `github` entry opens on GitHub, in words. */
-function githubWords(entry: QueueEntry): string {
-  if (entry.url?.includes("#discussion_r")) return "Open the thread on GitHub";
-  if (entry.details.some((d) => d.label === "Fix pull request" && d.value === entry.url)) return "Open the fix on GitHub";
-  return "Open on GitHub";
-}
-
-/** Where `link` goes, in words. */
-function openWords(entry: QueueEntry): string {
-  if (entry.from.kind === "automation") return "Open the automation";
-  if (entry.kind === "approval") return "Open the chat";
-  return "Open the lead's chat";
 }
