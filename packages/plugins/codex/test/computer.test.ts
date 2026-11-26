@@ -1,8 +1,9 @@
 // Codex and the agent's computer (only for a run the engine's gate let work without asking): a computer run
 // keeps the engine's env as it is (HOME the computer's, PATH with the agent's shims first, the
 // broker's variables), CODEX_HOME stays the separate state folder, Codex's command environment is
-// pinned to pass everything but the API key, the launch is `/bin/sh` with the adapter from the
-// harness root and node from the host. Codex stays in `read-only`; a gate-approved escalation is
+// pinned to pass everything but the API key, with no login shell to reset PATH, the model is
+// told to escalate every command from its first attempt, the launch is `/bin/sh` with the adapter
+// from the harness root and node from the host. Codex stays in `read-only`; a gate-approved escalation is
 // answered allow_once and noted, never asked. Approvals: `ask` is a card; `auto` with a run user
 // is allow_once in the base; the plugin always declares `ownLoginAutonomy`, so only the engine's
 // gate decides.
@@ -17,7 +18,7 @@ import { AGENT_BIN_DIR } from "@polvo/kernel/harness";
 import { collectRun, createMemoryLogger, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
 
 import { codexPlugin, createCodexPlugin } from "../src/plugin.js";
-import { CODEX_API_KEY_ENV, CODEX_COMPUTER_CONFIG } from "../src/profile.js";
+import { CODEX_API_KEY_ENV, CODEX_COMPUTER_CONFIG, CODEX_SANDBOX_NOTE } from "../src/profile.js";
 import { API_KEY, PROFILE, SHELL_CALL, harness, permissions, say, shellPermission, tempStateDir } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -55,6 +56,29 @@ describe("a computer run on Codex", () => {
     expect(env.CODEX_CONFIG).not.toContain(API_KEY);
     // The key travels as before, in its own variable.
     expect(env[CODEX_API_KEY_ENV]).toBe(API_KEY);
+  });
+
+  it("keeps the engine's PATH for commands: no login shell, no shell snapshot", async () => {
+    const req = asComputerRun(request());
+    await collectRun(await optedIn().start(req));
+    const config = JSON.parse(launched(req).env.CODEX_CONFIG!) as Record<string, unknown>;
+    // A login shell (or its snapshot) runs /etc/profile, which replaces PATH (Debian).
+    expect(config.allow_login_shell).toBe(false);
+    expect(config.features).toEqual({ shell_snapshot: false });
+  });
+
+  it("asks the model to escalate each command at once, and sets no approval policy", async () => {
+    const req = asComputerRun(request());
+    await collectRun(await optedIn().start(req));
+    const config = JSON.parse(launched(req).env.CODEX_CONFIG!) as Record<string, unknown>;
+    expect(config.developer_instructions).toBe(CODEX_SANDBOX_NOTE);
+    // Every command still reaches the host: no approval policy, sandbox or permission profile.
+    expect(Object.keys(config).sort()).toEqual([
+      "allow_login_shell",
+      "developer_instructions",
+      "features",
+      "shell_environment_policy",
+    ]);
   });
 
   it("a standard run keeps its per-run HOME and no CODEX_CONFIG", async () => {

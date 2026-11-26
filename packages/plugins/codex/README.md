@@ -70,6 +70,22 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   `exclude` dropped the excluded name; pinned so a later default cannot cut the computer's
   variables. The mode stays `read-only`; every escalation is answered by the host (allow_once and
   a note for a gate-approved run).
+  - **PATH.** `allow_login_shell = false` and `features.shell_snapshot = false`. By default Codex
+    runs each command in a login shell and sources a snapshot it took of a login shell at session
+    start, so the image's `/etc/profile` (Debian resets PATH there) replaced the engine's PATH and
+    `gh` was "command not found". Probed on adapter 2.12.0 / Codex 0.171.0 (2026-11-26, a
+    `.profile` that resets PATH, a fake `gh` first on the adapter's PATH): default and snapshot-off
+    alone, the profile's PATH; login shell off, the adapter's PATH after only Codex's own helper
+    folders (`rg`, `apply_patch`, its sandbox helper), `gh` the shim.
+  - **Sandbox note.** Codex's sandbox (bwrap) cannot start under polvo, so a command tried in it
+    first fails and is run again escalated, and the model tends to report "the sandbox failed".
+    `developer_instructions` (`CODEX_SANDBOX_NOTE`, before polvo's own instructions) asks the model
+    to request escalation from the first attempt; probed, it did: one host request per command, no
+    failed try. It is text only: no approval policy, sandbox or permission profile changes, and a
+    model that ignores it falls back to the failed try and the escalation. Not found: a Codex
+    setting that skips the sandbox and still asks for every command. `agent-full-access` never asks;
+    `features.use_legacy_landlock` panics in `read-only` ("filesystem-restricted execution requires
+    bubblewrap"); a working sandbox would run read-only commands without asking the host.
 
 ## Sign-in
 
