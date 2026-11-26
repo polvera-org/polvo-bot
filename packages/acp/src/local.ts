@@ -11,8 +11,9 @@
 // uid) could swap a folder for a link mid-walk. Those deletes run as the run user, who can only
 // delete what it could delete anyway; the host then checks, or removes what is left without
 // following a link.
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, mkdtemp, open, rm, rmdir, symlink, unlink, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, rename, rm, rmdir, symlink, unlink, utimes, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -33,6 +34,7 @@ import { AcpError } from "./errors.js";
 import { PROBE_TIMEOUT_MS, createProbeDriver } from "./probe.js";
 import type { AcpAuth, AcpHomes, AcpLink, AcpPluginOptions, AcpProfile } from "./profile.js";
 import type { AcpDriver } from "./session.js";
+import { acpSkillsRoot, skillFiles } from "./skills.js";
 
 /** An agent's home folder: the host's, the run's group may write. */
 const HOME_MODE = 0o2770;
@@ -40,6 +42,13 @@ const HOME_MODE = 0o2770;
 const PARENT_MODE = 0o2750;
 /** A folder as it is made, and a per-run one until its links are in: polvo's alone, whatever the umask. */
 const CLOSED_MODE = 0o700;
+/** A skill file: the host's; the run's group may read it, never change it. */
+const SKILL_FILE_MODE = 0o640;
+/**
+ * A skills folder no run used for this long is removed by a later run of the agent in the space.
+ * A run never lasts nearly as long (its timeout); a session idle longer has its folder made again.
+ */
+export const SKILLS_KEEP_MS = 7 * 24 * 60 * 60_000;
 /** Opens a folder itself: never through a link (ELOOP), never anything but a folder. */
 const FOLDER_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 /** How deep `stripControlFiles` climbs looking for the checkout root. */
@@ -132,11 +141,16 @@ async function ownFolder(path: string, mode: number, req: RunRequest, ops: Local
     throw new AcpError("bad_path", `${path} is not a folder polvo made, so the run was not started.`, { cause: err });
   }
   try {
-    if (req.runAs && typeof process.getuid === "function") await ops.chown(fh, process.getuid(), req.runAs.gid);
-    await fh.chmod(mode);
+    await ownHandle(fh, mode, req, ops);
   } finally {
     await fh.close();
   }
+}
+
+/** The host as owner, the run's group, then `mode` (chown first: it may clear setgid). */
+async function ownHandle(fh: FileHandle, mode: number, req: RunRequest, ops: LocalOps): Promise<void> {
+  if (req.runAs && typeof process.getuid === "function") await ops.chown(fh, process.getuid(), req.runAs.gid);
+  await fh.chmod(mode);
 }
 
 /** The folders on the way to `leaf` that are not there yet, top first; `leaf` last when missing. */
@@ -166,14 +180,14 @@ async function mkdirClosed(path: string): Promise<void> {
  * owned and opened (parents 2750, the home 2770) before the next is made in it. No folder is ever
  * group-writable before it is polvo's, and nothing is owned or opened by path.
  */
-async function makeKept(path: string, req: RunRequest, ops: LocalOps): Promise<void> {
+async function makeKept(path: string, req: RunRequest, ops: LocalOps, mode = HOME_MODE): Promise<void> {
   const leaf = resolve(path);
   const missing = await missingFolders(leaf);
   for (const d of missing) {
     await mkdirClosed(d);
-    await ownFolder(d, d === leaf ? HOME_MODE : PARENT_MODE, req, ops);
+    await ownFolder(d, d === leaf ? mode : PARENT_MODE, req, ops);
   }
-  if (missing.length === 0) await ownFolder(leaf, HOME_MODE, req, ops);
+  if (missing.length === 0) await ownFolder(leaf, mode, req, ops);
 }
 
 /**
@@ -247,6 +261,68 @@ async function makeFolders(homes: AcpHomes, links: AcpLink[], req: RunRequest, o
     await symlink(resolve(l.target), resolve(l.path));
   }
   await openFolders(closed, req, ops);
+}
+
+/** Writes one skill file new (never through a link, never over a file), the host's, group-readable. */
+async function writeSkillFile(path: string, content: string, req: RunRequest, ops: LocalOps): Promise<void> {
+  const fh = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    await fh.writeFile(content);
+    await ownHandle(fh, SKILL_FILE_MODE, req, ops);
+  } finally {
+    await fh.close();
+  }
+}
+
+/** Removes the skills folders next to `keep` that no run used for `SKILLS_KEEP_MS`. Never throws. */
+async function sweepSkills(base: string, keep: string, req: RunRequest, log: AcpPluginOptions["log"]): Promise<void> {
+  const now = Date.now();
+  try {
+    for (const name of await readdir(base)) {
+      const path = join(base, name);
+      if (path === keep) continue;
+      const st = await lstat(path).catch(() => null); // ignore: removed meanwhile by another run
+      if (st && now - st.mtimeMs > SKILLS_KEEP_MS) await rm(path, { recursive: true, force: true });
+    }
+  } catch (err) {
+    log.warn({ err, runId: req.runId }, "acp skills folders not swept");
+  }
+}
+
+/**
+ * The run's skills (`skills.ts`): the folder named for them, made once and kept for every run
+ * with the same skills. It and everything above it up to the state folder is the host's, and
+ * the run's group may only read and enter (2750 folders, 0640 files), so no run can change a
+ * skill or swap a folder: the host writes and removes there by path. A new folder is written
+ * under a temporary name and renamed into place whole, so a run beside it sees all of it or
+ * none. A folder already there is marked used (its time), and old ones are swept.
+ */
+async function placeSkills(req: RunRequest, profile: AcpProfile, homes: AcpHomes, ops: LocalOps, log: AcpPluginOptions["log"]): Promise<void> {
+  const root = acpSkillsRoot(req, profile);
+  if (!root) return;
+  if ([...homes.make, ...homes.perRun].some((h) => within(h, root)))
+    throw new AcpError("bad_path", `The skills folder (${root}) is inside a folder the run can write.`);
+  const files = skillFiles(req.skills);
+  const base = dirname(root);
+  await makeKept(base, req, ops, PARENT_MODE);
+  await sweepSkills(base, root, req, log);
+  const now = new Date();
+  if (await present(root)) return utimes(root, now, now);
+  const tmp = join(base, `.new-${randomUUID()}`);
+  try {
+    await makeKept(tmp, req, ops, PARENT_MODE);
+    for (const f of files) {
+      const path = join(tmp, f.path);
+      await makeKept(dirname(path), req, ops, PARENT_MODE);
+      await writeSkillFile(path, f.content, req, ops);
+    }
+    await rename(tmp, root);
+  } catch (err) {
+    await rm(tmp, { recursive: true, force: true });
+    // ignore: another run with the same skills put the same folder in place first
+    if (isErrno(err, "EEXIST", "ENOTEMPTY") && (await present(root))) return;
+    throw err;
+  }
 }
 
 /** `root`, then each parent up to the folder holding `.git`. No checkout found: `root` alone. */
@@ -399,6 +475,7 @@ export async function prepareAcpRun(i: PrepareInput): Promise<{ prepared: Prepar
   };
   try {
     await makeFolders(homes, links, req, ops);
+    await placeSkills(req, profile, homes, ops, options.log);
     const launch = profile.launch({ req, bins, homes, auth });
     const credential = req.modelProxy && profile.proxyEnv ? profile.proxyEnv(req.modelProxy) : profile.auth.env(auth);
     const env = { ...req.env, ...homes.env, ...credential, ...launch.env };

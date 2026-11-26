@@ -168,6 +168,16 @@ export interface AcpProfile {
   /** JSON-RPC error → what the owner reads; null for the default mapping. */
   classifyError?(err: { code: number; message: string }): AcpFailure | null;
 
+  /**
+   * How the agent gets the agent's skills (`req.skills`). `extraRoot`: it loads
+   * `<folder>/.agents/skills/<name>/SKILL.md` from every folder of the session's
+   * `additionalDirectories` (Codex through its adapter, Antigravity). The base then writes them
+   * into a folder of the space's state the run can read and not change, and adds it to the
+   * session (`skills.ts`). Never for a summary or untrusted run. Absent: the base gives none
+   * (Claude delivers its own as a plugin).
+   */
+  skills?: "extraRoot";
+
   /** Paths (relative to a checkout root) removed before the run (design §7). */
   controlFiles: string[];
   /**
