@@ -64,9 +64,7 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
       readOnly: true,
       thinksWith: (h, m) => thinksWith(harnesses, h, m),
       openModel: null,
-      openChanges: null,
       say: null,
-      requestPr: null,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [threadId, helper.name, helper.seed, asker.name, session, harnesses],

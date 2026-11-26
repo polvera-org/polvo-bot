@@ -309,7 +309,7 @@ export function Conversation({
 }: ConversationProps) {
   const env = useChatEnv();
   const lastTurn = [...rows].reverse().find((r) => r.kind === "turn");
-  // The changes that can be kept or discarded are the newest ones of the current conversation.
+  // The newest changes of the current conversation: their record says where a child's work went.
   const changes = [...rows]
     .reverse()
     .find(

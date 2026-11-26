@@ -151,7 +151,7 @@ function useSessionAction<A, R>(fn: (a: A) => Promise<R>, mutationKey?: readonly
 /**
  * Keep and "Open a pull request" wait while the agent writes the commit message or the pull
  * request text (up to 90 s). Keyed, so every button for it can show the wait and refuse a second
- * click: there is more than one Keep button (the card and the changes sheet).
+ * click: the changes sheet's buttons and the `/commit` and `/pr` commands send the same request.
  */
 export const COMMIT_MUTATION_KEY = ["session-action", "commit"] as const;
 export const PR_MUTATION_KEY = ["session-action", "pr"] as const;
