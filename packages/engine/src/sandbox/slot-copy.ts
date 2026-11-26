@@ -34,9 +34,9 @@ interface Piped {
 
 /**
  * `from`'s stdout into `to`'s stdin: two `exec`s joined by a stream, each side its own process
- * group. One controller stops both on the caller's signal, and when one side fails or `to` ends
- * first, so neither waits on the other. `input`: written to `from`'s stdin. Each side's `output`
- * is the tail of its stderr.
+ * group. One controller stops both on the caller's signal and when one side fails, so neither
+ * waits on the other. `input`: written to `from`'s stdin. Each side's `output` is the tail of its
+ * stderr.
  */
 async function pipeline(
   ops: SlotOps,
@@ -51,7 +51,6 @@ async function pipeline(
   const pipe = new PassThrough();
   // ignore: a side that is gone fails on its own, and that is the answer
   pipe.on("error", () => undefined);
-  let fromDone = false;
   let failed: Piped["failed"] = null;
   const fail = (side: "from" | "to") => {
     if (!stop.signal.aborted) failed ??= side;
@@ -62,15 +61,16 @@ async function pipeline(
       ops
         .exec({ ...from, timeoutMs: o.timeoutMs, signal: stop.signal, output: pipe })
         .then((r) => {
-          fromDone = true;
           if (r.code !== 0) fail("from");
           return r;
         }),
       ops
         .exec({ ...to, timeoutMs: o.timeoutMs, signal: stop.signal, input: pipe })
         .then((r) => {
-          // `to` gone while `from` still writes: nothing reads the rest, so `from` stops too.
-          if (r.code !== 0 || !fromDone) fail("to");
+          if (r.code !== 0) fail("to");
+          // `tar` stops at the archive's end marker, maybe before `from` is done: what is left
+          // has no reader, so it is dropped rather than holding `from` back.
+          pipe.resume();
           return r;
         }),
     ]);
