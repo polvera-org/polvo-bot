@@ -176,7 +176,7 @@ export function decideComputer(i: ComputerInput): ComputerDecision {
   // this run has none.
   if (!i.autonomyOn)
     return no(
-      "No computer for this run: this agent asks before acting. Turn on Work without asking in the agent's settings to give it the computer.",
+      "Working in this chat's folder, without its own computer: no git push, no gh, and tools it installs do not stay. Turn on Work without asking in the agent's settings to give it one.",
     );
   if (!i.origin) return no(null);
   const grants = originGrants(i.origin);
