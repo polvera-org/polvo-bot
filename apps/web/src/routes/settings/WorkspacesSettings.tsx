@@ -1,5 +1,6 @@
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
+import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
@@ -77,6 +78,7 @@ export function WorkspacesSettings() {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Workspace | null>(null);
   const [editingCheck, setEditingCheck] = useState<Workspace | null>(null);
+  const [editingBranch, setEditingBranch] = useState<Workspace | null>(null);
   const [checks, setChecks] = useState<Record<string, CheckState>>({});
 
   const runCheck = (w: Workspace) => {
@@ -141,6 +143,9 @@ export function WorkspacesSettings() {
                       </span>
                       <span className="set-row__line">{whereFrom(w)}</span>
                       <span className="set-row__line">{usedBy(w, agents.data ?? [])}</span>
+                      <span className="set-row__line" data-testid="target-branch">
+                        {targetBranchWords(w)}
+                      </span>
                       <span className="set-row__line" data-testid="check-command">
                         {checkCommandWords(w)}
                       </span>
@@ -180,6 +185,12 @@ export function WorkspacesSettings() {
                         )}
                       >
                         <MenuItem
+                          icon={<Icon icon={GitBranchIcon} />}
+                          onSelect={() => setEditingBranch(w)}
+                        >
+                          Target branch…
+                        </MenuItem>
+                        <MenuItem
                           icon={<Icon icon={ListChecksIcon} />}
                           onSelect={() => setEditingCheck(w)}
                         >
@@ -208,6 +219,8 @@ export function WorkspacesSettings() {
       <AddWorkspaceSheet open={adding} onClose={() => setAdding(false)} />
 
       <CheckCommandDialog workspace={editingCheck} onClose={() => setEditingCheck(null)} />
+
+      <TargetBranchDialog workspace={editingBranch} onClose={() => setEditingBranch(null)} />
 
       <ConfirmDialog
         open={removing !== null}
@@ -345,6 +358,90 @@ function CheckCommandDialog({
           autoFocus
           spellCheck={false}
           error={tooLong ? "At most 500 characters." : undefined}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </form>
+    </Dialog>
+  );
+}
+
+/** The folder's branch, in one line: where new work starts and where pull requests go. */
+export function targetBranchWords(w: Workspace): string {
+  return `Work starts from ${w.defaultBranch}, and pull requests go into it`;
+}
+
+/** What git refuses in a branch name, near enough to catch a slip before the server does. */
+const BAD_BRANCH = /[\s~^:?*[\\]|\.\.|^[-/.]|[/.]$|@\{/;
+
+/**
+ * The branch new conversations start from and pull requests go into ("dev" where "main" only
+ * takes tested work). Pull requests already open keep the branch they were opened against.
+ */
+function TargetBranchDialog({
+  workspace,
+  onClose,
+}: {
+  workspace: Workspace | null;
+  onClose: () => void;
+}) {
+  const update = useUpdateWorkspace();
+  const { toast } = useToast();
+  const [text, setText] = useState("");
+  const [shownFor, setShownFor] = useState<string | null>(null);
+  // Every time it opens, it starts from the folder's saved branch.
+  if ((workspace?.id ?? null) !== shownFor) {
+    setShownFor(workspace?.id ?? null);
+    if (workspace) setText(workspace.defaultBranch);
+  }
+  const name = text.trim();
+  const error =
+    name.length > 200
+      ? "At most 200 characters."
+      : name && BAD_BRANCH.test(name)
+        ? "That is not a branch name."
+        : undefined;
+  const blocked = !name || error !== undefined;
+  const save = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!workspace || blocked) return;
+    if (name === workspace.defaultBranch) return onClose();
+    update.mutate(
+      { id: workspace.id, patch: { defaultBranch: name } },
+      {
+        onSuccess: () => {
+          toast({ title: "Saved", variant: "success" });
+          onClose();
+        },
+        onError: (err) =>
+          toast({ title: errorMessage(err, "Couldn't save that. Try again."), variant: "danger" }),
+      },
+    );
+  };
+  return (
+    <Dialog
+      open={workspace !== null}
+      onClose={onClose}
+      title={`Target branch for ${workspace?.name ?? "this folder"}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={update.isPending} disabled={blocked} onClick={() => save()}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={save}>
+        <Input
+          label="Target branch"
+          hint="New conversations start from this branch and pull requests go into it. It must exist in the project already. Pull requests that are open keep their branch."
+          placeholder="dev"
+          value={text}
+          autoFocus
+          spellCheck={false}
+          error={error}
           onChange={(e) => setText(e.target.value)}
         />
       </form>
