@@ -205,13 +205,39 @@ The page is **one queue** for everything that waits on the owner, not only revie
 - merges and pull-request ticks (the items below);
 - finished children that wait to be merged, or that are independent and have changes but no pull
   request yet;
-- [pull request proposals](#pull-request-proposals) that wait for a decision.
+- [pull request proposals](#pull-request-proposals) that wait for a decision;
+- what the GitHub plugin's review loop leaves for you on GitHub ([github.md](github.md)).
 
 The badge and the sidebar's "needs you" pill read the same count (`count` in `GET /api/review`),
-so they agree with the page. The page also has a one-by-one mode (`/review?focus=<entry id>`):
-one entry at full width, then Skip or Next. A decision goes to the entry's own route; the queue
-only reads. A child whose copy cannot be read is listed with "Couldn't read its copy" instead of
-being left out.
+so they agree with the page. An entry counts when it waits on you (`waitsOnOwner` in
+`@polvo/shared`): it is waiting and has something to decide, or it is a GitHub entry. A decision
+goes to the entry's own route; the queue only reads. A child whose copy cannot be read is listed
+with "Couldn't read its copy" instead of being left out.
+
+How the page reads:
+
+- **The queue** holds only what waits on you, in the server's order (blocking first, then soonest
+  to expire, then oldest). Filter chips above it (Holding a run, Approvals, Merges, Pull
+  requests, On GitHub) each show how many waiting entries they keep; a chip that keeps none is
+  hidden.
+- **Two views:** List, and One by one (`/review?focus=<entry id>`): one entry at full width, with
+  a numbered pip per entry. The arrow keys (or `j` and `k`) step through, `S` skips. After a
+  decision the next waiting entry opens; an entry that is under way is never next.
+- **Under way**, after the queue (and beside the empty state, "2 under way, listed below"): entries
+  already decided and being carried out, or with nothing to decide here. One by one, Skip, the
+  pips and the chips never see them.
+- **Your rhythm**, at the top: a streak (days in a row with a decision; today without one yet does
+  not break it), decisions today and in the last 7 days, the average wait before you answered, a
+  matrix of the last 16 weeks (a column a week, darker for more decisions; point at a square, or
+  use the arrow keys, to read its day), and this visit's progress ("3 of 5 decided"). The server
+  keeps no history of decisions the web can read, so these count only decisions taken on this
+  page **in this browser**, kept per space in its local storage for about 17 weeks, and the page
+  says so.
+- **Sound.** A short tone when you decide, a tick on Skip, and a chime when nothing is left. On by
+  default; the **Sound** switch turns it off, remembered in this browser, and every open tab
+  follows. Nothing plays before you touched the page.
+- **Empty:** "Nothing waits on you". After deciding something on this visit it says how many, with
+  **Back to Home** (`/office`).
 
 | Item | Decision | What happens |
 | --- | --- | --- |
