@@ -197,6 +197,13 @@
       "when": 1795483767246,
       "tag": "0027_open_prs_unasked",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795483827246,
+      "tag": "0028_github_ci_not_run",
+      "breakpoints": true
     }
   ]
 }

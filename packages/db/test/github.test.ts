@@ -91,6 +91,14 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
     ).resolves.toMatchObject({ reason: "fork" });
   });
 
+  it("tenant 0028 / space 0004: a fix or sync waiting for CI is skipped `ci_not_run`, only skipped", async () => {
+    await withSpaceDb(ctx, async (db) => {
+      for (const kind of ["fix", "sync"] as const)
+        await expect(insertGhRun(db, run({ kind, state: "skipped", reason: "ci_not_run" }))).resolves.toMatchObject({ reason: "ci_not_run" });
+      await expect(insertGhRun(db, run({ kind: "fix", state: "failed", reason: "ci_not_run" }))).rejects.toThrow();
+    });
+  });
+
   it("keeps one review per head per automation, skipped rows and manual re-runs aside", async () => {
     await withSpaceDb(ctx, async (db) => {
       const first = await insertGhRun(db, run({ headSha: SHA_B }));
