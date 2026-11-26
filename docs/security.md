@@ -680,6 +680,17 @@ out with no card when the folder's switch is on and the caller is either:
   untrusted run has no proposal tools at all; or
 - the owner, with "Open a pull request" in a chat: the card is answered at once in their name.
 
+**Who started the run does not count.** The rule looks only at whether the run works without
+asking (`unaskedAllowed`: the folder's switch, then the owner or `autonomous`), not at who or what
+started it. With the switch on, a run of an agent that works without asking can open a pull request
+when it was started by a member's message, by a routine or automation, or by a channel message
+(Slack, Telegram), the same as when the owner started it. What bounds it is the same for every
+start: the pull request is from a feature branch Polvo names (`polvo/<slug>`, create-only, never
+forced) into the folder's base, never a push to the base itself; CI paths are refused; Polvo never
+merges; and the proposal limits hold (one live proposal per chat and folder, 10 per lead chat, 50
+per space). Leave the switch off on a folder whose agents members, routines or channels can start,
+unless that is what you want.
+
 **What still holds** (the host's approval is `approveLocked`, the same as the owner's, and the
 same publish): the agent holds no key; Polvo names the branch (`polvo/<slug>`, create-only, never
 forced) and picks the base; CI paths are refused at propose and at push; the range is measured
