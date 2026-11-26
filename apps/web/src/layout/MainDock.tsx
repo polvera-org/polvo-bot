@@ -48,7 +48,7 @@ function usePlaceCounts() {
   return { here, badgeOf };
 }
 
-/** The phone's bottom bar, on the root screens only. Overview is not on it. */
+/** The phone's bottom bar, on the root screens only. Home is not on it. */
 export function MainDock({ className }: { className?: string }) {
   const { here, badgeOf } = usePlaceCounts();
   return (
@@ -113,7 +113,7 @@ function StripLink({
 }
 
 /**
- * The places on wide screens: a strip of icons on the far left, Overview first and Settings at
+ * The places on wide screens: a strip of icons on the far left, Home first and Settings at
  * the foot. One tab stop: the arrow keys move along it, Home and End jump to its ends.
  */
 export function PlaceStrip({ className }: { className?: string }) {

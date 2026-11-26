@@ -188,24 +188,24 @@ describe("office: the picture", () => {
 // ---- the sidebar line ---------------------------------------------------------------------------
 
 describe("office: the sidebar line", () => {
-  it("is text only; on a wide screen Overview is a plain word, the strip carries the link", async () => {
+  it("is text only; on a wide screen Home is a plain word, the strip carries the link", async () => {
     const { router } = renderApp("/", polvera);
     const meter = await screen.findByTestId("slot-meter");
-    expect(meter).toHaveTextContent("Overview · 5 out of 6 running · 2 waiting");
+    expect(meter).toHaveTextContent("Home · 5 out of 6 running · 2 waiting");
     expect(meter.querySelector(".slot-meter__pip")).toBeNull();
     expect(within(meter).getByRole("status")).toHaveAccessibleName(
       "Run slots: 5 out of 6 running · 2 waiting",
     );
     expect(within(meter).queryByRole("link")).toBeNull();
     const strip = screen.getByRole("navigation", { name: "Main" });
-    await userEvent.setup().click(within(strip).getByRole("link", { name: "Overview" }));
+    await userEvent.setup().click(within(strip).getByRole("link", { name: "Home" }));
     expect(router.state.location.pathname).toBe("/office");
   });
 
-  it("on a phone, Overview is a link to the office", async () => {
+  it("on a phone, Home is a link to the office", async () => {
     const { router } = renderApp("/", { ...polvera, viewport: "phone" });
     const meter = await screen.findByTestId("slot-meter");
-    await userEvent.setup().click(within(meter).getByRole("link", { name: "Overview" }));
+    await userEvent.setup().click(within(meter).getByRole("link", { name: "Home" }));
     expect(router.state.location.pathname).toBe("/office");
   });
 
@@ -213,14 +213,14 @@ describe("office: the sidebar line", () => {
     const { server } = renderApp("/", polvera);
     server.db.table<{ id: string }>("capacity").update("capacity", { queued: 0 } as never);
     const meter = await screen.findByTestId("slot-meter");
-    await waitFor(() => expect(meter).toHaveTextContent("Overview · 5 out of 6 running"));
+    await waitFor(() => expect(meter).toHaveTextContent("Home · 5 out of 6 running"));
     expect(meter).not.toHaveTextContent("waiting");
   });
 
   it("marks the link while the office is open", async () => {
     renderApp("/office", { ...polvera, viewport: "phone" });
     const meter = await screen.findByTestId("slot-meter");
-    expect(within(meter).getByRole("link", { name: "Overview" })).toHaveAttribute(
+    expect(within(meter).getByRole("link", { name: "Home" })).toHaveAttribute(
       "aria-current",
       "page",
     );

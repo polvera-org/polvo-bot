@@ -307,7 +307,7 @@ describe("the sidebar on the real API", () => {
     const calls = sidebarApi();
     mount("/");
     expect(await screen.findByTestId("slot-meter")).toHaveTextContent(
-      "Overview · 3 out of 4 running · 1 waiting",
+      "Home · 3 out of 4 running · 1 waiting",
     );
     expect(calls.find((c) => c.path === "/api/instance/capacity")).toMatchObject({ space: null });
   });
