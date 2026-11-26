@@ -331,6 +331,35 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
     await expect(h.prepare(req)).rejects.toThrow(ANTIGRAVITY_NO_READ_ONLY);
   });
 
+  it("the engine's guarded ask starts (a summary run with edit permission); a read run is still refused", async () => {
+    const h = createAcpHarness(antigravityProfile, agyOptions());
+    // The engine reads this to ask agy only through the folder guard.
+    expect(h.capabilities.unaskedWrites).toBe(true);
+    const ask = request({ request: { purpose: "summary", permission: "edit", mcp: null, autonomy: false }, turn: [say("{}"), { stop: "end_turn" }] });
+    const { events } = await collectRun(await h.start(ask));
+    expect(result(events)).toMatchObject({ ok: true, text: "{}" });
+    // Hardened to agy's read mode, with no polvo tools.
+    expect(sent(ask, "session/new")[0]).toMatchObject({ mcpServers: [] });
+    const read = request({ request: { purpose: "summary", permission: "read", mcp: null } });
+    const refused = await collectRun(await h.start(read));
+    expect(refused.events).toEqual([expect.objectContaining({ kind: "error", fatal: true, retry: false, message: ANTIGRAVITY_NO_READ_ONLY })]);
+  });
+
+  it("in the guarded ask a command or a write outside the folder is refused with no card, whatever allows unasked", async () => {
+    for (const call of [AGY_CALLS.shell, AGY_CALLS.write]) {
+      const permissions = fakePermissions();
+      const ask = request({
+        // Never set on an ask (`summaryRequest` clears it): here to show the summary rule comes first.
+        request: { purpose: "summary", permission: "edit", mcp: null, autonomy: true },
+        turn: [...agyPermission(call, { expect: "deny" }), { stop: "end_turn" }],
+      });
+      const { events } = await run(ask, { permissions, approvals: "auto" });
+      expect(permissions.asked).toEqual([]);
+      expect(permissions.allowedLog).toEqual([]);
+      expect(result(events)).toMatchObject({ ok: true, text: expect.stringContaining("a summary run does not use tools") });
+    }
+  });
+
   it("an edit naming .agents/ ends the run with no card, never retried", async () => {
     const permissions = fakePermissions();
     const req = request({ turn: [...edit(".agents/hooks.json"), say("Done."), { stop: "end_turn" }] });

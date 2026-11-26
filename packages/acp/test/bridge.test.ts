@@ -140,6 +140,8 @@ describe("answerPermission", () => {
 
   const refusing: [string, Partial<RunRequest>][] = [
     ["a summary run", { purpose: "summary" }],
+    // The engine's guarded ask on an agent that cannot run read-only.
+    ["a summary run with edit permission", { purpose: "summary", permission: "edit", autonomy: true }],
     ["an untrusted run", { profile: "untrusted" }],
     ["a read run", { permission: "read" }],
   ];

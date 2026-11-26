@@ -42,7 +42,9 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
   /**
    * A run this agent must not take, before anything is spawned: a read run on an agent that writes
    * in its folder without asking (review H2), or a computer run on one that cannot keep the
-   * computer's guarantees (`profile.computer`).
+   * computer's guarantees (`profile.computer`). A summary run with `permission: "edit"` (the
+   * engine's guarded ask) is taken: the bridge refuses its every request, and the engine checks
+   * the folder around it.
    */
   const refusal = (req: RunRequest): string | null => {
     if (profile.unaskedWrites && req.permission === "read") return profile.unaskedWrites.readOnly;
@@ -84,7 +86,9 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
   const harness: Harness = {
     id: profile.id,
     name: profile.name,
-    capabilities: { ...profile.capabilities },
+    // An agent that writes in its folder without asking says so: the engine then asks it only a
+    // guarded summary run (`permission: "edit"`, every request refused), never a read run.
+    capabilities: { ...profile.capabilities, ...(profile.unaskedWrites ? { unaskedWrites: true } : {}) },
     modelHosts: [...profile.modelHosts],
     // Getters: the plugin's settings and the sign-in can change without the plugin restarting.
     get billing() {

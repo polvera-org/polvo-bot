@@ -67,8 +67,12 @@ resets it to agy's default); one `session/prompt`.
   hardening moves it back or refuses the run.
 - **No read-only runs** (review H2). Nothing can hold agy read-only, so a run with
   `permission: "read"` is refused before agy starts (`ANTIGRAVITY_NO_READ_ONLY`, never retried),
-  and the health line says so. The engine's own read runs (conversation summaries for compaction,
-  short asks) are refused too and fall back to the engine's transcript summary.
+  and the health line says so. The harness reports `capabilities.unaskedWrites`, so the engine
+  asks agy no conversation summary or hand-over (it uses the transcript instead). The one ask it
+  makes is the commit and pull request writeup: a summary run with `permission: "edit"`, which
+  starts (`purpose: "summary"`: no polvo tools, no skills, the `default` mode), and whose every
+  request is refused without a card, whatever `approvals` says. The engine compares the folder
+  before and after it and puts back what it changed (the engine README, `runs.ask`).
 - **Unasked changes are watched** (the profile's `unaskedWrites`): a reported file change (edit,
   delete, move) whose path (`Path`, locations or diff) names `.agents` or `.gemini/config.json`
   ends the run, never retried. The file's content, `toolSummary` and the title are never matched,
