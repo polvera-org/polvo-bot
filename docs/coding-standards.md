@@ -55,10 +55,13 @@ should.
 ## Module layout
 
 - A package is `src/`, `test/` and a `README.md`. `src/index.ts` is the public entry and the only
-  thing other packages import. A few packages have a second entry declared in `exports`
-  (`@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`, `@polvo/pages/testing`,
-  `@polvo/base/node`). A `/testing` entry is for tests: ESLint refuses every one in production
-  sources, except in another package's own testing entry.
+  thing other packages import. A few packages have secondary entries declared in `exports`:
+  `@polvo/base/node`, `@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`,
+  `@polvo/db/github`, `@polvo/db/testing`, `@polvo/shared/automation-graph`, `@polvo/ui/styles.css`,
+  `@polvo/pages/testing`, `@polvo/acp/testing`, `@polvo/plugin-github/testing`,
+  `@polvo/plugin-research/testing` and `@polvo/plugin-slack/testing`. A `/testing` entry is for
+  tests: ESLint refuses every one in production sources, except in another package's own testing
+  entry.
 - Larger packages are split by area: a folder with its own `index.ts`, re-exported from
   `src/index.ts` with one line (`packages/engine/src/`). An area never exports from inside another
   area's folder.
@@ -73,7 +76,7 @@ should.
   folder with a check comes first.
 - When a file moves, the scripts and lint blocks that name its path change in the same commit.
   `scripts/path-keys.mjs` fails on a path that matches no file.
-- Dependencies point one way. The kernel imports nothing of ours; plugins import the kernel and
+- Dependencies point one way. The kernel imports `@polvo/base` only; plugins import the kernel and
   never the engine; packages reach the engine through the kernel's service keys. The full list is
   in [architecture.md](architecture.md#who-may-import-whom).
 - A factory takes its dependencies as arguments (`createEngine({...})`, `createPagesService({...})`,

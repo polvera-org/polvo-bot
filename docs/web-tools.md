@@ -12,10 +12,12 @@ need no approval, and what they return reaches the model as untrusted content.
 
 Each tool looks for its key in this order:
 
-1. A key the owner saved for the whole space under **Settings › Keys & logins**, for the provider's
-   host (`tavily.com` for Tavily, `openrouter.ai` for OpenRouter). A key granted only to particular
-   agents does not count: it stays theirs.
-2. The server's environment, in `apps/api/.env`:
+1. A key the owner saved under **Settings › Keys & logins** for the provider's host (`tavily.com`
+   for Tavily, `openrouter.ai` for OpenRouter) that the calling agent may use: first a key granted
+   to that agent that its run may use (so a delegated helper only uses a key its lead may use too),
+   else a space-wide key granted to no particular agent.
+2. The server's environment (`~/.polvo-dev-stack/polvo.env` with `pnpm dev:stack`, or
+   `apps/api/.env` when running by hand):
 
 | Variable | Used by |
 | --- | --- |

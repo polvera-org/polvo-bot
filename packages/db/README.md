@@ -9,6 +9,7 @@ Postgres layout follows dex: a landlord in `public` and one schema per space,
 ```ts
 import { dbConfigFrom, migrateAll, openDatabase, getOrCreateDefaultThread } from "@polvo/db";
 import { upsertItem } from "@polvo/db/research"; // research tables, for plugin-research
+import { listGhRepos } from "@polvo/db/github"; // GitHub tables, for plugin-github
 import { openTestDatabase, selectRows } from "@polvo/db/testing"; // other packages' tests only
 
 const cfg = dbConfigFrom(process.env); // the host reads the env, never this package
@@ -17,7 +18,7 @@ openDatabase(cfg);
 const thread = await getOrCreateDefaultThread(space, agentId); // space: { id, schemaName }
 ```
 
-Dependencies: `pg`, `drizzle-orm` (only its Postgres migrator, `src/pg/migrate.ts`: no Drizzle
+Dependencies: `@polvo/base`, `pg`, `drizzle-orm` (only its Postgres migrator, `src/pg/migrate.ts`: no Drizzle
 query, schema or builder anywhere), `sqlite-vec`, `kysely` (only to hand BetterAuth the SQLite
 landlord, `src/sqlite/auth.ts`), node builtins (`node:sqlite`). Nothing else of ours.
 
@@ -87,11 +88,13 @@ connection when it opens (`src/sqlite/vec.ts`); a platform without a build of it
 | Workspaces       | `workspaces`                                                                                                                                                                                                                                                                                                                                                                |
 | Agents           | `agents` (soft delete), `skills`, `agent_skills` (ordered), `agent_credentials` (AGT-5), `agent_workspaces` (extra folders), `delegation_edges`                                                                                                                                                                                                                             |
 | Secrets, plugins | `credentials` (ciphertext only; plugin slots via `plugin_id` + `slot`), `plugin_state`                                                                                                                                                                                                                                                                                      |
-| Conversation     | `threads`, `sessions`, `session_workspaces`, `messages`, `runs`, `run_events`                                                                                                                                                                                                                                                                                               |
-| Safety           | `approvals`, `audit_log` (append-only by trigger), `spend`, `permission_rules`                                                                                                                                                                                                                                                                                              |
-| Automations      | `automations` (soft delete), `automation_runs`, `automation_node_runs`                                                                                                                                                                                                                                                                                                      |
-| Channels         | `channel_bindings`, `channel_inbound`                                                                                                                                                                                                                                                                                                                                       |
-| Pages            | `pages`, `page_deployments`                                                                                                                                                                                                                                                                                                                                                 |
+| Conversation     | `threads`, `sessions`, `session_workspaces`, `session_work`, `messages`, `runs`, `run_events`, `run_egress` |
+| Orchestration    | `children`, `review_items`, `pr_proposals` |
+| Safety           | `approvals`, `audit_log` (append-only by trigger), `spend`, `permission_rules` |
+| Automations      | `automations` (soft delete), `automation_runs`, `automation_node_runs` |
+| Channels         | `channel_bindings`, `channel_inbound` |
+| Pages            | `pages`, `page_deployments` |
+| GitHub           | `gh_repos`, `gh_prs`, `gh_runs`, `gh_daily`, `gh_identity`, `gh_checks`, `gh_questions` |
 | Research         | `rs_runs`, `rs_sources`, `rs_run_sources`, `rs_items`, `rs_item_metrics`, `rs_item_texts`, `rs_embeddings` (`vector(768)`, hnsw), `rs_clusters` (hnsw), `rs_signals`, `rs_stories`, `rs_story_items`, `rs_story_sources`, `rs_source_stats`, `rs_dossiers`, `rs_dossier_days`, `rs_mkt_watchlist`, `rs_mkt_quotes`, `rs_mkt_series`, `rs_mkt_headlines`, `rs_story_tickers` |
 
 Closed value sets (run states, end reasons, segment reasons, ...) are exported as const

@@ -42,11 +42,14 @@ Folders, not a setting here
   means "fix it"), `github.fix` (an untrusted edit run on `agent/fix-<pr>-<sha12>`, committed by
   the host, checked in `Sandbox.exec`, published as a stacked PR from `polvo/fix-<pr>-<sha12>`
   into the PR's own branch; a draft
-  without checks in development mode; never for forks), `github.comment`, `github.label`,
-  `github.list_prs`.
+  without checks in development mode; never for forks), `github.sync` (updates a branch that is
+  behind its base, or resolves merge conflicts in a checked merge commit; ports `synced`,
+  `not_synced`), `github.comment`, `github.label`, `github.list_prs`.
 - **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.
-- **Bundle:** the Reviewer agent and the automations "Review new PRs" and "Review and fix PRs",
-  with `{ "$param": … }` slots filled from `githubAutomationParams`.
+- **Bundle:** three automations ("Review new PRs", "Review and fix PRs" and "Review and fix
+  issues"), with `{ "$param": … }` slots filled from `githubAutomationParams`. They run Wren
+  (`core/wren`) and Bram (`core/bram`) from the core catalog (`@polvo/bundles`), installed when
+  missing.
 - **Tables:** `gh_*` in each space (`@polvo/db/github`, tenant migration 0005).
 
 **Invariant (review R-09):** GitHub runs use `profile: "untrusted"`, which starts no process.

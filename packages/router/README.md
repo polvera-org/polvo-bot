@@ -1,6 +1,6 @@
 # @polvo/router
 
-First-prompt router and instruction-drafting help over OpenRouter chat completions (architecture section 10). Pure functions plus one `fetch`-based client. Imports node builtins and `zod` only. Reads no environment: the caller passes the key and model ids in.
+First-prompt router and instruction-drafting help over OpenRouter chat completions (architecture section 10). Pure functions plus one `fetch`-based client. Imports `@polvo/base`, `zod` and node builtins only. Reads no environment: the caller passes the key and model ids in.
 
 ## API
 
