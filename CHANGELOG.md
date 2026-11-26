@@ -2,6 +2,70 @@
 
 ## Unreleased
 
+### Codex and Antigravity, and Claude Code over ACP (new)
+
+- **Two new harnesses**, off until you switch them on: **Codex** (OpenAI, through the pinned
+  `@agentclientprotocol/codex-acp` 2.12.0) and **Antigravity** (Google's `agy` 1.5.17). Install
+  each from its plugin's page; sign in with ChatGPT (a link and a one-time code) or Google (paste
+  the code back) from the same page, or save an API key. **Sign out** removes the kept sign-in.
+  [packages/plugins/codex](packages/plugins/codex/README.md),
+  [packages/plugins/antigravity](packages/plugins/antigravity/README.md)
+- **A shared ACP base**, `@polvo/acp`: a harness plugin is a profile, and the base speaks the
+  Agent Client Protocol, hardens each session, and answers every permission request in the host
+  with the owner's card. [packages/acp](packages/acp/README.md),
+  [docs/writing-a-plugin.md](docs/writing-a-plugin.md#a-harness-over-acp)
+- **Claude Code** gets a **Transport** setting: `cli` (the default, as before) or `acp`. Both run
+  one CLI, now pinned at 2.1.332; `acp` says plainly when the installed CLI is older than 2.1.323
+  ("too old for ACP"). `POLVO_CLAUDE_ACP_CLI_BIN` and the second pin a review round added are
+  gone. [packages/plugins/claude](packages/plugins/claude/README.md)
+- **Skills on every harness.** An agent's skills reach Codex and Antigravity as a read-only
+  session folder; Claude Code's skills plugin now reaches a run user too (its folders were left
+  out of the run's group, and the CLI dropped the plugin without a word).
+- **One "Work without asking" switch** on the agent, for every harness that can (Claude Code,
+  Codex, Antigravity); the plugins' own opt-in is gone. Codex and Antigravity hold their own
+  sign-in, so the switch shows a warning line under it: the agent can read and copy the space's
+  own sign-ins. The plugin's **Approvals** `auto` asks the same gate.
+  [docs/security.md](docs/security.md#work-without-asking-one-space-no-secrets-beside-it)
+- **The agent's computer on every such harness**, not Claude Code only. Every Codex run gets a
+  base config (bundled skills off, no login shell, no shell snapshot); Antigravity runs may reach
+  `oauth2.googleapis.com` to refresh the Google sign-in.
+- **Softened overlap rule** (until the Sandcrab sandbox): a run on the space's own Codex or
+  Antigravity sign-in starts beside any run, so leads and children on those harnesses can hand
+  work to each other while working without asking. A raw credential (a Claude key or login with no
+  model proxy, a Cursor key, a developer's login) and a run working without asking still never
+  overlap.
+- **Harness CLIs by recipe id:** `POLVO_<ID>_BIN` (`POLVO_CLAUDE_ACP_BIN`, `POLVO_CODEX_BIN`,
+  `POLVO_ANTIGRAVITY_BIN`, ...) and `POLVO_HARNESS_AUTO_INSTALL` take any recipe id.
+  [apps/api/README.md](apps/api/README.md#configuration)
+
+### Chats you can delete, quieter run notices
+
+- **Delete chat** in a chat's menu, after a confirm: the chat, its messages, runs and files go;
+  its cost stays in the budget (spend kind `deleted_chat`), and the audit log gets
+  `thread.delete`. Not for an agent's main chat, a child's chat, a lead's chat with open children,
+  a busy chat, or a chat a plugin keeps (Slack's direct message; plugins mark one with
+  `InboundMessage.keepChat`). `DELETE /api/threads/:id`, and `canDelete` on a thread.
+  [apps/api/README.md](apps/api/README.md#routes-by-domain)
+- **Run notices are quiet.** What a run may do (the computer, own sign-ins, where it works) sits
+  behind one info mark at the turn's foot, **About this run**. A command or change allowed
+  without asking shows in the run's steps, in the past tense.
+
+### The Review page: one queue, with a rhythm
+
+- One by one and Skip walk only what waits on you; what is already under way is listed apart,
+  under **Under way**. A rhythm section on top: a streak, decisions today and this week, the
+  average wait, a 16-week matrix and this visit's progress, from the decisions taken on the page in
+  this browser. A short sound on decide and skip, a chime when the queue is empty, with a **Sound**
+  switch. The place called Overview is now **Home**.
+  [docs/orchestration.md](docs/orchestration.md#the-merge-limits-and-the-review-queue)
+
+### GitHub: no size limit by default
+
+- A review has no size limit unless you set one: **Skip large pull requests** and **Max changed
+  lines** in the automation's review step. A pull request skipped for its size or the per-PR
+  review cap stops the loop and waits on you, and a size skip posts one comment per commit.
+  [docs/github.md](docs/github.md)
+
 ### Health pass: one config parser, typed errors, logs you can search, a factory team
 
 - **The default team is a software factory.** First run offers Noor, Bram, Wren and Scout as
