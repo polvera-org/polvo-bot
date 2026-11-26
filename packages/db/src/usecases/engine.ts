@@ -29,8 +29,18 @@ import {
   moveSessionWorkspaces,
   updateSession,
 } from "../repos/sessions.js";
-import { createThread, ensureCurrentSegment, getThread, startSegment } from "../repos/threads.js";
-import type { SegmentStart } from "../repos/threads.js";
+import {
+  activeRunOfSessions,
+  countOpenChildrenOf,
+  createThread,
+  deleteChats,
+  ensureCurrentSegment,
+  getThread,
+  listChatSessions,
+  listChatTree,
+  startSegment,
+} from "../repos/threads.js";
+import type { DeletedChats, SegmentStart } from "../repos/threads.js";
 import { getWorkspace } from "../repos/workspaces.js";
 import type { SessionChanges, ThreadOrigin } from "../types.js";
 import type { Workspace } from "../repos/workspaces.js";
@@ -136,6 +146,8 @@ export function createChatThread(
     origin: ThreadOrigin;
     originKey: string | null;
     parentThreadId: string | null;
+    /** The plugin id that keeps the chat from being deleted. */
+    protectedBy?: string | null | undefined;
     workspaceId?: string | null | undefined;
   },
   guard: (facts: ChatThreadFacts) => void,
@@ -154,6 +166,54 @@ export function createChatThread(
       workspaceId !== undefined ? { workspaceId } : {},
     );
     return { thread, segment };
+  });
+}
+
+/** What `deleteChatThread`'s guard sees before anything is deleted. */
+export interface ChatDeleteFacts {
+  thread: Thread;
+  /** The chat and the chats a lead's `spawn` started under it, at any depth, parents first. */
+  tree: Thread[];
+  /** A queued or running run in any session of the tree, or null. */
+  activeRunId: string | null;
+  /** `children` rows of the tree that are not closed. */
+  openChildren: number;
+}
+
+/** What a deleted chat left on disk to remove: its sessions' folders and its run ids. */
+export interface DeletedChat extends DeletedChats {
+  tree: Thread[];
+  /** Segments and helper sessions, as they were before the delete (checkout paths included). */
+  sessions: Session[];
+}
+
+/**
+ * Deletes a chat, the chats started under it and everything that hangs on them, in one
+ * transaction (`deleteChats`). `guard` runs first, on the facts read in the transaction; it
+ * throws to refuse, and then nothing is deleted. Null: no such chat.
+ */
+export function deleteChatThread(
+  space: SpaceRef,
+  threadId: string,
+  guard: (facts: ChatDeleteFacts) => void,
+): Promise<DeletedChat | null> {
+  return inSpaceTx(space, async (db) => {
+    const tree = await listChatTree(db, threadId);
+    const thread = tree[0];
+    if (!thread) return null;
+    const ids = tree.map((t) => t.id);
+    const sessions = await listChatSessions(db, ids);
+    guard({
+      thread,
+      tree,
+      activeRunId: await activeRunOfSessions(
+        db,
+        sessions.map((s) => s.id),
+      ),
+      openChildren: await countOpenChildrenOf(db, ids),
+    });
+    const removed = await deleteChats(db, tree, sessions);
+    return { ...removed, tree, sessions };
   });
 }
 

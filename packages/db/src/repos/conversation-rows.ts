@@ -61,6 +61,12 @@ export interface Thread {
   parentThreadId: string | null;
   origin: string;
   originKey: string | null;
+  /**
+   * Who keeps the chat from being deleted: `default` (an agent's default chat, set by the
+   * database), a plugin id (a chat the plugin made and keeps, e.g. Slack's direct message), or
+   * null (the owner may delete it).
+   */
+  protectedBy: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -86,6 +92,7 @@ export function threadRow(r: Row, d: Dialect): Thread {
     parentThreadId: strN(r.parent_thread_id),
     origin: str(r.origin),
     originKey: strN(r.origin_key),
+    protectedBy: strN(r.protected_by),
     createdAt: ts.dec(r.created_at, d),
     updatedAt: ts.dec(r.updated_at, d),
   };

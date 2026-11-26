@@ -2,13 +2,21 @@ import { randomUUID } from "node:crypto";
 
 import { bool, nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
+import { ACTIVE_RUN_STATES } from "../types.js";
 import type { PickedBy, SegmentReason, ThreadOrigin, ThreadState } from "../types.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import type { ChannelBinding } from "./channels.js";
-import { messageRow, nextSeq, runRow, sessionRow, threadRow } from "./conversation-rows.js";
-import { stamp } from "./rows.js";
-import type { Message, Run, Session, Thread } from "./conversation-rows.js";
+import {
+  messageRow,
+  nextSeq,
+  runRow,
+  sessionRow,
+  sessionWorkspaceRow,
+  threadRow,
+} from "./conversation-rows.js";
+import { newId, num, stamp } from "./rows.js";
+import type { Message, Run, Session, SessionWorkspace, Thread } from "./conversation-rows.js";
 import { one, preview } from "./util.js";
 
 /**
@@ -81,6 +89,9 @@ export function getDefaultThread(db: Db, agentId: string): Promise<Thread | null
   );
 }
 
+/** `threads.protected_by` of an agent's default chat: it is never deleted. */
+export const DEFAULT_PROTECTOR = "default";
+
 /**
  * The agent's default chat, created on first use. Safe under concurrency: the partial unique
  * index `threads_default_uq` lets exactly one insert win; the others read it.
@@ -100,8 +111,10 @@ export async function getOrCreateDefaultThread(
     ).name;
   const at = stamp(db.kind);
   await db.run(sql`
-    INSERT INTO threads (id, kind, agent_id, title, is_default, origin, last_activity_at, created_at, updated_at)
-    VALUES (${randomUUID()}, 'agent', ${agentId}, ${title}, ${bool.enc(true, db.kind)}, 'owner', ${at}, ${at}, ${at})
+    INSERT INTO threads (id, kind, agent_id, title, is_default, origin, protected_by,
+      last_activity_at, created_at, updated_at)
+    VALUES (${randomUUID()}, 'agent', ${agentId}, ${title}, ${bool.enc(true, db.kind)}, 'owner',
+      ${DEFAULT_PROTECTOR}, ${at}, ${at}, ${at})
     ON CONFLICT DO NOTHING`);
   const row = await getDefaultThread(db, agentId);
   return one(row ? [row] : [], "agent default thread");
@@ -110,7 +123,8 @@ export async function getOrCreateDefaultThread(
 /**
  * A chat of the agent that is not the default one. `origin: "child"` needs `parentThreadId`,
  * `origin: "channel"` needs `originKey` (check constraints). A second chat with a taken channel
- * key is a unique violation (`threads_origin_key_uq`).
+ * key is a unique violation (`threads_origin_key_uq`). `protectedBy`: the plugin id that keeps the
+ * chat from being deleted (`threads.protected_by`); omitted, the owner may delete it.
  */
 export async function createThread(
   db: Db,
@@ -120,6 +134,7 @@ export async function createThread(
     origin: ThreadOrigin;
     originKey?: string | null;
     parentThreadId?: string | null;
+    protectedBy?: string | null;
   },
 ): Promise<Thread> {
   const at = stamp(db.kind);
@@ -127,9 +142,10 @@ export async function createThread(
     db,
     sql`
     INSERT INTO threads (id, kind, agent_id, title, is_default, origin, origin_key, parent_thread_id,
-      last_activity_at, created_at, updated_at)
+      protected_by, last_activity_at, created_at, updated_at)
     VALUES (${randomUUID()}, 'agent', ${input.agentId}, ${input.title ?? ""}, ${bool.enc(false, db.kind)},
-      ${input.origin}, ${input.originKey ?? null}, ${input.parentThreadId ?? null}, ${at}, ${at}, ${at})
+      ${input.origin}, ${input.originKey ?? null}, ${input.parentThreadId ?? null},
+      ${input.protectedBy ?? null}, ${at}, ${at}, ${at})
     RETURNING *`,
   );
   return one(row ? [row] : [], "insert threads");
@@ -672,6 +688,110 @@ export function setThreadArchived(
     sql`UPDATE threads SET archived_at = ${archived ? at : null}, updated_at = ${at}
     WHERE id = ${threadId} RETURNING *`,
   );
+}
+
+// ── Delete ─────────────────────────────────────────────────────────────────
+
+/**
+ * The chat and every chat started under it by a lead's `spawn` (`parent_thread_id`), at any
+ * depth, parents before their children. Empty when the chat does not exist.
+ */
+export async function listChatTree(db: Db, threadId: string): Promise<Thread[]> {
+  const root = await getThread(db, threadId);
+  if (!root) return [];
+  const tree = [root];
+  for (let i = 0; i < tree.length; i++) {
+    const rows = await db.all(sql`
+      SELECT * FROM threads WHERE parent_thread_id = ${tree[i]!.id} ORDER BY created_at, id`);
+    tree.push(...rows.map((r) => threadRow(r, db.kind)));
+  }
+  return tree;
+}
+
+/**
+ * Every session of these chats: their segments, and the helper sessions delegation started under
+ * them (no thread of their own; `root_session_id` names the segment they work for).
+ */
+export async function listChatSessions(db: Db, threadIds: string[]): Promise<Session[]> {
+  if (threadIds.length === 0) return [];
+  const rows = await db.all(sql`
+    SELECT * FROM sessions WHERE thread_id IN ${sql.in(threadIds)}
+      OR root_session_id IN (SELECT id FROM sessions WHERE thread_id IN ${sql.in(threadIds)})
+    ORDER BY created_at, id`);
+  return rows.map((r) => sessionRow(r, db.kind));
+}
+
+/** The id of a queued or running run of these sessions, or null. */
+export async function activeRunOfSessions(db: Db, sessionIds: string[]): Promise<string | null> {
+  if (sessionIds.length === 0) return null;
+  const row = await db.one<{ id: string }>(sql`
+    SELECT id FROM runs
+    WHERE session_id IN ${sql.in(sessionIds)} AND status IN ${sql.in([...ACTIVE_RUN_STATES])}
+    LIMIT 1`);
+  return row?.id ?? null;
+}
+
+/** How many `children` rows of these chats are not closed. */
+export async function countOpenChildrenOf(db: Db, threadIds: string[]): Promise<number> {
+  if (threadIds.length === 0) return 0;
+  const row = await db.one<{ n: unknown }>(sql`
+    SELECT count(*) AS n FROM children
+    WHERE parent_thread_id IN ${sql.in(threadIds)} AND closed_at IS NULL`);
+  return num(row?.n ?? 0);
+}
+
+/** What `deleteChats` removed that has files on disk: the folders of the sessions, the run ids. */
+export interface DeletedChats {
+  /** The extra-folder checkouts of the sessions (`session_workspaces`), read before the delete. */
+  folders: SessionWorkspace[];
+  runIds: string[];
+}
+
+/**
+ * Deletes chats with everything that hangs on them. `tree` is `listChatTree`'s answer (parents
+ * first) and `sessions` `listChatSessions`'s. Several statements: call it inside a transaction.
+ *
+ * - The cost of every run goes into `spend` (kind `deleted_chat`, the run's agent and time), so
+ *   the week's spend and the budget caps still count it once its run row is gone.
+ * - Approvals of the sessions and runs are deleted (they would only lose their links).
+ * - Helper sessions (no thread) are deleted; with them their runs and messages.
+ * - The chats are deleted children first, which cascades to their segments, messages, runs, run
+ *   events and egress, folders, work, channel bindings, `children` and review items, and the
+ *   chats' proposals. Rows elsewhere that only point at them lose the link (`SET NULL`): a run of
+ *   another chat that this one asked for, a published page, an automation node.
+ */
+export async function deleteChats(
+  db: Db,
+  tree: Thread[],
+  sessions: Session[],
+): Promise<DeletedChats> {
+  const threadIds = tree.map((t) => t.id);
+  const sessionIds = sessions.map((s) => s.id);
+  const folders = (
+    await db.all(sql`SELECT * FROM session_workspaces WHERE session_id IN ${sql.in(sessionIds)}`)
+  ).map((r) => sessionWorkspaceRow(r, db.kind));
+  const runs = await db.all<Record<string, unknown>>(sql`
+    SELECT id, agent_id, cost_microusd + tool_cost_microusd AS cost, cost_estimated, created_at
+    FROM runs WHERE session_id IN ${sql.in(sessionIds)} OR thread_id IN ${sql.in(threadIds)}`);
+  const ref = `chat:${threadIds[0] ?? ""}`;
+  for (const r of runs) {
+    const cost = num(r.cost);
+    if (cost <= 0) continue;
+    await db.run(sql`
+      INSERT INTO spend (id, kind, ref, agent_id, microusd, estimated, created_at)
+      VALUES (${newId()}, 'deleted_chat', ${ref}, ${(r.agent_id ?? null) as string | null}, ${cost},
+        ${bool.enc(bool.dec(r.cost_estimated, db.kind), db.kind)},
+        ${ts.enc(ts.dec(r.created_at, db.kind), db.kind)})`);
+  }
+  const runIds = runs.map((r) => r.id as string);
+  await db.run(sql`
+    DELETE FROM approvals
+    WHERE session_id IN ${sql.in(sessionIds)} OR run_id IN ${sql.in(runIds)}`);
+  const helpers = sessions.filter((s) => s.threadId === null).map((s) => s.id);
+  await db.run(sql`DELETE FROM sessions WHERE id IN ${sql.in(helpers)}`);
+  await db.run(sql`UPDATE threads SET current_session_id = NULL WHERE id IN ${sql.in(threadIds)}`);
+  for (const t of [...tree].reverse()) await db.run(sql`DELETE FROM threads WHERE id = ${t.id}`);
+  return { folders, runIds };
 }
 
 /** Kept so nothing else breaks: the same function under the old name. */
