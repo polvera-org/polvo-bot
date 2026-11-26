@@ -361,6 +361,9 @@ importers:
       '@polvo/base':
         specifier: workspace:*
         version: link:../base
+      '@sandcrab/sdk':
+        specifier: file:../../vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz
+        version: file:vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1684,6 +1687,11 @@ packages:
     resolution: {integrity: sha512-ee+c14ggUiM7lg4PtCjSBYU9O9dHp4FFespRnd5yj7SilUBJCL3x3aHlB+sIqbGjcPo3pEyODASnfKJuZ26YBw==}
     cpu: [x64]
     os: [win32]
+
+  '@sandcrab/sdk@file:vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz':
+    resolution: {integrity: sha512-Gb/RlwQgakR9BOVKv4eL+NBUwV8JbUejjuxxmJuiC14puWhJvvM8+EoJdBIrH1ffpIOLbV9m0QW4ubfE0Ny6QQ==, tarball: file:vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz}
+    version: 0.1.0
+    engines: {node: '>=26'}
 
   '@sindresorhus/is@4.6.0':
     resolution: {integrity: sha512-t09vSN3MdfsyCHoFcTRCH/iUtG7OJ0CsjzB8cjAmKc/va/kIgeDI/TxsigdncE/4be734m0cvIYwNaV4i2XqAw==}
@@ -5004,6 +5012,8 @@ snapshots:
 
   '@rollup/rollup-win32-x64-msvc@4.68.2':
     optional: true
+
+  '@sandcrab/sdk@file:vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz': {}
 
   '@sindresorhus/is@4.6.0': {}
 
