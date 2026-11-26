@@ -456,10 +456,14 @@ of it.
 
 - A lead or a root chat's agent, with the tool `propose_pull_request`
   ([the tools](github.md#what-an-agent-can-do-with-git)).
-- The owner, with "Open a pull request" in a chat, or "Open pull request" on a helper row.
+- The owner, with "Open a pull request…" in a chat's Changes sheet (the status line under the
+  message box opens it) or the `/pr` command, or "Open pull request" on a helper row. The chat
+  never suggests one by itself.
 - A child does not propose for itself: its lead does, or the owner presses the button in the
   child's chat. Either way the proposal lands on the lead.
-- **Keep changes makes no proposal.** It only saves the work in the chat.
+- **Keep changes makes no proposal.** It only saves the work in the chat. Keep and Discard are in
+  the Changes sheet too (and `/commit`, `/discard`): no card asks about them after a turn. The
+  status line says how many files are uncommitted.
 
 **States.**
 
@@ -521,8 +525,8 @@ A refused request answers `409` with `{ error: { code: "conflict", message, deta
 
 ## Commit and pull request text
 
-When the owner presses Keep changes, or opens a pull request from a chat, the text that goes out
-is written for reviewers by the chat's own agent, not copied from its reply to the owner.
+When the owner presses Keep changes (in the Changes sheet), or opens a pull request from a chat,
+the text that goes out is written for reviewers by the chat's own agent, not copied from its reply to the owner.
 
 - **How it is asked.** The host asks the chat's agent for a writeup (commit message, branch name,
   pull request title, summary, context, the commands it ran) in one short run on a **fork** of the
@@ -644,8 +648,8 @@ exposures are listed, with the planned fix (an OS user and a network namespace p
 Pull request proposals:
 
 - **"Own pull request" for a stacked child is not built.** The helper row offers Merge, not a
-  second button. To send a stacked child as its own pull request, press "Open a pull request" in
-  the child's chat, or have the lead call `propose_pull_request` for it.
+  second button. To send a stacked child as its own pull request, press "Open a pull request…" in
+  the Changes sheet of the child's chat, or have the lead call `propose_pull_request` for it.
 - **A change of base sends an approved child back.** When a lower pull request merges and an
   approved upper one is moved onto the next base, it goes back to `proposed` for a new approval,
   even when its range got smaller.

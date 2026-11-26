@@ -2,13 +2,11 @@ import type { ApprovalDetail, ApprovalStatus, AutomationRunDto, ReportFile } fro
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
-import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
@@ -18,10 +16,7 @@ import {
   ConfirmDialog,
   Dialog,
   Icon,
-  IconButton,
   Markdown,
-  Menu,
-  MenuItem,
   ScrollArea,
   StatusPill,
   useToast,
@@ -35,9 +30,7 @@ import {
   errorMessage,
   isLiveProposal,
   needsDiscardConfirm,
-  useCommitSession,
   useDecideApproval,
-  useSessionActionPending,
   useDiscardSession,
   useLiveAutomationRun,
   useRefreshThread,
@@ -348,49 +341,18 @@ function FileList({ files }: { files: readonly ReportFile[] }) {
 }
 
 /**
- * The agent changed files and nothing is saved yet. Keep saves them in the project's history,
- * Discard throws them away. Only the newest set of changes of the current conversation can be
- * acted on; older ones stay as a record.
+ * What a turn left changed in the folder, as a record: the files, in plain words. It asks nothing
+ * and has no buttons. The folder's state (uncommitted files, the branch, a pull request) is the
+ * status line under the message box, and keeping, discarding and opening a pull request are in
+ * the Changes sheet it opens. Only the newest one of the current conversation (`actionable`) says
+ * where a child's work went: merged into its lead, or proposed there.
  */
 export function ChangesCard({ run, actionable }: { run: RunView; actionable: boolean }) {
   const env = useChatEnv();
-  const { toast } = useToast();
-  const commit = useCommitSession();
-  // Every Keep and pull request button, here and in the sheet: one request at a time.
-  const keeping = useSessionActionPending("commit");
-  const prPending = useSessionActionPending("pr");
-  const [confirming, setConfirming] = useState(false);
   // A child's work proposed as a pull request on its lead: the lead's chat holds it now.
   const proposed = useProposedOnLead(env.threadId, actionable && !env.readOnly);
   const files = run.report?.files ?? [];
   if (files.length === 0) return null;
-  const session = env.session;
-  const state = actionable && session ? session.changes : "none";
-
-  const keep = () => {
-    if (!session || keeping) return;
-    commit.mutate(
-      // No message: the server writes one for reviewers. The run's summary is a reply to the owner.
-      { id: session.id },
-      {
-        onSuccess: (res) =>
-          toast({
-            title: "Changes kept",
-            description:
-              res.skipped.length > 0
-                ? `${plural(res.skipped.length, "private file")} left out.`
-                : undefined,
-            variant: "success",
-          }),
-        onError: (err) =>
-          toast({
-            title: errorMessage(err, "Couldn't keep the changes. Try again."),
-            variant: "danger",
-          }),
-      },
-    );
-  };
-
   const head = changesHeadline(files);
   // A child its lead merged: the work is in the lead's branch, and its copy and branch are gone.
   const merged = actionable ? env.mergedInto : null;
@@ -413,116 +375,10 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
       </ChatCard>
     );
   }
-  if (proposed && state !== "uncommitted") return <ProposedOnLead head={head} proposal={proposed} />;
-  if (state === "none") {
-    return (
-      <ChatCard testId="changes-card" icon={<Icon icon={FileTextIcon} size={16} />} title={head}>
-        <FileList files={files} />
-      </ChatCard>
-    );
-  }
-  if (state !== "uncommitted") {
-    const outcome =
-      state === "committed"
-        ? "Kept. They are saved in the project's history."
-        : state === "discarded"
-          ? "Discarded. The files are back to how they were."
-          : "Sent for review as a pull request.";
-    return (
-      <ChatCard
-        testId="changes-card"
-        icon={
-          <Icon
-            icon={
-              state === "discarded"
-                ? TrashIcon
-                : state === "pr_open"
-                  ? GitPullRequestIcon
-                  : CheckIcon
-            }
-            size={16}
-          />
-        }
-        title={head}
-        actions={
-          state === "committed" && session?.canOpenPr && env.requestPr ? (
-            <Button
-              size="sm"
-              leadingIcon={<Icon icon={GitPullRequestIcon} />}
-              loading={prPending}
-              onClick={env.requestPr}
-            >
-              {prPending ? "Writing the description…" : "Open a pull request"}
-            </Button>
-          ) : state === "pr_open" && session?.prUrl ? (
-            <a
-              className="chat-link"
-              href={safeHref(session.prUrl)}
-              target="_blank"
-              rel="noreferrer"
-            >
-              See it on GitHub <Icon icon={ArrowUpRightIcon} size={14} />
-            </a>
-          ) : null
-        }
-      >
-        <p className="chat-card__note">{outcome}</p>
-      </ChatCard>
-    );
-  }
+  if (proposed) return <ProposedOnLead head={head} proposal={proposed} />;
   return (
-    // Keep or discard is a yes or a no: the consent card, with ink for Keep.
-    <ChatCard
-      testId="changes-card"
-      consent
-      icon={<Icon icon={FileTextIcon} size={16} />}
-      title={`${head}. Keep them?`}
-      actions={
-        <>
-          <Button variant="primary" loading={keeping} onClick={keep}>
-            {keeping ? "Writing the message…" : "Keep changes"}
-          </Button>
-          <Button onClick={() => env.openChanges?.()}>View changes</Button>
-          <Menu
-            aria-label="More about these changes"
-            trigger={(p) => (
-              <IconButton
-                {...p}
-                icon={<Icon icon={DotsThreeIcon} />}
-                aria-label="More about these changes"
-              />
-            )}
-          >
-            {session?.canOpenPr && env.requestPr ? (
-              <MenuItem
-                icon={<Icon icon={GitPullRequestIcon} />}
-                disabled={prPending}
-                onSelect={env.requestPr}
-              >
-                {prPending ? "Writing the description…" : "Open a pull request…"}
-              </MenuItem>
-            ) : null}
-            <MenuItem
-              icon={<Icon icon={TrashIcon} />}
-              danger
-              onSelect={() => setConfirming(true)}
-            >
-              Discard changes…
-            </MenuItem>
-          </Menu>
-        </>
-      }
-    >
+    <ChatCard testId="changes-card" icon={<Icon icon={FileTextIcon} size={16} />} title={head}>
       <FileList files={files} />
-      <p className="chat-card__note">
-        Nothing is saved yet. Keeping saves them in {env.workspaceName ?? "the project"}'s history;
-        discarding puts the files back.
-      </p>
-      <DiscardChanges
-        open={confirming}
-        sessionId={session?.id ?? null}
-        onClose={() => setConfirming(false)}
-      />
     </ChatCard>
   );
 }

@@ -54,8 +54,7 @@ The agent's face is the status, and one mapping feeds every place it shows:
   a no ("Lesson Writer needs you", or "2 chats need you") and opens it. It does not count the
   chat on screen. Home says the same in one lime line. The dock badge and the back arrow's count
   are unchanged.
-- **Not on consent surfaces.** The approval card, the "changes ready" card while it waits, the
-  page card while a publish waits, and every confirm sheet carry no character. The face stays
+- **Not on consent surfaces.** The approval card, the page card while a publish waits, and every confirm sheet carry no character. The face stays
   beside the turn; the card is plain so the owner reads the question, not the mascot.
 - The owner's pick of how an agent looks comes from its saved seed. Nothing here forces a look on
   an agent.
@@ -134,7 +133,8 @@ turn" with Remove, and starts when the current run ends. Nothing is refused, not
 | --- | --- |
 | Approval, waiting | Consent card. Lime "Needs your OK" pill, the action as the title, facts as hairline rows, Approve in ink |
 | Approval, answered | Printed note with a left rule and a check or a cross |
-| Changes ready | Consent card while Keep or Discard waits; a printed note once decided |
+| Files a turn changed | A plain record: "Changed 3 files" and the files in plain words. No buttons, no question. A child's newest one also says where its work went (merged into its lead, or proposed there) with a link |
+| The folder's state | The status line under the message box (below). Never a card |
 | Page built | Outlined card with a flush preview band; "Live", "Waiting for your OK" or "Draft 3" as status words. It becomes the consent card while a publish waits |
 | Handed-off work | One printed row that is a link: the helper's face (working, done, failed), who asked whom, the task, how it went |
 | A link, an automation's run | Sky underlined words |
@@ -182,8 +182,39 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 | Phone, 360 px | Bubbles up to the full width less a gutter; the Send button sends, Enter makes a line; targets 44 px |
 | Wide desktop | The conversation keeps a readable column in the stage; Enter sends, Shift+Enter makes a line |
 
-`/new` asks only when changes are waiting (keep them, discard them, or cancel). `/clear` always
-asks, because it hides messages. Drafts are kept per thread on this device.
+`/clear` always asks, because it hides messages, and asks about uncommitted files when there are
+some (keep them, discard them, or cancel). Drafts are kept per thread on this device.
+
+## The status line
+
+A chat that works in a folder has one quiet line under the message box (`StatusLine.tsx`, the words
+in `workState.ts`). It states the folder's working state and asks nothing. Nothing in the
+conversation asks whether to keep or discard changes or suggests a pull request: the only card
+about a pull request is the approval card, when an agent proposed one or the owner asked for one.
+
+| State | What the line reads |
+| --- | --- |
+| No folder | Nothing: the line is not drawn |
+| Folder, before the first message | `shop-site · no branch yet` (words only, not a button) |
+| Clean | `agent/fix-title → dev`: the branch and the folder's base branch, in mono. The base is left out when it is not known. Once pushed, the branch is the one on GitHub (`polvo/fix-title`) |
+| Uncommitted files | adds `3 uncommitted files +12 −4`, in ink and semibold: the only stronger part. `Uncommitted files` with no number when no finished turn is on screen; `Uncommitted files in docs` for another folder of the chat |
+| Kept, not sent | adds `Kept changes not sent anywhere yet` |
+| Commits not pushed | adds `2 commits not pushed yet` (the Work strip's count), or `New commits not sent yet` on an open proposal |
+| Pull request | adds `Pull request waits for your OK`, `Pull request is being opened`, `Pull request could not be opened`, `Pull request waits on another one`, or `Pull request #12 open` (`draft`, `merged`, `closed`) |
+| A child its lead merged | `Merged into <lead chat>` alone (words only): its branch is gone |
+| Archived chat, deleted agent | The same words, not a button |
+
+- **Colour.** Muted words; uncommitted files in ink. No lime (it does not wait on a yes) and no
+  flame (nothing failed). Every colour is a theme token, so light and dark both hold.
+- **It opens the Changes sheet**, where the owner acts by hand: Discard…, Open a pull request… and
+  Keep changes while files are uncommitted; Open a pull request… once they are kept; a link to the
+  pull request once it is open. The same actions are the `/diff`, `/commit`, `/discard` and `/pr`
+  commands behind the composer's plus button. Asking for a pull request closes the sheet and shows
+  the approval card.
+- **When it moves.** The count is what the folder held when the newest finished turn of the
+  conversation ended (the run's report), so it changes when a turn ends and never while one runs.
+  Keeping and discarding refresh the session, which clears it.
+- **Phone.** The parts wrap onto a second line; a long branch name breaks anywhere.
 
 ## Controls
 

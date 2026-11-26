@@ -39,9 +39,7 @@ function card(over: Partial<ChatEnv>) {
     readOnly: false,
     thinksWith: (h, m) => `${h} ${m}`,
     openModel: null,
-    openChanges: null,
     say: null,
-    requestPr: () => undefined,
     ...over,
   };
   const router = createMemoryRouter(
@@ -82,9 +80,12 @@ describe("a merged child's changes card", () => {
     expect(c.queryByText(/^Kept\./)).toBeNull();
   });
 
-  it("is the usual kept card with its pull request button for a chat that was not merged", () => {
+  it("is the plain record of the files for a chat that was not merged, with nothing to answer", () => {
     const c = card({ mergedInto: null });
-    expect(c.getByText("Kept. They are saved in the project's history.")).toBeInTheDocument();
-    expect(c.getByRole("button", { name: "Open a pull request" })).toBeInTheDocument();
+    expect(c.getByRole("list")).toHaveTextContent("src/a.ts");
+    expect(c.queryByText(/^Kept\./)).toBeNull();
+    expect(c.queryByText(/Merged into/)).toBeNull();
+    expect(c.queryAllByRole("button")).toHaveLength(0);
+    expect(c.queryAllByRole("link")).toHaveLength(0);
   });
 });
