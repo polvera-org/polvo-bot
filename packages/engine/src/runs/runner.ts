@@ -251,7 +251,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       running: slots.running(),
       queued: queues.first.length + queues.background.length,
     }),
-    autonomyHost: () => hostAutonomy(config, deps.isolation),
+    autonomyHost: () => hostAutonomy(config, r.launcher.capabilities()),
     isComputerRun(sessionId) {
       const runId = bySession.get(sessionId);
       return !!(runId && active.get(runId)?.computer?.box);

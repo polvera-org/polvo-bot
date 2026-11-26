@@ -19,7 +19,6 @@ import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineBudget } from "../budget/index.js";
 import type { EgressProxy } from "../egress/index.js";
-import type { IsolationSelfTest } from "../isolation/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
 import type { RouterHook } from "../routing/index.js";
@@ -34,7 +33,7 @@ export interface EngineConfig {
   /**
    * `POLVO_WORKSPACE=container` (the API's `isWorkspaceContainer`): the workspace entrypoint started
    * this process after the firewall loaded. A marker, not a proof: the boot self-test is the proof
-   * (`isolation/`, `isolationProven`). Absent: false.
+   * (`isolation/`), and the gates read it as the launcher's capabilities. Absent: false.
    */
   workspaceContainer?: boolean;
   /**
@@ -187,14 +186,11 @@ export interface EngineDeps {
   /** Absent: every segment uses its agent's default harness and model. */
   router?: RouterHook | null;
   /**
-   * The boot self-test of the walls (`isolation/`), already run by the host. Read it only through
-   * `isolationProven(config, isolation)`. Absent: isolation is not proven.
-   */
-  isolation?: IsolationSelfTest | null;
-  /**
    * What starts the engine's own processes: check commands, sandbox slots, sweeps of a run user,
    * recovery's stop of a leftover harness. Default: the process's bound one (`currentLauncher`),
-   * resolved once by `createEngine`.
+   * resolved once by `createEngine`. Its `capabilities()` are what the autonomy and computer gates
+   * read, at each decision: the host proves them (the boot self-test, `isolationProof`). Not
+   * proven: no run works without asking and none gets a computer.
    */
   launcher?: Launcher;
   /** Free bytes on the filesystem of a folder (the disk watermark). Default: `statfs`. Tests fake it. */

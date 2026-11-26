@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 import { currentLauncher } from "./bound.js";
 import { HOST, runIdentity, type Launcher } from "./launcher.js";
-import { createLocalLauncher, type ProcExit } from "./local/index.js";
+import type { ProcExit } from "./local/index.js";
 import type { ProcessLimits, RunAs } from "../points/harness.js";
 
 export { binOutsideHomeError } from "./launch-spec.js";
@@ -44,15 +44,12 @@ const CAP_FIELDS = ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"];
 /**
  * Capability sets of a process started exactly like a harness child (Linux: reads its own
  * /proc/self/status). Resolves e.g. `{ CapEff: '0000000000000000', ... }`; rejects when the probe fails.
- * `setprivBin` is for tests, like `dropPrivileges`' own, until they pass a `launcher`.
  */
 export async function probeChildCaps(
   runAs: RunAs | null | undefined,
-  o: { launcher?: Launcher; setprivBin?: string } = {},
+  o: { launcher?: Launcher } = {},
 ): Promise<Record<string, string>> {
-  const launcher =
-    o.launcher ?? (o.setprivBin ? createLocalLauncher({ bins: { setpriv: o.setprivBin } }) : currentLauncher());
-  const r = await launcher.exec({
+  const r = await (o.launcher ?? currentLauncher()).exec({
     label: "probe:child-caps",
     argv: ["/bin/cat", "/proc/self/status"],
     env: { PATH: "/usr/bin:/bin" },

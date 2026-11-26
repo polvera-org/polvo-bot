@@ -36,7 +36,7 @@ area's folder. Tests live in `test/<area>/`.
 | `src/orchestration` | `orchestration` | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
 | `src/checks`     | `orchestration` | The folder's check command (`createChecks`)                   |
 | `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
-| `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProven` (design 9.3) |
+| `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProof`, the launcher's capabilities it proves (design 9.3) |
 | `src/harness-install` | `workspace-container` | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
 | `src/harness-login` | `workspace-container`, `acp` | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
 
@@ -317,7 +317,7 @@ const engine = createEngine({
   events: kernel.events,
   services: kernel.services,
   router, // optional, see "Router hook"
-  launcher, // optional: what starts the engine's own processes; default the bound one (currentLauncher)
+  launcher, // optional: what starts the engine's own processes, and whose capabilities() the autonomy and computer gates read; default the bound one (currentLauncher)
 });
 engine.provide(); // Runs, Sessions, Tools, Approvals, Intake, Audit on kernel.services
 await engine.start(); // MCP proxy on 127.0.0.1, approval sweeper
@@ -432,7 +432,12 @@ without the grant; its agent can then read and copy that sign-in, and the space'
 sign-ins too (below). There is no separate opt-in: the agent's switch is the consent, and the agent
 editor shows `ownLoginWarning` beside it, naming the space's other own sign-ins it reaches.
 Every other condition still holds (run user not root or the engine's, edit run, not untrusted or a
-summary, the host's walls, folders under the data folder, process limits). The decision carries
+summary, the host's walls, folders under the data folder, process limits). The host's walls are
+the launcher's `isolation` capability (`launcher.capabilities()`, read at each decision); the host
+proves it from the boot self-test with `isolationProof(config, selfTest)`, whose reason for each
+cause is the sentence `hostAutonomy` returns (`runs.autonomyHost()`, the line under the switch).
+The agent's computer reads the `computer` capability the same way. A launcher nobody proved says
+"Isolation has not been checked on this server yet." and lets nothing through. The decision carries
 `ownLogin: true`, and the run log says once at start which sign-ins the agent can read and copy
 (`ownLoginNotice`: its own first, then the space's other harnesses on their own sign-in).
 While another sign-in is in use (a developer's login) the agent's switch is refused for that

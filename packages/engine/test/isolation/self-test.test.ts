@@ -9,15 +9,18 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { createLocalLauncher } from "@polvo/kernel/harness";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { DEFAULT_ENGINE_CONFIG } from "../../src/core/context.js";
 import {
   ISOLATION_CHECK_IDS,
+  SELF_TEST_NOT_PASSED_REASON,
   createIsolationSelfTest,
-  isolationProven,
+  isolationProof,
 } from "../../src/isolation/index.js";
 import type { IsolationSelfTestOptions } from "../../src/isolation/index.js";
+import { isolationProven } from "../../src/isolation/self-test.js";
 import { A, DATA, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED } from "./support.js";
 
 const CONFIG = {
@@ -92,10 +95,12 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
     );
     expect(r.status).toBe("passed");
     expect(isolationProven(CONFIG, t)).toBe(true);
+    // What the gates read: the launcher's isolation capability, proven by this pass.
+    expect(isolationProof(CONFIG, t).isolation).toEqual({ ok: true, reason: null });
   });
 
   it("fails the capability line when the drop leaves the capabilities", async () => {
-    const t = selfTest({ probeOptions: { setprivBin: keepCaps } });
+    const t = selfTest({ probeOptions: { launcher: createLocalLauncher({ bins: { setpriv: keepCaps } }) } });
     const r = await t.run();
     expect(lineOf(r, "child-caps")).toMatchObject({
       ok: false,
@@ -103,6 +108,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
     });
     expect(r.status).toBe("failed");
     expect(isolationProven(CONFIG, t)).toBe(false);
+    expect(isolationProof(CONFIG, t).isolation).toEqual({ ok: false, reason: SELF_TEST_NOT_PASSED_REASON });
   });
 
   it("fails the network lines for a uid the firewall does not filter", async () => {

@@ -5,7 +5,8 @@
 // The conditions, in the design's numbering:
 // 1. `users` isolation, and a run user that is neither root nor the engine's own uid.
 // 2. The workspace entrypoint started this process (`POLVO_WORKSPACE=container`).
-// 3. The boot self-test of the walls passed in this process (`isolationProven`).
+// 3. The boot self-test of the walls passed in this process: the launcher's `isolation` capability,
+//    read at each decision (`isolation/`, `isolationProof`).
 // 4. The run is not `untrusted`. Never, whatever the setting (GitHub review and fix runs).
 // 5. Every folder of the run is strictly inside `POLVO_DATA_DIR`.
 // 6. The agent's setting is on and `POLVO_AUTONOMY` is not off.
@@ -32,10 +33,10 @@ import type {
   RunProfile,
   RunRequest,
 } from "@polvo/kernel";
+import type { Capability, LauncherCapabilities } from "@polvo/kernel/harness";
 
 import type { EngineConfig } from "../core/context.js";
-import { isolationProven } from "../isolation/index.js";
-import type { IsolationSelfTest } from "../isolation/index.js";
+import { SELF_TEST_NOT_PASSED_REASON } from "../isolation/index.js";
 import { autonomyUnderLimits } from "./limits.js";
 
 /** Why a harness without `capabilities.autonomy` asks as usual. Shown in the API, the editor and a run's notice. */
@@ -104,26 +105,24 @@ export function approvalsAskGate(harness: Pick<Harness, "approvals"> & GateHarne
 
 /**
  * The host's half of the gate (conditions 1 to 3 without the run, and the instance switch): null
- * when this server may let a run work without asking, else why not, in a sentence.
+ * when this server may let a run work without asking, else why not, in a sentence. `caps`: the
+ * launcher's capabilities, read by the caller at this decision. The reason for conditions 1 to 3
+ * is the capability's own (`isolationProof` words each cause).
  */
 export function hostAutonomy(
-  config: Pick<EngineConfig, "isolation" | "workspaceContainer" | "autonomyOff">,
-  selfTest: Pick<IsolationSelfTest, "report"> | null | undefined,
+  config: Pick<EngineConfig, "autonomyOff">,
+  caps: Pick<LauncherCapabilities, "isolation">,
 ): string | null {
   if (config.autonomyOff)
     return "Work without asking is switched off on this server (POLVO_AUTONOMY).";
-  if (config.isolation !== "users")
-    return "This server runs agents without isolation (POLVO_ISOLATION=none), so they always ask.";
-  if (config.workspaceContainer !== true)
-    return "This server does not run in polvo's workspace container, so agents always ask.";
-  if (!isolationProven(config, selfTest))
-    return "The isolation self-test has not passed on this server (polvo verify), so agents always ask.";
-  return null;
+  if (caps.isolation.ok) return null;
+  return caps.isolation.reason ?? SELF_TEST_NOT_PASSED_REASON;
 }
 
 export interface AutonomyInput {
-  config: Pick<EngineConfig, "isolation" | "workspaceContainer" | "autonomyOff" | "dataDir">;
-  selfTest: Pick<IsolationSelfTest, "report"> | null | undefined;
+  config: Pick<EngineConfig, "autonomyOff" | "dataDir">;
+  /** The launcher's `isolation` capability, read at this decision (conditions 1 to 3). */
+  isolation: Capability;
   /** The agent's own setting ("Work without asking"). */
   agentSetting: boolean;
   harness: { name: string; capabilities: Pick<HarnessCapabilities, "autonomy">; ownLoginAutonomy?: boolean };
@@ -184,7 +183,7 @@ export async function decideAutonomy(i: AutonomyInput): Promise<AutonomyDecision
   // The sign-in in use is not this space's own: nothing below could make it yes.
   if (!i.modelProxy && i.harness.ownLoginAutonomy === false) return off(ownLoginOff(i.harness.name));
   // Conditions 1 to 3 and the instance switch.
-  const host = hostAutonomy(i.config, i.selfTest);
+  const host = hostAutonomy(i.config, { isolation: i.isolation });
   if (host) return off(host);
   if (i.permission !== "edit") return off("A read-only run never works without asking.");
   // Condition 7, or its one exception: this harness runs on the space's own sign-in.
