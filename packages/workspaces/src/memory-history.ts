@@ -387,8 +387,8 @@ async function walk(dir: string): Promise<{ files: MemoryFolderFile[]; partial: 
   let seen = 0;
   while (queue.length) {
     const rel = queue.shift()!;
+    // ignore: a folder that went away or cannot be read is left out
     const names = await readdir(path.join(dir, rel)).catch((err: unknown) => {
-      // ignore: a folder that went away or cannot be read is left out
       if (isErrno(err, "ENOENT", "ENOTDIR", "EACCES")) return [] as string[];
       throw err;
     });

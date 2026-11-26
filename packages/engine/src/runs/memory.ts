@@ -63,6 +63,14 @@ export function createRunMemory(d: {
     return { run, sha: run.memorySha, dir: run.memoryDir, root: spaces.paths(rt).memoryRoot, rt };
   }
 
+  /** A commit gone from the repository is a 404; anything else as the session actions map it. */
+  const mapped = (err: unknown): unknown =>
+    isWorkspaceError(err, "notfound")
+      ? new EngineError("not_found", "That memory change is no longer in the agent's memory history.", undefined, {
+          cause: err,
+        })
+      : asEngineError(err, redactor);
+
   return {
     async changes(space, runId) {
       const { run, sha, dir, root } = await withMemory(space, runId);
@@ -74,7 +82,7 @@ export function createRunMemory(d: {
           patches: c.patches.map((p) => (p.patch === null ? p : { ...p, patch: redactor.redact(p.patch) })),
         };
       } catch (err) {
-        throw asEngineError(err, redactor);
+        throw mapped(err);
       }
     },
 
@@ -92,7 +100,7 @@ export function createRunMemory(d: {
           message: `Undo memory after run ${run.id}`,
         });
       } catch (err) {
-        throw asEngineError(err, redactor);
+        throw mapped(err);
       }
       if (!r.ok)
         throw r.reason === "conflict"
