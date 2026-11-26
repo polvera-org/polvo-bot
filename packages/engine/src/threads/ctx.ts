@@ -6,6 +6,7 @@ import { getThread } from "@polvo/db";
 import type { Message, Session, Thread } from "@polvo/db";
 import type { KeyedMutex, Workspaces } from "@polvo/workspaces";
 
+import type { EngineAudit } from "../audit/index.js";
 import type { EngineConfig, EngineDeps, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import type { Deferred, Tasks } from "../core/util.js";
@@ -40,6 +41,8 @@ export interface ThreadsCtx {
   runs: EngineRuns;
   actions: SessionActions;
   presence: Presence;
+  /** Absent (tests that build the service alone): a deleted chat is not audited. */
+  audit: EngineAudit | null;
   config: EngineConfig;
   redactor: SecretRedactor;
   workspaces: Workspaces;

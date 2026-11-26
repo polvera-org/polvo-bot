@@ -36,6 +36,7 @@ describe("interpret", () => {
       place: { id: "D0OWNER", kind: "dm" },
       sender: { externalId: OWNER, isOwner: true },
       isThreadReply: false,
+      keepChat: true,
     });
   });
 
@@ -44,6 +45,8 @@ describe("interpret", () => {
     expect(r.kind === "accept" && r.msg.conversationKey).toBe("D0OWNER:1700000001.000001");
     expect(r.kind === "accept" && r.msg.externalId).toBe("D0OWNER:1700000009.000009");
     expect(r.kind === "accept" && r.msg.isThreadReply).toBe(true);
+    // Only the direct message's top level is the chat Slack keeps.
+    expect(r.kind === "accept" && r.msg.keepChat).toBeUndefined();
   });
 
   it("calls anyone else a stranger, and never accepts without an owner set", () => {

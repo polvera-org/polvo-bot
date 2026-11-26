@@ -457,11 +457,17 @@ Direction 2 as built. `engine.threads` is what the API calls; the kernel's `Sess
 - **Many threads per agent.** `open(space, agentId)` is the agent's **default** thread
   (`is_default`), never ending and never archived while the agent exists, created with its first
   segment on first use. `create(space, agentId, { title?, origin?, originKey?, parentThreadId?,
-  workspaceId? })` makes another one: the owner's (New chat), a channel's (`originKey` required)
-  or a child's (`parentThreadId` required). `rename`, `archive` and `unarchive` complete it.
+  workspaceId?, protectedBy? })` makes another one: the owner's (New chat), a channel's
+  (`originKey` required) or a child's (`parentThreadId` required); `protectedBy` (a plugin id)
+  keeps it from being deleted. `rename`, `archive`, `unarchive` and `delete` complete it.
   `archive` refuses a default thread (`default_chat`), one with an active run (`busy`), a child's
   unless the host asks (`child_chat`), and a lead's with open children (`lead_chat`); `send` to an
-  archived thread throws `archived`. Two threads of one agent may run at once. A segment is one
+  archived thread throws `archived`. `delete(space, threadId, { by })` removes a chat for good
+  (`deleteChatThread`: rows in one transaction, then its checkouts, scratch and run folders
+  best-effort, an audit row `thread.delete`); it refuses a routine's thread (`not_a_chat`), a
+  default thread (`default_chat`), one a plugin keeps (`refused`, `reason: "protected"`), a child's
+  (`child_chat`, it goes with its lead), a lead's with open children (`lead_chat`) and a busy one
+  (`busy`); closed child chats under it go with it. Two threads of one agent may run at once. A segment is one
   session: one harness conversation, one folder, one pinned harness and model.
 - **A message** (`send`) starts a run in the current segment, resuming the segment's conversation
   when it has one. While a run is active the message is stored as `queued` and starts when the
@@ -671,7 +677,8 @@ nothing. Otherwise `threads.send` into the thread `threadFor` picks:
 3. Else a new thread of the default agent with that `origin_key` (origin `channel`), titled
    `<channel name> DM` (for example "Slack DM") for a direct message, or with the first 60
    characters of the message otherwise. Two first messages racing on `threads_origin_key_uq` end in the
-   same thread.
+   same thread. A message with `keepChat` (Slack sets it on a direct message's top level) marks the
+   new thread with the channel plugin's id (`protectedBy`): the owner cannot delete it.
 
 The binding (`channel_bindings`) is still written for every message; it no longer picks the
 thread. The run's final summary is sent back to the same conversation, redacted and cut to the
@@ -769,7 +776,7 @@ Routes:
 | The owner does                 | Call                                                                                                                                                         |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Opens the chat with an agent   | `engine.threads.open(space, agentId)` (the default chat)                                                                                                     |
-| Starts, renames, archives a chat | `engine.threads.create`, `rename`, `archive`, `unarchive`                                                                                                  |
+| Starts, renames, archives a chat | `engine.threads.create`, `rename`, `archive`, `unarchive`, `delete`                                                                                        |
 | Sends a message                | `engine.threads.send(space, threadId, { text, origin: { kind: "owner", userId }, attachments?, idempotencyKey?, harness?, model? })` → `started` or `queued` |
 | Uploads an image               | `engine.sessions.saveAttachment` first, then pass `{ path, mime }` in `attachments`                                                                          |
 | Watches a run (SSE)            | `engine.hub.subscribe(space, runId, lastEventId, sink)`; replay only: `engine.hub.read`                                                                      |

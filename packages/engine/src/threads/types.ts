@@ -11,6 +11,7 @@ import type {
 } from "@polvo/kernel";
 import type { Message, SegmentReason as DbSegmentReason, Session } from "@polvo/db";
 
+import type { EngineAudit } from "../audit/index.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import type { Tasks } from "../core/util.js";
 import type { EngineRuns, FinishedRun, InternalStart } from "../runs/index.js";
@@ -82,6 +83,8 @@ export interface ChatCreate {
   parentThreadId?: string;
   /** The first segment's folder. Omitted: the agent's default folder. Null: Scratch. */
   workspaceId?: string | null;
+  /** The plugin id that keeps the chat from being deleted (`threads.protected_by`). */
+  protectedBy?: string;
 }
 
 export interface EngineThreads {
@@ -106,6 +109,16 @@ export interface EngineThreads {
   archive(space: SpaceRef, threadId: string, o?: { host?: boolean }): Promise<void>;
   /** Throws "child_chat" for a child chat, "agent_deleted" when the agent is gone. */
   unarchive(space: SpaceRef, threadId: string): Promise<void>;
+  /**
+   * Deletes a chat for good: its segments, messages, runs and their events, approvals, folders and
+   * bindings, and the chats its lead's `spawn` started (they have no other lead), in one
+   * transaction; then its folders and run folders on disk, best-effort. The runs' cost stays in
+   * the budget. Throws `not_found`, `not_a_chat` (a routine's thread), `default_chat`, `refused`
+   * with `reason: "protected"` (a plugin keeps it), `child_chat` (it goes with its lead),
+   * `lead_chat` (children not closed) and `busy` (a run is queued or running, or a summary is
+   * being written).
+   */
+  delete(space: SpaceRef, threadId: string, o: { by: { userId: string } }): Promise<void>;
   /**
    * Called after a run of a chat ended and no waiting message was started after it. At that moment
    * the chat has no active run. Not called when the run ended with reason `shutdown`. Each
@@ -177,6 +190,8 @@ export interface ThreadsDeps {
   runs: EngineRuns;
   actions: SessionActions;
   presence: Presence;
+  /** The audit log, for a deleted chat. Omitted (tests): not audited. */
+  audit?: EngineAudit;
   /**
    * The engine's background tasks, so shutdown and `idle()` wait for `onIdle` listeners. Omitted
    * (tests, or a compose that does not pass it yet): a set of its own.
