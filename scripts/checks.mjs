@@ -1246,10 +1246,15 @@ async function checks(o) {
       .update(`${process.version} ${ROOT}`)
       .digest("hex");
     const keyFile = path.join(ROOT, "node_modules", ".polvo-checks-install");
+    // The key also names the install it was written after (pnpm's own record), so an install by
+    // anything else in this checkout, such as a branch with an older copy of this script, is seen.
+    const modulesFile = path.join(ROOT, "node_modules", ".modules.yaml");
+    const installMark = () =>
+      `${installKey} ${createHash("sha256").update(readFileSync(modulesFile)).digest("hex")}`;
     const installed =
-      existsSync(path.join(ROOT, "node_modules", ".modules.yaml")) &&
+      existsSync(modulesFile) &&
       existsSync(keyFile) &&
-      readFileSync(keyFile, "utf8").trim() === installKey;
+      readFileSync(keyFile, "utf8").trim() === installMark();
     if (installed || dry) say(`install: ${installed ? "skipped, lockfile unchanged" : "needed"}`);
     else {
       say("install: pnpm install --frozen-lockfile");
@@ -1259,7 +1264,7 @@ async function checks(o) {
       const status = r.code === 0 ? "passed" : "failed";
       summary.jobs.push({ id: "install", kind: "setup", status, secs: r.secs });
       if (r.code !== 0) return finish(1);
-      writeFileSync(keyFile, `${installKey}\n`);
+      writeFileSync(keyFile, `${installMark()}\n`);
     }
     stage("install");
 
