@@ -131,6 +131,10 @@ describe("isolation", () => {
   test("a run: its own unit in the checks' slice, the runs folder, one at a time, exit-code last", () => {
     assert.match(ISOLATION_START, /systemd-run --unit="polvo-isolation-\$id" --uid="\$user"/);
     assert.match(ISOLATION_START, /--slice=polvo_checks\.slice/);
+    // The runner runs from a file of the login's: systemd expands a unit's command line.
+    assert.ok(ISOLATION_START.includes(`runner=${ISOLATION}/run-$id.sh`));
+    assert.match(ISOLATION_START, /\/bin\/bash "\$runner" "\$2" "\$dir" "\$3"\n/);
+    assert.match(ISOLATION_RUNNER, /ip -4 -o route show match "\$\{sub%\.0\/24\}\.1"\) \|\| fail/);
     assert.ok(ISOLATION_START.includes(`dir=${RUNS}/$id`));
     // The checks user owns the folder (its checks.mjs prunes old runs); the login's group writes.
     assert.ok(ISOLATION_START.includes(`-o "$(stat -c %U ${RUNS})" -g "$group" -m 2775 "$dir"`));

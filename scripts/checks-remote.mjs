@@ -119,7 +119,8 @@ export function startedRun(output) {
 }
 
 /**
- * An isolation run, inside its unit, as the ssh login: $1 the commit, $2 the run's folder, $3 the
+ * An isolation run, inside its unit, as the ssh login, from a file (systemd expands variables and
+ * specifiers in a unit's command line: it emptied a `${a%b}`): $1 the commit, $2 the run's folder, $3 the
  * subnet (empty: the script's default). Waits for the host's isolation lock, checks the commit out
  * in its own clone, installs, runs scripts/test-isolation.mjs, then writes summary.txt and
  * exit-code (last), as a check does.
@@ -130,6 +131,7 @@ exec >>"$dir/output.txt" 2>&1
 start=$(date +%s)
 finish() {
   trap - INT TERM HUP
+  rm -f "$0"
   if [ "$1" = 0 ]; then verdict=GREEN; else verdict=RED; fi
   {
     echo "ISOLATION \${sha:0:12}: $verdict (exit $1) in $(( $(date +%s) - start )) s"
@@ -162,7 +164,8 @@ if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=polvo-isolati
 fi
 # Never a network over a subnet this host already routes (the script's default is 172.30.48.0/24).
 sub=\${POLVO_ISOLATION_SUBNET:-172.30.48.0/24}
-used=$(ip -4 -o route show match "\${sub%.0/24}.1" | grep -v '^default')
+routes=$(ip -4 -o route show match "\${sub%.0/24}.1") || fail "ip route failed"
+used=$(printf '%s\\n' "$routes" | grep -v '^default')
 [ -z "$used" ] || fail "$sub is in use on this host ($used): set isolationSubnet for it in the hosts file"
 pnpm install --frozen-lockfile || fail "pnpm install failed"
 node scripts/test-isolation.mjs
@@ -172,7 +175,7 @@ finish $?
 /**
  * Starts an isolation run, as the ssh login: $1 "1" to use sudo, $2 the commit, $3 the subnet,
  * $4 the runner. The run's folder belongs to the checks user (whose checks.mjs prunes old runs)
- * and is writable by the login's group.
+ * and is writable by the login's group; the runner's file is the login's alone.
  */
 export const ISOLATION_START = `set -eu
 s=\${1:+sudo -n}
@@ -181,9 +184,11 @@ id=$(date +%Y%m%d-%H%M%S)-$$
 dir=${RUNS}/$id
 $s install -d -o "$user" -g "$group" -m 0755 ${ISOLATION}
 $s install -d -o "$(stat -c %U ${RUNS})" -g "$group" -m 2775 "$dir"
+runner=${ISOLATION}/run-$id.sh
+printf '%s' "$4" >"$runner"
 $s systemd-run --unit="polvo-isolation-$id" --uid="$user" --gid="$group" --slice=polvo_checks.slice \\
   --quiet --collect -p Nice=19 -p UMask=0022 -p RuntimeMaxSec=3600 \\
-  /bin/bash -c "$4" polvo-isolation "$2" "$dir" "$3"
+  /bin/bash "$runner" "$2" "$dir" "$3"
 echo "isolation started: run $id, unit polvo-isolation-$id"
 `;
 
