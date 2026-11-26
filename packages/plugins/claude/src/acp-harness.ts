@@ -81,6 +81,15 @@ function afterExit(handle: RunHandle, cleanup: () => Promise<void>): RunHandle {
   return { ...handle, exit };
 }
 
+/** The file a CLI path resolves to (an update swaps `current`); null when it cannot be read. */
+const fileOf = (bin: string | undefined): Promise<string | null> =>
+  bin
+    ? realpath(bin).catch(() => {
+        // ignore: an unreadable path is never "too old"; the run or check reports it as missing
+        return null;
+      })
+    : Promise.resolve(null);
+
 /**
  * Health on `acp`: the adapter must start and speak polvo's ACP version, and the sign-in is what
  * the `cli` check says (a token polvo holds, or the CLI's own login). Never "signed in" from the
@@ -99,7 +108,7 @@ async function probeBoth(
   const signIn = await cli.probe({ ...p, ...(own ? { binary: own } : {}) });
   // A CLI older than the adapter's floor: said plainly, and remembered by the file it resolves
   // to, so `acp` runs on it are refused at once (an update swaps the file, which clears it).
-  const at = own ? await realpath(own).catch(() => null) : null;
+  const at = await fileOf(own);
   if (at) tooOld.delete(at);
   if (signIn.version && belowAcpMinCli(signIn.version)) {
     if (at) tooOld.set(at, signIn.version);
@@ -116,8 +125,7 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
   /** CLI files the last check found too old for the adapter, with their version. */
   const tooOld = new Map<string, string>();
   const cliTooOld = async (): Promise<string | null> => {
-    const own = o.bins[CLAUDE_CLI_BIN];
-    const at = own && tooOld.size ? await realpath(own).catch(() => null) : null;
+    const at = tooOld.size ? await fileOf(o.bins[CLAUDE_CLI_BIN]) : null;
     const v = at ? tooOld.get(at) : undefined;
     return v ? acpCliTooOld(v) : null;
   };
