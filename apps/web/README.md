@@ -1,0 +1,56 @@
+# @polvo/web
+
+The Polvo web app: React 19, Vite, React Router 7 and TanStack Query. It imports `@polvo/shared`
+and `@polvo/ui`, and never imports a server package.
+
+## Commands
+
+```sh
+pnpm --filter @polvo/web dev         # http://localhost:4410 against the in-browser mock (VITE_MOCK=1)
+VITE_MOCK=0 pnpm --filter @polvo/web dev   # against a running API on :4420
+pnpm --filter @polvo/web build       # production build (real API, mock tree-shaken out)
+pnpm --filter @polvo/web typecheck
+pnpm --filter @polvo/web lint
+pnpm --filter @polvo/web test        # Vitest + jsdom + Testing Library
+```
+
+Use `pnpm dev:stack` from the repository root to run the web app alongside the containerised API
+and Postgres ([docs/dev.md](../../docs/dev.md)).
+
+## Layout
+
+| Folder | What lives there |
+| --- | --- |
+| `src/api/` | The only layer that talks to the network: `client.ts` (`request()`), `sse.ts` (`subscribeRun()`), `transport.ts` (real vs mock switch), `hooks.ts` (`useSpaceQuery`, `useInvalidateSpace`) and one file per domain |
+| `src/routes/<area>/` | One folder per feature area (`agents`, `auth`, `automations`, `chat`, `market`, `office`, `pages`, `plugins`, `review`, `settings`, `skills`, `team`): screens, area-only components, hooks, CSS, an `index.tsx` exporting `<area>Routes`, and a `DESIGN.md` where present |
+| `src/layout/` | The app shell, navigation strip/dock (`places.ts`, `MainDock.tsx`), Settings destinations (`destinations.ts`), run slot meter (`SlotMeter.tsx`) |
+| `src/components/` | Shared app components (`PageScaffold`, `QueryView`, `BackButton` and friends) |
+| `src/lib/` | Shared helpers (viewport media queries, tab title, back navigation) |
+| `src/state/` | Client-side UI state (active space, open chat tabs, theme) |
+| `src/mock/` | In-browser mock server and fixtures ([src/mock/README.md](src/mock/README.md)) |
+| `src/router.tsx` | Central route table mounting every area's `<area>Routes` |
+| `public/sw.js` | Service worker for Web Push notifications |
+
+## Rules for changes
+
+- **API boundary:** Views (`src/routes`, `src/components`, `src/layout`) reach the server only
+  through `src/api` and never import `src/mock` (enforced by ESLint). Use `useSpaceQuery` for
+  space-scoped reads and `useInvalidateSpace` after mutations.
+- **Screen frame:** Use `PageScaffold` (`src/components/PageScaffold.tsx`) for title, back link
+  and primary action, and `QueryView` (`src/components/QueryView.tsx`) for loading, error and
+  empty states.
+- **Design kit only:** Use components from `@polvo/ui` and tokens (`var(--polvo-*)`) from
+  `packages/ui/src/theme/tokens.css`. Never add raw `<select>`, unstyled inputs, raw colour values
+  or nested cards. Import Phosphor icons per glyph (`@phosphor-icons/react/dist/csr/<Name>`). See
+  [docs/design-system.md](../../docs/design-system.md) and
+  [docs/coding-standards.md](../../docs/coding-standards.md#frontend-rules).
+- **Keep the mock in step:** Any API shape or route change updates `packages/shared`,
+  `src/api/<domain>.ts`, `src/mock/domains/<domain>.ts` (plus fixtures) and tests together.
+- **Add a screen:** Follow [docs/patterns.md](../../docs/patterns.md#add-a-web-screen).
+
+## Tests
+
+Tests live in `test/` and run under Vitest with jsdom and Testing Library against the in-browser
+mock (`test/helpers.tsx` provides `startMockServer`, `renderApp`, `mountApp` and `stubViewport`).
+Do not add browser automation suites; check visual and interactive changes in light and dark mode
+and at phone width (360 px) manually or with `agent-browser` (see [AGENTS.md](../../AGENTS.md)).
