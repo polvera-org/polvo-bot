@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createRateLimiter } from "../src/http/rate-limit.js";
-import { SETUP_RECHECK_MIN_MS } from "../src/routes/instance.js";
+import { SETUP_RECHECK_MIN_MS } from "../src/modules/instance/instance.routes.js";
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
 import type { World } from "./support/world.js";
 

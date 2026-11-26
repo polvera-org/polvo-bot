@@ -30,7 +30,7 @@ describe("plugin registry (H-06)", () => {
   });
 
   it("no route names a first-party plugin id to branch on", () => {
-    const offenders = sources(path.join(SRC, "routes"))
+    const offenders = sources(path.join(SRC, "modules"))
       .filter((f) => /===?\s*["'](slack|claude|cursor|codex|antigravity|research)["']/.test(readFileSync(f, "utf8")))
       .map((f) => path.relative(SRC, f));
     expect(offenders).toEqual([]);

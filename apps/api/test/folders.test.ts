@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { foldersOf } from "../src/routes/agents.js";
+import { foldersOf } from "../src/modules/agents/agents.routes.js";
 
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
@@ -58,7 +58,7 @@ describe("foldersOf", () => {
 });
 
 describe("githubHttpsUrl", async () => {
-  const { githubHttpsUrl } = await import("../src/settings/folders.js");
+  const { githubHttpsUrl } = await import("../src/modules/settings/folders.js");
   it("turns GitHub's SSH address into the HTTPS one, and leaves others alone", () => {
     expect(githubHttpsUrl("git@github.com:polvera-org/polvo-bot.git")).toBe("https://github.com/polvera-org/polvo-bot.git");
     expect(githubHttpsUrl("git@github.com:polvera-org/polvo-bot")).toBe("https://github.com/polvera-org/polvo-bot.git");
@@ -69,7 +69,7 @@ describe("githubHttpsUrl", async () => {
 });
 
 describe("expandHome", async () => {
-  const { expandHome } = await import("../src/settings/folders.js");
+  const { expandHome } = await import("../src/modules/settings/folders.js");
   it("takes the home folder from the host's settings, and leaves other paths alone", () => {
     expect(expandHome("~", { home: "/home/owner" })).toBe("/home/owner");
     expect(expandHome("~/polvo-workspaces/app", { home: "/home/owner" })).toBe(
@@ -81,7 +81,7 @@ describe("expandHome", async () => {
 });
 
 describe("makeEmptyProject and folderProblem", async () => {
-  const { folderProblem, makeEmptyProject } = await import("../src/settings/folders.js");
+  const { folderProblem, makeEmptyProject } = await import("../src/modules/settings/folders.js");
   const tmp = mkdtempSync(path.join(os.tmpdir(), "polvo-folders-"));
   afterAll(() => rmSync(tmp, { recursive: true, force: true }));
   const env = { home: tmp, path: process.env.PATH ?? null };
