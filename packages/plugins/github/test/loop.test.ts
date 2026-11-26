@@ -25,6 +25,39 @@ describe("loopOf: what the loop waits on, first match wins", () => {
     expect(loopOf(pr(p), runs.map(run), questions).waitingOn).toBe(want);
   });
 
+  // Each review skip: a stop the owner must act on, or one that clears by itself.
+  it.each<[string, boolean]>([
+    ["too_large", true],
+    ["pr_cap", true],
+    ["draft", false],
+    ["daily_cap", false],
+    ["budget", false],
+    ["paused", false],
+    ["stale_head", false],
+    ["duplicate", false],
+    ["own_commit", false],
+  ])("a review skipped for %s stops the loop: %s", (reason, stops) => {
+    const skipped = { kind: "review" as const, state: "skipped" as const, reason: reason as GhRun["reason"], message: `why ${reason}` };
+    const l = loopOf(pr({ ciState: "green" }), [run(skipped)], []);
+    expect(l.waitingOn).toBe(stops ? "owner" : "idle");
+    expect(l.lastStop).toEqual(stops ? { reason, message: `why ${reason}`, at } : null);
+  });
+
+  it("an owner skip waits on the owner even while CI runs; a fix skipped the same way does not", () => {
+    const large = run({ kind: "review", state: "skipped", reason: "too_large" });
+    expect(loopOf(pr({ ciState: "pending" }), [large], []).waitingOn).toBe("owner");
+    expect(loopOf(pr({ ciState: "unknown" }), [large], []).waitingOn).toBe("owner");
+    expect(loopOf(pr({ ciState: "pending" }), [run({ kind: "review", state: "escalated" })], []).waitingOn).toBe("ci");
+    expect(loopOf(pr({ ciState: "green" }), [run({ kind: "fix", state: "skipped", reason: "pr_cap" })], []).waitingOn).toBe("idle");
+  });
+
+  it("a duplicate after a stop leaves the stop standing; a newer outcome clears it", () => {
+    const large = run({ kind: "review", state: "skipped", reason: "too_large" });
+    const dup = run({ kind: "review", state: "skipped", reason: "duplicate" });
+    expect(loopOf(pr({ ciState: "green" }), [dup, large], []).waitingOn).toBe("owner");
+    expect(loopOf(pr({ ciState: "green" }), [run({}), large], []).waitingOn).toBe("idle");
+  });
+
   it("round, try and last stop", () => {
     const l = loopOf(
       pr({ fixPrs: 2, ciState: "red" }),

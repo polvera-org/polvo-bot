@@ -399,7 +399,10 @@ and a run that waits for you links to its approval.
 
 A run is **skipped**, with the reason, when the repository is paused, the daily or per-PR limit is
 used, the budget is used up, the pull request is a draft, from a fork (fixes), moved on to a new
-commit, or is too large to review (more than 3000 changed lines by default).
+commit, or is larger than its size limit. There is no size limit unless you set one: in the
+automation's review step, under Advanced, switch on **Skip large pull requests** and set **Max
+changed lines** (3000 when you switch it on). A pull request skipped for its size gets one short
+comment per commit, and its entry on the Review page waits on you with the numbers.
 
 ## It is all automations
 
