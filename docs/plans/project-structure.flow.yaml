@@ -49,7 +49,7 @@ steps:
     title: "Launcher interface, local launcher, harness callers"
     depends_on: [p0, s1, i0]
     artifacts: []
-    status: doing
+    status: done
 
   - id: 2b
     phase: implement
@@ -57,7 +57,7 @@ steps:
     title: "Workspaces go through the launcher"
     depends_on: [2a]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: 2c
     phase: implement
