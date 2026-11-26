@@ -287,7 +287,8 @@ export function logExcerpt(log: string, max = CI_JOB_BYTES): string {
 /**
  * The failed CI jobs of `sha` with their log excerpts, when CI there finished red: at most
  * `CI_JOBS_READ` logs read, each excerpt at most `CI_JOB_BYTES`, all of them at most
- * `CI_TOTAL_BYTES`. Empty while CI is pending, green, not run, absent or unreadable.
+ * `CI_TOTAL_BYTES`. Empty while CI is pending, green, not run, absent or unreadable. A job GitHub
+ * never started (`notStarted`) is left out on a red head too: it has no log and nothing to fix.
  */
 export async function ciFailures(
   s: Scope,
@@ -300,7 +301,7 @@ export async function ciFailures(
   const out: CiFailure[] = [];
   let left = CI_TOTAL_BYTES;
   let read = 0;
-  for (const job of ci.failed) {
+  for (const job of ci.failed.filter((j) => !j.notStarted)) {
     let output = "";
     if (job.jobId !== null && read < CI_JOBS_READ && left > 0) {
       read++;
