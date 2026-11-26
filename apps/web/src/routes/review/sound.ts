@@ -3,9 +3,9 @@ import { useSyncExternalStore } from "react";
 /*
  * The Review page's short sounds, made with WebAudio (no audio file): a soft two-note rise when an
  * entry is decided, a tick on skip, and a four-note chime when the queue empties. The audio context
- * is only made or resumed inside a user gesture (`primeSound`, on the page's pointer and key
+ * is only made or resumed inside a user gesture (`primeSound`, on the page's pointer, click and key
  * events), so a browser never blocks it and nothing plays before the owner touched the page. Muting
- * is remembered in this browser.
+ * is remembered in this browser, and every tab open on it follows.
  */
 
 export type Tone = "decided" | "skip" | "zero";
@@ -49,12 +49,26 @@ export function setSoundOn(next: boolean): void {
   listeners.forEach((l) => l());
 }
 
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  // Muted or unmuted in another tab: this one follows.
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== null && e.key !== KEY) return;
+    const next = readOn();
+    if (next === on) return;
+    on = next;
+    listeners.forEach((l) => l());
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
 export function useSoundOn(): boolean {
   return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
+    subscribe,
     soundOn,
     () => true,
   );
