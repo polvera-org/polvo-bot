@@ -202,7 +202,7 @@ export const setGhPrReady = async (
 
 /** What `setGhPrCi` may change: the CI watch's columns (github-loop design §3.2). */
 export type GhPrCiPatch = Partial<
-  Pick<GhPr, "ciSha" | "ciState" | "ciCheckedAt" | "ciNextAt" | "ciReranSha" | "ciFiredSha">
+  Pick<GhPr, "ciSha" | "ciState" | "ciCheckedAt" | "ciNextAt" | "ciReranSha" | "ciFiredSha" | "ciUnread">
 >;
 
 /**
