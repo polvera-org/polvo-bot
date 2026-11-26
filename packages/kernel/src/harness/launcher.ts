@@ -1,7 +1,9 @@
 // The one way polvo starts a process: a `Launcher`. The local launcher (`local/`) runs it on this
 // host as a run user (setpriv, prlimit, choom, the user-namespace filter, holds, sweeps); a
 // sandbox launcher can take its place later without a caller changing. Callers say what they
-// start, as whom, with what folders and network; never how. This file is the contract only.
+// start and as whom, and declare the folders and network it needs; never how. The local launcher
+// checks that declaration's shape and does not enforce it: on this host the walls are file modes,
+// one uid per space and the firewall (docs/security.md). This file is the contract only.
 import type { Readable, Writable } from "node:stream";
 
 import type { ProcessLimits, RunAs } from "../points/harness.js";
