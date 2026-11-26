@@ -909,7 +909,7 @@ describe.skipIf(!reachable)("pull request proposals", () => {
       const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
       const made = await p().propose(t.space, { sourceThreadId: threadId, by: agent });
       expect(made).toMatchObject({ state: "proposed", tipSha: tip });
-      expect(gitIn(dir, "rev-parse", "HEAD")).toBe(tip);
+      expect(execFileSync("git", ["-C", dir, "rev-parse", "HEAD"]).toString().trim()).toBe(tip);
       await p().withdraw(t.space, made.id, { by: owner() });
     } finally {
       caps.fork = true;
