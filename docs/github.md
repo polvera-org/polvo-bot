@@ -31,7 +31,7 @@ Open **Plugins**, find **GitHub** and switch it on for the space. It is off by d
 **Settings › GitHub** (`/settings/github`). The screen walks you through the rest.
 
 The GitHub plugin needs the Claude plugin too: reviews run on Claude Code only for now (see
-[Choosing the program](#choosing-the-program-claude-or-cursor)).
+[Choosing the program](#choosing-the-program)).
 
 ## 2. Connect a bot account
 
@@ -125,16 +125,19 @@ When Auto review is on, two more things appear:
 
 A repository can also be **paused** on its own with its **Pause** button.
 
-### Choosing the program: Claude or Cursor
+### Choosing the program
 
-The picker offers **Claude Code** and **Cursor**. Today only Claude Code can run GitHub reviews
-and fixes. If you pick Cursor, each run stops with this message: "Cursor can't run GitHub reviews
-safely yet. Pick Claude for this repo."
+**Runs on** lists the programs switched on in this space that can work on code Polvo does not
+trust. Today that is **Claude Code** only. Saving another is refused on the field ("Codex cannot
+run GitHub reviews: it has no mode for code polvo does not trust."). A repository saved earlier
+with Cursor keeps it in the list, with a hint to pick another, and each of its runs stops with
+"Cursor can't run GitHub reviews safely yet. Pick Claude for this repo."
 
 Why: a pull request is written by someone else, so a review run must be locked down. It may only
 read files in the pull request's folder, with no shell, no web, no app tools and no memory (see
-[Safety](#the-safety-rules-in-plain-words)). The Claude Code adapter enforces that. The Cursor
-adapter cannot yet be held to it, so Polvo refuses rather than run it with less protection.
+[Safety](#the-safety-rules-in-plain-words)). The Claude Code adapter enforces that. Cursor, Codex
+and Antigravity cannot yet be held to it, so Polvo refuses rather than run them with less
+protection.
 
 ### The diff a review sees
 
