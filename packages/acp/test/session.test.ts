@@ -132,6 +132,62 @@ describe("hardening", () => {
   });
 });
 
+// Codex and Antigravity (spike 2): a set_mode to the mode the session already is in answers `{}`
+// and reports nothing (`modeReport: "changes"`).
+describe("an agent that reports only mode changes", () => {
+  const profile = { ...TEST_PROFILE, modeReport: "changes" as const };
+  const quiet = (o: { turn?: unknown[]; script?: Record<string, unknown> } = {}) =>
+    fakeAcpRequest({ profile, turn: o.turn ?? FAKE_ACP_TURNS.reply, made, script: { modeReply: "none", startMode: "write", ...o.script } });
+  const runQuiet = async (req: RunRequest) => collectRun(await createAcpHarness(profile, testOptions()).start(req));
+
+  it("a session already in the mode proceeds without waiting for a report", async () => {
+    const req = quiet();
+    const started = Date.now();
+    const { events } = await runQuiet(req);
+    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(last(events)).toMatchObject({ kind: "result", ok: true, text: "Hello." });
+    expect(methods(req)).toEqual(["initialize", "session/new", "session/set_mode", "session/prompt"]);
+  });
+
+  it("from another mode a report is still needed: none fails closed", async () => {
+    const req = quiet({ script: { startMode: "read-only" } });
+    const { events } = await runQuiet(req);
+    expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect(methods(req)).not.toContain("session/prompt");
+  }, 15_000);
+
+  it("another mode reported later in the turn still ends the run", async () => {
+    const turn = [{ update: { sessionUpdate: "current_mode_update", currentModeId: "read-only" } }, { sleepMs: 5_000 }, { stop: "end_turn" }];
+    const { events } = await runQuiet(quiet({ turn }));
+    expect(events.some((e) => e.kind === "result")).toBe(false);
+    expect(events.find((e) => e.kind === "error")).toMatchObject({
+      message: expect.stringContaining('switched to the permission mode "read-only"'),
+      fatal: true,
+      retry: false,
+    });
+  });
+
+  it("an error from set_mode is fatal", async () => {
+    const req = quiet({ script: { errors: { "session/set_mode": { code: -32602, message: "no such mode" } } } });
+    const { events } = await runQuiet(req);
+    expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect(methods(req)).not.toContain("session/prompt");
+  });
+});
+
+describe("the modes the session offers", () => {
+  it("a wanted mode the agent does not list is fatal before set_mode", async () => {
+    const req = request({ script: { modes: ["yolo", "read-only"] } });
+    const { events } = await run(req);
+    expect(last(events)).toMatchObject({
+      kind: "error",
+      message: "Test agent did not accept the permission mode polvo set, so the run was not started.",
+      retry: false,
+    });
+    expect(methods(req)).toEqual(["initialize", "session/new"]);
+  });
+});
+
 describe("opening", () => {
   it("a sign-in refusal is the profile's sentence, retry false", async () => {
     const { events } = await run(request({ script: { authRequired: true } }));

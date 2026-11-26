@@ -192,6 +192,31 @@ describe("session", () => {
     ]);
   });
 
+  // agy answers set_mode default on a default session with {} and no update (spike 2,
+  // raw-agy-*.jsonl): that proceeds; a later report of another mode still ends the run.
+  it("a session already in default proceeds on set_mode's bare answer, new and resumed", async () => {
+    for (const over of [{}, { conversationId: "sess-7" }]) {
+      const req = request({ request: over, script: { startMode: "default", modeReply: "none" } });
+      const started = Date.now();
+      const { events } = await run(req);
+      expect(Date.now() - started).toBeLessThan(4_000);
+      expect(result(events)).toMatchObject({ ok: true, text: "PONG" });
+      expect(sent(req, "session/set_mode").map((p) => p.modeId)).toEqual(["default"]);
+    }
+  });
+
+  it("a silent session that later reports auto, or a refused set_mode, ends the run", async () => {
+    const turn = [{ update: { sessionUpdate: "current_mode_update", currentModeId: "auto" } }, { sleepMs: 5_000 }, { stop: "end_turn" }];
+    const later = await run(request({ turn, script: { startMode: "default", modeReply: "none" } }));
+    expect(result(later.events)).toBeUndefined();
+    expect(later.events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, retry: false });
+    const errors = { "session/set_mode": { code: -32602, message: "no" } };
+    const refusedReq = request({ script: { startMode: "default", modeReply: "none", errors } });
+    const refused = await run(refusedReq);
+    expect(refused.events.at(-1)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect(sent(refusedReq, "session/prompt")).toEqual([]);
+  });
+
   it("gives polvo's MCP server over HTTP with the bearer token in a header", async () => {
     const req = request();
     await run(req);
