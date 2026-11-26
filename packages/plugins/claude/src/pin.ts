@@ -52,6 +52,27 @@ tRXBlKObfElkPN3lTUbUnJOW4U8uSjH8VRP+AujKWMDFe7x0zCs+iYY1mTOvbrTS
 } as const;
 
 /**
+ * The oldest CLI the `acp` transport's adapter runs on: 0.112.0 sends its MCP servers with
+ * `mcpServersDelivery: "initialize"`, which CLIs before 2.1.323 fail with (spike 2). A server whose
+ * installed CLI is older (one installed before the pin moved) gets a plain message on `acp`.
+ */
+export const CLAUDE_ACP_MIN_CLI = "2.1.323";
+
+/** Whether `version` (`x.y.z`) is older than {@link CLAUDE_ACP_MIN_CLI}; false when unreadable. */
+export function belowAcpMinCli(version: string | undefined): boolean {
+  const parse = (v: string | undefined) => /^(\d+)\.(\d+)\.(\d+)/.exec(v ?? "")?.slice(1).map(Number);
+  const v = parse(version);
+  const min = parse(CLAUDE_ACP_MIN_CLI)!;
+  if (!v) return false;
+  for (let i = 0; i < 3; i += 1) if (v[i] !== min[i]) return v[i]! < min[i]!;
+  return false;
+}
+
+/** What `acp` says on a CLI below {@link CLAUDE_ACP_MIN_CLI}. */
+export const acpCliTooOld = (version: string): string =>
+  `Claude Code ${version} is too old for ACP. Update it on this page to ${CLAUDE_CLI_PIN.version}.`;
+
+/**
  * The ACP adapter for the `acp` transport (design §6.2): an npm recipe (`npmRecipe` in
  * @polvo/engine takes this as its `NpmPin`), installed beside the CLI and owned by this plugin.
  * Launched as `node <entry>` with `CLAUDE_CODE_EXECUTABLE` set to the pinned CLI above.

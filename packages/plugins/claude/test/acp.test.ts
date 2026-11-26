@@ -43,7 +43,7 @@ import { createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp
 import { buildClaudeArgs, claudeRules } from "../src/args.js";
 import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
-import { CLAUDE_ACP_PIN } from "../src/pin.js";
+import { belowAcpMinCli, CLAUDE_ACP_MIN_CLI, CLAUDE_ACP_PIN } from "../src/pin.js";
 import { createClaudePlugin } from "../src/plugin.js";
 import { fixture } from "./support.js";
 
@@ -378,6 +378,54 @@ describe("routing and refusals", () => {
     const missing = await harness({ cli: cliWith("ok") }).probe({ env, binary: "/nonexistent/claude-acp" });
     expect(missing.status).toBe("unavailable");
     expect(asked).toEqual([]);
+  });
+
+  describe("the CLI floor (2.1.323, the adapter's MCP delivery)", () => {
+    const TOO_OLD = "Claude Code 2.1.322 is too old for ACP. Update it on this page to 2.1.332.";
+    const cliAt = (version: string | undefined, status: "ok" | "unavailable" = "ok"): Harness => ({
+      ...createClaudeHarness({ bin: FAKE_CLI_PATH }),
+      probe: () =>
+        Promise.resolve({ status, message: status === "ok" ? "Signed in." : "Not signed in.", ...(version ? { version } : {}) }),
+    });
+    const env = () => conformanceFixtures().probe!.env;
+
+    it("compares x.y.z numerically; an unreadable version is never below", () => {
+      expect(CLAUDE_ACP_MIN_CLI).toBe("2.1.323");
+      expect(belowAcpMinCli("2.1.322")).toBe(true);
+      expect(belowAcpMinCli("2.0.999")).toBe(true);
+      expect(belowAcpMinCli("2.1.323")).toBe(false);
+      expect(belowAcpMinCli("2.1.332")).toBe(false);
+      expect(belowAcpMinCli("2.2.0")).toBe(false);
+      expect(belowAcpMinCli(undefined)).toBe(false);
+      expect(belowAcpMinCli("dev build")).toBe(false);
+    });
+
+    it("below: the check fails with a plain message, signed in or not, and an acp run is refused with it", async () => {
+      const h = harness({ cli: cliAt("2.1.322") });
+      expect(await h.probe({ env: env() })).toEqual({ status: "unavailable", version: "2.1.322", message: TOO_OLD });
+      expect(await harness({ cli: cliAt("2.1.322", "unavailable") }).probe({ env: env() })).toMatchObject({ message: TOO_OLD });
+      const { events } = await run(h, request());
+      expect(events).toEqual([expect.objectContaining({ kind: "error", fatal: true, retry: false, message: TOO_OLD })]);
+    });
+
+    it.each([["at", "2.1.323"], ["above", "2.1.332"], ["unreadable", undefined]])(
+      "%s: the check is the cli's, and acp runs go on",
+      async (_name, version) => {
+        const h = harness({ cli: cliAt(version) });
+        expect(await h.probe({ env: env() })).toMatchObject({ status: "ok", message: expect.stringMatching(/^Signed in\. Through the ACP adapter/) as unknown });
+        expect((await run(h, request())).events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      },
+    );
+
+    it("a later check on an updated CLI lets acp runs through again", async () => {
+      let version = "2.1.322";
+      const cli: Harness = { ...cliAt(undefined), probe: () => Promise.resolve({ status: "ok", message: "Signed in.", version }) };
+      const h = harness({ cli });
+      expect((await h.probe({ env: env() })).status).toBe("unavailable");
+      version = "2.1.332";
+      expect((await h.probe({ env: env() })).status).toBe("ok");
+      expect((await run(h, request())).events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    });
   });
 
   it("an ordinary run goes to the adapter; a missing pinned CLI refuses it, retry false", async () => {

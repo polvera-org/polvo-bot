@@ -170,9 +170,12 @@ default stays `cli`, whose code is unchanged.
   (`src/acp-lock.ts`), installed with `--omit=optional` (`omitOptional`: no bundled CLI, about
   80 MB). The plugin page installs both parts with one button. A server that installed the CLI
   before the move to 2.1.332 shows "Claude Code 2.1.322 is installed. This version of polvo is
-  checked with 2.1.332." with **Update to 2.1.332**; until then both transports run 2.1.322, on
-  which `acp` runs are expected to fail (the adapter's own note: CLIs before 2.1.323 fail with its
-  MCP delivery; not run). The `claude-acp-cli` folder an earlier build
+  checked with 2.1.332." with **Update to 2.1.332**; until then both transports run 2.1.322.
+  `CLAUDE_ACP_MIN_CLI` (2.1.323: the adapter's MCP delivery fails on older CLIs) guards `acp`: its
+  check fails with "Claude Code 2.1.322 is too old for ACP. Update it on this page to 2.1.332.",
+  and once a check has seen that, `acp` runs on the same CLI file are refused with the same message
+  (an update swaps the file, so the next run goes through). A version the check cannot read never
+  blocks; the `cli` check is unchanged. The `claude-acp-cli` folder an earlier build
   installed under `/opt/polvo-harness` has no recipe any more: nothing reads it, and it can be
   deleted by hand.
 
