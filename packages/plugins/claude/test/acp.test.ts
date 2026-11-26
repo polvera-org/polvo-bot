@@ -2,7 +2,9 @@
 // conformance, the `_meta.claudeCode.options` it sends, tokens off argv, the runs that stay on
 // `cli`, a missing pinned CLI, approvals (computer runs: acp-computer.test.ts). No real adapter,
 // CLI or network.
-import { dirname } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -43,7 +45,7 @@ import { createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp
 import { buildClaudeArgs, claudeRules } from "../src/args.js";
 import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
-import { belowAcpMinCli, CLAUDE_ACP_MIN_CLI, CLAUDE_ACP_PIN } from "../src/pin.js";
+import { belowAcpMinCli, CLAUDE_ACP_MIN_CLI, CLAUDE_ACP_PIN, CLAUDE_CLI_PIN } from "../src/pin.js";
 import { createClaudePlugin } from "../src/plugin.js";
 import { fixture } from "./support.js";
 
@@ -56,6 +58,12 @@ const BINS = { [CLAUDE_ACP_BIN]: FAKE_ACP_PATH, [CLAUDE_CLI_BIN]: FAKE_CLI_PATH,
 
 const made: RunRequest[] = [];
 afterAll(() => made.forEach(removeRunDirs));
+
+// The recorded signed-in probe (CLI 2.1.322) at the pinned version: `acp` refuses CLIs below 2.1.323.
+const probeDir = mkdtempSync(join(tmpdir(), "polvo-claude-acp-probe-"));
+const PROBE_SIGNED_IN = join(probeDir, "probe-signed-in.txt");
+writeFileSync(PROBE_SIGNED_IN, readFileSync(fixture("probe-signed-in.txt"), "utf8").replace("2.1.322", CLAUDE_CLI_PIN.version));
+afterAll(() => rmSync(probeDir, { recursive: true, force: true }));
 
 interface Asked extends RunPermissionsService {
   asked: RunPermissionRequest[];
@@ -118,8 +126,8 @@ const optionsSent = (req: RunRequest, method = "session/new") =>
 function conformanceFixtures(): HarnessFixtures {
   const base = fakeAcpFixtures(PROFILE, { made, secrets: [TOKEN] });
   const cost = { update: { sessionUpdate: "usage_update", used: 10, size: 1000, cost: { amount: 0.01, currency: "USD" } } };
-  // The sign-in half of the probe is the `cli` check: the fake CLI prints a version.
-  const probe = base.probe ? { ...base.probe, env: { ...base.probe.env, FAKE_CLI_FIXTURE: fixture("probe-signed-in.txt") } } : undefined;
+  // The sign-in half of the probe is the `cli` check: the fake CLI prints the pinned version.
+  const probe = base.probe ? { ...base.probe, env: { ...base.probe.env, FAKE_CLI_FIXTURE: PROBE_SIGNED_IN } } : undefined;
   return {
     ...base,
     ...(probe ? { probe } : {}),
