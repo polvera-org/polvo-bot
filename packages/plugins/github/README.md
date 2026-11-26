@@ -12,7 +12,10 @@ limits are in [docs/security.md](../../../docs/security.md).
   GitHub before it is saved (`GitHubControl.checkCandidate`).
 - **Trigger** `github.pull_request`: polls a repo's open PRs on the kernel poller with ETags, waits
   for pushes to settle, fires once per head commit (`<repo>#<n>@<sha>`, `overlap: "allow"`), at
-  most `catchUp` PRs per tick. It skips polvo's own heads: `polvo/fix-*` branches (and the older
+  most `catchUp` PRs per tick. A head whose review was skipped for a reason that passes by itself
+  (`REVIEW_RETRIES` in `src/trigger.ts`: `daily_cap` and `budget` after the next local midnight,
+  `paused` at once) fires again under `<repo>#<n>@<sha>:again:<skip row id>:<day>`: once per skip
+  and day, and only while that skip is the head's newest review. It skips polvo's own heads: `polvo/fix-*` branches (and the older
   `agent/fix-*`), or a commit
   written by the bot's account **and** carrying this install's HMAC mark in its `Polvo-Run:`
   trailer (`src/mark.ts`; the key is `POLVO_GITHUB_MARK_KEY`, which the host derives from
@@ -20,7 +23,8 @@ limits are in [docs/security.md](../../../docs/security.md).
 - **Actions:** `github.review` (one COMMENT review from an untrusted, read-only run on the pinned
   head; Claude only; `maxDiffLines` is optional and absent means no size limit, while a head over
   a set limit is skipped as `too_large` with one PR comment per head and the loop waits on the
-  owner, `src/size.ts`, `src/loop.ts`), `github.escalate` (needs-human comment, label and an approval; approve
+  owner, `src/size.ts`, `src/loop.ts`; the Review page's "Review again" on that entry, and on a
+  `pr_cap` one, is `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`), `github.escalate` (needs-human comment, label and an approval; approve
   means "fix it"), `github.fix` (an untrusted edit run on `agent/fix-<pr>-<sha12>`, committed by
   the host, checked in `Sandbox.exec`, published as a stacked PR from `polvo/fix-<pr>-<sha12>`
   into the PR's own branch; a draft
