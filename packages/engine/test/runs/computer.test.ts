@@ -265,7 +265,7 @@ describe("the trust table (design 2)", () => {
   it("not working without asking (the gate or the run-env claim said no): never, and why", () => {
     const d = decideComputer(ok({ autonomyOn: false }));
     expect(d.computer).toBeNull();
-    expect(d.reason).toMatch(/^Working in this chat's folder, without its own computer:/);
+    expect(d.reason).toMatch(/^Working in this chat's folder, where it can run commands\./);
     expect(d.reason).toMatch(/Work without asking/);
   });
 
