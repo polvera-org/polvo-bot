@@ -92,8 +92,8 @@ export function createGuardOps(core: WsCore, snap: SnapshotOps) {
       await mkdir(path.join(dir, "objects", "info"), { recursive: true });
       await writeFile(path.join(dir, "info", "attributes"), RAW_ATTRIBUTES);
       // The mirror's excludes (polvo's files), as the snapshot reads them.
+      // ignore: a mirror without the file gets polvo's own lines
       const excludes = await readFile(path.join(mirror, "info", "exclude"), "utf8").catch(
-        // ignore: a mirror without the file gets polvo's own lines
         () => `${POLVO_EXCLUDES.join("\n")}\n`,
       );
       await writeFile(path.join(dir, "info", "exclude"), excludes);
