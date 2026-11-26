@@ -12,7 +12,9 @@
 // fires `ci_failed` once per head for automations that list it. The base watch (design §4.2): with
 // `base_sync` in its events, a new head that is behind its base (where branch protection wants it
 // up to date) or conflicts with it fires `base_sync` instead of the review, once per head and base;
-// once that sync has ended without moving the head, the head gets its review. Polling only.
+// once that sync has ended without moving the head, the head gets its review. A head whose review
+// was skipped for a reason that passes by itself (`REVIEW_RETRIES`) fires again once it has passed,
+// under a key of its own (`retryKey`): once per skip and day. Polling only.
 import {
   getGhIdentity,
   getGhRepo,
@@ -42,6 +44,7 @@ import { shortError } from "./common.js";
 import { ciBackoff, ciOfHead, CI_UNREADABLE_RETRY_MS, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
+import { dayOf, nextMidnight } from "./store.js";
 import { readFailed } from "./reads.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
 import { landedHead, seenOf } from "./review.js";
@@ -62,6 +65,8 @@ interface Armed {
   ticks: number;
   /** Answers fired (`<question id>@<answered at>`): not fired again in a bigger set. */
   answered?: Set<string>;
+  /** Retry keys of skipped reviews fired by this poller (`retryKey`): not asked for twice. */
+  again?: Set<string>;
 }
 
 async function note(
@@ -148,6 +153,42 @@ async function blocked(s: Scope, repo: string): Promise<string | null> {
   return null;
 }
 
+/**
+ * Review skips that pass by themselves, and when the same head may be tried again: the next local
+ * midnight for the daily cap and the budget, at once for a pause (a paused repo is not polled, so
+ * a tick that gets here is past it). As `DEFERRED_REFUSALS` for a fix of answers. The rest is not
+ * tried again here: `too_large` and `pr_cap` wait on the owner ("Review again"), a new head, a
+ * draft made ready or polvo's own commit fire by themselves or not at all.
+ */
+export const REVIEW_RETRIES: Readonly<Record<string, "midnight" | "now">> = {
+  daily_cap: "midnight",
+  budget: "midnight",
+  paused: "now",
+};
+
+/**
+ * The key a skipped review's retry fires with: the skip's ledger row and the local day. The
+ * automation's runs are unique by key, so one skip is tried again at most once a day however
+ * often the poll comes round, in this process (`Armed.again`) or the next; a retry skipped in turn
+ * writes a new row, which waits for its own reason to pass.
+ */
+const retryKey = (pr: GhPr, skip: GhRun, day: string) => `${pr.fullName}#${pr.number}@${pr.headSha}:again:${skip.id}:${day}`;
+
+/**
+ * The skip a head already fired for may be tried again from, or null. Only when this automation's
+ * newest review of the head is such a skip (`REVIEW_RETRIES`) whose time has come, and nothing of
+ * the PR is queued or running. A ledger read; GitHub is not asked.
+ */
+async function retryDue(s: Scope, pr: GhPr, automationId: string, now: Date): Promise<GhRun | null> {
+  const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 50 });
+  if (runs.some((r) => r.state === "queued" || r.state === "running")) return null;
+  const newest = runs.find((r) => r.kind === "review" && r.headSha === pr.headSha && r.automationId === automationId);
+  const when = newest?.state === "skipped" && newest.reason ? REVIEW_RETRIES[newest.reason] : undefined;
+  if (!newest || !when) return null;
+  const from = when === "midnight" ? nextMidnight(newest.createdAt, s.space.timezone) : newest.createdAt;
+  return now.getTime() >= from.getTime() ? newest : null;
+}
+
 /** One poll of one repo for one automation. */
 export async function pollOnce(
   s: Scope,
@@ -198,6 +239,20 @@ export async function pollOnce(
     }
     await tctx.fire({ key: `${repo}#${pr.number}@${pr.headSha}`, payload: payloadOf(pr, now), overlap: "allow" });
     armed.fired.set(pr.number, pr.headSha);
+  }
+  // Heads fired on an earlier tick whose review was skipped for a reason that has passed: once
+  // more, within what is left of this tick's `catchUp`.
+  const asked = (armed.again ??= new Set());
+  let again = firing.length;
+  for (const pr of open) {
+    if (again >= config.catchUp) break;
+    if (firing.includes(pr) || armed.fired.get(pr.number) !== pr.headSha || !wanted(pr, config, now)) continue;
+    const skip = await retryDue(s, pr, tctx.automation.id, now);
+    const key = skip ? retryKey(pr, skip, dayOf(now, s.space.timezone)) : null;
+    if (!key || asked.has(key)) continue;
+    await tctx.fire({ key, payload: payloadOf(pr, now), overlap: "allow" });
+    asked.add(key);
+    again++;
   }
   if ((config.events as readonly string[]).includes("answered")) await answers(s, tctx, armed, open, now);
   await watchCi(s, tctx, now);
