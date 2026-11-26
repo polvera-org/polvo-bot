@@ -1,0 +1,118 @@
+// The skills plugin as the run user finds it under users isolation: every folder the host's and
+// the run's group (0750), every file the run user's (0600), one folder per skill named for it.
+// `chown` is recorded, not done: the test runs as any user.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { RunRequest } from "@polvo/kernel";
+import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
+
+import { acpSkillsDir } from "../src/acp.js";
+import { SKILLS_PLUGIN_NAME, writeRunFiles, writeSkillsPlugin } from "../src/files.js";
+
+const chowns = vi.hoisted(() => new Map<string, { uid: number; gid: number }>());
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    chown: (path: string, uid: number, gid: number) => {
+      chowns.set(path, { uid, gid });
+      return Promise.resolve();
+    },
+  };
+});
+
+const RUN_AS = { uid: 61001, gid: 61001 };
+const HOST_UID = process.getuid?.() ?? 0;
+
+const made: RunRequest[] = [];
+afterAll(() => made.forEach(removeRunDirs));
+beforeEach(() => chowns.clear());
+function req(over: Partial<RunRequest> = {}): RunRequest {
+  const r = tempRunRequest({ runAs: RUN_AS, ...over });
+  made.push(r);
+  return r;
+}
+
+const REVIEW = {
+  name: "Review a change",
+  description: "Use when asked to review a pull request or a diff.",
+  body: "# Review\nRead the diff first.",
+  files: [{ path: "refs/checklist.md", content: "- tests" }],
+};
+
+/** Every folder and file under `dir`, `dir` included. */
+function tree(dir: string): { dirs: string[]; files: string[] } {
+  const out = { dirs: [dir], files: [] as string[] };
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) {
+      const sub = tree(p);
+      out.dirs.push(...sub.dirs);
+      out.files.push(...sub.files);
+    } else out.files.push(p);
+  }
+  return out;
+}
+
+/** What the CLI needs to list a plugin skill as `polvo:<folder>`. */
+function expectDiscoverable(plugin: string, folder: string, description: string): void {
+  expect(JSON.parse(readFileSync(join(plugin, ".claude-plugin", "plugin.json"), "utf8"))).toMatchObject(
+    { name: SKILLS_PLUGIN_NAME },
+  );
+  expect(folder).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+  const md = readFileSync(join(plugin, "skills", folder, "SKILL.md"), "utf8");
+  const front = /^---\nname: (.+)\ndescription: (.+)\n---\n/.exec(md);
+  expect(front?.[1]).toBe(folder);
+  expect(JSON.parse(front![2]!)).toBe(description);
+}
+
+/** The run user (only in the run's group) can enter every folder and read every file. */
+function expectRunUserReads(plugin: string): void {
+  const { dirs, files } = tree(plugin);
+  for (const d of dirs) {
+    expect({ d, mode: statSync(d).mode & 0o777 }).toEqual({ d, mode: 0o750 });
+    expect({ d, owner: chowns.get(d) }).toEqual({ d, owner: { uid: HOST_UID, gid: RUN_AS.gid } });
+  }
+  for (const f of files) {
+    expect({ f, mode: statSync(f).mode & 0o777 }).toEqual({ f, mode: 0o600 });
+    expect({ f, owner: chowns.get(f) }).toEqual({ f, owner: RUN_AS });
+  }
+}
+
+describe("skills plugin folders", () => {
+  it("a skill with a human name is a folder named for it, with valid front matter", async () => {
+    const r = req({ skills: [REVIEW] });
+    const plugin = join(r.runDir, "claude-plugin");
+    await writeSkillsPlugin(plugin, r.skills, r);
+    expect(readdirSync(join(plugin, "skills"))).toEqual(["review-a-change"]);
+    expectDiscoverable(plugin, "review-a-change", REVIEW.description);
+    expect(readFileSync(join(plugin, "skills", "review-a-change", "refs", "checklist.md"), "utf8")).toBe(
+      "- tests",
+    );
+  });
+
+  it("cli: every folder gets the run's group, not just the top one", async () => {
+    const r = req({ skills: [REVIEW, { name: "keep-memory-tidy", description: "Tidy.", body: "b" }] });
+    const files = await writeRunFiles(r, { withSkills: true, withMcp: false, settings: {} });
+    expect(files.pluginDir).toBe(join(r.runDir, "claude-plugin"));
+    expectRunUserReads(files.pluginDir!);
+    expectDiscoverable(files.pluginDir!, "keep-memory-tidy", "Tidy.");
+    // `.claude-plugin`, `skills`, two skill folders, `refs`, and the top one.
+    expect(tree(files.pluginDir!).dirs).toHaveLength(6);
+  });
+
+  it("acp: the same layout and ownership in the folder the session's plugins name", async () => {
+    const r = req({ skills: [REVIEW] });
+    await writeSkillsPlugin(acpSkillsDir(r), r.skills, r);
+    expectRunUserReads(acpSkillsDir(r));
+    expectDiscoverable(acpSkillsDir(r), "review-a-change", REVIEW.description);
+  });
+
+  it("without a run user nothing is re-owned", async () => {
+    const r = req({ runAs: null, skills: [REVIEW] });
+    await writeSkillsPlugin(join(r.runDir, "claude-plugin"), r.skills, r);
+    expect(chowns.size).toBe(0);
+  });
+});
