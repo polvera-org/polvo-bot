@@ -19,7 +19,9 @@ export function TabMedia({ chat }: { chat: OpenChat }) {
 export function TabMark({ chat, selected }: { chat: OpenChat; selected: boolean }) {
   switch (chat.face) {
     case "working":
-      return <TypingDots label="" className="tab-mark tab-mark--working" />;
+      // The kit's loader as it is, coloured only: `tab-mark` is a grid that centres one glyph and
+      // would stack the three dots.
+      return <TypingDots label="" className="tab-mark--working" />;
     case "needs-you":
       return (
         <span className="tab-mark tab-mark--needs">
