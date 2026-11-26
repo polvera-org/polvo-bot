@@ -154,7 +154,7 @@ describe("github entries", () => {
         { label: "Round", value: "2 of 3" },
         { label: "Try", value: "1 of 4" },
         { label: "CI", value: "red" },
-        { label: "Last stop", value: "attempts_used: Broke it." },
+        { label: "Last stop", value: "Broke it." },
       ]),
     );
     const stopped = githubEntry(item({ kind: "loop", loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: null, lastStop: null } }), null);
@@ -175,7 +175,7 @@ describe("github entries", () => {
     expect(large.details).toEqual(
       expect.arrayContaining([
         { label: "Waiting on", value: "You: the loop stopped" },
-        { label: "Last stop", value: "too_large: 3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request." },
+        { label: "Last stop", value: "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request." },
       ]),
     );
     expect(waitsOnOwner(large)).toBe(true);

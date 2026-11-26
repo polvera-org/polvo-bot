@@ -98,7 +98,7 @@ describe("GitHub on the review page", () => {
     const total = (await screen.findAllByTestId("review-entry")).length;
     const stopped = entryOf(`Stopped: ${LARGE}`);
     expect(stopped).toHaveTextContent('pick its "Review it" step, and under Advanced set Skip large pull requests');
-    expect(stopped).toHaveTextContent("too_large: 3,342 changed lines, over the 3,000 limit.");
+    expect(stopped).toHaveTextContent("3,342 changed lines, over the 3,000 limit.");
     expect(screen.getByText(`0 of ${total} decided`)).toBeInTheDocument();
     await user.click(within(stopped).getByRole("button", { name: "Review again" }));
     expect(await screen.findByText("Reviewing it again.")).toBeInTheDocument();

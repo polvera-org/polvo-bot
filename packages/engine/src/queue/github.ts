@@ -79,10 +79,18 @@ const WAIT_WORDS: Record<GithubLoop["waitingOn"], string> = {
   idle: "A new commit",
 };
 
+/** "attempts_used" → "Attempts used": a stop with no sentence still says something readable. */
+const plainReason = (reason: string | null): string => {
+  const words = (reason ?? "").replaceAll("_", " ").trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : "";
+};
+
 function loopDetails(l: GithubLoop | undefined): { label: string; value: string }[] {
   if (!l) return [];
   const of = (n: number | null) => (n === null ? "" : ` of ${n}`);
-  const stop = l.lastStop ? [l.lastStop.reason, l.lastStop.message].filter(Boolean).join(": ") : "";
+  // The stop's own sentence. Its reason is a code for the ledger, shown (in plain words) only
+  // when the run left no sentence.
+  const stop = l.lastStop ? (l.lastStop.message ?? plainReason(l.lastStop.reason)) : "";
   return [
     { label: "Waiting on", value: WAIT_WORDS[l.waitingOn] },
     { label: "Round", value: `${l.round.used}${of(l.round.of)}` },
