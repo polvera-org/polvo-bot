@@ -137,6 +137,8 @@ const CHEER_MS = 2600;
 /** "Open a pull request" in a folder that opens them without asking: no card, it goes out now. */
 export const PR_UNASKED_TOAST =
   "Sending it now, without asking, as this folder's settings allow. The pull request shows in this chat when it is open.";
+/** The server answered "Open a pull request" with a card that is neither waiting nor approved. */
+export const PR_NOT_SENT = "The pull request did not go out. Try again.";
 
 /**
  * The face in the header: the agent's expression right now. It follows the run you are watching,
@@ -392,7 +394,10 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         onSuccess: (approval) => {
           setChangesOpen(false);
           if (approval.status === "pending") setPrApproval(approval);
-          else toast({ title: PR_UNASKED_TOAST, variant: "success" });
+          else if (approval.status === "approved")
+            toast({ title: PR_UNASKED_TOAST, variant: "success" });
+          // Denied, expired or cancelled: it is not on its way.
+          else fail(null, PR_NOT_SENT);
         },
         onError: (err) => fail(err, "Couldn't prepare that. Try again."),
       },

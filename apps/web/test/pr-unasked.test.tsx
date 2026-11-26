@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { MockServer } from "../src/mock";
 import { AGENT, SPACE, WORKSPACE, threadOf } from "../src/mock/fixtures/ids";
 import { T } from "../src/mock/types";
-import { PR_UNASKED_TOAST } from "../src/routes/chat/ThreadScreen";
+import { PR_NOT_SENT, PR_UNASKED_TOAST } from "../src/routes/chat/ThreadScreen";
 import { box, idle, say, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
@@ -92,5 +92,31 @@ describe("open pull requests without asking", () => {
     expect(await screen.findByText(PR_UNASKED_TOAST)).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /Needs your OK/ })).toBeNull();
     await waitFor(() => expect(line()).toHaveTextContent(/Pull request #\d+ open$/));
+  });
+
+  it("an answer that is not on its way shows the failure, not \"Sending it now\"", async () => {
+    const u = user();
+    const { server } = shop();
+    unasked(server);
+    // The server answers with a card that ended without going out (cancelled).
+    const real = server.fetch;
+    server.fetch = async (url, init) => {
+      const res = await real(url, init);
+      if (init?.method !== "POST" || !/\/api\/sessions\/[^/]+\/pr$/.test(url)) return res;
+      const body = (await res.json()) as Record<string, unknown>;
+      return new Response(JSON.stringify({ ...body, status: "cancelled" }), {
+        status: res.status,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    await say(u, "Fix the date format in the footer");
+    await idle();
+    const line = await statusLine();
+    await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
+    await u.type(await box(), "/pr");
+    await u.keyboard("{Enter}");
+    expect(await screen.findByText(PR_NOT_SENT)).toBeInTheDocument();
+    expect(screen.queryByText(PR_UNASKED_TOAST)).toBeNull();
+    expect(screen.queryByRole("dialog", { name: /Needs your OK/ })).toBeNull();
   });
 });
