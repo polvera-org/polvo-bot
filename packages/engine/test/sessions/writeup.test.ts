@@ -177,9 +177,9 @@ describe("the plain writeup says why it is plain", () => {
     const seen: { fork?: boolean | "prefer" }[] = [];
     const w = createWriteups({
       redactor: createSecretRedactor({ secrets: [] }),
-      ask: async (_space, _sessionId, o) => {
+      ask: (_space, _sessionId, o) => {
         seen.push(o);
-        return answer;
+        return Promise.resolve(answer);
       },
     });
     return { seen, writeup: () => w.writeup({ id: "s" } as never, "session", facts) };
