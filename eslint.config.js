@@ -120,16 +120,6 @@ export const noSpawn = [
     ignores: ["packages/kernel/src/harness/local/**", "**/src/testing/**", "packages/ui/**"],
     rules: { "polvo/no-spawn": ["error", NO_SPAWN] },
   },
-  // Legacy: files that still start processes themselves. Each sub-step of step 2 deletes its
-  // lines when the file goes through the launcher; the list is empty, and deleted, after 2f.
-  {
-    files: [
-      // 2e
-      "packages/engine/src/isolation/probes.ts",
-      "packages/engine/src/isolation/self-test.ts",
-    ],
-    rules: { "polvo/no-spawn": "off" },
-  },
 ];
 
 // ---------- health policy (docs/plans/health.design.md, 1.7 and 4.3) ----------

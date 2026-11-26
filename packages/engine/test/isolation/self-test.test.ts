@@ -9,6 +9,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { createLocalLauncher } from "@polvo/kernel/harness";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { DEFAULT_ENGINE_CONFIG } from "../../src/core/context.js";
@@ -95,7 +96,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
   });
 
   it("fails the capability line when the drop leaves the capabilities", async () => {
-    const t = selfTest({ probeOptions: { setprivBin: keepCaps } });
+    const t = selfTest({ probeOptions: { launcher: createLocalLauncher({ bins: { setpriv: keepCaps } }) } });
     const r = await t.run();
     expect(lineOf(r, "child-caps")).toMatchObject({
       ok: false,

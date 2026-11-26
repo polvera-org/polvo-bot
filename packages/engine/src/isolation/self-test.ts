@@ -27,7 +27,6 @@
 // value it read: the database is shown as host and port, never its URL.
 import { errorMessage } from "@polvo/base";
 import type { Logger, RunAs } from "@polvo/kernel";
-import { holdRunUser } from "@polvo/kernel/harness";
 
 import type { EngineConfig } from "../core/context.js";
 import { apiPortLine, dataLine, dbLine, environLine } from "./lines-computer.js";
@@ -154,7 +153,7 @@ export interface IsolationSelfTestOptions {
   computer?: ComputerSelfTestOptions | null;
   /** Default: the real probes (`probes.ts`). Tests replace some or all. */
   probes?: Partial<IsolationProbes>;
-  /** For the real probes: a stub setpriv, another node (tests). */
+  /** For the real probes: the launcher they start through, another node (tests). */
   probeOptions?: ProbeOptions;
   /** One connection attempt's bound. Default 3000 ms (a refusal takes about 1 s, spike S1). */
   connectTimeoutMs?: number;
@@ -271,24 +270,12 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
     };
   }
 
-  /**
-   * Review N2: the probes run as the first and last pool uids, which may be spaces' run users. Both
-   * are held for the whole test, so a sweep of a space's run user never stops a probe.
-   */
-  async function heldTest(): Promise<IsolationReport> {
-    const first = await holdRunUser(o.probeAs);
-    const last = await holdRunUser(o.lastPoolAs);
-    try {
-      return await test();
-    } finally {
-      first();
-      last();
-    }
-  }
-
+  // Review N2: the probes run as the first and last pool uids, which may be spaces' run users. Each
+  // probe is a launcher `exec` as its uid, which the launcher holds until the probe has ended, so a
+  // sweep of a space's run user never stops one.
   return {
     run() {
-      inFlight ??= heldTest()
+      inFlight ??= test()
         .catch((err: unknown): IsolationReport => ({
           status: "failed",
           ran: true,

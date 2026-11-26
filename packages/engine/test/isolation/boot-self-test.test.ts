@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { dropPrivileges, probeChildCaps } from "@polvo/kernel/harness";
+import { createLocalLauncher, dropPrivileges, probeChildCaps } from "@polvo/kernel/harness";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {
@@ -1168,7 +1168,7 @@ describe("isolationProven", () => {
   });
 });
 
-describe("real probes through a stub setpriv", () => {
+describe("real probes through a launcher with a stub setpriv", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "polvo-isolation-"));
   const calls = path.join(dir, "calls.log");
   /** Logs its arguments, skips to `--` and runs the rest as this user: no drop, no firewall. */
@@ -1188,6 +1188,8 @@ describe("real probes through a stub setpriv", () => {
     chmodSync(f, 0o755);
     return f;
   };
+  /** A local launcher whose privilege drop is `setpriv`, a stub here. */
+  const through = (setpriv: string) => createLocalLauncher({ bins: { setpriv } });
   let egress: Server;
   afterAll(() => {
     egress?.close();
@@ -1202,10 +1204,10 @@ describe("real probes through a stub setpriv", () => {
       config: CONTAINER,
       probeAs: RUN_AS,
       egressPort,
-      probeOptions: { setprivBin: passThrough },
-      // The real `probeChildCaps`, through a stub that prints a clean status (no /proc here).
+      probeOptions: { launcher: through(passThrough) },
+      // The kernel's `probeChildCaps`, through a stub that prints a clean status (no /proc here).
       probes: {
-        childCaps: (runAs) => probeChildCaps(runAs, { setprivBin: capsStub(ZERO) }),
+        childCaps: (runAs) => probeChildCaps(runAs, { launcher: through(capsStub(ZERO)) }),
         // Loopback, so the test never touches this machine's real resolver or the network.
         nameservers: () => Promise.resolve(["127.0.0.1"]),
         // Kept off this machine's network: no gateway, so that line fails without a packet.
@@ -1254,14 +1256,14 @@ describe("real probes through a stub setpriv", () => {
       config: CONTAINER,
       probeAs: RUN_AS,
       egressPort: null,
-      probeOptions: { setprivBin: capsStub("00000000000001e1") },
+      probeOptions: { launcher: through(capsStub("00000000000001e1")) },
     });
     const r = await t.run();
     expect(lineOf(r, "child-caps").reason).toMatch(/still holds capabilities: CapInh=0+1e1/);
   });
 
   it("the read and walk probes run through the drop and report without reading content", async () => {
-    const probes = defaultIsolationProbes({ setprivBin: passThrough });
+    const probes = defaultIsolationProbes({ launcher: through(passThrough) });
     const mine = path.join(dir, "mine.txt");
     writeFileSync(mine, "SECRET=do-not-print\n");
     expect(await probes.readAs(RUN_AS, mine, 3000)).toEqual({ kind: "read" });
