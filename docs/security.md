@@ -69,7 +69,7 @@ Each step of a sandboxed check runs in a fresh user and network namespace
   token allows the registry hosts alone. A step with network `off` has no relay. Without the
   socket the step does not run.
 - **No namespace of its own making.** The command runs as the slot uid with no capability, under
-  `NO_USERNS` (`packages/kernel/src/harness/proc.ts`): it cannot create a nested user namespace,
+  `NO_USERNS` (`packages/kernel/src/harness/local/privileges.ts`): it cannot create a nested user namespace,
   and with it cannot gain `CAP_NET_ADMIN` over nf_tables (review M1).
 - **Fails closed.** When the namespace or `lo` cannot be set up the step fails (exit 125, "polvo
   sandbox: ..."); it never runs on the container's network.
@@ -211,7 +211,9 @@ ended (`release`), and:
   restart, a run user that changed.
 
 polvo's own tasks that run as a run user hold that user from before they spawn until they have
-exited (`holdRunUser` in `packages/kernel/src/harness/run-user-holds.ts`): every git and file
+exited (`holdRunUser` in `packages/kernel/src/harness/local/holds.ts`): every `exec` of the
+local launcher with a run user (`execCapture` with `runAs`: the file helpers before and after an
+ACP run, Cursor's home checks, the installer's version check, the cap probe), every git and file
 call of `@polvo/workspaces` (`exec`), a folder's check command, the copy of a checkout into a
 sandbox slot, and the isolation self-test's probes. A sweep starts only when no run is counted
 and nothing holds the user; a task that starts while a sweep runs waits for it. So a sweep never
@@ -488,7 +490,7 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   runs in a network namespace of its own (`packages/engine/src/sandbox/netns.ts`), so
   `deploy/workspace/seccomp.json` allows `unshare`/`clone` with `CLONE_NEWUSER` and `CLONE_NEWNET`
   (nothing else). Every other run-user child, and the check's own command, starts through
-  `NO_USERNS` (`packages/kernel/src/harness/proc.ts`), a seccomp filter that refuses it a user
+  `NO_USERNS` (`packages/kernel/src/harness/local/privileges.ts`), a seccomp filter that refuses it a user
   namespace (and with it `CAP_NET_ADMIN` over nf_tables); the boot self-test asserts both. This
   delta is removed when the sandbox runtime moves to Sandcrab (the `StepRuntime` seam,
   `packages/engine/src/sandbox/runtime.ts`). The egress proxy and its unix socket stay.

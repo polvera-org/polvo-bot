@@ -260,9 +260,14 @@ and never knows which CLI is behind it.
 - The prompt and the tokens never go on the command line where that can be avoided.
 - The event stream never throws, and a run that ends by itself emits exactly one `result`, last.
 
-`@polvo/kernel/harness` has the shared process helpers (spawn in its own process group, JSON
-lines, timeouts, kill the tree). `@polvo/kernel/testing` has a fake harness, a stand-in CLI that
-replays recorded output, and a conformance suite every harness must pass. See
+`@polvo/kernel/harness` has the shared process helpers (JSON lines, timeouts) and the `Launcher`:
+every process polvo starts, a harness run, a probe or a file helper, goes through it. The local
+launcher (`src/harness/local/`) runs it on this host, in its own process group, as a run user
+through the privilege drop, and is the only code that imports `node:child_process` (lint rule
+`polvo/no-spawn`); a plugin never sees a launcher, only `runHarnessProcess`, `runHarnessDuplex`
+and `execCapture`. `@polvo/kernel/testing` has a fake harness, a fake launcher, a stand-in CLI
+that replays recorded output, and the conformance suites every harness and every launcher must
+pass. See
 [the kernel README](../packages/kernel/README.md#harness).
 
 **Harnesses over ACP.** Codex, Antigravity and Claude Code's `acp` transport are written on

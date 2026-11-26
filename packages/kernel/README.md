@@ -5,7 +5,7 @@ The plugin runtime, and every contract a plugin, the engine or the automation ru
 | Import | What is in it |
 | --- | --- |
 | `@polvo/kernel` | `createKernel`, the extension-point contracts, the service keys and their interfaces, run-event types and schemas |
-| `@polvo/kernel/harness` | Process helpers for harness adapters: env, spawn, JSON lines, timeouts, kill trees |
+| `@polvo/kernel/harness` | The `Launcher` every process starts through, and the helpers for harness adapters: env, JSON lines, timeouts |
 | `@polvo/kernel/testing` | Fakes for everything above and the conformance suites. No database, no network, no test-runner dependency |
 
 Build it before another package's tests import it (`turbo` does: `test` depends on `^build`).
@@ -291,13 +291,17 @@ const handle = runHarnessDuplex({
 | Export | Use |
 | --- | --- |
 | `buildHarnessEnv({ home, path?, user?, proxyUrl?, noProxy?, extra? })` | The whole child env, built from nothing: PATH, HOME, git transports set to `never`, `GIT_ASKPASS=/bin/false`, `GIT_CONFIG_GLOBAL=/dev/null`, `core.hooksPath=/dev/null`. `extra` adds by name and cannot override what the builder sets. The engine calls it to fill `RunRequest.env` |
-| `spawnHarness(opts)` | Exact env, own process group, privilege drop through `setpriv` when `runAs` is set, line-buffered stdout, last 4096 characters of stderr, `cancel` that kills the tree |
-| `runHarnessProcess(opts)`, `failedHandle(message)` | Above |
+| `Launcher`, `LaunchSpec`, `ExecSpec`, `LaunchHandle`, `LaunchIdentity`, `HOST`, `runIdentity(runAs)`, `LauncherError` | The one way a process starts: `spawn` (long-lived, stdout as chunks, `cancel` that stops the tree), `exec` (bounded, captured), `sweep` (every process of a run user), `reap` (an orphan after a crash), `capabilities()` (what isolation is proven). A spec says what runs, as `host` or a `run` identity, with what folders and network; never how |
+| `createLocalLauncher({ bins?, spawnFn? })`, `LocalLauncher` | The launcher on this host (`src/harness/local/`), the only code that starts a process: exact env, own process group, the privilege drop through `setpriv` for a run user, prlimit and choom, a run-user hold around every `exec` with a run user. `prove(fn)` says who earns its capabilities |
+| `bindLauncher(launcher)`, `currentLauncher()` | The process's launcher, bound once by the host (`apps/api` compose); everything that was not handed one asks here. Before a bind: a local launcher that has proven nothing |
+| `launchSpecOf(req, prepared, { stdin })`, `launchNetworkOf(env, urls)` | A run's request as a spec: label `run:<runId>`, its folders (nested ones dropped), the loopback ports it was told to use |
+| `runHarnessProcess(opts)`, `failedHandle(message)` | Above. Starts through `opts.launcher`, else the bound one |
 | `runHarnessDuplex(opts)`, `HarnessTransport`, `DuplexRunOptions` | Above: a child that talks over stdin for its whole life |
 | `parseJsonLine(line)`, `createJsonLineParser()` | One line to an object or undefined; a chunked stream to objects |
 | `createRunWatchdog({ timeoutMs, idleTimeoutMs }, onExpire)` | Wall-clock and idle timers for the engine: `touch()` on every event, `pause()`/`resume()` around a held tool call, `stop()`, `expired` |
-| `execCapture(bin, args, { env, timeoutMs })` | A short command for `probe` (`--version`). Never rejects: `{ ok, code, stdout, stderr, error }` |
-| `dropPrivileges`, `probeChildCaps`, `eventQueue`, `SETPRIV_BIN` | The pieces, for the engine and deploy checks |
+| `execCapture(bin, args, { env, timeoutMs, runAs?, launcher? })` | A short command for `probe` (`--version`), through `launcher.exec`: the tree killed at the timeout and when the command ends, stdout capped at 8 MiB. Never rejects for a command that fails: `{ ok, code, stdout, stderr, error }` |
+| `probeChildCaps`, `eventQueue`, `linesOf`, `createLineSplitter` | The capability probe, the queue, and a byte stream to lines |
+| `dropPrivileges`, `spawnHarness`, `holdRunUser`, `SETPRIV_BIN` and the other local launcher pieces | Internal to the local launcher. Still exported while step 2 of the structure refactor moves their last callers to a `Launcher`; lint rule `polvo/no-spawn` refuses them elsewhere |
 | `billingSettingsFields(help)`, `billingFromSettings(config, { estimateFactor? })` | The plugin's billing settings (metered or subscription, and the subscription turn and minute limits), and the `Harness.billing` they make |
 
 ---
