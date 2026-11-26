@@ -537,8 +537,8 @@ Code: `packages/engine/src/sessions/writeup.ts` and `actions.ts`.
 how many runs of each at once, and who each one works for. A tap opens that agent's main chat. The
 header says "5 of 6 running · 2 waiting".
 
-The sidebar has a line at the top of the chat list: "OVERVIEW · 3 OUT OF 6 RUNNING · 2 WAITING".
-On a phone, Overview is a link to `/office`; on wider screens it is plain text, and Overview is the first place in the strip on the far left. The numbers are the run slots of the whole process
+The sidebar has a line at the top of the chat list: "HOME · 3 OUT OF 6 RUNNING · 2 WAITING".
+On a phone, Home is a link to `/office`; on wider screens it is plain text, and Home is the first place in the strip on the far left. The numbers are the run slots of the whole process
 (`GET /api/instance/capacity`): how many runs have a slot, and how many wait for one.
 
 On the picture and in the list:

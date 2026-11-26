@@ -44,11 +44,11 @@ steps:
     agent: nova
     title: Live check in browser — light + dark, desktop + phone
     depends_on: [review-queue, home-rename, delete-mockups]
-    status: done
+    status: todo
 
   - id: docs
     phase: document
     agent: rosetta
     title: Update docs/design for Home naming + new Review queue
     depends_on: [review, live-check]
-    status: done
+    status: todo
