@@ -1,7 +1,9 @@
 // Launcher conformance. Every `Launcher` runs this: the local one as the developer's own user
 // (packages/kernel/test/launcher.test.ts) and as a pool uid inside the workspace container
-// (packages/engine/test/isolation/privilege-drop.test.ts); a sandbox launcher later. One check per
-// invariant of the contract (harness/launcher.ts), with node as the program: no fixture files.
+// (packages/engine/test/isolation/privilege-drop.test.ts); a sandbox launcher through
+// `program` and a `group`. One check per invariant of the contract (harness/launcher.ts), with node
+// as the program: no fixture files. A pid a child prints is looked up in this process's table
+// only when the launcher's processes are in it (`orphan` set): a sandbox has its own pids.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
@@ -25,9 +27,11 @@ import { check, type ConformanceCase } from "./core.js";
 export interface LauncherConformanceOptions {
   /**
    * Who the checked processes run as. Default: a run identity with no run user (development).
-   * With a run user, `sweep` is checked for real on that uid: nothing else may run as it meanwhile.
+   * With a run user or a group, `sweep` is checked for real on it: nothing else may run as it meanwhile.
    */
   as?: LaunchIdentity;
+  /** The path of `node` where a `run` process runs. Default: this process's own. */
+  program?: string;
 }
 
 const NODE = process.execPath;
@@ -89,6 +93,14 @@ interface Ctx {
   execSpec: (argv: string[], extra?: Partial<ExecSpec>) => ExecSpec;
   node: (script: string, ...args: string[]) => string[];
 }
+
+/** True when the launcher's processes are in this process's table: a spawn says so through `orphan`. */
+async function sharesPids(l: Launcher, { spawnSpec, node }: Ctx): Promise<boolean> {
+  const h = l.spawn(spawnSpec(node("")));
+  await readAll(h);
+  await h.exit;
+  return h.orphan !== null;
+}
 type Add = (name: string, run: (l: Launcher) => Promise<void>, timeoutMs?: number) => void;
 
 export function launcherConformance(
@@ -104,13 +116,14 @@ export function launcherConformance(
       const { folders: _f, ...rest } = base;
       return { ...rest, argv, env: ENV, timeoutMs: 15_000, ...extra };
     },
-    node: (script, ...args) => [NODE, "-e", script, ...args],
+    node: (script, ...args) => [o.program ?? NODE, "-e", script, ...args],
   };
   const cases: ConformanceCase[] = [];
   const add: Add = (name, run, timeoutMs = 30_000) =>
     cases.push(check(`launcher: ${name}`, () => run(make()), timeoutMs));
   spawnChecks(add, ctx);
   execChecks(add, ctx);
+  sweepChecks(add, ctx);
   return cases;
 }
 
@@ -204,7 +217,7 @@ function spawnChecks(add: Add, { spawnSpec, execSpec, node }: Ctx): void {
     const started = Date.now();
     await h.cancel(200);
     assert.ok(Date.now() - started < 10_000, "cancel took too long");
-    assert.ok(await goneWithin(grandchild, 5000), "the grandchild outlived cancel");
+    if (h.orphan) assert.ok(await goneWithin(grandchild, 5000), "the grandchild outlived cancel");
     if (h.orphan) assert.ok(await goneWithin(h.orphan.pid, 5000), "the process outlived cancel");
     assert.equal(h.cancelled(), true);
     await h.cancel(200);
@@ -212,9 +225,11 @@ function spawnChecks(add: Add, { spawnSpec, execSpec, node }: Ctx): void {
   });
 }
 
-/** Invariants 3, 5 and 8 through `exec` and `sweep`: leftovers, bounds, caps, streams, host, sweep. */
-function execChecks(add: Add, { as, spawnSpec, execSpec, node }: Ctx): void {
+/** Invariants 3 and 5 through `exec`: leftovers, bounds, caps, streams, host. */
+function execChecks(add: Add, ctx: Ctx): void {
+  const { spawnSpec, execSpec, node } = ctx;
   add("exec leaves nothing behind, also a grandchild that kept its pipes", async (l) => {
+    const local = await sharesPids(l, ctx);
     const leave = (stdio: string) =>
       node(
         `const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:${stdio}});process.stdout.write(c.pid+'\\n');setTimeout(()=>process.exit(0),100)`,
@@ -226,7 +241,7 @@ function execChecks(add: Add, { as, spawnSpec, execSpec, node }: Ctx): void {
       assert.ok(Date.now() - started < 10_000, `exec waited too long for pipes (${stdio})`);
       const pid = Number(Buffer.from(r.stdout).toString().trim());
       assert.ok(pid > 0, `stdio ${stdio}: no pid`);
-      assert.ok(!alive(pid), `a grandchild outlived exec (stdio ${stdio})`);
+      if (local) assert.ok(!alive(pid), `a grandchild outlived exec (stdio ${stdio})`);
     }
   });
 
@@ -310,7 +325,8 @@ function execChecks(add: Add, { as, spawnSpec, execSpec, node }: Ctx): void {
     assert.ok(Date.now() - started < 10_000, "the failed output did not stop it");
     const pids = seen.trim().split(" ").map(Number);
     assert.equal(pids.length, 2, `unexpected output: ${seen}`);
-    for (const pid of pids) assert.ok(await goneWithin(pid, 5000), `${pid} outlived the failed output`);
+    if (await sharesPids(l, ctx))
+      for (const pid of pids) assert.ok(await goneWithin(pid, 5000), `${pid} outlived the failed output`);
     // Failing only at the flush, after the command exited 0: still a failure, never a clean run.
     const late = new Writable({
       write(_c, _e, cb) {
@@ -345,10 +361,17 @@ function execChecks(add: Add, { as, spawnSpec, execSpec, node }: Ctx): void {
 
   add("host runs on the host, as the app's own user", async (l) => {
     if (typeof process.getuid !== "function") return;
-    const r = await l.exec({ ...execSpec(node("process.stdout.write(String(process.getuid()))")), as: HOST });
+    const r = await l.exec({
+      ...execSpec([NODE, "-e", "process.stdout.write(String(process.getuid()))"]),
+      as: HOST,
+    });
     assert.equal(Buffer.from(r.stdout).toString(), String(process.getuid()));
   });
 
+}
+
+/** Invariant 8 through `sweep`: refusals, and with a run user or a group, a real sweep. */
+function sweepChecks(add: Add, { as, spawnSpec, node }: Ctx): void {
   add("sweep refuses the host and the app's own user, takes no hold and starts no exec", async (l) => {
     const held: unknown[] = [];
     const remove = addRunUserHold((runAs) => {
@@ -358,11 +381,11 @@ function execChecks(add: Add, { as, spawnSpec, execSpec, node }: Ctx): void {
     try {
       await assert.rejects(l.sweep(HOST, { graceMs: 0 }));
       await assert.rejects(l.sweep(runIdentity(null), { graceMs: 0 }));
-      if (as.kind !== "run" || !as.runAs) return;
+      if (as.kind !== "run" || (!as.runAs && !as.group)) return;
       const h = l.spawn(spawnSpec(node("setInterval(()=>{},1000)")));
-      assert.ok(h.orphan, "the process did not start");
+      assert.ok(h.started, "the process did not start");
       assert.equal(await l.sweep(as, { graceMs: 300 }), true);
-      assert.ok(await goneWithin(h.orphan.pid, 5000), "the sweep left the process");
+      if (h.orphan) assert.ok(await goneWithin(h.orphan.pid, 5000), "the sweep left the process");
       await h.exit;
       assert.equal(await l.sweep(as, { graceMs: 0 }), true);
       assert.deepEqual(held, [], "sweep took a run-user hold");
