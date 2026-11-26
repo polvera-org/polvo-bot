@@ -188,7 +188,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
     {
       id: "is_ci",
       type: "core.branch",
-      label: "Did CI fail?",
+      label: "Started by a CI failure?",
       config: { left: "{{trigger.event}}", op: "eq", right: "ci_failed" },
       position: { x: 240, y: 320 },
     },
@@ -276,7 +276,7 @@ export const reviewFixPrs: BundledAutomation = {
 
 export const reviewResolvePrs: BundledAutomation = {
   key: KEYS.reviewResolvePrs,
-  version: 3,
+  version: 4,
   name: "Review and fix issues",
   summary:
     "Reviews each new commit and fixes what it finds, with tests and checks. Asks you only about architecture and product, on the pull request, and goes on when you answer.",

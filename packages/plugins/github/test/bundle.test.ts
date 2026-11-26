@@ -86,7 +86,7 @@ describe("bundle", () => {
   });
 
   it("wires Review and fix issues: autonomous review, every fixable finding, answers on the current head", () => {
-    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 3, name: "Review and fix issues" });
+    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 4, name: "Review and fix issues" });
     expect(reviewResolvePrs.agents).toEqual([KEYS.reviewer, KEYS.fixer]);
     const { graph } = renderParams(reviewResolvePrsGraph, paramsOf("acme/app", all));
     const node = (id: string) => graph.nodes.find((n) => n.id === id)!;
@@ -104,6 +104,8 @@ describe("bundle", () => {
     expect(edge("is_answer", "false")).toEqual(["is_ci"]);
     // github-loop §4.1–4.3: a red CI goes to the CI fix, a base to sync to the sync, the rest to the review.
     expect(node("is_ci").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "ci_failed" });
+    // It reads only which event started the run, and says so: CI may have failed on a run started otherwise.
+    expect(node("is_ci").label).toBe("Started by a CI failure?");
     expect(edge("is_ci", "true")).toEqual(["fix_ci"]);
     expect(edge("is_ci", "false")).toEqual(["is_base"]);
     expect(node("is_base").config).toEqual({ left: "{{trigger.event}}", op: "eq", right: "base_sync" });
