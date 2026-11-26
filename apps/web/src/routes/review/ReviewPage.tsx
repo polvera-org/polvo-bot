@@ -220,11 +220,12 @@ function Queue({
   const [filter, setFilter] = useState<QueueFilter | null>(null);
   // An address that comes to point at an entry the filter hides: show every entry again. Only
   // when the address changes: picking a filter moves the address itself, a moment later.
-  useEffect(() => {
+  const [seen, setSeen] = useState(focus);
+  if (seen !== focus) {
+    setSeen(focus);
     if (filter !== null && focus !== null && all.some((e) => e.id === focus && !matches(e, filter)))
       setFilter(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus]);
+  }
   const entries = all.filter((e) => matches(e, filter));
 
   // Where the focused entry was. Once it leaves the queue (decided here or elsewhere), the entry
