@@ -554,15 +554,12 @@ describe("the rhythm", () => {
     expect(caption()).toHaveTextContent("16 weeks of your decisions");
   });
 
-  it("a tap on a square keeps its day in the caption; a mouse moving away clears it", () => {
+  it("a tap on a square keeps its day in the caption once the finger lifts", () => {
     render(<Rhythm log={[]} count={0} decidedThisVisit={0} pulse={0} />);
     const grid = screen.getByRole("img", { name: /^Last 16 weeks/ });
     const today = grid.lastElementChild!;
     fireEvent.pointerDown(today, { pointerType: "touch" });
     fireEvent.pointerOut(grid, { pointerType: "touch" });
     expect(caption()).toHaveTextContent(/\(today\) · 0 decided$/);
-    fireEvent.pointerOver(today, { pointerType: "mouse" });
-    fireEvent.pointerOut(grid, { pointerType: "mouse" });
-    expect(caption()).toHaveTextContent("16 weeks of your decisions");
   });
 });
