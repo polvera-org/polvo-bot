@@ -186,3 +186,69 @@ export type CallStarted = z.infer<typeof callStartSchema>;
 export const CALL_REFUSALS = ["calls_off", "no_direct_chat", "paused", "too_many_calls"] as const;
 export const callRefusalSchema = z.object({ reason: z.enum(CALL_REFUSALS) });
 export type CallRefusal = z.infer<typeof callRefusalSchema>["reason"];
+
+// --- the Calls list and one call (voice calls plan §8, ticket 10) -----------------------------
+//
+// `GET /api/calls` lists the space's calls, newest first (one agent's with `agentId`), a page at a
+// time. `GET /api/calls/:id` reads one: its transcript and the work handed off in it, each with its
+// state now. `DELETE /api/calls/:id` deletes an ended call with its transcript and that work
+// (refused while it is live, or while its work is still going).
+
+/** Calls per page of `GET /api/calls` when `limit` is not given. */
+export const CALLS_PAGE_SIZE = 30;
+
+/** `GET /api/calls?agentId=&before=&limit=` */
+export const callListQuery = z.object({
+  agentId: z.uuid().optional(),
+  /** `nextCursor` of the previous page. */
+  before: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(CALLS_PAGE_SIZE),
+});
+export type CallListQuery = z.input<typeof callListQuery>;
+
+/** One finished line of a call: who spoke, when (ISO), and what was heard or said. */
+export const callLineSchema = z.object({
+  id: z.string(),
+  speaker: z.enum(["owner", "agent"]),
+  at: z.string(),
+  text: z.string(),
+});
+export type CallLineDto = z.infer<typeof callLineSchema>;
+
+/** Work handed off in a call: its child session, and the state of its latest run now. */
+export const callTaskSchema = z.object({
+  sessionId: z.string(),
+  title: z.string(),
+  state: callTaskState,
+});
+export type CallTaskDto = z.infer<typeof callTaskSchema>;
+
+/**
+ * A call as the Calls list shows it. `endedAt` and `durationMs` are null while it is live.
+ * `firstWords`: the start of its first line, empty when nothing was said.
+ */
+export const callSummarySchema = z.object({
+  id: z.string(),
+  agentId: z.string(),
+  startedAt: z.string(),
+  endedAt: z.string().nullable(),
+  durationMs: z.number().int().nonnegative().nullable(),
+  live: z.boolean(),
+  firstWords: z.string(),
+  taskCount: z.number().int().nonnegative(),
+});
+export type CallSummary = z.infer<typeof callSummarySchema>;
+
+/** `GET /api/calls` */
+export const callListSchema = z.object({
+  items: z.array(callSummarySchema),
+  nextCursor: z.string().nullable(),
+});
+export type CallList = z.infer<typeof callListSchema>;
+
+/** `GET /api/calls/:id`: the call, every line in order, and the work handed off in it. */
+export const callDetailSchema = callSummarySchema.extend({
+  lines: z.array(callLineSchema),
+  tasks: z.array(callTaskSchema),
+});
+export type CallDetailDto = z.infer<typeof callDetailSchema>;

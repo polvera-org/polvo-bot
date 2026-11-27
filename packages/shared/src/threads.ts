@@ -4,7 +4,7 @@ import type { AutomationRunDto } from "./automations.js";
 import { isoDate } from "./common.js";
 import { CHILD_KINDS, CHILD_STATES, THREAD_ORIGINS } from "./orchestration.js";
 import type { ChildNoteCard } from "./orchestration.js";
-import type { RunEvent } from "./run-events.js";
+import type { CallCard, RunEvent } from "./run-events.js";
 import type { ApprovalDto, MessageDto, RunDto, SessionDto } from "./sessions.js";
 
 /**
@@ -176,7 +176,13 @@ export type ThreadItem =
       note: ChildNoteCard;
       /** The lead's run the note woke, when it started one: its answer is drawn under the card. */
       runId?: string | null;
-    });
+    })
+  /**
+   * A voice call that ended (voice calls plan §7): the host's message in the chat with the `call`
+   * card. `text` is the message ("Call transcript: ..."), for a call deleted since (`gone`), whose
+   * lines can no longer be read from `GET /api/calls/:id`. `agentId`: the agent called.
+   */
+  | (ThreadItemBase & { kind: "call"; agentId: string; text: string; card: CallCard; gone: boolean });
 
 /** Items per page of `GET /threads/:id/messages` when `limit` is not given. */
 export const THREAD_PAGE_SIZE = 40;

@@ -40,9 +40,28 @@ export const cardSchema = z.discriminatedUnion("kind", [
     automationId: z.string(),
     automationRunId: z.string(),
   }),
+  /**
+   * A voice call that ended (voice design 7), posted in the agent's chat at hang-up: the call
+   * session, when it started and how long it took, the work handed off in it, and whether the
+   * engine has carried its transcript to the agent's next turn yet.
+   */
+  z.strictObject({
+    kind: z.literal("call"),
+    callSessionId: z.string(),
+    startedAt: z.string(),
+    durationMs: count,
+    tasks: z.array(
+      z.strictObject({
+        title: z.string(),
+        state: z.enum(["running", "done", "failed"]),
+        sessionId: z.string(),
+      }),
+    ),
+    carried: z.boolean(),
+  }),
 ]);
 export type Card = z.infer<typeof cardSchema>;
-export const CARD_KINDS = ["document", "link", "page", "approval", "automation_run"] as const;
+export const CARD_KINDS = ["document", "link", "page", "approval", "automation_run", "call"] as const;
 export type CardKind = Card["kind"];
 
 // --- final report ----------------------------------------------------------------------------
