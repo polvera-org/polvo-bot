@@ -90,7 +90,7 @@ steps:
   - id: mounts-and-forwards
     phase: implement
     agent: ada
-    title: "Adapter: mounts from launchSpecOf (the agent's memory folder and _shared as two mounts, never the memory root), one read-only mount per extra folder and a fifth refused, the harness root read-only, forwards to the tool, egress and model proxies and the test database, the space's uid and gid, labels for recovery"
+    title: "Adapter: mounts from launchSpecOf (the agent's memory folder and _shared as two mounts, never the memory root), each extra folder as its writable checkout plus its git mirror read-only, and a fifth refused, the harness root read-only, forwards to the tool, egress and model proxies and the test database, the space's uid and gid, labels for recovery"
     depends_on: ["adapter-package"]
     artifacts: ["packages/launcher-sandcrab/", "packages/kernel/src/harness/launch-spec.ts"]
     status: todo
