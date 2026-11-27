@@ -16,11 +16,23 @@ export interface IconButtonProps extends Omit<
   variant?: ButtonVariant;
   /** `sm` = 32px, `md` = 40px (44px on touch widths). */
   size?: IconButtonSize;
+  /** Shows a spinner in place of the icon and blocks clicks. Keeps focus (aria-disabled, not disabled). */
+  loading?: boolean;
 }
 
 /** Round, icon-only button. The accessible name doubles as the native tooltip. */
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon, variant = "ghost", size = "md", className, type = "button", title, ...rest },
+  {
+    icon,
+    variant = "ghost",
+    size = "md",
+    loading = false,
+    className,
+    type = "button",
+    title,
+    onClick,
+    ...rest
+  },
   ref,
 ) {
   return (
@@ -34,12 +46,20 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
         `polvo-button--${variant}`,
         "polvo-icon-button",
         `polvo-icon-button--${size}`,
+        loading && "polvo-button--loading",
         className,
       )}
+      aria-busy={loading ? true : rest["aria-busy"]}
+      aria-disabled={loading ? true : rest["aria-disabled"]}
+      onClick={loading ? undefined : onClick}
     >
-      <span className="polvo-button__icon" aria-hidden="true">
-        {icon}
-      </span>
+      {loading ? (
+        <span className="polvo-button__spinner" aria-hidden="true" />
+      ) : (
+        <span className="polvo-button__icon" aria-hidden="true">
+          {icon}
+        </span>
+      )}
     </button>
   );
 });
