@@ -53,7 +53,7 @@ steps:
     title: "Owner approves the plan in the browser (human)"
     depends_on: ["plan"]
     artifacts: []
-    status: todo
+    status: done
 
   - id: adapter-package
     phase: implement
@@ -61,7 +61,7 @@ steps:
     title: "Move the pilot adapter out of the kernel into its own package; only it imports the SDK (lint rule); the kernel's conformance suite stays and the new package runs it; pilot design header and flow statuses corrected"
     depends_on: ["plan-approval"]
     artifacts: ["packages/launcher-sandcrab/", "packages/kernel/src/harness/", "eslint.config.js"]
-    status: todo
+    status: doing
 
   - id: server-survey
     phase: implement
@@ -69,7 +69,7 @@ steps:
     title: "Server, read-only: is there a Sandcrab binary with the server command; what can be freed (merged worktrees, caches, leftover containers, images, volumes from earlier builds); a list for the owner with sizes"
     depends_on: ["plan-approval"]
     artifacts: ["docs/private/"]
-    status: todo
+    status: doing
 
   - id: server-go
     phase: implement
