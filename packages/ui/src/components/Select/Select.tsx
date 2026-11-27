@@ -182,11 +182,11 @@ export function Select({
     }
   }, [open, active]);
 
-  const typeahead = (char: string) => {
-    const now = Date.now();
+  /** `at`: the key event's time stamp, so the reset needs no clock read. */
+  const typeahead = (char: string, at: number) => {
     const t = typed.current;
-    t.text = now - t.at > TYPEAHEAD_RESET_MS ? char : t.text + char;
-    t.at = now;
+    t.text = at - t.at > TYPEAHEAD_RESET_MS ? char : t.text + char;
+    t.at = at;
     const q = t.text.toLowerCase();
     // repeated single letter cycles through matches
     const start = t.text.length === 1 ? (open ? active : selectedIndex) + 1 : Math.max(active, 0);
@@ -246,7 +246,7 @@ export function Select({
         if (searchable) {
           e.preventDefault();
           openList(e.key);
-        } else typeahead(e.key);
+        } else typeahead(e.key, e.timeStamp);
       }
       return;
     }
@@ -256,7 +256,7 @@ export function Select({
       return;
     }
     if (listKey(e, false)) return;
-    if (printable && !searchable) typeahead(e.key);
+    if (printable && !searchable) typeahead(e.key, e.timeStamp);
   };
 
   const hintId = hint ? `${baseId}-hint` : undefined;
