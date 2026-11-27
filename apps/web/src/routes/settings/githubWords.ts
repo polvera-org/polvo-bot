@@ -70,6 +70,14 @@ export const tokenWorks = (c: GithubConnectionDto): boolean =>
 export const needsNewToken = (c: GithubConnectionDto): boolean =>
   c.status === "missing" || c.status === "expired" || c.status === "invalid";
 
+/** Said while the token is known to lack Actions: Read (`loopMissing`): the token works, the loop waits. */
+export const LOOP_WAITS =
+  "The review loop is waiting: polvo can't see whether CI ran until the token has Actions: Read.";
+
+/** What the review loop waits for on the token, or null when nothing is known to be missing. */
+export const loopWaits = (c: Pick<GithubConnectionDto, "loopMissing">): string | null =>
+  c.loopMissing.some((m) => m.permission === "actions") ? LOOP_WAITS : null;
+
 /** How the Reviewer looks for a run: the expression grammar (contract §9, UI notes). */
 export function runFace(state: GithubRunDto["state"]): AgentAvatarState {
   switch (state) {
