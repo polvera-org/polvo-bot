@@ -21,9 +21,11 @@ import { dataBlock, handOverBlock, recordBlock } from "./record.js";
  * here, so the instructions stay the same bytes across the session's runs.
  */
 export const MEMORY_LINE = [
-  "MEMORY.md in that folder is given to you at the start of each conversation.",
-  "Keep in it what you need every time: who you work for and how they like things done, what you are in the middle of, rules you have tested, and one line per other file saying what is in it and when to open it.",
-  "Put detail in other files in the folder and link them from MEMORY.md.",
+  "This folder is your persistent memory.",
+  "MEMORY.md in it is loaded into every new conversation, and it is the only file that is: anything you need in a later conversation must be in MEMORY.md, or in a file of the folder that a line of MEMORY.md points to.",
+  "MEMORY.md is yours. You write it, reorganise it, correct it and prune it as you learn, without asking; nobody else keeps it for you.",
+  "When the owner asks you to remember something, or you learn something a later conversation will need, put it in MEMORY.md in the same turn, or in another file of the folder with a line in MEMORY.md that points to it.",
+  "Keep MEMORY.md useful: what you need every time (who you work for and how they like things done, what you are in the middle of, rules you have tested), and one line per other file saying what is in it and when to open it.",
   `Change a note when it stops being true, delete what you no longer need, and keep MEMORY.md under ${MEMORY_INDEX_MAX_LINES} lines.`,
   "Write down what you worked out and could not read off the files again; do not copy what the repository already says.",
 ].join(" ");
@@ -167,6 +169,80 @@ export function knowledgeBlock(m: IndexSnapshot, o: { nonce?: string } = {}): st
   });
 }
 
+/** Files a missing-index block lists at most; the rest are counted. */
+export const MISSING_INDEX_LIST_MAX = 30;
+
+/**
+ * A memory folder whose index file is missing or empty, as listed for this run (`listMemory`,
+ * bounded at `MISSING_INDEX_LIST_MAX`), its names already redacted.
+ */
+export interface FolderListing {
+  /** The folder, absolute. */
+  dir: string;
+  /** The first files by path; null when the folder could not be listed. */
+  files: readonly { path: string; bytes: number }[] | null;
+  /** Files past `files`. */
+  more: number;
+}
+
+/**
+ * In the memory block's place when the agent has no `MEMORY.md`, or an empty one: nothing of its
+ * memory was loaded, and the files it does have are listed, as data (their names are the agent's),
+ * so it reads what matters and makes the hub. An empty folder, or one that could not be listed,
+ * gets one sentence.
+ */
+export function missingMemoryBlock(m: FolderListing, o: { nonce?: string } = {}): string {
+  if (!m.files?.length)
+    return `You have no MEMORY.md in ${m.dir}/ yet (or it is empty), so nothing from your memory was loaded into this conversation; create MEMORY.md there when there is something worth keeping.`;
+  return listingBlock({
+    tag: "memory-folder",
+    intro: [
+      `You have no MEMORY.md in ${m.dir}/ yet (or it is empty), so nothing from your memory was loaded into this conversation. Only MEMORY.md is ever loaded.`,
+      "The folder holds the files listed below, which you wrote in earlier conversations. Read the ones that matter for this task now.",
+      "Then create MEMORY.md there with what you need every time, and one line per other file saying what is in it and when to open it.",
+    ].join(" "),
+    listing: m,
+    ...(o.nonce ? { nonce: o.nonce } : {}),
+  });
+}
+
+/**
+ * In the shared index block's place when the space's shared folder holds files but no `INDEX.md`
+ * (or an empty one). An empty folder gets nothing: no line on every conversation of every agent.
+ */
+export function missingKnowledgeBlock(m: FolderListing, o: { nonce?: string } = {}): string | null {
+  if (!m.files?.length) return null;
+  return listingBlock({
+    tag: "shared-folder",
+    intro: [
+      `The shared folder of this space, ${m.dir}/, has no INDEX.md (or it is empty), so none of it was loaded into this conversation.`,
+      "It holds the files listed below, which the agents of this space wrote. Read the ones that matter for this task.",
+      "Then create INDEX.md there with one line per file saying what is in it.",
+    ].join(" "),
+    listing: m,
+    ...(o.nonce ? { nonce: o.nonce } : {}),
+  });
+}
+
+/** A folder's files as a data block, one `- path (size)` line each; the rest counted after it. */
+function listingBlock(p: { tag: string; intro: string; listing: FolderListing; nonce?: string }): string {
+  const block = dataBlock({
+    tag: p.tag,
+    intro: p.intro,
+    body: (p.listing.files ?? []).map((f) => `- ${f.path} (${sizeOf(f.bytes)})`).join("\n"),
+    ...(p.nonce ? { nonce: p.nonce } : {}),
+  });
+  if (p.listing.more <= 0) return block;
+  return [block, `And ${p.listing.more} more ${p.listing.more === 1 ? "file" : "files"} not listed here.`].join("\n");
+}
+
+/** Bytes as a short size: `812 B`, `3 KB`, `1.4 MB`. */
+function sizeOf(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** An index file as a data block; a cut one ends with a line saying so, outside the block. */
 function indexBlock(p: {
   name: string;
@@ -223,10 +299,22 @@ export function runContext(p: {
   memory?: IndexSnapshot | null;
   /** The space's shared `INDEX.md` (`knowledgeBlock`), already redacted: given with `memory`. */
   knowledge?: IndexSnapshot | null;
+  /**
+   * The agent's folder when `MEMORY.md` is missing or empty (`missingMemoryBlock`), on the runs
+   * that would have carried it; used only when `memory` gives no block.
+   */
+  memoryFolder?: FolderListing | null;
+  /** The shared folder when `INDEX.md` is missing or empty (`missingKnowledgeBlock`), likewise. */
+  knowledgeFolder?: FolderListing | null;
 }): string {
   const parts = [nowLine(p)];
   if (p.memory?.text.trim()) parts.push(memoryBlock(p.memory));
+  else if (p.memoryFolder) parts.push(missingMemoryBlock(p.memoryFolder));
   if (p.knowledge?.text.trim()) parts.push(knowledgeBlock(p.knowledge));
+  else if (p.knowledgeFolder) {
+    const block = missingKnowledgeBlock(p.knowledgeFolder);
+    if (block) parts.push(block);
+  }
   const summary = p.carrySummary ? (p.session.summary?.trim() ?? "") : "";
   if (summary && p.session.startedReason === "new") parts.push(handOverBlock(summary));
   else if (summary) {

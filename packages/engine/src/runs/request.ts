@@ -25,8 +25,14 @@ import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.
 import { decideComputer } from "./computer.js";
 import type { Active, BuiltRequest, RequestInput, RunCtx, RunOps } from "./ctx.js";
 import { ensureHarnessState } from "./harness-state.js";
-import { nowLine, runContext, runInstructions, untrustedInstructions } from "./instructions.js";
-import type { IndexSnapshot } from "./instructions.js";
+import {
+  MISSING_INDEX_LIST_MAX,
+  nowLine,
+  runContext,
+  runInstructions,
+  untrustedInstructions,
+} from "./instructions.js";
+import type { FolderListing, IndexSnapshot } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
@@ -95,6 +101,7 @@ export function createRequestOps(
    * compacted it by itself (the snapshot may be summarised away, and the compaction rewrote the
    * cached prefix anyway). Never for an untrusted run (no memory folder) or a short ask. A read
    * that fails is logged and carries nothing: it never fails the run, nor drops the other index.
+   * An index that is missing or empty brings its folder's listing instead (`folderOf`).
    */
   async function indexesOf(p: {
     space: SpaceRef;
@@ -106,8 +113,13 @@ export function createRequestOps(
     knowledgeDir: string | null;
     conversationId: string | null;
     summary: boolean;
-  }): Promise<{ memory: IndexSnapshot | null; knowledge: IndexSnapshot | null }> {
-    const none = { memory: null, knowledge: null };
+  }): Promise<{
+    memory: IndexSnapshot | null;
+    knowledge: IndexSnapshot | null;
+    memoryFolder: FolderListing | null;
+    knowledgeFolder: FolderListing | null;
+  }> {
+    const none = { memory: null, knowledge: null, memoryFolder: null, knowledgeFolder: null };
     if (!p.memoryDir || p.summary) return none;
     if (p.conversationId !== null) {
       const compacted = await lastRunCompacted(p.space, p.session.id, p.runId).catch(
@@ -121,17 +133,40 @@ export function createRequestOps(
       );
       if (!compacted) return none;
     }
+    /** The index's head; null when missing or empty, undefined when the read failed. */
     const read = async (
       dir: string,
       caps: { file: string; maxLines: number; maxBytes: number } | null,
       failed: string,
-    ): Promise<IndexSnapshot | null> => {
+    ): Promise<IndexSnapshot | null | undefined> => {
       try {
         const got = await workspaces.readMemoryIndex({ dir, runAs: p.runAs, ...caps });
         return got ? { ...got, dir, text: redactor.redact(got.text) } : null;
       } catch (err) {
         log.warn({ runId: p.runId, agentId: p.agent.id, err }, failed);
-        return null;
+        return undefined;
+      }
+    };
+    /**
+     * The folder of a missing index, listed as the run user (`listMemory`: links never followed),
+     * the first `MISSING_INDEX_LIST_MAX` names redacted. A listing that fails is logged and lists
+     * nothing.
+     */
+    const folderOf = async (dir: string, failed: string): Promise<FolderListing> => {
+      try {
+        const got = await workspaces.listMemory({
+          dir,
+          runAs: p.runAs,
+          maxFiles: MISSING_INDEX_LIST_MAX,
+        });
+        return {
+          dir,
+          files: got.files.map((f) => ({ path: redactor.redact(f.path), bytes: f.bytes })),
+          more: Math.max(0, got.totalFiles - got.files.length),
+        };
+      } catch (err) {
+        log.warn({ runId: p.runId, agentId: p.agent.id, err }, failed);
+        return { dir, files: null, more: 0 };
       }
     };
     const [memory, knowledge] = await Promise.all([
@@ -146,9 +181,19 @@ export function createRequestOps(
             },
             "could not read the space's shared INDEX.md; the run starts without it",
           )
+        : undefined,
+    ]);
+    const memoryDir = p.memoryDir;
+    const knowledgeDir = p.knowledgeDir;
+    const [memoryFolder, knowledgeFolder] = await Promise.all([
+      memory === null
+        ? folderOf(memoryDir, "could not list the agent's memory folder; it is told only that MEMORY.md is missing")
+        : null,
+      knowledge === null && knowledgeDir
+        ? folderOf(knowledgeDir, "could not list the space's shared folder; nothing is said about it")
         : null,
     ]);
-    return { memory, knowledge };
+    return { memory: memory ?? null, knowledge: knowledge ?? null, memoryFolder, knowledgeFolder };
   }
 
   // --- executing ----------------------------------------------------------------------------

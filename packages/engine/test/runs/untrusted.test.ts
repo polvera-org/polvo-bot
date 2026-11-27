@@ -113,6 +113,8 @@ describe.skipIf(!reachable)("untrusted runs", () => {
     expect(req.stateDir).toBeUndefined();
     expect(req.context).not.toContain("private note");
     expect(req.context).not.toContain("shared note");
+    // The time and nothing else: no memory block, nor a word on a missing MEMORY.md.
+    expect(req.context).toMatch(/^Now: [^\n]*$/);
     expect(req.instructions).not.toContain("_shared");
     expect(req.instructions).not.toContain("private note");
     expect(req.instructions).toMatch(/nobody has vetted/);
