@@ -37,6 +37,14 @@ container query), not the window's, since the shell's side list takes part of th
   inside itself.
 - The notes (tasks and approval cards) live with the transcript, never between the agent and the
   card, and scroll inside themselves past a share of the height so the transcript keeps its lines.
+- **An approval waiting.** It is the one thing on the screen that asks for a decision, so it is
+  shown whole, buttons included: the notes lose their share and grow to fit it, and the transcript
+  gives way down to its three lines. The agent steps back (up to 128 px; on a short call area,
+  under 40rem, the 48 px header row with the status word beside it). If the card and three lines
+  still do not fit, the card's details (what it will do, the "To" and "Subject" rows) scroll inside
+  the card, while its heading and its buttons stay in view. With a card open on a narrow call area,
+  the card on screen gives way first, down to its title row. Several waiting: the oldest is shown
+  whole, the others one line each under "2 more need your OK"; pressing one shows it whole instead.
 - A change of the agent's size redraws it (`resize`, through a `ResizeObserver`). The size eases
   between layouts, except under "reduce motion", where it jumps.
 - Once the call is over (the states below) it is an ordinary page again, with no bar at the bottom.
@@ -71,7 +79,8 @@ shows the app's approval card (`components/ApprovalCard.tsx`, shared with the ch
 the notes: the exact words of what will happen, _Allow_, _Not now_ and, for a tool, _Always allow_,
 answered through the approval routes. No character on it. The agent is told that something waits on
 the owner's screen and says so once; it has no way to approve anything itself. Once answered, run
-out or cancelled, the card stays as a printed record of how it ended.
+out or cancelled, the card stays as a printed record of how it ended. While one waits it is never
+cut: see "Layout" for how the screen makes room, and how several waiting at once are shown.
 
 ## The cards
 

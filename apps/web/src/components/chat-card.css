@@ -61,6 +61,15 @@
   gap: var(--polvo-space-2);
   min-width: 0;
 }
+/* a body that scrolls inside a card held to a height (`scrollBody`): title and actions stay */
+.chat-card__body--scroll {
+  min-height: 0;
+  align-content: start;
+}
+.chat-card__body--scroll:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
 .chat-card__body p {
   margin: 0;
   overflow-wrap: anywhere;

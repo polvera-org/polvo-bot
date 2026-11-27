@@ -20,6 +20,7 @@ export function ChatCard({
   children,
   actions,
   testId,
+  scrollBody = false,
 }: {
   /** It waits on the owner's yes or no: drawn as the consent card. */
   consent?: boolean;
@@ -32,6 +33,11 @@ export function ChatCard({
   children?: ReactNode;
   actions?: ReactNode;
   testId?: string;
+  /**
+   * The body scrolls inside itself when the card is given less height than it needs, so the title
+   * and the actions stay in view (the call screen's notes, on a short window).
+   */
+  scrollBody?: boolean;
 }) {
   const inside = (
     <>
@@ -48,7 +54,20 @@ export function ChatCard({
         ) : null}
         {title ? <span className="chat-card__name">{title}</span> : null}
       </h3>
-      {children ? <div className="chat-card__body">{children}</div> : null}
+      {children ? (
+        scrollBody ? (
+          <ScrollArea
+            className="chat-card__body chat-card__body--scroll"
+            tabIndex={0}
+            role="region"
+            aria-label="Details"
+          >
+            {children}
+          </ScrollArea>
+        ) : (
+          <div className="chat-card__body">{children}</div>
+        )
+      ) : null}
       {actions ? <div className="chat-card__actions">{actions}</div> : null}
     </>
   );

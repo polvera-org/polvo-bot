@@ -502,6 +502,96 @@ describe("an approval from work handed off", () => {
   });
 });
 
+describe("an approval waiting on the call screen", () => {
+  const live = () => screen.getByTestId("call-live");
+
+  it("while it waits the call area says so, and the card's details scroll inside it while its heading and buttons stay out of the scroll", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    expect(live().dataset.approval).toBeUndefined();
+    let id = "";
+    act(() => {
+      id = askMockCallApproval(voice.start!.callId)!;
+    });
+    const card = await screen.findByTestId("approval-card");
+    expect(live().dataset.approval).toBe("waiting");
+    expect(screen.getByTestId("call-approval")).toContainElement(card);
+    // The details are the card's own scroll region; the heading and the buttons are not in it.
+    const details = within(card).getByRole("region", { name: "Details" });
+    expect(details).toHaveClass("polvo-scroll");
+    expect(details).toHaveTextContent("Send the overdue reminder for invoice 1042");
+    expect(details).not.toContainElement(within(card).getByRole("heading"));
+    expect(details).not.toContainElement(within(card).getByRole("button", { name: "Allow" }));
+    expect(details).not.toContainElement(within(card).getByRole("button", { name: "Not now" }));
+
+    // Settled on the server: nothing waits, the layout goes back.
+    act(() =>
+      emitCall(voice.start!.callId, { type: "approval", id, title: "Send an email", waiting: false }),
+    );
+    expect(live().dataset.approval).toBeUndefined();
+  });
+
+  it("several: the oldest is shown in full, the rest one line each that show in full on press", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    const ids: string[] = [];
+    act(() => {
+      for (let i = 0; i < 3; i++) ids.push(askMockCallApproval(voice.start!.callId)!);
+    });
+    act(() => {
+      emitCall(voice.start!.callId, {
+        type: "approval",
+        id: ids[1]!,
+        title: "Send the second email",
+        waiting: true,
+      });
+      emitCall(voice.start!.callId, {
+        type: "approval",
+        id: ids[2]!,
+        title: "Send the third email",
+        waiting: true,
+      });
+    });
+    await screen.findByTestId("approval-card");
+    const notes = screen.getByTestId("call-notes");
+    // One card in full, the oldest.
+    expect(within(notes).getAllByTestId("approval-card")).toHaveLength(1);
+    expect(screen.getByTestId("call-approval").dataset.id).toBe(ids[0]);
+    const more = within(notes).getByRole("group", { name: "2 more need your OK" });
+    expect(more).toHaveTextContent("2 more need your OK");
+    expect(within(more).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Send the second email",
+      "Send the third email",
+    ]);
+
+    // Pressed: that one in full, the oldest back to a line.
+    await user().click(within(more).getByRole("button", { name: "Send the second email" }));
+    await waitFor(() => expect(screen.getByTestId("call-approval").dataset.id).toBe(ids[1]));
+    expect(within(notes).getAllByTestId("approval-card")).toHaveLength(1);
+    const after = within(notes).getByRole("group", { name: "2 more need your OK" });
+    expect(within(after).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Send an email",
+      "Send the third email",
+    ]);
+
+    // The one in full is settled: the next waiting one takes its place, one line left.
+    act(() =>
+      emitCall(voice.start!.callId, {
+        type: "approval",
+        id: ids[1]!,
+        title: "Send the second email",
+        waiting: false,
+      }),
+    );
+    expect(screen.getByTestId("call-approval").dataset.id).toBe(ids[0]);
+    expect(within(notes).getByRole("group", { name: "1 more needs your OK" })).toHaveTextContent(
+      "Send the third email",
+    );
+  });
+});
+
 describe("hanging up", () => {
   it("the button: leaves the voice, ends the call on the server and goes back to the chat", async () => {
     const voice = fakeVoice();

@@ -1,4 +1,5 @@
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
+import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { MicrophoneSlashIcon } from "@phosphor-icons/react/dist/csr/MicrophoneSlash";
 import { PhoneDisconnectIcon } from "@phosphor-icons/react/dist/csr/PhoneDisconnect";
@@ -65,13 +66,22 @@ function Tasks({ tasks }: { tasks: CallTask[] }) {
  * answered through the approval routes. Once the server says it is settled, it is read again so
  * the card shows the answer.
  */
-function Approval({ approval, agentName }: { approval: CallApproval; agentName: string }) {
+function Approval({
+  approval,
+  agentName,
+  fit = false,
+}: {
+  approval: CallApproval;
+  agentName: string;
+  /** Shown in full while it waits: it fits the notes' height, its details scrolling inside. */
+  fit?: boolean;
+}) {
   const q = useApproval(approval.id);
   const { refetch } = q;
   useEffect(() => {
     if (!approval.waiting) void refetch();
   }, [approval.waiting, refetch]);
-  if (q.data) return <ApprovalCard approval={q.data} agentName={agentName} />;
+  if (q.data) return <ApprovalCard approval={q.data} agentName={agentName} fit={fit} />;
   if (q.isError)
     return (
       <p className="call-note" data-testid="call-approval-missing">
@@ -81,15 +91,67 @@ function Approval({ approval, agentName }: { approval: CallApproval; agentName: 
   return null;
 }
 
-/** What the call left beside the conversation: the work in the background and what waits on you. */
+/** "1 more needs your OK", "2 more need your OK". */
+const moreWords = (n: number) => `${n} more ${n === 1 ? "needs" : "need"} your OK`;
+
+/**
+ * The approvals still waiting behind the one shown in full: one line each, under how many there
+ * are. Pressing one shows it in full instead.
+ */
+function MoreApprovals({
+  approvals,
+  onShow,
+}: {
+  approvals: CallApproval[];
+  onShow: (id: string) => void;
+}) {
+  if (!approvals.length) return null;
+  const words = moreWords(approvals.length);
+  return (
+    <div className="call-more" role="group" aria-label={words} data-testid="call-more">
+      <p className="call-note">{words}</p>
+      <ul className="call-more__list" role="list">
+        {approvals.map((a) => (
+          <li key={a.id}>
+            <Button
+              variant="ghost"
+              className="call-more__line"
+              leadingIcon={<Icon icon={CaretRightIcon} />}
+              onClick={() => onShow(a.id)}
+            >
+              <span className="call-more__title">{a.title}</span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * What the call left beside the conversation: the work in the background and what waits on you.
+ * Of the approvals still waiting, one is shown in full (the oldest, or the one pressed), the rest
+ * one line each; answered ones stay as printed records.
+ */
 function Notes({ view, agentName }: { view: CallView; agentName: string }) {
+  const [shown, setShown] = useState<string | null>(null);
   if (!view.tasks.length && !view.approvals.length) return null;
+  const waiting = view.approvals.filter((a) => a.waiting);
+  const front = waiting.find((a) => a.id === shown) ?? waiting[0];
   return (
     <ScrollArea className="call-notes" data-testid="call-notes">
       <Tasks tasks={view.tasks} />
-      {view.approvals.map((a) => (
-        <Approval key={a.id} approval={a} agentName={agentName} />
-      ))}
+      {view.approvals
+        .filter((a) => !a.waiting)
+        .map((a) => (
+          <Approval key={a.id} approval={a} agentName={agentName} />
+        ))}
+      {front ? (
+        <div className="call-notes__waiting" data-testid="call-approval" data-id={front.id}>
+          <Approval key={front.id} approval={front} agentName={agentName} fit />
+        </div>
+      ) : null}
+      <MoreApprovals approvals={waiting.filter((a) => a !== front)} onShow={setShown} />
     </ScrollArea>
   );
 }
@@ -197,11 +259,15 @@ function LiveCall({
   // transcript; with a card open the card takes the room and the agent steps aside (a side column
   // on a wide screen, a header row on a narrow one).
   const panel = view.deck.cards.length > 0 ? "open" : "closed";
+  // Something waits on the owner's OK: the notes grow to show it whole, the transcript gives way
+  // to its minimum and the agent steps back (DESIGN.md "Approvals").
+  const approval = view.approvals.some((a) => a.waiting) ? "waiting" : undefined;
   return (
     <div
       className="call-screen__live"
       data-phase={view.phase}
       data-panel={panel}
+      data-approval={approval}
       data-testid="call-live"
     >
       <div className="call-layout">
