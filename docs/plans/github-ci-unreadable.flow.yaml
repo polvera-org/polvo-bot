@@ -75,4 +75,4 @@ steps:
     title: "The token's permissions and what the loop does without Actions: Read; changelog"
     depends_on: ["review-fixes", "live-check"]
     artifacts: ["docs/**", "packages/plugins/github/README.md", "CHANGELOG.md"]
-    status: doing
+    status: done
