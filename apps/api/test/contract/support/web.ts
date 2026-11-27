@@ -80,6 +80,7 @@ export interface WebClient {
   unsavedWorkOf(err: unknown): UnsavedWorkDetails | null;
   markThreadRead(id: string): Promise<ThreadDto>;
 
+  listSessions(): Promise<SessionDto[]>;
   getSession(id: string): Promise<SessionDetail>;
   getSessionDiff(id: string): Promise<SessionDiff>;
   commitSession(id: string, message: string): Promise<CommitResult>;
