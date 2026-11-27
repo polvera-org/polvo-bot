@@ -51,7 +51,8 @@ class FakeContext {
   picture = "";
   private next = 1;
   private readonly constants = new Map<string, number>();
-  private readonly buffers = new Map<number, number>();
+  /** Per buffer: what was written at each offset (`bufferData` is offset -1, the whole buffer). */
+  private readonly buffers = new Map<number, Map<number, number>>();
   private readonly bound = new Map<number, number>();
   private readonly uniforms = new Map<string, string>();
   private draws: number[] = [];
@@ -128,11 +129,22 @@ class FakeContext {
     this.bound.set(target, buffer ? buffer.id : 0);
   }
   bufferData(target: number, data: unknown) {
-    this.buffers.set(this.bound.get(target) ?? 0, hashBytes(data));
+    this.buffers.set(this.bound.get(target) ?? 0, new Map([[-1, hashBytes(data)]]));
   }
+  /** Keyed by offset, not chained: the same contents written again digest the same. */
   bufferSubData(target: number, offset: number, data: unknown) {
     const id = this.bound.get(target) ?? 0;
-    this.buffers.set(id, hashBytes(data, hashText(String(offset), this.buffers.get(id))));
+    const parts = this.buffers.get(id) ?? new Map<number, number>();
+    parts.set(offset, hashBytes(data));
+    this.buffers.set(id, parts);
+  }
+  private bufferText(id: number): string {
+    const parts = this.buffers.get(id);
+    if (!parts) return "";
+    return [...parts.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([offset, h]) => `${offset}=${h}`)
+      .join(",");
   }
   /** Any `uniform*` call: the location's last value. */
   uniform(location: Named | null, args: unknown[]) {
@@ -150,7 +162,7 @@ class FakeContext {
     for (const key of [...this.uniforms.keys()].sort())
       h = hashText(`${key}=${this.uniforms.get(key)}`, h);
     for (const id of [...this.bound.values()].sort((a, b) => a - b))
-      h = hashText(`${id}:${this.buffers.get(id)}`, h);
+      h = hashText(`${id}:${this.bufferText(id)}`, h);
     this.draws.push(h);
     this.picture = this.draws.map((d) => d.toString(36)).join(".") + (this.broken ? ";NaN" : "");
   }
