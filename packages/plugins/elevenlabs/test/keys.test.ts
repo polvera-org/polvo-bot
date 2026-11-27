@@ -97,6 +97,45 @@ describe("Regenerate key", () => {
     expect(env.host.fakes.audit.rows.map((a) => a.action)).toEqual(["voice.key_created"]);
   });
 
+  it("says calls are down until the next press when ElevenLabs took the new key but Polvo could not store it", async () => {
+    env = await setup();
+    await env.action("setUp");
+    const old = env.voiceKey();
+    const before = env.data().key;
+    env.host.store.failDataWith = new Error("the store is full");
+    const r = await env.action("regenerate");
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/Calls do not work until you press Regenerate key again/);
+    expect(r.message).not.toMatch(/old key still works/);
+    // ElevenLabs holds the new key, Polvo the old hash: neither key passes.
+    const sent = env.voiceKey();
+    expect(sent).not.toBe(old);
+    expect(env.data().key).toEqual(before);
+    expect(await checkVoiceKey(env.keys, sent)).toEqual({ ok: false, reason: "wrong" });
+
+    // The next press puts it right.
+    env.host.store.failDataWith = null;
+    expect(await env.action("regenerate")).toMatchObject({ ok: true });
+    expect(await checkVoiceKey(env.keys, env.voiceKey())).toMatchObject({ ok: true });
+  });
+
+  it("runs two presses at once one after the other: the stored hash matches the key ElevenLabs holds", async () => {
+    env = await setup();
+    await env.action("setUp");
+    const secret = env.data().secret as { id: string };
+    // How many updates ElevenLabs had seen when each new hash was stored.
+    const seen: number[] = [];
+    const save = env.host.store.saveData.bind(env.host.store);
+    env.host.store.saveData = (space, pluginId, data) => {
+      seen.push(env.fake.calls("PATCH", `/v1/convai/secrets/${secret.id}`).length);
+      return save(space, pluginId, data);
+    };
+    const answers = await Promise.all([env.action("regenerate"), env.action("regenerate")]);
+    expect(answers.map((a) => a.ok)).toEqual([true, true]);
+    expect(seen).toEqual([1, 2]);
+    expect(await checkVoiceKey(env.keys, env.voiceKey())).toMatchObject({ ok: true });
+  });
+
   it("makes a new secret when ElevenLabs lost the old one", async () => {
     env = await setup();
     await env.action("setUp");
