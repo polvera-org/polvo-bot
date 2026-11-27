@@ -264,7 +264,8 @@ async function callsReady(o: { fake: FakeElevenLabs; plugins: PluginsClient; api
   await o.plugins.updatePlugin("elevenlabs", { enabled: true, secrets: { apiKey: o.apiKey } });
   expect((await o.plugins.runPluginAction("elevenlabs", "setUp")).ok).toBe(true);
   expect((await o.plugins.runPluginAction("elevenlabs", "check")).ok).toBe(true);
-  await o.plugins.updatePlugin("elevenlabs", { config: { calls: true } });
+  // Agents speak with the plugin's default voice unless they chose one.
+  await o.plugins.updatePlugin("elevenlabs", { config: { calls: true, defaultVoice: "voice_adam" } });
   // The voice key, as ElevenLabs keeps it in the workspace secret Set up made.
   return [...o.fake.secrets.values()].at(-1)!.value;
 }
