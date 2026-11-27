@@ -6,13 +6,16 @@
 //      stored in the call session.
 //   2. A call nobody spoke in (hung up while connecting) leaves nothing: its session is deleted.
 //   3. Otherwise the transcript (every line with its time and speaker, then the work started in the
-//      call with its result, or "still running") is the call session's last message, from the
-//      agent, as a delegated child's report is; and the session ends.
-//   4. The same transcript is posted in the agent's chat, from the agent: the chat the call was
-//      placed from, else the agent's main chat, as "Call transcript: ..." with a `call` card. The
-//      engine carries it to the agent's next turn in that chat (`engine/src/runs/carried.ts`).
+//      call with its result, or "still running") is posted in the agent's chat, from the agent: the
+//      chat the call was placed from, else the agent's main chat, as "Call transcript: ..." with a
+//      `call` card. The engine carries it to the agent's next turn in that chat
+//      (`engine/src/runs/carried.ts`).
+//   4. Then the same transcript is the call session's last message, from the agent, as a delegated
+//      child's report is; and the session ends. That message is the marker that the write-up is
+//      done: it is written last, so a write-up that failed anywhere before it is done again at
+//      start-up.
 //
-// Each post has its own idempotency key, so a second hang-up writes nothing twice. Everything the
+// Each post has its own idempotency key, so a second hang-up (or a retry) writes nothing twice. Everything the
 // write-up needs is in the database: the lines are the call session's messages, the work its child
 // sessions with their latest run, and the chat it was placed from rides in the session's origin
 // (`{ kind: "owner", userId, threadId }`, set by `Sessions.createCall`). So the routes' memory of a
@@ -127,7 +130,10 @@ export function callCardFor(d: CallDetail, now: Date): CallCard {
   };
 }
 
-/** The session of the chat to post in: the call's own chat when it can take it, else the main one. */
+/**
+ * The session of the chat to post in: the call's own chat when it can take it, else the main one.
+ * Null only for a deleted agent; a failed read throws.
+ */
 async function chatSessionOf(deps: WriteUpDeps, e: EndedCall): Promise<string | null> {
   if (e.threadId) {
     const thread = await getThread(e.space, e.threadId);
@@ -142,8 +148,9 @@ async function chatSessionOf(deps: WriteUpDeps, e: EndedCall): Promise<string | 
 }
 
 /**
- * Writes the call up, once: the transcript in the call session and in the agent's chat, then ends
+ * Writes the call up, once: the transcript in the agent's chat, then in the call session, then ends
  * the session; or deletes the session of a call nobody spoke in. Call after the plugin settled it.
+ * Throws on a failure part way; the next start-up does the rest.
  */
 export async function writeUpCall(deps: WriteUpDeps, e: EndedCall, now: Date): Promise<HangUpResult> {
   const { sessions } = deps.engine;
@@ -162,21 +169,22 @@ export async function writeUpCall(deps: WriteUpDeps, e: EndedCall, now: Date): P
     return { kind: "empty" };
   }
   const author = { kind: "agent" as const, agentId: e.agentId };
+  // The card first, the call session's transcript last: the transcript is the marker that the
+  // write-up is done (`writeUpLeftCalls` selects calls without it), so a failure in between is
+  // retried at the next start, and the card's key makes the repeat return the row already posted.
+  // A failed lookup of the chat throws for the same reason; only a deleted agent has no chat.
+  const chat = await chatSessionOf(deps, e);
+  const posted = chat
+    ? await sessions.post(e.space, chat, {
+        author,
+        text: `${CALL_TRANSCRIPT_LEAD} ${text}`,
+        card: callCardFor(d, now),
+        idempotencyKey: callCardKey(e.callId),
+      })
+    : null;
   await sessions.post(e.space, e.callId, { author, text, idempotencyKey: callTranscriptKey(e.callId) });
   await sessions.endCall(e.space, e.callId);
-
-  const chat = await chatSessionOf(deps, e).catch((err: unknown) => {
-    deps.log.warn({ err, callId: e.callId }, "calls: could not find the agent's chat for a call's transcript");
-    return null;
-  });
-  if (!chat) return { kind: "posted", chatMessageId: null };
-  const posted = await sessions.post(e.space, chat, {
-    author,
-    text: `${CALL_TRANSCRIPT_LEAD} ${text}`,
-    card: callCardFor(d, now),
-    idempotencyKey: callCardKey(e.callId),
-  });
-  return { kind: "posted", chatMessageId: posted.messageId };
+  return { kind: "posted", chatMessageId: posted?.messageId ?? null };
 }
 
 const callOrigin = z.object({ userId: z.string(), threadId: z.string().nullish() });
@@ -194,9 +202,10 @@ export function callOriginOf(session: Pick<Session, "originRef">): { userId: str
 /**
  * At start-up, before any request: no call outlives the process. A call session left open was cut
  * off; it ends at its last line. Then every call without its transcript message (open until now,
- * or ended while its write-up failed) is written up as a hang-up would: the transcript in the call
- * and the card in the chat it came from (else the agent's main chat), or the session deleted when
- * nobody spoke. The keys make it safe to run again. Answers how many it wrote up or deleted.
+ * or ended while its write-up failed at any point, since that message is written last) is written
+ * up as a hang-up would: the card in the chat it came from (else the agent's main chat) and the
+ * transcript in the call, or the session deleted when nobody spoke. The keys make it safe to run
+ * again. Answers how many it wrote up or deleted.
  */
 export async function writeUpLeftCalls(deps: WriteUpDeps, space: SpaceRef): Promise<number> {
   const { sessions } = deps.engine;
