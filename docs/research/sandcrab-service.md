@@ -17,7 +17,7 @@ Everything below was run on 2026-11-27 unless it says otherwise.
 | Server | x86_64, 2 vCPU, 7.9 GB, no swap, no KVM, Ubuntu 26.04, Docker 29.10 (containerd image store), polvo's stack running |
 | Template `polvo` | external, `polvo-isolation@sha256:f01651ff9918541ab0a937b73580df95793ac69075f58bd820407b18ffbbbee5` (the `base` stage, built on the server on 2026-11-24, 979 MB), pinned with `template pin` (`source: adopt`). 2 vCPU, 2048 MB, network `disabled` |
 | Config | [server.toml](../../deploy/sandcrab/server.toml): `allow_uids = [60999]`, sandbox uids and gids `[[60997, 61255], [62000, 62063]]`, socket `0660 root:sandcrab`, one mount root `/srv/sandcrab-scratch` (rw, owned 60999), `selftest_on_start = ["polvo"]` |
-| Client | the vendored SDK (`vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz`, SHA-256 `afabac6f…115901`) in a throwaway container from the same image: `--user 60999:60999`, the `sandcrab` group and group 61001 added (polvo is in every agent group in its image), `--network none`, only `/run/sandcrab-server` and `/srv/sandcrab-scratch` mounted |
+| Client | the vendored SDK (`vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz`, SHA-256 `afabac6f…115901`) in a throwaway container from the same image: `--user 60999:60999`, group 61001 added (polvo is in every agent group in its image), `--network none`, only `/run/sandcrab-server` and `/srv/sandcrab-scratch` mounted |
 
 The ranges are narrower than the plan's "60997 to 62063": 61256 to 61999 are no polvo user
 (`deploy/workspace/Dockerfile`: `LOGIN_UID` 60997, `CHECK_UID` 60998, `POLVO_UID` 60999,
@@ -90,8 +90,7 @@ here match; the creates should be measured again once the discard has finished.
   to polvo's compose file, which was not approved for this phase. The self-test ran as uid 60999
   from a throwaway container of polvo's own image instead, with the same uid, gid and image. The
   in-container form needs, in polvo's compose service: the bind `/run/sandcrab-server:/run/sandcrab-server`,
-  `group_add` with the host's `sandcrab` gid (a host number), and later the data folders at the
-  same path. It belongs to phase 2 or to the mode switch.
+  and later the data folders at the same path (no extra group: see the socket's group below). It belongs to phase 2 or to the mode switch.
 - **Create times on a quiet disk** (above).
 - **polvo's data folders as mount roots.** They do not exist until phase 2; they are listed,
   commented, in `server.toml` and `polvo.conf`.
@@ -129,7 +128,8 @@ What the live service showed that the launcher adapter must handle:
 - **Self-test duration.** 10 s on this server while its disk is busy; the adapter should not run
   it on a hot path. `selftest_on_start` already proves the template at each start;
   `capabilities("polvo").selftest` reports it.
-- **The socket's group number is per host.** polvo's container needs it in `group_add`. A
-  simpler option exists: `socket_group = "60999"` (polvo's own gid, already the container's
-  primary group) needs no `group_add` and no `sandcrab` group, with the same uid check behind it.
-  Not chosen here: it is a security choice for the owner, and Sandcrab documents the group.
+- **The socket's group is polvo's own gid.** The first install used a `sandcrab` system group, as
+  Sandcrab documents; polvo's container would then need that group's number, which differs per
+  host, in `group_add`. The owner chose `socket_group = "60999"` instead (2026-11-27): polvo's gid
+  is already the container's main group, so no extra group exists and the uid check is unchanged.
+  After the change the self-test passed 15 of 15 from a client with no added socket group.

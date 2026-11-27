@@ -11,9 +11,9 @@
 # the DIRECTORY (not the socket file): the server replaces the socket at every start.
 socket = "/run/sandcrab-server/server.sock"
 socket_mode = "0660"
-# The client reaches the socket through this group. polvo's container needs the group's
-# number in its group list (compose `group_add`) when the socket is bound into it.
-socket_group = "sandcrab"
+# The client reaches the socket through this group: polvo's own gid, the main group of its
+# container, so the container needs no extra group. The uid check (allow_uids) stays.
+socket_group = "60999"
 # Only polvo may connect: POLVO_UID. Checked on every connection, by the peer's credentials.
 allow_uids = [60999]
 

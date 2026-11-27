@@ -53,7 +53,6 @@ As root on the server, in a folder that holds the two binaries and the files of 
 ```sh
 install -m 0755 sandcrab /usr/local/bin/sandcrab
 install -D -m 0755 crabd /usr/local/lib/sandcrab/crabd
-getent group sandcrab >/dev/null || groupadd --system sandcrab
 install -d -o 60999 -g 60999 -m 0711 /srv/sandcrab-scratch
 
 install -d -m 0755 /etc/sandcrab /etc/sandcrab/templates /etc/sandcrab/templates/polvo
@@ -95,7 +94,7 @@ level does not show it. A client that runs as 60999, with the socket's directory
 root mounted, can call the full self-test:
 
 ```sh
-docker run --rm --user 60999:60999 --group-add "$(getent group sandcrab | cut -d: -f3)" \
+docker run --rm --user 60999:60999 \
   --network none -v /run/sandcrab-server:/run/sandcrab-server \
   -v /srv/sandcrab-scratch:/srv/sandcrab-scratch -v <folder with the SDK and a script>:/probe:ro \
   --entrypoint node "$image" /probe/<script>.mjs
@@ -123,8 +122,7 @@ service needs, when phase 2 changes the compose file anyway:
 
 - the socket's **directory** bound at the same path: `/run/sandcrab-server:/run/sandcrab-server`
   (not the socket file: the server replaces it at every start);
-- the `sandcrab` group's number on the host in `group_add` (it is a host number, so it is read
-  at install, for example `getent group sandcrab | cut -d: -f3`);
+- no extra group: the socket's group is polvo's own gid (60999), the main group of the container;
 - every folder it passes as a mount bound at the same host path (phase 2).
 
 ## Phase 2: polvo's data folders as mount roots
@@ -169,7 +167,6 @@ rm -r /etc/sandcrab /var/lib/sandcrab /run/sandcrab-server
 rm /usr/local/bin/sandcrab
 rm -r /usr/local/lib/sandcrab
 rm -r /srv/sandcrab-scratch
-groupdel sandcrab
 docker ps -a --filter name=sandcrab-    # expect nothing
 ```
 
