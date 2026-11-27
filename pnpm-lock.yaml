@@ -65,6 +65,9 @@ importers:
       '@polvo/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
+      '@polvo/launcher-sandcrab':
+        specifier: workspace:*
+        version: link:../../packages/launcher-sandcrab
       '@polvo/pages':
         specifier: workspace:*
         version: link:../../packages/pages

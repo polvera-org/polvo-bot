@@ -13,6 +13,7 @@ import type { Logger } from "pino";
 
 import type { ApiConfig } from "./config.js";
 import type { PushNotifier } from "./push/index.js";
+import type { SandcrabRuns } from "./sandcrab.js";
 
 export type Assist = ReturnType<typeof createAssist>;
 
@@ -72,6 +73,11 @@ export interface ApiDeps {
    * `GET /api/instance/isolation` and `polvo verify`. Absent (tests): reported as not run.
    */
   isolation?: IsolationSelfTest;
+  /**
+   * `POLVO_ISOLATION=sandcrab`: the Sandcrab server harness runs start in, for its status on
+   * `GET /api/instance/isolation` and in `polvo verify`. Null or absent with `users` or `none`.
+   */
+  sandcrab?: SandcrabRuns | null;
   /**
    * Installs the harness plugins' pinned CLIs in the workspace container (`managed`); elsewhere it
    * only reports that the owner installs them. Absent (hand-built test deps): the install routes

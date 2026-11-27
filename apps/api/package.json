@@ -33,6 +33,7 @@
     "@polvo/db": "workspace:*",
     "@polvo/engine": "workspace:*",
     "@polvo/kernel": "workspace:*",
+    "@polvo/launcher-sandcrab": "workspace:*",
     "@polvo/pages": "workspace:*",
     "@polvo/plugin-antigravity": "workspace:*",
     "@polvo/plugin-claude": "workspace:*",

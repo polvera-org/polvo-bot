@@ -18,6 +18,8 @@ import { allowedHostsFrom, egressAllowFrom, githubFrom, sidePortsFrom, trustedPr
 import type { GithubBases, SidePorts } from "./config/network.js";
 import { createReader } from "./config/read.js";
 import type { Env, Reader, UidRange } from "./config/read.js";
+import { sandcrabFrom } from "./config/sandcrab.js";
+import type { SandcrabSettings } from "./config/sandcrab.js";
 import { vapidFrom } from "./config/vapid.js";
 import type { VapidKeys } from "./push/webpush.js";
 
@@ -26,10 +28,13 @@ export {
   UNSAFE_NO_ISOLATION,
   isWorkspaceContainer,
   isolationFrom,
+  isolationModeOf,
   isolationOf,
   requireIsolationFrom,
 } from "./config/isolation.js";
-export type { Isolation } from "./config/isolation.js";
+export type { Isolation, IsolationMode } from "./config/isolation.js";
+export { SANDCRAB_DEFAULTS, sandcrabFrom } from "./config/sandcrab.js";
+export type { SandcrabSettings } from "./config/sandcrab.js";
 export {
   allowedHostsFrom,
   egressAllowFrom,
@@ -92,6 +97,12 @@ export interface ApiConfig {
    * never inside the workspace container (design 7.3 and 14, amendment 2).
    */
   isolation: Isolation;
+  /**
+   * `POLVO_ISOLATION=sandcrab`: `isolation` is `users`, and each harness run starts in a Sandcrab
+   * sandbox of its own (`src/sandcrab.ts`); every other process stays on the local launcher. Null
+   * (and absent, in hand-built configs) with `users` or `none`: nothing of Sandcrab is touched.
+   */
+  sandcrab?: SandcrabSettings | null;
   /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids from 1 up. Null with isolation `none`. */
   agentPool: UidRange | null;
   /**
@@ -254,7 +265,8 @@ export function loadConfig(env: Env): ApiConfig {
     problems.push("CREDENTIALS_MASTER_KEY must be 64 hex characters (32 bytes).");
 
   const workspaceContainer = isWorkspaceContainer(env);
-  const { isolation, valid: isolationValid } = isolationFrom(r, workspaceContainer, problems);
+  const { isolation, mode: isolationMode, valid: isolationValid } = isolationFrom(r, workspaceContainer, problems);
+  const sandcrab = sandcrabFrom(r, isolationMode, problems, warnings);
 
   const agentPool = r.uidRange("POLVO_AGENT_POOL");
   if (!str("POLVO_AGENT_POOL") && isolation === "users" && isolationValid)
@@ -337,6 +349,7 @@ export function loadConfig(env: Env): ApiConfig {
     maxRuns,
     testPgUrl,
     isolation,
+    sandcrab,
     agentPool,
     harnessCheckUid,
     harnessLoginUid,

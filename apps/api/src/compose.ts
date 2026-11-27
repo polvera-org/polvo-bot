@@ -44,7 +44,7 @@ import type {
 } from "@polvo/engine";
 import { Budget, BundledAgents, PluginFailures, Redact, createKernel } from "@polvo/kernel";
 import type { Kernel, Plugin } from "@polvo/kernel";
-import { bindLauncher, createLocalLauncher } from "@polvo/kernel/harness";
+import { bindLauncher, bindRunLauncher, createLocalLauncher } from "@polvo/kernel/harness";
 import {
   createDbPagesRepo,
   createDbSpaceResolver,
@@ -78,6 +78,8 @@ import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isol
 import { GitHubWork, firstPartyPlugins } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
+import { startSandcrab } from "./sandcrab.js";
+import type { SandcrabRuns, StartSandcrabOptions } from "./sandcrab.js";
 import { spaceRefOf } from "./spaces.js";
 import { webKeys } from "./web-keys.js";
 
@@ -126,6 +128,8 @@ export interface ComposeOptions {
   harnessInstaller?: HarnessInstaller;
   /** Replaces the harness sign-in (tests: one over a fake CLI). */
   harnessLogin?: HarnessLogin;
+  /** Replaces the connection to the Sandcrab server with `POLVO_ISOLATION=sandcrab` (tests: a fake client). */
+  sandcrabOpen?: StartSandcrabOptions["open"];
 }
 
 export interface Listening {
@@ -180,6 +184,7 @@ async function openMigrated(cfg: DbConfig, log: Logger): Promise<OpenDatabase> {
 // ── The composition ───────────────────────────────────────────────────────────────────────────
 
 export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<Composed> {
+  const startedAt = new Date();
   // The raw host env: only for the redactor's secrets and the implicit-SQLite warning's hints.
   const hostEnv: Env = opts.env;
   // The data folder by its real path, before anything reads it: the engine, workspaces, purge and
@@ -219,6 +224,28 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // isolation self-test below proves its capabilities, which the engine's gates read.
   const launcher = createLocalLauncher();
   const unbindLauncher = bindLauncher(launcher);
+  // POLVO_ISOLATION=sandcrab: harness runs, and only they, start through the Sandcrab launcher
+  // (src/sandcrab.ts). A server that cannot be used stops the start, with what to check; there
+  // is no fallback to users. With users or none nothing of this runs: no client, no socket.
+  let sandcrab: SandcrabRuns | null = null;
+  let unbindRunLauncher = () => {};
+  if (config.sandcrab) {
+    try {
+      sandcrab = await startSandcrab({
+        settings: config.sandcrab,
+        dataDir,
+        local: launcher,
+        log: log.child({ area: "sandcrab" }),
+        startedAt,
+        ...(opts.sandcrabOpen ? { open: opts.sandcrabOpen } : {}),
+      });
+    } catch (err) {
+      await database.close();
+      unbindLauncher();
+      throw err;
+    }
+    unbindRunLauncher = bindRunLauncher(sandcrab.launcher);
+  }
   let egress: EgressProxy | null = null;
   let egressPort: number | null = null;
   // Each CONNECT's decision goes to the engine's egress log (`run_egress`, agent's computer design
@@ -264,6 +291,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     await checkIsolationAtBoot(isolation, { requireIsolation: config.requireIsolation ?? false, log });
   } catch (err) {
     if (egress) await egress.close();
+    unbindRunLauncher();
+    await sandcrab?.close();
     await database.close();
     unbindLauncher();
     throw err;
@@ -432,6 +461,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     redactor,
     spaces: { open: spaces.open, close: spaces.close, degraded: spaces.degraded },
     isolation,
+    sandcrab,
     harnessProbe: opts.harnessProbe ?? createHarnessProbe(config, harnessBins(config, managedBins), buildPath),
     harnessInstaller,
     harnessLogin,
@@ -515,6 +545,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         orchestration.dispose();
         await work.stop();
         await engine.shutdown();
+        // The runs have ended; what is left of this owner's sandboxes goes, then the client.
+        unbindRunLauncher();
+        await sandcrab?.close();
         push.dispose();
         await push.idle();
         app.server.closeAllConnections();

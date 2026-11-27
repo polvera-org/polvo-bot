@@ -282,7 +282,7 @@ describe("POLVO_ISOLATION and POLVO_UNSAFE_NO_ISOLATION", () => {
 
   it("refuses any other value, without also asking for the pool", () => {
     const p = problems({ POLVO_AGENT_POOL: "", POLVO_ISOLATION: "off" });
-    expect(p).toMatch(/POLVO_ISOLATION must be "users" or "none" \(got "off"\)/);
+    expect(p).toMatch(/POLVO_ISOLATION must be "users", "sandcrab" or "none" \(got "off"\)/);
     expect(p).not.toMatch(/POLVO_AGENT_POOL/);
   });
 });
