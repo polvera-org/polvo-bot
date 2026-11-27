@@ -56,6 +56,7 @@ describe("agent editor: voice picker", () => {
         expect(queryClient.getQueryData(spaceKey(SPACE.polvera, "dictation"))).toEqual({
           available: false,
           reason,
+          calls: false,
         }),
       );
       expect(screen.queryByRole("heading", { name: "Its voice" })).toBeNull();

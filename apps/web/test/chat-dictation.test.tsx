@@ -247,6 +247,7 @@ describe("the composer's microphone", () => {
       expect(queryClient.getQueryData(spaceKey(SPACE.caci, "dictation"))).toEqual({
         available: false,
         reason: "no_api_key",
+        calls: false,
       }),
     );
     getUserMedia.mockClear();
