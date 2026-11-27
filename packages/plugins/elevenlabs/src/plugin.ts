@@ -2,12 +2,14 @@
 // the voice key (Set up, Regenerate key), Check, and one ElevenLabs agent per Polvo agent. It
 // provides three process-wide services in `load`: the kernel's `VoiceKeys` and `VoiceControl` for
 // the voice route, and `ElevenLabsControl` for the API's calls routes. It registers nothing: the
-// routes live in `apps/api/src/modules/calls/`, and the talker arrives with ticket 5.
+// routes live in `apps/api/src/modules/calls/`. The talker (`src/talker/`) answers the voice route
+// through the host's `FastModel`.
 import { getAgent } from "@polvo/db";
 import {
   VoiceControl,
   VoiceKeys,
   definePlugin,
+  type FastModelService,
   type Plugin,
   type PluginFacts,
   type PluginHealth,
@@ -22,17 +24,17 @@ import {
   API_KEY_SLOT,
   createState,
   type AgentLookup,
-  type FastModelCheck,
+  type HandOff,
   type PluginDeps,
   type Scope,
 } from "./scope.js";
+import { DEFAULT_MODEL, HAND_OFF_NOT_AVAILABLE, endCallState } from "./talker/index.js";
 
 export const PLUGIN_ID = "elevenlabs";
-/** The fast model a call talks with (OpenRouter id), until the owner picks another. */
-export const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017";
+export { DEFAULT_MODEL };
 
-/** Services this plugin reads now (`audit`) or with the next tickets (the talker, hand-offs, spend). */
-const SERVICES = ["audit", "runs", "sessions", "tools", "budget", "redact"];
+/** Services this plugin reads now (`audit`, `fast-model`, `redact`) or with the next tickets (hand-offs). */
+const SERVICES = ["audit", "runs", "sessions", "tools", "budget", "redact", "fast-model"];
 
 export const ELEVENLABS_FACTS: PluginFacts = {
   abilities: [
@@ -49,7 +51,7 @@ export const ELEVENLABS_FACTS: PluginFacts = {
 /** The agent as the plugin needs it, from the space's database; null when missing or deleted. */
 const agentFromDb: AgentLookup = async (space, agentId) => {
   const a = await getAgent(space, agentId);
-  return a && !a.deletedAt ? { id: a.id, name: a.name, voiceId: a.voiceId } : null;
+  return a && !a.deletedAt ? { id: a.id, name: a.name, voiceId: a.voiceId, instructions: a.instructions } : null;
 };
 
 export interface ElevenLabsPluginOptions {
@@ -61,9 +63,14 @@ export interface ElevenLabsPluginOptions {
   fetch?: typeof fetch;
   /** How a Polvo agent is read (tests). Default: the space's database. */
   agentOf?: AgentLookup;
-  /** Whether a fast-model key is found (tests). Default: not checked, until `FastModel` exists. */
-  fastModel?: FastModelCheck;
+  /** The fast model calls talk with (tests: `createFakeFastModel`). Default: the host's `FastModel`. */
+  fastModel?: FastModelService;
+  /** How `ask_agent` hands work to the agent. Default: the model hears it is not available yet. */
+  handOff?: HandOff;
 }
+
+/** `ask_agent` until hand-offs start real runs (voice calls plan ticket 9). */
+const handOffNotYet: HandOff = () => Promise.resolve(HAND_OFF_NOT_AVAILABLE);
 
 export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin {
   const state = createState();
@@ -77,7 +84,8 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
     env: () => env,
     now,
     agentOf: o.agentOf ?? agentFromDb,
-    fastModel: o.fastModel ?? (() => Promise.resolve("not_checked" as const)),
+    handOff: o.handOff ?? handOffNotYet,
+    ...(o.fastModel ? { fastModel: o.fastModel } : {}),
     ...(o.fetch ? { fetch: o.fetch } : {}),
   };
   const keys = createKeyStore(state);
@@ -162,7 +170,9 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
       host.services.provide(ElevenLabsControl, control);
       // Switched off in a space: its live calls end with it.
       host.events.on("plugin.disabled", (e) => {
-        if (e.pluginId === PLUGIN_ID) state.calls.delete(e.spaceId);
+        if (e.pluginId !== PLUGIN_ID) return;
+        for (const call of state.calls.get(e.spaceId)?.values() ?? []) endCallState(call);
+        state.calls.delete(e.spaceId);
       });
     },
     enable(ctx) {

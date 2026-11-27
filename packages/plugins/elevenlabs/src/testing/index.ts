@@ -1,4 +1,5 @@
-// @polvo/plugin-elevenlabs/testing: a fake ElevenLabs and a plugin pointed at it.
+// @polvo/plugin-elevenlabs/testing: a fake ElevenLabs (its API, and its side of a call's Responses
+// exchange) and a plugin pointed at it.
 import type { Plugin } from "@polvo/kernel";
 
 import { createElevenLabsPlugin, type ElevenLabsPluginOptions } from "../plugin.js";
@@ -11,6 +12,16 @@ export {
   type FakeRequest,
   type FakeVoiceEntry,
 } from "./fake-elevenlabs.js";
+export {
+  bodyText,
+  createFakeConversation,
+  overHttp,
+  parseResponses,
+  type FakeConversation,
+  type ResponsesFrame,
+  type ResponsesTurn,
+  type SendResponses,
+} from "./fake-conversation.js";
 
 /** The voice address the plugin for the fake uses unless told otherwise. */
 export const FAKE_VOICE_URL = "https://voice.example.test";

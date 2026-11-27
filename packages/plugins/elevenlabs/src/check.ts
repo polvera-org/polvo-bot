@@ -1,8 +1,8 @@
 // The Check button, the health line and the lock on "Calls on" (voice calls plan §4, §10).
 //
 // Check asks ElevenLabs one cheap question with the key, and looks at what Polvo knows itself: set
-// up done, the voice address set. The fast-model key is asked of a seam that answers "not checked"
-// until the `FastModel` service exists. The result is kept in `ctx.data`, and "Calls on" may be on
+// up done, the voice address set, and whether the host's `FastModel` finds a key (`ready`; "not
+// checked" where no fast model is provided). The result is kept in `ctx.data`, and "Calls on" may be on
 // only while the last check passed and the voice address is still set.
 //
 // Health makes no network call: it reports the last check, and when ElevenLabs last reached the
@@ -12,7 +12,7 @@ import type { PluginHealth, SettingLock } from "@polvo/kernel";
 
 import { isElevenLabsError } from "./errors.js";
 import type { ActionAnswer } from "./keys.js";
-import { hasApiKey, withApi, type PluginState, type Scope } from "./scope.js";
+import { fastModelStatus, hasApiKey, withApi, type PluginState, type Scope } from "./scope.js";
 import { DATA, readCheck, readKey, readReachedAt, readSecret, type StoredCheck } from "./store.js";
 
 /** The toggle that the lock guards. */
@@ -36,7 +36,7 @@ export async function runCheck(s: Scope): Promise<ActionAnswer> {
   }
   if (!readKey(s.ctx.data) || !readSecret(s.ctx.data)) problems.push("Voice calls are not set up yet: press Set up.");
   if (!s.deps.env().voiceUrl) problems.push("The voice address is not set: set POLVO_VOICE_URL and restart Polvo.");
-  const fast = await s.deps.fastModel(s.space);
+  const fast = await fastModelStatus(s);
   if (fast === "missing") problems.push("No fast-model key was found: add an OpenRouter key under Keys & logins.");
 
   const check: StoredCheck = { ok: problems.length === 0, at: s.deps.now().toISOString(), keyWorks, problems };
@@ -62,7 +62,7 @@ export async function healthOf(state: PluginState, s: Scope): Promise<PluginHeal
   const voiceUrl = s.deps.env().voiceUrl;
   const setUp = Boolean(readKey(s.ctx.data) && readSecret(s.ctx.data));
   const hasKey = await hasApiKey(s);
-  const fast = await s.deps.fastModel(s.space);
+  const fast = await fastModelStatus(s);
   const reached = reachedLine(state, s);
   const detail: Record<string, string> = {
     "ElevenLabs key": !hasKey

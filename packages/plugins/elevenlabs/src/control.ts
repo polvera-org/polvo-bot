@@ -4,23 +4,24 @@
 // Every method that takes a space throws `ElevenLabsError("off")` when the plugin is not on there.
 //
 // Live calls are kept in memory per space, by ElevenLabs conversation id: the calls route
-// registers one when the owner starts a call and ends it on hang-up. The talker is not part of
-// this ticket, so `respond` answers a live call with one fixed spoken line, in the Responses
-// stream shape the talker will use; a conversation that is not live gets null (the route's 404).
-import { serviceKey, type SpaceRef, type VoiceControlService, type VoiceReply } from "@polvo/kernel";
+// registers one when the owner starts a call and ends it on hang-up. `respond` hands a live call's
+// request to the talker (`src/talker/`), found by the request's conversation id (the header, never
+// the body); a conversation that is not live gets null (the route's 404). The call screen follows
+// the call through `events`, and hand-offs report back through `reportTask`.
+import { serviceKey, type SpaceRef, type VoiceControlService } from "@polvo/kernel";
+import type { CallEvent, CallTaskState } from "@polvo/shared";
 
 import { ensureAgent, removeAgent, type EnsuredAgent } from "./agents.js";
 import { callsLock, callsOn, reachedLine } from "./check.js";
 import type { ElevenLabsVoice } from "./client.js";
-import { hasApiKey, scopeOf, withApi, type LiveCall, type PluginState } from "./scope.js";
+import { fastModelStatus, hasApiKey, scopeOf, withApi, type LiveCall, type PluginState } from "./scope.js";
 import { DATA, readCheck, readKey, readReachedAt, readSecret } from "./store.js";
+import { answerTurn, createCallState, endCallState, listen, reportTask, type CallState } from "./talker/index.js";
 
 /** At most this many pages of voices (100 each) for the picker. */
 export const VOICE_PAGES = 5;
 /** `reached` is kept in memory at once and stored at most this often per space. */
 export const REACHED_STORE_MS = 60_000;
-/** What a live call hears until the talker answers (ticket 5). */
-export const PLACEHOLDER_LINE = "Voice calls in Polvo are not ready yet. Please try again after the next update.";
 
 /** What the calls routes and the plugin's page need to know, without asking ElevenLabs. */
 export interface VoiceStatus {
@@ -56,36 +57,34 @@ export interface ElevenLabsControlService extends VoiceControlService {
   /** The text of a recording (ElevenLabs speech-to-text). */
   transcribe(space: SpaceRef, audio: Uint8Array, mime: string): Promise<{ text: string }>;
   status(space: SpaceRef): Promise<VoiceStatus>;
-  /** A call is live: the voice route answers for its conversation id. A second register replaces it. */
-  registerCall(space: SpaceRef, call: { conversationId: string; agentId: string; startedAt?: Date }): LiveCall;
-  /** Hang-up: the voice route stops answering for it. False when it was not live. */
+  /**
+   * A call is live: the voice route answers for its conversation id. A second register replaces it
+   * (the first ends). `chatSummary`: a summary of the chat the call starts from, for the prompt.
+   */
+  registerCall(
+    space: SpaceRef,
+    call: { conversationId: string; agentId: string; startedAt?: Date; chatSummary?: string },
+  ): LiveCall;
+  /** Hang-up: the voice route stops answering for it, and its event streams end. False when it was not live. */
   endCall(space: SpaceRef, conversationId: string): boolean;
   liveCall(space: SpaceRef, conversationId: string): LiveCall | null;
+  /**
+   * What the talker does on a live call, for the call screen, from now until the call ends (its
+   * last event is `ended`). Null when the call is not live. Stop reading to unsubscribe.
+   */
+  events(space: SpaceRef, conversationId: string): AsyncIterable<CallEvent> | null;
+  /**
+   * Work handed off from the call (`ask_agent`) started, finished or failed. A finished result is
+   * told to the owner in the next reply that completes. False when the call is not live.
+   */
+  reportTask(
+    space: SpaceRef,
+    conversationId: string,
+    task: { id: string; title: string; state: CallTaskState; result?: string },
+  ): boolean;
 }
 
 export const ElevenLabsControl = serviceKey<ElevenLabsControlService>("elevenlabs-control");
-
-/** One fixed line as a Responses stream (the shape the spike's talker sends ElevenLabs). */
-export function placeholderReply(text: string, now: Date): VoiceReply {
-  const id = `resp_${now.getTime().toString(36)}`;
-  const item = { id: `msg_${now.getTime().toString(36)}`, type: "message", role: "assistant" };
-  const part = { type: "output_text", text, annotations: [] };
-  const response = (status: string, output: unknown[]) => ({ id, object: "response", status, model: "polvo-voice", output });
-  const events: [string, Record<string, unknown>][] = [
-    ["response.created", { response: response("in_progress", []) }],
-    ["response.output_item.added", { output_index: 0, item: { ...item, status: "in_progress", content: [] } }],
-    ["response.content_part.added", { item_id: item.id, output_index: 0, content_index: 0, part: { ...part, text: "" } }],
-    ["response.output_text.delta", { item_id: item.id, output_index: 0, content_index: 0, delta: text }],
-    ["response.output_text.done", { item_id: item.id, output_index: 0, content_index: 0, text }],
-    ["response.content_part.done", { item_id: item.id, output_index: 0, content_index: 0, part }],
-    ["response.output_item.done", { output_index: 0, item: { ...item, status: "completed", content: [part] } }],
-    ["response.completed", { response: response("completed", [{ ...item, status: "completed", content: [part] }]) }],
-  ];
-  const frames = events.map(
-    ([type, data], i) => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: i, ...data })}\n\n`,
-  );
-  return { contentType: "text/event-stream", body: [...frames, "data: [DONE]\n\n"].join("") };
-}
 
 export function createControl(state: PluginState, now: () => Date): ElevenLabsControlService {
   const callsIn = (spaceId: string) => {
@@ -93,6 +92,8 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
     if (!m) state.calls.set(spaceId, (m = new Map()));
     return m;
   };
+  const callOf = (space: SpaceRef, conversationId: string): CallState | null =>
+    state.calls.get(space.id)?.get(conversationId) ?? null;
 
   return {
     async reached(space, at) {
@@ -109,9 +110,10 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
       }
     },
     respond(req) {
-      if (!state.scopes.has(req.space.id)) return Promise.resolve(null);
-      const live = state.calls.get(req.space.id)?.get(req.conversationId);
-      return Promise.resolve(live ? placeholderReply(PLACEHOLDER_LINE, now()) : null);
+      const s = state.scopes.get(req.space.id);
+      const call = callOf(req.space, req.conversationId);
+      if (!s || !call) return Promise.resolve(null);
+      return Promise.resolve(answerTurn({ s, call, handOff: s.deps.handOff, body: req.body, signal: req.signal }));
     },
     // Async throughout, so a space where the plugin is off is a rejection, not a throw.
     async ensureAgent(space, agentId) {
@@ -152,7 +154,7 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
         setUp: Boolean(readKey(s.ctx.data) && readSecret(s.ctx.data)),
         voiceUrl: s.deps.env().voiceUrl,
         lastCheck: check ? { ok: check.ok, at: check.at, problems: [...check.problems] } : null,
-        fastModel: await s.deps.fastModel(space),
+        fastModel: await fastModelStatus(s),
         lastReachedAt: at ?? readReachedAt(s.ctx.data),
         reached: reachedLine(state, s),
         callsOn: callsOn(s),
@@ -165,19 +167,37 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
         conversationId: call.conversationId,
         agentId: call.agentId,
         startedAt: call.startedAt ?? now(),
+        chatSummary: call.chatSummary ?? "",
       };
-      callsIn(space.id).set(call.conversationId, live);
+      const calls = callsIn(space.id);
+      const before = calls.get(call.conversationId);
+      if (before) endCallState(before);
+      calls.set(call.conversationId, createCallState(space, live));
       return { ...live };
     },
     endCall(space, conversationId) {
       const m = state.calls.get(space.id);
+      const call = m?.get(conversationId);
+      if (call) endCallState(call);
       const had = m?.delete(conversationId) ?? false;
       if (m && m.size === 0) state.calls.delete(space.id);
       return had;
     },
     liveCall(space, conversationId) {
-      const live = state.calls.get(space.id)?.get(conversationId);
-      return live ? { ...live } : null;
+      const call = callOf(space, conversationId);
+      return call ? { ...call.live } : null;
+    },
+    events(space, conversationId) {
+      scopeOf(state, space);
+      const call = callOf(space, conversationId);
+      return call ? listen(call) : null;
+    },
+    reportTask(space, conversationId, task) {
+      scopeOf(state, space);
+      const call = callOf(space, conversationId);
+      if (!call) return false;
+      reportTask(call, task);
+      return true;
     },
   };
 }

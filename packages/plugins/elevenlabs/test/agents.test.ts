@@ -2,7 +2,7 @@
 // what it would be sent changed, deleted with the agent. And the exact config ElevenLabs gets.
 import { afterEach, describe, expect, it } from "vitest";
 
-import { isElevenLabsError } from "../src/index.js";
+import { isElevenLabsError, screenClientTools } from "../src/index.js";
 import { FAKE_VOICE_URL } from "../src/testing/index.js";
 import { setup, type Env } from "./support.js";
 
@@ -48,6 +48,7 @@ describe("ensureAgent", () => {
             },
             backup_llm_config: { preference: "disabled" },
             cascade_timeout_seconds: 15,
+            tools: screenClientTools(),
           },
         },
         tts: { voice_id: "voice_rachel" },
@@ -66,6 +67,12 @@ describe("ensureAgent", () => {
         },
       },
     });
+    // The screen tools, as client tools the page runs: the talker hands them back to ElevenLabs.
+    expect(screenClientTools().map((t) => [t.name, t.type, t.expects_response])).toEqual([
+      ["show_page", "client", true],
+      ["show_sources", "client", true],
+      ["close_card", "client", true],
+    ]);
     expect(env.fake.agents.has(made.elevenAgentId)).toBe(true);
     expect(env.data().agents).toMatchObject({ "agent-1": { elevenAgentId: made.elevenAgentId, voiceId: "voice_rachel" } });
 

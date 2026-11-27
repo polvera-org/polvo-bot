@@ -2,19 +2,21 @@
 
 The Voice calls plugin (id `elevenlabs`). It lets the owner call an agent and hear it answer, with
 ElevenLabs carrying the voice and Polvo writing every word. The plan is
-[docs/plans/polvo-voice-calls.md](../../../docs/plans/polvo-voice-calls.md); this package is its
-ticket 4, the skeleton.
+[docs/plans/polvo-voice-calls.md](../../../docs/plans/polvo-voice-calls.md); this package holds its
+ticket 4 (the skeleton) and ticket 5 (the talker).
 
 What is here now:
 
 - the settings and the three buttons (Set up, Regenerate key, Check);
 - the voice key the voice route checks (`VoiceKeys`), and the route's other side (`VoiceControl`);
 - one ElevenLabs agent per Polvo agent, created and updated through `ElevenLabsControl`;
+- the talker (`src/talker/`): a live call's turns, answered through the host's `FastModel`;
 - health in plain words, and a lock on "Calls on";
-- a fake ElevenLabs in `@polvo/plugin-elevenlabs/testing`.
+- a fake ElevenLabs in `@polvo/plugin-elevenlabs/testing`, with its side of a call's Responses
+  exchange.
 
-Not here yet: the talker (a live call hears one fixed line until ticket 5), the calls routes and
-screen (ticket 8), the `FastModel` service (ticket 2: the fast-model key reads "not checked yet").
+Not here yet: the calls routes and screen (ticket 8), and real hand-offs (ticket 9: `ask_agent`
+answers "not available yet" until then).
 
 The plugin is off until the owner switches it on (`defaultEnabled: false`). It registers no tool,
 channel, step or harness, and it has no HTTP routes: the API's `apps/api/src/modules/calls/` reach
@@ -27,9 +29,9 @@ it through the services below.
 | `apiKey` | secret (`api_key`) | | The ElevenLabs API key. It needs Agents (read and write), Voices and Speech to text |
 | `calls` | toggle | off | "Calls on". Locked off until a check passes (see below) |
 | `defaultVoice` | text | | The ElevenLabs voice id for an agent with no voice of its own (`agents.voice_id`) |
-| `model` | text | `deepseek/deepseek-v4.1-flash-1017` | The fast model a call talks with (OpenRouter id). Read by the talker, later |
-| `reasoning` | toggle | off | Let the fast model reason. Read by the talker, later |
-| `fallbackModel` | text | | Another OpenRouter model id, tried when the first fails. Read by the talker, later |
+| `model` | text | `deepseek/deepseek-v4.1-flash-1017` | The fast model a call talks with (OpenRouter id) |
+| `reasoning` | toggle | off | Let the fast model reason |
+| `fallbackModel` | text | | Another OpenRouter model id, tried when the first fails |
 
 `calls` is not in the plan's list of five fields. It is the toggle the plan's "setting lock" needs:
 the kernel's `settingLocks` guards a toggle, so there has to be one.
@@ -57,8 +59,8 @@ Both key buttons write the audit rows `voice.key_created` or `voice.key_regenera
 ## Health and the lock
 
 `health` makes no network call. It reports the API key (not saved, not checked yet, works, or
-failed at the last check), the fast-model key ("not checked yet" until `FastModel` exists, behind
-the `fastModel` option), the voice address, set up, and "ElevenLabs last reached Polvo at <time>"
+failed at the last check), the fast-model key (`FastModel.ready`: found or not found; "not checked
+yet" where the host provides no `FastModel`), the voice address, set up, and "ElevenLabs last reached Polvo at <time>"
 or "ElevenLabs has not reached Polvo yet". ElevenLabs cannot be asked whether it reaches a custom
 LLM, so that line is what the voice route saw (`VoiceControl.reached`), not a probe.
 
@@ -74,7 +76,8 @@ lock is not final.
   plus what the calls routes need. Every method that takes a space throws
   `ElevenLabsError("off")` when the plugin is off there. The interface is
   `ElevenLabsControlService` in [src/control.ts](src/control.ts): `ensureAgent`, `removeAgent`,
-  `conversationToken`, `voices`, `transcribe`, `status`, `registerCall`, `endCall`, `liveCall`.
+  `conversationToken`, `voices`, `transcribe`, `status`, `registerCall`, `endCall`, `liveCall`,
+  `events`, `reportTask`.
 
 The API reaches them through `apps/api/src/plugins/registry.ts`, the only file there that imports
 this package.
@@ -112,9 +115,39 @@ ElevenLabs agents either.
 ### Live calls
 
 `registerCall` / `endCall` keep a small in-memory map per space, by ElevenLabs conversation id;
-switching the plugin off in a space drops its calls. `respond` answers a live call with one fixed
-line (`PLACEHOLDER_LINE`) as a Responses event stream ending in `data: [DONE]`, the shape the
-spike's talker sends; anything else gets null (the route's 404). The talker replaces this.
+switching the plugin off in a space ends its calls. `registerCall` takes an optional `chatSummary`
+for the prompt. `respond` hands a live call's request to the talker; anything else gets null (the
+route's 404). The call is the route's `X-Conversation-Id`, never anything in the body.
+
+### The talker
+
+Ported from the spike's `apps/brain`. One file per job in `src/talker/`: `convert` (the Responses
+request to chat messages), `stream` (the Responses event stream back), `tools`, `prompt`,
+`rounds` and `turn` (one turn), `guard` (the slow model), `call` (what a live call keeps), `lines`
+(what it says itself).
+
+- **What it may do is fixed in code**: speak, call the screen tools (`show_page`, `show_sources`,
+  `close_card`) and `ask_agent({ title, brief })`. The request's own `tools` are not offered. A
+  screen tool is handed back to ElevenLabs as a function call; ElevenLabs runs it in the page
+  (every ElevenLabs agent is sent them as client tools) and calls the route again with the output.
+  `ask_agent` goes to the `handOff` seam (plugin option), which by default answers "not available
+  yet".
+- **The prompt** is built per call: fixed voice rules, the agent's name and instructions, and the
+  call's `chatSummary`, passed through the host's redactor.
+- **The model** is the host's `FastModel` (the `fastModel` option replaces it in tests), with the
+  `model`, `reasoning` and `fallbackModel` settings, the agent's id and `ref`
+  `call:<conversation id>:<turn key>`. Up to four model calls per turn (`MAX_ROUNDS`).
+- **The slow model**: no word after `SLOW_MODEL_MS` (8 s, under ElevenLabs' 15 s) and the talker
+  says "Give me a moment, something is slow on my side." and ends the turn, stopping the model.
+  Once words come, nothing is added.
+- **No key, no budget, a failure**: a plain spoken line and a completed stream.
+- **The same turn twice**: the turn key is a hash of the conversation id, the number of input
+  items and the last user item. A new request cancels the one in flight; `ask_agent` runs once per
+  turn key (and per ask within it).
+- **Finished work** (`reportTask`) stays pending until a reply that carries it completes. The page
+  sends `[[polvo-done]]` as the spike's did; the model reads it as nobody speaking.
+- **The page's events** (`events`): `thinking`, `tool` (a screen tool was handed back), `task`,
+  `timing`, and `ended` last. Their schema is `callEventSchema` in `@polvo/shared`.
 
 ## What `ctx.data` holds
 
@@ -147,6 +180,7 @@ addresses; secrets can be updated in place.
 | Update agent | `PATCH /v1/convai/agents/{id}` | The spike, and the SDK |
 | Delete agent | `DELETE /v1/convai/agents/{id}` | SDK only |
 | Custom LLM fields | `url` (base + `/v1`), `model_id`, `api_type`, `api_key.secret_id`, `backup_llm_config`, `cascade_timeout_seconds`, `soft_timeout_config.timeout_seconds: -1` | The spike |
+| Client tools | `prompt.tools`: `{ type: "client", name, description, expects_response, response_timeout_secs, parameters }` | The spike's `voice/tools.json`, sent to its agents by `sync.mjs` and `brain-agent.mjs` |
 | `request_headers` with `{ variable_name }` | | Tested by the plan (§4) on the spike agent; the field shape is in the SDK |
 | `platform_settings.auth.enable_auth` | | SDK only |
 | Override flags all `false` | `conversation_config_override.agent.{first_message, language, prompt.{prompt, llm}}`, `tts.voice_id`, `conversation.text_only`, `custom_llm_extra_body`, `enable_conversation_initiation_client_data_from_webhook` | SDK only. Not confirmed that the real API accepts every one on create |
@@ -164,8 +198,10 @@ Auth is the `xi-api-key` header throughout, as in the spike.
 pnpm --filter @polvo/plugin-elevenlabs test
 ```
 
-`pluginConformance` with every button pressed against the fake; Set up and Regenerate key (the old
-key refused, an ElevenLabs failure keeps it); key lookup across two spaces; `ensureAgent` create,
+`pluginConformance` with every button pressed against the fake; the talker's turns (plain, screen
+tool, `ask_agent`, the slow model with fake timers, a retried turn, an interrupted reply, no key and
+budget, the prompt, the Responses stream's shape); Set up and Regenerate key (the old key refused,
+an ElevenLabs failure keeps it); key lookup across two spaces; `ensureAgent` create,
 update, unchanged, re-create and delete, and the exact config sent; the token, voices, speech to
 text and live calls; health wording and the lock; and that the API key and the voice key reach no
 log, error, answer or stored value. No test calls ElevenLabs.

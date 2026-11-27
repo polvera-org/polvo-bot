@@ -1,4 +1,6 @@
 // Check, health in plain words, and the lock on "Calls on" (voice calls plan §4, §10).
+import { FastModel } from "@polvo/kernel";
+import { createFakeFastModel } from "@polvo/kernel/testing";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setup, type Env } from "./support.js";
@@ -76,12 +78,33 @@ describe("health", () => {
     expect((await env.action("check")).message).toMatch(/voice address is not set/);
   });
 
-  it("reports the fast-model key through its seam", async () => {
-    env = await setup({ over: { fastModel: () => Promise.resolve("missing") } });
+  it("asks the fast model whether a key is found", async () => {
+    const fastModel = createFakeFastModel({ ready: "No OpenRouter key is set." });
+    env = await setup({ over: { fastModel } });
     await env.action("setUp");
     const r = await env.action("check");
     expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/No fast-model key was found/) as unknown });
     expect((await health()).detail?.["fast-model key"]).toBe("not found");
+
+    fastModel.setReady(true);
+    expect(await env.action("check")).toEqual({
+      ok: true,
+      message:
+        "Check passed: the ElevenLabs key works, set up is done and the voice address is set. The fast-model key was found.",
+    });
+    expect((await health()).detail?.["fast-model key"]).toBe("found");
+    expect((await env.control.status(env.host.space)).fastModel).toBe("found");
+  });
+
+  it("reads the host's FastModel when no other is given", async () => {
+    env = await setup();
+    const provided = env.host.kernel.services.provide(FastModel, createFakeFastModel({ ready: "none" }));
+    try {
+      expect((await health()).detail?.["fast-model key"]).toBe("not found");
+    } finally {
+      await provided.dispose();
+    }
+    expect((await health()).detail?.["fast-model key"]).toBe("not checked yet");
   });
 });
 

@@ -3,7 +3,14 @@ import { VoiceKeys, type SpaceRef, type VoiceKeyStore } from "@polvo/kernel";
 import { createTestHost, type TestHost } from "@polvo/kernel/testing";
 
 import { ElevenLabsControl, type ElevenLabsControlService, type ElevenLabsPluginOptions, type VoiceAgent } from "../src/index.js";
-import { createElevenLabsPluginForFake, createFakeElevenLabs, type FakeElevenLabs } from "../src/testing/index.js";
+import {
+  bodyText,
+  createElevenLabsPluginForFake,
+  createFakeConversation,
+  createFakeElevenLabs,
+  type FakeConversation,
+  type FakeElevenLabs,
+} from "../src/testing/index.js";
 
 export interface Env {
   fake: FakeElevenLabs;
@@ -74,4 +81,24 @@ export function logText(host: TestHost): string {
     return out;
   });
   return `${host.log.text()}\n${errs.join("\n")}`;
+}
+
+/**
+ * ElevenLabs' side of a live call, straight to `VoiceControl.respond` (no HTTP). `signal`: what the
+ * route would abort when ElevenLabs drops a request. A conversation that is not live throws.
+ */
+export function conversation(
+  env: Env,
+  conversationId: string,
+  o: { signal?: () => AbortSignal; toolOutput?: (c: { name: string; arguments: string }) => string } = {},
+): FakeConversation {
+  return createFakeConversation({
+    ...(o.toolOutput ? { toolOutput: o.toolOutput } : {}),
+    send: async (body) => {
+      const signal = o.signal?.() ?? new AbortController().signal;
+      const reply = await env.control.respond({ space: env.host.space, conversationId, body, signal });
+      if (!reply) throw new Error(`no live call ${conversationId}`);
+      return await bodyText(reply.body);
+    },
+  });
 }
