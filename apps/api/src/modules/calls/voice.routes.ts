@@ -6,8 +6,14 @@
 //   1. The voice key, `Authorization: Bearer pvk_<key id>_<secret>`, checked before the body is
 //      read. The key id finds the space; only a hash is stored (`@polvo/kernel`'s `checkVoiceKey`).
 //   2. A live call: the plugin (`VoiceControl`) answers only for a call this space started and has
-//      not ended, by the `X-Conversation-Id` ElevenLabs sends. No plugin, no header or no live
-//      call is a 404, the same 404 as any other path, so a leaked key alone learns nothing.
+//      not ended, by the `X-Conversation-Id` ElevenLabs sends. For a caller with the key, no
+//      header or no live call is a 404, the same 404 as any other path, so a leaked key alone
+//      learns nothing. A caller without the key gets 401 whenever a plugin provides the keys, and
+//      404 when none does; the plugin is bundled, so a 401 tells a stranger that voice is on
+//      (POLVO_VOICE_URL is set). Accepted (review note 3).
+//
+// The key is checked before the rate limit, and the two have their own buckets: refused keys per
+// client address, accepted ones per key (review SF-1).
 //
 // Every request whose key passed writes an audit row and tells the plugin ElevenLabs reached
 // Polvo (its health line). The key itself is never logged: the logger drops the authorization
