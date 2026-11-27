@@ -58,10 +58,10 @@ should.
   thing other packages import. A few packages have secondary entries declared in `exports`:
   `@polvo/base/node`, `@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`,
   `@polvo/db/github`, `@polvo/db/testing`, `@polvo/shared/automation-graph`, `@polvo/ui/styles.css`,
-  `@polvo/pages/testing`, `@polvo/acp/testing`, `@polvo/plugin-github/testing`,
-  `@polvo/plugin-research/testing` and `@polvo/plugin-slack/testing`. A `/testing` entry is for
-  tests: ESLint refuses every one in production sources, except in another package's own testing
-  entry.
+  `@polvo/pages/testing`, `@polvo/acp/testing`, `@polvo/plugin-elevenlabs/testing`,
+  `@polvo/plugin-github/testing`, `@polvo/plugin-research/testing` and
+  `@polvo/plugin-slack/testing`. A `/testing` entry is for tests: ESLint refuses every one in
+  production sources, except in another package's own testing entry.
 - Larger packages are split by area: a folder with its own `index.ts`, re-exported from
   `src/index.ts` with one line (`packages/engine/src/`). An area never exports from inside another
   area's folder.

@@ -1,0 +1,114 @@
+// `ElevenLabsControl` beyond the agents: the conversation token, voices, speech-to-text, live calls
+// and the voice route's side (`reached`, `respond`).
+import { VoiceControl, type VoiceReply } from "@polvo/kernel";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { PLACEHOLDER_LINE, STT_MODEL, VOICE_PAGES, isElevenLabsError } from "../src/index.js";
+import { setup, type Env } from "./support.js";
+
+let env: Env;
+afterEach(() => env.close());
+
+const textOf = async (reply: VoiceReply) => {
+  if (typeof reply.body === "string") return reply.body;
+  let out = "";
+  for await (const part of reply.body) out += typeof part === "string" ? part : Buffer.from(part).toString("utf8");
+  return out;
+};
+
+describe("ElevenLabsControl", () => {
+  it("is the kernel's VoiceControl too", async () => {
+    env = await setup();
+    expect(env.host.kernel.services.get(VoiceControl)).toBe(env.control);
+  });
+
+  it("asks for a conversation token for the agent's own ElevenLabs agent, making it first", async () => {
+    env = await setup();
+    await env.action("setUp");
+    const t = await env.control.conversationToken(env.host.space, "agent-2");
+    const handed = env.fake.tokens.at(-1)!;
+    expect(t).toEqual({ token: handed.token, conversationId: handed.conversationId, elevenAgentId: handed.agentId });
+    expect(env.data().agents).toMatchObject({ "agent-2": { elevenAgentId: handed.agentId } });
+    expect(env.fake.calls("GET", "/v1/convai/conversation/token")[0]!.query).toEqual({ agent_id: handed.agentId });
+  });
+
+  it("lists the account's voices, page by page, up to its limit", async () => {
+    env = await setup();
+    env.fake.voices = Array.from({ length: 150 }, (_, i) => ({ voice_id: `v${i}`, name: `Voice ${i}` }));
+    const all = await env.control.voices(env.host.space);
+    expect(all.items).toHaveLength(150);
+    expect(all.truncated).toBe(false);
+    expect(all.items[0]).toEqual({ voiceId: "v0", name: "Voice 0", category: null, previewUrl: null });
+    expect(env.fake.calls("GET", "/v2/voices").map((r) => r.query.page_size)).toEqual(["100", "100"]);
+
+    env.fake.voices = Array.from({ length: VOICE_PAGES * 100 + 1 }, (_, i) => ({ voice_id: `v${i}`, name: `V${i}` }));
+    const capped = await env.control.voices(env.host.space);
+    expect(capped.items).toHaveLength(VOICE_PAGES * 100);
+    expect(capped.truncated).toBe(true);
+  });
+
+  it("transcribes a recording", async () => {
+    env = await setup();
+    env.fake.transcript = "put a page up";
+    const r = await env.control.transcribe(env.host.space, new Uint8Array([1, 2, 3, 4]), "audio/webm");
+    expect(r).toEqual({ text: "put a page up" });
+    expect(env.fake.calls("POST", "/v1/speech-to-text")[0]!.body).toEqual({
+      model_id: STT_MODEL,
+      file: { type: "audio/webm", size: 4 },
+    });
+  });
+
+  it("answers only for a live call in the same space, with one fixed line until the talker comes", async () => {
+    env = await setup();
+    const other = await env.host.openSpace();
+    const signal = new AbortController().signal;
+    const ask = (space = env.host.space, conversationId = "conv_1") =>
+      env.control.respond({ space, conversationId, body: {}, signal });
+
+    expect(await ask()).toBeNull();
+    const live = env.control.registerCall(env.host.space, { conversationId: "conv_1", agentId: "agent-1" });
+    expect(env.control.liveCall(env.host.space, "conv_1")).toEqual(live);
+    const reply = (await ask())!;
+    expect(reply.contentType).toBe("text/event-stream");
+    const text = await textOf(reply);
+    expect(text).toContain(`"delta":${JSON.stringify(PLACEHOLDER_LINE)}`);
+    expect(text).toContain("event: response.completed");
+    expect(text.endsWith("data: [DONE]\n\n")).toBe(true);
+
+    expect(await ask(other)).toBeNull();
+    expect(await ask(env.host.space, "conv_2")).toBeNull();
+    expect(env.control.endCall(env.host.space, "conv_1")).toBe(true);
+    expect(env.control.endCall(env.host.space, "conv_1")).toBe(false);
+    expect(await ask()).toBeNull();
+
+    // Switching the plugin off ends the space's calls.
+    env.control.registerCall(other, { conversationId: "conv_3", agentId: "agent-1" });
+    await env.host.kernel.disable(other.id, "elevenlabs");
+    expect(await ask(other, "conv_3")).toBeNull();
+    await env.host.kernel.enable(other.id, "elevenlabs");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await ask(other, "conv_3")).toBeNull();
+  });
+
+  it("records when ElevenLabs reached Polvo, storing it at most once a minute", async () => {
+    env = await setup();
+    const t0 = new Date("2026-11-27T10:00:00.000Z");
+    await env.control.reached(env.host.space, t0);
+    await env.control.reached(env.host.space, new Date(t0.getTime() + 30_000));
+    expect(env.data().reachedAt).toBe(t0.toISOString());
+    const status = await env.control.status(env.host.space);
+    expect(status.lastReachedAt).toBe("2026-11-27T10:00:30.000Z");
+    expect(status.reached).toBe("ElevenLabs last reached Polvo at 2026-11-27T10:00:30.000Z.");
+    await env.control.reached(env.host.space, new Date(t0.getTime() + 61_000));
+    expect(env.data().reachedAt).toBe("2026-11-27T10:01:01.000Z");
+  });
+
+  it("refuses a space where the plugin is off", async () => {
+    env = await setup();
+    const other = await env.host.openSpace();
+    await env.host.kernel.disable(other.id, "elevenlabs");
+    const err = await env.control.status(other).catch((e: unknown) => e);
+    expect(isElevenLabsError(err, "off")).toBe(true);
+    expect(() => env.control.registerCall(other, { conversationId: "c", agentId: "a" })).toThrow(/Switch on/);
+  });
+});

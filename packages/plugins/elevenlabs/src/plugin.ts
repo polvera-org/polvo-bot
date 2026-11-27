@@ -1,0 +1,196 @@
+// The Voice calls plugin (`elevenlabs`, voice calls plan §10): the ElevenLabs API key and settings,
+// the voice key (Set up, Regenerate key), Check, and one ElevenLabs agent per Polvo agent. It
+// provides three process-wide services in `load`: the kernel's `VoiceKeys` and `VoiceControl` for
+// the voice route, and `ElevenLabsControl` for the API's calls routes. It registers nothing: the
+// routes live in `apps/api/src/modules/calls/`, and the talker arrives with ticket 5.
+import { getAgent } from "@polvo/db";
+import {
+  VoiceControl,
+  VoiceKeys,
+  definePlugin,
+  type Plugin,
+  type PluginFacts,
+  type PluginHealth,
+  type SpaceRef,
+} from "@polvo/kernel";
+
+import { CALLS_FIELD, callsLock, healthOf, runCheck } from "./check.js";
+import { DEFAULT_API_BASE, elevenLabsEnv, type ElevenLabsEnv } from "./env.js";
+import { createControl, ElevenLabsControl } from "./control.js";
+import { createKeyStore, indexKey, regenerate, setUp } from "./keys.js";
+import {
+  API_KEY_SLOT,
+  createState,
+  type AgentLookup,
+  type FastModelCheck,
+  type PluginDeps,
+  type Scope,
+} from "./scope.js";
+
+export const PLUGIN_ID = "elevenlabs";
+/** The fast model a call talks with (OpenRouter id), until the owner picks another. */
+export const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017";
+
+/** Services this plugin reads now (`audit`) or with the next tickets (the talker, hand-offs, spend). */
+const SERVICES = ["audit", "runs", "sessions", "tools", "budget", "redact"];
+
+export const ELEVENLABS_FACTS: PluginFacts = {
+  abilities: [
+    "Call any agent you chat with directly, and hear it answer in its own voice.",
+    "Give each agent its own ElevenLabs voice, with one default for the rest.",
+  ],
+  needs: [
+    "An ElevenLabs account and an API key that may read and write Agents.",
+    "A public HTTPS address for Polvo's voice route (POLVO_VOICE_URL), such as a Tailscale Funnel.",
+  ],
+  contributes: () => ({ harnesses: [], channels: [], tools: [], automationNodes: [], bundles: [] }),
+};
+
+/** The agent as the plugin needs it, from the space's database; null when missing or deleted. */
+const agentFromDb: AgentLookup = async (space, agentId) => {
+  const a = await getAgent(space, agentId);
+  return a && !a.deletedAt ? { id: a.id, name: a.name, voiceId: a.voiceId } : null;
+};
+
+export interface ElevenLabsPluginOptions {
+  /** API root. Default: `POLVO_ELEVENLABS_API_BASE` from the host env, else ElevenLabs. */
+  apiBase?: string;
+  /** The voice listener's public address. Default: `POLVO_VOICE_URL` from the host env. */
+  voiceUrl?: string | null;
+  now?: () => Date;
+  fetch?: typeof fetch;
+  /** How a Polvo agent is read (tests). Default: the space's database. */
+  agentOf?: AgentLookup;
+  /** Whether a fast-model key is found (tests). Default: not checked, until `FastModel` exists. */
+  fastModel?: FastModelCheck;
+}
+
+export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin {
+  const state = createState();
+  const over = {
+    ...(o.apiBase ? { apiBase: o.apiBase } : {}),
+    ...(o.voiceUrl !== undefined ? { voiceUrl: o.voiceUrl } : {}),
+  };
+  let env: ElevenLabsEnv = elevenLabsEnv({}, over);
+  const now = o.now ?? (() => new Date());
+  const deps: PluginDeps = {
+    env: () => env,
+    now,
+    agentOf: o.agentOf ?? agentFromDb,
+    fastModel: o.fastModel ?? (() => Promise.resolve("not_checked" as const)),
+    ...(o.fetch ? { fetch: o.fetch } : {}),
+  };
+  const keys = createKeyStore(state);
+  const scopeIn = (space: SpaceRef): Scope | null => state.scopes.get(space.id) ?? null;
+  const hosts = [...new Set([new URL(DEFAULT_API_BASE).host, new URL(env.apiBase).host])];
+
+  return definePlugin({
+    manifest: {
+      id: PLUGIN_ID,
+      name: "Voice calls",
+      version: "0.1.0",
+      apiVersion: 1,
+      icon: "phone-call",
+      summary: "Call your agents and hear them answer, with ElevenLabs voices.",
+      description:
+        "Lets you call any agent you chat with directly. ElevenLabs carries the voice; every word the agent says comes from Polvo. Each agent gets its own ElevenLabs agent with its voice set on it, created the first time you call it. Add your ElevenLabs API key, press Set up (Polvo makes a voice key and stores it on ElevenLabs for you), then press Check. Calls need a public HTTPS address for Polvo's voice route (POLVO_VOICE_URL).",
+      provides: ["ui"],
+      defaultEnabled: false,
+      uses: {
+        services: SERVICES,
+        secrets: [API_KEY_SLOT],
+        hosts,
+        emits: ["call.changed"],
+      },
+      settings: {
+        fields: [
+          {
+            key: API_KEY_SLOT,
+            kind: "secret",
+            label: "ElevenLabs API key",
+            help: "From ElevenLabs › Developers › API keys. It needs read and write access to Agents, and access to Voices and Speech to text.",
+            required: true,
+            credentialType: "api_key",
+          },
+          {
+            key: CALLS_FIELD,
+            kind: "toggle",
+            label: "Calls on",
+            help: "Shows the Call button. It can be on only while the last check passed.",
+            default: false,
+          },
+          {
+            key: "defaultVoice",
+            kind: "text",
+            label: "Default voice",
+            help: "The ElevenLabs voice id an agent speaks with when it has no voice of its own.",
+          },
+          {
+            key: "model",
+            kind: "text",
+            label: "Fast model",
+            help: "The OpenRouter model id the agent talks with during a call.",
+            default: DEFAULT_MODEL,
+          },
+          {
+            key: "reasoning",
+            kind: "toggle",
+            label: "Let the fast model reason",
+            help: "Slower to answer. Off keeps replies within about a second.",
+            default: false,
+          },
+          {
+            key: "fallbackModel",
+            kind: "text",
+            label: "Fallback model",
+            help: "Another OpenRouter model id, tried when the fast model fails. Leave empty for none.",
+          },
+        ],
+        actions: [
+          { id: "setUp", label: "Set up" },
+          { id: "regenerate", label: "Regenerate key" },
+          { id: "check", label: "Check" },
+        ],
+      },
+    },
+    facts: ELEVENLABS_FACTS,
+    load(host) {
+      env = elevenLabsEnv(host.env, over);
+      const control = createControl(state, now);
+      host.services.provide(VoiceKeys, keys);
+      host.services.provide(VoiceControl, control);
+      host.services.provide(ElevenLabsControl, control);
+      // Switched off in a space: its live calls end with it.
+      host.events.on("plugin.disabled", (e) => {
+        if (e.pluginId === PLUGIN_ID) state.calls.delete(e.spaceId);
+      });
+    },
+    enable(ctx) {
+      const s: Scope = { space: ctx.space, ctx, deps };
+      state.scopes.set(ctx.space.id, s);
+      indexKey(state, s);
+      ctx.onDispose(() => {
+        if (state.scopes.get(ctx.space.id) === s) state.scopes.delete(ctx.space.id);
+      });
+    },
+    health(ctx) {
+      const s = scopeIn(ctx.space);
+      if (!s) return Promise.resolve<PluginHealth>({ status: "unavailable", message: "Not enabled." });
+      return healthOf(state, s);
+    },
+    action(ctx, id) {
+      const s = scopeIn(ctx.space);
+      if (!s) return Promise.resolve({ ok: false, message: "Switch the plugin on first." });
+      if (id === "setUp") return setUp(s, keys);
+      if (id === "regenerate") return regenerate(s, keys);
+      if (id === "check") return runCheck(s);
+      return Promise.resolve({ ok: false, message: `Unknown action ${id}.` });
+    },
+    settingLocks(ctx) {
+      const s = scopeIn(ctx.space);
+      return { [CALLS_FIELD]: s ? callsLock(s) : { reason: "Switch the plugin on first.", final: false } };
+    },
+  });
+}
+
+export const elevenLabsPlugin = createElevenLabsPlugin();

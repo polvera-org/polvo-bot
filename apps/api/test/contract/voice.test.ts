@@ -1,8 +1,8 @@
 // Contract: the voice listener (`POST /v1/responses`, voice calls plan §4). The composed server
 // with POLVO_VOICE_URL set, called over real HTTP the way ElevenLabs calls it: a bearer voice key
 // and an `X-Conversation-Id` header. The plugin's side (the keys and the live calls) is the
-// kernel's fakes, provided on the composed kernel as the ElevenLabs plugin will in `load`. A
-// second stack without POLVO_VOICE_URL shows the listener does not start and the app is as before.
+// kernel's fakes, provided on the composed kernel as the ElevenLabs plugin does in `load` (the
+// plugin is left out of this stack). A second stack without POLVO_VOICE_URL shows the listener does not start and the app is as before.
 import { Writable } from "node:stream";
 
 import { getSpace, listAudit } from "@polvo/db";
@@ -87,6 +87,8 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
       dbUrl: db.url,
       dataDir,
       env: { POLVO_VOICE_URL: "https://voice.example.test", POLVO_VOICE_PORT: "0" },
+      // The voice services are the kernel's fakes here, provided below: without the plugin.
+      voicePlugin: null,
       logDestination: logs,
       logLevel: "debug",
     });
