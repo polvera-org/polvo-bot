@@ -26,16 +26,23 @@ export interface TranscriptState {
   next: number;
   /** The writes queued so far; never rejects. */
   chain: Promise<void>;
+  /** The hang-up read the transcript (`settleTranscript`): a later line is not written. */
+  closed: boolean;
 }
 
-export const createTranscript = (): TranscriptState => ({ ownerSeen: 0, next: 1, chain: Promise.resolve() });
+export const createTranscript = (): TranscriptState => ({
+  ownerSeen: 0,
+  next: 1,
+  chain: Promise.resolve(),
+  closed: false,
+});
 
 /** The idempotency key of a call's line. Keys are unique per space, so the session id is in it. */
 export const lineKey = (sessionId: string, n: number) => `call:${sessionId}:line:${n}`;
 
 function write(s: Scope, call: CallState, author: Author, raw: string): void {
   const sessionId = call.live.sessionId;
-  if (!sessionId) return;
+  if (!sessionId || call.transcript.closed) return;
   const text = raw.replace(/\s+/g, " ").trim().slice(0, MAX_LINE_CHARS);
   if (!text) return;
   const sessions = s.ctx.services.maybe(Sessions);

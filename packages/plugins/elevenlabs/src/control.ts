@@ -7,7 +7,8 @@
 // registers one when the owner starts a call and ends it on hang-up. `respond` hands a live call's
 // request to the talker (`src/talker/`), found by the request's conversation id (the header, never
 // the body); a conversation that is not live gets null (the route's 404). The call screen follows
-// the call through `events`, and hand-offs report back through `reportTask`.
+// the call through `events`, and hand-offs report back through `reportTask`. At the hang-up the
+// routes `hangUp`: the call's transcript is then all stored, for them to post (plan §7).
 import { serviceKey, type SpaceRef, type VoiceControlService } from "@polvo/kernel";
 import type { CallEvent, CallTaskState } from "@polvo/shared";
 
@@ -16,6 +17,7 @@ import { callsLock, callsOn, reachedLine } from "./check.js";
 import type { ElevenLabsVoice } from "./client.js";
 import { fastModelStatus, hasApiKey, scopeOf, withApi, type LiveCall, type PluginState } from "./scope.js";
 import { DATA, readCheck, readKey, readReachedAt, readSecret } from "./store.js";
+import { settleTranscript } from "./talker/call.js";
 import { answerTurn, createCallState, endCallState, listen, reportTask, type CallState } from "./talker/index.js";
 
 /** At most this many pages of voices (100 each) for the picker. */
@@ -77,6 +79,14 @@ export interface ElevenLabsControlService extends VoiceControlService {
   ): LiveCall;
   /** Hang-up: the voice route stops answering for it, and its event streams end. False when it was not live. */
   endCall(space: SpaceRef, conversationId: string): boolean;
+  /**
+   * The hang-up's side (voice calls plan §7): ends the call if it is still live, then waits until
+   * its transcript is all written to the call session (the turn in flight has stopped and its
+   * queued lines are stored) and closes it to later lines. Also settles a call the plugin ended by
+   * itself (switched off in the space, the agent deleted). True once per call; false when the call
+   * is unknown or was settled already. Works where the plugin is off.
+   */
+  hangUp(space: SpaceRef, conversationId: string): Promise<boolean>;
   liveCall(space: SpaceRef, conversationId: string): LiveCall | null;
   /**
    * What the talker does on a live call, for the call screen, from now until the call ends (its
@@ -96,6 +106,21 @@ export interface ElevenLabsControlService extends VoiceControlService {
 
 export const ElevenLabsControl = serviceKey<ElevenLabsControlService>("elevenlabs-control");
 
+/** How long an ended call waits for the hang-up to settle it before it is forgotten. */
+export const ENDED_KEPT_MS = 10 * 60_000;
+
+/**
+ * The call is over: its turn stops, its streams hear `ended`, and it is kept for the hang-up
+ * (`hangUp`) to settle its transcript. The caller takes it out of the live calls.
+ */
+export function retireCall(state: PluginState, spaceId: string, call: CallState, at = Date.now()): void {
+  endCallState(call);
+  let ended = state.ended.get(spaceId);
+  if (!ended) state.ended.set(spaceId, (ended = new Map()));
+  for (const [id, e] of ended) if (at - e.at > ENDED_KEPT_MS) ended.delete(id);
+  ended.set(call.live.conversationId, { call, at });
+}
+
 export function createControl(state: PluginState, now: () => Date): ElevenLabsControlService {
   const callsIn = (spaceId: string) => {
     let m = state.calls.get(spaceId);
@@ -104,6 +129,16 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
   };
   const callOf = (space: SpaceRef, conversationId: string): CallState | null =>
     state.calls.get(space.id)?.get(conversationId) ?? null;
+  /** Ends a live call (kept for `hangUp`); false when it was not live. */
+  const endLive = (space: SpaceRef, conversationId: string): boolean => {
+    const m = state.calls.get(space.id);
+    const call = m?.get(conversationId);
+    if (!m || !call) return false;
+    m.delete(conversationId);
+    if (m.size === 0) state.calls.delete(space.id);
+    retireCall(state, space.id, call, now().getTime());
+    return true;
+  };
 
   return {
     async reached(space, at) {
@@ -189,13 +224,16 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
       calls.set(call.conversationId, createCallState(space, live));
       return { ...live };
     },
-    endCall(space, conversationId) {
-      const m = state.calls.get(space.id);
-      const call = m?.get(conversationId);
-      if (call) endCallState(call);
-      const had = m?.delete(conversationId) ?? false;
-      if (m && m.size === 0) state.calls.delete(space.id);
-      return had;
+    endCall: (space, conversationId) => endLive(space, conversationId),
+    async hangUp(space, conversationId) {
+      endLive(space, conversationId);
+      const ended = state.ended.get(space.id);
+      const e = ended?.get(conversationId);
+      if (!ended || !e) return false;
+      ended.delete(conversationId);
+      if (ended.size === 0) state.ended.delete(space.id);
+      await settleTranscript(e.call);
+      return true;
     },
     liveCall(space, conversationId) {
       const call = callOf(space, conversationId);

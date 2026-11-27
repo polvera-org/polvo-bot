@@ -20,7 +20,7 @@ import {
 import { removeAgent } from "./agents.js";
 import { CALLS_FIELD, callsLock, healthOf, runCheck } from "./check.js";
 import { DEFAULT_API_BASE, elevenLabsEnv, type ElevenLabsEnv } from "./env.js";
-import { createControl, ElevenLabsControl } from "./control.js";
+import { createControl, ElevenLabsControl, retireCall } from "./control.js";
 import { createHandOff, endCallsOf, onApprovalRequested, onApprovalResolved, onRunFinished } from "./hand-off.js";
 import { createKeyStore, indexKey, regenerate, setUp } from "./keys.js";
 import {
@@ -31,7 +31,7 @@ import {
   type PluginDeps,
   type Scope,
 } from "./scope.js";
-import { DEFAULT_MODEL, endCallState } from "./talker/index.js";
+import { DEFAULT_MODEL } from "./talker/index.js";
 
 export const PLUGIN_ID = "elevenlabs";
 export { DEFAULT_MODEL };
@@ -177,14 +177,15 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
       host.events.on("approval.resolved", (e) => onApprovalResolved(state, e));
       host.events.on("plugin.disabled", (e) => {
         if (e.pluginId !== PLUGIN_ID) return;
-        for (const call of state.calls.get(e.spaceId)?.values() ?? []) endCallState(call);
+        // Kept for the hang-up: the calls routes' reaper settles each and posts its transcript.
+        for (const call of state.calls.get(e.spaceId)?.values() ?? []) retireCall(state, e.spaceId, call);
         state.calls.delete(e.spaceId);
       });
       // A Polvo agent deleted: its live calls end, and its ElevenLabs agent goes too, where the
       // plugin is on. Where it is off nothing is asked, and the ElevenLabs agent stays until it is
       // deleted there.
       host.events.on("agent.deleted", (e) => {
-        endCallsOf(state, { id: e.spaceId }, e.agentId, endCallState);
+        endCallsOf(state, { id: e.spaceId }, e.agentId, (call) => retireCall(state, e.spaceId, call));
         const s = state.scopes.get(e.spaceId);
         if (!s) return;
         removeAgent(s, e.agentId).catch((err: unknown) => {
