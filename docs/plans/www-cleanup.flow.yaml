@@ -75,4 +75,4 @@ steps:
     title: "apps/www/README layout table, and any doc that names a moved file"
     depends_on: ["review-fixes", "live-check"]
     artifacts: ["apps/www/README.md", "docs/coding-standards.md", "docs/architecture.md"]
-    status: doing
+    status: done
