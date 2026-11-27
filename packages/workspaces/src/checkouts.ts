@@ -14,11 +14,7 @@ import { git, uploadPackFor, type RunAs } from "./proc.js";
 import type { CheckoutRef } from "./types.js";
 
 /** The memory a new folder links in: the agent's folder and, when given, the space's shared one. */
-export interface MemoryLink {
-  agentSlug: string;
-  dir: string;
-  knowledgeDir?: string | null;
-}
+type MemoryLink = { agentSlug: string; dir: string; knowledgeDir?: string | null };
 
 export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
   const {
@@ -48,7 +44,7 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
       slug: string;
       runAs: RunAs | null;
       gid?: number | null;
-      memory?: MemoryLink;
+      memory?: { agentSlug: string; dir: string; knowledgeDir?: string | null };
       /** Start the new branch at the tip of this `agent/` branch of the same mirror, not at the base branch. */
       from?: { branch: string };
     }): Promise<{ branch: string; baseSha: string; checkoutPath: string }> {
@@ -145,7 +141,7 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
       path: string;
       gid: number | null;
       runAs?: RunAs | null;
-      memory?: MemoryLink;
+      memory?: { agentSlug: string; dir: string; knowledgeDir?: string | null };
     }): Promise<{ path: string }> {
       const runAs = o.runAs ?? null;
       await ensureParent(o.path, o.gid);
