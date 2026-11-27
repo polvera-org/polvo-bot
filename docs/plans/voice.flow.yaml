@@ -63,7 +63,7 @@ steps:
     title: "Ticket 2: streaming chat client in `@polvo/router` (port of the spike's upstream.mjs); `FastModel` kernel service provided by the host; spend recorded as `voice`"
     depends_on: ["schema"]
     artifacts: ["packages/router/src/**", "packages/kernel/src/services.ts", "apps/api/src/compose/**"]
-    status: doing
+    status: done
 
   - id: call-sessions
     phase: implement
