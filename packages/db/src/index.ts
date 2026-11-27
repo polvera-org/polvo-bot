@@ -288,6 +288,7 @@ export type {
 export const {
   appendMessage,
   getMessage,
+  getMessageByKey,
   listSessionMessages,
   listQueuedMessages,
   settleQueuedMessage,
