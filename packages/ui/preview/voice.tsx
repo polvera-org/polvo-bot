@@ -110,8 +110,13 @@ function Avatar({ style, seed, size }: { style: CharacterStyle; seed: string; si
 function App() {
   const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
   const [styleId, setStyleId] = useState(params.get("style") ?? "polvo");
-  const [style, setStyle] = useState<CharacterStyle | null>(polvoStyle);
-  const [failed, setFailed] = useState<string | null>(null);
+  // The last style to land (or fail), by id: a stale one shows as loading until the new one lands.
+  const [loaded, setLoaded] = useState<{ id: string; style?: CharacterStyle; error?: string }>({
+    id: polvoStyle.id,
+    style: polvoStyle,
+  });
+  const style = loaded.id === styleId ? (loaded.style ?? null) : null;
+  const failed = loaded.id === styleId ? (loaded.error ?? null) : null;
   const [seed, setSeed] = useState<string>("polvo");
   const [state, setState] = useState<CharacterState>("listening");
   const [emotion, setEmotion] = useState<Emotion | "none">("none");
@@ -124,11 +129,13 @@ function App() {
 
   useEffect(() => {
     let live = true;
-    setStyle(null);
-    setFailed(null);
     getStyle(styleId).then(
-      (s) => live && setStyle(s),
-      (err: unknown) => live && setFailed(String(err)),
+      (s) => {
+        if (live) setLoaded({ id: styleId, style: s });
+      },
+      (err: unknown) => {
+        if (live) setLoaded({ id: styleId, error: String(err) });
+      },
     );
     return () => {
       live = false;
