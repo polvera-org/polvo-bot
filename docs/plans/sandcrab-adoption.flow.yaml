@@ -133,7 +133,7 @@ steps:
     title: "Phase 2: polvo's data and harness volumes become host folders bound at the same path; backup, restore and the installer learn the paths; polvo stays on users. Backup first; the way back to volumes tried"
     depends_on: ["same-path-go"]
     artifacts: ["deploy/workspace/", "docs/research/sandcrab-service.md"]
-    status: doing
+    status: done
 
   - id: runs-live
     phase: verify
@@ -141,7 +141,7 @@ steps:
     title: "Phase 3 on the server: a run of each harness in a sandbox. From inside: another agent's memory folder does not exist, _shared is writable, an address outside the forwards is refused, file owners match users. Memory and time per harness measured; the variable switched back and a run works"
     depends_on: ["same-path"]
     artifacts: ["docs/research/sandcrab-service.md"]
-    status: todo
+    status: doing
 
   - id: docs
     phase: document
