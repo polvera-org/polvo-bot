@@ -77,6 +77,12 @@ export interface SandcrabLauncherOptions {
   umask?: string | null;
   /** Server-side TTL of a sandbox, renewed while the call lives. Default 2 minutes. */
   ttlMs?: number;
+  /**
+   * How long a `sweep` waits for the client to reconnect when the server is down or stopping (a
+   * restart takes a few seconds). Past it the sweep rejects, and its uid counts as not clear.
+   * Default 10 s.
+   */
+  reconnectWaitMs?: number;
 }
 
 export interface SandcrabLauncher extends Launcher {
@@ -87,6 +93,9 @@ export interface SandcrabLauncher extends Launcher {
 }
 
 const DEFAULT_TTL_MS = 120_000;
+const DEFAULT_RECONNECT_WAIT_MS = 10_000;
+/** Answers to a sweep that mean the server is down or stopping: worth asking again once it is back. */
+const RECONNECTING = new Set(["NOT_CONNECTED", "CONNECTION_LOST", "SHUTTING_DOWN"]);
 /** Sandcrab's per-sandbox mount cap, until `ready()` read the server's. */
 const DEFAULT_MAX_MOUNTS = 16;
 
@@ -115,6 +124,59 @@ function groupFor(as: LaunchIdentity, what: string): string {
   return group;
 }
 
+/**
+ * The client's connects (the first one came before the launcher): `count` now, and `since`, true
+ * once the client connected again after `count` was `seen`, false at `until`.
+ */
+function watchConnects(client: SandcrabClient) {
+  let connects = 0;
+  const waiting = new Set<() => void>();
+  client.on("connect", () => {
+    connects += 1;
+    for (const wake of [...waiting]) wake();
+  });
+  return {
+    count: () => connects,
+    since(seen: number, until: number): Promise<boolean> {
+      if (connects !== seen) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const done = (ok: boolean) => {
+          clearTimeout(timer);
+          waiting.delete(wake);
+          resolve(ok);
+        };
+        const wake = () => done(true);
+        const timer = setTimeout(() => done(false), Math.max(0, until - Date.now()));
+        waiting.add(wake);
+      });
+    },
+  };
+}
+
+/**
+ * Destroys the sandboxes with `labels`; true when none is left. A server that is down or stopping
+ * (a restart) is asked again once the client reconnects, for at most `waitMs`: a server that
+ * started again has none of the old process's sandboxes. Past it, rejects with the last answer.
+ */
+async function destroyWhenBack(
+  client: SandcrabClient,
+  connects: ReturnType<typeof watchConnects>,
+  labels: Record<string, string>,
+  waitMs: number,
+): Promise<boolean> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const seen = connects.count();
+    try {
+      return (await client.destroyByLabel(labels)).empty;
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code;
+      if (typeof code !== "string" || !RECONNECTING.has(code)) throw err;
+      if (Date.now() >= until || !(await connects.since(seen, until))) throw err;
+    }
+  }
+}
+
 export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLauncher {
   const { client, local } = o;
   const umask = o.umask === undefined ? DEFAULT_UMASK : o.umask;
@@ -126,6 +188,7 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
   client.on("shutdown", () => {
     serverStops += 1;
   });
+  const connects = watchConnects(client);
   let notReady: string | null = "The Sandcrab launcher has not read the server's capabilities yet.";
   /** Sandbox creates in flight, by group: `sweep` waits for them and stops what they start. */
   const creating = new Map<string, Set<{ swept: boolean; settled: Promise<unknown> }>>();
@@ -210,8 +273,8 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
     const inFlight = [...(creating.get(group) ?? [])];
     for (const e of inFlight) e.swept = true;
     await Promise.all(inFlight.map((e) => e.settled));
-    const r = await client.destroyByLabel({ [LABELS.owner]: o.owner, [LABELS.group]: group });
-    return r.empty;
+    const labels = { [LABELS.owner]: o.owner, [LABELS.group]: group };
+    return destroyWhenBack(client, connects, labels, o.reconnectWaitMs ?? DEFAULT_RECONNECT_WAIT_MS);
   }
 
   async function reap(orphan: { label: string; since: Date }): Promise<ReapResult> {

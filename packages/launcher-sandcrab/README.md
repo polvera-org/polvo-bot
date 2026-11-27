@@ -71,6 +71,11 @@ stopped. The kernel's run error then reads "was lost: its sandbox went away", no
 or "exited without a result (code 0)", on the plain and the duplex (ACP) path alike. A cancel of
 polvo's own keeps the exit it got.
 
+`sweep` destroys a group's sandboxes by label. While the server restarts (not connected, or
+answering `SHUTTING_DOWN`) it waits for the client to reconnect and asks again, for at most
+`reconnectWaitMs` (default 10 s): a server that started again has none of the old process's
+sandboxes. Past the bound it rejects, and the host counts the uid as not clear.
+
 `openSandcrab({ socketPath, template })` connects and checks the server can run polvo's runs: it
 answers, the template's self-test passed (`selftest_on_start`), it mounts folders and forwards
 ports. Otherwise it rejects with `SandcrabStartError`, saying what to check (the service, the

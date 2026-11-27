@@ -75,8 +75,10 @@ export function harnessRunLauncher(sandbox: Launcher, local: Launcher): Launcher
 /**
  * `local`, with the sandboxes of a space's run user in its sweep (review m1): a sweep of a uid of
  * `agentPool` (null: of any run user) destroys that uid's sandboxes too, by `polvo.group`, and is
- * clear only when both are. A server that does not answer counts as not clear: the engine's guard
- * (review N2) and purge then refuse, as for a process that would not stop. Every other call, and
+ * clear only when both are. A server that is restarting is asked again once the client is back
+ * (the adapter waits a few seconds for it); one that still does not answer counts as not clear:
+ * the engine's guard (review N2) and purge then refuse, as for a process that would not stop, and
+ * the space's next run sweeps again before it starts. Every other call, and
  * the sweep of any other uid (a sandbox slot, the sign-in user), is the local launcher's alone.
  */
 export function withSandboxSweep(local: Launcher, sandbox: Launcher, agentPool: UidRange | null): Launcher {
