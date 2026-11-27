@@ -197,6 +197,8 @@ describe.skipIf(!reachable)("calls as sessions", () => {
     // The same agent id cannot exist there, so the session names another space's own agent.
     const stranger = await createAgent(elsewhere, { name: "Stranger", slug: "stranger" });
     const foreign = await createSession(elsewhere, { agentId: stranger.id, originKind: "owner" });
+    // Opened before the count: its first segment is a session too.
+    const ref = await t.engine.threads.open(t.space, agent.id);
     const before = (await listSessions(t.space, { includeArchived: true, limit: 1000 })).length;
     const start = (parentSessionId: string, more: { threadId?: string; sessionId?: string } = {}) =>
       refusal(
@@ -211,7 +213,6 @@ describe.skipIf(!reachable)("calls as sessions", () => {
     expect(isEngineError(await start("00000000-0000-4000-8000-000000000000"), "not_found")).toBe(true);
     expect(isEngineError(await start(foreign.id), "not_found")).toBe(true);
     expect(isEngineError(await start(id), "invalid")).toBe(true);
-    const ref = await t.engine.threads.open(t.space, agent.id);
     expect(isEngineError(await start(id, { threadId: ref.threadId }), "invalid")).toBe(true);
     expect(isEngineError(await start(id, { sessionId: ref.sessionId }), "invalid")).toBe(true);
     expect((await listSessions(t.space, { includeArchived: true, limit: 1000 })).length).toBe(before);
