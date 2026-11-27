@@ -267,6 +267,7 @@ export const {
   listCallSessions,
   listSessionTree,
   endSession,
+  endOpenCallSessions,
   listStaleSessions,
   listSessionWorkspaces,
   deleteSessionWorkspace,

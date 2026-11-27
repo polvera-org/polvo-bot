@@ -220,6 +220,18 @@ export async function endSession(db: Db, id: string): Promise<Session | null> {
   return row ? sessionRow(row, db.kind) : null;
 }
 
+/**
+ * Ends every call session still open (a restart: no call outlives the process). Answers the
+ * sessions it ended.
+ */
+export async function endOpenCallSessions(db: Db): Promise<Session[]> {
+  const at = stamp(db.kind);
+  const rows = await db.all(sql`
+    UPDATE sessions SET ended_at = ${at}, updated_at = ${at}
+    WHERE kind = 'call' AND ended_at IS NULL RETURNING *`);
+  return rows.map((r) => sessionRow(r, db.kind));
+}
+
 export async function listChildSessions(db: Db, parentSessionId: string): Promise<Session[]> {
   const rows = await db.all(sql`
     SELECT * FROM sessions WHERE parent_session_id = ${parentSessionId} ORDER BY created_at, id`);
