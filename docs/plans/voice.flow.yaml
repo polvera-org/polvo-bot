@@ -154,7 +154,7 @@ steps:
     title: "Ticket 13: the 3D `dither` style ported from the spike, loaded only when used; the style picker in the agent editor; 3D assets in `docs/licensing.md`"
     depends_on: ["character-contract", "voice-picker"]
     artifacts: ["packages/character/**", "apps/web/src/routes/agents/editor/**", "docs/licensing.md"]
-    status: doing
+    status: done
 
   - id: hang-up
     phase: implement
