@@ -284,7 +284,7 @@ differs from this page's recommendation; the phases in section 7 are read with t
 | --- | --- | --- | --- |
 | Q1 | What moves first | The harness run, one sandbox per run. Then checks. Then polvo's own commands | Two launch paths for a while; nothing deleted until phase 6 |
 | Q2 | Backend on Linux | Docker | A shared kernel. Right for one owner; not a wall against a kernel exploit |
-| Q3 | Sandbox user | **Changed.** One fixed sandbox user, not the space's pool uid | No uid allow-list in Sandcrab's config. The data folders are re-owned to that user. See the note under this table: this does not fit Q1 as phase 3 is written |
+| Q3 | Sandbox user during the transition | The space's own uid, the one the local launcher uses, through `allow_sandbox_uids` and `allow_sandbox_gids` for 60997 to 62063. The owner first chose one fixed user, then kept the space uids so the move stays gradual and the per-space wall stays up | File owners match the `users` launcher, so both launch paths work side by side and the switch back works. A sandbox can leave a setuid file in a read-write mount, and the host would honour it as that pool uid. Those uids own nothing else. Accepted |
 | Q4 | Mount roots | The data folders by name (`repos`, `checkouts`, `scratch`, `memory`, `agent-home`, `harness-state`, `runs`, `untrusted`) and the harness root read-only. Never the data directory itself | A new top-level data folder needs a line in the server's config |
 | Q5 | Mirrors | One read-only mount per checkout. A fifth extra folder is refused | Four extra folders at most per run |
 | Q6 | How Sandcrab reaches the server | **Changed.** Use a binary already on the server if one has the `server` command. If not, free disk on the server first (merged worktrees, caches, leftover containers, images and volumes from earlier Sandcrab builds), then build there | No build host copy step. Section 2 found only an older binary without `server`, so expect the clean-up and the build. A release with checksums is still needed before anyone else can install |
@@ -295,15 +295,6 @@ differs from this page's recommendation; the phases in section 7 are read with t
 | Q11 | Upgrading Sandcrab | Stop polvo, upgrade, start. No live drain. The owner picks a time with no runs | An upgrade at the wrong time ends the runs in flight |
 | Q12 | Where the adapter lives | **Changed.** Its own package, not the kernel folder | `@polvo/kernel` does not depend on the SDK. The pilot's files move out of `packages/kernel/src/harness/sandcrab/`; the conformance suite stays in the kernel and the new package runs it |
 | Q13 | The design on the pilot branch | It stays the reference for the adapter. Its order, its deployment status and its "not built" lines are replaced by this page | Two documents until the pilot branch lands |
-
-**Q3 against Q1, to settle when the flow is written.** Phase 3 says a sandboxed run keeps the
-space's uid so that file owners match the `users` launcher and the switch back works. With one
-fixed sandbox user that no longer holds: files a sandboxed run writes belong to the fixed user,
-and a run of the old launcher, as the space's uid, may not be able to change them. Two ways to
-keep the gradual move of Q1: re-own the data to the fixed user once, in the phase 2 window, and
-let the old launcher run as that user too until phase 6 (the per-space uid wall is gone during
-the move; the sandbox is the wall for runs, nothing is for checks until phase 4); or keep both
-owners working through a shared group and group-writable folders. The first is simpler.
 
 ## 9. Not verified
 
