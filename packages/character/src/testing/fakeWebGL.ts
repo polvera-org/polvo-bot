@@ -54,7 +54,11 @@ class FakeContext {
   /** Per buffer: what was written at each offset (`bufferData` is offset -1, the whole buffer). */
   private readonly buffers = new Map<number, Map<number, number>>();
   private readonly bound = new Map<number, number>();
-  private readonly uniforms = new Map<string, string>();
+  /** Per program: each uniform's last value. */
+  private readonly uniforms = new Map<number, Map<string, string>>();
+  /** Per attribute index: the buffer `vertexAttribPointer` wired to it. */
+  private readonly attribs = new Map<number, number>();
+  private program = 0;
   private draws: number[] = [];
   private broken = false;
 
@@ -125,6 +129,12 @@ class FakeContext {
   getAttribLocation(_program: Named, name: string) {
     return hashText(name) % 16;
   }
+  useProgram(program: Named | null) {
+    this.program = program ? program.id : 0;
+  }
+  vertexAttribPointer(index: number) {
+    this.attribs.set(index, this.bound.get(this.constant("ARRAY_BUFFER")) ?? 0);
+  }
   bindBuffer(target: number, buffer: Named | null) {
     this.bound.set(target, buffer ? buffer.id : 0);
   }
@@ -151,17 +161,27 @@ class FakeContext {
     if (!location) return;
     const text = valuesText(args);
     if (/NaN|Infinity/.test(text)) this.broken = true;
-    this.uniforms.set(`${location.id}:${location.name ?? ""}`, text);
+    const own = this.uniforms.get(location.id) ?? new Map<string, string>();
+    own.set(location.name ?? "", text);
+    this.uniforms.set(location.id, own);
   }
   clear() {
     this.draws = [];
     this.broken = false;
   }
+  /**
+   * A draw depends on the program in use, its uniforms, the buffers wired to attributes and the
+   * index buffer: nothing another program set, nor a buffer merely bound last.
+   */
   private draw(args: unknown[]) {
-    let h = hashText(valuesText(args));
-    for (const key of [...this.uniforms.keys()].sort())
-      h = hashText(`${key}=${this.uniforms.get(key)}`, h);
-    for (const id of [...this.bound.values()].sort((a, b) => a - b))
+    let h = hashText(`${this.program}|${valuesText(args)}`);
+    const own = this.uniforms.get(this.program) ?? new Map<string, string>();
+    for (const key of [...own.keys()].sort()) h = hashText(`${key}=${own.get(key)}`, h);
+    const used = new Set([
+      ...this.attribs.values(),
+      this.bound.get(this.constant("ELEMENT_ARRAY_BUFFER")) ?? 0,
+    ]);
+    for (const id of [...used].sort((a, b) => a - b))
       h = hashText(`${id}:${this.bufferText(id)}`, h);
     this.draws.push(h);
     this.picture = this.draws.map((d) => d.toString(36)).join(".") + (this.broken ? ";NaN" : "");
