@@ -135,3 +135,21 @@ export async function setMessageCard(db: Db, id: string, card: unknown): Promise
     RETURNING *`);
   return row ? messageRow(row, db.kind) : null;
 }
+
+/**
+ * A thread's messages with a `call` card not carried to the agent yet (voice calls plan §7: the
+ * engine puts each transcript in front of the owner's next message, once), oldest first, across
+ * every segment. JSON access differs: `->>` on Postgres jsonb, `json_extract` on SQLite (where a
+ * JSON `false` reads as 0).
+ */
+export async function listUncarriedCallMessages(db: Db, threadId: string): Promise<Message[]> {
+  const uncarried =
+    db.kind === "pg"
+      ? sql`card->>'kind' = 'call' AND card->>'carried' = 'false'`
+      : sql`json_extract(card, '$.kind') = 'call' AND json_extract(card, '$.carried') = 0`;
+  const rows = await db.all(sql`
+    SELECT * FROM messages
+    WHERE thread_id = ${threadId} AND card IS NOT NULL AND status = 'sent' AND ${uncarried}
+    ORDER BY seq`);
+  return rows.map((r) => messageRow(r, db.kind));
+}

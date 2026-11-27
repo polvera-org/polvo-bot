@@ -26,6 +26,7 @@ import type { Workdir } from "../sessions/workdir.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { RunScope } from "../tools/scope.js";
 import { ownLoginNotice, type AutonomyDecision } from "./autonomy.js";
+import { loadCarriedCalls, markCarried } from "./carried.js";
 import { afterAttempt, callerAgentIdsOf, estimatorOf, priorCostOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 import { CHAT_RUNS_BOUND, COMPUTER_NOTICE } from "./types.js";
@@ -235,10 +236,21 @@ export function createExecuteOps(
     // The agent's computer (design 2): who started the run, asked only with the switch on.
     const computerOrigin =
       config.computerOn === true && !untrusted ? await c.ops.computerOriginOf(a) : null;
+    // Voice calls of the chat not carried to the agent yet (voice calls plan §7): only a run a
+    // person started (the owner, or a channel message) carries them, never an automation, a
+    // helper or news about children. Read once: a fresh-conversation retry carries the same.
+    const carried =
+      a.threadId && !a.helper && !untrusted && (a.origin.kind === "owner" || a.origin.kind === "channel")
+        ? await loadCarriedCalls(space, a.threadId).catch((err: unknown) => {
+            log.warn({ err, runId: run.id }, "could not read the chat's voice calls; the run starts without them");
+            return null;
+          })
+        : null;
     const requestOf = () => {
       // Each attempt is decided again; until then the scope is a standard run's.
       scope.computer = null;
       return c.ops.buildRequest(a, {
+        carried,
         extraEnv,
         guides,
         computerOrigin,
@@ -277,6 +289,11 @@ export function createExecuteOps(
     // Review N1: never started next to a run working without asking; its harness never ran.
     if (built.refused)
       return c.ops.end(a, { state: "failed", endReason: "error", error: built.refused });
+    // Carried once: the cards say so from now, whatever becomes of this run.
+    if (carried)
+      await markCarried(space, carried).catch((err: unknown) =>
+        log.warn({ err, runId: run.id }, "could not mark the chat's voice calls carried"),
+      );
     // Before the harness starts: an autonomous run is never served the `permission` tool, and a
     // run whose agent asks another way is not offered it (review M2).
     scope.autonomous = autonomy.on;
