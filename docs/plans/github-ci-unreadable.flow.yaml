@@ -35,7 +35,7 @@ steps:
     title: "ci.ts: refused workflow runs make the head unknown; ready line and log say Actions: Read"
     depends_on: ["plan-approval"]
     artifacts: ["packages/plugins/github/src/ci.ts", "packages/plugins/github/src/trigger.ts", "packages/plugins/github/test/ci.test.ts", "packages/plugins/github/test/ready.test.ts", "packages/plugins/github/test/trigger.test.ts"]
-    status: doing
+    status: done
 
   - id: settings
     phase: implement
@@ -43,7 +43,7 @@ steps:
     title: "Connection: Actions: Read is needed by the review loop; Settings and the Review entry say so"
     depends_on: ["plan-approval"]
     artifacts: ["packages/plugins/github/src/connection.ts", "packages/shared/src/**", "apps/web/src/routes/settings/GithubConnection.tsx", "apps/web/src/routes/review/**"]
-    status: doing
+    status: done
 
   - id: review
     phase: verify
@@ -51,7 +51,7 @@ steps:
     title: "Review against the acceptance criteria; a red or not-run head with readable runs behaves as before"
     depends_on: ["fold", "settings"]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: live-check
     phase: verify
@@ -59,7 +59,7 @@ steps:
     title: "agent-browser: Settings names the missing permission, light and dark; loop behaviour by the plugin's tests on the check host"
     depends_on: ["fold", "settings"]
     artifacts: []
-    status: todo
+    status: done
 
   - id: docs
     phase: document
