@@ -1,0 +1,29 @@
+# The `polvo` template: an external image, the `base` stage of deploy/workspace/Dockerfile.
+# Installed as /etc/sandcrab/templates/polvo/sandcrab.toml; see deploy/sandcrab/README.md.
+#
+# @IMAGE@ is replaced at install by the image's digest reference on this host
+# (`polvo-isolation@sha256:...`), so a rebuild of the tag does not change what runs. The
+# host-local pin (`sandcrab template pin polvo`) then records the image ID: a spawn is refused
+# if the image under that reference ever changes.
+
+[template]
+name = "polvo"
+version = "0.1.0"
+description = "polvo's runtime without the app: Debian 12, Node, git, the run tools"
+image = "@IMAGE@"
+external = true
+
+# Decision Q8: a starting guess until a real run of each harness is measured (phase 3).
+[resources]
+vcpu = 2
+memory_mb = 2048
+disk_mb = 8192
+
+[workspace]
+workdir = "/workspace"
+
+[network]
+default_policy = "disabled"
+
+[tools]
+tiers = ["core", "process"]
