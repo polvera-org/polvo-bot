@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+### Each harness run in a Sandcrab sandbox of its own (new, opt-in, Linux)
+
+- **`POLVO_ISOLATION=sandcrab`**: everything `users` is, and each harness run of a space (Claude
+  Code, Codex, Cursor, Antigravity) starts in a [Sandcrab](deploy/sandcrab/README.md) sandbox of
+  its own, made at the run's start and destroyed at its end, at a stop and at polvo's shutdown.
+  The sandbox holds only the run's folders: the agent's own memory folder and the space's
+  `_shared`, never another agent's memory, the memory `.git`, the database or the config. The
+  harness CLIs are read-only. No network and no DNS beyond forwards into polvo's own proxies.
+  Tried live on 2026-11-27 with all four harnesses.
+  [docs/security.md](docs/security.md#sandcrab-sandboxes-one-per-harness-run)
+- **No silent fallback.** polvo does not start when the Sandcrab server cannot be reached, refuses
+  it, is incompatible or has no passed self-test. `polvo verify` prints a `Sandcrab:` line;
+  Settings › About says each run starts in a sandbox of its own. A Sandcrab restart ends the runs
+  in flight with one readable error; a polvo restart destroys its own sandboxes (owner label
+  `POLVO_SANDCRAB_OWNER`, which must differ for each stack on one server).
+- **What it does not give**: a Docker container on the host's kernel, not a VM; the agents of a
+  space still share one user and one HOME (sign-ins, CLI state); only harness runs move, polvo's
+  own git, checks, memory commands and sign-ins stay in the workspace container. Checks are next.
+- **Same path for Sandcrab**: `deploy/workspace/compose.sandcrab.yaml`, turned on by the
+  `COMPOSE_FILE` line in `.env`, puts polvo's data and harness CLIs in host folders at
+  `/var/lib/polvo` and `/opt/polvo-harness` instead of volumes; the move and the way back are in
+  [deploy/workspace](deploy/workspace/README.md#same-path-for-sandcrab). `install.sh` does not ship
+  the file yet: copy it by hand.
+- **The Sandcrab service** as a root systemd unit, its config and the `polvo` template:
+  [deploy/sandcrab](deploy/sandcrab/README.md).
+- **Back to `users`** is one line in `.env` and a restart.
+- **An agent's own folder** in the space's HOME, `agent-home/<space>/agents/<agent>/`, named in
+  each trusted run's instructions for clones and downloads, in every mode. Tidiness, not a wall:
+  the agents of a space can open each other's.
+- **New package** `@polvo/launcher-sandcrab`, the only one that imports the Sandcrab SDK (a lint
+  rule holds it). The SDK is a vendored tarball, `vendor/sandcrab-pilot/`, with its SHA-256 and
+  source commit. [packages/launcher-sandcrab](packages/launcher-sandcrab/README.md)
+- **Not tested**: a host reboot, Postgres with the same-path overlay, `install.sh` on a same-path
+  install. Found on the way, not caused by this: `polvo restore` of a SQLite backup fails on
+  volumes and on host folders alike.
+
 ### Agent memory: MEMORY.md in context, a shared folder (new)
 
 - **`MEMORY.md` reaches the agent.** The agent keeps one hub file in its memory folder; polvo
