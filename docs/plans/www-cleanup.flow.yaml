@@ -43,7 +43,7 @@ steps:
     title: "Split www.css into styles/ by the same concerns, same cascade order"
     depends_on: ["structure-src"]
     artifacts: ["apps/www/src/styles/**", "apps/www/src/main.tsx", "apps/www/test/tokens.test.ts"]
-    status: doing
+    status: done
 
   - id: review
     phase: verify
@@ -51,7 +51,7 @@ steps:
     title: "Review: moves only, no markup/class/copy change, imports one-way, checks green"
     depends_on: ["structure-css"]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: live-check
     phase: verify
@@ -59,7 +59,7 @@ steps:
     title: "agent-browser on :4400: every section, hero demo taken over, light and dark, before/after screenshots"
     depends_on: ["structure-css"]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: docs
     phase: document
