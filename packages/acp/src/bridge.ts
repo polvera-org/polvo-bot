@@ -8,6 +8,7 @@
 // Options are picked by `kind` only, never by id, and an "always" option is never chosen: polvo
 // keeps its own rules, the agent must not keep one.
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { clip, isRecord } from "@polvo/base";
 import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
@@ -57,16 +58,50 @@ function namesPath(text: string, name: string): boolean {
   return new RegExp(`(^|[\\\\/\\s"'=:(\`])${escape(bare)}($|[\\\\/\\s"';)\`])`).test(text);
 }
 
-/** Every string a request carries that could be a path or a command. */
-function stringsOf(view: ToolCallView, input: Record<string, unknown>): string[] {
+/** How deep, and over how many values, the walks below look before they give up (and fail closed). */
+const WALK_MAX_DEPTH = 32;
+const WALK_MAX_NODES = 20_000;
+
+/**
+ * Visits every value under `root`, at any depth, with the key it sits under (an array's items take
+ * the array's key; an object's keys are visited as strings too, under the key `""`). False when the
+ * walk stopped at its bounds before seeing everything.
+ */
+function walk(root: unknown, visit: (key: string, value: unknown) => void): boolean {
+  let nodes = 0;
+  const go = (key: string, v: unknown, depth: number): boolean => {
+    if (++nodes > WALK_MAX_NODES || depth > WALK_MAX_DEPTH) return false;
+    if (Array.isArray(v)) return v.every((x) => go(key, x, depth + 1));
+    if (isRecord(v))
+      return Object.entries(v).every(([k, x]) => {
+        visit("", k);
+        return go(k, x, depth + 1);
+      });
+    visit(key, v);
+    return true;
+  };
+  return go("", root, 0);
+}
+
+/** The request's own tool call, as the agent sent it. */
+const rawCall = (i: BridgeInput): Record<string, unknown> =>
+  isRecord(i.params.toolCall) ? i.params.toolCall : {};
+
+/**
+ * Every string a request carries that could be a path or a command, at any depth, keys included,
+ * and the path of every diff (review S1). Null when a walk hit its bounds before seeing everything.
+ */
+function stringsOf(view: ToolCallView, input: Record<string, unknown>, raw: unknown): string[] | null {
   const out: string[] = [view.title];
   for (const l of view.locations ?? []) out.push(l.path);
   if (view.diff) out.push(view.diff.path);
-  for (const source of [view.rawInput ?? {}, input])
-    for (const v of Object.values(source)) {
+  out.push(...(view.diffPaths ?? []));
+  for (const source of [view.rawInput ?? {}, input, raw]) {
+    const whole = walk(source, (_k, v) => {
       if (typeof v === "string") out.push(v);
-      else if (Array.isArray(v)) out.push(...v.filter((x): x is string => typeof x === "string"));
-    }
+    });
+    if (!whole) return null;
+  }
   return out;
 }
 
@@ -77,6 +112,7 @@ const UNASKED_KINDS = new Set(["edit", "delete", "move"]);
 function pathsOf(profile: AcpProfile, view: ToolCallView): string[] {
   const out = (view.locations ?? []).map((l) => l.path);
   if (view.diff) out.push(view.diff.path);
+  out.push(...(view.diffPaths ?? []));
   out.push(...(profile.unaskedWrites?.paths?.(view) ?? []));
   return out;
 }
@@ -99,7 +135,10 @@ export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: T
 /** The control file a request names, or null (design §4.3 step 4: a string check, nothing more). */
 function controlFileNamed(i: BridgeInput, view: ToolCallView, input: Record<string, unknown>): string | null {
   const names = [...i.profile.controlFiles, ...ALWAYS_CONTROL];
-  for (const s of stringsOf(view, input)) {
+  const strings = stringsOf(view, input, rawCall(i));
+  // A request too big or too deep to read whole is refused, as if it named a control file.
+  if (!strings) return "more than polvo can read";
+  for (const s of strings) {
     if (s.includes(i.req.runDir)) return "polvo's run folder";
     const hit = names.find((n) => namesPath(s, n));
     if (hit) return hit;
@@ -123,38 +162,129 @@ function insideAny(paths: string[], roots: string[], cwd: string): boolean {
   return paths.every((p) => p !== "" && rs.some((r) => insideRoot(r, resolve(cwd, p))));
 }
 
+/** Keys whose value names a file: `file_path`, `Path`, `uri`, `destination`, `move_path`, `to`. */
+const PATH_KEY = /path|file|dir|dest|target|source|uri|location|move|rename|^(to|from)$/i;
+/** Keys whose value is text, never a path to check: `file_text`, `newText`, `content`, `command`. */
+const TEXT_KEY = /text|content|string|body|diff|patch|summary|description|title|command|pattern|query/i;
+/** Keys that name where a file goes: a move or rename, never allowed unasked (review S1). */
+const MOVE_KEY = /move|rename|dest|^to$|^new_?(path|name|file)/i;
+
+/** Keys whose value is a patch or a diff: the files it names are read off its headers. */
+const PATCH_KEY = /patch|diff/i;
+
 /**
- * Paths a request's raw input names besides its locations: string fields whose key reads as a path
- * (`file_path`, `Path`, `destination`, not `file_text`), and the keys of a `changes` map (a patch over many files).
- * Each must be inside too, so a call whose locations list only some of its files is still asked.
+ * The files a patch names: apply_patch headers (`*** Update File: x`, `*** Move to: y`) and unified
+ * diff headers (`--- a/x`, `+++ b/x`, the `a/` `b/` prefixes kept: such a path is resolved against
+ * the cwd, so it is asked unless it is literally inside). A move anywhere is reported.
  */
-function rawPaths(raw: Record<string, unknown>): string[] {
-  const out: string[] = [];
-  for (const [k, v] of Object.entries(raw)) {
-    if (k === "changes" && isRecord(v)) out.push(...Object.keys(v));
-    else if (/path|file|dest|target|source/i.test(k) && !/text|content/i.test(k)) {
-      if (typeof v === "string") out.push(v);
-      else if (Array.isArray(v)) out.push(...v.filter((x): x is string => typeof x === "string"));
+function patchPaths(text: string): { paths: string[]; moves: boolean } {
+  const paths: string[] = [];
+  let moves = false;
+  for (const line of text.split("\n")) {
+    const file = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line);
+    if (file) paths.push(asPath(file[1]!.trim()));
+    if (/^\*\*\* Move to:/.test(line) || /^rename (from|to) /.test(line)) moves = true;
+    const header = /^(?:\+\+\+|---) (.+)$/.exec(line);
+    if (header) {
+      const name = header[1]!.split("\t")[0]!.trim();
+      if (name !== "/dev/null") paths.push(asPath(name));
     }
   }
+  return { paths, moves };
+}
+
+/** A path as the rule compares it: a `file:` URI as its path; "" (never inside) for anything else odd. */
+function asPath(s: string): string {
+  if (s.includes("\0")) return "";
+  if (/^file:/i.test(s)) {
+    try {
+      return fileURLToPath(s);
+    } catch {
+      // ignore: a `file:` URI with a host or a bad escape is not a path here, so it is never inside
+      return "";
+    }
+  }
+  // Another scheme, a home-relative path or a Windows drive: nothing this rule can resolve.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) || s.startsWith("~") || /^[a-z]:[\\/]/i.test(s)) return "";
+  return s;
+}
+
+/**
+ * Every path a request names, from its locations, every diff, and its raw input and the request's
+ * input walked at any depth (review S1): strings under a path-like key, the keys of a `changes` map
+ * (a patch over many files), and any other string outside text that looks like a path. "" for
+ * something path-like this rule cannot resolve (another URI scheme, a number under a path key, a
+ * location with no path, a walk that hit its bounds), which is never inside. Null when the request
+ * moves or renames a file anywhere: never allowed unasked.
+ */
+function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): string[] | null {
+  const raw = rawCall(i);
+  const out = pathsOf(i.profile, view);
+  let moves = false;
+  const collect = (source: unknown) => {
+    const whole = walk(source, (key, v) => {
+      if (v === null || v === undefined || v === "") return;
+      // An object's key: a path only in a `changes` map (`changesKeys`).
+      if (key === "") return;
+      if (MOVE_KEY.test(key) && !TEXT_KEY.test(key)) moves = true;
+      const pathKey = PATH_KEY.test(key) && !TEXT_KEY.test(key);
+      if (typeof v === "string" && PATCH_KEY.test(key)) {
+        const named = patchPaths(v);
+        if (named.moves) moves = true;
+        out.push(...named.paths);
+      } else if (typeof v === "string") {
+        if (pathKey || (!TEXT_KEY.test(key) && /^(\/|~|file:)/i.test(v))) out.push(asPath(v));
+      } else if (pathKey) out.push("");
+    });
+    if (!whole) out.push("");
+    out.push(...changesKeys(source));
+  };
+  for (const source of [view.rawInput ?? {}, request.input]) collect(source);
+  // The request's own tool call: every location must name a path (or a `file:` URI).
+  collect({ content: raw.content, rawInput: raw.rawInput ?? raw.raw_input });
+  if (Array.isArray(raw.locations))
+    for (const l of raw.locations) {
+      const at = isRecord(l) ? (typeof l.path === "string" ? l.path : l.uri) : undefined;
+      out.push(typeof at === "string" ? asPath(at) : "");
+    }
+  return moves ? null : out;
+}
+
+/** The keys of every `changes` map under `source`, at any depth: each is a file the patch touches. */
+function changesKeys(source: unknown): string[] {
+  const out: string[] = [];
+  const whole = walk(source, () => {});
+  if (!whole) return [""];
+  const go = (v: unknown, depth: number) => {
+    if (depth > WALK_MAX_DEPTH) return;
+    if (Array.isArray(v)) v.forEach((x) => go(x, depth + 1));
+    else if (isRecord(v))
+      for (const [k, x] of Object.entries(v)) {
+        if (k === "changes" && isRecord(x)) out.push(...Object.keys(x).map(asPath));
+        go(x, depth + 1);
+      }
+  };
+  go(source, 0);
   return out;
 }
 
 /**
  * Whether a file change touches only the agent's own folders (agent memory design 2.6): an edit or
  * delete, not a polvo tool, whose every path is inside `req.memoryDir` or the space's shared
- * folder `req.knowledgeDir` (design 3.1). A lexical check: paths are
- * resolved against the session's cwd (`req.workdir`) with `..` folded, nothing read from the disk
- * (this layer never touches it), so a link inside the folder is not followed. The memory link in
- * the checkout (`.polvo/memory/<agent>/`) is not mapped: the request does not carry the agent's
- * slug, so such a path is asked as before. Null `memoryDir` and `knowledgeDir` (an untrusted
- * run): never.
+ * folder `req.knowledgeDir` (design 3.1). Fails closed (review S1): every path the request names,
+ * at any depth, must be inside, a move or rename anywhere is asked, and so is anything path-like
+ * that cannot be resolved. A lexical check: paths are resolved against the session's cwd
+ * (`req.workdir`) with `..` folded, nothing read from the disk (this layer never touches it), so a
+ * link inside the folder is not followed. The memory link in the checkout
+ * (`.polvo/memory/<agent>/`) is not mapped: the request does not carry the agent's slug, so such a
+ * path is asked as before. Null `memoryDir` and `knowledgeDir` (an untrusted run): never.
  */
 function ownFoldersOnly(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): boolean {
   if (!ROOTED_KINDS.has(view.kind) || i.profile.appTool(view)) return false;
   const roots = [i.req.memoryDir, i.req.knowledgeDir].filter((d): d is string => !!d);
-  const paths = [...pathsOf(i.profile, view), ...rawPaths(view.rawInput ?? {}), ...rawPaths(request.input)];
-  return insideAny(paths, roots, i.req.workdir);
+  if (roots.length === 0) return false;
+  const paths = rootedPaths(i, view, request);
+  return paths !== null && insideAny(paths, roots, i.req.workdir);
 }
 
 function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): Decision | null {

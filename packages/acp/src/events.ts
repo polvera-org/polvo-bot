@@ -61,6 +61,12 @@ function diffOf(content: unknown): ToolCallView["diff"] | undefined {
   return undefined;
 }
 
+/** The path of every `diff` content of a tool call; "" for one whose path is not a string. */
+function diffPathsOf(content: unknown): string[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((c) => (isRecord(c) && c.type === "diff" ? [str(c.path) ?? ""] : []));
+}
+
 /** `prev` with the fields `raw` carries (a tool_call, a tool_call_update, a request's toolCall). */
 export function mergeView(prev: ToolCallView | undefined, raw: Record<string, unknown>): ToolCallView {
   const view: ToolCallView = prev
@@ -81,6 +87,8 @@ export function mergeView(prev: ToolCallView | undefined, raw: Record<string, un
   }
   const diff = diffOf(raw.content);
   if (diff) view.diff = diff;
+  const diffPaths = diffPathsOf(raw.content);
+  if (diffPaths.length) view.diffPaths = [...new Set([...(prev?.diffPaths ?? []), ...diffPaths])];
   return view;
 }
 

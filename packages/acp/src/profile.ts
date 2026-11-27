@@ -92,7 +92,13 @@ export interface ToolCallView {
   /** A non-standard field some agents send (Antigravity). */
   name?: string;
   locations?: { path: string }[];
+  /** The first diff of the call, for the owner's card. */
   diff?: { path: string; oldText?: string; newText: string };
+  /**
+   * The path of every diff the call carried, across its updates; "" for a diff with no usable
+   * path. For the bridge's rules, which must see every file a call changes (review S1).
+   */
+  diffPaths?: string[];
 }
 
 /** What the owner reads about a JSON-RPC error, and whether a fresh attempt could help. */
