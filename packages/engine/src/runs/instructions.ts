@@ -28,6 +28,17 @@ export const SHARED_LINE = [
   `List each new file in INDEX.md in that folder, one line saying what is in it. The folder's file list and INDEX.md are given to you at the start of each conversation; keep INDEX.md under ${SHARED_INDEX_MAX_LINES} lines.`,
 ].join(" ");
 
+/**
+ * What the agent is told about its own folder in the space's HOME (sandcrab adoption Q9). It is
+ * kept apart from the other agents' folders by convention only: they run as the same user.
+ */
+export const agentDirLine = (dir: string): string =>
+  [
+    `Your own folder in this space's home folder is ${dir}/.`,
+    "Keep there what you leave outside your current directory and your memory, such as clones and downloads.",
+    "The other agents of this space can open it, so do not keep anything private there.",
+  ].join(" ");
+
 /** The time line: per run, so it goes in the context, never the instructions. */
 export const nowLine = (p: { now: Date; timezone: string }): string =>
   `Now: ${p.now.toISOString()} (the owner's time zone is ${p.timezone}).`;
@@ -46,6 +57,8 @@ export function runInstructions(p: {
   memoryDir?: string | null;
   /** The space's shared knowledge folder, absolute. Null or absent: not mentioned. */
   knowledgeDir?: string | null;
+  /** The agent's own folder in the space's HOME, absolute. Null or absent: not mentioned. */
+  agentDir?: string | null;
   /** The app tools this run is offered, by name. */
   tools?: readonly string[];
   /**
@@ -83,6 +96,7 @@ export function runInstructions(p: {
     lines.push(
       `The shared folder of this space is ${p.knowledgeDir}/ (linked into your current directory as .polvo/memory/_shared/; use the full path with your file tools). ${SHARED_LINE}`,
     );
+  if (p.agentDir) lines.push(agentDirLine(p.agentDir));
   lines.push("Use .polvo/scratch/ for temporary files.");
   if (p.computer) lines.push(COMPUTER_LINES);
   else

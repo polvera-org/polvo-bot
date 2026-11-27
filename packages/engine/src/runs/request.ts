@@ -242,6 +242,20 @@ export function createRequestOps(
       untrusted && config.isolation === "users"
         ? await freshHome(rt, x.runId)
         : await spaces.ensureHome(rt);
+    // The agent's own folder in the space's HOME (sandcrab adoption Q9): tidiness, not a wall, as
+    // every agent of the space runs as the same user (`ensureAgentDir`). Never for an untrusted
+    // run. One that cannot be made is left out; the run goes on without it.
+    const agentDir = untrusted
+      ? null
+      : await workspaces
+          .ensureAgentDir({ home, agentSlug: a.agent.slug, runAs: rt.runAs, gid: rt.gid })
+          .catch((err: unknown) => {
+            log.warn(
+              { runId: x.runId, err },
+              "the agent's folder in the space's HOME could not be made",
+            );
+            return null;
+          });
     const runDir = spaces.paths(rt).runDir(x.runId);
     // S-03: the harness group may enter the run folder but not list it; the files in it are the
     // run user's alone (the harness writes them 0600).
@@ -534,6 +548,7 @@ export function createRequestOps(
             hasTools: mcp !== null,
             memoryDir,
             knowledgeDir,
+            agentDir,
             tools,
             ...(computer ? { computer: true } : {}),
           }),
