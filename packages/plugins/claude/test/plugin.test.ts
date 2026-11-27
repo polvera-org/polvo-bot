@@ -268,6 +268,47 @@ describe("claude plugin", () => {
     }
   });
 
+  it("development: the space's shared folder gets the agent folder's sandbox entries", async () => {
+    const home = mkdtempSync(join(tmpdir(), "polvo-fake-home-"));
+    const data = join(home, ".polvo-dev");
+    const memoryRoot = join(data, "memory", "abcd");
+    const dirs = {
+      workdir: join(data, "scratch", "abcd", "s1"),
+      home: join(data, "agent-home", "abcd"),
+      runDir: join(data, "runs", "r1"),
+      memoryDir: join(memoryRoot, "scout"),
+      knowledgeDir: join(memoryRoot, "_shared"),
+    };
+    for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
+    try {
+      const { p, settings } = await prepared({
+        env: { POLVO_ISOLATION: "none", HOME: home, USER: "dev" },
+        req: dirs,
+      });
+      const fs = settings.sandbox!.filesystem;
+      expect(fs.allowRead).toContain(dirs.knowledgeDir);
+      expect(fs.allowWrite).toEqual([
+        dirs.workdir,
+        dirs.memoryDir,
+        dirs.knowledgeDir,
+        sandboxCacheRoot(dirs),
+      ]);
+      expect(fs.denyWrite).toContain(join(dirs.knowledgeDir, ".claude"));
+      expect(fs.denyWrite).toContain(join(dirs.knowledgeDir, ".git"));
+      for (const list of [fs.allowRead!, fs.allowWrite!])
+        expect(list.filter((x) => x === memoryRoot || x.startsWith(memoryRoot + sep))).toEqual([
+          dirs.memoryDir,
+          dirs.knowledgeDir,
+        ]);
+      const allow = p.argv.slice(p.argv.indexOf("--allowedTools") + 1);
+      expect(allow).toEqual(
+        expect.arrayContaining([`Read(/${dirs.knowledgeDir}/**)`, `Edit(/${dirs.knowledgeDir}/**)`]),
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("development: an extra folder gets the checkout's sandbox entries", async () => {
     const home = mkdtempSync(join(tmpdir(), "polvo-fake-home-"));
     const data = join(home, ".polvo-dev");
