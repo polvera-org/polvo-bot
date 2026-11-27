@@ -84,13 +84,20 @@ export function voiceRoutes(app: ZApp, ctx: VoiceRouteContext): void {
           req.log.info({ reason: check.reason }, "voice request refused: no valid key");
           throw new ApiError("unauthenticated", "A valid voice key is required.");
         }
+        try {
+          await deps.kernel.services.maybe(Audit)?.write(check.space, {
+            actor: { kind: "system" },
+            action: "voice.key_used",
+            target: check.keyId,
+            detail: { conversationId: conversationIdOf(req) },
+          });
+        } catch (err) {
+          // The space is closing or gone (its scope outlived it by a moment): nothing to answer
+          // for, so the same 401 as an unknown key, never a 500.
+          req.log.warn({ err, spaceId: check.space.id }, "voice request refused: the audit row could not be written");
+          throw new ApiError("unauthenticated", "A valid voice key is required.");
+        }
         req.space = check.space;
-        await deps.kernel.services.maybe(Audit)?.write(check.space, {
-          actor: { kind: "system" },
-          action: "voice.key_used",
-          target: check.keyId,
-          detail: { conversationId: conversationIdOf(req) },
-        });
       },
     },
     async (req, reply) => {

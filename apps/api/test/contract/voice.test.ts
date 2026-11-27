@@ -5,9 +5,10 @@
 // plugin is left out of this stack). A second stack runs the real Voice calls plugin with the
 // kernel's fake fast model: a registered call's turn goes through the talker end to end. A third
 // stack without POLVO_VOICE_URL shows the listener does not start and the app is as before.
+import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 
-import { getSpace, listAudit } from "@polvo/db";
+import { getSpace, listAudit, schemaNameForSpace } from "@polvo/db";
 import { VoiceControl, VoiceKeys, createVoiceKey, rotateVoiceKey } from "@polvo/kernel";
 import type { Disposable, SpaceRef, VoiceReply } from "@polvo/kernel";
 import { createFakeFastModel, createFakeVoiceControl, createMemoryVoiceKeys } from "@polvo/kernel/testing";
@@ -214,6 +215,25 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ actorKind: "system", target: keyId });
     expect(JSON.stringify(rows)).not.toContain(key);
+  });
+
+  it("answers 401, not 500, when the audit row cannot be written (the key's space is gone)", async () => {
+    const id = randomUUID();
+    const gone: SpaceRef = { ...space, id, schemaName: schemaNameForSpace(id), slug: "gone" };
+    const made = createVoiceKey();
+    await keys.put(gone, made.entry);
+    const lines = logLines.length;
+    try {
+      control.open(id, CONVERSATION);
+      await expectError(await call({ key: made.key }), 401, "unauthenticated");
+      expect(control.requests.some((r) => r.space.id === id)).toBe(false);
+      const logged = logLines.slice(lines).join("");
+      expect(logged).toContain("the audit row could not be written");
+      expect(logged).not.toContain(made.key.slice(-43));
+    } finally {
+      control.end(id, CONVERSATION);
+      keys.entries.delete(id);
+    }
   });
 
   it("refuses a body over 1 MiB with 413, and reads none without a good key", async () => {
