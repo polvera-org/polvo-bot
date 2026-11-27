@@ -1,6 +1,7 @@
 // "Ready to merge" waits for GitHub CI on the very head (github-loop design §3.3): pending, red and
 // unreadable CI hold it back; green (or no CI at all) lets it through, and the comment says so. A
 // source that could not be read while another was does not hold it back; the comment names it.
+// The workflow runs are the exception: a head whose runs could not be read is unknown, never ready.
 import { getGhPr, insertGhRun, saveGhChecks, seeGhPr, setGhPrCi, type GhRun } from "@polvo/db/github";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -75,6 +76,34 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs", "statuses"] } };
     expect(await sayReady(w.scope, review)).toBe(false);
     expect(comments()).toHaveLength(0);
+  });
+
+  // Issue #57: Commit statuses: Read without Actions: Read. The statuses are read, the runs are
+  // not: the head is never called ready on the statuses alone, empty or green.
+  it("holds back when the workflow runs are refused, with the statuses empty or green", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "none" };
+    expect(await sayReady(w.scope, review)).toBe(false);
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "success" }] } };
+    expect(await sayReady(w.scope, review)).toBe(false);
+    // The check runs refused too, as for every fine-grained token.
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "success" }], denied: ["runs"] } };
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(comments()).toHaveLength(0);
+    expect(await readySha()).toBeNull();
+    // With Actions: Read the same head is ready.
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()[0]!.body).toContain("CI: green (2 jobs). polvo could not read the check runs: the GitHub token has no access to them.");
+  });
+
+  it("holds back when the workflow runs fail another way (404)", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.failNext.push({ prefix: `/repos/${REPO}/actions/runs`, status: 404, count: 1 });
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(comments()).toHaveLength(0);
+    // Read the next time: ready.
+    expect(await sayReady(w.scope, review)).toBe(true);
   });
 
   it("says ready on green, with the CI line before the marker", async () => {

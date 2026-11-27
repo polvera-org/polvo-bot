@@ -45,8 +45,9 @@ import { isGithubError, type GhPull } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
 import { shortError } from "./common.js";
 import { answersWaitForCi, pausedWork } from "./ci-pause.js";
-import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
+import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, unreadWords, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
+import { ACTIONS_READ } from "./loop.js";
 import { dueAnswers, readAnswers } from "./questions.js";
 import { dayOf, nextMidnight } from "./store.js";
 import { readFailed } from "./reads.js";
@@ -373,8 +374,12 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
   if (!(same && pr.ciState === "red")) {
     ci = await ciOfHead(s, pr.fullName, head, pr.firstSeenHeadAt, pr.number);
     if (ci.state === "unknown") {
-      // Not pending: the token cannot read CI. Said in the log and on the loop entry; read again slowly.
-      s.ctx.log.warn({ repo: pr.fullName, pr: pr.number, sha: head, unreadable: ci.unreadable ?? [] }, "github: CI unreadable, token lacks Actions: Read or Commit statuses: Read");
+      // Not pending: the token cannot read the workflow runs. Said in the log and on the loop
+      // entry; read again slowly. Never ready, fixed or re-run, whatever the statuses say.
+      s.ctx.log.warn(
+        { repo: pr.fullName, pr: pr.number, sha: head, unreadable: ci.unreadable ?? [], unread: ci.unread ?? [] },
+        `github: CI unreadable, the review loop waits for this head. ${unreadWords(ci.unread)} Give the token ${ACTIONS_READ}.`,
+      );
       await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS), ciUnread: unreadToStore(ci) });
       return;
     }

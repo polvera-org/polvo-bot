@@ -1,8 +1,10 @@
 // GitHub CI as input and gate (github-loop design §3.1). What the PR's head looks like on GitHub:
 // its Actions runs first (the token's Actions read), check runs and commit statuses as a
-// supplement (a fine-grained token may not read check runs). `unknown` only when no source could
-// be read. A source that could not be read while others were is kept (`unread`): the state is
-// what the rest says, and the ready comment and the Review page say what was not read. A head whose
+// supplement (a fine-grained token may not read check runs). `unknown` when the workflow runs
+// could not be read (or nothing could): the review loop needs the token's Actions: Read, and a
+// head whose runs it cannot see is never green, red or without CI, whatever the statuses say.
+// Check runs or statuses that could not be read while the runs were are kept (`unread`): the state
+// is what the rest says, and the ready comment and the Review page say what was not read. A head whose
 // failed jobs GitHub never started (no runner, no step: an account whose Actions billing failed) is
 // `not_run`, not red: there is nothing to re-run or fix until someone pays and re-runs. A failed job's log is attacker-controlled text (the PR's code prints it): it reaches a
 // model only through `ciFailuresPrompt`, ANSI-stripped, redacted, cut to its failure lines and
@@ -14,7 +16,7 @@ import { z } from "zod";
 
 import { isGithubError, type GhActionsJob, type GhActionsRun, type GhCheckRun, type GithubApi, type GithubError } from "./api.js";
 import { JOB_LOG_BYTES, JOB_LOG_TIMEOUT_MS } from "./log-hosts.js";
-import { CI_NOT_RUN } from "./loop.js";
+import { CI_NOT_RUN, CI_UNREADABLE } from "./loop.js";
 import { stripAnsi, tailBytes } from "./checks.js";
 import { readFailed, unreadableAs, type ReadAt } from "./reads.js";
 import { learnOrLog, withApi, type Scope } from "./scope.js";
@@ -40,10 +42,11 @@ export interface CiState {
    * `pending`: something still runs (or is queued). `red`: everything finished and something
    * failed. `not_run`: everything finished, and every failed job is one GitHub never started
    * (`neverStarted`). `green`: everything finished and nothing failed. `none`: the head has no CI
-   * at all. `unknown`: the token could read none of the sources.
+   * at all. `unknown`: the workflow runs could not be read (or no source could), so nothing is
+   * said of the head: check runs and statuses alone never make it green, red or `none`.
    */
   state: CiStateName;
-  /** Failed jobs known so far (also while `pending`). */
+  /** Failed jobs known so far (also while `pending`; while `unknown`, the failed checks and statuses that were read). */
   failed: CiJob[];
   /** Some workflow run of this head is on its second attempt or later. */
   reran: boolean;
@@ -162,7 +165,10 @@ const isActions = (c: GhCheckRun) => c.app?.slug === "github-actions";
 /**
  * One state from what could be read (`null`: unreadable). Actions runs stand for their own check
  * runs, so those are skipped when the runs were read. `failedJobs` are the failed jobs of the
- * finished failed runs, read by the caller.
+ * finished failed runs, read by the caller. Runs that could not be read make it `unknown`, whatever
+ * the check runs and statuses say: only the Actions jobs tell a job GitHub never started from a red
+ * one, and an empty list of statuses is no proof of a head without CI. `failed` and `total` still
+ * count what was read.
  */
 export function foldCi(o: {
   runs: GhActionsRun[] | null;
@@ -170,8 +176,6 @@ export function foldCi(o: {
   checkRuns: GhCheckRun[] | null;
   statuses: { state: string; context?: string | undefined; target_url?: string | null | undefined }[] | null;
 }): CiState {
-  if (o.runs === null && o.checkRuns === null && o.statuses === null)
-    return { state: "unknown", failed: [], reran: false, total: 0 };
   const runs = o.runs ? latestRuns(o.runs) : [];
   const checks = (o.checkRuns ?? []).filter((c) => o.runs === null || !isActions(c));
   const statuses = o.statuses ?? [];
@@ -192,6 +196,7 @@ export function foldCi(o: {
     checks.some((c) => c.status !== "completed") ||
     statuses.some((st) => st.state === "pending");
   const total = runs.length + checks.length + statuses.length;
+  if (o.runs === null) return { state: "unknown", failed, reran, total };
   if (running) return { state: "pending", failed, reran, total };
   // Red only when something failed for real: jobs GitHub never started are `not_run`.
   if (failed.length) return { state: failed.every((j) => j.notStarted) ? "not_run" : "red", failed, reran, total };
@@ -360,7 +365,8 @@ export function unreadWords(unread: readonly CiUnread[] | undefined): string {
 
 /**
  * The ready comment's CI line (github-loop design §3.3). A source that could not be read is named:
- * the state is what the others said, and "none" is only none found.
+ * the state is what the others said, and "none" is only none found. `unknown` is never ready; its
+ * line says what the loop waits for (`CI_UNREADABLE`), then what else was not read.
  */
 export function ciReadyLine(ci: CiState): string {
   const unread = unreadWords(ci.unread);
@@ -368,6 +374,10 @@ export function ciReadyLine(ci: CiState): string {
   if (ci.state === "green") return `CI: green (${ci.total} job${ci.total === 1 ? "" : "s"}).${tail}`;
   if (ci.state === "none") return unread ? `CI: none found on this head.${tail}` : "CI: none on this head.";
   if (ci.state === "not_run") return `CI: not run. ${CI_NOT_RUN}${tail}`;
+  if (ci.state === "unknown") {
+    const others = unreadWords(ci.unread?.filter((u) => u.source !== "workflow runs"));
+    return `CI: unknown. ${CI_UNREADABLE}${others ? ` ${others}` : ""}`;
+  }
   return `CI: ${ci.state}.${tail}`;
 }
 

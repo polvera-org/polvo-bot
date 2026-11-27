@@ -2,6 +2,8 @@
 // nothing stored but `gh_runs.attempts_max` / `rounds_max`. Pure, so the precedence is testable.
 import type { GhPr, GhQuestion, GhRun } from "@polvo/db/github";
 
+import { PERMISSION_NAMES } from "./connection.js";
+
 /** What the loop waits on, first match wins (see `loopOf`). */
 export type LoopWait = "sync" | "review" | "fix" | "answer" | "ci" | "ready" | "owner" | "idle";
 
@@ -18,8 +20,14 @@ export interface LoopState {
   fixesPaused: boolean;
 }
 
-/** The loop entry's CI line when no CI source could be read. */
-export const CI_UNREADABLE = "CI unreadable — token lacks Actions: Read";
+/** The permission the review loop needs to read a head's workflow runs, as GitHub's token page names it. */
+export const ACTIONS_READ = `${PERMISSION_NAMES.actions}: Read`;
+
+/**
+ * The loop entry's CI line when the head's workflow runs could not be read (`unknown` in `ci.ts`):
+ * what the loop waits for, and the permission to grant.
+ */
+export const CI_UNREADABLE = `The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has ${ACTIONS_READ}.`;
 
 /** CI in words when GitHub started none of the head's failed jobs (`not_run` in `ci.ts`). */
 export const CI_NOT_RUN =

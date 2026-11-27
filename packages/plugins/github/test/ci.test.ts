@@ -121,14 +121,50 @@ describe("ci: one state from what could be read", () => {
       statuses: [],
     });
     expect(ci.failed.map((f) => f.name)).toEqual(["lint-bot"]);
-    // Without the runs, the Actions check runs are the only word on them.
+    // Without the runs, the Actions check runs are counted, but they do not make the head red.
     const noRuns = foldCi({ runs: null, failedJobs: [], checkRuns: [{ name: "test", app: { slug: "github-actions" }, status: "completed", conclusion: "failure" }], statuses: null });
-    expect(noRuns.state).toBe("red");
+    expect(noRuns.state).toBe("unknown");
+    expect(noRuns.failed.map((f) => f.name)).toEqual(["test"]);
   });
 
-  it("unknown only when no source could be read; none when the head has no CI", () => {
-    expect(foldCi({ runs: null, failedJobs: [], checkRuns: null, statuses: null }).state).toBe("unknown");
+  it("unknown when no source could be read; none when the head has no CI", () => {
+    expect(foldCi({ runs: null, failedJobs: [], checkRuns: null, statuses: null })).toEqual({ state: "unknown", failed: [], reran: false, total: 0 });
     expect(foldCi({ runs: [], failedJobs: [], checkRuns: null, statuses: null }).state).toBe("none");
+  });
+
+  // Issue #57: a token with Commit statuses: Read and no Actions: Read. Only the Actions jobs tell
+  // a job GitHub never started from a red one, so nothing is said of a head whose runs are unseen.
+  it("unknown whenever the workflow runs could not be read, whatever the check runs and statuses say", () => {
+    const noRuns = (o: Partial<Parameters<typeof foldCi>[0]>) => foldCi({ runs: null, failedJobs: [], checkRuns: null, statuses: [], ...o });
+    // Nothing found: not `none`.
+    expect(noRuns({})).toEqual({ state: "unknown", failed: [], reran: false, total: 0 });
+    expect(noRuns({ checkRuns: [] }).state).toBe("unknown");
+    // A green status or check run: not `green`.
+    expect(noRuns({ statuses: [{ state: "success", context: "deploy" }] })).toMatchObject({ state: "unknown", failed: [], total: 1 });
+    expect(noRuns({ checkRuns: [{ name: "lint-bot", app: { slug: "lint-bot" }, status: "completed", conclusion: "success" }] }).state).toBe("unknown");
+    // A failed status: not `red`; what failed is still what was read, nothing invented.
+    expect(noRuns({ statuses: [{ state: "failure", context: "deploy" }] })).toMatchObject({
+      state: "unknown",
+      failed: [expect.objectContaining({ name: "deploy", runId: 0, jobId: null })],
+      total: 1,
+    });
+    // A pending status: not `pending` (it would be read every few minutes, and never as unreadable).
+    expect(noRuns({ statuses: [{ state: "pending" }] }).state).toBe("unknown");
+  });
+
+  it("check runs or statuses that could not be read change nothing while the runs were read", () => {
+    const read = (runs: GhActionsRun[], failedJobs: CiJob[] = []) => ({
+      both: foldCi({ runs, failedJobs, checkRuns: [], statuses: [] }).state,
+      noChecks: foldCi({ runs, failedJobs, checkRuns: null, statuses: [] }).state,
+      noStatuses: foldCi({ runs, failedJobs, checkRuns: [], statuses: null }).state,
+      neither: foldCi({ runs, failedJobs, checkRuns: null, statuses: null }).state,
+    });
+    const all = (state: string) => ({ both: state, noChecks: state, noStatuses: state, neither: state });
+    expect(read([])).toEqual(all("none"));
+    expect(read([run({ id: 1 })])).toEqual(all("green"));
+    expect(read([run({ id: 1, status: "in_progress", conclusion: null })])).toEqual(all("pending"));
+    expect(read([run({ id: 1, conclusion: "failure" })], [job()])).toEqual(all("red"));
+    expect(read([run({ id: 1, conclusion: "failure" })], [job({ notStarted: true })])).toEqual(all("not_run"));
   });
 
   it("keeps the latest run of each workflow and event, and knows a re-run", () => {
@@ -143,6 +179,15 @@ describe("ci: one state from what could be read", () => {
     expect(ciReadyLine({ state: "none", failed: [], reran: false, total: 0 })).toBe("CI: none on this head.");
     expect(ciReadyLine({ state: "not_run", failed: [job({ notStarted: true })], reran: false, total: 1 })).toBe(
       "CI: not run. GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.",
+    );
+  });
+
+  it("the CI line of an unknown head says what the loop waits for, and what else was not read", () => {
+    const unknown = { state: "unknown" as const, failed: [], reran: false, total: 0 };
+    const waits = "CI: unknown. The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has Actions: Read.";
+    expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: true }] })).toBe(waits);
+    expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: false }, { source: "check runs", denied: true }] })).toBe(
+      `${waits} polvo could not read the check runs: the GitHub token has no access to them.`,
     );
   });
 

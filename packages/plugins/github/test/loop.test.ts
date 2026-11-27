@@ -101,6 +101,7 @@ describe("loopOf: what the loop waits on, first match wins", () => {
 
   it("names unreadable CI on the entry", () => {
     expect(loopOf(pr({ ciState: "unknown" }), [], []).ci).toBe(CI_UNREADABLE);
+    expect(CI_UNREADABLE).toBe("The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has Actions: Read.");
   });
 
   it("says CI GitHub did not start on the entry, with what to do", () => {

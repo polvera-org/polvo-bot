@@ -514,6 +514,72 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     expect(t.ci()).toHaveLength(0);
   });
 
+  // Issue #57: a token with Commit statuses: Read and no Actions: Read. The statuses are read and
+  // the workflow runs are refused: the head is unknown, never without CI, green or red.
+  it("workflow runs refused: unknown whatever the statuses say; no ready, no fix, no re-run", async () => {
+    w = await world(db);
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "none" };
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([failing()]); // there, and unseen
+    const t = trigger();
+    await t.poll();
+    await cleanReview();
+    const held = async () => {
+      const row = (await pr())!;
+      expect(row).toMatchObject({ ciSha: HEAD, ciState: "unknown", readySha: null, ciReranSha: null, ciFiredSha: null });
+      expect(row.ciUnread).toEqual([{ source: "workflow runs", denied: true }]);
+      expect(row.ciNextAt!.getTime() - row.ciCheckedAt!.getTime()).toBe(CI_UNREADABLE_RETRY_MS);
+      expect(comments()).toHaveLength(0);
+      expect(t.ci()).toHaveLength(0);
+      expect(reruns()).toHaveLength(0);
+    };
+    // Statuses empty: not `none`.
+    await held();
+    const warned = logEntries().filter((e) => e.level === "warn" && e.msg.startsWith("github: CI unreadable"));
+    expect(warned[0]!.msg).toBe(
+      "github: CI unreadable, the review loop waits for this head. polvo could not read the workflow runs: the GitHub token has no access to them. Give the token Actions: Read.",
+    );
+    expect(warned[0]!.data).toMatchObject({ unread: [{ source: "workflow runs", denied: true }] });
+    // A green status: not `green`.
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "success" }] } };
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    await held();
+    // A failed status: not `red`, so no CI fix is fired for it.
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "failure" }] } };
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    await held();
+    // A pending status: still unknown, read again slowly.
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "pending" }] } };
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    await held();
+    // The owner grants Actions: Read: the head is read as it is, here red, and the fix is fired.
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
+    w.gh.state.repos[REPO]!.checks = {};
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(await pr()).toMatchObject({ ciState: "red", ciUnread: null, ciFiredSha: HEAD });
+    expect(t.ci()).toHaveLength(1);
+  });
+
+  it("workflow runs that fail another way (404): unknown too, and read again", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([{ id: 5, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.failNext.push({ prefix: `/repos/${REPO}/actions/runs`, status: 404, count: 1 });
+    const t = trigger();
+    await t.poll();
+    await cleanReview();
+    expect(await pr()).toMatchObject({ ciState: "unknown", readySha: null, ciUnread: [{ source: "workflow runs", denied: false }] });
+    expect(comments()).toHaveLength(0);
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(await pr()).toMatchObject({ ciState: "green", readySha: HEAD, ciUnread: null });
+    expect(comments()).toHaveLength(1);
+  });
+
   it("without Actions write a red CI is real at once", async () => {
     w = await world(db);
     w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
