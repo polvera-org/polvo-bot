@@ -36,9 +36,10 @@ import {
   type UnsavedWorkDetails,
   type WorkDecision,
 } from "../../api";
+import { useAnswerApproval } from "../../components/ApprovalCard";
+import { FactValue } from "../../components/ChatCard";
 import { safeHref } from "../../lib/links";
 import { markdownToPlain } from "../../lib/plainText";
-import { FactValue, useAnswerApproval } from "./cards";
 import { fileVerb, plural, splitPath, type FileStatus } from "./words";
 
 /* ---- changes, file by file ---- */
