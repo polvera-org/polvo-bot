@@ -2,6 +2,8 @@
 // agent's commits under the checkout lease, write the report and the terminal status, store the
 // cost, release everything. A computer run (agent's computer design, `computer.ts`) has its commits
 // adopted into the mirror instead of folded.
+import path from "node:path";
+
 import { clip } from "@polvo/base";
 import type { FinalReport, RunOutcome, RunState } from "@polvo/kernel";
 import {
@@ -204,10 +206,15 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
     }
     if (a.workdir && a.workdir.memoryDir !== null) {
       const memoryDir = a.workdir.memoryDir;
+      // Only what this run could write (review S2): its agent's folder and the space's shared one.
+      // Another agent's edits wait for its own run's commit. A shared edit two runs make at once
+      // lands in the commit of whichever ends first.
+      const knowledgeDir = a.workdir.knowledgeDir;
       await workspaces
         .commitMemory({
           root: spaces.paths(a.rt).memoryRoot,
           message: `Memory after run ${run.id}`,
+          folders: [path.basename(memoryDir), ...(knowledgeDir ? [path.basename(knowledgeDir)] : [])],
         })
         .then((m) => recordRunMemory(space, run.id, memoryDir, m))
         .catch(fail("could not commit agent memory"));

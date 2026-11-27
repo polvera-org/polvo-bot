@@ -373,6 +373,32 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect((await getRun(t.space, sent.runId))?.memorySha ?? null).toBeNull();
   });
 
+  it("a run's memory commit holds only its own folders: another agent's edit stays its own run's (review S2)", async () => {
+    const ada = await t.agent({ name: "Concurrent A" });
+    const bea = await t.agent({ name: "Concurrent B" });
+    const a = await t.engine.threads.open(t.space, ada.id);
+    const b = await t.engine.threads.open(t.space, bea.id);
+    // Bea's run is still going and has written its note; Ada's run ends first.
+    remember(bea, "# Memory\n- written by Bea's run\n");
+    const { req: aReq } = await say(resuming, a.threadId, "hello", [
+      { writeFile: { path: `.polvo/memory/${ada.slug}/MEMORY.md`, content: "# Memory\n- Ada's\n" } },
+      ...fakeScripts.reply("hi"),
+    ]);
+    const root = path.dirname(t.knowledgeDir());
+    const aFiles = execFileSync("git", ["-C", root, "show", "--name-only", "--format=", "HEAD"], { encoding: "utf8" });
+    expect(aFiles).toContain(`${ada.slug}/MEMORY.md`);
+    expect(aFiles).not.toContain(bea.slug);
+    expect((await getRun(t.space, aReq.runId))?.memoryFiles).toBe(1);
+    // Bea's run ends: it records its own change, which it can undo.
+    const { req: bReq } = await say(resuming, b.threadId, "hello", fakeScripts.reply("hi"));
+    const bRun = await getRun(t.space, bReq.runId);
+    expect(bRun).toMatchObject({ memoryDir: bea.slug, memoryFiles: 1 });
+    const view = await t.engine.memory.changes(t.space, bReq.runId);
+    expect(view.stat.files.map((f) => f.path)).toEqual(["MEMORY.md"]);
+    const undone = await t.engine.memory.undo(t.space, bReq.runId);
+    expect(undone.files).toEqual(["MEMORY.md"]);
+  });
+
   it("is not read for a short ask", async () => {
     const agent = await t.agent({ name: "Asked" });
     remember(agent, "# Memory\n- asked\n");
