@@ -133,4 +133,4 @@ steps:
     title: "Docs: memory-and-sandbox.md, orchestration.md, CHANGELOG"
     depends_on: ["live-check"]
     artifacts: ["docs/memory-and-sandbox.md", "docs/orchestration.md", "CHANGELOG.md"]
-    status: doing
+    status: done
