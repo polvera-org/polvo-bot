@@ -55,7 +55,8 @@ const ENV = {
 /** A trusted run's request, as `runs/request.ts` builds it, with `extras` extra folders. */
 function request(extras: number): RunRequest {
   const ws = Array.from({ length: extras }, (_, i) => `w${i + 2}`);
-  return {
+  // The fields `launchSpecOf` reads; the rest of a request does not reach the launcher.
+  const req: Partial<RunRequest> = {
     runId: RUN_ID,
     workdir: `${DATA}/checkouts/${HEX}/s1`,
     ...(extras > 0 ? { extraDirs: ws.map((w) => `${DATA}/checkouts/${HEX}/s1--${w}`) } : {}),
@@ -68,7 +69,8 @@ function request(extras: number): RunRequest {
     runAs: AS,
     mcp: { name: "polvo", url: "http://127.0.0.1:4421/mcp", token: "t", tools: [] },
     modelProxy: { url: "http://127.0.0.1:4423/v1", token: "t" },
-  } as RunRequest;
+  };
+  return req as RunRequest;
 }
 
 const prepared: PreparedRun = {
