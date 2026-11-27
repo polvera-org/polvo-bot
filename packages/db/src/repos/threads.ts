@@ -766,14 +766,53 @@ export async function deleteChats(
   sessions: Session[],
 ): Promise<DeletedChats> {
   const threadIds = tree.map((t) => t.id);
-  const sessionIds = sessions.map((s) => s.id);
+  const removed = await settleBeforeDelete(
+    db,
+    sessions.map((s) => s.id),
+    threadIds,
+    `chat:${threadIds[0] ?? ""}`,
+  );
+  const helpers = sessions.filter((s) => s.threadId === null).map((s) => s.id);
+  await db.run(sql`DELETE FROM sessions WHERE id IN ${sql.in(helpers)}`);
+  await db.run(sql`UPDATE threads SET current_session_id = NULL WHERE id IN ${sql.in(threadIds)}`);
+  for (const t of [...tree].reverse()) await db.run(sql`DELETE FROM threads WHERE id = ${t.id}`);
+  return removed;
+}
+
+/**
+ * Deletes sessions outside any thread (a call and the sessions handed off from it,
+ * `listSessionTree`'s answer) with what hangs on them, as `deleteChats` does for a chat: run
+ * costs go into `spend` (kind `deleted_chat`, ref `ref`), approvals are deleted, and the sessions
+ * go with their messages, runs, run events, folders and work. Call it inside a transaction.
+ */
+export async function deleteSessionTree(
+  db: Db,
+  sessions: Session[],
+  ref: string,
+): Promise<DeletedChats> {
+  const ids = sessions.map((s) => s.id);
+  const removed = await settleBeforeDelete(db, ids, [], ref);
+  await db.run(sql`DELETE FROM sessions WHERE id IN ${sql.in(ids)}`);
+  return removed;
+}
+
+/**
+ * What both deletes do first: reads the sessions' extra folders and runs (of the sessions, or of
+ * the chats), charges each run's cost to `spend` under `ref`, and deletes the approvals of the
+ * sessions and runs.
+ */
+async function settleBeforeDelete(
+  db: Db,
+  sessionIds: string[],
+  threadIds: string[],
+  ref: string,
+): Promise<DeletedChats> {
   const folders = (
     await db.all(sql`SELECT * FROM session_workspaces WHERE session_id IN ${sql.in(sessionIds)}`)
   ).map((r) => sessionWorkspaceRow(r, db.kind));
   const runs = await db.all<Record<string, unknown>>(sql`
     SELECT id, agent_id, cost_microusd + tool_cost_microusd AS cost, cost_estimated, created_at
     FROM runs WHERE session_id IN ${sql.in(sessionIds)} OR thread_id IN ${sql.in(threadIds)}`);
-  const ref = `chat:${threadIds[0] ?? ""}`;
   for (const r of runs) {
     const cost = num(r.cost);
     if (cost <= 0) continue;
@@ -787,10 +826,6 @@ export async function deleteChats(
   await db.run(sql`
     DELETE FROM approvals
     WHERE session_id IN ${sql.in(sessionIds)} OR run_id IN ${sql.in(runIds)}`);
-  const helpers = sessions.filter((s) => s.threadId === null).map((s) => s.id);
-  await db.run(sql`DELETE FROM sessions WHERE id IN ${sql.in(helpers)}`);
-  await db.run(sql`UPDATE threads SET current_session_id = NULL WHERE id IN ${sql.in(threadIds)}`);
-  for (const t of [...tree].reverse()) await db.run(sql`DELETE FROM threads WHERE id = ${t.id}`);
   return { folders, runIds };
 }
 

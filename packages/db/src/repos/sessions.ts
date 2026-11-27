@@ -148,15 +148,25 @@ export async function touchSession(db: Db, id: string): Promise<void> {
   );
 }
 
-/** Top-level sessions (no parent), most recently active first. */
+/**
+ * Top-level sessions (no parent), most recently active first. `excludeKinds` leaves those kinds
+ * out (the session list leaves out calls, which have their own list).
+ */
 export async function listSessions(
   db: Db,
-  opts: { agentId?: string; threadId?: string; includeArchived?: boolean; limit?: number } = {},
+  opts: {
+    agentId?: string;
+    threadId?: string;
+    includeArchived?: boolean;
+    excludeKinds?: readonly SessionKind[];
+    limit?: number;
+  } = {},
 ): Promise<Session[]> {
   const where = [sql`parent_session_id IS NULL`];
   if (opts.agentId) where.push(sql`agent_id = ${opts.agentId}`);
   if (opts.threadId) where.push(sql`thread_id = ${opts.threadId}`);
   if (!opts.includeArchived) where.push(sql`archived_at IS NULL`);
+  if (opts.excludeKinds?.length) where.push(sql`kind NOT IN ${sql.in(opts.excludeKinds)}`);
   const rows = await db.all(sql`
     SELECT * FROM sessions WHERE ${sql.join(where, sql` AND `)}
     ORDER BY last_activity_at DESC, id DESC LIMIT ${opts.limit ?? 100}`);
@@ -169,6 +179,45 @@ export async function listThreadSegments(db: Db, threadId: string): Promise<Sess
     sql`SELECT * FROM sessions WHERE thread_id = ${threadId} ORDER BY segment_index`,
   );
   return rows.map((r) => sessionRow(r, db.kind));
+}
+
+/**
+ * A space's voice calls (sessions of kind `call`), newest first; one agent's with `agentId`.
+ * `before` pages: only calls that began before it.
+ */
+export async function listCallSessions(
+  db: Db,
+  opts: { agentId?: string; before?: Date; limit?: number } = {},
+): Promise<Session[]> {
+  const where = [sql`kind = 'call'`];
+  if (opts.agentId) where.push(sql`agent_id = ${opts.agentId}`);
+  if (opts.before) where.push(sql`created_at < ${ts.enc(opts.before, db.kind)}`);
+  const rows = await db.all(sql`
+    SELECT * FROM sessions WHERE ${sql.join(where, sql` AND `)}
+    ORDER BY created_at DESC, id DESC LIMIT ${opts.limit ?? 50}`);
+  return rows.map((r) => sessionRow(r, db.kind));
+}
+
+/**
+ * A session outside any thread and every session under it (`root_session_id` names it), the
+ * root first, then the others oldest first. Empty when the session does not exist.
+ */
+export async function listSessionTree(db: Db, rootId: string): Promise<Session[]> {
+  const root = await getSession(db, rootId);
+  if (!root) return [];
+  const rows = await db.all(sql`
+    SELECT * FROM sessions WHERE root_session_id = ${rootId} AND id <> ${rootId}
+    ORDER BY created_at, id`);
+  return [root, ...rows.map((r) => sessionRow(r, db.kind))];
+}
+
+/** Sets `ended_at`, only while it is not set. Null: no such session, or it had ended. */
+export async function endSession(db: Db, id: string): Promise<Session | null> {
+  const at = stamp(db.kind);
+  const row = await db.one(sql`
+    UPDATE sessions SET ended_at = ${at}, updated_at = ${at}
+    WHERE id = ${id} AND ended_at IS NULL RETURNING *`);
+  return row ? sessionRow(row, db.kind) : null;
 }
 
 export async function listChildSessions(db: Db, parentSessionId: string): Promise<Session[]> {
