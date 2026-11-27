@@ -104,7 +104,7 @@ steps:
     title: "Ticket 5: the talker ported from the spike behind the fake model: `/v1/responses` answers, screen tools, page events, the slow-model guard, a retried turn handled once"
     depends_on: ["fast-model", "plugin-skeleton"]
     artifacts: ["packages/plugins/elevenlabs/src/talker/**", "apps/api/src/modules/calls/voice.routes.ts"]
-    status: doing
+    status: done
 
   - id: voice-picker
     phase: implement
