@@ -426,6 +426,16 @@ describe("loadConfig: rules across variables", () => {
     return "problems" in got ? got.problems.join("\n") : "";
   };
 
+  it("the voice address is https: plain http only on localhost or 127.0.0.1", () => {
+    for (const url of ["http://voice.example.com", "http://100.64.0.7:4440", "http://my-mac.tail1234.ts.net"])
+      expect(problems({ POLVO_VOICE_URL: url })).toMatch(/POLVO_VOICE_URL must be an https:\/\/ address/);
+    for (const url of ["https://my-mac.tail1234.ts.net", "http://localhost:4440", "http://127.0.0.1:4440"]) {
+      const got = load({ POLVO_VOICE_URL: url });
+      if (!("config" in got)) throw new Error(got.problems.join("\n"));
+      expect(got.config.voice?.url).toBe(url);
+    }
+  });
+
   it("the untrusted pool never overlaps the agent pool", () => {
     expect(problems({ POLVO_UNTRUSTED_POOL: "61005-61020" })).toMatch(/POLVO_UNTRUSTED_POOL must not overlap POLVO_AGENT_POOL/);
   });
