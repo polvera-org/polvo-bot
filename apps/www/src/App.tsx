@@ -42,8 +42,8 @@ import {
 } from "./content";
 import { AppDemo, PhoneDemo } from "./demos";
 import { LoopDiagram, OrgDiagram } from "./diagrams";
-import { useSeen } from "./hooks";
-import { Icon } from "./icons";
+import { useSeen } from "./lib/hooks";
+import { Icon } from "./lib/icons";
 import { Market } from "./market";
 import {
   ApprovalMock,
@@ -54,7 +54,7 @@ import {
   ReceiptMock,
   RoutineMock,
 } from "./mocks";
-import { ThemeToggle, prefersReducedMotion, usePageTheme, type PageTheme } from "./theme";
+import { ThemeToggle, prefersReducedMotion, usePageTheme, type PageTheme } from "./lib/theme";
 
 /** The class the landing's own base rules hang on (www.css). Also set in index.html. */
 const SCOPE = "polvo-a";

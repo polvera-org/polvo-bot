@@ -1,7 +1,7 @@
 import { IconButton } from "@polvo/ui";
 import { useCallback, useState } from "react";
 
-import { CONTROLS } from "./content";
+import { CONTROLS } from "../content";
 import { Icon } from "./icons";
 
 /** Same key as the pre-paint script in index.html. */

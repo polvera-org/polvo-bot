@@ -8,7 +8,7 @@
  */
 import type { PolvoExpression } from "@polvo/ui";
 
-import type { IconName } from "./icons";
+import type { IconName } from "./lib/icons";
 
 /**
  * Where "Open the app" goes: the root of the polvo web app on this machine, which decides between

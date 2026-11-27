@@ -4,7 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { DEMO_STEPS, OFFICE } from "../src/content";
-import { demoPlace, demoView, officeTiers, officeView, type OfficeView } from "../src/script";
+import { demoPlace, demoView, officeTiers, officeView, type OfficeView } from "../src/lib/script";
 import { TeamChart } from "../src/team-chart";
 import {
   CHART_MIN,

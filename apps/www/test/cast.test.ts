@@ -47,7 +47,8 @@ describe("the cast", () => {
 
   it("keeps no colour, head or accessory of its own", () => {
     const srcDir = join(here, "../src/");
-    for (const f of readdirSync(srcDir).filter((x) => /\.tsx?$/.test(x))) {
+    const files = readdirSync(srcDir, { recursive: true, encoding: "utf8" });
+    for (const f of files.filter((x) => /\.tsx?$/.test(x))) {
       const text = readFileSync(srcDir + f, "utf8");
       expect(text, f).not.toMatch(/accessory:\s*"/);
       expect(text, f).not.toMatch(/\bhead:\s*"(round|wide|tall|bulb|bell|polvo)"/);

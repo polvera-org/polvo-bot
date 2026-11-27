@@ -11,8 +11,8 @@ import { useEffect, useState } from "react";
 
 import type { CastId } from "./cast";
 import { DEMO, DEMO_STEPS, PHONE, PHONE_STEPS, type DemoStepId, type PlaceId } from "./content";
-import { useInView, useScript, useTyped } from "./hooks";
-import { Icon } from "./icons";
+import { useInView, useScript, useTyped } from "./lib/hooks";
+import { Icon } from "./lib/icons";
 import { AskCard, Composer, Face, MockFigure, MockHead, Outcome, Thread } from "./mocks";
 import {
   beatAt,
@@ -22,7 +22,7 @@ import {
   phoneView,
   type DemoView,
   type HelperState,
-} from "./script";
+} from "./lib/script";
 import { OverviewStage, PlaceStage, PlaceStrip, Roster, TalkStage, type SideRow } from "./shell";
 
 /**

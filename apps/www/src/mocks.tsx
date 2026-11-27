@@ -22,8 +22,8 @@ import type { ReactNode, Ref } from "react";
 
 import { CAST, castColor, type CastId } from "./cast";
 import { MOCK } from "./content";
-import { Icon } from "./icons";
-import type { StatusTone } from "./script";
+import { Icon } from "./lib/icons";
+import type { StatusTone } from "./lib/script";
 
 export function Face({
   who,

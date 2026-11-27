@@ -7,7 +7,7 @@
  */
 import type { PolvoExpression } from "@polvo/ui";
 
-import type { CastId } from "./cast";
+import type { CastId } from "../cast";
 import {
   DEMO,
   DEMO_STEPS,
@@ -19,7 +19,7 @@ import {
   type OfficeMember,
   type OrgStepId,
   type PhoneStepId,
-} from "./content";
+} from "../content";
 
 export interface ScriptStep<Id extends string = string> {
   id: Id;

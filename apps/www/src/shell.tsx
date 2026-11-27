@@ -35,9 +35,9 @@ import {
   type PlaceId,
   type Talk,
 } from "./content";
-import { Icon } from "./icons";
+import { Icon } from "./lib/icons";
 import { Composer, Face, MockHead, Thread } from "./mocks";
-import type { OfficeView } from "./script";
+import type { OfficeView } from "./lib/script";
 import { TeamChart } from "./team-chart";
 import { folderSentence, officeCount, reachSentence } from "./team-model";
 

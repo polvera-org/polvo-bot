@@ -17,10 +17,10 @@ import type { CSSProperties } from "react";
 import { CAST } from "./cast";
 import { LOOP, ORG_STEPS, TEAM } from "./content";
 import { Beats } from "./demos";
-import { useInView, useScript, useWidth } from "./hooks";
-import { Icon } from "./icons";
-import { beatAt, orgView, type OrgAgentId, type ScriptStep } from "./script";
-import { curve, px } from "./team-model";
+import { curve, px } from "./lib/geometry";
+import { useInView, useScript, useWidth } from "./lib/hooks";
+import { Icon } from "./lib/icons";
+import { beatAt, orgView, type OrgAgentId, type ScriptStep } from "./lib/script";
 
 /** jsdom has no layout, and the first paint has not measured yet. */
 const FALLBACK_WIDTH = 720;
