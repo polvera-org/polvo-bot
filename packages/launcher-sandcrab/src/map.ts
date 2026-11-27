@@ -38,6 +38,10 @@ export const LABELS = {
 export const DEFAULT_STDERR_CHARS = 4096;
 export const LOST_LINE =
   "polvo: the sandbox server went away while this ran; how it ended is not known";
+export const GONE_LINE =
+  "polvo: the sandbox was gone (a restart of the Sandcrab server ends every sandbox); how the run ended is not known";
+/** The umask of a process the local launcher starts (inherited from polvo's own, 0007). */
+export const DEFAULT_UMASK = "0007";
 
 /** Answers that mean nothing ran and trying again may work. */
 const RETRYABLE = new Set([
@@ -55,6 +59,8 @@ export interface SandboxShape {
   programDirs: readonly string[];
   mountRoots: readonly MountRoot[];
   sandboxUser: "runAs" | "peer";
+  /** Set in the sandbox before the program starts; null: the sandbox's own (022). */
+  umask: string | null;
   maxMounts: number;
   /** `host_uid` (Docker): RLIMIT_NPROC counts every process of the uid, so it goes to `pidsMax`. */
   nprocScope: string;
@@ -144,9 +150,19 @@ export function sandboxSpecOf(
   return out;
 }
 
+/**
+ * The argv with the umask set first. The SDK has no umask option and a sandbox starts with 022, so
+ * a shell sets it and `exec`s the program in its place: the same process, files with the modes the
+ * local launcher gives them. A missing program then exits 127 instead of a `spawnError`.
+ */
+export function withUmask(argv: readonly string[], umask: string | null): readonly string[] {
+  if (umask === null) return argv;
+  return ["/bin/sh", "-c", `umask ${umask} && exec "$@"`, "polvo-umask", ...argv];
+}
+
 /** What every process gets, spawn or exec. */
 export function processOf(spec: LaunchSpec | ExecSpec, shape: SandboxShape): SpawnOptions {
-  const out: SpawnOptions = { argv: spec.argv, env: spec.env, cwd: spec.cwd };
+  const out: SpawnOptions = { argv: withUmask(spec.argv, shape.umask), env: spec.env, cwd: spec.cwd };
   const l = spec.limits;
   if (l) {
     if (l.dataBytes < MIN_DATA_BYTES)
@@ -179,6 +195,15 @@ export function exitOfError(err: unknown): LaunchExit {
 function refused(name: string, message: string): LaunchExit {
   const base = { code: null, signal: null, stderrTail: "" };
   if (RETRYABLE.has(name)) return { ...base, spawnError: null, unavailable: true };
+  // The sandbox went with a server restart: a failed run, as a lost one, never a wait.
+  if (name === "SANDBOX_NOT_FOUND")
+    return { ...base, stderrTail: GONE_LINE, spawnError: null, unavailable: false };
+  if (name === "POLICY_UNENFORCEABLE")
+    return {
+      ...base,
+      spawnError: `sandcrab: the server refused this sandbox (its user must be in allow_sandbox_uids and allow_sandbox_gids, never root): ${message}`,
+      unavailable: false,
+    };
   return { ...base, spawnError: `sandcrab: ${name}: ${message}`, unavailable: false };
 }
 

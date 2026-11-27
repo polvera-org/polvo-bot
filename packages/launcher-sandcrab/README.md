@@ -40,6 +40,7 @@ A run's spec comes from `launchSpecOf` (`@polvo/kernel/harness`); the adapter re
 | Mounts | Each folder of the spec at the same absolute path, at its mode: the workdir, each extra folder, the agent's memory folder and the space's `_shared` folder (two mounts, never the memory root), the harness home, the run folder and the state folder read-write; the git mirror of the workdir and of each extra folder read-only. Then `programDirs` read-only. A normal run has 8 mounts, plus 2 per extra folder |
 | Forwards | Each endpoint of the spec's network: the same loopback port in the sandbox, to the same port on polvo's loopback (or the endpoint's Unix socket). A run has the tool proxy, the egress proxy, the model proxy and the test database (4421, 4422, 4423 and 5442 in the default stack), so the URLs in its env work unchanged. The network is otherwise `disabled`; only a spec with an `open` network gets `unrestricted`, and `launchSpecOf` never gives a run user one |
 | User | `runAs`: the spec's run user's uid and gid, the ones the local launcher would use, so files keep their owners. The server's config must allow them (`allow_sandbox_uids`, `allow_sandbox_gids`) |
+| Process | The spec's argv, env and cwd exactly. The SDK has no umask option and a sandbox starts with 022, so the argv is wrapped: `/bin/sh -c 'umask 0007 && exec "$@"' polvo-umask <argv>`, the umask the local launcher's processes inherit (`umask` option; null turns it off). The shell `exec`s the program, so it is the same process; a missing program exits 127 instead of a `spawnError`. Sandcrab sets no HOME: it comes from the spec's env. A run's cwd is its workdir, a mounted folder |
 | Labels | `polvo.owner` (this install), `polvo.group` (`groupOf(as)`: for a run `uid:<uid>`, the space's own uid), `polvo.label` (the spec's label, `pool` for an exec), `polvo.run` (the run id, for a `run:<id>` label) |
 
 Refused with `LauncherError("invalid_spec")` before any sandbox is made, with a sentence that
@@ -49,6 +50,11 @@ nest; a folder outside every mount root, or read-write under a read-only root; a
 with `sandboxUser: "runAs"`, a run identity with no run user. A mount path that does not exist or
 has a symlink in it is refused the same way; that check reads the disk (`realpath`), at `spawn` and
 `exec`.
+
+Exits the server's answers become: `POLICY_UNENFORCEABLE` (a user outside `allow_sandbox_uids` /
+`allow_sandbox_gids`, or root) a `spawnError` that says so; `SANDBOX_NOT_FOUND` (the sandbox went
+with a restart of the server) a failed run with no code and a line in the stderr tail, like a lost
+one.
 
 `recoverSandboxes(client, { owner, before })` lists the sandboxes with this owner's label (made
 before `before`, when given), destroys each, and returns `{ found, destroyed, remaining, runs }`,

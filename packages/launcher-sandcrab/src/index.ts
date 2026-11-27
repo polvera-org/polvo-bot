@@ -32,6 +32,7 @@ import { runSandboxExec } from "./exec.js";
 import { spawnInSandbox } from "./spawn.js";
 import {
   DEFAULT_STDERR_CHARS,
+  DEFAULT_UMASK,
   LABELS,
   processOf,
   sandboxSpecOf,
@@ -62,6 +63,8 @@ export interface SandcrabLauncherOptions {
   mountRoots: readonly MountRoot[];
   /** `runAs`: the spec's uid:gid (Docker). `peer`: the server's default (libkrun). */
   sandboxUser: "runAs" | "peer";
+  /** Set before every program, as the local launcher's processes have it. Default `0007`; null: 022. */
+  umask?: string | null;
   /** Server-side TTL of a sandbox, renewed while the call lives. Default 2 minutes. */
   ttlMs?: number;
 }
@@ -104,6 +107,9 @@ function groupFor(as: LaunchIdentity, what: string): string {
 
 export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLauncher {
   const { client, local } = o;
+  const umask = o.umask === undefined ? DEFAULT_UMASK : o.umask;
+  if (umask !== null && !/^0?[0-7]{3}$/.test(umask))
+    throw new LauncherError("invalid_spec", `umask ${umask} is not an octal mask`);
   let caps: Capabilities | null = null;
   let notReady: string | null = "The Sandcrab launcher has not read the server's capabilities yet.";
   /** Sandbox creates in flight, by group: `sweep` waits for them and stops what they start. */
@@ -115,6 +121,7 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
     programDirs: o.programDirs ?? [],
     mountRoots: o.mountRoots,
     sandboxUser: o.sandboxUser,
+    umask,
     maxMounts: caps?.max_mounts ?? DEFAULT_MAX_MOUNTS,
     nprocScope: caps?.nproc_scope ?? "sandbox",
     ttlMs: o.ttlMs ?? DEFAULT_TTL_MS,

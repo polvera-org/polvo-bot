@@ -5,7 +5,17 @@ import { describe, expect, it } from "vitest";
 import type { PreparedRun, RunRequest } from "@polvo/kernel";
 import { LauncherError, launchSpecOf, runIdentity, type LaunchSpec } from "@polvo/kernel/harness";
 
-import { labelsOf, networkOf, sandboxSpecOf, userOf, type SandboxShape } from "../src/map.js";
+import {
+  GONE_LINE,
+  exitOfError,
+  labelsOf,
+  networkOf,
+  processOf,
+  sandboxSpecOf,
+  userOf,
+  withUmask,
+  type SandboxShape,
+} from "../src/map.js";
 
 const DATA = "/var/lib/polvo";
 const HARNESS = "/opt/polvo-harness";
@@ -27,6 +37,7 @@ const shape: SandboxShape = {
   programDirs: [HARNESS],
   mountRoots: ROOTS,
   sandboxUser: "runAs",
+  umask: "0007",
   maxMounts: 16,
   nprocScope: "host_uid",
   ttlMs: 120_000,
@@ -185,6 +196,49 @@ describe("labelsOf", () => {
       "polvo.owner": "i",
       "polvo.group": "uid:61001",
       "polvo.label": "pool",
+    });
+  });
+});
+
+describe("the umask", () => {
+  it("a shell sets it and execs the program in its place, argv unchanged after it", () => {
+    expect(withUmask(["/opt/cli", "-p", "a b"], "0007")).toEqual([
+      "/bin/sh",
+      "-c",
+      'umask 0007 && exec "$@"',
+      "polvo-umask",
+      "/opt/cli",
+      "-p",
+      "a b",
+    ]);
+    expect(withUmask(["/opt/cli"], null)).toEqual(["/opt/cli"]);
+  });
+
+  it("every process of the launcher gets it; cwd and env as the spec says", () => {
+    const p = processOf(specOf(0), shape);
+    expect(p.argv.slice(0, 4)).toEqual(["/bin/sh", "-c", 'umask 0007 && exec "$@"', "polvo-umask"]);
+    expect(p.argv.slice(4)).toEqual(prepared.argv);
+    expect(p.cwd).toBe(`${DATA}/checkouts/${HEX}/s1`);
+    expect(p.env.HOME).toBe(ENV.HOME);
+  });
+});
+
+describe("refusals as exits", () => {
+  const err = (code: string, message: string) => Object.assign(new Error(message), { code });
+
+  it("a refused user says which config lists allow it", () => {
+    const e = exitOfError(err("POLICY_UNENFORCEABLE", "uid 70000 is not allowed"));
+    expect(e.spawnError).toMatch(/allow_sandbox_uids and allow_sandbox_gids.*uid 70000 is not allowed/);
+    expect(e.unavailable).toBe(false);
+  });
+
+  it("a sandbox gone with a server restart is a failed run, not a retry", () => {
+    expect(exitOfError(err("SANDBOX_NOT_FOUND", "no such sandbox"))).toEqual({
+      code: null,
+      signal: null,
+      stderrTail: GONE_LINE,
+      spawnError: null,
+      unavailable: false,
     });
   });
 });
