@@ -35,7 +35,7 @@ steps:
     title: "Move the TypeScript into folders by concern; split App.tsx, script.ts, mocks.tsx, demos.tsx; fix import direction"
     depends_on: ["plan-approval"]
     artifacts: ["apps/www/src/**", "apps/www/test/**"]
-    status: doing
+    status: done
 
   - id: structure-css
     phase: implement
@@ -43,7 +43,7 @@ steps:
     title: "Split www.css into styles/ by the same concerns, same cascade order"
     depends_on: ["structure-src"]
     artifacts: ["apps/www/src/styles/**", "apps/www/src/main.tsx", "apps/www/test/tokens.test.ts"]
-    status: todo
+    status: doing
 
   - id: review
     phase: verify
