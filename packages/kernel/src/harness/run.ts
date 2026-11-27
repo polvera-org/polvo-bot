@@ -131,11 +131,24 @@ export async function cleanupRun(
  */
 export function exitErrorEvent(
   name: string,
-  exit: ProcExit,
+  exit: ProcExit & { unavailable?: boolean },
   limits: ProcessLimits | null | undefined,
 ): HarnessEvent {
   if (exit.spawnError)
     return { kind: "error", message: `could not start ${name}: ${exit.spawnError}`, fatal: true };
+  // A sandbox launcher's answers; the local launcher always has a code or a signal.
+  if (exit.unavailable)
+    return {
+      kind: "error",
+      message: `could not start ${name}: the sandbox service did not answer, so nothing ran. Try again; if it keeps failing, check the sandbox service.`,
+      fatal: true,
+    };
+  if (exit.code === null && exit.signal === null)
+    return {
+      kind: "error",
+      message: `${name} was lost: its sandbox went away (the sandbox service restarted, or the sandbox was stopped), so how it ended is not known. Start it again.`,
+      fatal: true,
+    };
   const limit = describeLimitStop(exit, limits);
   return {
     kind: "error",

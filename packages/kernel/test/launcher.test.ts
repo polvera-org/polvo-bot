@@ -540,6 +540,43 @@ describe("bindRunLauncher", () => {
   });
 });
 
+describe("a harness run whose launcher could not run it", () => {
+  const fatalOf = async (exit: Partial<LaunchExit>) => {
+    const events = await eventsOf(
+      runHarnessProcess({
+        req: request(),
+        prepared: prepared(["/opt/cli"]),
+        name: "cli",
+        map: () => [],
+        launcher: endingLauncher(exit),
+      }),
+    );
+    return events.at(-1);
+  };
+
+  it("unavailable: a fatal error that says nothing ran, not a crash with no code", async () => {
+    expect(await fatalOf({ code: null, unavailable: true })).toEqual({
+      kind: "error",
+      message:
+        "could not start cli: the sandbox service did not answer, so nothing ran. Try again; if it keeps failing, check the sandbox service.",
+      fatal: true,
+    });
+  });
+
+  it("no code and no signal (a lost sandbox): a fatal error the owner can read", async () => {
+    expect(await fatalOf({ code: null, signal: null, stderrTail: "polvo: gone" })).toEqual({
+      kind: "error",
+      message:
+        "cli was lost: its sandbox went away (the sandbox service restarted, or the sandbox was stopped), so how it ended is not known. Start it again.",
+      fatal: true,
+    });
+  });
+
+  it("a code or a signal keeps the message it always had", async () => {
+    expect(await fatalOf({ code: 3 })).toMatchObject({ message: "cli exited without a result (code 3, signal none)" });
+  });
+});
+
 describe("launchSpecOf", () => {
   it("a run's spec: its label, identity, cwd, env and input, limits, and whether it goes first under memory pressure", () => {
     const req = request({ runAs: { uid: 61001, gid: 61001 }, processLimits: { processes: 1, dataBytes: 2, fileBytes: 3, openFiles: 4 } });
