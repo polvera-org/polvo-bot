@@ -5,7 +5,9 @@ every `host` spec to a wrapped local launcher, unchanged. The only package that 
 Sandcrab SDK (`@sandcrab/sdk`); ESLint refuses the import anywhere else. It imports
 `@polvo/kernel`, `@polvo/base` and the SDK, never the engine.
 
-A pilot: nothing in `apps/api` calls it yet. The design is `docs/plans/sandcrab-launcher.design.md`,
+`apps/api` uses it for harness runs with `POLVO_ISOLATION=sandcrab` (`apps/api/src/sandcrab.ts`):
+`openSandcrab` at start, the launcher bound for runs only (`bindRunLauncher`), `recoverSandboxes`
+once, `sandcrabStatus` for `polvo verify`. The design is `docs/plans/sandcrab-launcher.design.md`,
 what the pilot built and measured is `docs/plans/sandcrab-launcher.pilot.md`, and the port is
 `docs/plans/sandcrab-adoption.design.md`.
 
@@ -58,12 +60,19 @@ one.
 
 `recoverSandboxes(client, { owner, before })` lists the sandboxes with this owner's label (made
 before `before`, when given), destroys each, and returns `{ found, destroyed, remaining, runs }`,
-`runs` being the `polvo.run` labels it found. It rejects only when the list cannot be had. Nothing
-calls it yet.
+`runs` being the `polvo.run` labels it found. It rejects only when the list cannot be had.
+`apps/api` calls it once at start, with this install's owner label.
 
 A spawn whose process the server's stop ended (the client got `shutdown`, then a signal) exits as
 lost too: no code, no signal, and a line in the stderr tail that says the server stopped. The
 kernel's run error then reads "was lost: its sandbox went away", not a plain SIGTERM.
+
+`openSandcrab({ socketPath, template })` connects and checks the server can run polvo's runs: it
+answers, the template's self-test passed (`selftest_on_start`), it mounts folders and forwards
+ports. Otherwise it rejects with `SandcrabStartError`, saying what to check (the service, the
+socket's mount, `allow_uids` and the socket's group, the template), and closes the client.
+`sandcrabStatus(client, { socketPath, template })` is the same check later, as data; it never
+rejects. A host gets the SDK's `SandcrabClient` type from here, never from the SDK.
 
 ## Files
 
@@ -72,6 +81,7 @@ kernel's run error then reads "was lost: its sandbox went away", not a plain SIG
 | `src/index.ts` | `createSandcrabLauncher`: one sandbox per `spawn` and one per `exec` (no pool yet), labels, TTL renewal, `sweep` by group, `reap`, `capabilities`, `ready`, `close`. |
 | `src/mounts.ts` | the mounts of a sandbox and their checks: roots, nesting, the cap, extra folders, symlinks. |
 | `src/recover.ts` | `recoverSandboxes`: this install's sandboxes, listed by label and destroyed. |
+| `src/connect.ts` | `openSandcrab` (connect and check at start), `sandcrabStatus`, `SandcrabStartError`. |
 | `src/spawn.ts` | a `spawn` in a fresh sandbox: the `LaunchHandle`, destroyed before the exit is handed back. |
 | `src/exec.ts` | an `exec` in a fresh sandbox: the bound covers the create, the output cap, the stderr tail kept by the adapter. |
 | `src/map.ts` | launcher spec to Sandcrab sandbox (labels, forwards, user) and process, Sandcrab exit to launcher exit. Pure. |
@@ -83,9 +93,9 @@ holds its SHA-256 and source commit. Sandcrab does not publish the SDK yet.
 
 ## Tests
 
-`test/map.test.ts`, `test/mounts.test.ts`, `test/recover.test.ts` and `test/spawn.test.ts` cover
-the mapping, the refusals, recovery and a server stop under a run with no Sandcrab server; they run
-in every check.
+`test/map.test.ts`, `test/mounts.test.ts`, `test/recover.test.ts`, `test/connect.test.ts` and
+`test/spawn.test.ts` cover the mapping, the refusals, recovery, the start's checks and a server
+stop under a run with no Sandcrab server; they run in every check.
 
 `test/launcher.test.ts` runs the kernel's launcher conformance suite (`launcherConformance` from
 `@polvo/kernel/testing`) through the adapter against a real `sandcrab server`, plus folders,

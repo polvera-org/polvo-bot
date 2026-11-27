@@ -41,9 +41,19 @@ import {
 } from "./map.js";
 import { checkRealPaths, type MountRoot } from "./mounts.js";
 
+export {
+  SandcrabStartError,
+  capabilitiesProblem,
+  openSandcrab,
+  sandcrabStatus,
+  type OpenSandcrabOptions,
+  type SandcrabServerStatus,
+} from "./connect.js";
 export { LABELS, MAX_FORWARDS } from "./map.js";
 export { MAX_EXTRA_FOLDERS, type MountRoot } from "./mounts.js";
 export { recoverSandboxes, type RecoveredSandboxes } from "./recover.js";
+/** The SDK's client type, for a host that holds one (it never imports the SDK itself). */
+export type { SandcrabClient } from "@sandcrab/sdk";
 
 export interface SandcrabLauncherOptions {
   /** A connected client of @sandcrab/sdk. The launcher does not close it. */
