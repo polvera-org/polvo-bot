@@ -951,8 +951,9 @@ pull" until it is.
 7. **Files**: `compose.yaml`, `compose.postgres.yaml`, `seccomp.json`, the three `*.example`
    templates, `install.sh`, `backup.sh`, `restore.sh` and `bin/polvo`, from the clone or the
    release.
-8. **Ports**: 4420 and 4430 on 127.0.0.1 (`--port`, `--pages-port`). A port something else
-   listens on is left alone; the next free one is offered (taken with `--yes`). The stack's
+8. **Ports**: 4420 and 4430 on 127.0.0.1 (`--port`, `--pages-port`), and 4440 for the voice
+   listener (`POLVO_HOST_VOICE_PORT` in `.env`) only when polvo.env sets `POLVO_VOICE_URL`. A port
+   something else listens on is left alone; the next free one is offered (taken with `--yes`). The stack's
    network: 172.30.44.0/24, or the next free 172.30.50-59.0/24 when another Docker network has it
    (`--subnet`). A host route that overlaps it (a VPN, a LAN; `ip route` on Linux, `netstat -rn`
    on a Mac) gets a warning.
