@@ -2,9 +2,10 @@ import { IconButton, PolvoIcon, PolvoWordmark } from "@polvo/ui";
 
 import { CONTROLS, NAV_LINKS } from "../content";
 import { Icon } from "../lib/icons";
-import { ThemeToggle, type PageTheme } from "../lib/theme";
+import type { PageTheme } from "../lib/theme";
 
 import { OpenApp } from "./parts";
+import { ThemeToggle } from "./ThemeToggle";
 
 export function TopBar({
   theme,
