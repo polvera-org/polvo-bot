@@ -30,7 +30,7 @@ steps:
     title: "Owner approves the flow in the browser and answers the open questions (human)"
     depends_on: ["plan"]
     artifacts: []
-    status: doing
+    status: done
 
   # ---- wave 1: four independent starts ----
   - id: schema
@@ -39,7 +39,7 @@ steps:
     title: "One migration per backend for all three changes: spend kind `voice`, session kind `call`, agent columns `character_style`, `character_look`, `voice_id`; types, repos, DTO, fakes"
     depends_on: ["plan-approval"]
     artifacts: ["packages/db/drizzle/tenant/**", "packages/db/migrations/sqlite/space/**", "packages/db/src/types.ts", "packages/db/src/repos/agents.ts", "packages/db/src/testing.ts", "packages/shared/src/agents.ts", "apps/api/src/dto/map.ts", "packages/kernel/src/services.ts"]
-    status: todo
+    status: doing
 
   - id: character-move
     phase: implement
@@ -47,7 +47,7 @@ steps:
     title: "Ticket 1: new package `@polvo/character`, today's engine moved in as style `polvo`; `@polvo/ui` imports it; no behaviour change"
     depends_on: ["plan-approval"]
     artifacts: ["packages/character/**", "packages/ui/src/components/PolvoCharacter/**", "packages/ui/package.json", "docs/architecture.md", "docs/coding-standards.md"]
-    status: todo
+    status: doing
 
   - id: voice-listener
     phase: implement
@@ -55,7 +55,7 @@ steps:
     title: "Ticket 3: the voice listener on its own port (`POLVO_VOICE_PORT`, `POLVO_VOICE_URL`), key generate, hash, constant-time check, regenerate, audit rows, body limit and rate limit"
     depends_on: ["plan-approval"]
     artifacts: ["apps/api/src/modules/calls/voice.routes.ts", "apps/api/src/config/**", "apps/api/src/compose/**", "apps/api/test/**"]
-    status: todo
+    status: doing
 
   - id: fast-model
     phase: implement
