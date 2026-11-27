@@ -9,7 +9,7 @@ import { createStreamChat } from "@polvo/router";
 import { firstWebKeys, staticWebKeys } from "@polvo/web-tools";
 import { describe, expect, it } from "vitest";
 
-import { FAST_MODEL_NO_KEY, createFastModel } from "../src/fast-model.js";
+import { FAST_MODEL_NO_KEY, FAST_MODEL_TURN_ESTIMATE_MICROUSD, createFastModel } from "../src/fast-model.js";
 import { spaceWebKeys, type WebKeyGrants } from "../src/web-keys.js";
 
 const ENV_KEY = "sk-or-env-key-0000000000";
@@ -230,5 +230,45 @@ describe("createFastModel: the budget", () => {
     }
     expect(events.at(-1)).toMatchObject({ type: "error", code: "aborted", costMicrousd: 9 });
     expect(w.budget.recorded).toEqual([expect.objectContaining({ kind: "voice", microusd: 9, agentId: "agent-scout" })]);
+  });
+
+  it("records the estimate for a turn aborted after the request went out with no usage known", async () => {
+    const w = world({
+      env: ENV_KEY,
+      answer: () => ({
+        status: 200,
+        text: [
+          sse({ choices: [{ delta: { content: "Sure, " } }] }).replace("data: [DONE]\n\n", ""),
+          sse({ choices: [{ delta: { content: "let me look." } }] }),
+        ],
+      }),
+    });
+    const stop = new AbortController();
+    const events: FastModelEvent[] = [];
+    for await (const e of w.service.stream(space, req({ signal: stop.signal, ref: "call-1:turn-9" }))) {
+      events.push(e);
+      if (e.type === "text") stop.abort();
+    }
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "aborted", usageKnown: false });
+    expect(w.budget.recorded).toEqual([
+      {
+        spaceId: space.id,
+        kind: "voice",
+        microusd: FAST_MODEL_TURN_ESTIMATE_MICROUSD,
+        estimated: true,
+        agentId: "agent-scout",
+        ref: "call-1:turn-9",
+      },
+    ]);
+  });
+
+  it("records nothing for a turn aborted before the request went out", async () => {
+    const w = world({ env: ENV_KEY });
+    const stop = new AbortController();
+    stop.abort();
+    const events = await collect(w.service.stream(space, req({ signal: stop.signal })));
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "aborted" });
+    expect(w.openrouter.auths).toHaveLength(0);
+    expect(w.budget.recorded).toHaveLength(0);
   });
 });
