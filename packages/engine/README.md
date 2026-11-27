@@ -558,7 +558,7 @@ reason: "unsaved_work", files, additions, deletions, appCommits, options: ["comm
     unsaved work and never loses it). The summary goes in the first run's `context` (with the
     prompt), never in its instructions. A message that arrives meanwhile is stored at once, in
     order, and starts in the new segment; commands answer `busy`; the thread shows `working`.
-- **Instructions and context.** `RunRequest.instructions` (`runInstructions`, `untrustedInstructions`, plus guides) holds only what is the same on every run of a session: the agent's own text, who it works for, the folder, branch and extra folders, memory, the tool lines. Harnesses send it as the system prompt each time, byte-identical, so the model's prompt cache holds. `RunRequest.context` (`runContext`) holds what changes per run: the time (`nowLine`), and on a fresh harness conversation the carried summary or hand-over note and the record of earlier turns. Harnesses put it with the prompt, at its start.
+- **Instructions and context.** `RunRequest.instructions` (`runInstructions`, `untrustedInstructions`, plus guides) holds only what is the same on every run of a session: the agent's own text, who it works for, the folder, branch and extra folders, memory, the tool lines. Harnesses send it as the system prompt each time, byte-identical, so the model's prompt cache holds. `RunRequest.context` (`runContext`) holds what changes per run: the time (`nowLine`), and on a fresh harness conversation the agent's `MEMORY.md` and the space's `_shared/INDEX.md` (`memoryBlock`, `knowledgeBlock`; also on the first run after the harness compacted by itself; read as the run user, redacted, never for untrusted or summary runs), the carried summary or hand-over note and the record of earlier turns. Harnesses put it with the prompt, at its start.
 - **Thread state** is derived from rows by `presence.refresh`: `waiting` (a pending approval shows
   in the thread), `working` (an active run, or a summary in flight), `error` (the last run failed,
   timed out or was capped), else `idle`. Preview and unread count are updated at the end of each
@@ -579,8 +579,11 @@ Working folder of a segment, created at its first run (`workdir.ts`):
 | No workspace                      | `scratch/<space>/<session>`: plain directory, not a repository, no network unless `scratchNetwork` |
 | Carried from the previous segment | the same path as before                                                                            |
 
-Every folder gets `.polvo/memory/<agent-slug>` linked to the agent's memory directory, and the
-run's instructions say where it is. Attachments are saved by `saveAttachment` (image types by
+Every folder gets `.polvo/memory/<agent-slug>` linked to the agent's memory directory and
+`.polvo/memory/_shared` linked to the space's shared folder (`Workdir.knowledgeDir`), and the
+run's instructions say where they are. After a run, finalize commits those two folders only and
+records the commit on the run when it changed the agent's folder (`recordRunMemory`,
+`src/runs/memory.ts`, which also serves the owner's diff, undo and folder listing). Attachments are saved by `saveAttachment` (image types by
 magic bytes) before the run that refers to them.
 
 **Extra folders** (`agent_workspaces`, [design](../../docs/plans/multi-folder.design.md)). For a

@@ -104,14 +104,21 @@ before hardening finished, or after the run failed or was cancelled, is refused 
 2. a summary or untrusted run → reject;
 3. a read run and a kind that changes something (`edit`, `delete`, `move`, `execute`) → reject;
 4. a title, path, diff or input that names a control file (`profile.controlFiles`, `.claude/`)
-   or the run's folder → reject (a string check, nothing more);
-5. no `RunPermissions` service → reject;
-6. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
+   or the run's folder → reject (a string check, nothing more). It reads paths, keys, patch
+   headers and commands at any depth, never the text of a change; a request too deep or too big
+   to read whole is refused;
+5. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
+   `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
+   names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,
+   falls through. Lexical, nothing read from disk, so the link in the checkout
+   (`.polvo/memory/<agent>/`) is not mapped and still asks;
+6. no `RunPermissions` service → reject;
+7. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
    model-proxy route, for a run with its own non-root user, unless the plugin declares
    `ownLoginAutonomy`: then the engine's gate is asked for `auto` too and only `req.autonomy`
    counts) → allow,
    recorded with `RunPermissions.allowed`;
-7. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
+8. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
 
 Options are picked by kind: `allow_once` to allow (none offered: reject), `reject_once` to reject
 (none offered: `cancelled`). Never an "always" option, never by option id.
