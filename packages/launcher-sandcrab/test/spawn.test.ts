@@ -51,9 +51,11 @@ function fakeServer() {
     keepAlive: () => () => {},
     spawn: () => ({
       // Open until the process ends, as a real one's is.
-      stdout: (async function* () {
-        await exited;
-      })(),
+      stdout: {
+        [Symbol.asyncIterator]: () => ({
+          next: () => exited.then(() => ({ done: true as const, value: undefined })),
+        }),
+      },
       write: () => {},
       end: () => {},
       cancel: () => Promise.resolve(),
