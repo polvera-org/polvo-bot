@@ -7,12 +7,22 @@ export {
   createCallState,
   endCallState,
   listen,
+  reportApproval,
   reportTask,
   turnKeyOf,
+  type CallApproval,
   type CallState,
   type CallTask,
 } from "./call.js";
-export { POLVO_DONE, POLVO_DONE_SAID, inputOf, toMessages } from "./convert.js";
+export {
+  CUT_NOTE,
+  MAX_INPUT_CHARS,
+  POLVO_DONE,
+  POLVO_DONE_SAID,
+  capMessages,
+  inputOf,
+  toMessages,
+} from "./convert.js";
 export { SLOW_MODEL_LINE, SLOW_MODEL_MS, startSlowGuard } from "./guard.js";
 export {
   BUDGET_LINE,

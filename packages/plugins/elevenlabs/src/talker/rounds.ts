@@ -54,7 +54,7 @@ function askAgent(i: RoundsInput, call: FastModelToolCall, nth: number): Promise
       agentId: i.call.live.agentId,
     };
     try {
-      return await i.handOff(ref, { title, brief, turnKey: i.turnKey });
+      return await i.handOff(ref, { title, brief, turnKey: i.turnKey, nth });
     } catch (err) {
       i.s.ctx.log.warn({ err, agentId: ref.agentId }, "elevenlabs: a hand-off from a call failed");
       return "The hand-off failed. Tell the owner it did not start, in one sentence.";

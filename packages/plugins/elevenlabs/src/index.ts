@@ -35,6 +35,16 @@ export {
 } from "./client.js";
 export { DEFAULT_API_BASE, elevenLabsEnv, type ElevenLabsEnv } from "./env.js";
 export { ElevenLabsError, isElevenLabsError, type ElevenLabsErrorCode } from "./errors.js";
+export {
+  CALL_OVER_LINE,
+  MAX_HAND_OFFS_PER_CALL,
+  MAX_RESULT_CHARS,
+  MAX_RUNNING_HAND_OFFS,
+  TOO_MANY_LINE,
+  TOO_MANY_RUNNING_LINE,
+  createHandOff,
+  startedLine,
+} from "./hand-off.js";
 export { secretNameOf } from "./keys.js";
 export {
   API_KEY_SLOT,
@@ -49,18 +59,22 @@ export { DATA } from "./store.js";
 export {
   ASK_AGENT,
   BUDGET_LINE,
+  CUT_NOTE,
   HAND_OFF_NOT_AVAILABLE,
   LOST_LINE,
+  MAX_INPUT_CHARS,
   MAX_LINE_CHARS,
   MAX_ROUNDS,
   NO_KEY_LINE,
   NO_MODEL_LINE,
   POLVO_DONE,
+  POLVO_DONE_SAID,
   SCREEN_TOOLS,
   SLOW_MODEL_LINE,
   SLOW_MODEL_MS,
   TALKER_TOOLS,
   VOICE_RULES,
+  capMessages,
   lineKey,
   screenClientTools,
   systemPrompt,

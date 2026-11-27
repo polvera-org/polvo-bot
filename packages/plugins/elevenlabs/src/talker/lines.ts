@@ -12,9 +12,9 @@ export const NO_MODEL_LINE =
 export const LOST_LINE =
   "Sorry, I lost my train of thought for a second. Could you say that again?";
 
-/** What `ask_agent` answers until hand-offs are wired (voice calls plan ticket 9). */
+/** What `ask_agent` answers where work cannot be handed off: no runs service, no call session. */
 export const HAND_OFF_NOT_AVAILABLE =
-  "Handing work off from a call is not available yet. Tell the owner in one sentence that you cannot start that work from a call yet, and offer to talk it through now instead.";
+  "Handing work off from this call is not available. Tell the owner in one sentence that you cannot start that work from the call, and offer to talk it through now instead.";
 
 /** Why a turn got no words from the model: the service's code, or no service at all. */
 export type TurnFailure = FastModelErrorCode | "no_service";

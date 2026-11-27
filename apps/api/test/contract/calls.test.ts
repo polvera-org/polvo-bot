@@ -16,7 +16,7 @@ import { Writable } from "node:stream";
 import { addMember, getSpace, listAudit } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
 import { Audit, type SpaceRef } from "@polvo/kernel";
-import { createFakeFastModel, type FakeFastModel } from "@polvo/kernel/testing";
+import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
 import { createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
 import {
   FAKE_VOICE_URL,
@@ -490,6 +490,87 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     expect(fake.agents.has(t.elevenAgentId)).toBe(true);
     expect((await m.c.call("DELETE", `/api/agents/${gone.id}`, undefined, { "x-space-id": m.spaceId })).status).toBeLessThan(300);
     await vi.waitFor(() => expect(fake.agents.has(t.elevenAgentId)).toBe(false));
+  });
+});
+
+describe.skipIf(!reachable)("calls contract: work handed off from a call (fake harness, fake fast model)", () => {
+  let fake: FakeElevenLabs;
+  // After the hand-off, the fake fast model says what the talker's note hands it: the result.
+  const fastModel = createFakeFastModel({
+    reply(req) {
+      const note = req.messages.findLast((msg) => msg.role === "system")?.content ?? "";
+      const result = /Result:\n([^\n]+)/.exec(note)?.[1];
+      return { text: result ? `It is back: ${result}` : "Still with you." };
+    },
+  });
+  let m: Manage;
+  let web: CallClient;
+  let space: SpaceRef;
+  let agentId = "";
+  let voiceKey = "";
+
+  beforeAll(async () => {
+    fake = await createFakeElevenLabs();
+    m = await startCallStack({ fake, fastModel });
+    web = await m.web<CallClient>("api/calls.ts");
+    const plugins = await m.web<PluginsClient>("api/plugins.ts");
+    const agents = await m.web<AgentsClient>("api/agents.ts");
+    space = spaceRefOf((await getSpace(m.spaceId))!);
+    agentId = agentSchema.parse(await agents.createAgent({ name: "Caller", job: "Answers the phone", harness: "claude" })).id;
+    voiceKey = await callsReady({ fake, plugins, apiKey: fake.addKey() });
+  });
+  afterAll(async () => {
+    await m?.stop();
+    await fake?.close();
+  });
+
+  it("a turn asks, a child run starts under the call as the owner on the agent's harness, and the next turn says its result", async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    const stream = await follow(m.api, m.spaceId, call.callId, m.c.cookie);
+    const talk = createFakeConversation({ send: overHttp({ url: m.voice!, key: voiceKey, conversationId: call.conversationId }) });
+
+    m.fake!.script(fakeScripts.reply("There are 4 open invoices."));
+    fastModel.push(
+      { toolCalls: [{ name: "ask_agent", arguments: { title: "Open invoices", brief: "Count the open invoices" } }] },
+      { text: "I'm on it." },
+    );
+    const [turn] = await talk.say("Can you count the open invoices?");
+    expect(turn).toMatchObject({ text: "I'm on it.", done: true });
+
+    // The run: a child session of the call, started as the owner, on the agent's own harness.
+    const child = await vi.waitFor(async () => {
+      const read = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+      expect(read.children).toHaveLength(1);
+      expect(read.children[0]!.run?.status).toBe("succeeded");
+      return read.children[0]!;
+    });
+    expect(child.session).toMatchObject({
+      parentSessionId: call.callId,
+      rootSessionId: call.callId,
+      agentId,
+      harness: "claude",
+      originKind: "owner",
+      originRef: { kind: "owner", userId: expect.any(String) as unknown },
+      title: "Open invoices",
+    });
+    expect(child.run).toMatchObject({ origin: "owner", harness: "claude" });
+    expect(m.fake!.runs.at(-1)!.prompt).toContain("Count the open invoices");
+
+    // The page heard it start and finish.
+    await vi.waitFor(() =>
+      expect(stream.events).toContainEqual({ type: "task", id: child.run!.id, state: "done", title: "Open invoices" }),
+    );
+    expect(stream.events).toContainEqual({ type: "task", id: child.run!.id, state: "running", title: "Open invoices" });
+
+    // The page's nudge: the next reply carries the run's result.
+    const [next] = await talk.nudge();
+    expect(next!.text).toBe("It is back: There are 4 open invoices.");
+    // Told once: the turn after does not repeat it.
+    const [after] = await talk.say("Thanks.");
+    expect(after!.text).toBe("Still with you.");
+
+    await web.endCall(call.callId);
+    await stream.closed;
   });
 });
 

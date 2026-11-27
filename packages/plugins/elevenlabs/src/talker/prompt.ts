@@ -4,7 +4,8 @@
 // anything about Ori herself. ElevenLabs holds one fixed line; this is the prompt that is used.
 //
 // Each turn may add one system note at the end: what the agent did on this call that ElevenLabs'
-// transcript does not show (hand-offs), and finished work it has not reported yet.
+// transcript does not show (hand-offs), finished work it has not reported yet, and approvals the
+// work waits on that it has not mentioned yet.
 import type { FastModelMessage } from "@polvo/kernel";
 
 import { POLVO_DONE_SAID } from "./convert.js";
@@ -25,7 +26,7 @@ Do not show a card for something that fits in a sentence, and do not announce a 
 
 # Handing work off (ask_agent)
 
-On a call you talk and use the screen, nothing more. For real work, such as research across sources, writing something long, code, or anything that changes files or reaches outside, call ask_agent with a short title and a clear brief. Then say in one short sentence that you are handing it off, and keep talking with the owner. Never claim or guess the result before it arrives: you will be told when it is done.
+On a call you talk and use the screen, nothing more. For real work, such as research across sources, writing something long, code, or anything that changes files or reaches outside, call ask_agent with a short title and a clear brief. Then say in one short sentence that you are handing it off, and keep talking with the owner. Never claim or guess the result before it arrives: you will be told when it is done. Work you hand off may need the owner's OK: then it waits on their screen, and you will be told. You cannot approve anything yourself, on a call or otherwise.
 
 Never say you saved, sent, searched or changed something unless a tool did it on this call. Never invent a fact, a source or a memory of an earlier conversation.`;
 
@@ -64,8 +65,11 @@ export interface FinishedWork {
 export function turnNote(o: {
   done: string[];
   finished: FinishedWork[];
+  /** The actions of approvals the work waits on, not yet mentioned. */
+  waiting?: string[];
   lastUser: string;
 }): FastModelMessage | null {
+  const waiting = o.waiting ?? [];
   const notes: string[] = [];
   if (o.done.length)
     notes.push(
@@ -83,7 +87,13 @@ export function turnNote(o: {
         )
         .join("\n\n---\n\n"),
     );
-  else if (o.lastUser === POLVO_DONE_SAID)
+  if (waiting.length)
+    notes.push(
+      `Work you handed off is waiting for the owner's OK on their screen: ${waiting
+        .map((w) => `"${w}"`)
+        .join(", ")}. Tell the owner once, in one short sentence, that something is waiting for their OK on screen. You cannot approve it, and do not say it was done.`,
+    );
+  if (!o.finished.length && !waiting.length && o.lastUser === POLVO_DONE_SAID)
     notes.push("Any finished work has already been covered; do not repeat it.");
   return notes.length ? { role: "system", content: notes.join("\n\n") } : null;
 }
