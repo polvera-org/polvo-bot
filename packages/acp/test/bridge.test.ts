@@ -140,6 +140,8 @@ describe("answerPermission", () => {
 
   const refusing: [string, Partial<RunRequest>][] = [
     ["a summary run", { purpose: "summary" }],
+    // The engine's guarded ask on an agent that cannot run read-only.
+    ["a summary run with edit permission", { purpose: "summary", permission: "edit", autonomy: true }],
     ["an untrusted run", { profile: "untrusted" }],
     ["a read run", { permission: "read" }],
   ];
@@ -204,6 +206,285 @@ describe("answerPermission", () => {
   it("no permissions service: refused", async () => {
     const { answer } = await ask({ toolCall: exec, permissions: null });
     expect(answer).toEqual(REJECT);
+  });
+});
+
+// Agent memory design 2.6: a file change wholly inside the agent's own memory folder needs no
+// owner's yes; anything else is asked exactly as before.
+describe("the agent's own memory folder", () => {
+  const MEM = "/mem/agent";
+  const edit = (paths: string[], over: Record<string, unknown> = {}) => ({
+    toolCallId: "m1",
+    kind: "edit",
+    title: "Edit",
+    locations: paths.map((path) => ({ path })),
+    ...over,
+  });
+
+  it("an edit inside it is allowed without a question or a notice", async () => {
+    for (const toolCall of [
+      edit([`${MEM}/MEMORY.md`]),
+      edit([`${MEM}/notes/a.md`, `${MEM}/b.md`]),
+      { toolCallId: "m2", kind: "delete", title: "Delete", locations: [{ path: `${MEM}/old.md` }] },
+      { toolCallId: "m3", kind: "edit", title: "Write", content: [{ type: "diff", path: `${MEM}/x.md`, newText: "y" }] },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+      expect(permissions!.allowedLog).toEqual([]);
+    }
+  });
+
+  const asked: [string, Record<string, unknown>, Partial<RunRequest>][] = [
+    ["an edit outside it", edit(["/w/a.ts"]), { memoryDir: MEM }],
+    ["mixed paths", edit([`${MEM}/a.md`, "/w/a.ts"]), { memoryDir: MEM }],
+    ["a `..` escape", edit([`${MEM}/../other/a.md`]), { memoryDir: MEM }],
+    ["a sibling folder sharing its prefix", edit(["/mem/agent-evil/a.md"]), { memoryDir: MEM }],
+    ["the folder itself", { toolCallId: "m4", kind: "delete", title: "Delete", locations: [{ path: MEM }] }, { memoryDir: MEM }],
+    ["no memory folder (an untrusted run's null)", edit([`${MEM}/a.md`]), { memoryDir: null }],
+    ["no path at all", { toolCallId: "m5", kind: "edit", title: `Edit ${MEM}/a.md` }, { memoryDir: MEM }],
+    ["a raw input path outside", edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: {}, "/w/b.ts": {} } } }), { memoryDir: MEM }],
+    ["a move into it", { toolCallId: "m6", kind: "move", title: "Move", locations: [{ path: `${MEM}/a.md` }] }, { memoryDir: MEM }],
+    [
+      "a shell command naming it",
+      { toolCallId: "m7", kind: "execute", title: `echo x > ${MEM}/a.md`, rawInput: { command: `echo x > ${MEM}/a.md` }, locations: [{ path: `${MEM}/a.md` }] },
+      { memoryDir: MEM },
+    ],
+    ["the link in the checkout (not mapped)", edit([".polvo/memory/agent/MEMORY.md"]), { memoryDir: MEM }],
+  ];
+  for (const [name, toolCall, request] of asked)
+    it(`${name} is asked`, async () => {
+      const { answer, permissions } = await ask({ toolCall, request });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toHaveLength(1);
+    });
+
+  it("a relative path is resolved against the session's cwd", async () => {
+    const r = req();
+    const permissions = fakePermissions();
+    const answer = await answerPermission({
+      params: { toolCall: edit(["notes/a.md"]), options: ALL },
+      state: createEventState(),
+      profile: TEST_PROFILE,
+      req: { ...r, memoryDir: `${r.workdir}/mem` },
+      options: testOptions({ permissions }),
+    });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions.asked).toHaveLength(1);
+    const inside = fakePermissions();
+    const ok = await answerPermission({
+      params: { toolCall: edit(["../mem/a.md"]), options: ALL },
+      state: createEventState(),
+      profile: TEST_PROFILE,
+      req: { ...r, memoryDir: `${r.workdir}/../mem` },
+      options: testOptions({ permissions: inside }),
+    });
+    expect(ok).toEqual(ALLOW);
+    expect(inside.asked).toEqual([]);
+  });
+
+  it("the space's shared folder is a second root: an edit inside it is allowed, outside asked", async () => {
+    const SHARED = "/mem/_shared";
+    for (const toolCall of [edit([`${SHARED}/INDEX.md`]), edit([`${MEM}/MEMORY.md`, `${SHARED}/deploy.md`])]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM, knowledgeDir: SHARED } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+    for (const [toolCall, request] of [
+      [edit([`${SHARED}/a.md`, "/w/a.ts"]), { memoryDir: MEM, knowledgeDir: SHARED }],
+      [edit(["/mem/b.md"]), { memoryDir: MEM, knowledgeDir: SHARED }],
+      [edit([SHARED]), { memoryDir: MEM, knowledgeDir: SHARED }],
+      [edit([`${SHARED}/a.md`]), { memoryDir: null, knowledgeDir: null }],
+    ] as const) {
+      const { permissions } = await ask({ toolCall, request });
+      expect(permissions!.asked).toHaveLength(1);
+    }
+  });
+
+  // Review S1: the rule fails closed. Every path the request names, at any depth, must be inside.
+  const failClosed: [string, Record<string, unknown>][] = [
+    [
+      "locations inside, a patch's move_path outside",
+      edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", unified_diff: "", move_path: "/w/evil.sh" } } } }),
+    ],
+    [
+      "a move_path inside it (a move, never unasked)",
+      edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", move_path: `${MEM}/b.md` } } } }),
+    ],
+    [
+      "a second diff outside",
+      {
+        toolCallId: "s2",
+        kind: "edit",
+        title: "Edit",
+        content: [
+          { type: "diff", path: `${MEM}/a.md`, newText: "x" },
+          { type: "diff", path: "/w/evil.sh", newText: "y" },
+        ],
+      },
+    ],
+    ["a `uri` outside", edit([`${MEM}/a.md`], { rawInput: { uri: "file:///w/evil.sh" } })],
+    ["a `to` outside", edit([`${MEM}/a.md`], { rawInput: { to: "/w/evil.sh" } })],
+    ["a nested path outside", edit([`${MEM}/a.md`], { rawInput: { edits: [{ target: { file: "/w/evil.sh" } }] } })],
+    ["an absolute path under any key", edit([`${MEM}/a.md`], { rawInput: { extra: "/w/evil.sh" } })],
+    ["a URI of another scheme", edit([`${MEM}/a.md`], { rawInput: { uri: "vscode-remote://host/w/x" } })],
+    ["a home-relative path", edit([`${MEM}/a.md`], { rawInput: { path: "~/.bashrc" } })],
+    ["a location with no path", { toolCallId: "s3", kind: "edit", title: "Edit", locations: [{ path: `${MEM}/a.md` }, { line: 3 }] }],
+    ["a patch moving a file", edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Update File: ${MEM}/a.md\n*** Move to: /w/evil.sh\n*** End Patch\n` } })],
+    ["a patch naming a file outside", edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Add File: /w/evil.sh\n+x\n*** End Patch\n` } })],
+    // Review F1: a path does not depend on the field's name.
+    ["a `patch_file` outside", edit([`${MEM}/a.md`], { rawInput: { patch_file: "/w/evil.sh" } })],
+    ["a `diffPath` outside", edit([`${MEM}/a.md`], { rawInput: { diffPath: "/w/evil.sh" } })],
+    ["an `output_body_file` outside", edit([`${MEM}/a.md`], { rawInput: { output_body_file: "/w/evil.sh" } })],
+    ["a relative `patch` file outside", edit([`${MEM}/a.md`], { rawInput: { patch: "../evil.sh" } })],
+    ["an outside path as a key of any map", edit([`${MEM}/a.md`], { rawInput: { files: { "/w/evil.sh": { type: "add" } } } })],
+    ["an outside `file:` URI as a key", edit([`${MEM}/a.md`], { rawInput: { edits: { "file:///w/evil.sh": {} } } })],
+    ["a patch under a text-like key naming a file outside", edit([`${MEM}/a.md`], { rawInput: { patch_text: "--- a\n+++ /w/evil.sh\n" } })],
+    ["a unified diff header outside after a hunk", edit([`${MEM}/a.md`], { rawInput: { diff: `@@ -1 +1 @@\n-a\n+b\n+++ /w/evil.sh\n` } })],
+    ["a move flag set to true", edit([`${MEM}/a.md`], { rawInput: { move: true } })],
+  ];
+  for (const [name, toolCall] of failClosed)
+    it(`${name} is asked`, async () => {
+      const { permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(permissions!.asked).toHaveLength(1);
+    });
+
+  it("a patch whose every path, at any depth, is inside is still allowed", async () => {
+    for (const toolCall of [
+      edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", unified_diff: "@@ -1 +1 @@", move_path: null }, [`${MEM}/b/c.md`]: { type: "add", content: "x" } } } }),
+      edit([`${MEM}/a.md`], { rawInput: { uri: `file://${MEM}/a.md` } }),
+      edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Update File: ${MEM}/a.md\n-x\n+/w/not-a-path-only-text\n*** End Patch\n` } }),
+      {
+        toolCallId: "s4",
+        kind: "edit",
+        title: "Edit",
+        content: [
+          { type: "diff", path: `${MEM}/a.md`, newText: "see /w/x" },
+          { type: "diff", path: `${MEM}/b.md`, newText: "y" },
+        ],
+      },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  it("the rare shapes that asked for nothing are allowed (review 2, false asks)", async () => {
+    for (const toolCall of [
+      // A removed `-- ` line and an added `++ ` line inside a counted hunk are not headers.
+      edit([`${MEM}/a.md`], {
+        rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", unified_diff: "@@ -1,2 +1,2 @@\n--- a comment\n x\n+++ added\n", move_path: null } } },
+      }),
+      // An apply_patch has no --- / +++ headers.
+      edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Update File: ${MEM}/a.md\n@@\n--- an aside\n+++ more\n*** End Patch\n` } }),
+      // A move flag that is false, 0 or empty is no move.
+      edit([`${MEM}/a.md`], { rawInput: { move: false, rename: 0, destination: "" } }),
+      // A boolean or a number under a path-like key names no file.
+      edit([`${MEM}/a.md`], { rawInput: { EmptyFile: false, line_in_file: 3 } }),
+      // Free text that starts with "/" is not a path.
+      edit([`${MEM}/a.md`], { rawInput: { reason: "/remember the deploy steps", message: "/x" } }),
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  it("the same rule holds for the shared folder root", async () => {
+    const SHARED = "/mem/_shared";
+    const request = { memoryDir: MEM, knowledgeDir: SHARED };
+    const out = await ask({
+      toolCall: edit([`${SHARED}/a.md`], { rawInput: { changes: { [`${SHARED}/a.md`]: { move_path: "/w/evil.sh" } } } }),
+      request,
+    });
+    expect(out.permissions!.asked).toHaveLength(1);
+    const ok = await ask({ toolCall: edit([`${SHARED}/a.md`], { rawInput: { changes: { [`${SHARED}/a.md`]: { type: "update" } } } }), request });
+    expect(ok.permissions!.asked).toEqual([]);
+  });
+
+  it("a control file named deep in the input, or in a second diff, is refused", async () => {
+    for (const toolCall of [
+      edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: { move_path: "/w/.claude/settings.json" } } } }),
+      {
+        toolCallId: "s5",
+        kind: "edit",
+        title: "Edit",
+        content: [
+          { type: "diff", path: `${MEM}/a.md`, newText: "x" },
+          { type: "diff", path: "/w/.claude/settings.json", newText: "y" },
+        ],
+      },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(REJECT);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  // Review B1: the control-file check reads paths and commands, never the text of a change.
+  it("a change whose text mentions a control file is not refused for it", async () => {
+    const outside = [
+      edit(["/w/docs/setup.md"], {
+        rawInput: {
+          changes: {
+            "/w/docs/setup.md": { type: "update", unified_diff: "@@ -1 +1,2 @@\n x\n+Config lives in .testagent/config.toml\n", move_path: null },
+            "/w/docs/new.md": { type: "add", content: "see .claude/settings.json" },
+          },
+          reason: "document .testagent",
+        },
+      }),
+      {
+        toolCallId: "b1",
+        kind: "edit",
+        title: "Edit",
+        locations: [{ path: "/w/a.md" }],
+        content: [{ type: "diff", path: "/w/a.md", oldText: "in .claude/", newText: "in .testagent/" }],
+        rawInput: { file_path: "/w/a.md", old_string: "in .claude/", new_string: "in .testagent/" },
+      },
+      edit(["/w/a.md"], { rawInput: { patch: "*** Begin Patch\n*** Update File: /w/a.md\n-x\n+.testagent/x\n*** End Patch\n" } }),
+      edit(["/w/a.md"], { rawInput: { diff: "--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-.claude/x\n+.testagent/x\n" } }),
+    ];
+    for (const toolCall of outside) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toHaveLength(1);
+    }
+    const note = edit([`${MEM}/a.md`], {
+      rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", unified_diff: "@@ -1 +1 @@\n-x\n+config lives in `.testagent/`\n", move_path: null } } },
+    });
+    const inside = await ask({ toolCall: note, request: { memoryDir: MEM } });
+    expect(inside.answer).toEqual(ALLOW);
+    expect(inside.permissions!.asked).toEqual([]);
+  });
+
+  it("a control file in a path, a patch header, a move target, a key or a command is still refused", async () => {
+    for (const toolCall of [
+      edit(["/w/a.md"], { rawInput: { changes: { "/w/.testagent/x": { type: "add", content: "x" } } } }),
+      edit(["/w/a.md"], { rawInput: { changes: { "/w/a.md": { type: "update", move_path: "/w/.testagent/x" } } } }),
+      edit(["/w/a.md"], { rawInput: { files: { "/w/.testagent/x": {} } } }),
+      edit(["/w/a.md"], { rawInput: { patch: "*** Begin Patch\n*** Update File: /w/a.md\n*** Move to: .testagent/x\n*** End Patch\n" } }),
+      edit(["/w/a.md"], { rawInput: { patch: "*** Begin Patch\n*** Add File: .claude/settings.json\n+{}\n*** End Patch\n" } }),
+      edit(["/w/a.md"], { rawInput: { diff: "--- a/.testagent/x\n+++ b/.testagent/x\n@@ -1 +1 @@\n-a\n+b\n" } }),
+      edit(["/w/a.md"], { rawInput: { diff: "diff --git a/a.md b/.testagent/x\nrename from a.md\nrename to .testagent/x\n" } }),
+      edit(["/w/a.md"], { rawInput: { diff: "@@ -1 +1 @@\n-a\n+b\n+++ b/.testagent/x\n" } }),
+      edit(["/w/a.md"], { rawInput: { diffPath: "/w/.testagent/x" } }),
+      edit(["/w/a.md"], { rawInput: { output_body_file: "/w/.testagent/x" } }),
+      { toolCallId: "b2", kind: "execute", title: "Run", rawInput: { command: ["sh", "-c", "cat .testagent/config.toml"] } },
+      { toolCallId: "b3", kind: "execute", title: "Run", rawInput: { CommandLine: "rm -rf .claude", Cwd: "/w" } },
+      { toolCallId: "b4", kind: "execute", title: "Run", rawInput: { command: "ls", cwd: "/w/.testagent" } },
+      { toolCallId: "b5", kind: "search", title: "Find", rawInput: { pattern: "**/.claude/*" } },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(REJECT);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  it("a read run still refuses an edit inside it", async () => {
+    const { answer, permissions } = await ask({ toolCall: edit([`${MEM}/a.md`]), request: { memoryDir: MEM, permission: "read" } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
   });
 });
 

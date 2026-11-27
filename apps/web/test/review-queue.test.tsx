@@ -496,6 +496,37 @@ describe("the Review page, entry by entry", () => {
     expect(router.state.location.search).toBe(focusOf(other));
   });
 
+  // The words are the engine's (`packages/engine/src/queue/github.ts`); the page shows them whole.
+  it("a GitHub ready entry's checks: none ran, CI passed, and checks that could not be read", async () => {
+    const READ_REFUSED =
+      "GitHub CI passed. Could not read the check runs: the GitHub token has no access to them. Fine-grained tokens cannot be given access to check runs; a classic token needs the repo scope. Checks from apps other than GitHub Actions are not seen.";
+    const ready = (n: number, title: string, checks: string) =>
+      entry({
+        id: `github:${sid(n)}`,
+        sourceId: sid(n),
+        kind: "github",
+        title: `Ready to merge: ${title}`,
+        asks: "Reviewed, nothing left to fix and no question open. Merge it on GitHub: Polvo never merges.",
+        details: [{ label: "Checks", value: checks }],
+        actions: ["open"],
+        url: `https://github.com/acme/app/pull/${n}`,
+      });
+    mount([
+      ready(1, "None", "None ran on this pull request"),
+      ready(2, "Passed", "pnpm test passed. GitHub CI passed."),
+      ready(3, "Unread", READ_REFUSED),
+    ]);
+    await waitFor(() => expect(waiting()).toHaveLength(3));
+    const checksOf = (title: string) => {
+      const e = waiting().find((x) => x.textContent?.includes(`Ready to merge: ${title}`))!;
+      const term = within(e).getByText("Checks");
+      return term.nextElementSibling?.textContent;
+    };
+    expect(checksOf("None")).toBe("None ran on this pull request");
+    expect(checksOf("Passed")).toBe("pnpm test passed. GitHub CI passed.");
+    expect(checksOf("Unread")).toBe(READ_REFUSED);
+  });
+
   it("an answer that came too late is not a decision: no count, no streak, no sound", async () => {
     fakeAudio();
     const u = user();

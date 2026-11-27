@@ -100,6 +100,13 @@ export interface HarnessCapabilities {
    * list still holds, checked on the pinned CLI. Absent = false, and the engine never asks.
    */
   autonomy?: boolean;
+  /**
+   * Changes files in its folder without a permission request (Antigravity), so it cannot run
+   * `permission: "read"`: its adapter refuses such a run. The engine then asks it nothing but a
+   * guarded summary run (`permission: "edit"`, `purpose: "summary"`: every request refused) whose
+   * folder is compared before and after and put back if it changed. Absent = false.
+   */
+  unaskedWrites?: boolean;
 }
 
 /** The credential the engine's model proxy adds on the host side (S-01). */
@@ -226,6 +233,13 @@ export interface RunRequest {
    * and writes to `workdir` must allow this folder too, or the link points at a denied path.
    */
   memoryDir?: string | null;
+  /**
+   * The space's shared knowledge folder (absolute, real path; `<memory root>/_shared`, agent
+   * memory design 3.1), which every trusted run of the space reads and writes. Like `memoryDir` it
+   * lives outside `workdir`, linked in at `.polvo/memory/_shared`: an adapter allows it exactly
+   * like `memoryDir`. Null for an untrusted run.
+   */
+  knowledgeDir?: string | null;
   /**
    * More folders the run may read and change besides `workdir`: the session's checkouts of the
    * agent's extra folders (absolute, real paths, all under the space's checkouts root). Set only for
@@ -587,6 +601,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   extraDirs: z.boolean().optional(),
   fork: z.boolean().optional(),
   autonomy: z.boolean().optional(),
+  unaskedWrites: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({

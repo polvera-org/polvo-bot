@@ -225,6 +225,7 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
     error: null,
     lastSeq: 0,
     costUsd: null,
+    memory: null,
     startedAt: null,
     finishedAt: null,
     createdAt: now,
@@ -574,8 +575,29 @@ export const routes = [
 
   route("POST", "/sessions/:id/messages", (ctx) => sendPrompt(ctx, sessionOf(ctx), ctx.body), 201),
 
-  /** The demo's folders are always current: nothing to sync. */
-  route("GET", "/sessions/:id/freshness", () => ({ items: [] })),
+  /**
+   * The demo's folders are never behind (nothing to sync). Kept changes are one commit the base
+   * does not have, until a pull request takes them (the demo's pull requests are not merged).
+   */
+  route("GET", "/sessions/:id/freshness", (ctx) => {
+    const session = sessionOf(ctx);
+    const ws = session.workspaceId
+      ? ctx.db.table<WorkspaceRow>(T.workspaces).get(session.workspaceId)
+      : undefined;
+    if (!ws || !session.branch) return { items: [] };
+    const kept = session.changes === "committed" || session.changes === "pr_open";
+    return {
+      items: [
+        {
+          workspaceId: ws.id,
+          name: ws.name,
+          baseBranch: ws.defaultBranch ?? "main",
+          behind: 0,
+          ahead: kept ? 1 : 0,
+        },
+      ],
+    };
+  }),
   route("POST", "/sessions/:id/sync", () => ({ status: "current", behind: 0 })),
 
   route("GET", "/sessions/:id/diff", (ctx) => {
@@ -620,7 +642,9 @@ export const routes = [
 
   /**
    * Opening a pull request pushes outward, so this only asks: it answers with a pending approval.
-   * The pull request opens when the owner approves it (`POST /approvals/:id/decision`).
+   * The pull request opens when the owner approves it (`POST /approvals/:id/decision`). A folder
+   * with "Open pull requests without asking" on: the card comes back already approved in the
+   * owner's name and the pull request opens now, as the API does.
    */
   route(
     "POST",
@@ -652,11 +676,12 @@ export const routes = [
         ].join("\n");
       const ws = ctx.db.table<WorkspaceRow>(T.workspaces).get(session.workspaceId ?? "");
       const now = ctx.now();
+      const unasked = ws?.openPrsUnasked === true;
       const row = ctx.db.table<ApprovalRow>(APPROVALS).insert({
         id: ctx.uuid(),
         spaceId: session.spaceId,
         kind: "pull_request",
-        status: "pending",
+        status: unasked ? "approved" : "pending",
         action: "Open a pull request",
         summary: `Send these changes to ${ws?.name ?? "the project"} for review. Nothing is merged.`,
         details: [
@@ -673,8 +698,9 @@ export const routes = [
         threadId: session.threadId,
         requestedAt: now,
         expiresAt: new Date(Date.parse(now) + APPROVAL_TTL_MS).toISOString(),
-        decidedAt: null,
+        decidedAt: unasked ? now : null,
       });
+      if (unasked) carryOut(ctx, row);
       return strip(row);
     },
     201,

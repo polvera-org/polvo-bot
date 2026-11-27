@@ -29,11 +29,11 @@ type Row = Pick<QueueEntryDto, "title" | "asks" | "details" | "problem" | "url" 
 
 const LARGE = "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request.";
 const CAP = "This pull request had its 10 reviews.";
-const stopDetails = (n: number, reason: string, message: string) => [
+const stopDetails = (n: number, message: string) => [
   { label: "Waiting on", value: "You: the loop stopped" },
   { label: "Round", value: "0" },
   { label: "CI", value: "green" },
-  { label: "Last stop", value: `${reason}: ${message}` },
+  { label: "Last stop", value: message },
   repo(n),
   { label: "Pull request", value: pr(n) },
 ];
@@ -79,7 +79,12 @@ const ROWS: Row[] = [
     asks: "Reviewed, nothing left to fix and no question open. Merge it on GitHub: Polvo never merges.",
     details: [
       { label: "Fixed", value: "4 findings, 1 decision" },
-      { label: "Checks", value: "pnpm lint passed, pnpm typecheck passed, pnpm test passed" },
+      // Polvo's own checks passed, GitHub CI passed, and the token was refused the check runs.
+      {
+        label: "Checks",
+        value:
+          "pnpm lint passed, pnpm typecheck passed, pnpm test passed. GitHub CI passed. Could not read the check runs: the GitHub token has no access to them. Fine-grained tokens cannot be given access to check runs; a classic token needs the repo scope. Checks from apps other than GitHub Actions are not seen.",
+      },
       repo(48),
       { label: "Pull request", value: pr(48) },
     ],
@@ -136,7 +141,7 @@ const ROWS: Row[] = [
     minutesAgo: 500,
     title: "Stopped: Rework the audio pipeline",
     asks: 'Polvo did not review it: the change is over the automation\'s size limit. To change the limit, open the automation in Automations, pick its "Review it" step, and under Advanced set Skip large pull requests. Then review it again here. Or split the pull request.',
-    details: stopDetails(39, "too_large", LARGE),
+    details: stopDetails(39, LARGE),
     problem: null,
     url: pr(39),
     stop: { pr: 39, reason: "too_large", message: LARGE },
@@ -146,7 +151,7 @@ const ROWS: Row[] = [
     minutesAgo: 600,
     title: "Stopped: Tune the playlist cache",
     asks: 'Polvo used its reviews on this pull request and stops reviewing it. New commits are not reviewed. For more, raise Reviews per pull request under Advanced in the automation\'s "Review it" step, then review it again here.',
-    details: stopDetails(37, "pr_cap", CAP),
+    details: stopDetails(37, CAP),
     problem: null,
     url: pr(37),
     stop: { pr: 37, reason: "pr_cap", message: CAP },

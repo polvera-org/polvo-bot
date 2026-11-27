@@ -15,6 +15,7 @@ import {
 } from "@polvo/db/github";
 import { githubFindingsSchema } from "@polvo/shared";
 
+import { storedUnread, type CiUnread } from "./ci.js";
 import { DEFERRED_REFUSALS } from "./questions.js";
 import { loopOf, type LoopState } from "./loop.js";
 import { checkPassed, fixTally, headChecks, storedChecks } from "./ready.js";
@@ -61,11 +62,20 @@ export interface GithubQueueItem {
   decisions?: number;
   /** `ready`, `fix`, `fix_failed`: the last checks, null when none ran. */
   checks?: { command: string; install: boolean; passed: boolean }[] | null;
+  /**
+   * `ready`: GitHub CI on the head as the CI watch last read it (`gh_prs.ci_state`, null when it has
+   * not read this head), and the sources it could not read.
+   */
+  ci?: { state: string | null; unread: CiUnread[] };
   /** `fix_failed`: a draft fix PR is open (else nothing was pushed). */
   draft?: boolean;
   /** `loop`: where the loop stands. */
   loop?: LoopState;
 }
+
+/** GitHub CI on the PR's head as `gh_prs` keeps it; nothing known when the watch read another head. */
+const ciOfPr = (pr: GhPr): { state: string | null; unread: CiUnread[] } =>
+  pr.ciSha === pr.headSha ? { state: pr.ciState, unread: storedUnread(pr.ciUnread) } : { state: null, unread: [] };
 
 const pullNumber = (url: string | null) => Number(/\/pull\/(\d+)\/?$/.exec(url ?? "")?.[1] ?? 0);
 const checksOf = (value: unknown) =>
@@ -166,6 +176,7 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
         url: f.pr.url,
         ...fixTally(f.runs),
         checks: await headChecks(s, f.pr.fullName, f.pr.headSha),
+        ci: ciOfPr(f.pr),
       });
   }
   out.push(...(await fixItems(s, f)));

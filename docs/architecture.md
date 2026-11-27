@@ -35,9 +35,9 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 
 | Path | Package | What it is |
 | --- | --- | --- |
-| `apps/web` | `@polvo/web` | The app: React 19, Vite, React Router, TanStack Query. Talks to the API only through `src/api`. Runs against an in-browser mock when `VITE_MOCK=1` |
+| `apps/web` | `@polvo/web` | The app: React 19, Vite, React Router, TanStack Query. Talks to the API only through `src/api`. Runs against an in-browser mock when `VITE_MOCK=1` ([README](../apps/web/README.md)) |
 | `apps/api` | `@polvo/api` | The HTTP API: Fastify 5 with zod schemas, BetterAuth for the single owner, thin routes, and the composition root that wires every package into one process ([README](../apps/api/README.md)) |
-| `apps/www` | `@polvo/www` | The landing page. Every word is in `src/content.ts` |
+| `apps/www` | `@polvo/www` | The landing page. Every word is in `src/content.ts` ([README](../apps/www/README.md)) |
 
 ### Packages
 
@@ -54,8 +54,8 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/web-tools` | `@polvo/web-tools` | `search_web` and `ask_web`, the two web tools every agent has ([README](../packages/web-tools/README.md)) |
 | `packages/router` | `@polvo/router` | Picks a harness and model for the first prompt of a conversation, and drafts agent instructions and skills, through OpenRouter ([README](../packages/router/README.md)) |
 | `packages/bundles` | `@polvo/bundles` | The catalog behind the Market: ready-made agents, skills and automations, as data ([README](../packages/bundles/README.md)) |
-| `packages/shared` | `@polvo/shared` | The zod schemas and types the API and the web app share: the DTO contract |
-| `packages/ui` | `@polvo/ui` | The design kit (components, tokens, blocks) and the Polvo character engine ([DESIGN-A.md](../packages/ui/DESIGN-A.md)) |
+| `packages/shared` | `@polvo/shared` | The zod schemas and types the API and the web app share: the DTO contract ([README](../packages/shared/README.md)) |
+| `packages/ui` | `@polvo/ui` | The design kit (components, tokens, blocks) and the Polvo character engine ([README](../packages/ui/README.md), [DESIGN-A.md](../packages/ui/DESIGN-A.md)) |
 | `packages/acp` | `@polvo/acp` | The base for harnesses that speak the Agent Client Protocol: a plugin describes its agent as an `AcpProfile`, and `createAcpHarness` gives the engine an ordinary `Harness`. A library, not a plugin ([README](../packages/acp/README.md)) |
 | `packages/plugins/claude` | `@polvo/plugin-claude` | The Claude Code harness, with two transports: `cli` (the default, the CLI's own JSON stream) and `acp` (the Claude Code ACP adapter over `@polvo/acp`). Both run one pinned CLI ([README](../packages/plugins/claude/README.md)) |
 | `packages/plugins/codex` | `@polvo/plugin-codex` | The Codex harness, on `@polvo/acp`. Off until switched on ([README](../packages/plugins/codex/README.md)) |
@@ -63,7 +63,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/plugins/cursor` | `@polvo/plugin-cursor` | The Cursor harness. Less tested than Claude Code; its README says exactly what was and was not run ([README](../packages/plugins/cursor/README.md)) |
 | `packages/plugins/slack` | `@polvo/plugin-slack` | Slack: a channel, the `slack_post` tool, a message trigger and a send step. Tested against a fake only ([README](../packages/plugins/slack/README.md)) |
 | `packages/plugins/research` | `@polvo/plugin-research` | A research pipeline: each stage is a tool and an automation step, plus a bundled routine ([README](../packages/plugins/research/README.md)) |
-| `packages/plugins/github` | `@polvo/plugin-github` | Pull-request reviews and small fixes by a bot account: a trigger, review, escalate and fix steps, four tools, the Reviewer agent and two ready-made automations ([README](../packages/plugins/github/README.md), owner's guide: [github.md](github.md)) |
+| `packages/plugins/github` | `@polvo/plugin-github` | Pull-request reviews, automated fixes, CI fixes and base sync by a bot account: a trigger, review, escalate, fix and sync steps, four tools, and three ready-made automations running Wren and Bram from the core catalog ([README](../packages/plugins/github/README.md), owner's guide: [github.md](github.md)) |
 
 Other folders: `scripts/dev-stack.mjs` (the development stack, see [dev.md](dev.md)),
 `deploy/workspace` (the image, its Compose stack, `install.sh` and the `polvo` command: how polvo
@@ -84,8 +84,9 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
   [coding-standards.md](coding-standards.md#module-layout) has the rule, `polvo/engine-areas`
   checks it. The core imports no product area (delegation, orchestration, proposals, checks,
   the queue); those register with it through `engine.extend`.
-- `automations` imports `kernel`, `db` and `shared`; `pages` imports `kernel`, `db` and
-  `site-kit`. They reach the engine only through the kernel's service keys.
+- `automations` imports `kernel`, `db` and `shared`; `pages` imports `kernel` and `db`
+  (it uses `site-kit` only in its tests). They reach the engine only through the kernel's service
+  keys.
 - `shared` and `router` import `zod` and `base` only.
 - `apps/api` is the only place that imports everything and wires it together.
 - `apps/web` imports `shared` and `ui`. It never imports a server package.
@@ -229,6 +230,14 @@ sequenceDiagram
    not stored, and nothing is stored that was not redacted.
 7. **Finish.** The run ends with a `report` event and a terminal `run.status`. Cost is recorded;
    memory changes are committed; the slot is freed; queued messages go next.
+8. **Stop and restart.** On SIGTERM (every deploy) the engine ends each active run as
+   `cancelled` / `shutdown`. It first writes a `restart` notice ("The app restarted while this
+   run was active. Your work is kept on branch …", or "… Files in the working folder are kept."),
+   then ends the run as any other: pending approvals `cancelled`, open tool calls closed, report,
+   terminal status. It waits up to `shutdownWaitMs` (15 s). A run still active at the next start
+   (a crash, or a stop that ran out of time) is ended by recovery (`packages/engine/src/recovery`)
+   as `failed` / `restart`, with the same notice unless the stop already stored it. Folders,
+   branches and the harness conversation are kept either way, so the next message resumes it.
 
 ### The event stream (SSE)
 
@@ -407,9 +416,9 @@ Host code uses the same points under the reserved plugin id `core`: the automati
 the page tools and the web tools are registered that way.
 
 **Service keys** are the seams between packages. The engine provides `Runs`, `Tools`,
-`Approvals`, `Sessions`, `Budget`, `Intake`, `Audit`, `Redact`, `ManagedWorkspaces` and
-`Sandbox`; the host adds `BundledAgents`, `PluginFailures` and `OrchestrationService`. Everyone
-else asks the kernel for them and never imports the engine.
+`Approvals`, `Sessions`, `Budget`, `Intake`, `Audit`, `Redact`, `ManagedWorkspaces`,
+`Sandbox`, `RunNetwork` and `RunPermissions`; the host adds `BundledAgents`, `PluginFailures`
+and `OrchestrationService`. Everyone else asks the kernel for them and never imports the engine.
 
 **Secrets.** A plugin's secret settings are stored as encrypted credentials, never in its config.
 A plugin sees a secret only inside `ctx.secrets.use(slot, fn)`, for the length of that call.
@@ -489,8 +498,8 @@ polvo's sign-in from the plugin page, or an API key) is in the run's reach, whic
 ## Notifications (Web Push)
 
 `apps/api/src/push/` sends browser notifications with no third-party library: the encryption of
-RFC 8291 and the VAPID signature of RFC 8292 on `node:crypto`. The notifier listens to two kernel
-events, `approval.requested` and `run.finished`, turns each into a short notice with a link into
+RFC 8291 and the VAPID signature of RFC 8292 on `node:crypto`. The notifier listens to three kernel
+events, `approval.requested`, `run.finished` and `review.requested`, turns each into a short notice with a link into
 the app (`?space=` picks the space), and sends it to the owner's devices after their switches,
 an "only while away" rule for finished runs, collapsing of repeats and a rate limit. The open app
 reports that it is in view (`POST /api/push/presence`). The service worker `apps/web/public/sw.js`
@@ -536,14 +545,14 @@ tables, from hand-written migrations per backend (`packages/db/drizzle/` for Pos
 | Workspaces | `workspaces` (a plugin-managed one has `managed_by_plugin` and `managed_key`; `check_command` is the folder's check command) |
 | Agents | `agents` (`can_lead`), `skills`, `agent_skills`, `agent_credentials`, `agent_workspaces` (extra folders), `delegation_edges` |
 | Secrets and plugins | `credentials` (ciphertext only), `plugin_state` |
-| Conversation | `threads`, `sessions`, `session_workspaces` (extra checkouts), `messages`, `runs`, `run_events` |
-| Orchestration | `children` (one row per child: lead chat, child chat, kind, state, grants, report, checks, merge result), `review_items` (the owner's review queue: reasons, files, lines, the measured tips, state) |
+| Conversation | `threads`, `sessions`, `session_workspaces` (extra checkouts), `session_work`, `messages`, `runs`, `run_events`, `run_egress` |
+| Orchestration | `children` (one row per child: lead chat, child chat, kind, state, grants, report, checks, merge result), `review_items` (the owner's review queue: reasons, files, lines, the measured tips, state), `pr_proposals` (pull request proposals from chats) |
 | Safety | `approvals`, `audit_log`, `spend`, `permission_rules` |
 | Automations | `automations` (an instance has `source_instance` and `source_params`), `automation_runs`, `automation_node_runs` |
 | Channels | `channel_bindings`, `channel_inbound` |
 | Pages | `pages`, `page_deployments` |
 | Research | the `rs_*` tables |
-| GitHub | `gh_repos`, `gh_prs`, `gh_runs`, `gh_daily`, `gh_identity` |
+| GitHub | `gh_repos`, `gh_prs`, `gh_runs`, `gh_daily`, `gh_identity`, `gh_checks`, `gh_questions` |
 
 A thread is an agent's default chat (`is_default`, at most one per agent), another chat of the
 owner's (`origin` `owner`), a chat a channel made (`origin` `channel`, keyed by `origin_key` =

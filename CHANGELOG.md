@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Agent memory: MEMORY.md in context, a shared folder (new)
+
+- **`MEMORY.md` reaches the agent.** The agent keeps one hub file in its memory folder; polvo
+  gives it to the agent at the start of each conversation and again after Claude Code compacts
+  one, as data in the run's context, not as instructions. Cut at 500 lines or 70 KB; nothing when
+  the file is missing or empty. The other files in the folder are the agent's own.
+  [docs/memory-and-sandbox.md](docs/memory-and-sandbox.md)
+- **A shared folder per space**, `_shared/`, beside the agents' folders, linked in at
+  `.polvo/memory/_shared/`. Every trusted run of the space reads and writes it; its `INDEX.md` is
+  given with `MEMORY.md`, cut at 200 lines or 20 KB. Untrusted runs get neither.
+- **"Memory: N files changed"** under a turn whose run changed the agent's memory. It opens a sheet
+  with the diff and, for the space's owner, **Undo**: a new commit that puts the run's files back,
+  once. The agent's page gets a read-only **Memory** section. `GET /api/runs/:id/memory`,
+  `POST /api/runs/:id/memory/undo`, `GET /api/agents/:id/memory`.
+- **Codex and Antigravity edit memory without asking**: a change wholly inside the agent's folder
+  or `_shared/` needs no card. Moves, and paths the rule cannot read, still ask.
+  [docs/security.md](docs/security.md#agent-memory)
+- **The commit after a run** now holds only that run's agent folder and `_shared/`, so another
+  agent's edits are recorded on its own run.
+- Migration: four nullable columns on `runs` (`memory_sha`, `memory_dir`, `memory_files`,
+  `memory_undo_sha`; tenant `0029_run_memory`, SQLite `0005_run_memory`), on both backends. They run
+  on start; no action needed.
+
 ### Codex and Antigravity, and Claude Code over ACP (new)
 
 - **Two new harnesses**, off until you switch them on: **Codex** (OpenAI, through the pinned
@@ -38,6 +61,19 @@
   `POLVO_ANTIGRAVITY_BIN`, ...) and `POLVO_HARNESS_AUTO_INSTALL` take any recipe id.
   [apps/api/README.md](apps/api/README.md#configuration)
 
+### The chat: one status line
+
+- **One line under the message box** replaces the folder picker, the worktree indicator and the
+  Work and pull request strips above it: the branch, where it goes, "2 commits behind, 2 commits
+  ahead of dev", uncommitted files with added and removed lines in green and red, and the open
+  pull request as a link. The branch is a menu of the agent's folders; another folder starts a
+  new conversation, and a dialog says so first.
+- **The Changes sheet** opens from that line and holds the work rows, keeping and discarding,
+  **Fetch and sync** and the pull requests. A conflict offers "Ask the agent to resolve".
+  [docs/github.md](docs/github.md#the-agents-computer-real-git-and-gh)
+- **The composer** grows to full width on a long message with its controls on a row below, has
+  one Send or Stop button, and long error lines wrap instead of scrolling sideways.
+
 ### Chats you can delete, quieter run notices
 
 - **Delete chat** in a chat's menu, after a confirm: the chat, its messages, runs and files go;
@@ -72,7 +108,8 @@
   starters, with first messages about your project. Juno is a planner only: it returns an ordered
   plan and runs none of it, with lines to Noor and Scout only. The morning summary, Plan my day and
   the weekly memory tidy run as the main agent. When a plugin installs core agents (Bram and Wren
-  with GitHub), the main agent gets a line to each at once.
+  with GitHub), the main agent gets a line to each at once. The team step of first run says what
+  Bram and Wren do once GitHub is connected.
   [packages/bundles/README.md](packages/bundles/README.md),
   [docs/onboarding.md](docs/onboarding.md)
 - **New boot refusals (exit 2).** These values used to crash the start later (exit 3) or were
@@ -211,8 +248,8 @@ packages a change touched. `pnpm checks` runs everything CI runs on one machine.
   "Agent's computer".
 - **Adopt, not fold.** A computer run's commits go into the chat's branch at run end and before a
   merge or check reads it. [docs/orchestration.md](docs/orchestration.md#computer-runs-the-agents-own-commits)
-- **Work strip** above the message box (branch, pushed and unpushed commits, pull request, checks,
-  View changes), a **Network** section in each run's details, and the space's hosts in Settings ›
+- **Work rows** in the chat (branch, pushed and unpushed commits, pull request, checks,
+  View changes; since moved into the Changes sheet, see "One status line" above), a **Network** section in each run's details, and the space's hosts in Settings ›
   Security. A computer run is not offered the proposal tools or the GitHub chat tools.
 - **New routes:** `GET /api/threads/:id/work`, `GET /api/sessions/:id/work/diff`,
   `GET /api/runs/:id/egress`, `GET /api/space/egress`. New tables `run_egress` and `session_work`;

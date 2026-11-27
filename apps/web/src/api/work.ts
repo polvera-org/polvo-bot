@@ -25,7 +25,7 @@ import { spaceKey } from "./queryClient";
  * read them.
  *
  * - `GET /api/threads/:id/work` → `{ items }`: the chat's folders with pushed or unpushed work,
- *   then its children's. The Work strip.
+ *   then its children's. The Changes sheet's work rows.
  * - `GET /api/runs/:id/egress` → `{ items }`: the hosts one run reached or was refused, most
  *   connections first. Host names only. The run's Network section.
  * - `GET /api/space/egress?days=7&refused=false` → `{ items }`: the same across the space's runs,
@@ -39,7 +39,7 @@ export type SpaceEgress = SpaceEgressDto;
 export type { EgressRefusal, WorkChecksState, WorkDiff, WorkPrState };
 
 /**
- * How often a chat's Work strip is read again. The work watcher reads GitHub on its own rounds;
+ * How often a chat's work on GitHub is read again. The work watcher reads GitHub on its own rounds;
  * this only picks up what it wrote.
  */
 export const WORK_REFRESH_MS = 30_000;

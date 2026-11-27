@@ -1,15 +1,37 @@
 import type { ApprovalDto } from "@polvo/shared";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { ToastProvider } from "@polvo/ui";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { APPROVALS } from "../src/mock/player";
 import { T } from "../src/mock/types";
-import { box, composer, idle, lastTurn, say, sendButton, user } from "./chat-helpers";
+import { Composer, STOP_GUARD_MS, VOICE_SOON, wraps } from "../src/routes/chat/Composer";
+import {
+  box,
+  composer,
+  idle,
+  lastTurn,
+  say,
+  sendButton,
+  stopButton,
+  user,
+} from "./chat-helpers";
 import { renderApp } from "./helpers";
 
 /** The chat's own controls: at the end of the shell's top bar on a wide screen. */
 const bar = () => within(document.querySelector<HTMLElement>(".shell-bar__context")!);
+
+/** The message box's edged field: `data-expanded` on it is the two-row form. */
+const field = () => document.querySelector<HTMLElement>(".composer__field")!;
+
+/** The line under the message box: found once it is there, then read fresh each time. */
+const statusLine = async () => {
+  await screen.findByTestId("status-line");
+  return () => screen.getByTestId("status-line");
+};
+/** The part of the line that opens the Changes sheet: where the branch goes and its state. */
+const changes = () => screen.getByTestId("status-open");
 
 /** The page a page card is about: its thumbnail links to the page's own screen. */
 const pageName = (card: HTMLElement) =>
@@ -132,6 +154,175 @@ describe("the composer", () => {
     await waitFor(() => expect(phone).toHaveValue(""));
   });
 
+  it("the microphone only says that voice input is coming", async () => {
+    const u = user();
+    shop();
+    const input = await box();
+    await u.type(input, "half");
+    await u.click((await composer()).getByRole("button", { name: "Voice input" }));
+    expect(await screen.findByText(VOICE_SOON)).toBeInTheDocument();
+    expect(VOICE_SOON).toBe("Voice input is coming soon.");
+    // Nothing else happened: the words are still there and nothing was sent.
+    expect(input).toHaveValue("half");
+    expect(screen.queryAllByTestId("message").some((m) => /half/.test(m.textContent))).toBe(false);
+  });
+
+  it("the round controls are one kind: plus, then the words, then microphone and Send", async () => {
+    shop();
+    const input = await box();
+    const inside = await composer();
+    const controls = [
+      inside.getByRole("button", { name: "Attach and commands" }),
+      inside.getByRole("button", { name: "Voice input" }),
+      await sendButton(),
+    ];
+    for (const control of controls) {
+      expect(control).toHaveClass("polvo-icon-button", "composer__control");
+      expect(field()).toContainElement(control);
+    }
+    // In the page's order: plus, the box, the microphone, Send. Nothing is running, so it is Send.
+    const order = [controls[0]!, input, controls[1]!, controls[2]!];
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    expect(await stopButton()).toBeNull();
+  });
+
+  it("while it works the last button is Stop, and Send again once there is something to send", async () => {
+    const u = user();
+    renderApp(`/chat/${threadOf(AGENT.polResearch)}`, { spaceId: SPACE.polvera, resume: false });
+    const input = await box();
+    await waitFor(async () => expect(await stopButton()).toBeInTheDocument());
+    const inside = await composer();
+    const last = () => field().querySelector<HTMLElement>(".composer__actions > :last-child")!;
+    const stop = (await stopButton())!;
+    const mic = inside.getByRole("button", { name: "Voice input" });
+    // One button, not two: the same round control and size class as Send, in Send's place. The
+    // kit's danger variant is the flame outline. That the circle measures what Send's does is
+    // CSS (chat.css), which jsdom does not lay out.
+    expect(inside.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(stop).toBe(last());
+    expect(stop).toHaveClass("polvo-icon-button", "composer__control", "polvo-button--danger");
+    expect(mic.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The line that says a message will wait is under the box, not in it.
+    const hint = screen.getByText(/is working\. What you send now waits its turn\./);
+    expect(screen.getByTestId("composer")).toContainElement(hint);
+    expect(field()).not.toContainElement(hint);
+
+    // Blank space is nothing to send. The first letter makes it Send, in the same element, and
+    // the caret stays in the box; more letters change nothing.
+    await u.type(input, " ");
+    expect(await stopButton()).toBe(stop);
+    await u.type(input, "a");
+    const send = await sendButton();
+    expect(send).toBe(stop);
+    expect(send).toBe(last());
+    expect(send).toHaveClass("polvo-icon-button", "composer__control", "polvo-button--sky");
+    expect(send).toBeEnabled();
+    expect(await stopButton()).toBeNull();
+    expect(input).toHaveFocus();
+    await u.type(input, "nd more");
+    expect(await sendButton()).toBe(send);
+    // The run can still be stopped with words in the box: the command is in the plus menu.
+    await u.click(inside.getByRole("button", { name: "Attach and commands" }));
+    const menu = await screen.findByRole("menu", { name: "Attach and commands" });
+    expect(within(menu).getByRole("menuitem", { name: /^Stop/ })).toBeEnabled();
+    await u.keyboard("{Escape}");
+    // Emptied, it is Stop again, and it stops.
+    await u.clear(input);
+    expect(await stopButton()).toBe(stop);
+    expect(input).toHaveFocus();
+    await u.click(stop);
+    await idle();
+    await waitFor(() =>
+      expect(screen.queryByText(/What you send now waits its turn/)).toBeNull(),
+    );
+    expect(await sendButton()).toBeDisabled();
+  });
+
+  it("a second press on Send does not stop the run: Stop waits a moment after a send", async () => {
+    const u = user();
+    const onStop = vi.fn();
+    const onSend = vi.fn(() => Promise.resolve());
+    // Only the clock is faked: the guard reads the time, nothing here waits on a timer.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      render(
+        <ToastProvider>
+          <Composer
+            threadId="thread-stop-guard"
+            agentName="Polvo"
+            running
+            commands={{
+              running: true,
+              hasChanges: false,
+              hasKept: false,
+              canOpenPr: false,
+              hasConversation: true,
+              hasHistory: true,
+            }}
+            onSend={onSend}
+            onCommand={vi.fn()}
+            onStop={onStop}
+            upload={() => Promise.reject(new Error("not in this test"))}
+            onUploadError={vi.fn()}
+          />
+        </ToastProvider>,
+      );
+      const input = await box();
+      await u.type(input, "And the dates");
+      const button = await sendButton();
+      await u.click(button);
+      expect(onSend).toHaveBeenCalledTimes(1);
+      // The same button is Stop now, and looks it: not disabled, only deaf for a moment.
+      await waitFor(async () => expect(await stopButton()).toBe(button));
+      expect(button).toBeEnabled();
+      await u.click(button);
+      expect(onStop).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + STOP_GUARD_MS - 1);
+      await u.click(button);
+      expect(onStop).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + 1);
+      await u.click(button);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(onSend).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes the two-row form for more than one line, and the one-row form once emptied", async () => {
+    const u = user();
+    shop();
+    const input = await box();
+    expect(field()).not.toHaveAttribute("data-expanded");
+    // A short line stays one row. (Whether a long line wrapped is measured, and jsdom measures
+    // nothing: `wraps` below is that rule.)
+    await u.type(input, "alpha");
+    expect(field()).not.toHaveAttribute("data-expanded");
+    await u.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(field()).toHaveAttribute("data-expanded", "true");
+    // The same box, still focused, with the caret where it was.
+    expect(input).toHaveFocus();
+    expect(input).toBe(await box());
+    await u.keyboard("omega");
+    expect(input).toHaveValue("alpha\nomega");
+    await u.clear(input);
+    expect(field()).not.toHaveAttribute("data-expanded");
+    expect(input).toHaveFocus();
+  });
+
+  it("a line has wrapped when the box measures more than a line and a half", () => {
+    // 16px text at 1.55, 10px of padding above and below.
+    expect(wraps(45, 24.8, 20)).toBe(false);
+    expect(wraps(70, 24.8, 20)).toBe(true);
+    // No stylesheet (a line height of "normal"): never a guess.
+    expect(wraps(500, Number.NaN, 20)).toBe(false);
+    expect(wraps(70, 24.8, Number.NaN)).toBe(true);
+  });
+
   it("attaches a picture, shows it before sending, and sends it with the message", async () => {
     const u = user();
     const { container } = shop();
@@ -146,8 +337,11 @@ describe("the composer", () => {
     await waitFor(() => expect(strip.querySelector(".is-ready")).not.toBeNull());
     // A picture alone is a message.
     expect(await sendButton()).toBeEnabled();
+    // Pictures take the two-row form; without them (and without words) it is one row again.
+    expect(field()).toHaveAttribute("data-expanded", "true");
     await u.click(within(strip).getByRole("button", { name: "Remove mug.png" }));
     expect(screen.queryByRole("list", { name: "Pictures to send" })).toBeNull();
+    expect(field()).not.toHaveAttribute("data-expanded");
     expect(await sendButton()).toBeDisabled();
 
     fireEvent.change(input, { target: { files: [file] } });
@@ -218,20 +412,49 @@ describe("cards in the conversation", () => {
     expect(card).toHaveTextContent("It was not done. Ask again if you still want it.");
   });
 
-  it("changes: lists files in plain words, shows them, keeps them, then offers a pull request", async () => {
+  it("changes: a turn that leaves files uncommitted asks nothing; the status line says it", async () => {
+    const u = user();
+    shop();
+    // Before any work: the branch and where it goes, calm, and nothing else.
+    const line = await statusLine();
+    await waitFor(() => expect(line()).toHaveTextContent(/^agent\/\S+→ main$/));
+    expect(line()).not.toHaveClass("status-line--waiting");
+    expect(changes()).toHaveAccessibleName(/^Branch agent\/\S+, going into main\. Open the changes$/);
+
+    await say(u, "Fix the date format in the footer");
+    await idle();
+    // The turn keeps its record of the files, in plain words, with nothing to answer.
+    const card = await within(lastTurn()).findByTestId("changes-card");
+    expect(card).toHaveTextContent(/Changed \d+ files/);
+    expect(card).toHaveTextContent(/Edited/);
+    expect(card).toHaveTextContent(/private file was also touched/i);
+    expect(card).not.toHaveTextContent(/Keep them\?|Nothing is saved yet/);
+    expect(within(card).queryAllByRole("button")).toHaveLength(0);
+    // No prompt anywhere: no Keep, no Discard, no pull request offer, nothing waiting for a yes.
+    expect(screen.queryByRole("button", { name: "Keep changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /pull request/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More about these changes" })).toBeNull();
+    expect(screen.queryByLabelText("Waiting for you")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await waitFor(() =>
+      expect(line()).toHaveTextContent(/^agent\/\S+→ main\d+ uncommitted files \+\d+ −\d+$/),
+    );
+    expect(line()).toHaveClass("status-line--waiting");
+    expect(changes()).toHaveAccessibleName(
+      /^Branch agent\/\S+, going into main\. \d+ uncommitted files: \d+ lines? added, \d+ removed\. Open the changes$/,
+    );
+  });
+
+  it("changes: the status line opens the sheet, which keeps them and then opens a pull request", async () => {
     const u = user();
     shop();
     await say(u, "Fix the date format in the footer");
     await idle();
-    const card = await within(lastTurn()).findByTestId("changes-card");
-    expect(card).toHaveTextContent(/Changed \d+ files\. Keep them\?/);
-    expect(card).toHaveTextContent(/Edited/);
-    expect(card).toHaveTextContent(/private file was also touched/i);
-    expect(card).toHaveTextContent(
-      /Nothing is saved yet\. Keeping saves them in shop-site's history/,
-    );
+    const line = await statusLine();
+    await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
 
-    await u.click(within(card).getByRole("button", { name: "View changes" }));
+    await u.click(changes());
     const sheet = await screen.findByRole("dialog", { name: "Changes" });
     const files = await within(sheet).findAllByTestId("diff-file");
     expect(files.length).toBeGreaterThan(1);
@@ -241,23 +464,37 @@ describe("cards in the conversation", () => {
     await u.click(within(secret).getByRole("button"));
     expect(secret).toHaveTextContent(/A private file .* never kept/);
     expect(secret.querySelector("pre")).toBeNull();
+    expect(sheet).toHaveTextContent(
+      "Nothing is saved yet. Keeping saves these files in the project's history; discarding puts them back.",
+    );
+    expect(
+      within(sheet)
+        .getAllByRole("button")
+        .map((b) => b.textContent)
+        .filter((t) => /Discard|pull request|Keep/.test(t ?? "")),
+    ).toEqual(["Discard…", "Open a pull request…", "Keep changes"]);
 
     await u.click(within(sheet).getByRole("button", { name: "Keep changes" }));
     expect(await screen.findByText("Changes kept")).toBeInTheDocument();
     expect(screen.getByText("1 private file left out.")).toBeInTheDocument();
     await waitFor(() =>
-      expect(within(lastTurn()).getByTestId("changes-card")).toHaveTextContent(
-        "Kept. They are saved in the project's history.",
-      ),
+      expect(line()).toHaveTextContent(/^agent\/\S+→ main1 commit ahead of main$/),
     );
+    expect(line()).not.toHaveClass("status-line--waiting");
+    // Keeping asked nothing more: no pull request offer followed it.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: /pull request/i })).toBeNull();
 
-    // This project can take a pull request. Asking shows exactly what leaves the machine.
-    await u.click(
-      within(within(lastTurn()).getByTestId("changes-card")).getByRole("button", {
-        name: "Open a pull request",
-      }),
+    // The owner asks for one by hand, from the sheet. The approval card is the only thing shown.
+    await u.click(changes());
+    const again = await screen.findByRole("dialog", { name: "Changes" });
+    expect(again).toHaveTextContent(
+      "No uncommitted files. The kept changes are saved in the project's history and not sent anywhere yet.",
     );
+    expect(within(again).queryByRole("button", { name: "Keep changes" })).toBeNull();
+    await u.click(within(again).getByRole("button", { name: "Open a pull request…" }));
     const ask = await screen.findByRole("dialog", { name: "Needs your OK: Open a pull request" });
+    expect(screen.queryByRole("dialog", { name: "Changes" })).toBeNull();
     expect(ask).toHaveTextContent(/Nothing is merged/);
     expect(ask).toHaveTextContent("Into");
     await u.click(within(ask).getByRole("button", { name: "Allow" }));
@@ -265,11 +502,16 @@ describe("cards in the conversation", () => {
       await screen.findByText("Allowed. The pull request opens in a moment."),
     ).toBeInTheDocument();
     await waitFor(() =>
-      expect(within(lastTurn()).getByTestId("changes-card")).toHaveTextContent(
-        "Sent for review as a pull request.",
-      ),
+      expect(line()).toHaveTextContent(/^agent\/\S+→ main1 commit ahead of mainPull request #\d+ open$/),
     );
-    expect(screen.getByRole("link", { name: /See it on GitHub/ })).toBeInTheDocument();
+    await u.click(changes());
+    const sent = await screen.findByRole("dialog", { name: "Changes" });
+    expect(sent).toHaveTextContent(
+      "No uncommitted files. The changes were sent for review as a pull request.",
+    );
+    expect(
+      within(sent).getByRole("link", { name: "See the pull request on GitHub" }),
+    ).toHaveAttribute("href", expect.stringMatching(/\/pull\/\d+$/));
   });
 
   it("changes: Keep and a pull request say they are writing, and a second click sends nothing", async () => {
@@ -277,7 +519,8 @@ describe("cards in the conversation", () => {
     const { server } = shop();
     await say(u, "Fix the date format in the footer");
     await idle();
-    const card = await within(lastTurn()).findByTestId("changes-card");
+    const line = await statusLine();
+    await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
 
     // The server is asking the agent for the text: hold the answer until the test lets it go.
     const real = server.fetch;
@@ -292,17 +535,23 @@ describe("cards in the conversation", () => {
       return real(url, init);
     };
 
-    await u.click(within(card).getByRole("button", { name: "Keep changes" }));
-    const writing = await within(card).findByRole("button", { name: "Writing the message…" });
+    await u.click(changes());
+    const sheet = await screen.findByRole("dialog", { name: "Changes" });
+    await u.click(within(sheet).getByRole("button", { name: "Keep changes" }));
+    const writing = await within(sheet).findByRole("button", { name: "Writing the message…" });
     expect(writing).toHaveAttribute("aria-busy", "true");
     await u.click(writing);
     expect(sent).toEqual(["commit"]);
     held.commit!();
     expect(await screen.findByText("Changes kept")).toBeInTheDocument();
+    await waitFor(() => expect(line()).toHaveTextContent(/1 commit ahead of main$/));
 
-    const kept = () => within(within(lastTurn()).getByTestId("changes-card"));
-    await u.click(await kept().findByRole("button", { name: "Open a pull request" }));
-    const describing = await kept().findByRole("button", { name: "Writing the description…" });
+    await u.click(changes());
+    const kept = await screen.findByRole("dialog", { name: "Changes" });
+    await u.click(within(kept).getByRole("button", { name: "Open a pull request…" }));
+    const describing = await within(kept).findByRole("button", {
+      name: "Writing the description…",
+    });
     await u.click(describing);
     expect(sent).toEqual(["commit", "pr"]);
     held.pr!();
@@ -320,29 +569,53 @@ describe("cards in the conversation", () => {
     shop();
     await say(u, "Fix the date format in the footer");
     await idle();
-    const card = await within(lastTurn()).findByTestId("changes-card");
-    await u.click(within(card).getByRole("button", { name: "More about these changes" }));
-    await u.click(await screen.findByRole("menuitem", { name: "Open a pull request…" }));
+    const line = await statusLine();
+    await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
+    await u.click(changes());
+    const sheet = await screen.findByRole("dialog", { name: "Changes" });
+    await u.click(within(sheet).getByRole("button", { name: "Open a pull request…" }));
     const ask = await screen.findByRole("dialog", { name: "Needs your OK: Open a pull request" });
     await u.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(ask).not.toBeInTheDocument();
-    // Closed without an answer: it is still there, as a card, with both buttons.
+    // Closed without an answer: the approval is still there, as a card, with both buttons.
     const waiting = await screen.findByLabelText("Waiting for you");
+    expect(within(waiting).getByTestId("approval-card")).toBeInTheDocument();
     await u.click(within(waiting).getByRole("button", { name: "Not now" }));
     await waitFor(() => expect(screen.queryByLabelText("Waiting for you")).toBeNull());
 
-    await u.click(within(card).getByRole("button", { name: "More about these changes" }));
-    await u.click(await screen.findByRole("menuitem", { name: "Discard changes…" }));
+    await u.click(changes());
+    const again = await screen.findByRole("dialog", { name: "Changes" });
+    await u.click(within(again).getByRole("button", { name: "Discard…" }));
     const confirm = await screen.findByRole("dialog", { name: "Discard these changes?" });
     expect(confirm).toHaveTextContent("This can't be undone.");
     await u.click(within(confirm).getByRole("button", { name: "Discard changes" }));
     expect(await screen.findByText("Changes discarded")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(within(lastTurn()).getByTestId("changes-card")).toHaveTextContent(
-        "Discarded. The files are back to how they were.",
-      ),
-    );
+    // Back to calm: the branch alone. The turn keeps its record of what it had changed.
+    await waitFor(() => expect(line()).toHaveTextContent(/^agent\/\S+→ main$/));
+    expect(line()).not.toHaveClass("status-line--waiting");
+    expect(within(lastTurn()).getByTestId("changes-card")).toHaveTextContent(/Changed \d+ files/);
+  });
+
+  it("changes: the commands still keep them, for people who type", async () => {
+    const u = user();
+    shop();
+    await say(u, "Fix the date format in the footer");
+    await idle();
+    const line = await statusLine();
+    await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
+    const input = await box();
+    await u.click(input);
+    await u.paste("/diff");
+    await u.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "Changes" })).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await u.click(input);
+    await u.paste("/commit");
+    await u.keyboard("{Enter}");
+    expect(await screen.findByText("Changes kept")).toBeInTheDocument();
+    await waitFor(() => expect(line()).toHaveTextContent(/1 commit ahead of main$/));
   });
 
   // `/new` is gone (orchestration): a new chat is its own chat, so waiting changes stay put.
@@ -352,7 +625,8 @@ describe("cards in the conversation", () => {
     const here = router.state.location.pathname;
     await say(u, "Fix the date format in the footer");
     await idle();
-    await within(lastTurn()).findByTestId("changes-card");
+    const line = await statusLine();
+    await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
     await u.click(bar().getByRole("button", { name: "Chat options" }));
     expect(screen.queryByRole("menuitem", { name: "New conversation" })).toBeNull();
     await u.click(await screen.findByRole("menuitem", { name: "New chat" }));
@@ -361,11 +635,15 @@ describe("cards in the conversation", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByText("Say hello to Shop Assistant")).toBeInTheDocument();
     expect(screen.queryAllByTestId("changes-card")).toHaveLength(0);
+    // The new chat has no copy of the folder yet, and says nothing about files.
+    expect(screen.queryByTestId("status-line")?.textContent ?? "").not.toMatch(/uncommitted/);
 
-    // Back in the first chat, the changes still wait for an answer.
+    // Back in the first chat, the files are still uncommitted, and the line still says so.
     await router.navigate(here);
-    const card = await screen.findByTestId("changes-card", {}, { timeout: 3000 });
-    expect(within(card).getByRole("button", { name: "More about these changes" })).toBeEnabled();
+    await screen.findByTestId("changes-card", {}, { timeout: 3000 });
+    await waitFor(() =>
+      expect(screen.getByTestId("status-line")).toHaveTextContent(/\d+ uncommitted files/),
+    );
   });
 
   it("page built: preview is one tap, publishing asks first and says who can open it", async () => {

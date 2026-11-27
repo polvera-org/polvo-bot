@@ -82,6 +82,8 @@ export interface FolderFreshness {
   baseBranch: string;
   /** Commits the base gained since this chat's copy was made or synced. Null: could not tell. */
   behind: number | null;
+  /** Commits the chat's branch holds that the base does not have. Null: could not tell. */
+  ahead: number | null;
 }
 
 /**

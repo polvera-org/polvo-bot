@@ -19,7 +19,13 @@ import type {
   Workspace,
 } from "@polvo/db";
 import { ciConfigPaths } from "@polvo/workspaces";
-import type { CheckoutRef, CheckoutStatus, KeyedMutex, Workspaces } from "@polvo/workspaces";
+import type {
+  CheckoutRef,
+  CheckoutStatus,
+  KeyedMutex,
+  Release,
+  Workspaces,
+} from "@polvo/workspaces";
 
 import type { EngineAudit } from "../audit/index.js";
 import type { SpaceRuntime } from "../core/context.js";
@@ -54,7 +60,8 @@ export interface ProposalOps {
   viewsOf(space: SpaceRef, rows: Proposal[]): Promise<ProposalView[]>;
   pinOf(space: SpaceRef, row: Proposal): Promise<Pin>;
   toPublishing(space: SpaceRef, row: Proposal, parent: Proposal | null): Promise<Proposal | null>;
-  startPublish(space: SpaceRef, row: Proposal, wait: boolean): Promise<void>;
+  /** `lease`: the calling run's lease of the row's copy (a pull request opened without asking). */
+  startPublish(space: SpaceRef, row: Proposal, wait: boolean, lease?: Release): Promise<void>;
   publishAbove(space: SpaceRef, lower: Proposal): Promise<void>;
   blockAbove(space: SpaceRef, lower: Proposal): Promise<void>;
   say(space: SpaceRef, sessionId: string, text: string, card?: unknown): Promise<void>;
@@ -271,6 +278,21 @@ export async function mustRow(space: SpaceRef, id: string): Promise<Proposal> {
   const row = await getProposal(space, id);
   if (!row) throw new EngineError("not_found", "That pull request proposal does not exist.");
   return row;
+}
+
+/**
+ * Whether a proposal goes out with no owner's card (the folder's "Open pull requests without
+ * asking"): the folder's switch is on, and the caller is the owner (their own "Open a pull
+ * request") or an agent's run that works without asking. A run that asks (the agent's switch off,
+ * a read-only, untrusted or summary run, a run on another sign-in, a server where the gate cannot
+ * prove its walls) is not allowed: its proposal waits for the owner as before.
+ */
+export function unaskedAllowed(
+  workspace: Pick<Workspace, "openPrsUnasked"> | null,
+  by: ProposalActor,
+): boolean {
+  if (!workspace?.openPrsUnasked) return false;
+  return by.kind === "owner" || by.autonomous === true;
 }
 
 /** An agent may act on its own chat's proposals, and a lead on its stack. */

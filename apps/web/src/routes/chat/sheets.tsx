@@ -3,6 +3,7 @@ import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
+import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import {
   Banner,
   Button,
@@ -14,7 +15,7 @@ import {
   SkeletonList,
   useToast,
 } from "@polvo/ui";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -22,6 +23,7 @@ import {
   unsavedWorkOf,
   useHarnesses,
   useProposalDiff,
+  useSessionActionPending,
   useSessionDiff,
   useUpdateThreadSettings,
   useWorkDiff,
@@ -34,11 +36,22 @@ import {
   type UnsavedWorkDetails,
   type WorkDecision,
 } from "../../api";
+import { safeHref } from "../../lib/links";
 import { markdownToPlain } from "../../lib/plainText";
 import { FactValue, useAnswerApproval } from "./cards";
-import { fileVerb, plural, splitPath } from "./words";
+import { fileVerb, plural, splitPath, type FileStatus } from "./words";
 
 /* ---- changes, file by file ---- */
+
+/** A patch's lines with their classes. The header git prints before the first `@@` ("diff --git",
+    "--- a/…", "+++ b/…") is quiet like a hunk line: it is not a line added or removed. */
+function patchLines(patch: string): { line: string; className: string }[] {
+  let body = false;
+  return patch.split("\n").map((line) => {
+    if (line.startsWith("@@")) body = true;
+    return { line, className: body ? lineClass(line) : "diff__line diff__line--hunk" };
+  });
+}
 
 function lineClass(line: string): string {
   if (line.startsWith("@@")) return "diff__line diff__line--hunk";
@@ -47,7 +60,37 @@ function lineClass(line: string): string {
   return "diff__line";
 }
 
-function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean }) {
+/** A file as a diff row draws it: the chat's changes, a proposal's, or a run's memory change. */
+export type DiffRowFile = Pick<DiffFile, "path" | "additions" | "deletions" | "hidden"> & {
+  status: FileStatus;
+  /** Null: not shown (hidden, binary, or left out for size). */
+  patch: string | null;
+  binary?: boolean;
+  /** The patch was left out for size. */
+  truncated?: boolean;
+};
+
+const PRIVATE_NOTE =
+  "A private file (keys or logins). What is in it is not shown, and it is never kept.";
+
+/** Why a file has no lines to show, when it is not a private one. */
+const unshown = (file: DiffRowFile) =>
+  file.binary
+    ? "Not a text file, so there are no lines to show."
+    : file.truncated
+      ? "Too large to show here."
+      : "Its lines are not shown.";
+
+export function DiffFileView({
+  file,
+  startOpen,
+  privateNote = PRIVATE_NOTE,
+}: {
+  file: DiffRowFile;
+  startOpen: boolean;
+  /** What an open private file says instead of its lines. */
+  privateNote?: string;
+}) {
   const [open, setOpen] = useState(startOpen);
   const { folder, name } = splitPath(file.path);
   return (
@@ -63,7 +106,7 @@ function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean 
           <span className="diff-file__folder">{folder}</span>
           {name}
         </span>
-        {file.hidden ? null : (
+        {file.hidden || file.binary ? null : (
           <span className="diff-file__count">
             <span className="diff-file__add">+{file.additions}</span>{" "}
             <span className="diff-file__del">−{file.deletions}</span>
@@ -76,13 +119,13 @@ function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean 
       </Button>
       {open ? (
         file.hidden ? (
-          <p className="diff-file__private">
-            A private file (keys or logins). What is in it is not shown, and it is never kept.
-          </p>
+          <p className="diff-file__private">{privateNote}</p>
+        ) : file.patch === null ? (
+          <p className="diff-file__private">{unshown(file)}</p>
         ) : (
           <pre className="diff polvo-scroll">
-            {file.patch.split("\n").map((line, i) => (
-              <span key={i} className={lineClass(line)}>
+            {patchLines(file.patch).map(({ line, className }, i) => (
+              <span key={i} className={className}>
                 {line === "" ? " " : line}
                 {"\n"}
               </span>
@@ -96,7 +139,11 @@ function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean 
 
 /**
  * What the agent changed, as the lines added and removed in each file. A sheet, so the
- * conversation stays where it was underneath.
+ * conversation stays where it was underneath. It is also where the owner acts on the changes by
+ * hand: keep them, discard them, or ask for a pull request. Nothing in the conversation asks; the
+ * status line under the message box opens this. It also holds what used to stand above the
+ * message box: "Fetch and sync" while the folder is behind (`sync`, first), and the chat's pull
+ * requests and its work on GitHub (`more`, last, quietly).
  */
 export function ChangesSheet({
   open,
@@ -105,7 +152,11 @@ export function ChangesSheet({
   workspaceName,
   onKeep,
   onDiscard,
+  onRequestPr,
   keeping,
+  busy = false,
+  sync,
+  more,
 }: {
   open: boolean;
   onClose: () => void;
@@ -113,11 +164,36 @@ export function ChangesSheet({
   workspaceName: string | null;
   onKeep: () => void;
   onDiscard: () => void;
+  /** Ask for a pull request (the approval card follows). Null: not from here (a merged child). */
+  onRequestPr: (() => void) | null;
   keeping: boolean;
+  /** A run is going or the conversation is being compacted: the actions wait. */
+  busy?: boolean;
+  /** How far the folder is behind its base, with "Fetch and sync". Draws nothing when level. */
+  sync?: ReactNode;
+  /** The chat's pull requests and its work on GitHub, each under its own small heading. */
+  more?: ReactNode;
 }) {
-  const diff = useSessionDiff(session?.id ?? "", open);
-  const files = diff.data?.files ?? [];
   const waiting = session?.changes === "uncommitted";
+  // Read only while there is something uncommitted: a clean folder has no diff to show.
+  const diff = useSessionDiff(session?.id ?? "", open && waiting);
+  const prPending = useSessionActionPending("pr");
+  const files = waiting ? (diff.data?.files ?? []) : [];
+  const kept = session?.changes === "committed";
+  const canPr = Boolean(session?.canOpenPr && onRequestPr && (waiting || kept));
+  const prHref = session?.changes === "pr_open" ? safeHref(session.prUrl) : undefined;
+  const wait = busy ? "Wait until the agent is done." : undefined;
+  const pr = canPr ? (
+    <Button
+      leadingIcon={<Icon icon={GitPullRequestIcon} />}
+      loading={prPending}
+      disabled={busy}
+      title={wait}
+      onClick={onRequestPr ?? undefined}
+    >
+      {prPending ? "Writing the description…" : "Open a pull request…"}
+    </Button>
+  ) : null;
   return (
     <Sheet
       open={open}
@@ -125,24 +201,38 @@ export function ChangesSheet({
       size="lg"
       title="Changes"
       description={
-        diff.data
+        waiting && diff.data
           ? `${plural(files.length, "file")}${workspaceName ? ` in ${workspaceName}` : ""}. Lines with + were added, lines with − were removed.`
           : undefined
       }
       footer={
         waiting ? (
           <>
-            <Button variant="ghost" onClick={onDiscard}>
+            <Button variant="ghost" disabled={busy} title={wait} onClick={onDiscard}>
               Discard…
             </Button>
-            <Button variant="primary" loading={keeping} onClick={onKeep}>
+            {pr}
+            <Button
+              variant="primary"
+              loading={keeping}
+              disabled={busy}
+              title={wait}
+              onClick={onKeep}
+            >
               {keeping ? "Writing the message…" : "Keep changes"}
             </Button>
           </>
-        ) : undefined
+        ) : (
+          (pr ?? undefined)
+        )
       }
     >
-      {diff.isPending ? (
+      {sync}
+      {!waiting ? (
+        <p className="sheet-note" data-testid="changes-none">
+          {kept ? KEPT_NOTE : prHref ? SENT_NOTE : NONE_NOTE}
+        </p>
+      ) : diff.isPending ? (
         <SkeletonList label="Loading the changes" rows={4} />
       ) : diff.isError ? (
         <Banner
@@ -157,7 +247,9 @@ export function ChangesSheet({
           They are still there. Nothing was kept or discarded.
         </Banner>
       ) : files.length === 0 ? (
-        <p className="sheet-note">No changes waiting in this conversation.</p>
+        <p className="sheet-note" data-testid="changes-none">
+          {NONE_NOTE}
+        </p>
       ) : (
         <ul className="diff-files" role="list">
           {files.map((f, i) => (
@@ -165,9 +257,28 @@ export function ChangesSheet({
           ))}
         </ul>
       )}
+      {waiting && files.length > 0 ? <p className="sheet-note">{WAITING_NOTE}</p> : null}
+      {prHref ? (
+        <p className="sheet-note">
+          <a className="polvo-link" href={prHref} target="_blank" rel="noreferrer">
+            See the pull request on GitHub
+          </a>
+        </p>
+      ) : null}
+      {more}
     </Sheet>
   );
 }
+
+/** What the Changes sheet says under the files while nobody has kept them. */
+export const WAITING_NOTE =
+  "Nothing is saved yet. Keeping saves these files in the project's history; discarding puts them back.";
+export const NONE_NOTE = "No changes waiting in this conversation.";
+/** What it says when everything is kept and nothing went out. */
+export const KEPT_NOTE =
+  "No uncommitted files. The kept changes are saved in the project's history and not sent anywhere yet.";
+/** What it says when everything went out as a pull request. */
+export const SENT_NOTE = "No uncommitted files. The changes were sent for review as a pull request.";
 
 /**
  * "View changes" of a pull request proposal: what the owner approves, as pinned (its base commit
@@ -241,8 +352,8 @@ export function ProposalChangesSheet({
 }
 
 /**
- * "View changes" of a row of the Work strip: the folder's changes, read-only, with the same rows
- * as the chat's changes. The strip holds no buttons that change anything.
+ * "View changes" of a row of the chat's work on GitHub: the folder's changes, read-only, with the
+ * same rows as the chat's changes. Those rows hold no buttons that change anything.
  */
 export function WorkChangesSheet({
   open,
@@ -369,8 +480,8 @@ export function ApprovalSheet({
  * back 409 `unsaved_work`; then `unsaved` holds the question and `answer` repeats the same change
  * with the owner's decision.
  */
-function useSettings(thread: Thread, onDone: () => void) {
-  const update = useUpdateThreadSettings(thread.id);
+export function useSettings(threadId: string, onDone: () => void) {
+  const update = useUpdateThreadSettings(threadId);
   const { toast } = useToast();
   const [asking, setAsking] = useState<{
     body: ThreadSettingsInput;
@@ -426,7 +537,7 @@ export function ModelSheet({
   thread: Thread;
 }) {
   const harnesses = useHarnesses();
-  const { apply, busy, question } = useSettings(thread, onClose);
+  const { apply, busy, question } = useSettings(thread.id, onClose);
   const { harness, model } = thread.segment;
   return (
     <Sheet
@@ -497,7 +608,7 @@ export function WorkspaceSheet({
   thread: Thread;
 }) {
   const workspaces = useWorkspaces();
-  const { apply, busy, question } = useSettings(thread, onClose);
+  const { apply, busy, question } = useSettings(thread.id, onClose);
   const current = thread.segment.workspaceId;
   const started = thread.segment.sessionId !== null;
   const pick = (id: string | null, name: string) =>

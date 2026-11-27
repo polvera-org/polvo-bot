@@ -22,7 +22,14 @@ export function acpBilling(declared: HarnessBilling | undefined, metered: boolea
   return declared;
 }
 
-export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harness {
+/**
+ * The harness, with a way to learn what the sign-in is before any run. The engine reads `billing`
+ * when a run starts, before the run's own loan, so a plugin calls `readSignIn` when it is enabled
+ * and at each health check; otherwise the first run after a restart bills as metered.
+ */
+export type AcpHarness = Harness & { readSignIn(): Promise<void> };
+
+export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): AcpHarness {
   // What the last lent sign-in was: null until one was seen. Without a lender, nothing is billed.
   let metered: boolean | null = o.auth ? null : false;
   // The kind of the last lent sign-in: null until one was seen.
@@ -42,7 +49,9 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
   /**
    * A run this agent must not take, before anything is spawned: a read run on an agent that writes
    * in its folder without asking (review H2), or a computer run on one that cannot keep the
-   * computer's guarantees (`profile.computer`).
+   * computer's guarantees (`profile.computer`). A summary run with `permission: "edit"` (the
+   * engine's guarded ask) is taken: the bridge refuses its every request, and the engine checks
+   * the folder around it.
    */
   const refusal = (req: RunRequest): string | null => {
     if (profile.unaskedWrites && req.permission === "read") return profile.unaskedWrites.readOnly;
@@ -81,10 +90,26 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     }
   }
 
-  const harness: Harness = {
+  /** Only the kind is noted inside the loan; a sign-in that cannot be read is unknown (metered). */
+  const readSignIn = async (): Promise<void> => {
+    if (!o.auth) return;
+    try {
+      await o.auth((auth) => {
+        observe(auth);
+        return Promise.resolve();
+      });
+    } catch (err) {
+      o.log.warn({ err, harness: profile.id }, "the sign-in could not be read; its kind stays unknown");
+      metered = null;
+    }
+  };
+
+  const harness: AcpHarness = {
     id: profile.id,
     name: profile.name,
-    capabilities: { ...profile.capabilities },
+    // An agent that writes in its folder without asking says so: the engine then asks it only a
+    // guarded summary run (`permission: "edit"`, every request refused), never a read run.
+    capabilities: { ...profile.capabilities, ...(profile.unaskedWrites ? { unaskedWrites: true } : {}) },
     modelHosts: [...profile.modelHosts],
     // Getters: the plugin's settings and the sign-in can change without the plugin restarting.
     get billing() {
@@ -113,6 +138,7 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): Harn
     },
     start: (req) => run(req, "start"),
     resume: (req) => run(req, "resume"),
+    readSignIn,
   };
   // Absent unless the plugin declares it. Before any sign-in was lent (null) it is the
   // plugin's: a developer's login exists only in development, where the gate always says no.

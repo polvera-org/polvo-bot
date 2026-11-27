@@ -1,6 +1,6 @@
 # @polvo/plugin-slack
 
-Slack for polvo: the owner talks to an agent from Slack, a Slack message can start an automation, and an automation can post to Slack after the owner approves the exact text. Imports `@polvo/kernel`, `zod` and node builtins only. No Slack SDK: `fetch` for the Web API, Node 22's global `WebSocket` for Socket Mode (ported from `cib:packages/slack/src/hub.ts`).
+Slack for polvo: the owner talks to an agent from Slack, a Slack message can start an automation, and an automation can post to Slack after the owner approves the exact text. Imports `@polvo/kernel`, `@polvo/base`, `zod` and node builtins only. No Slack SDK: `fetch` for the Web API, Node's global `WebSocket` for Socket Mode (ported from `cib:packages/slack/src/hub.ts`).
 
 ```ts
 import { slackPlugin } from "@polvo/plugin-slack";
@@ -30,7 +30,7 @@ Nothing beyond the normal plugin lifecycle. The composition root:
 4. Stores the two secret fields as credentials (`credentials.plugin_id = "slack"`, `slot = "botToken"` and `"appToken"`), exposed through `ctx.secrets`. The plugin reads a token only inside `secrets.use` for the length of one HTTP request; it holds no token in memory.
 5. Optionally passes `POLVO_SLACK_API_BASE` in `HostContext.env` to point the Web API somewhere else (development: the fake).
 
-The engine's Intake then does the rest, as designed (architecture 3.3): the owner gate again, durable dedup (`claimInbound`), the rate limit, commands (`stop`, `status`, `new`, `clear`), binding the conversation key to the agent's thread, and posting the run's final summary back through `channel.send` with the same `conversationKey`.
+The engine's Intake then does the rest, as designed (architecture 3.3): the owner gate again, durable dedup (`claimInbound`), the rate limit, commands (`stop`, `status`, `clear`; `new` points to New chat in the app), binding the conversation key to the agent's thread, and posting the run's final summary back through `channel.send` with the same `conversationKey`.
 
 ### Options
 
@@ -50,9 +50,10 @@ createSlackPlugin({
 | -------------- | ---------------- | --------------------------------------------------------------------------------------------------------- |
 | `botToken`     | secret (`token`) | `xoxb-…`, from "OAuth & Permissions"                                                                      |
 | `appToken`     | secret (`token`) | `xapp-…`, from "Basic Information" › "App-Level Tokens", scope `connections:write`                        |
-| `ownerUserId`  | text, required   | The owner's member id (`U…`). The only person polvo listens to                                            |
-| `defaultAgent` | select (agents)  | Who answers in Slack. **Not honoured yet**: see [Kernel gaps](#kernel-gaps)                               |
-| `places`       | text             | Channel IDs, comma separated, where every owner message is read (so a trigger can fire without a mention) |
+| `ownerUserId`    | text, required   | The owner's member id (`U…`). The only person polvo listens to                                                              |
+| `defaultAgent`   | select (agents)  | Who answers new Slack chats (`Channel.answeringAgent`). Unset: the space's default agent                                    |
+| `places`         | text             | Channel IDs, comma separated, where every owner message is read (so a trigger can fire without a mention)                   |
+| `trustedSenders` | text             | Slack member IDs, separated by commas or white space, whose messages may start a computer run (`Channel.trustedSenders`)    |
 
 A space without these filled is normal: nothing connects and `health` says what is missing.
 
@@ -76,7 +77,7 @@ A space without these filled is normal: nothing connects and `health` says what 
 
 ## Setup guide (what the owner does in Slack)
 
-`slackSetupGuide` (exported) is this guide as data: `{ title, intro, steps: [{ title, body, copy? }], scopes, events, manifest }`. `slackAppManifest()` is the app manifest as JSON. The kernel's settings schema has no place for a guide (see gaps), so the web app must import or be served it.
+`slackSetupGuide` (exported) is this guide as data: `{ title, intro, steps: [{ title, body, copy? }], scopes, events, manifest }`, exposed to the plugins page through `SLACK_FACTS.setupGuide()`. `slackAppManifest()` is the app manifest as JSON.
 
 1. **Create the app from the manifest.** api.slack.com/apps › "Create New App" › "From a manifest" › pick the workspace › JSON tab › paste `slackAppManifest()` › create. It sets the scopes, the events, the bot user, the Messages tab and Socket Mode.
 2. **Install it** ("Install App" › "Install to Workspace"). Copy the **Bot User OAuth Token** (`xoxb-`) into "Bot token".
@@ -120,7 +121,7 @@ No network: the fake listens on 127.0.0.1, port 0. `@polvo/plugin-slack/testing`
 - `createFakeSlack()`: the Web API methods the plugin calls (`auth.test`, `apps.connections.open`, `chat.postMessage`, `chat.update`, `reactions.add/remove`, `conversations.open`) and the Socket Mode WebSocket (a minimal RFC 6455 server, no dependency). `addApp()` gives an app with its own tokens and bot; `message(appId, { user, text, channel?, thread_ts?, ... })` delivers an event and returns `{ envelopeId, ts }`; `posts`, `updates`, `reactions`, `acks`, `calls` (no tokens) record what happened; `drop`, `disconnect(reason)`, `revoke(app, "bot" | "app")`, `failNext(method, error)` break things; `waitFor(fn)` polls.
 - `createSlackPluginForFake(fake, options?)`: the plugin pointed at it, with fast reconnects and no pacing.
 
-For `assemble`'s end-to-end tests:
+For end-to-end tests:
 
 ```ts
 const fake = await createFakeSlack();
@@ -142,10 +143,8 @@ Everything against real Slack: the manifest import, the scopes being enough, eve
 
 ## Kernel gaps
 
-Stubbed or left out here rather than changing the kernel:
+Left out here rather than changing the kernel:
 
-1. **No agent choice on inbound.** `InboundMessage` has no agent field, and the engine's Intake answers with the space's default agent. The `defaultAgent` setting is saved but not used until Intake reads it (for example an optional `agentId` on `InboundMessage`, or Intake reading the slack plugin's config).
-2. **No plugin storage.** `slack_post`'s sent-log is an interface (`SentLog`) with an in-memory default; a durable one needs a table or a kernel key-value service, passed through `createSlackPlugin({ sentLog })`.
-3. **No way to write a run note from a channel.** A failed reply shows in plugin health and the engine's log, not in the run's transcript: `Channel.send` gets no run id, and Intake's `reply` swallows the error.
-4. **No setup guide in `SettingsSchema`.** The guide and manifest are exported as data (`slackSetupGuide`); the settings form needs a field kind or a manifest slot to render it.
-5. **No signal that a trigger claimed a message**, so 👀 stays on such a message. Run start and end events carry no channel origin, so the plugin cannot show "working" and "done" per run either; it removes 👀 on the first reply instead.
+1. **No plugin storage for sent-log.** `slack_post`'s sent-log is an interface (`SentLog`) with an in-memory default; a durable one needs a table or a kernel key-value service, passed through `createSlackPlugin({ sentLog })`.
+2. **No way to write a run note from a channel.** A failed reply shows in plugin health and the engine's log, not in the run's transcript: `Channel.send` gets no run id, and Intake's `reply` swallows the error.
+3. **No signal that a trigger claimed a message**, so 👀 stays on such a message. Run start and end events carry no channel origin, so the plugin cannot show "working" and "done" per run either; it removes 👀 on the first reply instead.

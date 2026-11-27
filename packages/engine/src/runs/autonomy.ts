@@ -229,6 +229,7 @@ export async function decideRunAutonomy(
       req.workdir,
       ...(req.extraDirs ?? []),
       ...(req.memoryDir ? [req.memoryDir] : []),
+      ...(req.knowledgeDir ? [req.knowledgeDir] : []),
       ...(req.stateDir ? [req.stateDir] : []),
       req.home,
       req.runDir,

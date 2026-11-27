@@ -13,6 +13,9 @@ import { AGENT_BRANCH_RE, assertBranchName, assertSlug, newPath, realDir } from 
 import { git, uploadPackFor, type RunAs } from "./proc.js";
 import type { CheckoutRef } from "./types.js";
 
+/** The memory a new folder links in: the agent's folder and, when given, the space's shared one. */
+type MemoryLink = { agentSlug: string; dir: string; knowledgeDir?: string | null };
+
 export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
   const {
     log,
@@ -27,6 +30,8 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
     linkMemoryAs,
   } = core;
   const { checkoutGitDir } = agent;
+  const linkMemory = (target: string, m: MemoryLink, runAs: RunAs | null) =>
+    linkMemoryAs(target, m.agentSlug, m.dir, runAs, m.knowledgeDir);
   return {
     /**
      * A session checkout on a new `agent/<slug>` branch, objects borrowed from the mirror. Created as
@@ -39,7 +44,7 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
       slug: string;
       runAs: RunAs | null;
       gid?: number | null;
-      memory?: { agentSlug: string; dir: string };
+      memory?: { agentSlug: string; dir: string; knowledgeDir?: string | null };
       /** Start the new branch at the tip of this `agent/` branch of the same mirror, not at the base branch. */
       from?: { branch: string };
     }): Promise<{ branch: string; baseSha: string; checkoutPath: string }> {
@@ -118,7 +123,7 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
           o.runAs,
           gid,
         );
-        if (o.memory) await linkMemoryAs(target, o.memory.agentSlug, o.memory.dir, o.runAs);
+        if (o.memory) await linkMemory(target, o.memory, o.runAs);
         return { branch, baseSha, checkoutPath: target };
       } catch (e) {
         await removeTree(target, o.runAs).catch((err: unknown) => {
@@ -136,7 +141,7 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
       path: string;
       gid: number | null;
       runAs?: RunAs | null;
-      memory?: { agentSlug: string; dir: string };
+      memory?: { agentSlug: string; dir: string; knowledgeDir?: string | null };
     }): Promise<{ path: string }> {
       const runAs = o.runAs ?? null;
       await ensureParent(o.path, o.gid);
@@ -147,20 +152,24 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
         runAs,
         o.gid,
       );
-      if (o.memory) await linkMemoryAs(target, o.memory.agentSlug, o.memory.dir, runAs);
+      if (o.memory) await linkMemory(target, o.memory, runAs);
       return { path: target };
     },
 
-    /** (Re)link an agent's memory into a checkout or scratch folder at `.polvo/memory/<agent>`. */
+    /**
+     * (Re)link an agent's memory into a checkout or scratch folder at `.polvo/memory/<agent>`, and
+     * the space's shared knowledge folder, when given, at `.polvo/memory/_shared`.
+     */
     async linkMemory(o: {
       path: string;
       agentSlug: string;
       memoryDir: string;
+      knowledgeDir?: string | null;
       runAs: RunAs | null;
     }) {
       const root = await realDir(o.path, await dataDir(), "checkout");
       await mkdirsAs([path.join(root, ".polvo", "memory")], o.runAs, null);
-      await linkMemoryAs(root, o.agentSlug, o.memoryDir, o.runAs);
+      await linkMemoryAs(root, o.agentSlug, o.memoryDir, o.runAs, o.knowledgeDir);
     },
 
     /** Remove a scratch folder or an orphaned checkout directory. Does not touch any branch. */

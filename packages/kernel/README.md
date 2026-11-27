@@ -176,6 +176,8 @@ interface Harness {
   approvals?: "ask" | "auto";                       // the same: who answers the agent's permission requests
   ownLoginAutonomy?: boolean;                       // the same: no model-proxy route, and the sign-in in use is the space's own or a stored key
   permissionToolFor?(req: RunRequest): boolean;     // per run: offered the MCP `permission` tool (default: capabilities.permissionPrompt)
+  withUpstreamAuth?<T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null>;  // lends model-proxy upstream auth
+  contractVersion?: number;                         // checked against HARNESS_CONTRACT_VERSION when set
 }
 ```
 
@@ -197,9 +199,13 @@ interface Harness {
 | `compaction` | `self`: the CLI compacts its own context and the adapter emits `compacted`. `engine`: it does not, and the engine summarises and starts a new conversation ([Threads and compaction](#threads-and-compaction)) |
 | `permissionPrompt?` | Optional. `true`: the CLI sends the prompts it would show a person to the proxy's `permission` tool, which is then listed for its runs. `false` or absent: it does not, and the tool is not listed |
 | `hostPrompts?` | Optional. `true`: the adapter answers its agent's own permission requests in the host, through the `RunPermissions` service (ACP). Independent of `permissionPrompt`: unless it also sets that, the MCP `permission` tool is neither listed nor served for its runs |
+| `untrusted?` | Optional. `true`: implements `RunRequest.profile: "untrusted"` (read/edit tools only, no shell, no app tools, no skills, no memory). Absent or `false`: refused for untrusted runs |
 | `extraDirs?` | Optional. `true`: the adapter gives the run `RunRequest.extraDirs` besides its cwd, with the same rules as the cwd (Claude: `--add-dir`). Absent or `false`: the engine sends none, and the agent works in its default folder only |
+| `fork?` | Optional. `true`: supports `RunRequest.fork` (resumes a copy of the conversation without modifying the original, e.g. Claude `--fork-session`). Absent or `false`: cannot fork |
+| `autonomy?` | Optional. `true`: implements `RunRequest.autonomy` (skips harness permission prompts while deny rules and host walls hold). Absent or `false`: the engine never enables autonomy |
+| `unaskedWrites?` | Optional. `true`: the agent changes files in its folder without a permission request (Antigravity), so the adapter refuses `permission: "read"`. The engine then asks it nothing but a guarded summary run with `permission: "edit"` (every request refused) whose folder it compares before and after. Absent or `false`: read runs work |
 
-**Permission modes.** `edit` (may change files in the workdir) and `read` (may not). v1 runs every chat turn in `edit`; the summary run uses `read`. `edit` maps to the CLI's "accept edits" mode with an explicit tool allowlist, never to a mode that bypasses permissions (direction file, section 3).
+**Permission modes.** `edit` (may change files in the workdir) and `read` (may not). v1 runs every chat turn in `edit`; the summary run uses `read` (on a harness with `unaskedWrites`, the one guarded ask uses `edit`). `edit` maps to the CLI's "accept edits" mode with an explicit tool allowlist, never to a mode that bypasses permissions (direction file, section 3).
 
 **The request.** `RunRequest` carries everything; the adapter reads nothing from `process.env` or the host's config.
 
@@ -207,6 +213,8 @@ interface Harness {
 | --- | --- |
 | `runId`, `prompt`, `attachments` | The prompt goes on stdin where the CLI allows, never on argv if avoidable |
 | `workdir`, `home`, `runDir` | cwd, the space's harness HOME, and a private per-run directory for config files |
+| `memoryDir?` | The agent's own memory folder (absolute real path, linked at `.polvo/memory/<agent>`). Adapters confining file access to `workdir` allow this folder too |
+| `knowledgeDir?` | The space's shared memory folder (absolute real path, `<memory root>/_shared`, linked at `.polvo/memory/_shared`). Allow it exactly like `memoryDir`. Null for an untrusted run |
 | `stateDir?` | The space's folder for state a harness keeps across runs (a chat store), host-owned, outside `home`; the run's group may enter it, not write it. The adapter makes its own folder inside (named for the harness) and gives it to `runAs.gid`. Never for an untrusted run |
 | `extraDirs?` | The session's checkouts of the agent's extra folders, absolute. Only for a harness with `capabilities.extraDirs`; allow each like `workdir` |
 | `conversationId` | Null on the first run of a session (a thread segment) |
@@ -219,6 +227,12 @@ interface Harness {
 | `priorCostMicrousd` | For a CLI whose reported cost is cumulative across resume |
 | `runAs` | `{ uid, gid }` or null (development only) |
 | `purpose` | `turn` (default) or `summary` |
+| `fork?` | Resume only, for a harness with `capabilities.fork`: continue a copy of the conversation without changing the original |
+| `profile?` | `standard` (default) or `untrusted` (requires `capabilities.untrusted`) |
+| `modelProxy?` | `{ url, token }` or null: when set, the adapter points the CLI at the engine's model proxy |
+| `autonomy?` | Set only by the engine's fail-closed gate (requires `capabilities.autonomy`): skips the harness's own permission prompts |
+| `computer?` | `{ box, credential }` or null: set only by the engine's gate on top of `autonomy` for a computer run |
+| `processLimits?` | Per-process limits (`processes`, `dataBytes`, `fileBytes`, `openFiles`), applied by the local launcher for run users on Linux |
 
 **The handle.** `RunHandle` is `{ events, cancel(graceMs?), exit, pid?, command? }`. `pid` is the harness process, the leader of its own process group, and `command` the binary started as it; `runHarnessProcess` fills both. The engine records them so that recovery after a host crash can stop that group, after checking `ps` still shows that binary. Both are optional: a handle without them is fine.
 
@@ -369,7 +383,12 @@ enable(ctx) {
 }
 ```
 
-`inboundMessageSchema` and `outboundMessageSchema` are the zod forms. `OutboundMessage` is `{ placeId, text, conversationKey? }`.
+`inboundMessageSchema` and `outboundMessageSchema` are the zod forms. `OutboundMessage` is `{ placeId, text, conversationKey? }`. Optional methods on `Channel`:
+
+- `trustedSenders?(): readonly string[]`: sender ids (from `TRUSTED_SENDERS_KEY` / `parseTrustedSenders`) whose messages may start a computer run.
+- `answeringAgent?(): string | null`: the agent id that answers this channel (from `ANSWERING_AGENT_KEY` / `parseAnsweringAgent`), overriding the space's default agent for new chats.
+
+Set `keepChat: true` on `InboundMessage` when the chat it creates should be protected from deletion in the app (marked with the plugin's id).
 
 ---
 
@@ -501,8 +520,12 @@ The seams between packages. The engine provides them; everyone else consumes the
 | `Intake` | `ChannelIntake` | `receive` (channel plugins), `listen` (triggers) |
 | `Audit` | `AuditLog` | `write` |
 | `Redact` | `Redactor` | `redact`, `redactJson`, `isSensitivePath` |
+| `BundledAgents` | `BundledAgentService` | `ensure(space, { pluginId, key })`: installs a bundled agent if missing and returns its id (provided by the host) |
+| `ManagedWorkspaces` | `ManagedWorkspaceService` | `ensure`, `remove`, `commitFix`, `publishFix`, `discardFix`: plugin-owned workspaces and untrusted fix branches |
+| `Sandbox` | `SandboxService` | `available`, `exec`, `dropCache`: runs repository check commands as an untrusted slot user |
 | `RunNetwork` | `RunNetworkService` | For a host-side tool: `network(space, runId)` is the live run's network policy (`on` or `off`) and `profile(space, runId)` its profile; both null outside a live run. Read with `services.maybe` |
 | `RunPermissions` | `RunPermissionsService` | For a duplex adapter whose agent requests a permission: `ask(space, runId, request)` (a `RunPermissionRequest`) resolves `{ allow, message }` and never rejects; `allowed(space, runId, request)` records an approval the host gave itself (`approvals: "auto"`). Read with `services.maybe`; absent, the adapter refuses what it would have asked |
+| `PluginFailures` | `PluginFailureSink` | `report(spaceId, pluginId, op, error)`, `ok(spaceId, pluginId, op)`: where plugin failures go (from `src/guard.ts`; provided by the host, whose ledger is `FailureLedger` in `src/runtime/failures.ts`) |
 
 ```ts
 const { sessionId, runId, threadId, segmentIndex } = await services.get(Runs).start(space, {
@@ -539,7 +562,8 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `run.status` | `status`, `endReason?`, `error?` |
 | `segment.started` | `threadId`, `segmentIndex`, `reason`, `previousSessionId`, `summary?` |
 | `router.picked` | `harness`, `model`, `source: owner \| router \| fallback \| agent_default`, `reason` |
-| `text.delta`, `text.done` | `messageId`, `text` |
+| `text.delta` | `messageId`, `text` |
+| `text.done` | `messageId` |
 | `tool.started` | `toolCallId`, `name`, `origin: harness \| app`, `summary`, `input?` |
 | `tool.progress` | `toolCallId`, `message` |
 | `tool.finished` | `toolCallId`, `name`, `ok`, `summary?`, `error?`, `durationMs?` |
@@ -548,13 +572,13 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `delegation.started` | `delegationId`, `toAgentId`, `childSessionId`, `childRunId`, `task` |
 | `delegation.finished` | `delegationId`, `state`, `summary`, `costMicrousd` |
 | `run.queue` | `ahead`: queued runs that start before this one (0 = next) |
-| `child.started` | `childId`, `childThreadId`, `agentId`, `title`, `kind: stacked \| independent`, `branch`, `task` |
+| `child.started` | `childId`, `childThreadId`, `agentId`, `title`, `kind: stacked \| independent \| scratch`, `branch`, `task` |
 | `child.merged` | `childId`, `childThreadId`, `title`, `sha`, `files`, `additions`, `deletions` |
 | `review.requested` | `reviewItemId`, `childId`, `childThreadId`, `title`, `kind: child_merge \| pull_request`, `reasons`, `files`, `lines` |
 | `card` | `toolCallId?`, `card` |
-| `usage` | `turns`, `costMicrousd`, `estimated`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
+| `usage` | `turns`, `costMicrousd`, `estimated`, `apiEquivalentMicrousd?`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
 | `context.compacted` | `trigger: auto \| manual`, `preTokens?` |
-| `notice` | `code` (one of `NOTICE_CODES`), `message`. Delegation adds `delegation_refused`, `delegation_stopped`, `delegation_interrupted`; a run's test database adds `test_db_unavailable`; an approval the host gave itself (`approvals: "auto"`) adds `auto_approved` |
+| `notice` | `code` (one of `NOTICE_CODES`), `message`. Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `delegation_refused`, `delegation_stopped`, `delegation_interrupted`, `test_db_unavailable`, `autonomy`, `auto_approved` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
 
@@ -574,7 +598,7 @@ Invariants every writer keeps; `checkRunLog(events)` and `assertRunLog(events)` 
 
 ## Threads and compaction
 
-The product's unit is a **thread**: one per (space, agent) and one per routine. A thread is an ordered list of **segments**. A segment is one engine session: one harness conversation, one checkout, one pinned harness and model. `segmentIndex` is 0-based with no gaps. This is where the kernel's contracts carry it:
+The product's unit is a **thread**: one default chat per (space, agent) plus any number of extra chats (owner chats, channel threads, children), and one per routine. A thread is an ordered list of **segments**. A segment is one engine session: one harness conversation, one checkout, one pinned harness and model. `segmentIndex` is 0-based with no gaps. This is where the kernel's contracts carry it:
 
 | Where | What |
 | --- | --- |

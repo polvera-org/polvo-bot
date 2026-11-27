@@ -29,6 +29,7 @@ export const GH_RUN_REASONS = {
     "nothing_to_fix",
     "rounds_used",
     "sync_cap",
+    "ci_not_run",
   ],
   failed: [
     "checkout_failed",

@@ -8,8 +8,22 @@ Docs: the owner's guide is [docs/github.md](../../../docs/github.md); the plugin
 example in [docs/writing-a-plugin.md](../../../docs/writing-a-plugin.md); the threat model and
 limits are in [docs/security.md](../../../docs/security.md).
 
+Not this plugin: the pull requests agents open from chats (proposals). The engine pushes and opens
+them with the folder's push credential (`packages/engine/src/proposals/`). Whether they wait for
+the owner's approval is the folder's **Open pull requests without asking** switch, on Settings ›
+Folders, not a setting here
+([docs/orchestration.md](../../../docs/orchestration.md#pull-request-proposals)).
+
 - **Connection:** the bot account's token in the plugin's `token` secret slot, checked against
   GitHub before it is saved (`GitHubControl.checkCandidate`).
+- **CI** (`src/ci.ts`): GitHub CI on a head from three sources: Actions workflow runs (the token's
+  Actions: Read), check runs, and commit statuses (Commit statuses: Read). A fine-grained token
+  has no Checks permission, so on a private repository the check runs are refused (403); a classic
+  token needs the `repo` scope for them. A source that cannot be read is left out
+  (`CiState.unread`), kept on the PR with the state (`gh_prs.ci_unread`), and named in the ready
+  comment (`ciReadyLine`) and on the Review page's ready entry. Only no source at all is `unknown`,
+  which holds "ready" back. A refusal is logged at `warn` once a day per repository and source
+  (`REFUSAL_LOG_MS` in `src/reads.ts`), at `debug` in between.
 - **Trigger** `github.pull_request`: polls a repo's open PRs on the kernel poller with ETags, waits
   for pushes to settle, fires once per head commit (`<repo>#<n>@<sha>`, `overlap: "allow"`), at
   most `catchUp` PRs per tick. A head whose review was skipped for a reason that passes by itself
@@ -28,11 +42,14 @@ limits are in [docs/security.md](../../../docs/security.md).
   means "fix it"), `github.fix` (an untrusted edit run on `agent/fix-<pr>-<sha12>`, committed by
   the host, checked in `Sandbox.exec`, published as a stacked PR from `polvo/fix-<pr>-<sha12>`
   into the PR's own branch; a draft
-  without checks in development mode; never for forks), `github.comment`, `github.label`,
-  `github.list_prs`.
+  without checks in development mode; never for forks), `github.sync` (updates a branch that is
+  behind its base, or resolves merge conflicts in a checked merge commit; ports `synced`,
+  `not_synced`), `github.comment`, `github.label`, `github.list_prs`.
 - **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.
-- **Bundle:** the Reviewer agent and the automations "Review new PRs" and "Review and fix PRs",
-  with `{ "$param": … }` slots filled from `githubAutomationParams`.
+- **Bundle:** three automations ("Review new PRs", "Review and fix PRs" and "Review and fix
+  issues"), with `{ "$param": … }` slots filled from `githubAutomationParams`. They run Wren
+  (`core/wren`) and Bram (`core/bram`) from the core catalog (`@polvo/bundles`), installed when
+  missing.
 - **Tables:** `gh_*` in each space (`@polvo/db/github`, tenant migration 0005).
 
 **Invariant (review R-09):** GitHub runs use `profile: "untrusted"`, which starts no process.

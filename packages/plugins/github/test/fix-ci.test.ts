@@ -121,4 +121,22 @@ describe.skipIf(!available)("github.fix: GitHub CI as input", () => {
     expect(prompts().at(-1)).toContain("Rename x");
     expect(prompts().at(-1)).not.toContain("CI-OUTPUT");
   });
+
+  // A spending limit reached mid-run: one job ran and failed, another GitHub never started. The
+  // Fixer gets the one that failed; the one never started has no log and nothing to fix.
+  it("ci: a job GitHub never started is not handed to the Fixer beside one that really failed", async () => {
+    const review = await setup([
+      {
+        ...red,
+        jobs: [
+          { id: 701, name: "test (api)", status: "completed", conclusion: "failure", steps: [{ name: "Run tests", status: "completed", conclusion: "failure", number: 1 }], runner_id: 9, runner_name: "GitHub Actions 9" },
+          { id: 702, name: "deploy preview", status: "completed", conclusion: "failure", steps: [], runner_id: 0, runner_name: "" },
+        ],
+      },
+    ]);
+    await run(ctx({ reviewId: review.id, findings: "ci", headSha: HEAD }));
+    const prompt = prompts().at(-1)!;
+    expect(prompt).toContain("test (api)");
+    expect(prompt).not.toContain("deploy preview");
+  });
 });

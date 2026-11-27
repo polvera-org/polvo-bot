@@ -22,6 +22,7 @@ import { addRunEgress, getRun, getSession } from "@polvo/db";
 import { EngineError } from "../core/errors.js";
 import { raceTimeout } from "../core/util.js";
 import { createEgressLog } from "../computer/index.js";
+import { restartNotice } from "../events/index.js";
 import { stopUidProcesses } from "../sandbox/index.js";
 import { createRunEnvGuard, hostAutonomy } from "./autonomy.js";
 import { ComputerRuns } from "./computer.js";
@@ -221,6 +222,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       state.shuttingDown = true;
       dropRunUserHold();
       const all = [...active.values()];
+      // The notice goes first, so it is stored even when the wait below runs out; recovery does
+      // not write it twice. The end then cancels what the run waited on and closes its open
+      // tool calls, as `finalize` does for every run. A run already ending (the owner's Stop)
+      // keeps its own end and gets no notice.
+      for (const a of all) if (!a.ending) a.log.append(restartNotice(a.session.branch));
       for (const a of all) ops.end(a, { state: "cancelled", endReason: "shutdown" });
       await raceTimeout(Promise.all(all.map((a) => a.done.promise)), config.shutdownWaitMs, null);
       await egressLog.stop();

@@ -91,7 +91,10 @@ and motion that means something. So:
    (Noor, Bram, Wren, Scout: the software-factory team) as a pick-any list with their engine avatar and job, **all picked
    by default**: the main agent is only as useful as the team it can hand work to, an agent costs
    nothing until it is asked something, and each one is a tap to drop here or in Settings later.
-   The ones picked smile. Picking none is allowed ("Mara works alone for now.").
+   The ones picked smile. Picking none is allowed ("Mara works alone for now."). With Wren or Bram
+   picked, one muted line under the list says what they do on GitHub ("Once GitHub is connected,
+   Wren can review your pull requests and Bram can fix what the review found."): they are the
+   GitHub plugin's reviewer and fixer too, and the plugin reuses the two picked here.
 5. **Space** ("Nice to meet you, Ana. / Name your first space." / "One project, with its own agents
    and chats."): three name ideas made from the owner's name (`Ana's company`, `Side project`,
    `Home`).

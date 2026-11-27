@@ -97,6 +97,7 @@ export function launchSpecOf(
       req.workdir,
       ...(req.extraDirs ?? []),
       req.memoryDir,
+      req.knowledgeDir,
       req.home,
       req.runDir,
       req.stateDir,

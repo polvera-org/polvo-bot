@@ -130,6 +130,12 @@ describe.skipIf(!reachable)("sessions", () => {
     expect(real.startsWith(path.join(realpathSync(t.dataDir), "memory") + path.sep)).toBe(true);
     expect(path.basename(real)).toBe(agent.slug);
     expect(req.instructions).toContain(`${real}/`);
+    // The space's shared folder: linked in beside it, given to the harness by its real path.
+    const shared = path.join(dir, ".polvo", "memory", "_shared");
+    expect(lstatSync(shared).isSymbolicLink()).toBe(true);
+    expect(req.knowledgeDir).toBe(realpathSync(shared));
+    expect(path.dirname(req.knowledgeDir!)).toBe(path.dirname(real));
+    expect(req.instructions).toContain(`The shared folder of this space is ${req.knowledgeDir}/`);
 
     // The agent's commit was folded: everything it did is the owner's to commit.
     expect(gitOut(dir, "log", "--format=%s")).toBe("init");

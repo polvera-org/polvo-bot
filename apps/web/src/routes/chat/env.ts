@@ -28,12 +28,8 @@ export interface ChatEnv {
   thinksWith: (harness: string, model: string) => string;
   /** Open "Thinks with…". */
   openModel: (() => void) | null;
-  /** Open the changes of the current conversation. */
-  openChanges: (() => void) | null;
   /** Send a message from a card ("Try again", "Continue"). */
   say: ((text: string) => void) | null;
-  /** Ask to open a pull request for the current conversation's changes. */
-  requestPr: (() => void) | null;
   /**
    * A child chat its lead merged: the lead's chat, whose pull request takes its work. Its own copy
    * and branch are gone, so it offers no pull request of its own. Absent or null otherwise.

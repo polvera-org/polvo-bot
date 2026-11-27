@@ -75,7 +75,7 @@ describe("shell: the strip of places", () => {
     expect(within(nav).getAllByRole("link")[0]).toHaveAccessibleName("Home");
 
     for (const [label, to, title] of [
-      ["Home", "/office", "Office"],
+      ["Home", "/office", "Home"],
       ["Automations", "/automations", "Automations"],
       ["Pages", "/pages", "Pages"],
       ["Settings", "/settings", "Settings"],

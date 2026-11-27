@@ -92,6 +92,49 @@ describe("github entries", () => {
     expect(githubEntry(item({ kind: "rounds", automationId: a, automationRunId: r }), null).link).toBe(`/automations/${a}/runs/${r}`);
   });
 
+  // Live: CI passed on GitHub, polvo ran no checks of its own, the token was refused the check
+  // runs, and the card said "None ran on this pull request".
+  it("the ready entry's checks say GitHub CI and what could not be read, never none when CI ran", () => {
+    const line = (o: Partial<GithubQueueItem>) =>
+      githubEntry(item({ kind: "ready", fixed: 0, decisions: 0, checks: null, ...o }), null).details.find((d) => d.label === "Checks")!.value;
+    const refused = [{ source: "check runs", denied: true }];
+    const HINT =
+      "Fine-grained tokens cannot be given access to check runs; a classic token needs the repo scope. Checks from apps other than GitHub Actions are not seen.";
+    // Read, and none exist: none ran.
+    expect(line({ ci: { state: "none", unread: [] } })).toBe("None ran on this pull request");
+    // Read, with results.
+    expect(line({ ci: { state: "green", unread: [] } })).toBe("GitHub CI passed.");
+    expect(line({ checks, ci: { state: "green", unread: [] } })).toBe("pnpm lint passed, pnpm test passed. GitHub CI passed.");
+    expect(line({ checks, ci: { state: "none", unread: [] } })).toBe("pnpm lint passed, pnpm test passed");
+    // Could not be read: refused, then any other failure.
+    expect(line({ ci: { state: "green", unread: refused } })).toBe(`GitHub CI passed. Could not read the check runs: the GitHub token has no access to them. ${HINT}`);
+    expect(line({ ci: { state: "none", unread: refused } })).toBe(
+      `No GitHub CI found on this commit. Could not read the check runs: the GitHub token has no access to them. ${HINT}`,
+    );
+    expect(line({ ci: { state: "green", unread: [{ source: "check runs", denied: false }] } })).toBe("GitHub CI passed. Could not read the check runs.");
+    expect(
+      line({
+        ci: {
+          state: "none",
+          unread: [
+            { source: "workflow runs", denied: true },
+            { source: "commit statuses", denied: true },
+          ],
+        },
+      }),
+    ).toBe(
+      "No GitHub CI found on this commit. Could not read the workflow runs and the commit statuses: the GitHub token has no access to them. Give the token Actions: Read. Give the token Commit statuses: Read.",
+    );
+    // CI not kept for this head: only polvo's own checks are known.
+    expect(line({ ci: { state: null, unread: [] } })).toBe("Polvo ran none on this pull request");
+    // GitHub started none of the head's jobs (an account whose Actions billing failed).
+    expect(line({ checks, ci: { state: "not_run", unread: [] } })).toBe(
+      "pnpm lint passed, pnpm test passed. GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.",
+    );
+    // A fix entry is as it was.
+    expect(githubEntry(item({ kind: "fix", checks: null }), null).details).toContainEqual({ label: "Checks", value: "None ran on this pull request" });
+  });
+
   it("a base conflict waits on the owner; the loop in progress shows where it stands and does not count", () => {
     const conflict = githubEntry(item({ kind: "conflict", message: "It conflicts with its base, and pnpm-lock.yaml" }), null);
     expect(conflict).toMatchObject({ title: "Base not merged: Add chat tabs", state: "waiting", actions: ["open"] });
@@ -111,7 +154,7 @@ describe("github entries", () => {
         { label: "Round", value: "2 of 3" },
         { label: "Try", value: "1 of 4" },
         { label: "CI", value: "red" },
-        { label: "Last stop", value: "attempts_used: Broke it." },
+        { label: "Last stop", value: "Broke it." },
       ]),
     );
     const stopped = githubEntry(item({ kind: "loop", loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: null, lastStop: null } }), null);
@@ -132,7 +175,7 @@ describe("github entries", () => {
     expect(large.details).toEqual(
       expect.arrayContaining([
         { label: "Waiting on", value: "You: the loop stopped" },
-        { label: "Last stop", value: "too_large: 3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request." },
+        { label: "Last stop", value: "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request." },
       ]),
     );
     expect(waitsOnOwner(large)).toBe(true);
@@ -142,6 +185,36 @@ describe("github entries", () => {
     expect(cap.asks).toContain("raise Reviews per pull request");
     expect(cap).toMatchObject({ actions: ["retry", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
     expect(stop("needs_human", "1 finding needs a person.").asks).toContain("Last stop says why");
+  });
+
+  // Owner decision 2026-11-26: where GitHub CI checks the fixes and GitHub did not start it, the
+  // fix waits for CI. The entry keeps the CI stop and says the fixes are paused.
+  it("a loop whose fix waits for CI GitHub did not start: the CI stop, and fixes paused in its details", () => {
+    const notRun =
+      "GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.";
+    const loop = (fixesPaused: boolean) =>
+      githubEntry(
+        item({
+          kind: "loop",
+          loop: { waitingOn: "owner", round: { used: 0, of: 3 }, tries: null, ci: notRun, lastStop: null, fixesPaused },
+        }),
+        null,
+      );
+    const paused = loop(true);
+    expect(paused).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", asks: notRun, actions: ["open"] });
+    expect(paused.details).toEqual(
+      expect.arrayContaining([
+        { label: "CI", value: notRun },
+        { label: "Fixes", value: "Fixes are paused until CI runs." },
+      ]),
+    );
+    expect(waitsOnOwner(paused)).toBe(true);
+    // Nothing waited (a clean review): CI alone is said.
+    expect(loop(false).details.map((d) => d.label)).not.toContain("Fixes");
+    // Answers whose fix waits for CI go on by themselves once it runs.
+    const answered = githubEntry(item({ kind: "answered", count: 1, reason: "ci_not_run", message: `Fixes are paused until CI runs. ${notRun}` }), null);
+    expect(answered.asks).toContain("starts it again by itself");
+    expect(answered.problem).toBe(`Answered, not started: Fixes are paused until CI runs. ${notRun}`);
   });
 
   it("only a stop a re-run can get past carries retry", () => {

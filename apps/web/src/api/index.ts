@@ -23,3 +23,4 @@ export * from "./review";
 export * from "./proposals";
 export * from "./office";
 export * from "./work";
+export * from "./memory";

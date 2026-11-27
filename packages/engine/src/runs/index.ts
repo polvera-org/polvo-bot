@@ -47,5 +47,7 @@ export {
   recordItems,
 } from "./record.js";
 export type { RecordMessage, RecordRun } from "./record.js";
+export { createRunMemory, recordRunMemory } from "./memory.js";
+export type { EngineMemory, RunMemoryView } from "./memory.js";
 export { pickHarness } from "./routing.js";
 export type { Pick as HarnessPick } from "./routing.js";

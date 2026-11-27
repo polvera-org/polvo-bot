@@ -161,8 +161,17 @@ describe("first run", () => {
     const boxes = within(team).getAllByRole("checkbox");
     expect(boxes).toHaveLength(4);
     for (const b of boxes) expect(b).toBeChecked();
+    // Wren and Bram are the GitHub plugin's reviewer and fixer too: one line says so.
+    expect(
+      screen.getByText(
+        "Once GitHub is connected, Wren can review your pull requests and Bram can fix what the review found.",
+      ),
+    ).toBeInTheDocument();
     await user.click(within(team).getByRole("checkbox", { name: /Noor/ }));
     await user.click(within(team).getByRole("checkbox", { name: /Wren/ }));
+    expect(
+      screen.getByText("Once GitHub is connected, Bram can fix what a pull request review found."),
+    ).toBeInTheDocument();
     expect(within(team).getByRole("checkbox", { name: /Noor/ })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Continue" }));
 

@@ -39,11 +39,14 @@
 
 /* ---- the marks at the end of a tab: one shape per state, never colour alone ---- */
 
+/* the box of a one-glyph mark (the hand, the cross). Not for the working dots: a grid would lay
+   the kit's row of three out as a column. */
 .tab-mark {
   display: inline-grid;
   flex: none;
   place-items: center;
 }
+/* the kit's three dots in a row (21px, inside the mark's 24px spot), in sky */
 .tab-mark--working {
   color: var(--polvo-sky-text);
 }

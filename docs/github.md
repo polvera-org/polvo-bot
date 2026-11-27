@@ -21,6 +21,11 @@ internals in [the plugin's README](../packages/plugins/github/README.md) and in
   with a `needs-human` label on the pull request, and as a notification on your phone if you
   turned those on.
 
+Wren and Bram are the same two agents your main agent has on its team. Switching a repository
+on uses the ones in the space, and adds the one that is missing. An agent it adds joins the team
+under your main agent, so the main agent can ask it in a chat too. One that was in the space
+already keeps the lines you drew, and a space with no main agent gets no line.
+
 Polvo **never approves, requests changes, merges, or pushes to your branch.** With the
 [agent's computer](#the-agents-computer-real-git-and-gh) on, your own agents also push their own
 branches and open pull requests with this account; they still do not merge.
@@ -68,6 +73,14 @@ It takes about five minutes.
      says "CI unreadable — token lacks Actions: Read". With Actions read-only, a red CI is taken as
      real at once, with no re-run. Actions write also lets the token cancel or re-run any
      workflow.
+
+     **Check runs** are the third CI source Polvo reads. A fine-grained token cannot read them on
+     a private repository: GitHub's fine-grained permissions have no Checks permission, so there
+     is nothing to tick. GitHub Actions results come through Actions instead; what is missed is
+     the check runs of other apps (a CI service that reports as a GitHub App). Polvo then goes on
+     with what it could read, and the "Ready to merge" comment and the Review page entry say the
+     check runs were not read. (A classic token reads a private repository's check runs with the
+     `repo` scope, but Polvo is set up for a fine-grained token.)
 
    - **Never give it Workflows or Administration**, nor Secrets, Environments, Webhooks, Pages or
      Deployments. One effect of no Workflows: GitHub refuses
@@ -307,7 +320,43 @@ needs you. Each step is a run you can see on the GitHub screen.
    (needs Actions write), then hands Bram the failing jobs and the lines of their logs that say
    why, as untrusted data, for a fix of its own. Bram is told never to delete, skip or loosen a
    test to make it pass. Reading one job's log may take 60 seconds at most; a log that does not
-   arrive in time is left out, and Bram gets that job without its lines.
+   arrive in time is left out, and Bram gets that job without its lines. That fix hangs off the
+   pull request's review, so a red CI on a pull request with no review yet waits for one. It
+   waits 3 hours at most: if no review comes (the daily review limit refused it, for example),
+   Polvo stops reading CI on that commit, starts no fix for it, and logs one `info` line saying
+   so. A new commit is watched afresh.
+
+   **CI GitHub did not start.** When every failed job of the commit is one GitHub never started
+   (no runner was given to it and no step ran, as GitHub does when the account's Actions billing
+   failed or its spending limit is reached), CI is "not run", not red. Polvo re-runs nothing,
+   starts no CI fix and does not call the pull request ready. It reads CI on that commit again
+   every 15 minutes, so once the account is paid up and someone re-runs CI (or pushes), the loop
+   goes on by itself. A commit where some job failed after it started is red, as before. The
+   Review page's loop entry shows **CI** as "GitHub did not start CI for this commit (no job ran).
+   Check the repository's Actions billing or spending limit, then re-run CI." Polvo reads this
+   from the Actions jobs alone: GitHub's own message about the payment is in the check runs'
+   annotations, which a fine-grained token cannot read.
+
+   **Fixes wait for CI.** Where GitHub CI checks the fixes (**Checks before landing** on "GitHub
+   CI", below), a fix on a commit whose CI GitHub did not start would land with no check at all.
+   So the review still runs and posts, but Bram's fix and the base sync wait: they are skipped
+   with the reason `ci_not_run` before anything is spent (no fix round, no try, none of the day's
+   fix runs) and nothing is pushed. The fix says so once per commit on the pull request, in a
+   comment "polvo is waiting for CI" that starts "Fixes are paused until CI runs." and goes on
+   with the sentence above; no label is added. The Review page's loop entry keeps waiting on you
+   with that CI sentence, and its details add **Fixes**: "Fixes are paused until CI runs." Answers
+   whose fix waited show as "Answered, not started", with the same words. If the fix starts
+   before Polvo has read CI on the new commit, the fix reads it itself first.
+
+   Nothing more is needed from you than getting CI to run. When CI on the same commit then
+   passes (or the commit has no CI), the waiting fix of the review's findings starts once by
+   itself, without a second review of the commit; a waiting base sync goes again if the pull
+   request is still behind or in conflict; waiting answers fire again once CI has finished. When
+   CI fails instead, it goes the usual way: one re-run, then the CI fix. A new commit starts the
+   loop afresh. Starting the waiting fix takes the trigger event `ci_resumed` and the step "Fix
+   what the review found, now CI runs", which "Review and fix issues" has from version 5: an
+   automation installed earlier shows an update in Automations; until it is taken, its fix waits
+   for the next commit. In Polvo's sandbox mode nothing waits: the sandbox checks the fix.
 5. **Ready.** A clean review, no open question and CI green on that exact commit: one "Ready to
    merge" comment, for example:
 
@@ -317,12 +366,25 @@ needs you. Each step is a run you can see on the GitHub screen.
    A repository with no CI at all can be ready without it. On a new commit in a repository that
    has CI, Polvo waits 3 minutes for GitHub to start it before it reads "no CI".
 
+   A CI source the token could not read does not hold the pull request back when another one was
+   read: the state is what the others say, and both the comment and the Review page name what was
+   not read. With the check runs refused, the comment's line reads "CI: green (1 job). polvo could
+   not read the check runs: the GitHub token has no access to them." and "none" becomes "CI: none
+   found on this head.". The Review page entry's **Checks** says "GitHub CI passed." (or "No GitHub
+   CI found on this commit.") and then "Could not read the check runs: the GitHub token has no
+   access to them.", with what applies to the token. "None ran on this pull request" means Polvo
+   ran no checks of its own and GitHub CI on the commit had none, every source read. When no source
+   can be read at all, CI is "unknown" and the pull request is not called ready. CI that GitHub did
+   not start (step 4) is not ready either.
+
 **Checks before landing.** A select on the repository's row, under "Everything it can"
 (`checksMode`):
 
 - **GitHub CI** (`ci`, the default): Bram's fix goes onto the branch without Polvo running
   anything, and GitHub CI on the pull request decides. A red CI is the next round. On a
-  repository where CI never ran, Polvo runs your checks in its sandbox instead.
+  repository where Polvo has not yet seen GitHub CI on any pull request, Polvo runs your checks
+  in its sandbox instead. CI that GitHub did not start counts as seen: the workflows are there,
+  so fixes wait for CI rather than fall back to the sandbox (step 4).
 - **Polvo sandbox** (`sandbox`): your checks run in Polvo's sandbox before a fix lands, as
   described [above](#fix-pull-requests-stacked-on-yours). A check that fails only in the sandbox
   while GitHub CI is green on that commit does not hold the pull request back; the ready comment
@@ -336,6 +398,8 @@ needs you. Each step is a run you can see on the GitHub screen.
 | Tries within one fix or sync | 4 under "Review and fix issues" | `attempts` |
 | Base syncs per pull request | 3, at most 10 | `syncsPerPr` |
 | CI re-run, and CI fix fired | once per commit | fixed |
+| A fix or sync that waited for CI, started again | once per wait, when CI ran green | fixed |
+| A red CI waits for the pull request's first review | 3 hours | fixed |
 
 **One change at a time on a head.** A fix and a base sync never run on the same head of a pull
 request at once: both would change the branch from that commit, and the second to land would find
@@ -421,22 +485,26 @@ after you resume it. You do not need to push a new commit.
 
 ## It is all automations
 
-The switches are a friendly view of two ready-made automations the plugin brings:
+The switches are a friendly view of three ready-made automations the plugin brings:
 
 - **Review new PRs**: when a pull request changes, review it; if anything needs a person, ask;
   if you approve, fix what you approved.
 - **Review and fix PRs**: the same, plus fixing the minor findings straight away.
+- **Review and fix issues**: reviews with the autonomous rubric, fixes findings with checks, fixes
+  failed CI, merges the base branch in when behind or in conflict, and continues when you answer a
+  question.
 
 Switching **Auto review** on installs "Review new PRs" for that repository and turns it on.
-Switching **Auto fix** on turns on "Review and fix PRs" in its place. The program and the limits
-you choose are that automation's settings.
+Switching **Auto fix** on turns on "Review and fix PRs" or "Review and fix issues" in its place,
+depending on the mode you pick. The program and the limits you choose are that automation's
+settings.
 
 So you can open them in **Automations** like any other, and:
 
 - **edit** them: change a step, the waiting time, the label, add checks;
 - **duplicate** one and change the copy;
 - **build your own** from the GitHub steps: *A pull request changes*, *Review*, *Escalate*,
-  *Fix*, *Comment*, *Label*, *List pull requests*.
+  *Fix*, *Bring a pull request up to date with its base*, *Comment*, *Label*, *List pull requests*.
 
 Once you edit a repository's automation, its row on the GitHub screen says **Custom automation**,
 links to it, and the switches step aside. **Reset…** puts back the ready-made automation with the
@@ -447,7 +515,7 @@ A switched-off automation is never deleted, so its history stays.
 
 The safety rules below are inside the GitHub steps themselves, so a custom automation keeps them.
 
-Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask the
+Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask
 Wren for a review after you approve each one.
 
 ## What an agent can do with git
@@ -480,10 +548,14 @@ A computer run is not offered `git_status`, the four proposal tools, `github_lis
 `github_comment` or `github_label`. Its commits are taken into the chat's branch at the end of the
 run (and before a merge or check reads the branch), not undone into unsaved changes.
 
-**The Work strip.** Above the message box, a computer run's chat shows one row per folder with
-pushed or unpushed work, and its helpers' rows: the branch, pushed and unpushed commits, the pull
-request and its state, the checks on its head, **View changes** and **Open on GitHub**. Nothing
-there needs approval. Polvo reads it from GitHub with this connection after each computer run and
+**The status line and the Changes sheet.** Under the message box, one line says the folder's
+state: the branch (a menu of the folders the agent may work in; picking another starts a new
+conversation, after a question), the branch it goes into, how far it is from there ("2 commits
+behind, 2 commits ahead of dev"), uncommitted files with their added and removed lines, and the
+open pull request as a link. The middle of the line opens the **Changes** sheet: one row per
+folder with pushed or unpushed work, and its helpers' rows, with the pull request and its state,
+the checks on its head, **View changes**, **Open on GitHub**, keeping and discarding, and **Fetch
+and sync**. On a conflict the sheet offers to ask the agent to resolve it. Polvo reads the rows from GitHub with this connection after each computer run and
 about once a minute (`GET /api/threads/:id/work`). A pull request counts as the chat's when its head
 commit is in the chat's history and the bot account opened it. Flags: "Pushed outside polvo/" and
 "History was rewritten".
@@ -496,13 +568,16 @@ that Polvo itself runs, so the token stays in Polvo:
 | Tool | What it does |
 | --- | --- |
 | `git_status` | Branch, base, how far ahead or behind, unsaved files, and this chat's pull request proposal |
-| `propose_pull_request` | Proposes the chat's branch as a pull request: `title`, `body`, `draft?`, `stack?` (`auto` or `none`), and `child?` for a lead proposing for a stacked child. Unsaved work is committed first. Nothing is sent |
+| `propose_pull_request` | Proposes the chat's branch as a pull request: `title`, `body`, `draft?`, `stack?` (`auto` or `none`), and `child?` for a lead proposing for a stacked child. Unsaved work is committed first. Nothing is sent, unless the folder opens pull requests without asking (below) |
 | `update_pull_request` | Changes a proposal's title, body or draft, or re-reads the branch (`refresh`). On an open pull request the change waits for you |
 | `withdraw_pull_request` | Takes back a proposal that is not approved yet |
 | `list_pull_requests` | This chat's proposals and where each stands |
 
 A proposal appears on the lead chat, and **you** approve it there; only then does Polvo push and
-open the pull request. The agent chooses no branch name and no base: Polvo makes the name
+open the pull request. The exception is a folder with **Open pull requests without asking** on
+(Settings › Folders): there a run that works without asking has its proposal approved by Polvo at
+once, and the pull request opens before the tool answers. You review it on GitHub or in the review
+queue. See [orchestration.md](orchestration.md#pull-request-proposals). The agent chooses no branch name and no base: Polvo makes the name
 (`polvo/<slug>`) and picks the base. An agent cannot push, force-push, delete, merge, close or
 approve. A child does not get `propose_pull_request`: its lead proposes for it. A run on untrusted
 content gets none of these tools. How proposals, stacks and approvals work:
@@ -587,6 +662,10 @@ docker compose logs workspace | grep 'github read failed: treated as unreadable'
 The line's fields say which read it was: `source` (`workflow runs`, `failed jobs`, `check runs`,
 `statuses`, `job log`, `comments` or `review threads`), `repo`, `pr`, `sha`, `jobId` for a job
 log, GitHub's HTTP `status` when there was one, and `err`. No URL or token is logged.
+
+A refusal (HTTP 403: the token has no access) stays GitHub's answer until the token changes, so it
+is a `warn` once a day per space, repository and `source`, and a `debug` line on the reads in
+between. Each process starts the count again. Other failures are a `warn` every time.
 
 ## Limits of this version
 

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { buildHarnessEnv } from "@polvo/kernel/harness";
+import { createMemoryLogger } from "@polvo/kernel/testing";
 
 import { createAcpHarness, type AcpAuth } from "../src/index.js";
 import { fakeAcpScript } from "../src/testing.js";
@@ -35,6 +36,35 @@ describe("sign-in and billing", () => {
       await h.probe({ env: probeEnv() });
       expect(h.billing).toMatchObject({ mode });
     }
+  });
+
+  it("readSignIn sets billing before any run: subscription on a space's login, metered on a key", async () => {
+    // What a plugin does at enable: the engine reads billing before a run lends the sign-in.
+    const space = harnessWith({ kind: "space" });
+    await space.readSignIn();
+    expect(space.billing).toMatchObject({ mode: "subscription", maxTurns: 40 });
+    const keyed = harnessWith({ kind: "secret", value: "k".repeat(40) });
+    await keyed.readSignIn();
+    expect(keyed.billing?.mode).toBe("metered");
+  });
+
+  it("a sign-in that cannot be read stays unknown, billed metered, and says so at warn", async () => {
+    const log = createMemoryLogger();
+    let fail = false;
+    const h = createAcpHarness(
+      TEST_PROFILE,
+      testOptions({
+        log,
+        auth: (fn) => (fail ? Promise.reject(new Error("secret store unavailable")) : fn({ kind: "space" })),
+        billing: { mode: "subscription" },
+      }),
+    );
+    await h.readSignIn();
+    expect(h.billing?.mode).toBe("subscription");
+    fail = true;
+    await h.readSignIn();
+    expect(h.billing?.mode).toBe("metered");
+    expect(log.entries.filter((e) => e.level === "warn")).toHaveLength(1);
   });
 
   it("the probe with a space's login stops after initialize and reports the agent ready", async () => {

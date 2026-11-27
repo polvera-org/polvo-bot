@@ -10,13 +10,14 @@
 //
 // The factory builds the shared core (core.ts) and the snapshot and agent-git operations the others
 // lean on, then spreads each area's operations into one object: mirrors.ts, checkouts.ts,
-// pinned-checkouts.ts, actions.ts, sync.ts, remotes.ts, ranges.ts, memory.ts, merge.ts and
-// attachments.ts.
+// pinned-checkouts.ts, actions.ts, sync.ts, remotes.ts, ranges.ts, memory.ts, merge.ts, guard.ts
+// and attachments.ts.
 import { createActionOps } from "./actions.js";
 import { createAgentGitOps } from "./agent-git.js";
 import { saveAttachment } from "./attachments.js";
 import { createCheckoutOps } from "./checkouts.js";
 import { createCore } from "./core.js";
+import { createGuardOps } from "./guard.js";
 import type { Release } from "./locks.js";
 import { createMemoryOps } from "./memory.js";
 import { assertGit, createMergeOps } from "./merge.js";
@@ -136,6 +137,10 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     isRunning(checkoutPath: string): boolean {
       return checkoutLocks.isRunning(lockKey(checkoutPath));
     },
+
+    // -- folder guards: a run that must change nothing (guard.ts) --
+
+    ...createGuardOps(core, snap),
 
     // -- agent memory (6.4) --
 

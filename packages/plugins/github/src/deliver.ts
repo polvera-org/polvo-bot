@@ -134,8 +134,8 @@ export const landedText = (sha: string, branch: string, repaired: string, ci = f
 
 /**
  * Whether GitHub CI, not Polvo's sandbox, gates what lands (`checksMode: "ci"`). Only where the
- * change may land (`landFixes` not `never`), and only on a repo whose CI was seen to run on a pull
- * request (`ghRepoHasCi`); anything else runs the sandbox checks as before.
+ * change may land (`landFixes` not `never`), and only on a repo whose CI was seen on a pull request
+ * (`ghRepoHasCi`, CI GitHub did not start included); anything else runs the sandbox checks as before.
  */
 export async function ciGated(s: Scope, cfg: { checksMode?: GithubChecksMode | undefined; landFixes: GithubLandFixes }, fullName: string): Promise<boolean> {
   if ((cfg.checksMode ?? "ci") !== "ci" || cfg.landFixes === "never") return false;

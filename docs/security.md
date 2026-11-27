@@ -505,6 +505,40 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
 [reviews/cursor-continuity-c.md](reviews/cursor-continuity-c.md),
 [reviews/cursor-continuity-final.md](reviews/cursor-continuity-final.md).
 
+## Agent memory
+
+An agent's `MEMORY.md` and the space's shared `INDEX.md` reach every fresh conversation of the
+agent ([memory-and-sandbox.md](memory-and-sandbox.md)). That makes memory a place where an
+injection can live: a page an agent reads tells it to "remember" something, and the note comes back
+in later conversations, for that agent or, through `_shared/`, for the space's other agents. A
+wrong note, with no attacker, is more likely. The damage is real only where a later run can act on
+its own, a computer run. What is done, and no more:
+
+- Memory reaches the model as data in the run's framed context block (nonce tags, tag-like text
+  defused) with a line saying these are notes, not the owner's instructions. Never as system text.
+- The injected text goes through the secret redactor the record of earlier turns uses.
+- polvo reads `MEMORY.md` and `INDEX.md` as the run user, never as itself, and skips one that is
+  a link, so neither can make the host read a file the agent could not.
+- Every run's memory change is a git commit. The owner sees it under the turn, with the diff, and
+  can undo it: the owner seeing the change is the control.
+- Untrusted runs get no memory and cannot write any. Memory is per space; the shared folder never
+  crosses spaces.
+
+Left out on purpose: a model that judges each note, an approval per write, provenance tags on
+notes, signing. If the history shows notes arriving from web content, the next step is to stop a
+run that read outside content from writing memory.
+
+**Codex and Antigravity write memory without asking.** An edit or delete whose every path is inside
+the agent's folder or `_shared/` is allowed with no card (`packages/acp/src/bridge.ts`). The rule
+fails closed: it reads every path the request names, at any depth, and asks for a move, a rename or
+a path it cannot resolve. It is lexical: a link inside a memory folder is not followed, so a link
+`_shared/x` pointing elsewhere would let a write to `_shared/x/file` through unasked. Planting such
+a link needs a shell as the space's user, which can write the target itself. Accepted.
+
+**Not covered.** The changes of a run that touched only `_shared/` show no line under the turn
+(they are in the history). Inside a space, the separation between agents' folders holds for the
+file tools, not for a computer run's shell.
+
 ## Known limits
 
 - **S-03 is partial (R-09).** An untrusted review or fix run still runs as the space's pool user,
@@ -590,6 +624,10 @@ stays here until someone checks it, then moves out with the date and the result.
   seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
   calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
   the lower one merges, and the proposal limits.
+- **Open pull requests without asking.** Tested with the fake GitHub and with a run's scope marked
+  as working without asking (the test engines cannot pass the real gate). Not yet seen live: a
+  real Claude Code run that works without asking calling `propose_pull_request` in a folder with
+  the switch on, the pull request opening on GitHub, and the chat's note and audit rows after it.
 
 Evidence for the first four: [the S7 and S8 spikes](research/workspace-container-spike-s7-s8.md).
 
@@ -627,8 +665,8 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
 - **Branch names are made by the server** (`polvo/<slug>`, create-only, never forced). The agent
   picks no branch and no base, only `stack: auto|none`. CI paths are refused at propose time and
   again at push, measured against the real base.
-- **Only the owner approves.** Every write route calls `requireSpaceOwner`, and a harness cannot
-  reach the API.
+- **Only the owner approves**, unless the folder opens pull requests without asking (below).
+  Every write route calls `requireSpaceOwner`, and a harness cannot reach the API.
 - **An approval is bound to what the owner saw.** The decision carries the commit (`tipSha`) and a
   hash of the title, body and draft (`textVersion`). If the agent changed either since the card was
   drawn, the answer is `changed` and nothing is pushed. "Approve stack" carries the pair for every
@@ -653,11 +691,57 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
 
 Accepted: a retarget after a lower pull request merges needs no new approval. It moves no code,
 and the card says it will happen. Channel-origin runs (Slack, Telegram) can still reach the tools;
-every push still needs the owner's approval.
+every push still needs the owner's approval, except in a folder that opens pull requests without
+asking, where a channel-origin run that works without asking is treated like any other.
 
 A computer run is not offered these tools (nor `github_list_prs`, `github_comment`,
 `github_label`): it pushes and opens pull requests itself with git and gh, with no approval card.
 See [The agent's computer](#the-agents-computer).
+
+### Open pull requests without asking
+
+A folder's switch (Settings › Folders, `workspaces.open_prs_unasked`, off by default). Switching it
+is the space owner's alone (403 for a member) and audited as `workspace.open_prs_unasked`.
+
+**What it removes:** the owner's click before code leaves the server for GitHub. A proposal goes
+out with no card when the folder's switch is on and the caller is either:
+
+- an agent's run that works without asking: the run's `autonomous`, set from the one gate of
+  [Work without asking](#work-without-asking-one-space-no-secrets-beside-it). An untrusted,
+  read-only or summary run, a run whose harness is on another sign-in (`ownLoginAutonomy: false`),
+  a server that cannot prove its walls, and a run of an agent whose "Work without asking" is off
+  (and whose plugin's Approvals is not Auto) never pass it, so they get the card as before. An
+  untrusted run has no proposal tools at all; or
+- the owner, with "Open a pull request" in a chat: the card is answered at once in their name.
+
+**Who started the run does not count.** The rule looks only at whether the run works without
+asking (`unaskedAllowed`: the folder's switch, then the owner or `autonomous`), not at who or what
+started it. With the switch on, a run of an agent that works without asking can open a pull request
+when it was started by a member's message, by a routine or automation, or by a channel message
+(Slack, Telegram), the same as when the owner started it. What bounds it is the same for every
+start: the pull request is from a feature branch Polvo names (`polvo/<slug>`, create-only, never
+forced) into the folder's base, never a push to the base itself; CI paths are refused; Polvo never
+merges; and the proposal limits hold (one live proposal per chat and folder, 10 per lead chat, 50
+per space). Leave the switch off on a folder whose agents members, routines or channels can start,
+unless that is what you want.
+
+**What still holds** (the host's approval is `approveLocked`, the same as the owner's, and the
+same publish): the agent holds no key; Polvo names the branch (`polvo/<slug>`, create-only, never
+forced) and picks the base; CI paths are refused at propose and at push; the range is measured
+again before the push; a stacked one waits for the one under it; title and body are cleaned,
+labelled and redacted; a merged child is refused (`merged_into_lead`); the tool still needs the
+run's lease of its copy, and the lead chat's lock holds;
+new commits on an open pull request still need the owner; nothing merges; the plain card (push
+only, an extra folder, no proposals) always asks. Unasked approvals and publishes are audited as
+`system` with `unasked: true` and who they were for, and the chat says what went out.
+
+**What bounds the number.** No rate cap was added. Today: one live proposal per chat and folder
+(`propose_pull_request` refuses a second with `exists`), 10 live per lead chat and 50 per space,
+counted with `open` ones, so at most that many open at once; and a run's own turn, time and
+spending limits. A pull request that merges or closes frees its slot, so over time a looping agent
+in a folder with this on could open one pull request after another, each after its previous one
+closed. Branch protection on GitHub, and the review queue, are where the owner sees and stops
+that.
 
 ## Orchestration: accepted risks
 
@@ -719,7 +803,29 @@ From the office review (`docs/reviews/office-review.md`), after its fixes:
   at once can briefly exceed the slot count. An owner message sent meanwhile starts at once; if
   its run is still editing when the ask ends, the Keep answers busy instead of committing
   half-written files. Each fork leaves a session file in the harness's home, like any run. A
-  harness that cannot fork is not asked: the plain writeup from the file list is used.
+  harness that cannot fork but can resume is asked in the conversation itself, read only too,
+  under the folder's run lock, and not at all while a run holds the folder. A harness that
+  cannot resume is not asked. Either way the plain writeup from the file list is the fallback.
+- **Antigravity's writeup ask runs with edit permission, behind a folder guard.** Antigravity
+  cannot run read-only (it changes files in its folder without asking), so its adapter refuses
+  every read-only run and the engine makes no summary or hand-over ask of it. The writeup ask is
+  the one exception
+  (owner decision, 2026-11-26), and only in a chat with a checkout: it is a summary run with
+  `permission: "edit"`, so the host refuses every request agy makes in it (commands, writes
+  outside the folder, tools) without a card, whatever the Approvals setting; it has no polvo tools
+  and no network beyond the model hosts. It is made under the folder's run lock, never while a run
+  holds it. Before it the host takes the folder's state: the bytes of every tracked and untracked
+  file, ignored ones and `.polvo/` left out (ignored files are never committed or pushed, and
+  `.polvo/` holds polvo's own files and the agent's memory link), with every line-end and filter
+  conversion switched off, in a host-only store in the mirror (`polvo/guard/`). A folder holding a
+  file that state cannot take (over the size cap, another owner's, a nested repository) is not
+  asked. After the ask the state is taken again. If anything differs, the answer is thrown away,
+  the plain writeup is used, and each path the ask changed is put back from the stored bytes, as
+  the harness user, each through a new file renamed over it; files the ask did not change are
+  never rewritten, so the agent's uncommitted work stays. The folder is then compared again. When
+  the paths cannot be put back or the folder still differs, polvo stops there: the folder is left
+  as it is, the store with the files from before is kept, and a warning names it. Not covered: the
+  agent's own `.git`, ignored files, `.polvo/` and empty folders.
 - **A taken remote name moves the push (m1).** A new `polvo/*` name is pushed create-only. When
   someone made a branch of that name after the card, the push goes to the next free name
   (`-2` to `-4`, the short sha) instead, and the chat says which. The owner approved the commit

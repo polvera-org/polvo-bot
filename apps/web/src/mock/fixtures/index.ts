@@ -17,6 +17,8 @@ import { skills } from "./skills";
 import { spaces } from "./spaces";
 import { edges } from "./team";
 import { threads } from "./threads";
+import { MEMORY } from "../domains/memory";
+import { memory } from "./memory";
 import { WORK } from "../domains/work";
 import { runEgress, work } from "./work";
 
@@ -33,6 +35,8 @@ export function seed(): Seed {
   const o = orchestration(c);
   const a = agents();
   const autos = automations();
+  // Sets `memory` on the runs that changed their agent's memory.
+  const mem = memory(c.runs);
   // The demo starts set up and signed in (see `domains/auth.ts`).
   const install: InstallRow = { id: "install", setupDone: true, signedIn: true };
   return {
@@ -56,6 +60,8 @@ export function seed(): Seed {
     [WORK.sessions]: work(o.threads, o.children),
     [WORK.egress]: runEgress(c.runs, o.threads),
     [OFFICE]: office(),
+    [MEMORY.runs]: mem.runs,
+    [MEMORY.folders]: mem.folders,
     [T.sessions]: c.sessions,
     [T.messages]: c.messages,
     [T.runs]: c.runs,

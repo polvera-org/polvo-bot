@@ -57,6 +57,10 @@ describe("GitHub on the review page", () => {
     );
     expect(within(entryOf("Ready to merge")).getByRole("link", { name: /^Open on GitHub/ })).toBeInTheDocument();
     expect(entryOf("Ready to merge")).toHaveTextContent("Polvo never merges");
+    // CI read, and what could not be read named: never "None ran" when CI ran.
+    expect(entryOf("Ready to merge")).toHaveTextContent(
+      "GitHub CI passed. Could not read the check runs: the GitHub token has no access to them.",
+    );
     // What went wrong says so in flame; the rest waits on you in lime.
     expect(entryOf("Answered, not started")).toHaveTextContent(
       "Answered, not started: Today's 10 fix runs for this repo are used. More tomorrow.",
@@ -94,7 +98,7 @@ describe("GitHub on the review page", () => {
     const total = (await screen.findAllByTestId("review-entry")).length;
     const stopped = entryOf(`Stopped: ${LARGE}`);
     expect(stopped).toHaveTextContent('pick its "Review it" step, and under Advanced set Skip large pull requests');
-    expect(stopped).toHaveTextContent("too_large: 3,342 changed lines, over the 3,000 limit.");
+    expect(stopped).toHaveTextContent("3,342 changed lines, over the 3,000 limit.");
     expect(screen.getByText(`0 of ${total} decided`)).toBeInTheDocument();
     await user.click(within(stopped).getByRole("button", { name: "Review again" }));
     expect(await screen.findByText("Reviewing it again.")).toBeInTheDocument();
@@ -114,7 +118,8 @@ describe("GitHub on the review page", () => {
     renderApp("/review", muse);
     const total = (await screen.findAllByTestId("review-entry")).length;
     await user.click(within(entryOf(`Stopped: ${CAP}`)).getByRole("button", { name: "Review again" }));
-    expect(await screen.findByText("This pull request had its 10 reviews.")).toBeInTheDocument();
+    // The entry's "Last stop" row says the same sentence, so the toast is the second one.
+    await waitFor(() => expect(screen.getAllByText("This pull request had its 10 reviews.").length).toBeGreaterThan(1));
     expect(screen.queryByText("Reviewing it again.")).not.toBeInTheDocument();
     await waitFor(() => expect(within(entryOf(`Stopped: ${CAP}`)).getByRole("button", { name: "Review again" })).toBeEnabled());
     expect(within(waitingList()).getByText(`Stopped: ${CAP}`)).toBeInTheDocument();
@@ -141,7 +146,8 @@ describe("GitHub on the review page", () => {
     await waitFor(() => expect(within(waitingList()).getAllByTestId("review-entry")).toHaveLength(1));
     const focused = () => within(waitingList()).getByTestId("review-entry");
     await user.click(within(focused()).getByRole("button", { name: "Review again" }));
-    expect(await screen.findByText("This pull request had its 10 reviews.")).toBeInTheDocument();
+    // The entry's "Last stop" row says the same sentence, so the toast is the second one.
+    await waitFor(() => expect(screen.getAllByText("This pull request had its 10 reviews.").length).toBeGreaterThan(1));
     expect(focused()).toHaveTextContent(`Stopped: ${CAP}`);
   });
 

@@ -34,6 +34,11 @@ export interface Workdir {
    * Null for an untrusted run: nothing is carried in (design §6.1.3).
    */
   memoryDir: string | null;
+  /**
+   * The space's shared knowledge folder (real path, `<memory root>/_shared`, agent memory design
+   * 3.1), linked in at `.polvo/memory/_shared`. Null exactly when `memoryDir` is.
+   */
+  knowledgeDir: string | null;
   /** True when this call created the folder. */
   created: boolean;
   /**
@@ -98,16 +103,23 @@ export function checkoutRefOf(
   };
 }
 
+/** The memory a session's folders link in: the agent's own folder and the space's shared one. */
+interface MemoryOf {
+  agentSlug: string;
+  dir: string;
+  knowledgeDir: string;
+}
+
 export function createWorkdirs(deps: WorkdirDeps) {
   const { spaces, workspaces } = deps;
 
   async function memoryOf(rt: SpaceRuntime, agent: Pick<Agent, "slug">) {
-    const { dir } = await workspaces.ensureMemory({
+    const { dir, knowledgeDir } = await workspaces.ensureMemory({
       root: spaces.paths(rt).memoryRoot,
       agentSlug: agent.slug,
       gid: rt.gid,
     });
-    return { agentSlug: agent.slug, dir };
+    return { agentSlug: agent.slug, dir, knowledgeDir };
   }
 
   /**
@@ -171,7 +183,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
     rt: SpaceRuntime,
     session: Session,
     agent: Agent,
-    memory: { agentSlug: string; dir: string },
+    memory: MemoryOf,
   ): Promise<{ extras: ExtraWorkdir[]; skipped: string[] }> {
     const extras: ExtraWorkdir[] = [];
     const skipped: string[] = [];
@@ -195,6 +207,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
             path: row.checkoutPath,
             agentSlug: memory.agentSlug,
             memoryDir: memory.dir,
+            knowledgeDir: memory.knowledgeDir,
             runAs: rt.runAs,
           })
           .catch((err: unknown) => deps.log.warn({ err }, "could not link agent memory"));
@@ -270,7 +283,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
     session: Session,
     agent: Pick<Agent, "name">,
     o: {
-      memory: { agentSlug: string; dir: string };
+      memory: MemoryOf;
       child?: boolean;
       from?: { branch: string };
     },
@@ -286,6 +299,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
           path: session.checkoutPath,
           agentSlug: memory.agentSlug,
           memoryDir: memory.dir,
+          knowledgeDir: memory.knowledgeDir,
           runAs: rt.runAs,
         })
         .catch((err: unknown) => deps.log.warn({ err }, "could not link agent memory"));
@@ -295,6 +309,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         workspace,
         session,
         memoryDir: memory.dir,
+        knowledgeDir: memory.knowledgeDir,
         created: false,
       };
     }
@@ -324,6 +339,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         workspace: null,
         session: updated ?? session,
         memoryDir: memory.dir,
+        knowledgeDir: memory.knowledgeDir,
         created: true,
       };
     }
@@ -384,6 +400,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
       workspace,
       session: next,
       memoryDir: memory.dir,
+      knowledgeDir: memory.knowledgeDir,
       created: true,
     };
   }

@@ -10,11 +10,11 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Running it locally](dev.md) | The one-command development stack on a Mac: start, stop, status, reset, ports, logs, and what development mode does and does not protect |
 | [First run](onboarding.md) | Setup: your account, your main agent, its team, your first space |
 | [Web tools](web-tools.md) | `search_web` and `ask_web`: keys, costs, limits, the accepted risk |
-| [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives and how the sandbox lets it in |
+| [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives, `MEMORY.md` and the space's shared folder, what each harness may do there, the memory line under a turn and its undo |
 | [Pages](pages.md) | How agents build small websites: build, private preview, publish with your OK |
 | [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
-| [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the Review page (what waits, Under way, your rhythm), the check command, run slots, test databases, many chats per agent, Slack threads, children with no folder, commit and pull request text, the /office page |
-| [GitHub](github.md) | Pull-request reviews and small fixes by a bot account: the token, repos, Auto review and Auto fix, limits, pause, escalations, what it never does, the safety rules |
+| [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the Review page (what waits, Under way, your rhythm), the check command, run slots, test databases, many chats per agent, Slack threads, children with no folder, commit and pull request text, the Home (`/office`) page |
+| [GitHub](github.md) | Pull-request reviews, automated fixes, CI fixes and base sync by a bot account: the token, repos, Auto review and Auto fix, limits, pause, escalations, what it never does, the safety rules |
 | [Notifications](notifications.md) | Notifications on your phone or computer: turning them on (iPhone: Home Screen first), what notifies, the test; for admins, the VAPID keys |
 | [Deleting data](deleting-data.md) | Deleting a space or the whole account, and what is left behind |
 ## Working on Polvo
@@ -26,7 +26,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
 | [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, an automation step, a bundled agent or skill, an MCP tool |
 | [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, chats a channel keeps, harnesses over ACP, conformance |
-| [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, known limits |
+| [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, agent memory, known limits |
 | [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
 | [Brief for coding agents](../AGENTS.md) | The rules for a coding agent working in this repository |
 
@@ -48,6 +48,10 @@ The detail of each part lives next to its code.
 | Part | README |
 | --- | --- |
 | The API | [apps/api](../apps/api/README.md) |
+| The web app | [apps/web](../apps/web/README.md), [mock server](../apps/web/src/mock/README.md) |
+| The landing page | [apps/www](../apps/www/README.md) |
+| Shared error base and helpers | [packages/base](../packages/base/README.md) |
+| Shared wire DTOs and schemas | [packages/shared](../packages/shared/README.md) |
 | Plugin runtime and contracts | [packages/kernel](../packages/kernel/README.md) |
 | Runs, tools, approvals, safety, delegation | [packages/engine](../packages/engine/README.md) |
 | Database | [packages/db](../packages/db/README.md) |
@@ -58,7 +62,7 @@ The detail of each part lives next to its code.
 | Web tools | [packages/web-tools](../packages/web-tools/README.md) |
 | Router and writing helpers | [packages/router](../packages/router/README.md) |
 | The catalog | [packages/bundles](../packages/bundles/README.md) |
-| Design kit | [packages/ui/DESIGN-A.md](../packages/ui/DESIGN-A.md), [theme](../packages/ui/src/theme/README.md) |
+| Design kit | [packages/ui](../packages/ui/README.md), [DESIGN-A.md](../packages/ui/DESIGN-A.md), [theme](../packages/ui/src/theme/README.md) |
 | The base for ACP harnesses | [packages/acp](../packages/acp/README.md) |
 | Claude Code harness | [packages/plugins/claude](../packages/plugins/claude/README.md) |
 | Codex harness | [packages/plugins/codex](../packages/plugins/codex/README.md) |
@@ -67,7 +71,7 @@ The detail of each part lives next to its code.
 | Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |
 | Research | [packages/plugins/research](../packages/plugins/research/README.md) |
 | GitHub | [packages/plugins/github](../packages/plugins/github/README.md) |
-| The web app's mock server | [apps/web/src/mock](../apps/web/src/mock/README.md) |
+| Agent computer shims and rules | [deploy/agent](../deploy/agent/README.md) |
 | Installing and running polvo: the workspace container, `install.sh`, the database (SQLite by default, Postgres opt-in, moving between them), upgrade, backup and restore | [deploy/workspace](../deploy/workspace/README.md) |
 
 Each screen area of the web app also has a `DESIGN.md` in its folder under

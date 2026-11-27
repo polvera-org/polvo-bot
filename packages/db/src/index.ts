@@ -301,6 +301,8 @@ export const {
   markRunRunning,
   finishRun,
   setRunHarness,
+  setRunMemory,
+  setRunMemoryUndo,
   setRunProcess,
   checkpointRunUsage,
   addRunToolCost,
@@ -309,6 +311,7 @@ export const {
   listRunEvents,
   listAgentRunsSince,
   lastContextTokens,
+  lastRunCompacted,
   requireRun,
 } = spaceFns(runs);
 export { runSpend } from "./repos/runs.js";

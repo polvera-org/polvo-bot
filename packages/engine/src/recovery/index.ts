@@ -2,7 +2,7 @@
 // run the database still calls queued or running is an orphan. Each gets a well-formed end to its
 // log, continuing at `last_seq + 1`:
 //
-//   notice(restart) -> approval.resolved(cancelled) for what it was waiting on -> tool.finished
+//   notice(restart, unless a graceful stop already wrote it) -> approval.resolved(cancelled) for what it was waiting on -> tool.finished
 //   for calls left open -> report (stored cost, fresh diff stat) -> run.status failed / restart
 //
 // A harness process the engine recorded for the run and that is still alive (the host crashed
@@ -28,7 +28,7 @@ import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineApprovals } from "../approvals/index.js";
 import type { Spaces } from "../core/context.js";
-import { RunLog } from "../events/index.js";
+import { RunLog, hasRestartNotice, restartNotice } from "../events/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
 import type { Presence } from "../threads/presence.js";
@@ -130,14 +130,8 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
     log.adoptOpenTools(open);
     if (lastSeq === 0) log.append({ type: "run.status", status: "queued" });
 
-    const branch = session?.branch ?? null;
-    log.append({
-      type: "notice",
-      code: "restart",
-      message: branch
-        ? `The app restarted while this run was active. Your work is kept on branch ${branch}.`
-        : "The app restarted while this run was active. Files in the working folder are kept.",
-    });
+    // A graceful stop writes the notice first; it is there when the stop ran out of time.
+    if (!hasRestartNotice(stored)) log.append(restartNotice(session?.branch ?? null));
     const cancelled = await d.approvals.cancelForRuns(space, [run.id]);
     for (const a of cancelled)
       log.append({ type: "approval.resolved", approvalId: a.id, status: "cancelled" });

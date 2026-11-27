@@ -235,7 +235,7 @@ export type ProposalFacts = Pick<ProposalDto, "state" | "unpushed">;
 function proposedNext(p: ProposalFacts): ChildNext | null {
   switch (p.state) {
     case "proposed":
-      return { ...NOTHING, words: "Decide on its pull request under Pull requests." };
+      return { ...NOTHING, words: "Decide on its pull request in Changes, under Pull requests." };
     case "approved":
     case "publishing":
       return { ...NOTHING, words: null };
@@ -243,15 +243,15 @@ function proposedNext(p: ProposalFacts): ChildNext | null {
       return {
         ...NOTHING,
         words: p.unpushed
-          ? "New commits wait for your OK, under Pull requests."
+          ? "New commits wait for your OK in Changes, under Pull requests."
           : null,
       };
     case "failed":
-      return { ...NOTHING, words: "Retry its pull request under Pull requests." };
+      return { ...NOTHING, words: "Retry its pull request in Changes, under Pull requests." };
     case "blocked":
       return {
         ...NOTHING,
-        words: "The pull request under it will not land. Decide it under Pull requests.",
+        words: "The pull request under it will not land. Decide it in Changes, under Pull requests.",
       };
     default:
       return null;
@@ -466,51 +466,4 @@ export function proposalReasonWords(
     default:
       return reasonWords(reason, p, { mergeMaxLines: 0, mergeMaxFiles: 0 });
   }
-}
-
-/** The words of each bucket of the stack's one line, in the order they show in. */
-const PROPOSAL_BUCKETS = [
-  "to approve",
-  "didn't go out",
-  "blocked",
-  "on the way",
-  "open",
-  "merged",
-  "ended",
-] as const;
-
-function proposalBucket(p: ProposalFacts): (typeof PROPOSAL_BUCKETS)[number] {
-  switch (p.state) {
-    case "proposed":
-      return "to approve";
-    case "failed":
-      return "didn't go out";
-    case "blocked":
-      return "blocked";
-    case "approved":
-    case "publishing":
-      return "on the way";
-    case "open":
-      return p.unpushed ? "to approve" : "open";
-    case "merged":
-      return "merged";
-    case "closed":
-    case "rejected":
-    case "withdrawn":
-      return "ended";
-  }
-}
-
-const pullRequests = (count: number) => `${count} ${count === 1 ? "pull request" : "pull requests"}`;
-
-/**
- * "2 pull requests to approve", "Pull requests: 1 to approve, 1 open". An open one with commits
- * to send counts as one to approve: it waits on the owner too.
- */
-export function proposalsSummary(list: readonly ProposalFacts[]): string {
-  const counts = new Map<string, number>();
-  for (const p of list) counts.set(proposalBucket(p), (counts.get(proposalBucket(p)) ?? 0) + 1);
-  const shown = PROPOSAL_BUCKETS.filter((b) => counts.has(b));
-  if (shown.length === 1) return `${pullRequests(list.length)} ${shown[0]!}`;
-  return `Pull requests: ${shown.map((b) => `${counts.get(b)} ${b}`).join(", ")}`;
 }

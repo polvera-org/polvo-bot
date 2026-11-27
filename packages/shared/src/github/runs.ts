@@ -62,6 +62,11 @@ export const GITHUB_RUN_REASONS = {
     "rounds_used",
     /** The PR used its base syncs (`syncsPerPr`). */
     "sync_cap",
+    /**
+     * GitHub did not start CI on the head (`not_run`) where GitHub CI checks the fixes: the fix or
+     * sync waits until CI runs.
+     */
+    "ci_not_run",
   ],
   failed: [
     "checkout_failed",

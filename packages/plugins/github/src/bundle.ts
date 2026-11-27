@@ -135,6 +135,8 @@ const resolveFix = (o: { reviewId: string; findings: "all" | "answered" | "ci" }
  * github-loop design §4.1–4.3: `ci_failed` fixes what GitHub CI found on the head (`ci` scope,
  * a fix round like any other); `base_sync`, fired instead of the review for a head behind or in
  * conflict with its base, brings it up to date (`github.sync`), and the merged head is reviewed.
+ * `ci_resumed` (version 5): the head's fix waited for GitHub CI, which GitHub had not started, and
+ * CI has run since; the review's findings are fixed then, with no second review of the head.
  */
 export const reviewResolvePrsGraph: AutomationGraph = {
   nodes: [
@@ -144,7 +146,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
       label: "A pull request changes, or I answer",
       config: {
         repo: P("repo"),
-        events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync"],
+        events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync", "ci_resumed"],
         answerers: P("answerers"),
       },
       position: at(0),
@@ -188,7 +190,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
     {
       id: "is_ci",
       type: "core.branch",
-      label: "Did CI fail?",
+      label: "Started by a CI failure?",
       config: { left: "{{trigger.event}}", op: "eq", right: "ci_failed" },
       position: { x: 240, y: 320 },
     },
@@ -201,6 +203,23 @@ export const reviewResolvePrsGraph: AutomationGraph = {
         headSha: "{{trigger.headSha}}",
       },
       position: { x: 480, y: 320 },
+    },
+    {
+      id: "is_resumed",
+      type: "core.branch",
+      label: "Did CI run after the fix waited for it?",
+      config: { left: "{{trigger.event}}", op: "eq", right: "ci_resumed" },
+      position: { x: 240, y: 640 },
+    },
+    {
+      id: "fix_resumed",
+      type: T.fix,
+      label: "Fix what the review found, now CI runs",
+      config: {
+        ...resolveFix({ reviewId: "{{trigger.reviewId}}", findings: "all" }),
+        headSha: "{{trigger.headSha}}",
+      },
+      position: { x: 480, y: 640 },
     },
     {
       id: "is_base",
@@ -244,7 +263,9 @@ export const reviewResolvePrsGraph: AutomationGraph = {
     { id: "e1", source: "when", target: "is_answer" },
     { id: "e2", source: "is_answer", sourcePort: "false", target: "is_ci" },
     { id: "e6", source: "is_ci", sourcePort: "true", target: "fix_ci" },
-    { id: "e7", source: "is_ci", sourcePort: "false", target: "is_base" },
+    { id: "e7", source: "is_ci", sourcePort: "false", target: "is_resumed" },
+    { id: "e10", source: "is_resumed", sourcePort: "true", target: "fix_resumed" },
+    { id: "e11", source: "is_resumed", sourcePort: "false", target: "is_base" },
     { id: "e8", source: "is_base", sourcePort: "true", target: "sync" },
     { id: "e9", source: "is_base", sourcePort: "false", target: "review" },
     { id: "e3", source: "review", sourcePort: "reviewed", target: "has_fixable" },
@@ -276,7 +297,7 @@ export const reviewFixPrs: BundledAutomation = {
 
 export const reviewResolvePrs: BundledAutomation = {
   key: KEYS.reviewResolvePrs,
-  version: 3,
+  version: 5,
   name: "Review and fix issues",
   summary:
     "Reviews each new commit and fixes what it finds, with tests and checks. Asks you only about architecture and product, on the pull request, and goes on when you answer.",

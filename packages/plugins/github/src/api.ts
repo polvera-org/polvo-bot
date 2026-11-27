@@ -70,11 +70,7 @@ const repo = z.object({
   archived: z.boolean().default(false),
   permissions: z.object({ push: z.boolean().optional() }).partial().optional(),
 });
-const branchRef = z.object({
-  ref: z.string(),
-  sha: z.string(),
-  repo: z.object({ full_name: z.string() }).nullable().optional(),
-});
+const branchRef = z.object({ ref: z.string(), sha: z.string(), repo: z.object({ full_name: z.string() }).nullable().optional() });
 const pull = z.object({
   number: z.number(),
   title: z.string(),
@@ -180,6 +176,11 @@ const actionsJob = z.object({
   conclusion: z.string().nullable().optional(),
   html_url: z.string().nullable().optional(),
   run_attempt: z.number().optional(),
+  /** The steps that ran; `[]` for a job no runner ever picked up (`neverStarted` in `ci.ts`). */
+  steps: z.array(z.unknown()).optional(),
+  /** The runner that ran it: null (or 0) when none did. */
+  runner_id: z.number().nullable().optional(),
+  runner_name: z.string().nullable().optional(),
 });
 const actionsJobs = z.object({ jobs: z.array(actionsJob) });
 const updateBranchAnswer = z.object({ message: z.string().optional() });
@@ -563,7 +564,11 @@ export function createGithubApi(o: GithubApiOptions) {
         z.array(pull),
         { what: `the pull requests of ${branch} in ${fullName}` },
       ).then((r) => r.data),
-    /** The check runs on a commit (at most 100). Needs the token's checks read permission. */
+    /**
+     * The check runs on a commit (at most 100). GitHub's list of what a fine-grained token's
+     * permissions open has no Checks and no check-runs endpoint: on a private repository it is
+     * refused (403). A classic token needs the `repo` scope for a private repository.
+     */
     checkRuns: async (fullName: string, sha: string) =>
       (
         await json("GET", `${repoPath(fullName)}/commits/${enc(sha)}/check-runs?per_page=100`, checkRuns, {

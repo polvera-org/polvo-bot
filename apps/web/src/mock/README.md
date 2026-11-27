@@ -1,10 +1,9 @@
 # Mock transport
 
 An in-browser stand-in for the polvo API. The web app runs end to end without a backend: same
-paths, same DTOs (`@polvo/shared`), same error bodies, same SSE run stream.
-
-Every path, body and event shape here is **PROVISIONAL**. They freeze at the `contract-freeze` step.
-When the real API lands, the mock follows the contract and not the other way round.
+paths, same DTOs (`@polvo/shared`), same error bodies, same SSE run stream. When the real API or
+`@polvo/shared` contract changes, update the matching mock route and fixture in the same pull
+request.
 
 ## Turning it on and off
 
@@ -71,6 +70,7 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | expire, expires, timeout                               | `expire`     | An approval that nobody has to answer: it expires after 20 seconds            |
 | budget, expensive, limit                               | `budget`     | A warning, then the run stops at the per-task limit ("Paused at the spending limit") |
 | fail, crash, break                                     | `failure`    | A step fails twice, then the run fails with a plain reason and "Try again"    |
+| restart, reboot                                        | `restart`    | The app restarts mid-command: the restart notice, the step closed, "Ended by a restart after …" |
 | compact, tidy, summarise, summarize                    | `compact`    | The program tidies its own context mid-run: a "Context tidied up" line        |
 | page, site, website, landing                           | `page`       | Builds a page (it really appears under Pages) and posts a card: preview, publish |
 | long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
@@ -108,7 +108,8 @@ plays the same way. `buildLongScript` makes the 25-minute run that keeps one fix
 
 ## Threads
 
-A thread is the one conversation with an agent in a space, or the place a routine posts its runs
+A thread is a chat with an agent in a space (its default chat, an extra chat, a channel thread or
+a child chat), or the place a routine posts its runs
 (`packages/shared/src/threads.ts`). It is what the chat list and the thread screen read; sessions
 and runs stay underneath as the engine's units.
 
@@ -213,7 +214,8 @@ POST   /sessions/:id/messages        → { message, run }
 GET    /sessions/:id/diff
 POST   /sessions/:id/commit          → { session, commit, skipped }   (private files are left out)
 POST   /sessions/:id/discard
-POST   /sessions/:id/pr              → a pending Approval (201); the pull request opens on approve
+POST   /sessions/:id/pr              → a pending Approval (201); the pull request opens on approve.
+                                       A folder with openPrsUnasked: approved at once, opened now
 GET    /threads/:id/proposals        → { items }: the lead chat's stack, bottom first, then the ended
 POST   /threads/:id/proposals        { workspaceId?, title?, body?, draft?, stack } → the proposal (201)
 GET    /proposals                    GET /proposals/:id        PATCH /proposals/:id
@@ -250,6 +252,8 @@ GET    /plugins/github/overview      GET /plugins/github/limits
 GET    /plugins/github/connection    POST /plugins/github/connection   DELETE /plugins/github/connection
 POST   /plugins/github/connection/check
 GET    /plugins/github/repos         PATCH /plugins/github/repos/:owner/:repo
+       (a PATCH that renders a repo's automation adds Wren and Bram from the Market's catalog
+        when the space lacks them, each one added with a line from the main agent, as the API)
 POST   /plugins/github/repos/:owner/:repo/pause   POST /plugins/github/pause
 POST   /plugins/github/repos/:owner/:repo/automation/reset   { discardEdits: true }
 GET    /plugins/github/runs?limit=&cursor=        GET /plugins/github/runs/:id
@@ -276,37 +280,9 @@ POST   /__mock/sample-data           (mock only: the sample data, signed in)
 
 The test `test/mock-router.test.ts` checks the core of this list against `RouteTable.list()`.
 
-## Who owns which file
-
-Fourteen screen designers work at the same time. No two of them edit the same file, because each
-per-domain file has exactly one owning flow step. A step that only *reads* a domain imports its
-hooks from `src/api` and leaves the files alone.
-
-| Domain files (`packages/shared/src/<d>.ts`, `src/api/<d>.ts`, `mock/domains/<d>.ts`, `mock/fixtures/<d>.ts`) | Owning step |
-| --- | --- |
-| `threads`, `chat` (sessions, runs)        | `proto-chat`           |
-| `auth`                                    | `ui-onboarding`        |
-| `agents`                                  | `ui-agent-editor` (`ui-agent-profile` reads) |
-| `skills`                                  | `ui-skill-editor` (`ui-skills` reads) |
-| `team`                                    | `ui-team`              |
-| `plugins`                                 | `ui-plugins`           |
-| `market`                                  | `ui-market`            |
-| `automations`                             | `ui-automation-editor` (`ui-automations` reads) |
-| `pages`                                   | `ui-pages`             |
-| `settings` (workspaces, credentials, budget, about), `spaces` | `ui-settings` |
-
-Shared by everyone and edited by nobody during the parallel steps: `mock/types.ts`,
-`mock/fixtures/index.ts`, `mock/fixtures/ids.ts`, `mock/domains/index.ts`, `src/api/index.ts`,
-`packages/shared/src/index.ts`, `src/router.tsx`. They already list every domain.
-
-**Need a table that is not there?** Do not touch `types.ts`. A table exists the moment a handler
-asks for it: `ctx.db.table<MyRow>("my-table")`. Declare the row type in your own domain file and
-fill the table lazily, the way `ensureThreads` does, or seed it on first read. **Need a field on
-another domain's DTO?** Ask the maintainers; do not edit the file.
-
 ## Adding a domain
 
-Example: a domain called `widgets`. (After the parallel design steps; see the table above.)
+Example: a domain called `widgets`.
 
 1. **Contract.** Add the DTOs and zod inputs to `packages/shared/src/widgets.ts`, then export them
    from `packages/shared/src/index.ts`.
@@ -314,6 +290,7 @@ Example: a domain called `widgets`. (After the parallel design steps; see the ta
    `useSpaceQuery` and `useInvalidateSpace`. Re-export it from `src/api/index.ts`.
 3. **Fixtures.** Write `src/mock/fixtures/widgets.ts`. Add a `K.widget` kind in `fixtures/ids.ts`
    for stable ids. Add the table to `T` in `types.ts` and to `seed()` in `fixtures/index.ts`.
+   (A handler can also create a table lazily with `ctx.db.table<MyRow>("my-table")`.)
 4. **Handlers.** Write `src/mock/domains/widgets.ts` and export `routes`, built with `route()`.
    Validate bodies with `parse(schema, ctx.body)`, scope rows with `ctx.space()`, and return DTOs
    through `strip()`. Then add `...widgets` to `allRoutes` in `domains/index.ts`.

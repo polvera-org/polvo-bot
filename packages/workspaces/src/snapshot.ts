@@ -102,7 +102,8 @@ export function createSnapshotOps(core: WsCore) {
 
   /**
    * Stage the working tree into an index the host keeps, without trusting the checkout's `.git`.
-   * Large and foreign-owned files are left at their tip version and reported.
+   * Large and foreign-owned files are left at their tip version and reported. `include`: the
+   * pathspecs staged (default the whole tree); anything else stays as the index has it.
    */
   async function snapshotWith(
     gitDir: string,
@@ -111,6 +112,7 @@ export function createSnapshotOps(core: WsCore) {
     tip: string | null,
     runAs: RunAs | null,
     excludes: string[],
+    include: string[] = ["."],
   ) {
     const G = (args: string[], c: Partial<GitCall> = {}) =>
       git(args, {
@@ -125,7 +127,7 @@ export function createSnapshotOps(core: WsCore) {
       if (tip) await G(["read-tree", tip]);
     }
     const listed = (
-      await G(["ls-files", "-z", "-m", "-o", "--exclude-standard", "--", ".", ...excludes])
+      await G(["ls-files", "-z", "-m", "-o", "--exclude-standard", "--", ...include, ...excludes])
     ).stdout;
     const skipped: SkippedFile[] = [];
     const uid = runAs?.uid;
@@ -156,7 +158,7 @@ export function createSnapshotOps(core: WsCore) {
       const ignored = new Set(r.stdout.split("\0").filter(Boolean));
       addExcludes = addExcludes.filter((p) => !ignored.has(p));
     }
-    const specs = [".", ...addExcludes.map(excludeLiteral)];
+    const specs = [...include, ...addExcludes.map(excludeLiteral)];
     await G(["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], {
       input: specs.join("\0"),
     });

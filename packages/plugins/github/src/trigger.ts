@@ -9,8 +9,11 @@
 // debounce fire once, as one run, keyed by the questions they answer. The CI watch (github-loop
 // design §3.2) reads GitHub CI on each open PR's head until it finishes: green asks `sayReady` again
 // for a clean review of that head; red re-runs the failed jobs once (Actions write) and, still red,
-// fires `ci_failed` once per head for automations that list it. The base watch (design §4.2): with
-// `base_sync` in its events, a new head that is behind its base (where branch protection wants it
+// fires `ci_failed` once per head for automations that list it; CI GitHub never started (`not_run`)
+// is read again slowly, with no re-run and no firing. Where a fix or sync of the head waited for CI
+// that did not run (`ci_not_run`, `ci-pause.ts`), CI turning green (or none) fires that work again
+// once (`ci_resumed` for the fix, `base_sync` for the sync); red goes the `ci_failed` way. The base
+// watch (design §4.2): with `base_sync` in its events, a new head that is behind its base (where branch protection wants it
 // up to date) or conflicts with it fires `base_sync` instead of the review, once per head and base;
 // once that sync has ended without moving the head, the head gets its review. A head whose review
 // was skipped for a reason that passes by itself (`REVIEW_RETRIES`) fires again once it has passed,
@@ -41,7 +44,8 @@ import {
 import { isGithubError, type GhPull } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
 import { shortError } from "./common.js";
-import { ciBackoff, ciOfHead, CI_UNREADABLE_RETRY_MS, type CiState } from "./ci.js";
+import { answersWaitForCi, pausedWork } from "./ci-pause.js";
+import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
 import { dayOf, nextMidnight } from "./store.js";
@@ -321,7 +325,8 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
 /**
  * A PR with a review, fix or sync still queued or running: `ci_failed` waits (that run gets CI
  * data). Else the newest review of the PR, whatever its head, for the CI fix's ledger row (`ci`
- * scope), or null when it has none.
+ * scope), or null when it has none: `ci_failed` then waits too, since "Fix what CI found" needs
+ * a review id and cannot start without one.
  */
 async function busy(s: Scope, pr: GhPr): Promise<{ busy: true } | { busy: false; reviewId: string | null }> {
   const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 50 });
@@ -370,24 +375,82 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
     if (ci.state === "unknown") {
       // Not pending: the token cannot read CI. Said in the log and on the loop entry; read again slowly.
       s.ctx.log.warn({ repo: pr.fullName, pr: pr.number, sha: head, unreadable: ci.unreadable ?? [] }, "github: CI unreadable, token lacks Actions: Read or Commit statuses: Read");
-      await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS) });
+      await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS), ciUnread: unreadToStore(ci) });
+      return;
+    }
+    if (ci.state === "not_run") {
+      // GitHub failed every job without starting one (seen live: the account's Actions billing had
+      // failed). No re-run (it would not start either), no fix (nothing in the code failed), never
+      // ready. Read again slowly: a re-run or a push once the account is paid up is picked up.
+      if (!(same && pr.ciState === "not_run"))
+        s.ctx.log.info({ repo: pr.fullName, pr: pr.number, sha: head, jobs: ci.failed.length }, "github: GitHub did not start CI on this head (no job ran); not fixed, read again later");
+      await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS), ciUnread: unreadToStore(ci) });
       return;
     }
     const waiting = ci.state === "pending";
-    await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: waiting ? again() : null });
+    // What could not be read is kept with the state: the Review page's ready entry says so.
+    await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: waiting ? again() : null, ciUnread: unreadToStore(ci) });
     if (waiting) return;
-    if (ci.state === "green" || ci.state === "none") return ready(s, pr, ci);
+    if (ci.state === "green" || ci.state === "none") {
+      await resume(s, tctx, pr, now);
+      return ready(s, pr, ci);
+    }
     if (await rerun(s, pr, ci, now, save)) return;
   }
   if (!(tctx.config.events as readonly string[]).includes("ci_failed") || pr.ciFiredSha === head) return;
   const b = await busy(s, pr);
-  if (b.busy) {
+  // No review yet (CI can fail within seconds of the PR opening, before its first review is
+  // queued): the fix has no review to hang its findings on, so the firing waits for one, for
+  // `CI_REVIEW_WAIT_MS` from the red read at most. Then this head is left (`ci_next_at` null: not
+  // read again), said once; a new head is read afresh.
+  const redAt = ci ? now : pr.ciCheckedAt;
+  if (!b.busy && !b.reviewId && redAt && now.getTime() - redAt.getTime() >= CI_REVIEW_WAIT_MS) {
+    s.ctx.log.info(
+      { repo: pr.fullName, pr: pr.number, sha: head, waitedMs: now.getTime() - redAt.getTime() },
+      "github: CI failed on this head and no review came to fix it from; the CI fix is not started for this head",
+    );
+    await save({ ciNextAt: null });
+    return;
+  }
+  if (b.busy || !b.reviewId) {
     await save({ ciNextAt: again() });
     return;
   }
-  const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_failed", ...(b.reviewId ? { reviewId: b.reviewId } : {}) });
+  const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_failed", reviewId: b.reviewId });
   await tctx.fire({ key: `${pr.fullName}#${pr.number}@${head}:ci`, payload, overlap: "allow" });
   await save({ ciFiredSha: head, ciNextAt: null });
+}
+
+/**
+ * Green (or no CI) on a head whose fix or sync waited for CI (`pausedWork`): that work goes on,
+ * keyed by the refused row, so once per pause however often the head is read. The fix as
+ * `ci_resumed` with the head's review; the sync as `base_sync` again, when GitHub still says the
+ * head is behind or in conflict. Each only for an automation that lists the event.
+ */
+async function resume(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerConfig>, pr: GhPr, now: Date): Promise<void> {
+  const events = tctx.config.events as readonly string[];
+  const work = pausedWork(await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 100 }), pr.headSha);
+  if (!work) return;
+  const key = `${pr.fullName}#${pr.number}@${pr.headSha}`;
+  if (work.kind === "fix") {
+    if (!events.includes("ci_resumed")) return;
+    const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_resumed", reviewId: work.reviewId });
+    await tctx.fire({ key: `${key}:resume:${work.rowId}`, payload, overlap: "allow" });
+    return;
+  }
+  if (!events.includes("base_sync")) return;
+  let pull: GhPull;
+  try {
+    pull = await withApi(s, (api) => api.pull(pr.fullName, pr.number));
+  } catch (err) {
+    s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha }, "github: could not read whether the head merges; the sync that waited for CI is not started");
+    return;
+  }
+  const state = pull.mergeable_state;
+  if (pull.head.sha.toLowerCase() !== pr.headSha || (state !== "behind" && state !== "dirty")) return;
+  const baseSha = pull.base.sha.toLowerCase();
+  const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "base_sync", baseSha, baseState: state });
+  await tctx.fire({ key: `${key}:base:${baseSha}:resume:${work.rowId}`, payload, overlap: "allow" });
 }
 
 /** Green (or no CI): the ready comment, when the latest review of this head was clean. */
@@ -446,7 +509,8 @@ async function answers(
         readFailed(s, err, { source: "review threads", repo: pr.fullName, pr: pr.number }),
       );
     const due = await dueAnswers(s, pr, { settleMs: config.debounceMinutes * 60_000, now, skip });
-    if (!due) continue;
+    // Their fix waited for GitHub CI: they fire once CI on the head has run.
+    if (!due || (await answersWaitForCi(s, pr))) continue;
     const payload = githubPullRequestPayload.parse({
       ...payloadOf(pr, now),
       event: "answered",

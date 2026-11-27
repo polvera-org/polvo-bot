@@ -378,7 +378,7 @@ Every agent has a **default chat**, and any number of others.
 
 A harness keeps its own conversation. When a run starts a **fresh** one in a chat that already has
 earlier runs, the agent would see message 2 or 3 with no history. So the host hands it the history
-in the run's instructions. This happens when the harness cannot resume (Cursor, unless Continue
+in the run's context, sent with the prompt. This happens when the harness cannot resume (Cursor, unless Continue
 chats is in effect), when a resume was not possible, and on a harness or model switch.
 
 - **The record of earlier turns** (`packages/engine/src/runs/record.ts`). What the owner (and
@@ -393,6 +393,9 @@ chats is in effect), when a resume was not possible, and on a harness or model s
 - **Untrusted runs get none.** A run on an untrusted pull request has no record and no hand-over
   note.
 - **The cost.** The record makes the prompt larger, so a fresh run's estimate goes up.
+- **Memory comes first.** Every fresh conversation, in a new chat too, also starts with the agent's
+  `MEMORY.md` and the space's shared `INDEX.md`, as data blocks ahead of the record. They are not
+  resent on later turns. [memory-and-sandbox.md](memory-and-sandbox.md#memorymd-the-agents-hub)
 
 **Switching harness or model.** After the first run of a chat, choosing another harness or model
 opens a new segment with a hand-over note:
@@ -436,7 +439,7 @@ with real git in its own copy, so the host takes those commits instead of undoin
 
 A computer lead is not offered the proposal tools. Its guide says merged children go out in its
 own pull request, which it pushes and opens with git and gh, and an independent child pushes and
-opens its own. The chat's **Work** strip shows those branches and pull requests
+opens its own. The chat's status line and its Changes sheet show those branches and pull requests
 ([github.md](github.md#the-agents-computer-real-git-and-gh)). Each run's details have a
 **Network** section: the hosts it reached and the ones refused.
 
@@ -456,10 +459,14 @@ of it.
 
 - A lead or a root chat's agent, with the tool `propose_pull_request`
   ([the tools](github.md#what-an-agent-can-do-with-git)).
-- The owner, with "Open a pull request" in a chat, or "Open pull request" on a helper row.
+- The owner, with "Open a pull request…" in a chat's Changes sheet (the status line under the
+  message box opens it) or the `/pr` command, or "Open pull request" on a helper row. The chat
+  never suggests one by itself.
 - A child does not propose for itself: its lead does, or the owner presses the button in the
   child's chat. Either way the proposal lands on the lead.
-- **Keep changes makes no proposal.** It only saves the work in the chat.
+- **Keep changes makes no proposal.** It only saves the work in the chat. Keep and Discard are in
+  the Changes sheet too (and `/commit`, `/discard`): no card asks about them after a turn. The
+  status line says how many files are uncommitted.
 
 **States.**
 
@@ -501,6 +508,30 @@ is `changed` and nothing goes out. Just before the push the range is measured ag
 moved or the range grew, the proposal goes back to `proposed` with a note and nothing is pushed.
 The reasons are in [security.md](security.md#pull-request-proposals).
 
+**Without asking.** Each folder has **Open pull requests without asking** (Settings › Folders, under
+the folder; off by default). Only the space's owner can switch it, and each change is audited as
+`workspace.open_prs_unasked`. With it on:
+
+- `propose_pull_request` from a run that works without asking is approved by the host at once
+  and published before the tool answers. The answer has the pull request's link, or the error.
+  "Works without asking" is the run's own gate (the agent's "Work without asking", or its plugin's
+  Approvals set to Auto, and every check of
+  [security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)). A run that asks
+  still waits for you, as above.
+- The approval is the same one yours is: the pinned commit and text, the range measured again
+  before the push, a stacked one after the one under it. The one under it is approved this way
+  only when the same call made it; one that was already waiting for you stays yours, with its
+  card, and the new one waits on it. Only `proposed` rows are approved this way.
+- Your own "Open a pull request" in a chat needs no second click: its card is answered at once in
+  your name and stays in the chat as the record. "Push branch", an extra folder's button and an
+  engine without proposals keep the plain card, which always asks.
+- The chat says "Opened pull request #N without asking, as this folder's settings allow." The audit
+  has `proposal.approve` and `proposal.publish` by `system` with `unasked: true` and who it was
+  for, and `session.pr` with `unasked: true`.
+- A push or open that fails ends `failed`, with the reason in the chat and in the tool's answer.
+  Nothing retries it; you can retry it from its row.
+- New commits on an open pull request still wait for your approval, and Polvo never merges.
+
 **Routes.** All writes are the owner's; reads are for any member.
 
 | Route | What |
@@ -521,16 +552,34 @@ A refused request answers `409` with `{ error: { code: "conflict", message, deta
 
 ## Commit and pull request text
 
-When the owner presses Keep changes, or opens a pull request from a chat, the text that goes out
-is written for reviewers by the chat's own agent, not copied from its reply to the owner.
+When the owner presses Keep changes (in the Changes sheet), or opens a pull request from a chat,
+the text that goes out is written for reviewers by the chat's own agent, not copied from its reply to the owner.
 
 - **How it is asked.** The host asks the chat's agent for a writeup (commit message, branch name,
   pull request title, summary, context, the commands it ran) in one short run on a **fork** of the
   conversation. With Claude that is `--resume <id> --fork-session`: the ask and the answer never
-  show up in the agent's next real turn. A harness that cannot fork is not asked; it gets the plain
-  writeup built from the list of changed files. The ask is read-only, takes no run slot and no
-  run lock, is billed as `assist` and is cut off after **90 seconds** (then the plain writeup is
-  used). A message the owner sends meanwhile starts at once.
+  show up in the agent's next real turn. The ask is read-only, takes no run slot and no run lock,
+  is billed as `assist` and is cut off after **90 seconds** (then the plain writeup is used). A
+  message the owner sends meanwhile starts at once.
+- **A harness that cannot fork** (Codex, Cursor when its resume is on) is asked in the
+  conversation itself, with the same prompt, cap and checks. The ask and its answer stay in the
+  agent's conversation, so its next turn can see them; they are not shown in the chat. This ask
+  takes the folder's run lock: it is not made while a run of the chat is going, and a message the
+  owner sends meanwhile starts when it ends (about 90 seconds at most). A harness that cannot
+  resume is not asked.
+- **Antigravity** cannot run read-only: it changes files in its folder without asking. It is
+  asked the same way as a harness that cannot fork, but with edit permission and a check of the
+  folder around the ask: every command, write outside the folder or tool it asks for in that run
+  is refused without a card, and polvo compares the folder's files before and after. If the ask
+  changed any file, its answer is not used, the plain writeup is, and the files it changed are put
+  back as they were; the chat's uncommitted work stays as it was. If polvo cannot put them back,
+  it leaves the folder as it is and logs a warning. A chat with no folder (scratch) is not asked.
+  `docs/security.md` has the details.
+- **The plain writeup** lists the changed files. Its summary says "polvo got no description of
+  this change from the agent, so it lists what changed." when the agent was not asked or did not
+  answer in time, and "The agent's description of this change could not be used, so polvo lists
+  what changed." when it answered with something that failed the checks below. Its pull request
+  body says "Commands the agent ran: not reported."
 - **Validation.** Every field is checked: a Conventional Commits subject of at most 72
   characters, a kebab branch slug, limits on each length, and no reply-to-the-owner wording ("Sure,",
   "Done!", "I've", first person). A field that fails sends the whole writeup to the plain fallback.
@@ -595,7 +644,7 @@ a deleted agent are never listed as an asker.
 | `POST /api/children/:id/merge` | The owner's merge. Answers `{ child, outcome }`: `merged`, `queued`, `conflicts`, `changed`, `waiting` or `in_review`. Owner only. Refuses `nothing_to_merge` for a `done` child |
 | `POST /api/children/:id/stop` | The owner's stop, `{ discard? }`. Owner only |
 | `GET /api/review` | The one queue: `entries` (approvals, merges, ready children, proposals) with the shared `count`, plus the older `items` and `ready` lists. `open` is the same number as `count` |
-| `GET /api/threads/:id/work` | The Work strip: one row per folder of the chat and its children with pushed or unpushed work or a pull request (`session_work`) |
+| `GET /api/threads/:id/work` | The work rows of the Changes sheet: one row per folder of the chat and its children with pushed or unpushed work or a pull request (`session_work`) |
 | `GET /api/sessions/:id/work/diff` | A Work row's View changes: the branch's base to tip from the host's mirror, redacted and capped |
 | `GET /api/runs/:id/egress`, `GET /api/space/egress?days=7&refused=true` | A run's network log; the space's hosts over 1 to 30 days |
 | `/api/threads/:id/proposals`, `/api/proposals/…` | Pull request proposals: [the table above](#pull-request-proposals) |
@@ -634,8 +683,8 @@ exposures are listed, with the planned fix (an OS user and a network namespace p
 Pull request proposals:
 
 - **"Own pull request" for a stacked child is not built.** The helper row offers Merge, not a
-  second button. To send a stacked child as its own pull request, press "Open a pull request" in
-  the child's chat, or have the lead call `propose_pull_request` for it.
+  second button. To send a stacked child as its own pull request, press "Open a pull request…" in
+  the Changes sheet of the child's chat, or have the lead call `propose_pull_request` for it.
 - **A change of base sends an approved child back.** When a lower pull request merges and an
   approved upper one is moved onto the next base, it goes back to `proposed` for a new approval,
   even when its range got smaller.

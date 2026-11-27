@@ -3,7 +3,8 @@
 The HTTP API: Fastify 5 with zod schemas, BetterAuth for a single owner, thin routes over
 `@polvo/engine`, `@polvo/kernel`, `@polvo/automations`, `@polvo/pages`, `@polvo/bundles` and
 `@polvo/router`. `createApp(deps)` builds the app from one `ApiDeps` object (`src/deps.ts`). The
-process entry (`src/main.ts`) and the wiring (`src/compose.ts`) live in the `assemble` step.
+process entry (`src/main.ts`) and the composition root (`src/compose.ts`, `src/compose/`) wire
+everything into one process.
 
 ## Run in development
 
@@ -21,6 +22,8 @@ file (`src/ops/env-file.ts`).
 - `polvo migrate` runs every migration.
 - `polvo reset-password --email <email>` reads the new password from stdin, rehashes it and ends
   every session for that user.
+- `polvo vapid-keys` prints a fresh Web Push VAPID key pair as `POLVO_VAPID_*` env lines.
+- `polvo push-test --email <email>` sends a test notification to every device of that user.
 - `polvo verify` asks the running API to test its walls again (the isolation self-test) and
   prints pass or fail per line; exit 0 only when every line passes. Only in the workspace
   container (`POLVO_WORKSPACE=container`), run as the API's own user: it talks to the API over
@@ -160,24 +163,29 @@ missing acknowledgement is not an error.
 
 | Domain | Routes |
 | --- | --- |
-| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/isolation` (owner only: the boot self-test), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
+| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/capacity` (run slot counts), `GET /api/instance/isolation` (owner only: the boot self-test), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
 | Spaces | `GET/POST /api/spaces`, `PATCH /api/spaces/:id`, `POST /api/spaces/:id/archive`, `DELETE /api/spaces/:id` (hard delete), `GET/PATCH /api/space/settings` |
-| Threads | `GET /api/threads`, `GET/PATCH/DELETE /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read` |
-| Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/pr` |
-| Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE), `GET /api/runs/:id/egress` (the run's hosts) |
+| Threads | `GET /api/threads`, `GET/PATCH/DELETE /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read`, `GET /api/threads/:id/children`, `GET/POST /api/threads/:id/proposals` |
+| Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `GET /api/sessions/:id/freshness`, `GET /api/sessions/:id/work/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/sync`, `POST /api/sessions/:id/pr` |
+| Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE), `GET /api/runs/:id/egress` (the run's hosts), `GET /api/runs/:id/memory` (what the run changed in its agent's memory, with diffs), `POST /api/runs/:id/memory/undo` (owner only; see [docs/memory-and-sandbox.md](../../docs/memory-and-sandbox.md#api)) |
 | Work | `GET /api/threads/:id/work` (the chat's Work strip, its children's rows after), `GET /api/space/egress?days=7&refused=false` (the space's hosts, 30 days at most) |
+| Office | `GET /api/office` (who is working now in this space, plus instance run capacity) |
+| Children | `POST /api/children/:id/merge`, `POST /api/children/:id/stop` |
+| Review | `GET /api/review` (the owner's unified review queue), `POST /api/review/:id/decision` |
+| Proposals | `GET /api/proposals`, `GET/PATCH /api/proposals/:id`, `GET /api/proposals/:id/diff`, `POST /api/proposals/:id/decision`, `POST /api/proposals/:id/approve-stack`, `POST /api/proposals/:id/sync`, `POST /api/proposals/:id/withdraw` |
 | Approvals | `GET /api/approvals`, `GET /api/approvals/:id`, `POST /api/approvals/:id/decision`, alias `POST /api/runs/:id/approvals/:approvalId` |
-| Agents | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET /api/agents/:id/profile`, `POST /api/agents/:id/pause`, `GET /api/agent-status`, `GET /api/agent-editor/options`, `POST /api/agent-editor/draft`, `POST /api/agent-editor/revise` |
+| Agents | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET /api/agents/:id/profile`, `GET /api/agents/:id/memory` (its memory folder, read-only), `POST /api/agents/:id/pause`, `POST /api/agents/:id/chat`, `GET/POST /api/agents/:id/threads`, `GET /api/agent-status`, `GET /api/agent-editor/options`, `POST /api/agent-editor/draft`, `POST /api/agent-editor/revise` |
 | Skills | `GET/POST /api/skills`, `GET/PATCH/DELETE /api/skills/:id`, `POST /api/skill-editor/draft` |
 | Team | `GET/POST/PUT /api/team/edges`, `DELETE /api/team/edges/:id`, `GET /api/team/suggested` |
 | Workspaces | `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id`, `POST /api/workspaces/:id/check` |
 | Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets) |
 | Budget | `GET/PATCH /api/budget` |
 | Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action`, `GET/POST /api/plugins/:id/install`, `GET/POST /api/plugins/:id/sign-in`, `POST /api/plugins/:id/sign-in/code`, `POST /api/plugins/:id/sign-in/cancel`, `POST /api/plugins/:id/sign-out` (a sign-in kept as a file: Codex, Antigravity) |
+| GitHub | `GET/POST/DELETE /api/plugins/github/connection`, `POST /api/plugins/github/connection/check`, `GET /api/plugins/github/overview`, `GET /api/plugins/github/limits`, `POST /api/plugins/github/pause`, `GET /api/plugins/github/repos`, `PATCH /api/plugins/github/repos/:owner/:repo`, `POST /api/plugins/github/repos/:owner/:repo/pause`, `POST /api/plugins/github/repos/:owner/:repo/automation/reset`, `GET /api/plugins/github/repos/:owner/:repo/check-suggestions`, `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`, `GET /api/plugins/github/runs`, `GET /api/plugins/github/runs/:id`, `POST /api/plugins/github/questions/:id/answer`, `POST /api/plugins/github/questions/:id/answer/post` |
 | Market | `GET /api/market`, `GET /api/market/extras`, `POST /api/market/team`, `GET/DELETE /api/market/:id`, `POST /api/market/:id/install`, `POST /api/market/:id/undo`, `POST /api/market/:id/update` |
 | Automations | `GET/POST /api/automations`, `GET/PATCH/DELETE /api/automations/:id`, `GET /api/automations/node-types`, `GET /api/automations/catalog`, `POST /api/automations/validate`, `GET /api/automations/bundled`, `POST /api/automations/bundled/install`, `POST /api/automations/:id/run`, `GET /api/automations/:id/runs`, `POST /api/automations/:id/duplicate`, `GET /api/automations/:id/update-preview`, `POST /api/automations/:id/update`, `GET /api/automation-runs/:id`, `POST /api/automation-runs/:id/cancel`, `POST /api/automation-runs/:id/retry`, `POST /api/automation-runs/:id/steps/:nodeId/decision` |
 | Pages | Mounted from `@polvo/pages` (`pagesRoutes`) under `/api/pages`; publishing asks for approval (202 `needs_approval`). `GET /api/pages/open/<slug>/<name>/…` (no space header) is the pages listener's sign-in hand-off: signed in, 302 to the page's `/_v/<token>/…` address under the pages address (`POLVO_PAGES_URL`, or the local pages port when unset); signed out, 302 to `/`; a page that is not live or is in a space the caller is not a member of, an HTML 404 ("This page is not published.") |
-| Push (per owner, no space) | `GET /api/push`, `POST /api/push/subscriptions`, `DELETE /api/push/subscriptions/:id`, `POST /api/push/unsubscribe`, `PATCH /api/push/prefs`, `POST /api/push/test`, `POST /api/push/presence`. Off (503 `not_configured` on subscribe and test) without `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT`. `src/push/` holds the sender (RFC 8291/8292 on node:crypto) and the notifier, which listens to `approval.requested` and `run.finished` |
+| Push (per owner, no space) | `GET /api/push`, `POST /api/push/subscriptions`, `DELETE /api/push/subscriptions/:id`, `POST /api/push/unsubscribe`, `PATCH /api/push/prefs`, `POST /api/push/test`, `POST /api/push/presence`. Off (503 `not_configured` on subscribe and test) without `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT`. `src/push/` holds the sender (RFC 8291/8292 on node:crypto) and the notifier, which listens to `approval.requested`, `run.finished` and `review.requested` |
 
 `DELETE /api/threads/:id` deletes a chat for good, with its messages, runs and files, and answers
 204. Its runs' cost moves to spend (kind `deleted_chat`), so budget caps still count it, and the
@@ -200,24 +208,10 @@ Drafting helpers (`*-editor/*`) answer 503 `not_configured` when `POLVO_OPENROUT
 When `POLVO_WEB_DIST` is set, the web build is served with history fallback: a GET outside `/api`
 without a file extension gets `index.html`.
 
-## Pending DTOs
+## Pending DTOs and mapping notes
 
-Shapes the API uses that `packages/shared` does not have yet live in `src/dto/pending.ts`, each
-with a one-line note. They move to shared at contract freeze:
-
-- `threadResetInputExt`, `threadSettingsInputExt`: `decision` (commit, discard, carry) and
-  `commitMessage` for the unsaved-work question.
-- `unsavedWorkDetails`: the 409 `details` for unsaved work.
-- `automationEdgeExt`, `automationNodeExt`, `automationInputExt`, `automationPatchExt`: edge
-  `sourcePort`, and `dailyCapMicrousd`.
-- `automationFactsExt`: `issues`, `runnable`, `triggerSummary`, `nextRunAt`, `updateAvailable`, `edited`.
-- `automationRunActionInput`: the empty body of cancel and retry.
-- `healthSchema`: `GET /health`.
-- `approvalDecisionInputExt`: `remember`.
-- `discardInput`: `confirm`.
-- `storedAttachmentPending`, `threadClearedPending`: internal shapes.
-- Notes with no shape change: `lastMessage.from` is inferred; typed slash commands have no
-  engine entry point.
+`src/dto/pending.ts` is the holding spot for shapes the API uses before they move into
+`@polvo/shared`. It is currently empty: every previous gap has moved into `packages/shared`.
 
 Mapping decisions in the manage and settings routes (no shape change): the budget is stored
 weekly and shown monthly (x 52/12; "no limit" is a 100,000 USD sentinel); agent `traits` are kept

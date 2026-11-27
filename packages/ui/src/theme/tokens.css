@@ -73,6 +73,11 @@
     --polvo-danger: #a83513;
     --polvo-danger-subtle: #fbe3d8;
     --polvo-danger-contrast: #f1faee;
+    /* a diff's two counts ("+78 −52"): lines added and lines removed. The only green in the
+       theme, and only ever on a number that carries its sign: muted enough to sit on paper, dark
+       enough to be words there, also under the pointer. Not a status: done stays ink. */
+    --polvo-diff-add: #2d6e47;
+    --polvo-diff-del: #a84028;
 
     /* interaction overlays: ink blended over a surface, so hover and pressed work on any fill */
     --polvo-hover-overlay: rgb(37 36 34 / 0.06);
@@ -353,6 +358,8 @@
       --polvo-danger: #ff9a76;
       --polvo-danger-subtle: #4a2c22;
       --polvo-danger-contrast: #252422;
+      --polvo-diff-add: #9bd6a3;
+      --polvo-diff-del: #f2a08a;
       --polvo-rule-strength: 45%;
       --polvo-hover-overlay: rgb(241 250 238 / 0.06);
       --polvo-active-overlay: rgb(241 250 238 / 0.11);
@@ -407,6 +414,8 @@
     --polvo-danger: #ff9a76;
     --polvo-danger-subtle: #4a2c22;
     --polvo-danger-contrast: #252422;
+    --polvo-diff-add: #9bd6a3;
+    --polvo-diff-del: #f2a08a;
     --polvo-rule-strength: 45%;
     --polvo-hover-overlay: rgb(241 250 238 / 0.06);
     --polvo-active-overlay: rgb(241 250 238 / 0.11);

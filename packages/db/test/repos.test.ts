@@ -88,8 +88,11 @@ import {
   finishRun,
   getActiveRun,
   getRun,
+  lastRunCompacted,
   listRunEvents,
   markRunRunning,
+  setRunMemory,
+  setRunMemoryUndo,
 } from "../src/repos/runs.js";
 import { createSession } from "../src/repos/sessions.js";
 import { getSpaceSettings, updateSpaceSettings } from "../src/repos/settings.js";
@@ -417,6 +420,58 @@ describe.skipIf(!reachable)("repositories", () => {
       ]).toEqual([500, 500, 0]);
       expect(leaf!.rootRunId).toBe(ids[0]);
       expect(runSpend(root!)).toBe(500);
+    });
+
+    it("lastRunCompacted: only the session's newest other run counts", async () => {
+      const s = await withSpaceDb(S, (db) => createSession(db, { agentId: agent.id, title: "c" }));
+      const run = async (events: string[]) => {
+        const r = await withSpaceDb(S, (db) =>
+          createRun(db, { sessionId: s.id, agentId: agent.id, harness: "claude" }),
+        );
+        if (!r.ok) throw new Error("run");
+        await withSpaceDb(S, (db) =>
+          appendRunEvents(
+            db,
+            r.run.id,
+            events.map((type, i) => ({ seq: i + 1, type, data: {} })),
+          ),
+        );
+        await withSpaceDb(S, (db) => finishRun(db, r.run.id, { status: "succeeded" }));
+        return r.run.id;
+      };
+      const compacted = (except: string) =>
+        withSpaceDb(S, (db) => lastRunCompacted(db, s.id, except));
+      const other = randomUUID();
+      expect(await compacted(other)).toBe(false);
+      const first = await run(["run.status", "context.compacted", "text.delta"]);
+      expect(await compacted(other)).toBe(true);
+      // The run asking is never its own "last run".
+      expect(await compacted(first)).toBe(false);
+      await new Promise((r) => setTimeout(r, 5));
+      const second = await run(["run.status", "text.delta"]);
+      expect(await compacted(other)).toBe(false);
+      expect(await compacted(second)).toBe(true);
+    });
+
+    it("a run's memory commit is recorded once and undone once", async () => {
+      const s = await withSpaceDb(S, (db) => createSession(db, { agentId: agent.id, title: "memory" }));
+      const r = await withSpaceDb(S, (db) => createRun(db, { sessionId: s.id, agentId: agent.id, harness: "claude" }));
+      if (!r.ok) throw new Error("run not created");
+      expect(r.run).toMatchObject({ memorySha: null, memoryDir: null, memoryFiles: null, memoryUndoSha: null });
+      expect(await withSpaceDb(S, (db) => setRunMemoryUndo(db, r.run.id, "b".repeat(40)))).toBeNull();
+      const sha = "a".repeat(40);
+      expect(
+        await withSpaceDb(S, (db) => setRunMemory(db, r.run.id, { sha, dir: "ada", files: 2 })),
+      ).toMatchObject({ memorySha: sha, memoryDir: "ada", memoryFiles: 2 });
+      expect(
+        await withSpaceDb(S, (db) => setRunMemory(db, r.run.id, { sha: "c".repeat(40), dir: "x", files: 1 })),
+      ).toBeNull();
+      expect(await withSpaceDb(S, (db) => setRunMemoryUndo(db, r.run.id, "b".repeat(40)))).toMatchObject({
+        memorySha: sha,
+        memoryUndoSha: "b".repeat(40),
+      });
+      expect(await withSpaceDb(S, (db) => setRunMemoryUndo(db, r.run.id, "d".repeat(40)))).toBeNull();
+      expect((await withSpaceDb(S, (db) => getRun(db, r.run.id)))!.memoryUndoSha).toBe("b".repeat(40));
     });
   });
 

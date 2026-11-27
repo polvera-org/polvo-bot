@@ -17,6 +17,7 @@ import {
   createAcpHarness,
   type AcpAuth,
   type AcpAuthLender,
+  type AcpHarness,
 } from "@polvo/acp";
 import {
   definePlugin,
@@ -157,11 +158,14 @@ const ANTIGRAVITY_MANIFEST: PluginManifest = {
 
 export function createAntigravityPlugin(): Plugin {
   let host: HostSettings = hostSettings({});
+  // One harness per space while the plugin is on, so what enable and health learn about the
+  // sign-in (an API key forces metered billing) is what the registered harness bills by.
+  const live = new Map<string, AcpHarness>();
 
   const binOf = (ctx: SpaceContext) =>
     typeof ctx.config.binaryPath === "string" && ctx.config.binaryPath ? ctx.config.binaryPath : host.defaultBin;
 
-  const harnessFor = (ctx: SpaceContext) =>
+  const harnessFor = (ctx: SpaceContext): AcpHarness =>
     createAcpHarness(antigravityProfile, {
       bins: { [ANTIGRAVITY_ID]: binOf(ctx) },
       auth: authLender(ctx, host),
@@ -181,11 +185,22 @@ export function createAntigravityPlugin(): Plugin {
     load(h) {
       host = hostSettings(h.env);
     },
-    enable(ctx) {
-      ctx.register.harness(harnessFor(ctx));
+    async enable(ctx) {
+      const harness = harnessFor(ctx);
+      // The engine reads billing when a run starts, before the run lends the sign-in: read it
+      // now, or the first run after a restart is billed per use and stopped by the budget.
+      await harness.readSignIn();
+      live.set(ctx.space.id, harness);
+      ctx.onDispose(() => {
+        if (live.get(ctx.space.id) === harness) live.delete(ctx.space.id);
+      });
+      ctx.register.harness(harness);
     },
     async health(ctx) {
-      const health = await withProbeEnv((env) => harnessFor(ctx).probe({ env }));
+      // A key saved or removed since enable: health runs right after a save.
+      const harness = live.get(ctx.space.id) ?? harnessFor(ctx);
+      await harness.readSignIn();
+      const health = await withProbeEnv((env) => harness.probe({ env }));
       return {
         status: health.status,
         message: `${health.message} ${READ_ONLY_NOTE}`,

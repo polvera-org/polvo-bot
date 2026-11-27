@@ -338,14 +338,17 @@ export async function settleAnswers(s: Scope, row: Pick<GhRun, "state" | "delive
 /**
  * Refusals of a fix of answers, before its round was taken, that pass by themselves, and when the
  * answers may fire again: the next local midnight for the daily cap and the budget, at once (after
- * the debounce) for a pause, which the trigger itself waits out, and for a PR that moved before
- * the fix started, which fires again on the new head. The per-PR rounds do not come back.
+ * the debounce) for a pause, which the trigger itself waits out, for a PR that moved before the
+ * fix started, which fires again on the new head, and for a fix that waits for GitHub CI, which
+ * the trigger holds until CI on the head has run (`answersWaitForCi`). The per-PR rounds do not
+ * come back.
  */
 export const DEFERRED_REFUSALS: Readonly<Record<string, "midnight" | "now">> = {
   daily_cap: "midnight",
   budget: "midnight",
   paused: "now",
   stale_head: "now",
+  ci_not_run: "now",
 };
 
 /**

@@ -43,6 +43,7 @@ const untrusted = (permission: "read" | "edit") =>
     profile: "untrusted",
     network: true,
     memoryDir: "/data/memory/agent",
+    knowledgeDir: "/data/memory/_shared",
     mcp: { name: "polvo", url: "http://127.0.0.1:1/mcp", token: "t", tools: ["research_read"] },
   });
 

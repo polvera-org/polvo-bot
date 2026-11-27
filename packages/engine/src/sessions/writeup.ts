@@ -1,6 +1,7 @@
 // Writeups (office plan, decisions 11-15): the commit message, branch name and pull request text of
 // a chat's work. The chat's own agent writes the prose in one short resumed run that answers in
-// JSON (`runs.ask`, the same path as `runs.summarize`), because it knows what it changed and why.
+// JSON (`runs.ask`, the same path as `runs.summarize`), because it knows what it changed and why:
+// on a fork of its conversation where the harness can fork, else in the conversation itself.
 // The host keeps the structure: it validates every field, composes the PR body's sections itself
 // and falls back to a plain writeup built from the changed files. The chat reply is never used:
 // polvo-bot#1 was committed with "Quill's part is done, but Scout's part was refused…".
@@ -12,6 +13,7 @@ import { z } from "zod";
 import type { Logger, SpaceRef } from "@polvo/kernel";
 import { slugify } from "@polvo/workspaces";
 
+import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
 
 /** What the writer is told about the work. File paths only, no contents. */
@@ -37,6 +39,39 @@ export interface Writeup {
   testsRun: string[];
   /** False: the plain fallback from the changed files. */
   fromAgent: boolean;
+  /**
+   * Set (to the harness's name) when the ask changed files in the folder and polvo could not put
+   * them back (`AskFolderLeft`): the owner's Keep or pull request refuses (`folderLeftRefusal`).
+   */
+  folderLeft?: string;
+}
+
+/**
+ * What a guarded ask (`guard: "folder-unchanged"`) gives when it changed files in its folder and
+ * polvo could not put them back or could not tell: the restore failed, too many paths, a nested
+ * repository, or the ask did not stop. The folder is left as it is; the guard's copy of the files
+ * before is kept, and a server warning names it.
+ */
+export interface AskFolderLeft {
+  folderLeft: true;
+  /** The harness's name, for the owner's line. */
+  harness: string;
+}
+
+/** `EngineError.detail.reason` of a Keep or pull request refused after an `AskFolderLeft`. */
+export const FOLDER_LEFT_REFUSAL = "folder_left";
+
+/**
+ * The refusal of the Keep (`commit`) or the owner's pull request (`pr`) whose writeup ask changed
+ * files polvo could not put back: nothing is committed or sent on that attempt. The next attempt
+ * asks again behind a fresh guard, so it goes ahead once the owner has looked.
+ */
+export function folderLeftRefusal(harness: string, kind: "commit" | "pr"): EngineError {
+  return new EngineError(
+    "refused",
+    `${harness} changed files while writing the description and polvo could not put them back. Look at the changes before ${kind === "commit" ? "keeping them" : "opening the pull request"}.`,
+    { reason: FOLDER_LEFT_REFUSAL },
+  );
 }
 
 /** The audit action of a recorded check result; its target is the session id. */
@@ -412,6 +447,13 @@ export function writeupPrompt(f: WriteupFacts): string {
 
 // --- the fallback ---------------------------------------------------------------------------------
 
+/** The fallback summary's last sentence when polvo got no answer: not asked, failed or too slow. */
+export const FALLBACK_NO_ANSWER =
+  "polvo got no description of this change from the agent, so it lists what changed.";
+/** The fallback summary's last sentence when the agent's answer could not be used. */
+export const FALLBACK_UNUSABLE =
+  "The agent's description of this change could not be used, so polvo lists what changed.";
+
 /** The deepest folder every path shares, "" when they share none. */
 export function commonDir(files: string[]): string {
   if (files.length === 0) return "";
@@ -424,10 +466,13 @@ export function commonDir(files: string[]): string {
 
 /**
  * A plain writeup from the changed files only, for when the agent cannot be asked or its answer
- * failed validation. It says what changed where, never why: polvo does not guess.
+ * failed validation. It says what changed where, never why: polvo does not guess. `unusable`: the
+ * agent answered and the answer could not be used; otherwise polvo got no answer (not asked, or
+ * the ask failed or timed out), and the summary does not blame the agent.
  */
 export function fallbackWriteup(
   f: Pick<WriteupFacts, "files" | "chatTitle" | "agentName">,
+  o: { unusable?: boolean } = {},
 ): Writeup {
   const files = f.files.map((p) => oneLine(p)).filter(Boolean);
   const n = files.length;
@@ -461,7 +506,7 @@ export function fallbackWriteup(
     commit: { subject, body: list ? `Files:\n${list}` : "" },
     branch,
     prTitle,
-    summary: `Work from ${from} with ${f.agentName || "an agent"}: ${n === 1 ? "1 file" : `${n} files`} changed${dir ? ` in ${dir}` : ""}. The agent did not describe this change, so polvo listed what changed instead.`,
+    summary: `Work from ${from} with ${f.agentName || "an agent"}: ${n === 1 ? "1 file" : `${n} files`} changed${dir ? ` in ${dir}` : ""}. ${o.unusable ? FALLBACK_UNUSABLE : FALLBACK_NO_ANSWER}`,
     context: list ? `Changed files:\n${list}` : "",
     testsRun: [],
     fromAgent: false,
@@ -504,7 +549,10 @@ export function composePrBody(
         "- The agent reports running (its own account, not checked by polvo):",
         ...w.testsRun.map((t) => `  - \`${oneLine(t).replace(/`/g, "'")}\``),
       ]
-    : ["- The agent reports no commands of its own."];
+    : w.fromAgent
+      ? ["- The agent reports no commands of its own."]
+      : // The plain fallback holds no account from the agent: nothing reported, not "none run".
+        ["- Commands the agent ran: not reported."];
   const title = oneLine(defuse(o.chatTitle));
   const context = defuse(w.context);
   const body = [
@@ -526,21 +574,30 @@ export function composePrBody(
 
 // --- the writer -----------------------------------------------------------------------------------
 
-/** The writeup ask: a fork of the conversation (the agent's own is left as it was), capped. */
+/** The writeup ask's cap, on a fork of the conversation or on the conversation itself. */
 export const WRITEUP_ASK_TIMEOUT_MS = 90_000;
 
 export interface WriteupDeps {
   /** Where a failed ask is logged. Absent: it is not. */
   log?: Logger;
   /**
-   * `runs.ask`: one short run of the session's agent. `fork`: on a copy of its conversation, and
-   * null (no run) when the harness cannot fork. Absent in setups without runs.
+   * `runs.ask`: one short run of the session's agent. `fork: "prefer"`: on a copy of its
+   * conversation where the harness can fork, else in the conversation itself, and null (no run)
+   * while a run holds the folder. `guard: "folder-unchanged"`: a harness that cannot run
+   * read-only (Antigravity) is asked too, its folder compared before and after; `AskFolderLeft`
+   * when it changed files polvo could not put back. Absent in setups without runs.
    */
   ask?: (
     space: SpaceRef,
     sessionId: string,
-    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
-  ) => Promise<string | null>;
+    o: {
+      prompt: string;
+      ref: string;
+      fork?: boolean | "prefer";
+      timeoutMs?: number;
+      guard?: "folder-unchanged";
+    },
+  ) => Promise<string | null | AskFolderLeft>;
   redactor: SecretRedactor;
 }
 
@@ -571,33 +628,42 @@ export function createWriteups(d: WriteupDeps) {
   });
   /**
    * The writeup of a session's work: the agent's answer when it can be asked and passes validation,
-   * else the plain fallback. Never throws for a failed ask.
+   * else the plain fallback. Never throws for a failed ask. An ask that changed files polvo could
+   * not put back gives the plain writeup with `folderLeft` set.
    */
   async function writeup(space: SpaceRef, sessionId: string, raw: WriteupFacts): Promise<Writeup> {
     const facts = safeFacts(raw);
-    let answer: string | null = null;
+    let asked: string | null | AskFolderLeft = null;
     if (d.ask)
-      answer = await d
+      asked = await d
         .ask(space, sessionId, {
           prompt: writeupPrompt(facts),
           ref: `writeup:${sessionId}`,
-          fork: true,
+          // The conversation itself where the harness cannot fork (Codex, Cursor with resume): the
+          // ask then stays in it as a turn, which the prompt is true for as well.
+          fork: "prefer",
+          // Antigravity, which cannot run read-only: asked with edit permission, every request
+          // refused; an ask that changed the folder gives no answer and its files are put back.
+          guard: "folder-unchanged",
           timeoutMs: WRITEUP_ASK_TIMEOUT_MS,
         })
         .catch((err: unknown) => {
           d.log?.warn({ err, sessionId }, "the writeup ask failed: the plain writeup is used");
           return null;
         });
-    const w = parseWriteup(answer, redact) ?? fallbackWriteup(facts);
+    if (asked !== null && typeof asked === "object")
+      return { ...plain(raw), folderLeft: asked.harness };
+    const answer = asked;
+    const w = parseWriteup(answer, redact) ?? fallbackWriteup(facts, { unusable: answer !== null });
     const clean = cleaned(w, d.redactor);
     // A redaction or a defused mention can break the subject's shape: the fallback then.
     return isCommitSubject(clean.commit.subject) && clean.prTitle && clean.summary
       ? clean
-      : plain(raw);
+      : plain(raw, { unusable: answer !== null });
   }
   /** The plain writeup, redacted, without asking anyone. */
-  const plain = (raw: WriteupFacts): Writeup =>
-    cleaned(fallbackWriteup(safeFacts(raw)), d.redactor);
+  const plain = (raw: WriteupFacts, o: { unusable?: boolean } = {}): Writeup =>
+    cleaned(fallbackWriteup(safeFacts(raw), o), d.redactor);
   return { writeup, plain };
 }
 

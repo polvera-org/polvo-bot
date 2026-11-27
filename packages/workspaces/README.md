@@ -1,7 +1,8 @@
 # @polvo/workspaces
 
 Git and filesystem for workspaces, session checkouts, agent memory and attachments (architecture
-section 6). No database, no kernel, no secrets store: the engine passes paths, the harness user and,
+section 6). No database and no secrets store: imports `@polvo/kernel` (`Logger`, and `Launcher`
+from `@polvo/kernel/harness`) and `@polvo/base`; the engine passes paths, the harness user and,
 for one call at a time, a decrypted credential.
 
 ```ts
@@ -41,7 +42,7 @@ Two options are worth knowing (the full list is `WorkspacesOptions` in `src/type
 | --- | --- |
 | `createCheckout({ mirrorPath, checkoutPath, baseBranch, slug, runAs, gid?, memory?, from? })` | Creates `agent/<slug>` in the mirror at the base tip, then, as the harness user, `git clone --shared --no-checkout` + `checkout -b`. Lays out `.polvo/{attachments,scratch,memory}` and links memory. Returns `{ branch, baseSha, checkoutPath }`. With `from: { branch }` (an `agent/` branch of the same mirror, else `refused`; missing: `notfound`) the new branch starts at that branch's tip, and `baseSha` is that tip: a child cut from its lead. |
 | `createScratch({ path, gid, runAs?, memory? })` | Scratch folder for a chat with no workspace: same layout, no `.git` (WS-6). |
-| `linkMemory({ path, agentSlug, memoryDir, runAs })` | (Re)create `.polvo/memory/<agent>` in a checkout or scratch folder. |
+| `linkMemory({ path, agentSlug, memoryDir, knowledgeDir?, runAs })` | (Re)create `.polvo/memory/<agent>`, and `.polvo/memory/_shared` when `knowledgeDir` is given, in a checkout or scratch folder. |
 | `isClean(ref)` | The working tree equals the branch tip (ignoring `.polvo/`) and nothing was skipped. |
 | `behind({ mirrorPath, baseBranch, baseSha })` | Commits the base branch gained since `baseSha`, as the mirror knows it (call `updateBase` first). Null when either is unknown. |
 | `syncToBase(ref, baseBranch, { author? })` | "Fetch and sync", inside the copy's lock. Unsaved changes: `unsaved`; a rewritten base: `diverged`; nothing changes. A copy with nothing of its own, or whose kept commits already landed in the base (merge, squash or rebase), moves to the base tip (`landed: true` for the latter, which also forgets the remote name and a pending merge). Kept commits that did not land, with `author`: the base tip is merged in (trial merge with `merge-tree --write-tree`; files first as the harness user, then a merge commit by `author` with the branch tip and the base tip as parents, `update-ref` guarded by the old tip, then the copy's HEAD): `{ status: "synced", baseSha, tipSha, merged: true }`. The caller stores the new `baseSha`; the remote name is kept, so the next push fast-forwards the same pull request. A merge that would conflict: `{ status: "conflicts", conflicts }`, nothing changed. Without `author`: `kept_changes`. |
@@ -93,6 +94,29 @@ in flight finished; `isRunning` stays true until then. `CheckoutLocks.action(key
 runs or waits) are the building blocks. `discard`, `push`, `syncToBase`, `carryCheckout` and `removeChild` take no lease: they are
 never called inside a run.
 
+### Folder guards (`guard.ts`)
+
+| Function | What it does |
+| --- | --- |
+| `guardFolder(ref)` | The checkout's files now, for a run that must change nothing (the engine's writeup ask on a harness that writes without asking). Returns `{ dir, before, changed(), restore(), close() }`. Throws `refused`, and keeps nothing, when a file cannot be taken (over `maxFileBytes`, another owner's, a nested repository). Call it under the run lease. |
+| `changed()` | The paths that differ from `before` now (plus `(the branch tip)` when the mirror's branch moved); empty when the folder is as it was. |
+| `restore()` | Puts back every path that differs, then checks again. Throws when that cannot be done or proven; the folder is then left as it is. |
+| `close()` | Removes `dir`, the store holding the files from before. Skip it after a failed restore, so the files can still be recovered. |
+
+The state is the bytes of every tracked and untracked file, minus ignored files and polvo's own
+(`POLVO_EXCLUDES`), staged by the host with the same snapshot code as `status` into an index and
+an object store of the guard's own: a bare repository in `<mirror>/polvo/guard/<random>` (0700
+folder), whose `objects/info/alternates` borrows the mirror's objects for the tip and whose
+`info/attributes` (`* -text -crlf -eol -filter -ident -working-tree-encoding`, above any
+`.gitattributes`) turns every conversion off, so a blob is the file's exact bytes. The checkout's
+`.git` is not read or written; its index and HEAD are not compared. `restore` touches only the
+paths `diff-tree` lists between the two states, as the harness user: what was not there first
+(`rm -f`), then each file back through a new file beside it (`tee`, `chmod +x` for 100755, `ln -s`
+for a link) renamed over the path (`mv -f`), after removing a link or an empty folder in its place.
+It refuses, before writing anything, when the branch moved, a changed file cannot be taken, a path
+is a submodule, a path's folder resolves (links followed) outside the checkout (a folder swapped
+for a link), or more than 500 paths changed. Empty folders the run made are left.
+
 ### Merges between chats (orchestration design 7)
 
 Branch names must be `agent/*` (else `refused`); a missing branch is `notfound`. The host runs git
@@ -120,8 +144,12 @@ configured in its own `.git/config`, as the harness user only.
 
 | Function | What it does |
 | --- | --- |
-| `ensureMemory({ root, agentSlug, gid })` | `root` (`$DATA/memory/<spaceHex>`) is a git repo whose `.git` is host-only (0700); `root/<agent>` is the agent's folder (group-writable). Returns `{ dir }`. |
-| `commitMemory({ root, message?, runAs? })` | Commit what changed after a run. `{ sha \| null, files, skipped }`. |
+| `ensureMemory({ root, agentSlug, gid })` | `root` (`$DATA/memory/<spaceHex>`) is a git repo whose `.git` is host-only (0700); `root/<agent>` is the agent's folder and `root/_shared` the space's shared one (both group-writable). Returns `{ dir, knowledgeDir }`. |
+| `commitMemory({ root, message?, runAs?, folders? })` | Commit what changed after a run; with `folders` (top-level names: the run's agent folder and `_shared`) only those. `{ sha \| null, files, skipped }`. |
+| `readMemoryIndex({ dir, runAs, file?, maxLines?, maxBytes? })` | The head of `MEMORY.md` (or `file`) in `dir`, cut on a line at 500 lines or 70 KB by default, read as `runAs` (or with `O_NOFOLLOW` and a regular-file check without one). `{ text, truncated, totalLines, totalBytes }`, or null when missing, blank, a link or not a regular file. |
+| `memoryChanges({ root, dir, sha })` | What memory commit `sha` changed in the agent folder `dir`: `{ stat, patches, total, truncated }`, paths relative to the folder. At most 200 files listed; patches capped like `rangeDiff`; sensitive and binary files have no patch. Reads the host-owned history only. |
+| `undoMemory({ root, dir, sha, runAs, message? })` | Undo that change as a new commit (a revert merged onto the folder as it is now; other folders untouched). Files are written back as `runAs`. `{ ok: true, sha, files }`, or `{ ok: false, reason: "conflict" \| "nothing", files }` with nothing written. |
+| `listMemory({ dir, runAs, maxFiles? })` | The agent folder's regular files (path, bytes, modified time), sorted, at most 2000; links never followed. Walked as `runAs` (GNU `find -P -xdev`), or by the host with `lstat` without one. `{ files, totalFiles, totalBytes, truncated }`. |
 | `saveAttachment({ path, messageId, data, runAs })` | PNG, JPEG, WebP or GIF by magic bytes, at most 10 MB, at most four per message, under `.polvo/attachments/<messageId>/<n>.<ext>`. |
 | `attachmentPromptLine(relPaths)` | The prompt's last line listing them. |
 

@@ -25,6 +25,7 @@ import {
   spaceSettingsPatch,
   spaceSettingsSchema,
   workspacePatchInput,
+  workspaceSchema,
   LIVE_PROPOSAL_STATES,
   PROPOSAL_BODY_MAX,
   PROPOSAL_STATES,
@@ -249,6 +250,21 @@ describe("orchestration", () => {
     });
     expect(workspacePatchInput.parse({ checkCommand: null })).toEqual({ checkCommand: null });
     expect(() => workspacePatchInput.parse({ checkCommand: "x".repeat(501) })).toThrow();
+  });
+
+  it("a workspace opens pull requests without asking only when switched on", () => {
+    expect(workspacePatchInput.parse({ openPrsUnasked: true })).toEqual({ openPrsUnasked: true });
+    expect(() => workspacePatchInput.parse({ openPrsUnasked: "yes" })).toThrow();
+    const dto = workspaceSchema.parse({
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "site",
+      source: { kind: "path", path: "/x" },
+      defaultBranch: "main",
+      status: "ready",
+      createdAt: "2026-11-26T00:00:00.000Z",
+      updatedAt: "2026-11-26T00:00:00.000Z",
+    });
+    expect(dto.openPrsUnasked).toBe(false);
   });
 
   it("an agent can be made a lead on create and patch, and nothing else changes", () => {

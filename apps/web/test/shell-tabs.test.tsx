@@ -297,7 +297,12 @@ describe("the tab strip", () => {
     save([threadOf(AGENT.polResearch), threadOf(AGENT.polLesson)]);
     renderApp(`/chat/${CHAT.zineCover}`, { ...polvera, resume: false });
     const tabs = await strip();
-    expect(await tabs.findByRole("tab", { name: "Researcher, working" })).toBeInTheDocument();
+    const working = await tabs.findByRole("tab", { name: "Researcher, working" });
+    // Its mark is the kit's row of three dots, not inside the one-glyph grid that stacked them.
+    const dots = working.querySelector(".polvo-window-tab__mark .polvo-typing");
+    expect(dots).toHaveClass("tab-mark--working");
+    expect(dots).not.toHaveClass("tab-mark");
+    expect(dots?.querySelectorAll(".polvo-typing__dot")).toHaveLength(3);
     expect(
       await tabs.findByRole("tab", { name: "Lesson Writer, needs your OK" }),
     ).toBeInTheDocument();

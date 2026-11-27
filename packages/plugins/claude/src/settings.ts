@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
 
-import { autonomousRun, extraDirsOf, memoryDirOf } from "./args.js";
+import { autonomousRun, extraDirsOf, memoryDirsOf } from "./args.js";
 
 /**
  * Development on the owner's own machine (isolation `none`): runs are the owner, with the real
@@ -106,10 +106,10 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
   const runDir = resolve(req.runDir);
   const home = resolve(sandbox.home);
   const caches = sandboxCacheRoot(req);
-  // The agent's memory: a link in the checkout whose target Seatbelt checks, so it needs its own
-  // entries (only this agent's folder, never the memory root with its `.git`).
-  const mem = memoryDirOf(req);
-  const memory = mem ? [mem] : [];
+  // The agent's memory and the space's shared folder: links in the checkout whose targets Seatbelt
+  // checks, so they need their own entries (only those two folders, never the memory root with its
+  // `.git`).
+  const memory = memoryDirsOf(req);
   // The agent's other folders: checkouts like the workdir, with the same entries.
   const extra = extraDirsOf(req);
   settings.sandbox = {

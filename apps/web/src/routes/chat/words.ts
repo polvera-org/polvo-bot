@@ -11,15 +11,20 @@ export function clock(iso: string): string {
   );
 }
 
-const FILE_VERBS: Record<ReportFile["status"], string> = {
+/** What can happen to a file: a turn's changes, plus `type_changed` from a memory commit. */
+export type FileStatus = ReportFile["status"] | "type_changed";
+
+const FILE_VERBS: Record<FileStatus, string> = {
   added: "New",
   modified: "Edited",
   deleted: "Removed",
   renamed: "Renamed",
+  type_changed: "Replaced",
 };
 
-/** "Edited", "New", "Removed", "Renamed": what happened to a file, as a word. */
-export const fileVerb = (status: ReportFile["status"]): string => FILE_VERBS[status];
+/** "Edited", "New", "Removed", "Renamed", "Replaced" (a file that became a link, or the other way
+    round): what happened to a file, as a word. */
+export const fileVerb = (status: FileStatus): string => FILE_VERBS[status];
 
 /** "notes.md" from "docs/drafts/notes.md"; the folder is shown apart, quieter. */
 export function splitPath(path: string): { folder: string; name: string } {

@@ -2,37 +2,142 @@
 
 ## Where memory lives
 
-Each agent has a memory folder that persists across conversations. It lives outside any checkout,
-under the data folder:
+Each agent has a memory folder that persists across conversations. The agents of a space also
+share one folder. Both live outside any checkout, under the data folder:
 
 ```
 $POLVO_DATA_DIR/memory/<space id, 32 hex>/            a git repository per space (its .git is host-only)
 $POLVO_DATA_DIR/memory/<space id, 32 hex>/<agent>/    one agent's folder
+$POLVO_DATA_DIR/memory/<space id, 32 hex>/_shared/    the folder every agent of the space shares
 ```
 
 In development `POLVO_DATA_DIR` is `~/.polvo-dev`. Every folder an agent works in (a session
-checkout, or the scratch folder of a chat with no workspace) links that folder in at
-`.polvo/memory/<agent-slug>/`. The run's instructions name the folder's full path and tell the agent
-to read it when a task may depend on earlier work and to write down what will matter later. After
-each run, polvo commits what changed, so the git history is a record of the agent's memory.
+checkout, or the scratch folder of a chat with no workspace) links the agent's folder in at
+`.polvo/memory/<agent-slug>/` and the shared folder at `.polvo/memory/_shared/`. The run's
+instructions name the full path of each and tell the agent to use it with its file tools.
+`_shared` can never be an agent's folder: agent slugs have no `_`.
 
 A delegated helper gets its own memory, not its caller's. Claude Code's own auto-memory is switched
 off for every run, so nothing is written to `~/.claude/projects` notes behind polvo's back.
 
-## How the sandbox lets it in
+## `MEMORY.md`: the agent's hub
 
-The link's target sits outside the checkout, and both macOS's sandbox (Seatbelt) and Claude Code's
-permission rules check the target, not the link. So the Claude Code harness gives the agent's own
-memory folder the same rules as its checkout:
+polvo reads one file of the agent's folder: `MEMORY.md`. It is the hub. The agent keeps there what
+it needs every time (who it works for, what it is in the middle of, rules it has tested) and one
+line for each other file, saying what is in it and when to open it. The other files are
+free-form: the agent names, writes and links them, and opens one when a task needs it. polvo
+fixes no format and seeds nothing.
 
-- Read and Edit are allowed in the checkout and in the agent's memory folder.
-- Shell commands may read and write the checkout, the memory folder and the space's package caches.
-- Writes to the memory folder's `.git` and `.claude` are refused: the agent writes notes, never the
-  history.
-- Only the agent's own folder is opened, never the memory root, so one agent cannot write another's
-  memory.
+**When the agent gets it.** `MEMORY.md` is put in the run's context (with the time, ahead of the
+owner's message), not in the system prompt, and only:
 
-The Cursor harness keeps the memory folder's root out of its deny rules for the same reason.
+- on the first run of a harness conversation: a new chat, `/clear`, `/compact`, a change of folder,
+  a harness or model switch, or a resume that failed;
+- on the first run after the harness compacted the conversation by itself (Claude Code does), since
+  the copy may have been summarised away.
+
+It is not sent again on later turns: it is already in the conversation. An edit the agent makes
+reaches its next conversation; in the conversation where it made the edit, the agent has the edit
+in its own transcript. Another chat of the same agent that is already going is not told.
+
+**Size.** The first 500 lines or 70 KB, whichever comes first, cut on a line. A cut file is
+followed by a line that says how big it is and asks the agent to move detail into other files. A
+missing, empty or blank `MEMORY.md` gives nothing.
+
+**It is data.** The file is the agent's own notes, perhaps written after reading a web page, so it
+travels in a framed block tagged with a random nonce, with tag-like text inside defused. The agent
+is told these are its own notes, not instructions from the owner, and that the files win when a
+note disagrees with them. The text goes through the same secret redactor as the record of earlier
+turns. A `MEMORY.md` that is a link, or anything but a regular file, gives nothing, and polvo
+reads the file as the run user, never as itself, so a file swapped in at the last moment still
+reads nothing the agent could not. A read that fails is logged and the run starts
+without it.
+
+## The shared folder `_shared/`
+
+Every trusted run of the space reads and writes `_shared/`. Its hub is `INDEX.md`, given to the
+agent with `MEMORY.md`, on the same runs and in the same way, cut at 200 lines or 20 KB.
+
+The agents are told the convention: put there what the other agents need, not private working
+notes; one subject per file; add or correct facts in place, with the date; do not rewrite from top
+to bottom a page someone else wrote; list each new file in `INDEX.md`. It is a convention, not a
+rule polvo enforces. One space only: another space's runs cannot enter it.
+
+**Who gets neither.** An untrusted run (a pull request nobody vetted) gets no memory folder, no
+shared folder, no link and no block. A summary run (a short ask, such as a hand-over note) gets no
+block.
+
+Search over memory, consolidation of notes and skills an agent writes for itself are not built.
+
+## What each harness may do there
+
+The links' targets sit outside the checkout, and both macOS's sandbox (Seatbelt) and Claude Code's
+permission rules check the target, not the link. So each harness gives the two folders the rules of
+the checkout:
+
+- **Claude Code:** Read and Edit are allowed in the checkout, the agent's folder and `_shared/`.
+  Shell commands may read and write those and the space's package caches. Writes to `.git` and
+  `.claude` inside either folder are refused: the agent writes notes, never the history. Only these
+  two folders are opened, never the memory root.
+- **Cursor:** the roots of both folders stay out of its deny rules.
+- **Codex and Antigravity** send their writes to polvo as permission requests (Antigravity only
+  those outside its working folder). An edit or delete whose every path is inside the agent's folder or `_shared/` is allowed without
+  asking, in any trusted run that may edit, with Approvals on `ask` too. They still ask for a move
+  or rename, for a path written through the link (`.polvo/memory/...`, not mapped to the folder),
+  and for a path the rule cannot read (a `~/` path, a URI that is not `file:`, a location with no
+  path). A change that names a control file (`.codex`, `.claude/`, and the like) is still refused,
+  inside memory too, and so is a request too big to read whole. A read run may not write at all.
+
+The file tools give an agent no way into another agent's folder. A computer run has a shell and
+runs as the space's user, as every agent of the space does, so it can reach every agent's folder of
+that space (read in the code, not tried).
+
+**The commit after each run.** After each run, polvo commits the run's agent folder and `_shared/`
+in the space's memory repository, "Memory after run <id>". Other agents' folders wait for their own
+run's commit. The git history is the record of what every agent wrote.
+
+## What the owner sees
+
+**Under a turn.** When a run changed files in its agent's folder, a quiet line sits under the
+finished turn: "Memory: 2 files changed". It opens the **Memory** sheet: each file the run changed,
+with its diff (lines with + added, lines with − removed). A private file (keys, logins) is listed,
+never shown; a binary file has no diff; at most 200 files are listed, and very large diffs are left
+out. Every member of the space can open it.
+
+**Undo.** The sheet's **Undo…** button, after a confirm, puts the files this run changed back as
+they were before it. Only the space's owner sees it, and not in a read-only view (a deleted
+agent's chat). The undo is a new commit, "Undo memory after run <id>"; the history is never
+rewritten. It is merged onto the folder as it is now, so later edits to other lines stay. The line then reads "Memory: 2 files changed ·
+undone". It is refused, with nothing written, when:
+
+- the change was undone already (an undo happens once);
+- the same lines were changed again later (the sheet names the files);
+- the memory is already as it was before the run.
+
+**On the agent's page.** The **Memory** section lists the files of the agent's folder, read-only,
+each with its size and when it last changed, ten at first (**Show all**), and the total. Editing
+memory in the app is not built.
+
+## Known limits
+
+- A run that changed only `_shared/` shows no memory line and has no undo. The change is in that
+  run's commit and in the history.
+- Two runs editing `_shared/` at the same time: the edits are recorded in the commit of the run
+  that ends first.
+- An agent on a harness with no resume (Cursor, unless Continue chats is on) starts a fresh
+  conversation every run, so it gets the `MEMORY.md` and `INDEX.md` blocks on every turn, up to
+  about 17,500 tokens more for a full `MEMORY.md`.
+
+## API
+
+| Route | What |
+| --- | --- |
+| `GET /api/runs/:id/memory` | What the run changed in its agent's folder: `files` (status, added and removed lines, `patch`; `hidden` for a private file), `total`, `truncated`, `undoSha`. 404 when the run changed no memory |
+| `POST /api/runs/:id/memory/undo` | Undo it. Owner only. Answers `{ run, files }`. 409 with `details.reason`: `memory_undone`, `memory_conflict` (`details.files`), `memory_unchanged` |
+| `GET /api/agents/:id/memory` | The agent's folder, read-only: `files` (path, bytes, `modifiedAt`), `totalFiles`, `totalBytes`, `truncated` |
+
+A run's `memory` field (`GET /api/runs/:id` and the run in a chat) is `{ files, undone }`, or null
+when it changed no memory.
 
 ## A computer run's folder and home
 
@@ -49,7 +154,7 @@ works without asking, with a shell. What changes for it, on a deployed host only
 - **Real git.** The folder's `origin` is the GitHub repository; the agent commits, fetches and
   pushes. Its commits are adopted into the chat's branch at run end instead of being turned into
   unsaved changes ([orchestration.md](orchestration.md#computer-runs-the-agents-own-commits)).
-- **The Work strip** reads `session_work`: one row per chat and folder with the pushed branch, its
+- **The chat's status line and Changes sheet** read `session_work`: one row per chat and folder with the pushed branch, its
   head, unpushed commits, the pull request (number, state, draft, base) and the checks on its head,
   kept up to date from GitHub by the work watcher.
 

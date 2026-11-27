@@ -57,9 +57,12 @@ export const GITHUB_PR_HEAD_EVENTS = ["opened", "new_commit", "ready_for_review"
  * on the PR's head finished red (after its one re-run, where the token may re-run jobs); fired
  * once per head, keyed `<repo>#<n>@<sha>:ci`. `base_sync` (github-loop design §4.2): a new head
  * is behind its base where branch protection wants it up to date, or conflicts with it; fired
- * instead of the review, keyed `<repo>#<n>@<sha>:base:<base sha>`.
+ * instead of the review, keyed `<repo>#<n>@<sha>:base:<base sha>`. `ci_resumed`: the head's fix
+ * waited for GitHub CI, which GitHub had not started (skip reason `ci_not_run`), and CI there has
+ * now run green (or the head has none); fired once per waiting fix, keyed
+ * `<repo>#<n>@<sha>:resume:<the refused fix's ledger id>`, so the review's findings get their fix.
  */
-export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered", "ci_failed", "base_sync"] as const;
+export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered", "ci_failed", "base_sync", "ci_resumed"] as const;
 
 /** `github.pull_request` (trigger). Polls the repo's open PRs through the kernel poller. */
 export const githubPullRequestTriggerConfig = z.strictObject({
@@ -122,7 +125,8 @@ export const githubPullRequestPayload = z.strictObject({
   questionIds: z.array(z.uuid()).min(1).max(50).optional(),
   /**
    * `answered`: the newest review those questions came from, for the fix step's `reviewId`.
-   * `ci_failed`: the newest review of the PR, if any.
+   * `ci_failed`: the newest review of the PR, if any. `ci_resumed`: the head's review whose fix
+   * waited for CI.
    */
   reviewId: z.uuid().optional(),
   /** `base_sync` only: the base commit to bring in, and how the head stands against it. */

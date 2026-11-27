@@ -79,6 +79,7 @@ export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
     managedBy: w.managedByPlugin ?? null,
     signedIn: w.cloneCredentialId !== null,
     checkCommand: w.checkCommand ?? null,
+    openPrsUnasked: w.openPrsUnasked,
     createdAt: iso(w.createdAt),
     updatedAt: iso(w.updatedAt),
   };
@@ -203,6 +204,8 @@ export function runDto(r: Run): RunDto {
     startedAt: isoOrNull(r.startedAt),
     finishedAt: isoOrNull(r.finishedAt),
     createdAt: iso(r.createdAt),
+    memory:
+      r.memorySha && r.memoryFiles ? { files: r.memoryFiles, undone: r.memoryUndoSha !== null } : null,
   };
 }
 

@@ -21,6 +21,7 @@ import type { Logger } from "@polvo/kernel";
 
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex } from "./locks.js";
+import { SHARED_DIR } from "./memory-index.js";
 import {
   AGENT_BRANCH_RE,
   assertBranchName,
@@ -306,17 +307,26 @@ export function createCore(opts: WorkspacesOptions = {}) {
     await util("/bin/mkdir", ["-p", ...mode, "--", ...dirs], { runAs, launcher });
   }
 
+  /**
+   * Links the agent's memory folder in at `.polvo/memory/<agent>`, and the space's shared
+   * knowledge folder, when given, at `.polvo/memory/_shared` (agent memory design 3.1).
+   */
   async function linkMemoryAs(
     root: string,
     agentSlug: string,
     memoryDir: string,
     runAs: RunAs | null,
+    knowledgeDir?: string | null,
   ) {
     assertSlug(agentSlug, "agent slug");
-    if (!path.isAbsolute(memoryDir))
+    if (!path.isAbsolute(memoryDir) || (knowledgeDir && !path.isAbsolute(knowledgeDir)))
       throw new WorkspaceError("config", "memory dir must be absolute");
-    const link = path.join(root, ".polvo", "memory", agentSlug);
-    await util("/bin/ln", ["-sfn", "--", memoryDir, link], { runAs, launcher });
+    const links: [string, string][] = [[memoryDir, agentSlug]];
+    if (knowledgeDir) links.push([knowledgeDir, SHARED_DIR]);
+    for (const [target, name] of links) {
+      const link = path.join(root, ".polvo", "memory", name);
+      await util("/bin/ln", ["-sfn", "--", target, link], { runAs, launcher });
+    }
   }
 
   return {
