@@ -187,7 +187,7 @@ describe("removeAgent", () => {
     // The record is forgotten after ElevenLabs answers the delete: wait for both.
     await vi.waitFor(() => {
       expect(env.fake.agents.has(made.elevenAgentId)).toBe(false);
-      expect(Object.keys((env.data().agents ?? {}) as object)).toEqual([]);
+      expect(Object.keys(env.data().agents ?? {})).toEqual([]);
     });
 
     const other = await env.host.openSpace();
