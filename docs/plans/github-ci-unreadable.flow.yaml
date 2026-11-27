@@ -27,7 +27,7 @@ steps:
     title: "Owner approves the plan in the browser (human)"
     depends_on: ["plan"]
     artifacts: []
-    status: doing
+    status: done
 
   - id: fold
     phase: implement
@@ -35,7 +35,7 @@ steps:
     title: "ci.ts: refused workflow runs make the head unknown; ready line and log say Actions: Read"
     depends_on: ["plan-approval"]
     artifacts: ["packages/plugins/github/src/ci.ts", "packages/plugins/github/src/trigger.ts", "packages/plugins/github/test/ci.test.ts", "packages/plugins/github/test/ready.test.ts", "packages/plugins/github/test/trigger.test.ts"]
-    status: todo
+    status: doing
 
   - id: settings
     phase: implement
@@ -43,7 +43,7 @@ steps:
     title: "Connection: Actions: Read is needed by the review loop; Settings and the Review entry say so"
     depends_on: ["plan-approval"]
     artifacts: ["packages/plugins/github/src/connection.ts", "packages/shared/src/**", "apps/web/src/routes/settings/GithubConnection.tsx", "apps/web/src/routes/review/**"]
-    status: todo
+    status: doing
 
   - id: review
     phase: verify
