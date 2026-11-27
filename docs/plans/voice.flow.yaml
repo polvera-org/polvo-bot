@@ -80,7 +80,7 @@ steps:
     title: "Ticket 4: `packages/plugins/elevenlabs`: manifest, settings, Set up / Regenerate / Check actions, health, one ElevenLabs agent per Polvo agent, `VoiceControl` service, fake ElevenLabs in `/testing`"
     depends_on: ["voice-listener", "schema"]
     artifacts: ["packages/plugins/elevenlabs/**", "packages/bundles/**"]
-    status: doing
+    status: done
 
   - id: character-contract
     phase: implement
@@ -96,7 +96,7 @@ steps:
     title: "Issue part 2: the composer's microphone records and transcribes through a signed-in route (ElevenLabs speech-to-text, the plugin's key); with the plugin off it says so and links to its settings"
     depends_on: ["plugin-skeleton"]
     artifacts: ["apps/api/src/modules/calls/dictation.routes.ts", "packages/shared/src/calls.ts", "apps/web/src/routes/chat/Composer.tsx", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts", "apps/web/src/routes/chat/DESIGN.md"]
-    status: todo
+    status: doing
 
   - id: talker
     phase: implement
@@ -104,7 +104,7 @@ steps:
     title: "Ticket 5: the talker ported from the spike behind the fake model: `/v1/responses` answers, screen tools, page events, the slow-model guard, a retried turn handled once"
     depends_on: ["fast-model", "plugin-skeleton"]
     artifacts: ["packages/plugins/elevenlabs/src/talker/**", "apps/api/src/modules/calls/voice.routes.ts"]
-    status: todo
+    status: doing
 
   - id: voice-picker
     phase: implement
