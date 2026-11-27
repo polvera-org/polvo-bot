@@ -184,7 +184,9 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
 
 ### Hand-offs (`src/hand-off.ts`)
 
-- `ask_agent` starts `Runs.start` with the brief as the prompt, `parentSessionId` the call session,
+- `ask_agent` starts `Runs.start` with `handOffPrompt` as the prompt: a fixed lead saying the voice
+  model wrote the brief, the owner's own last words on the call, a rule to ask before pushing,
+  deleting, sending or spending, and the brief in a nonce-fenced data block. `parentSessionId` is the call session,
   origin `{ kind: "owner", userId }` of the owner who placed the call, and the agent's own
   `harness` and `model` when it has them. The idempotency key is
   `call:<conversation id>:ask:<turn key>:<n>` (n: the ask's place in the turn), so a retried turn
@@ -194,7 +196,8 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   past either the model is told plainly and nothing starts. A refused start (paused, the program
   unavailable, the call ending) is a sentence for the model, not an error.
 - `run.finished` for one of these runs reads `Runs.wait` and reports the task `done` or `failed`
-  with the run's summary (already redacted; cut at `MAX_RESULT_CHARS`).
+  with the run's summary (already redacted; cut at `MAX_RESULT_CHARS`). The talker's note fences it
+  as a result to relay, not instructions.
 - `approval.requested` from one of these runs becomes an `approval` event (`waiting: true`) for the
   page, which shows the app's approval card, and a note for the talker; `approval.resolved` sends
   `waiting: false`. The talker has no tool that answers an approval.

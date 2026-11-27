@@ -21,6 +21,7 @@ import type {
 
 import type { HandOff, Scope } from "../scope.js";
 import { emit, handOffOnce, type CallState } from "./call.js";
+import { POLVO_DONE_SAID } from "./convert.js";
 import type { TurnFailure } from "./lines.js";
 import { modelRound, type ModelSettings } from "./model.js";
 import {
@@ -39,6 +40,22 @@ export const MAX_TOOL_ROUNDS = 3;
 /** Added to the last read tool result a turn may have. */
 export const LAST_TOOL_ROUND_NOTE =
   "That was your last tool use for this turn: answer the owner now with what you have.";
+/** The most characters of the owner's own words a hand-off's prompt quotes. */
+export const MAX_OWNER_WORDS_CHARS = 600;
+
+/**
+ * The owner's own last words on the call, for a hand-off's prompt: the last two lines the owner
+ * spoke (the page's nudge is not the owner speaking), newest kept when they run past the cap.
+ */
+export function ownerWordsOf(messages: readonly FastModelMessage[]): string {
+  const said = messages
+    .flatMap((m) => (m.role === "user" && m.content !== POLVO_DONE_SAID ? [m.content.trim()] : []))
+    .filter(Boolean)
+    .slice(-2)
+    .join(" ");
+  return said.length > MAX_OWNER_WORDS_CHARS ? `…${said.slice(-(MAX_OWNER_WORDS_CHARS - 1))}` : said;
+}
+
 export const TOOL_ROUNDS_LINE = `This did not run: a turn may use tools in at most ${MAX_TOOL_ROUNDS} rounds. Answer the owner now with what you have.`;
 
 export interface RoundsInput {
@@ -85,7 +102,7 @@ function askAgent(i: RoundsInput, call: FastModelToolCall, nth: number): Promise
       agentId: i.call.live.agentId,
     };
     try {
-      return await i.handOff(ref, { title, brief, turnKey: i.turnKey, nth });
+      return await i.handOff(ref, { title, brief, ownerWords: ownerWordsOf(i.messages), turnKey: i.turnKey, nth });
     } catch (err) {
       i.s.ctx.log.warn({ err, agentId: ref.agentId }, "elevenlabs: a hand-off from a call failed");
       return "The hand-off failed. Tell the owner it did not start, in one sentence.";

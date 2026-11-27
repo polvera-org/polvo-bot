@@ -38,6 +38,8 @@ export interface CallRef {
 export interface HandOffRequest {
   title: string;
   brief: string;
+  /** The owner's own last words on the call, capped (`ownerWordsOf`). Empty: none heard. */
+  ownerWords: string;
   /** The turn's key (see `turnKeyOf`): a retried turn has the same one. */
   turnKey: string;
   /** Which `ask_agent` of the turn this is, from 0. */

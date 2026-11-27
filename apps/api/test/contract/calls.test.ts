@@ -515,7 +515,7 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
   const fastModel = createFakeFastModel({
     reply(req) {
       const note = req.messages.findLast((msg) => msg.role === "system")?.content ?? "";
-      const result = /Result:\n([^\n]+)/.exec(note)?.[1];
+      const result = /<handoff-result-[0-9a-f]+>\n([^\n]+)/.exec(note)?.[1];
       return { text: result ? `It is back: ${result}` : "Still with you." };
     },
   });
@@ -571,6 +571,9 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
     });
     expect(child.run).toMatchObject({ origin: "owner", harness: "claude" });
     expect(m.fake!.runs.at(-1)!.prompt).toContain("Count the open invoices");
+    // Marked as the voice model's brief, with the owner's own words beside it (SF-4).
+    expect(m.fake!.runs.at(-1)!.prompt).toContain("Handed off from a voice call.");
+    expect(m.fake!.runs.at(-1)!.prompt).toContain("«Can you count the open invoices?»");
 
     // The page heard it start and finish.
     await vi.waitFor(() =>
