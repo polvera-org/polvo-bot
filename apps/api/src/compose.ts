@@ -510,7 +510,12 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // the self-test applies (users isolation in the workspace container): elsewhere nothing changes.
   const opsSocket =
     engineConfig.isolation === "users" && engineConfig.workspaceContainer
-      ? createOpsSocket({ socketPath: opsSocketPath(dataDir), isolation, log })
+      ? createOpsSocket({
+          socketPath: opsSocketPath(dataDir),
+          isolation,
+          log,
+          ...(sandcrab ? { sandcrab: sandcrab.status } : {}),
+        })
       : null;
 
   let stopped: Promise<void> | null = null;

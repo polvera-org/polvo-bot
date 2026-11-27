@@ -38,8 +38,11 @@ export type BudgetPatch = z.input<typeof budgetPatch>;
 /** Facts about this install, for Settings › About. */
 export const aboutSchema = z.object({
   version: z.string(),
-  /** `none` = agents run as the current user of this machine (development); `user` = per-space OS users. */
-  isolation: z.enum(["none", "user"]),
+  /**
+   * `none` = agents run as the current user of this machine (development); `user` = per-space OS
+   * users; `sandcrab` = per-space OS users, each harness run in a Sandcrab sandbox of its own.
+   */
+  isolation: z.enum(["none", "user", "sandcrab"]),
   /** Where the server runs, in plain words ("This Mac"). */
   host: z.string(),
   /** True while the app talks to the in-browser demo instead of a server. */
@@ -95,6 +98,20 @@ export const isolationReportSchema = z.object({
     .optional(),
   /** True when the server runs with `POLVO_COMPUTER` on, so the computer lines were asked for. */
   computerOn: z.boolean().optional(),
+  /**
+   * `POLVO_ISOLATION=sandcrab`: the Sandcrab server harness runs start in, as it answered when this
+   * report was read. Absent with `users` or `none`.
+   */
+  sandcrab: z
+    .object({
+      socketPath: z.string(),
+      template: z.string(),
+      reachable: z.boolean(),
+      backend: z.string().nullable(),
+      selftestOk: z.boolean().nullable(),
+      reason: z.string().nullable(),
+    })
+    .optional(),
 });
 export type IsolationReportDto = z.infer<typeof isolationReportSchema>;
 

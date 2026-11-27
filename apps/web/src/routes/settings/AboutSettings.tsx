@@ -35,6 +35,8 @@ export function safetyText(about: About | undefined): string {
   if (about.demo) return "This is demo data in your browser. Nothing is sent anywhere, and no agent really runs.";
   if (about.isolation === "none")
     return "Agents run on this machine as you, with your files, your logins and your network. Nothing keeps them apart. The server was started with POLVO_ISOLATION=none; remove it to run isolated.";
+  if (about.isolation === "sandcrab")
+    return "Each space's agents run as their own user on this machine, kept apart from your files and from each other. Each agent run also starts in a sandbox of its own, a container that sees only the run's folders.";
   return "Each space's agents run as their own user on this machine, kept apart from your files and from each other.";
 }
 

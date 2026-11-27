@@ -196,7 +196,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.get("/api/about", { config: none, schema: { response: { 200: aboutSchema } } }, (): AboutDto => ({
     version: deps.version,
-    isolation: deps.config.isolation === "users" ? "user" : "none",
+    isolation: deps.config.sandcrab ? "sandcrab" : deps.config.isolation === "users" ? "user" : "none",
     host: deps.hostLabel ?? "This computer",
     demo: false,
   }));
@@ -224,7 +224,8 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       const user = userOf(req);
       const claim = await getBootstrap();
       if (claim?.ownerUserId !== user.id) throw new ApiError("forbidden", "Only the owner can see this.");
-      return deps.isolation?.report() ?? ISOLATION_NOT_RUN;
+      const report = deps.isolation?.report() ?? ISOLATION_NOT_RUN;
+      return deps.sandcrab ? { ...report, sandcrab: await deps.sandcrab.status() } : report;
     },
   );
 

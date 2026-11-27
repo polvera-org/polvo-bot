@@ -42,7 +42,7 @@ import { errorMessage } from "@polvo/base";
 import { MASTER_KEY_ENV, createIsolationSelfTest, masterKeyFromEnv, openSecrets } from "@polvo/engine";
 
 import { isWorkspaceContainer, isolationOf, vapidFromEnv } from "../config.js";
-import { askIsolation, opsSocketPath, reportLines } from "./isolation.js";
+import { askIsolation, opsSocketPath, reportLines, sandcrabOk } from "./isolation.js";
 import { createPushNotifier } from "../push/notifier.js";
 import { dbPushStore } from "../push/store.js";
 import { createWebPushSender, generateVapidKeys } from "../push/webpush.js";
@@ -149,8 +149,10 @@ async function present(p: string): Promise<boolean> {
  * environment, not the API's, so POLVO_WORKSPACE (exported by the entrypoint to the API alone) is
  * missing (foundation review m2). Without a socket the local decision stands: where the self-test
  * does not apply (isolation none, or not the workspace container) it says so without asking
- * anyone, since the API opens its socket only where it applies.
- * Exit 0: every line passed. 1: a line failed, or not applicable. 2: no answer.
+ * anyone, since the API opens its socket only where it applies. With POLVO_ISOLATION=sandcrab the
+ * API's answer also says whether its Sandcrab server answers and its template's self-test passed.
+ * Exit 0: every line passed (and the Sandcrab server is fine, when there is one). 1: a line
+ * failed, or not applicable. 2: no answer.
  */
 export async function verify(env: Env, out: Out, o: { timeoutMs?: number } = {}): Promise<number> {
   const dataDir = env.POLVO_DATA_DIR?.trim();
@@ -179,11 +181,12 @@ export async function verify(env: Env, out: Out, o: { timeoutMs?: number } = {})
     out.error(errorMessage(err));
     return 2;
   }
+  const passed = r.passed && sandcrabOk(r);
   for (const l of reportLines(r)) {
-    if (r.passed) out.log(l);
+    if (passed) out.log(l);
     else out.error(l);
   }
-  return r.passed ? 0 : 1;
+  return passed ? 0 : 1;
 }
 
 export const SETTINGS_FILE_WARNING =

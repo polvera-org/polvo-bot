@@ -88,6 +88,10 @@ describe("settings: plain helpers", () => {
       /run on this machine as you.*POLVO_ISOLATION=none/,
     );
     expect(safetyText({ version: "1", isolation: "none", host: "x", demo: true })).toMatch(/demo/i);
+    expect(safetyText({ version: "1", isolation: "user", host: "x", demo: false })).toMatch(/their own user/);
+    expect(safetyText({ version: "1", isolation: "sandcrab", host: "x", demo: false })).toMatch(
+      /their own user.*a sandbox of its own/,
+    );
   });
 });
 

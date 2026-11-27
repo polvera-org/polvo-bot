@@ -46,8 +46,26 @@ function computerReportLines(r: IsolationReport | IsolationReportDto): string[] 
   ];
 }
 
+type SandcrabStatus = NonNullable<IsolationReportDto["sandcrab"]>;
+
+/** The Sandcrab server of a report (`POLVO_ISOLATION=sandcrab`); nothing without one. */
+function sandcrabReportLines(s: SandcrabStatus | undefined): string[] {
+  if (!s) return [];
+  const where = `${s.socketPath}, template ${s.template}`;
+  if (!s.reachable) return [`Sandcrab: NOT REACHABLE (${where}). Harness runs cannot start.`, ...(s.reason ? [`  ${s.reason}`] : [])];
+  const head =
+    s.selftestOk === true && !s.reason
+      ? `Sandcrab: reachable, self-test passed (${s.backend ?? "unknown backend"}; ${where}).`
+      : `Sandcrab: reachable, self-test ${s.selftestOk === false ? "FAILED" : "NOT KNOWN"} (${where}).`;
+  return [head, ...(s.reason ? [`  ${s.reason}`] : [])];
+}
+
+/** The Sandcrab server of a report is fine, or there is none. */
+export const sandcrabOk = (r: Pick<IsolationReportDto, "sandcrab">): boolean =>
+  !r.sandcrab || (r.sandcrab.reachable && r.sandcrab.selftestOk === true && r.sandcrab.reason === null);
+
 /** The lines of a report, for a log or a terminal. */
-export function reportLines(r: IsolationReport | IsolationReportDto): string[] {
+export function reportLines(r: (IsolationReport & Pick<IsolationReportDto, "sandcrab">) | IsolationReportDto): string[] {
   const head =
     r.status === "passed"
       ? `Isolation self-test passed, as uid ${r.probeUid} at ${r.ranAt}.`
@@ -61,6 +79,7 @@ export function reportLines(r: IsolationReport | IsolationReportDto): string[] {
     ...r.lines.map((l) => `  ${l.ok ? "pass" : "FAIL"}  ${l.name}: ${l.reason}`),
     ...(r.reason ? [`  ${r.reason}`] : []),
     ...computerReportLines(r),
+    ...sandcrabReportLines(r.sandcrab),
   ];
 }
 
@@ -108,12 +127,18 @@ export interface OpsSocket {
   close(): Promise<void>;
 }
 
-/** The API's side of `polvo verify`: `POST /isolation/run` tests again; `GET /isolation` reads. */
+/**
+ * The API's side of `polvo verify`: `POST /isolation/run` tests again; `GET /isolation` reads.
+ * `sandcrab`: with `POLVO_ISOLATION=sandcrab`, the server's status, asked at each answer.
+ */
 export function createOpsSocket(o: {
   socketPath: string;
   isolation: IsolationSelfTest;
   log: Pick<Logger, "warn">;
+  sandcrab?: () => Promise<SandcrabStatus>;
 }): OpsSocket {
+  const withSandcrab = async (r: IsolationReport): Promise<IsolationReport & Pick<IsolationReportDto, "sandcrab">> =>
+    o.sandcrab ? { ...r, sandcrab: await o.sandcrab() } : r;
   let server: Server | null = null;
   const answer = (res: ServerResponse, code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json" });
@@ -127,10 +152,15 @@ export function createOpsSocket(o: {
       // A socket left by a process that died: nothing answers on it.
       await rm(o.socketPath, { force: true });
       server = createServer((req, res) => {
-        if (req.url === "/isolation" && req.method === "GET")
-          return answer(res, 200, o.isolation.report());
+        if (req.url === "/isolation" && req.method === "GET") {
+          withSandcrab(o.isolation.report()).then(
+            (r) => answer(res, 200, r),
+            (err: unknown) => answer(res, 500, { error: errorMessage(err) }),
+          );
+          return;
+        }
         if (req.url === "/isolation/run" && req.method === "POST") {
-          o.isolation.run().then(
+          o.isolation.run().then(withSandcrab).then(
             (r) => answer(res, 200, r),
             (err: unknown) => answer(res, 500, { error: errorMessage(err) }),
           );

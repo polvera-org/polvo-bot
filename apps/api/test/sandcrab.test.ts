@@ -19,6 +19,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { compose } from "../src/compose.js";
 import { ConfigError, isolationModeOf, loadConfig } from "../src/config.js";
+import { reportLines, sandcrabOk } from "../src/ops/isolation.js";
 import {
   SANDCRAB_DATA_FOLDERS,
   harnessRunLauncher,
@@ -233,6 +234,26 @@ describe("startSandcrab", () => {
     const runs = await startSandcrab({ settings: SETTINGS, dataDir: "/var/lib/polvo", local: createLocalLauncher(), log: l, startedAt: new Date(), open: () => Promise.resolve({ client }) });
     expect(l.warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("could not list the sandboxes"));
     await runs.close();
+  });
+});
+
+describe("polvo verify's Sandcrab lines", () => {
+  const report = { status: "passed" as const, ran: true, ranAt: "now", passed: true, probeUid: 61001, reason: null, lines: [] };
+  it("says whether the server answers and its self-test passed; a server that does not fails verify", () => {
+    const ok = { socketPath: "/run/s.sock", template: "polvo", reachable: true, backend: "sandcrab:docker", selftestOk: true, reason: null };
+    expect(reportLines({ ...report, sandcrab: ok }).at(-1)).toBe(
+      "Sandcrab: reachable, self-test passed (sandcrab:docker; /run/s.sock, template polvo).",
+    );
+    expect(sandcrabOk({ sandcrab: ok })).toBe(true);
+    const down = { ...ok, reachable: false, backend: null, selftestOk: null, reason: "The Sandcrab server at /run/s.sock did not answer: x" };
+    expect(reportLines({ ...report, sandcrab: down }).slice(-2)).toEqual([
+      "Sandcrab: NOT REACHABLE (/run/s.sock, template polvo). Harness runs cannot start.",
+      "  The Sandcrab server at /run/s.sock did not answer: x",
+    ]);
+    expect(sandcrabOk({ sandcrab: down })).toBe(false);
+    expect(sandcrabOk({ sandcrab: { ...ok, selftestOk: false, reason: "dns-refused failed" } })).toBe(false);
+    expect(sandcrabOk({})).toBe(true);
+    expect(reportLines(report).some((l) => l.startsWith("Sandcrab"))).toBe(false);
   });
 });
 
