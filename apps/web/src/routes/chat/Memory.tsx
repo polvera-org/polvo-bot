@@ -99,7 +99,7 @@ export function MemorySheet({
         title="Memory"
         description={
           data
-            ? `${plural(data.total, "file")} in ${agentName}'s memory. Lines with + were added, lines with − were removed.`
+            ? `This run changed ${plural(data.total, "file")} in ${agentName}'s memory. Lines with + were added, lines with − were removed.`
             : undefined
         }
         footer={

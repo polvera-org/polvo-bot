@@ -19,10 +19,11 @@ const FILE_VERBS: Record<FileStatus, string> = {
   modified: "Edited",
   deleted: "Removed",
   renamed: "Renamed",
-  type_changed: "Changed kind",
+  type_changed: "Replaced",
 };
 
-/** "Edited", "New", "Removed", "Renamed": what happened to a file, as a word. */
+/** "Edited", "New", "Removed", "Renamed", "Replaced" (a file that became a link, or the other way
+    round): what happened to a file, as a word. */
 export const fileVerb = (status: FileStatus): string => FILE_VERBS[status];
 
 /** "notes.md" from "docs/drafts/notes.md"; the folder is shown apart, quieter. */

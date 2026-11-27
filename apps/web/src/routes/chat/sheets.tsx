@@ -43,6 +43,16 @@ import { fileVerb, plural, splitPath, type FileStatus } from "./words";
 
 /* ---- changes, file by file ---- */
 
+/** A patch's lines with their classes. The header git prints before the first `@@` ("diff --git",
+    "--- a/…", "+++ b/…") is quiet like a hunk line: it is not a line added or removed. */
+function patchLines(patch: string): { line: string; className: string }[] {
+  let body = false;
+  return patch.split("\n").map((line) => {
+    if (line.startsWith("@@")) body = true;
+    return { line, className: body ? lineClass(line) : "diff__line diff__line--hunk" };
+  });
+}
+
 function lineClass(line: string): string {
   if (line.startsWith("@@")) return "diff__line diff__line--hunk";
   if (line.startsWith("+")) return "diff__line diff__line--add";
@@ -114,8 +124,8 @@ export function DiffFileView({
           <p className="diff-file__private">{unshown(file)}</p>
         ) : (
           <pre className="diff polvo-scroll">
-            {file.patch.split("\n").map((line, i) => (
-              <span key={i} className={lineClass(line)}>
+            {patchLines(file.patch).map(({ line, className }, i) => (
+              <span key={i} className={className}>
                 {line === "" ? " " : line}
                 {"\n"}
               </span>
