@@ -71,7 +71,7 @@ steps:
     title: "Ticket 6: sessions of kind `call` with harness `polvo-voice`; `parentSessionId` on `Runs.start`; transcript lines as messages; calls kept out of `GET /api/sessions`; deleting a call deletes its children"
     depends_on: ["schema"]
     artifacts: ["packages/kernel/src/services.ts", "packages/engine/src/runs/start.ts", "apps/api/src/modules/sessions/**", "packages/db/src/**"]
-    status: doing
+    status: done
 
   # ---- wave 2 ----
   - id: plugin-skeleton
