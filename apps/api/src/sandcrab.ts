@@ -2,7 +2,9 @@
 // starts in a Sandcrab sandbox of its own, as the space's own uid, through the launcher bound for
 // runs (`bindRunLauncher`). Everything else (git, checks, memory commands, sign-ins, installs,
 // probes, sweeps) stays on the local launcher, and so do the uid pools, the firewall and the
-// holds: `sandcrab` is `users` plus this. Nothing here runs with `users` or `none`.
+// holds: `sandcrab` is `users` plus this. Nothing here runs with `users` or `none`. One addition to
+// the local launcher: a sweep of a space's run user also destroys that uid's sandboxes
+// (`withSandboxSweep`), so a sandbox whose destroy failed never passes for a clear uid.
 //
 // Mount roots come from this file, never from a run: the data folders by name and the harness
 // root read-only (decision Q4), the same list as the server's `[[mount_roots]]`
@@ -24,7 +26,7 @@ import {
 } from "@polvo/launcher-sandcrab";
 import type { Logger } from "pino";
 
-import type { SandcrabSettings } from "./config.js";
+import type { SandcrabSettings, UidRange } from "./config.js";
 
 /**
  * The data folders a run's folders live in, by name: what `enginePaths` (repos, checkouts,
@@ -70,9 +72,37 @@ export function harnessRunLauncher(sandbox: Launcher, local: Launcher): Launcher
   };
 }
 
+/**
+ * `local`, with the sandboxes of a space's run user in its sweep (review m1): a sweep of a uid of
+ * `agentPool` (null: of any run user) destroys that uid's sandboxes too, by `polvo.group`, and is
+ * clear only when both are. A server that does not answer counts as not clear: the engine's guard
+ * (review N2) and purge then refuse, as for a process that would not stop. Every other call, and
+ * the sweep of any other uid (a sandbox slot, the sign-in user), is the local launcher's alone.
+ */
+export function withSandboxSweep(local: Launcher, sandbox: Launcher, agentPool: UidRange | null): Launcher {
+  const isRunUser = (as: LaunchIdentity): boolean => {
+    if (as.kind !== "run" || as.runAs === null) return false;
+    return !agentPool || (as.runAs.uid >= agentPool.first && as.runAs.uid <= agentPool.last);
+  };
+  return {
+    spawn: (spec) => local.spawn(spec),
+    exec: (spec) => local.exec(spec),
+    async sweep(as, o) {
+      if (!isRunUser(as)) return local.sweep(as, o);
+      const sandboxes = await sandbox.sweep(as, o).catch(() => false); // ignore: no answer counts as not clear
+      const processes = await local.sweep(as, o);
+      return sandboxes && processes;
+    },
+    reap: (orphan) => local.reap(orphan),
+    capabilities: () => local.capabilities(),
+  };
+}
+
 export interface SandcrabRuns {
   /** What `bindRunLauncher` gets. */
   launcher: Launcher;
+  /** What `bindLauncher` gets, and the engine: the local launcher with `withSandboxSweep`. */
+  local: Launcher;
   /** The server as it answers now. Never rejects. */
   status: () => Promise<SandcrabServerStatus>;
   /** Destroys this owner's sandboxes and closes the client. Never rejects. */
@@ -84,6 +114,8 @@ export interface StartSandcrabOptions {
   /** The data folder, by its real path (compose resolves it). */
   dataDir: string;
   local: Launcher;
+  /** The space run users' uids, whose sweep also destroys their sandboxes. Default null: every run user. */
+  agentPool?: UidRange | null;
   log: Pick<Logger, "info" | "warn" | "error">;
   /** This process's start: recovery leaves alone what it made itself. */
   startedAt: Date;
@@ -131,6 +163,7 @@ export async function startSandcrab(o: StartSandcrabOptions): Promise<SandcrabRu
   let closed: Promise<void> | null = null;
   return {
     launcher: harnessRunLauncher(sandbox, o.local),
+    local: withSandboxSweep(o.local, sandbox, o.agentPool ?? null),
     status: () => sandcrabStatus(client, settings),
     close() {
       closed ??= (async () => {

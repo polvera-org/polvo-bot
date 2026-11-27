@@ -25,6 +25,7 @@ import {
   harnessRunLauncher,
   sandcrabMountRoots,
   startSandcrab,
+  withSandboxSweep,
 } from "../src/sandcrab.js";
 import { freePort, removeDir, stackEnv, tempDir, throwawayDb } from "./e2e/support/stack.js";
 import { SKIP_MESSAGE, dbReachable } from "./support/world.js";
@@ -138,6 +139,50 @@ describe("harnessRunLauncher", () => {
   });
 });
 
+describe("withSandboxSweep (review m1)", () => {
+  const POOL = { first: 61000, last: 61009 };
+  /** A launcher whose sweep records the uid and answers `clear` (a rejection when null). */
+  function sweeper(name: string, clear: boolean | null) {
+    const swept: string[] = [];
+    const l = recording(name);
+    l.sweep = (as) => {
+      swept.push(as.kind === "run" && as.runAs ? `uid:${as.runAs.uid}` : as.kind);
+      return clear === null ? Promise.reject(new Error("CONNECTION_LOST")) : Promise.resolve(clear);
+    };
+    return { l, swept };
+  }
+
+  it("a space run user's sweep destroys its sandboxes and stops its processes; clear only when both are", async () => {
+    const sandbox = sweeper("sandcrab", true);
+    const local = sweeper("local", true);
+    const l = withSandboxSweep(local.l, sandbox.l, POOL);
+    expect(await l.sweep(runIdentity({ uid: 61001, gid: 61001 }), { graceMs: 0 })).toBe(true);
+    expect(sandbox.swept).toEqual(["uid:61001"]);
+    expect(local.swept).toEqual(["uid:61001"]);
+    expect(await withSandboxSweep(sweeper("local", false).l, sandbox.l, POOL).sweep(runIdentity({ uid: 61001, gid: 61001 }), { graceMs: 0 })).toBe(false);
+    expect(l.capabilities().backend).toBe("local");
+  });
+
+  it("a sandbox left over, or a server that does not answer, is not clear; the local sweep still runs", async () => {
+    for (const answer of [false, null]) {
+      const local = sweeper("local", true);
+      const l = withSandboxSweep(local.l, sweeper("sandcrab", answer).l, POOL);
+      expect(await l.sweep(runIdentity({ uid: 61002, gid: 61002 }), { graceMs: 0 })).toBe(false);
+      expect(local.swept).toEqual(["uid:61002"]);
+    }
+  });
+
+  it("any other uid (a sandbox slot, the sign-in user) and the host sweep locally only", async () => {
+    const sandbox = sweeper("sandcrab", null);
+    const local = sweeper("local", true);
+    const l = withSandboxSweep(local.l, sandbox.l, POOL);
+    expect(await l.sweep(runIdentity({ uid: 62000, gid: 62000 }), { graceMs: 0 })).toBe(true);
+    expect(await l.sweep(HOST, { graceMs: 0 })).toBe(true);
+    expect(sandbox.swept).toEqual([]);
+    expect(local.swept).toEqual(["uid:62000", "host"]);
+  });
+});
+
 const CAPS = {
   backend: "docker",
   hardware_isolated: false,
@@ -220,6 +265,18 @@ describe("startSandcrab", () => {
     expect(calls.closed).toBe(1);
   });
 
+  it("its local launcher's sweep of a run user destroys that uid's sandboxes by label; no answer is not clear", async () => {
+    const { client, calls } = fakeClient();
+    const local = recording("local");
+    const runs = await startSandcrab({ settings: SETTINGS, dataDir: "/var/lib/polvo", local, agentPool: { first: 61000, last: 61009 }, log: log(), startedAt: new Date(), open: () => Promise.resolve({ client }) });
+    const as = runIdentity({ uid: 61003, gid: 61003 });
+    expect(await runs.local.sweep(as, { graceMs: 0 })).toBe(true);
+    expect(calls.byLabel).toEqual([{ "polvo.owner": "polvo-test", "polvo.group": "uid:61003" }]);
+    (client as unknown as { destroyByLabel: () => Promise<never> }).destroyByLabel = () => Promise.reject(new Error("CONNECTION_LOST"));
+    expect(await runs.local.sweep(as, { graceMs: 0 })).toBe(false);
+    await runs.close();
+  });
+
   it("a server it cannot use stops the start with what to check; nothing falls back", async () => {
     const open = () => Promise.reject(new SandcrabStartError("POLVO_ISOLATION=sandcrab: the Sandcrab server at /run/x could not be reached"));
     await expect(
@@ -296,6 +353,7 @@ describe.skipIf(!reachable)("compose", () => {
   it("sandcrab: a space's run starts in a sandbox as the space's uid, with only its folders; every other process stays local", async () => {
     const { env, dataDir, db } = await envFor("sandcrab");
     const { client, calls } = fakeClient();
+    const before = currentLauncher();
     try {
       const c = await compose(loadConfig(env), { env, sandcrabOpen: () => Promise.resolve({ client }) });
       try {
@@ -307,6 +365,9 @@ describe.skipIf(!reachable)("compose", () => {
         const runs = currentRunLauncher();
         expect(runs).not.toBe(currentLauncher());
         expect(currentLauncher().capabilities().backend).toBe("local");
+        // The engine's guard and purge sweep through the launcher that also destroys sandboxes.
+        expect(c.deps.engine.internals.launcher).toBe(currentLauncher());
+        expect(c.deps.sandcrab!.local).toBe(currentLauncher());
         const workdir = path.join(dataDir, "checkouts", "a1b2", "s1");
         mkdirSync(workdir, { recursive: true });
         const h = runs.spawn({
@@ -347,6 +408,7 @@ describe.skipIf(!reachable)("compose", () => {
       // The stop destroyed this owner's sandboxes, closed the client and unbound the run launcher.
       expect(calls.byLabel).toEqual([{ "polvo.owner": "polvo-compose-test" }]);
       expect(calls.closed).toBe(1);
+      expect(currentLauncher()).toBe(before);
       expect(currentRunLauncher()).toBe(currentLauncher());
     } finally {
       await db.drop();
