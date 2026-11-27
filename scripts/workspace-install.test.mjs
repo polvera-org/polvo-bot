@@ -875,7 +875,7 @@ test("M3: a release's own install.sh pins its digest, checks its built-in sums a
   const rel = release(w);
   const stamped = readFileSync(path.join(rel, "install.sh"), "utf8");
   assert.match(stamped, new RegExp(`^DEFAULT_DIGEST=${DIGEST}$`, "m"));
-  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){8}[0-9a-f]{64}:\S+"$/m);
+  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){9}[0-9a-f]{64}:\S+"$/m);
   const [p1, p2] = await ports();
   const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)], {
     cmd: path.join(rel, "install.sh"),
@@ -1137,6 +1137,7 @@ function fakeClone(root, installSh = INSTALL) {
     ...[
       "compose.yaml",
       "compose.postgres.yaml",
+      "compose.voice.yaml",
       "seccomp.json",
       "env.example",
       "postgres.env.example",
@@ -1526,6 +1527,27 @@ async function installed({ postgres = true } = {}) {
 const polvo = (w, args, opts) => run(w, args, { ...opts, cmd: path.join(w.dir, "bin/polvo") });
 const members = (file) =>
   spawnSync("tar", ["-tf", file], { encoding: "utf8" }).stdout.trim().split("\n").sort();
+
+test("the voice listener's port: compose.voice.yaml is named only while polvo.env sets POLVO_VOICE_URL", async () => {
+  const w = await installed({ postgres: false });
+  assert.ok(existsSync(path.join(w.dir, "compose.voice.yaml")), "the installer ships compose.voice.yaml");
+  assert.doesNotMatch(log(w), /compose\.voice\.yaml/);
+  const pe = path.join(w.dir, "polvo.env");
+  writeFileSync(pe, `${readFileSync(pe, "utf8")}POLVO_VOICE_URL=https://my-mac.tail1234.ts.net\n`);
+  let before = log(w).length;
+  let r = polvo(w, ["restart"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    log(w).slice(before),
+    /docker compose --project-directory \S+ -f \S+compose\.yaml -f \S+compose\.voice\.yaml -p \S+ up -d --wait --no-build/,
+  );
+  // Emptied again: the port is not published, so a host where 4440 is taken is unaffected.
+  writeFileSync(pe, readFileSync(pe, "utf8").replace(/^POLVO_VOICE_URL=.*$/m, "POLVO_VOICE_URL="));
+  before = log(w).length;
+  r = polvo(w, ["restart"]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w).slice(before), /compose\.voice\.yaml/);
+});
 
 test("backup: one 0600 archive, no secrets by default; --include-secrets adds exactly two keys", async () => {
   const w = await installed();
