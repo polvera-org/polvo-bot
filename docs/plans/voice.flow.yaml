@@ -39,7 +39,7 @@ steps:
     title: "One migration per backend for all three changes: spend kind `voice`, session kind `call`, agent columns `character_style`, `character_look`, `voice_id`; types, repos, DTO, fakes"
     depends_on: ["plan-approval"]
     artifacts: ["packages/db/drizzle/tenant/**", "packages/db/migrations/sqlite/space/**", "packages/db/src/types.ts", "packages/db/src/repos/agents.ts", "packages/db/src/testing.ts", "packages/shared/src/agents.ts", "apps/api/src/dto/map.ts", "packages/kernel/src/services.ts"]
-    status: doing
+    status: done
 
   - id: character-move
     phase: implement
@@ -63,7 +63,7 @@ steps:
     title: "Ticket 2: streaming chat client in `@polvo/router` (port of the spike's upstream.mjs); `FastModel` kernel service provided by the host; spend recorded as `voice`"
     depends_on: ["schema"]
     artifacts: ["packages/router/src/**", "packages/kernel/src/services.ts", "apps/api/src/compose/**"]
-    status: todo
+    status: doing
 
   - id: call-sessions
     phase: implement
@@ -71,7 +71,7 @@ steps:
     title: "Ticket 6: sessions of kind `call` with harness `polvo-voice`; `parentSessionId` on `Runs.start`; transcript lines as messages; calls kept out of `GET /api/sessions`; deleting a call deletes its children"
     depends_on: ["schema"]
     artifacts: ["packages/kernel/src/services.ts", "packages/engine/src/runs/start.ts", "apps/api/src/modules/sessions/**", "packages/db/src/**"]
-    status: todo
+    status: doing
 
   # ---- wave 2 ----
   - id: plugin-skeleton
