@@ -12,6 +12,7 @@
 //     tool before saying anything this turn, the talker says LOOKUP_LINE first: a fixed line.
 //   - A round's read tools that take longer than READ_TOOL_TIMEOUT_MS end the turn with
 //     SLOW_TOOL_LINE; their late results are dropped.
+import { clip } from "@polvo/base";
 import type {
   FastModelMessage,
   FastModelService,
@@ -56,6 +57,9 @@ export function ownerWordsOf(messages: readonly FastModelMessage[]): string {
   return said.length > MAX_OWNER_WORDS_CHARS ? `…${said.slice(-(MAX_OWNER_WORDS_CHARS - 1))}` : said;
 }
 
+/** The longest title of work handed off (it becomes the run's session title). */
+export const MAX_TITLE_CHARS = 80;
+
 export const TOOL_ROUNDS_LINE = `This did not run: a turn may use tools in at most ${MAX_TOOL_ROUNDS} rounds. Answer the owner now with what you have.`;
 
 export interface RoundsInput {
@@ -92,7 +96,7 @@ const text = (v: unknown, fallback: string) =>
 /** `ask_agent`: started once per turn key and ask, whatever the retries. */
 function askAgent(i: RoundsInput, call: FastModelToolCall, nth: number): Promise<string> {
   const args = argsOf(call.arguments);
-  const title = text(args.title, "Work from the call");
+  const title = clip(text(args.title, "Work from the call"), MAX_TITLE_CHARS);
   const brief = text(args.brief, title);
   return handOffOnce(i.call, `${i.turnKey}:${nth}`, async () => {
     i.call.done.push(`called ask_agent for "${title}"`);

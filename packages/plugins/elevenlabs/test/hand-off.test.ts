@@ -110,6 +110,13 @@ describe("ask_agent starts a run under the call session", () => {
     expect(key).toMatch(/:0$/);
   });
 
+  it("a long title is cut to 80 characters", async () => {
+    const { fake, runs } = await live();
+    fake.push(ask("t".repeat(300)), { text: "On it." });
+    await conversation(env, CONV).say("Do it");
+    expect(runs.started[0]!.input.title).toBe(`${"t".repeat(79)}…`);
+  });
+
   it("two asks in one turn are two runs with their own keys", async () => {
     const { fake, runs } = await live();
     fake.push({ toolCalls: [...ask("One").toolCalls!, ...ask("Two").toolCalls!] }, { text: "Both started." });
