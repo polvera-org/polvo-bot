@@ -245,7 +245,8 @@ export interface BudgetService {
   record(
     space: SpaceRef,
     entry: {
-      kind: "router" | "assist" | "node";
+      /** `voice`: a voice call's fast model. */
+      kind: "router" | "assist" | "node" | "voice";
       microusd: number;
       estimated: boolean;
       ref?: string;
