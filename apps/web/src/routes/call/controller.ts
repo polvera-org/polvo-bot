@@ -1,0 +1,291 @@
+// One call, from the Call button to the hang-up, outside React: it starts the call on the server,
+// follows its events, joins the voice, and keeps what the screen shows. The screen subscribes to
+// it (`useSyncExternalStore`) and calls its methods; nothing here draws.
+import type { CallTaskState } from "@polvo/shared";
+
+import {
+  ApiError,
+  CallVoiceError,
+  callRefusalOf,
+  endCall,
+  getDictationStatus,
+  startCall,
+  subscribeCallEvents,
+  type CallAgent,
+  type CallEvent,
+  type CallStarted,
+  type CallVoiceLink,
+  type CallVoiceStart,
+} from "../../api";
+import type { CallLine } from "./Transcript";
+import {
+  EMPTY_DECK,
+  closeCard,
+  screenTools,
+  type CallNow,
+  type CallProblem,
+  type Deck,
+} from "./state";
+
+export type CallPhase = "starting" | "connecting" | "live" | "over";
+
+/** Work the agent took on during the call, as the call's events tell it. */
+export interface CallTask {
+  id: string;
+  title: string;
+  state: CallTaskState;
+}
+
+export interface CallView {
+  phase: CallPhase;
+  /** The agent as the server answered the start (null until then). */
+  agent: CallAgent | null;
+  now: CallNow;
+  lines: CallLine[];
+  tasks: CallTask[];
+  deck: Deck;
+  /** Why the call is over, when the owner did not hang up. */
+  problem: CallProblem | null;
+}
+
+export interface CallDeps {
+  start: (input: { agentId: string; threadId?: string }) => Promise<CallStarted>;
+  end: (callId: string, o?: { keepalive?: boolean }) => Promise<void>;
+  follow: typeof subscribeCallEvents;
+  voice: (start: CallVoiceStart) => Promise<CallVoiceLink>;
+  /** Whether calls are still on in the space (asked when the server ends a call). */
+  callsOn: () => Promise<boolean>;
+}
+
+export const realCallDeps = (voice: CallDeps["voice"]): CallDeps => ({
+  start: startCall,
+  end: endCall,
+  follow: subscribeCallEvents,
+  voice,
+  callsOn: async () => (await getDictationStatus()).calls,
+});
+
+const QUIET: CallNow = { connected: false, speaking: false, thinking: false, muted: false };
+
+/** The words for a start the server turned down. */
+function startProblem(err: unknown): CallProblem {
+  const reason = callRefusalOf(err);
+  if (reason && err instanceof ApiError) return { kind: "refused", reason, message: err.message };
+  if (err instanceof ApiError && err.status === 404)
+    return { kind: "start_failed", message: "That agent was not found." };
+  if (err instanceof ApiError && err.status < 500)
+    return { kind: "start_failed", message: err.message };
+  if (err instanceof ApiError && err.code === "upstream_error")
+    return { kind: "start_failed", message: err.message };
+  return {
+    kind: "start_failed",
+    message: "Polvo could not start the call. Try again in a minute.",
+  };
+}
+
+/** Arrow-typed members: the screen hands them around unbound (`onClick={call.closeAll}`). */
+export interface CallController {
+  view: () => CallView;
+  subscribe: (fn: () => void) => () => void;
+  start: () => void;
+  setMuted: (muted: boolean) => void;
+  /** The owner hangs up (`keepalive`: the tab is closing). A second time does nothing. */
+  hangUp: (o?: { keepalive?: boolean }) => void;
+  bringToFront: (cardId: string) => void;
+  closeCard: (cardId: string) => void;
+  closeAll: () => void;
+  /** How loud the agent is now, 0 to 1. */
+  level: () => number;
+  /** The call's id once started (null before). */
+  callId: () => string | null;
+}
+
+export function createCallController(o: {
+  agentId: string;
+  threadId?: string | null;
+  deps: CallDeps;
+}): CallController {
+  const { deps } = o;
+  let view: CallView = {
+    phase: "starting",
+    agent: null,
+    now: QUIET,
+    lines: [],
+    tasks: [],
+    deck: EMPTY_DECK,
+    problem: null,
+  };
+  const listeners = new Set<() => void>();
+  let started: CallStarted | null = null;
+  let link: CallVoiceLink | null = null;
+  let unfollow: (() => void) | null = null;
+  let begun = false;
+  let lineId = 0;
+  let cardId = 0;
+  let warnedId = false;
+
+  const set = (patch: Partial<CallView>) => {
+    view = { ...view, ...patch };
+    for (const l of listeners) l();
+  };
+  const setNow = (patch: Partial<CallNow>) => set({ now: { ...view.now, ...patch } });
+  const over = () => view.phase === "over";
+
+  /** Lets go of the voice and the stream. `tell`: hang up on the server too. */
+  function stop(tell: boolean, keepalive = false) {
+    link?.end();
+    unfollow?.();
+    unfollow = null;
+    if (tell && started)
+      deps.end(started.callId, keepalive ? { keepalive: true } : {}).catch((err: unknown) => {
+        console.warn("[call] the hang-up did not reach Polvo:", err);
+      });
+  }
+
+  function finish(problem: CallProblem | null, tell = true) {
+    if (over()) return;
+    set({
+      phase: "over",
+      problem,
+      now: { ...view.now, connected: false, speaking: false, thinking: false },
+    });
+    stop(tell);
+  }
+
+  function onEvent(e: CallEvent) {
+    if (over()) return;
+    switch (e.type) {
+      case "thinking":
+        if (!view.now.speaking) setNow({ thinking: true });
+        return;
+      case "task": {
+        const tasks = view.tasks.some((t) => t.id === e.id)
+          ? view.tasks.map((t) => (t.id === e.id ? { ...t, state: e.state, title: e.title } : t))
+          : [...view.tasks, { id: e.id, title: e.title, state: e.state }];
+        set({ tasks });
+        // Back while the agent is quiet: let it say so now rather than at the owner's next turn.
+        if (e.state !== "running" && !view.now.speaking) link?.nudge();
+        return;
+      }
+      case "ended":
+        // Ended on Polvo's side: switched off, or the server hung it up.
+        void deps.callsOn().then(
+          (on) => finish(on ? { kind: "ended" } : { kind: "calls_off" }, false),
+          () => finish({ kind: "ended" }, false),
+        );
+        return;
+      default:
+        return;
+    }
+  }
+
+  async function begin() {
+    let call: CallStarted;
+    try {
+      call = await deps.start({
+        agentId: o.agentId,
+        ...(o.threadId ? { threadId: o.threadId } : {}),
+      });
+    } catch (err) {
+      finish(startProblem(err), false);
+      return;
+    }
+    started = call;
+    if (over()) {
+      // Left while it was starting.
+      stop(true, true);
+      return;
+    }
+    set({ phase: "connecting", agent: call.agent });
+    unfollow = deps.follow(call.callId, {
+      onEvent,
+      onEnd: (why) => {
+        if (why === "lost") finish({ kind: "connection_lost" });
+      },
+    });
+    const clientTools = screenTools({
+      deck: () => view.deck,
+      setDeck: (deck) => {
+        if (!over()) set({ deck });
+      },
+      newId: () => `card-${++cardId}`,
+    });
+    try {
+      link = await deps.voice({
+        callId: call.callId,
+        conversationId: call.conversationId,
+        token: call.token,
+        clientTools,
+        events: {
+          onConnect(id) {
+            if (id && id !== call.conversationId && !warnedId) {
+              warnedId = true;
+              console.warn(
+                `[call] the voice service says this is conversation ${id}; Polvo started ${call.conversationId}, and Polvo's is the one that counts.`,
+              );
+            }
+            if (!over()) set({ phase: "live", now: { ...view.now, connected: true } });
+          },
+          onMode(mode) {
+            if (over()) return;
+            setNow(mode === "speaking" ? { speaking: true, thinking: false } : { speaking: false });
+          },
+          onLine(role, text) {
+            if (over()) return;
+            set({ lines: [...view.lines, { id: ++lineId, role, text }] });
+          },
+          onDisconnect(why) {
+            finish(why === "agent" ? { kind: "agent_ended" } : { kind: "connection_lost" });
+          },
+        },
+      });
+    } catch (err) {
+      const mic = err instanceof CallVoiceError && err.code === "mic_denied";
+      finish(
+        mic
+          ? { kind: "mic_denied" }
+          : { kind: "start_failed", message: "The call could not connect. Try again." },
+      );
+      return;
+    }
+    if (over()) {
+      link.end();
+      return;
+    }
+    if (view.now.muted) link.setMuted(true);
+  }
+
+  return {
+    view: () => view,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    start() {
+      if (begun) return;
+      begun = true;
+      void begin();
+    },
+    setMuted(muted) {
+      if (over()) return;
+      link?.setMuted(muted);
+      setNow({ muted });
+    },
+    hangUp(h = {}) {
+      if (over()) return;
+      set({ phase: "over", problem: null });
+      stop(true, h.keepalive === true);
+    },
+    bringToFront(id) {
+      set({ deck: { ...view.deck, front: id } });
+    },
+    closeCard(id) {
+      set({ deck: closeCard(view.deck, id) });
+    },
+    closeAll() {
+      set({ deck: EMPTY_DECK });
+    },
+    level: () => (link && view.now.speaking ? link.level() : 0),
+    callId: () => started?.callId ?? null,
+  };
+}

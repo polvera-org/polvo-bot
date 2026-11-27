@@ -2,19 +2,40 @@
 // reach the Voice calls plugin (`elevenlabs`). The plugin keeps the ElevenLabs API key; nothing
 // here sees it.
 //
-//   GET /api/calls/voices   the account's voices, for the agent editor's picker
+//   GET  /api/calls/voices      the account's voices, for the agent editor's picker
+//   POST /api/calls             starts a call: a conversation token, the call session, the live call
+//   GET  /api/calls/:id/events  the call screen's event stream (SSE of `CallEvent`, ends after `ended`)
+//   POST /api/calls/:id/end     hang-up; a second one changes nothing
 //
-// The call itself (start, events, tool results, hang-up, the list) comes next, in this file.
+// A call is followed and ended only by the owner who placed it; anyone else gets the same 404 as
+// for a call that does not exist. The transcript is written by the plugin's talker as the call
+// runs (it hears both sides), not sent by the page. A call the page lost (a closed tab) is ended
+// by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls.
+//
 // Dictation is `dictation.routes.ts`; ElevenLabs' own route is `voice.routes.ts`, on the voice
 // listener.
-import { getPluginState } from "@polvo/db";
-import type { SpaceRef } from "@polvo/kernel";
-import { callVoicesSchema, type CallVoice, type CallVoices } from "@polvo/shared";
+import { getAgent, getCurrentSegment, getPluginState, getSession, getThread } from "@polvo/db";
+import { Audit, type Author, type SpaceRef } from "@polvo/kernel";
+import {
+  MAX_LIVE_CALLS,
+  callStartInput,
+  callStartSchema,
+  callVoicesSchema,
+  type CallEvent,
+  type CallRefusal,
+  type CallStarted,
+  type CallVoice,
+  type CallVoices,
+} from "@polvo/shared";
+import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
-import { spaceOf } from "../../http/context.js";
-import { ELEVENLABS_PLUGIN_ID } from "../../plugins/registry.js";
+import { spaceOf, userOf } from "../../http/context.js";
+import { ApiError, conflict, notFound } from "../../http/errors.js";
+import { streamEvents } from "../../http/sse.js";
+import { ELEVENLABS_PLUGIN_ID, isElevenLabsError, type ElevenLabsControlService } from "../../plugins/registry.js";
+import { CALL_REAPER, createLiveCalls, type LiveCallEntry, type ReapReason } from "./live-calls.js";
 import { availabilityOf, controlOf, pluginErrorOf, refusal, type PluginWords } from "./voice-plugin.js";
 
 /** What the voice list says when it cannot be read. */
@@ -24,6 +45,19 @@ const VOICES_WORDS: PluginWords = {
   rejected: "ElevenLabs could not list the voices. Try again.",
   failed: "ElevenLabs could not list the voices. Try again.",
 };
+
+/** What starting a call says when ElevenLabs fails. */
+const CALL_WORDS: PluginWords = {
+  off: "Calls need the Voice calls plugin. Switch it on in its settings.",
+  no_api_key: "Calls need an ElevenLabs API key. Add it in the Voice calls plugin's settings.",
+  rejected: "ElevenLabs would not start the call. Try again, or press Check in the Voice calls plugin's settings.",
+  failed: "ElevenLabs could not start the call. Try again in a minute.",
+};
+
+const NO_CALL = "That call was not found.";
+const idParam = z.object({ id: z.uuid() });
+
+const callRefusal = (reason: CallRefusal, message: string): ApiError => conflict(message, { reason });
 
 /** The plugin's Default voice setting, or null when it is empty. */
 async function defaultVoiceOf(space: SpaceRef): Promise<string | null> {
@@ -65,8 +99,206 @@ async function voicesOf(deps: ApiDeps, space: SpaceRef): Promise<CallVoices> {
   }
 }
 
+/** The plugin, on with calls switched on in this space; else the refusal in plain words. */
+async function callsControl(deps: ApiDeps, space: SpaceRef): Promise<ElevenLabsControlService> {
+  const control = controlOf(deps);
+  if (!control) throw callRefusal("calls_off", CALL_WORDS.off);
+  let status: Awaited<ReturnType<ElevenLabsControlService["status"]>>;
+  try {
+    status = await control.status(space);
+  } catch (err) {
+    if (isElevenLabsError(err, "off")) throw callRefusal("calls_off", CALL_WORDS.off);
+    throw err;
+  }
+  if (!status.apiKeySaved) throw callRefusal("calls_off", CALL_WORDS.no_api_key);
+  if (!status.callsOn)
+    throw callRefusal(
+      "calls_off",
+      status.callsLockedBecause
+        ? `Calls are off: ${status.callsLockedBecause}`
+        : "Calls are off in this space. Switch on Calls on in the Voice calls plugin's settings.",
+    );
+  return control;
+}
+
+/** The plugin's failure in plain words; what it cannot do yet is a 409 with its own message. */
+function startErrorOf(err: unknown): unknown {
+  if (isElevenLabsError(err, "unknown_agent")) return notFound("That agent");
+  if (isElevenLabsError(err, "not_set_up") || isElevenLabsError(err, "no_voice_url") || isElevenLabsError(err, "no_voice"))
+    return callRefusal("calls_off", err.message);
+  return pluginErrorOf(err, CALL_WORDS) ?? err;
+}
+
+/** The owner a call session was placed by, from its origin. */
+function placedBy(originRef: unknown): string | null {
+  const parsed = z.object({ userId: z.string() }).safeParse(originRef);
+  return parsed.success ? parsed.data.userId : null;
+}
+
 export function callsRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps } = ctx;
+  const audit = (space: SpaceRef, row: { actor: Author; action: string; target: string; detail: Record<string, unknown> }) =>
+    deps.kernel.services.maybe(Audit)?.write(space, row) ?? Promise.resolve();
+
+  /** Ends a live call everywhere: the plugin (its streams hear `ended`), the session, the audit row. */
+  async function endLive(e: LiveCallEntry, actor: Author, by: "owner" | ReapReason | "shutdown"): Promise<void> {
+    if (!live.remove(e.callId)) return;
+    controlOf(deps)?.endCall(e.space, e.conversationId);
+    await deps.engine.sessions.endCall(e.space, e.callId);
+    await audit(e.space, {
+      actor,
+      action: "call.ended",
+      target: e.callId,
+      detail: { conversationId: e.conversationId, agentId: e.agentId, by, seconds: Math.round((Date.now() - e.startedAt) / 1000) },
+    });
+  }
+
+  const live = createLiveCalls({
+    timings: { ...CALL_REAPER, ...ctx.callReaper },
+    now: () => Date.now(),
+    lastTurn(e) {
+      try {
+        const call = controlOf(deps)?.liveCall(e.space, e.conversationId);
+        return call ? (call.lastTurnAt?.getTime() ?? null) : undefined;
+      } catch (err) {
+        // The plugin is off in the space: the call is not live there any more.
+        if (isElevenLabsError(err, "off")) return undefined;
+        throw err;
+      }
+    },
+    async reap(e, why) {
+      try {
+        await endLive(e, { kind: "system" }, why);
+        deps.log.info({ spaceId: e.space.id, callId: e.callId, why }, "calls: ended a call the page no longer follows");
+      } catch (err) {
+        deps.log.warn({ err, spaceId: e.space.id, callId: e.callId }, "calls: could not end an abandoned call");
+      }
+    },
+  });
+  live.start();
+  // Starts not yet live, per space, so two at once cannot both take the last place.
+  const starting = new Map<string, number>();
+  app.addHook("onClose", async () => {
+    live.stop();
+    for (const e of live.all()) {
+      await endLive(e, { kind: "system" }, "shutdown").catch((err: unknown) => {
+        deps.log.warn({ err, callId: e.callId }, "calls: could not end a call at shutdown");
+      });
+    }
+  });
 
   app.get("/api/calls/voices", { schema: { response: { 200: callVoicesSchema } } }, (req) => voicesOf(deps, spaceOf(req)));
+
+  app.post("/api/calls", { schema: { body: callStartInput, response: { 201: callStartSchema } } }, async (req, reply) => {
+    const space = spaceOf(req);
+    const user = userOf(req);
+    const control = await callsControl(deps, space);
+
+    const agent = await getAgent(space, req.body.agentId);
+    if (!agent || agent.deletedAt) throw notFound("That agent");
+    if (!agent.directChat)
+      throw callRefusal("no_direct_chat", `${agent.name} only takes work from other agents, so it cannot be called.`);
+    if (agent.pausedAt) throw callRefusal("paused", `${agent.name} is paused. Resume it on its page, then call again.`);
+    let chatSummary: string | undefined;
+    if (req.body.threadId) {
+      const thread = await getThread(space, req.body.threadId);
+      if (!thread || thread.agentId !== agent.id) throw notFound("That chat");
+      chatSummary = (await getCurrentSegment(space, thread.id))?.summary?.trim() || undefined;
+    }
+
+    const held = starting.get(space.id) ?? 0;
+    if (live.countIn(space.id) + held >= MAX_LIVE_CALLS)
+      throw callRefusal("too_many_calls", `This space already has ${MAX_LIVE_CALLS} calls going. Hang up one first.`);
+    starting.set(space.id, held + 1);
+
+    // Each step undoes the ones before it when a later one fails: no live call, open session or
+    // place in the cap is left behind.
+    let sessionId: string | null = null;
+    let conversationId: string | null = null;
+    try {
+      let token: { token: string; conversationId: string };
+      try {
+        token = await control.conversationToken(space, agent.id);
+      } catch (err) {
+        throw startErrorOf(err);
+      }
+      sessionId = (await deps.engine.sessions.createCall(space, { agentId: agent.id, userId: user.id })).sessionId;
+      control.registerCall(space, {
+        conversationId: token.conversationId,
+        agentId: agent.id,
+        sessionId,
+        userId: user.id,
+        ...(chatSummary ? { chatSummary } : {}),
+      });
+      conversationId = token.conversationId;
+      live.add({ space, callId: sessionId, conversationId, agentId: agent.id, userId: user.id, startedAt: Date.now() });
+      await audit(space, {
+        actor: { kind: "owner", userId: user.id },
+        action: "call.started",
+        target: sessionId,
+        detail: { conversationId, agentId: agent.id, fromChat: req.body.threadId ?? null },
+      });
+      const started: CallStarted = {
+        callId: sessionId,
+        conversationId,
+        token: token.token,
+        agent: {
+          id: agent.id,
+          name: agent.name,
+          avatarSeed: agent.avatarSeed,
+          characterStyle: agent.characterStyle,
+          characterLook: agent.characterLook,
+        },
+      };
+      return await reply.code(201).send(started);
+    } catch (err) {
+      if (sessionId) live.remove(sessionId);
+      if (conversationId) control.endCall(space, conversationId);
+      if (sessionId)
+        await deps.engine.sessions.endCall(space, sessionId).catch((undo: unknown) => {
+          req.log.warn({ err: undo, sessionId }, "calls: could not end the session of a call that failed to start");
+        });
+      throw err;
+    } finally {
+      const left = (starting.get(space.id) ?? 1) - 1;
+      if (left > 0) starting.set(space.id, left);
+      else starting.delete(space.id);
+    }
+  });
+
+  app.get("/api/calls/:id/events", { config: { sse: true }, schema: { params: idParam } }, async (req, reply) => {
+    const space = spaceOf(req);
+    const e = live.get(req.params.id);
+    if (!e || e.space.id !== space.id || e.userId !== userOf(req).id) throw new ApiError("not_found", NO_CALL);
+    let feed: AsyncIterable<CallEvent> | null = null;
+    try {
+      feed = controlOf(deps)?.events(space, e.conversationId) ?? null;
+    } catch (err) {
+      if (!isElevenLabsError(err, "off")) throw err;
+    }
+    if (!feed) throw new ApiError("not_found", NO_CALL);
+    const unwatch = live.watch(e.callId);
+    await streamEvents(req, reply, feed, {
+      last: (event) => event.type === "ended",
+      onClose: unwatch,
+      heartbeatMs: ctx.sseHeartbeatMs,
+    });
+  });
+
+  app.post("/api/calls/:id/end", { schema: { params: idParam } }, async (req, reply) => {
+    const space = spaceOf(req);
+    const user = userOf(req);
+    const e = live.get(req.params.id);
+    if (e) {
+      if (e.space.id !== space.id || e.userId !== user.id) throw new ApiError("not_found", NO_CALL);
+      await endLive(e, { kind: "owner", userId: user.id }, "owner");
+      return reply.code(204).send();
+    }
+    // Not live (ended already, or this process restarted): the same answer for its owner, and the
+    // session is made sure to be ended.
+    const session = await getSession(space, req.params.id);
+    if (session?.kind !== "call" || placedBy(session.originRef) !== user.id) throw new ApiError("not_found", NO_CALL);
+    if (!session.endedAt) await deps.engine.sessions.endCall(space, session.id);
+    return reply.code(204).send();
+  });
 }

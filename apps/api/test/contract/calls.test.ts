@@ -4,22 +4,44 @@
 // and `plugins.ts` and `agents.ts` to switch the plugin, save its key and change an agent's voice).
 // Every answer is parsed with the shared schemas. No test reaches ElevenLabs.
 //
+// The call itself (start, its event stream, hang-up, the reaper) runs the real plugin on the fake
+// ElevenLabs and the kernel's fake fast model: a turn comes in over the real voice listener, with
+// the voice key and conversation header, the way ElevenLabs sends it.
+//
 // An agent's voice reaches its ElevenLabs agent lazily: the agents route knows nothing of the
 // plugin, and the plugin's `ensureAgent` runs before every conversation token, sending the agent
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { getSpace } from "@polvo/db";
-import type { SpaceRef } from "@polvo/kernel";
-import { createFakeElevenLabs, type FakeElevenLabs } from "@polvo/plugin-elevenlabs/testing";
-import { agentSchema, callVoicesSchema, dictationRefusalSchema } from "@polvo/shared";
-import type { AgentCreateInput, AgentPatch, PluginActionResult, PluginPatchInput } from "@polvo/shared";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { addMember, getSpace, listAudit } from "@polvo/db";
+import { createTestUser } from "@polvo/db/testing";
+import { Audit, type SpaceRef } from "@polvo/kernel";
+import { createFakeFastModel, type FakeFastModel } from "@polvo/kernel/testing";
+import { createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
+import {
+  FAKE_VOICE_URL,
+  createFakeConversation,
+  createFakeElevenLabs,
+  overHttp,
+  type FakeElevenLabs,
+} from "@polvo/plugin-elevenlabs/testing";
+import {
+  MAX_LIVE_CALLS,
+  agentSchema,
+  callEventSchema,
+  callRefusalSchema,
+  callStartSchema,
+  callVoicesSchema,
+  dictationRefusalSchema,
+} from "@polvo/shared";
+import type { AgentCreateInput, AgentPatch, CallEvent, CallStartInput, PluginActionResult, PluginPatchInput } from "@polvo/shared";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import type { CallReaperTimings } from "../../src/modules/calls/live-calls.js";
 import { ElevenLabsControl } from "../../src/plugins/registry.js";
 import { spaceRefOf } from "../../src/spaces.js";
-import { SKIP_MESSAGE, dbReachable } from "../e2e/support/stack.js";
+import { Client, SKIP_MESSAGE, dbReachable } from "../e2e/support/stack.js";
 import { refusal, startManage } from "./support/manage.js";
 import type { Manage } from "./support/manage.js";
 
@@ -213,5 +235,310 @@ describe.skipIf(!reachable)("calls contract (web client against the composed ser
       expect(voiceOnElevenLabs(t.elevenAgentId)).toBe("voice_adam");
       expect(fake.calls("PATCH", `/v1/convai/agents/${t.elevenAgentId}`)).toHaveLength(2);
     });
+  });
+});
+
+/* ---- the call itself (voice calls plan §8) ---- */
+
+interface CallClient {
+  startCall(input: CallStartInput): Promise<unknown>;
+  endCall(callId: string, o?: { keepalive?: boolean }): Promise<void>;
+  callRefusalOf(err: unknown): string | null;
+}
+interface ProfileClient {
+  setAgentPaused(id: string, body: { paused: boolean }): Promise<unknown>;
+}
+
+/** A call's event stream as the browser reads it, frame by frame, until the server closes it. */
+interface Followed {
+  status: number;
+  events: CallEvent[];
+  /** Resolves when the server ends the stream. */
+  closed: Promise<void>;
+  /** Stops reading (the tab closed). */
+  close(): void;
+}
+
+/** Everything the voice calls plugin needs to say yes, against the fake ElevenLabs. */
+async function callsReady(o: { fake: FakeElevenLabs; plugins: PluginsClient; apiKey: string }): Promise<string> {
+  await o.plugins.updatePlugin("elevenlabs", { enabled: true, secrets: { apiKey: o.apiKey } });
+  expect((await o.plugins.runPluginAction("elevenlabs", "setUp")).ok).toBe(true);
+  expect((await o.plugins.runPluginAction("elevenlabs", "check")).ok).toBe(true);
+  // Agents speak with the plugin's default voice unless they chose one.
+  await o.plugins.updatePlugin("elevenlabs", { config: { calls: true, defaultVoice: "voice_adam" } });
+  // The voice key, as ElevenLabs keeps it in the workspace secret Set up made.
+  return [...o.fake.secrets.values()].at(-1)!.value;
+}
+
+/** Calls the plugin up with the real plugin on the fake ElevenLabs and the fake fast model. */
+async function startCallStack(o: { fake: FakeElevenLabs; fastModel: FakeFastModel; callReaper?: Partial<CallReaperTimings> }) {
+  return startManage({
+    mode: "fake",
+    env: { POLVO_VOICE_URL: FAKE_VOICE_URL, POLVO_VOICE_PORT: "0" },
+    voicePlugin: createElevenLabsPlugin({ apiBase: o.fake.apiBase, fastModel: o.fastModel }),
+    ...(o.callReaper ? { callReaper: o.callReaper } : {}),
+  });
+}
+
+async function follow(api: string, spaceId: string, callId: string, cookie: string): Promise<Followed> {
+  const ac = new AbortController();
+  const res = await fetch(new URL(`/api/calls/${callId}/events?space=${spaceId}`, api), {
+    headers: { cookie, accept: "text/event-stream" },
+    signal: ac.signal,
+  });
+  const events: CallEvent[] = [];
+  if (!res.ok || !res.body) {
+    await res.text();
+    return { status: res.status, events, closed: Promise.resolve(), close: () => undefined };
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const closed = (async () => {
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buf += decoder.decode(value, { stream: true });
+        let cut: number;
+        while ((cut = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, cut);
+          buf = buf.slice(cut + 2);
+          const data = frame.split("\n").find((l) => l.startsWith("data: "));
+          if (data) events.push(callEventSchema.parse(JSON.parse(data.slice(6))));
+        }
+      }
+    } catch {
+      // aborted: the test closed it
+    }
+  })();
+  return { status: res.status, events, closed, close: () => ac.abort() };
+}
+
+describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake ElevenLabs, fake fast model)", () => {
+  let fake: FakeElevenLabs;
+  const fastModel = createFakeFastModel();
+  let m: Manage;
+  let web: CallClient;
+  let plugins: PluginsClient;
+  let agents: AgentsClient;
+  let profile: ProfileClient;
+  let space: SpaceRef;
+  let agentId = "";
+  let voiceKey = "";
+  const control = () => m.composed.kernel.services.get(ElevenLabsControl);
+  const started = (v: unknown) => callStartSchema.parse(v);
+  const sessionOf = async (callId: string) => (await m.composed.engine.sessions.getCall(space, callId))!;
+
+  beforeAll(async () => {
+    fake = await createFakeElevenLabs();
+    m = await startCallStack({ fake, fastModel });
+    web = await m.web<CallClient>("api/calls.ts");
+    plugins = await m.web<PluginsClient>("api/plugins.ts");
+    agents = await m.web<AgentsClient>("api/agents.ts");
+    profile = await m.web<ProfileClient>("api/agentProfile.ts");
+    space = spaceRefOf((await getSpace(m.spaceId))!);
+    agentId = agentSchema.parse(await agents.createAgent({ name: "Caller", job: "Answers the phone" })).id;
+  });
+  afterAll(async () => {
+    await m?.stop();
+    await fake?.close();
+  });
+
+  const refusedFor = async (p: Promise<unknown>, reason: string) => {
+    const err = await refusal(p);
+    expect(err.status).toBe(409);
+    expect(callRefusalSchema.parse(err.details)).toEqual({ reason });
+    expect(web.callRefusalOf(err)).toBe(reason);
+    return err;
+  };
+
+  it("refuses while calls are off (plugin off, no key, Calls on not switched on), and asks ElevenLabs nothing", async () => {
+    const off = await refusedFor(web.startCall({ agentId }), "calls_off");
+    expect(off.message).toMatch(/Voice calls plugin/);
+    await plugins.updatePlugin("elevenlabs", { enabled: true });
+    expect((await refusedFor(web.startCall({ agentId }), "calls_off")).message).toMatch(/API key/);
+    await plugins.updatePlugin("elevenlabs", { secrets: { apiKey: fake.addKey() } });
+    expect((await refusedFor(web.startCall({ agentId }), "calls_off")).message).toMatch(/Calls are off/);
+    expect(fake.tokens).toEqual([]);
+    voiceKey = await callsReady({ fake, plugins, apiKey: fake.addKey() });
+    expect(voiceKey).toMatch(/^pvk_/);
+  });
+
+  it("refuses an agent that cannot be called: work from agents only, paused, missing, a chat not its own", async () => {
+    const helper = agentSchema.parse(await agents.createAgent({ name: "Helper", job: "Only for agents", directChat: false }));
+    expect((await refusedFor(web.startCall({ agentId: helper.id }), "no_direct_chat")).message).toMatch(/Helper/);
+    await profile.setAgentPaused(agentId, { paused: true });
+    try {
+      expect((await refusedFor(web.startCall({ agentId }), "paused")).message).toMatch(/paused/);
+    } finally {
+      await profile.setAgentPaused(agentId, { paused: false });
+    }
+    expect((await refusal(web.startCall({ agentId: "00000000-0000-4000-8000-000000000000" }))).status).toBe(404);
+    expect((await refusal(web.startCall({ agentId, threadId: "00000000-0000-4000-8000-000000000000" }))).status).toBe(404);
+    expect(fake.tokens).toEqual([]);
+  });
+
+  it("a full call: start, a turn through the real voice route, its events on the stream, the transcript, hang-up", async () => {
+    const call = started(await web.startCall({ agentId }));
+    expect(call.agent).toMatchObject({ id: agentId, name: "Caller" });
+    expect(call.token).toBe(fake.tokens.at(-1)!.token);
+    expect(call.conversationId).toBe(fake.tokens.at(-1)!.conversationId);
+    expect(control().liveCall(space, call.conversationId)).toMatchObject({ agentId });
+    const session = await sessionOf(call.callId);
+    expect(session.session).toMatchObject({ kind: "call", endedAt: null });
+    const audit = await listAudit(space, { action: "call.started", limit: 10 });
+    expect(audit.at(-1)).toMatchObject({ target: call.callId });
+
+    const stream = await follow(m.api, m.spaceId, call.callId, m.c.cookie);
+    expect(stream.status).toBe(200);
+
+    fastModel.push({ text: "Hello from Polvo." });
+    const talk = createFakeConversation({ send: overHttp({ url: m.voice!, key: voiceKey, conversationId: call.conversationId }) });
+    const [turn] = await talk.say("Hi there");
+    expect(turn).toMatchObject({ text: "Hello from Polvo.", done: true });
+    await vi.waitFor(() => expect(stream.events.map((e) => e.type)).toContain("thinking"));
+
+    // The talker wrote both lines into the call session: the owner's, then the agent's.
+    await vi.waitFor(async () => {
+      const lines = (await sessionOf(call.callId)).messages;
+      expect(lines.map((l) => [l.authorKind, l.text])).toEqual([
+        ["owner", "Hi there"],
+        ["agent", "Hello from Polvo."],
+      ]);
+    });
+
+    await web.endCall(call.callId);
+    await stream.closed;
+    expect(stream.events.at(-1)).toEqual({ type: "ended" });
+    expect(control().liveCall(space, call.conversationId)).toBeNull();
+    expect((await sessionOf(call.callId)).session.endedAt).not.toBeNull();
+    expect((await listAudit(space, { action: "call.ended", limit: 10 })).at(-1)).toMatchObject({
+      target: call.callId,
+      detail: expect.objectContaining({ by: "owner" }) as unknown,
+    });
+    // ElevenLabs asking again after the hang-up: the call is not live.
+    await expect(talk.say("Still there?")).rejects.toThrow(/404/);
+    // A second hang-up is fine, and the stream of an ended call is a 404.
+    await web.endCall(call.callId);
+    expect((await follow(m.api, m.spaceId, call.callId, m.c.cookie)).status).toBe(404);
+  });
+
+  it("another member of the space can neither follow nor end someone else's call", async () => {
+    const call = started(await web.startCall({ agentId }));
+    const otherId = await createTestUser({ name: "Member", email: "member@test.invalid" });
+    const authCtx = await m.composed.auth.$context;
+    await authCtx.internalAdapter.linkAccount({
+      userId: otherId,
+      providerId: "credential",
+      accountId: otherId,
+      password: await authCtx.password.hash("correct horse battery"),
+    });
+    await addMember({ spaceId: m.spaceId, userId: otherId, role: "member" });
+    const other = new Client(m.api);
+    expect((await other.post("/api/auth/sign-in", { email: "member@test.invalid", password: "correct horse battery" })).status).toBe(200);
+    other.space = m.spaceId;
+
+    expect((await follow(m.api, m.spaceId, call.callId, other.cookie)).status).toBe(404);
+    const end = await other.post(`/api/calls/${call.callId}/end`);
+    expect(end.status).toBe(404);
+    expect(errorBody.parse(end.json).error.message).toBe("That call was not found.");
+    expect(control().liveCall(space, call.conversationId)).not.toBeNull();
+
+    await web.endCall(call.callId);
+    // Ended: still a 404 for the other member, and a 204 for the owner.
+    expect((await other.post(`/api/calls/${call.callId}/end`)).status).toBe(404);
+    await web.endCall(call.callId);
+  });
+
+  it(`refuses a call over the space's cap of ${MAX_LIVE_CALLS} live calls, and takes one again after a hang-up`, async () => {
+    const calls = [];
+    for (let i = 0; i < MAX_LIVE_CALLS; i++) calls.push(started(await web.startCall({ agentId })));
+    const tokens = fake.tokens.length;
+    expect((await refusedFor(web.startCall({ agentId }), "too_many_calls")).message).toMatch(/Hang up/);
+    expect(fake.tokens.length).toBe(tokens);
+    await web.endCall(calls[0]!.callId);
+    calls.push(started(await web.startCall({ agentId })));
+    for (const c of calls) await web.endCall(c.callId);
+  });
+
+  it("a start that fails part way leaves nothing behind: no live call, no open session, no place taken", async () => {
+    fake.failNext("GET", "/v1/convai/conversation/token", 500);
+    const upstream = await refusal(web.startCall({ agentId }));
+    expect(upstream.status).toBe(502);
+    expect(upstream.message).toBe("ElevenLabs could not start the call. Try again in a minute.");
+
+    // A step after the session and the live call: the audit row.
+    const write = vi.spyOn(m.composed.kernel.services.get(Audit), "write").mockRejectedValueOnce(new Error("disk full"));
+    try {
+      expect((await refusal(web.startCall({ agentId }))).status).toBe(500);
+    } finally {
+      write.mockRestore();
+    }
+    const conversationId = fake.tokens.at(-1)!.conversationId;
+    expect(control().liveCall(space, conversationId)).toBeNull();
+    const open = (await m.composed.engine.sessions.listCalls(space)).filter((s) => s.endedAt === null);
+    expect(open).toEqual([]);
+    // Both places are free.
+    const calls = [started(await web.startCall({ agentId })), started(await web.startCall({ agentId }))];
+    for (const c of calls) await web.endCall(c.callId);
+  });
+
+  it("the agent deleted: its ElevenLabs agent goes too", async () => {
+    const gone = agentSchema.parse(await agents.createAgent({ name: "Gone", job: "Leaves" }));
+    const t = await control().conversationToken(space, gone.id);
+    expect(fake.agents.has(t.elevenAgentId)).toBe(true);
+    expect((await m.c.call("DELETE", `/api/agents/${gone.id}`, undefined, { "x-space-id": m.spaceId })).status).toBeLessThan(300);
+    await vi.waitFor(() => expect(fake.agents.has(t.elevenAgentId)).toBe(false));
+  });
+});
+
+describe.skipIf(!reachable)("calls contract: the reaper ends a call the page left", () => {
+  let fake: FakeElevenLabs;
+  let m: Manage;
+  let web: CallClient;
+  let space: SpaceRef;
+  let agentId = "";
+
+  beforeAll(async () => {
+    fake = await createFakeElevenLabs();
+    m = await startCallStack({ fake, fastModel: createFakeFastModel(), callReaper: { graceMs: 300, quietMs: 300, everyMs: 50 } });
+    web = await m.web<CallClient>("api/calls.ts");
+    const plugins = await m.web<PluginsClient>("api/plugins.ts");
+    const agents = await m.web<AgentsClient>("api/agents.ts");
+    space = spaceRefOf((await getSpace(m.spaceId))!);
+    agentId = agentSchema.parse(await agents.createAgent({ name: "Caller", job: "Answers the phone" })).id;
+    await callsReady({ fake, plugins, apiKey: fake.addKey() });
+  });
+  afterAll(async () => {
+    await m?.stop();
+    await fake?.close();
+  });
+
+  it("keeps a call the page follows, and ends it once the page is gone and ElevenLabs is quiet", async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    const stream = await follow(m.api, m.spaceId, call.callId, m.c.cookie);
+    await new Promise((r) => setTimeout(r, 800));
+    const control = m.composed.kernel.services.get(ElevenLabsControl);
+    expect(control.liveCall(space, call.conversationId)).not.toBeNull();
+
+    stream.close();
+    await vi.waitFor(() => expect(control.liveCall(space, call.conversationId)).toBeNull(), { timeout: 5000 });
+    await vi.waitFor(async () => {
+      expect((await m.composed.engine.sessions.getCall(space, call.callId))!.session.endedAt).not.toBeNull();
+      expect((await listAudit(space, { action: "call.ended", limit: 10 })).at(-1)).toMatchObject({
+        target: call.callId,
+        actorKind: "system",
+        detail: expect.objectContaining({ by: "abandoned" }) as unknown,
+      });
+    });
+    // Hanging up afterwards (the page came back) is still fine for its owner.
+    await web.endCall(call.callId);
+  });
+
+  it("a call whose page never opened its stream ends too", async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    const control = m.composed.kernel.services.get(ElevenLabsControl);
+    await vi.waitFor(() => expect(control.liveCall(space, call.conversationId)).toBeNull(), { timeout: 5000 });
   });
 });

@@ -1,15 +1,27 @@
 import {
+  callStartInput,
   isDictationType,
   MAX_DICTATION_BYTES,
+  MAX_LIVE_CALLS,
+  type CallEvent,
+  type CallStarted,
   type CallVoice,
   type CallVoices,
-  type DictationStatus,
   type DictationUnavailable,
+  type VoiceAvailability,
 } from "@polvo/shared";
 
-import { HttpError, route } from "../http";
-import { T, type PluginStateRow } from "../types";
-import { inSpace } from "./util";
+import {
+  CallVoiceError,
+  type CallVoiceLink,
+  type CallVoiceStart,
+  type CallVoiceStarter,
+} from "../../api/calls";
+import type { RunEventSource } from "../../api/transport";
+import { HttpError, parse, route } from "../http";
+import { T, type AgentRow, type PluginStateRow } from "../types";
+import { isPaused } from "./agentProfile";
+import { getInSpace, inSpace } from "./util";
 
 /**
  * Stand-in for dictation (issue #64): no ElevenLabs, a fixed sentence after a short wait. The real
@@ -135,10 +147,76 @@ const VOICE_REFUSALS: Record<DictationUnavailable, string> = {
 };
 
 export const routes = [
-  route("GET", "/dictation", (ctx): DictationStatus => {
+  route("GET", "/dictation", (ctx): VoiceAvailability => {
     ctx.space();
     const s = current();
-    return s === "on" ? { available: true } : { available: false, reason: s };
+    return s === "on"
+      ? { available: true, calls: callsNow() !== "off" }
+      : { available: false, reason: s, calls: false };
+  }),
+
+  route(
+    "POST",
+    "/calls",
+    async (ctx): Promise<CallStarted> => {
+      const spaceId = ctx.space();
+      const input = parse(callStartInput, ctx.body);
+      const mode = callsNow();
+      if (current() !== "on" || mode === "off")
+        throw new HttpError(
+          "conflict",
+          "Calls are off in this space. Switch on Calls on in the Voice calls plugin's settings.",
+          { reason: "calls_off" },
+        );
+      const agent = getInSpace<AgentRow>(ctx, T.agents, input.agentId, "That agent");
+      if (!agent.directChat)
+        throw new HttpError(
+          "conflict",
+          `${agent.name} only takes work from other agents, so it cannot be called.`,
+          { reason: "no_direct_chat" },
+        );
+      if (isPaused(ctx, agent.id))
+        throw new HttpError(
+          "conflict",
+          `${agent.name} is paused. Resume it on its page, then call again.`,
+          { reason: "paused" },
+        );
+      const going = [...live.values()].filter((c) => c.spaceId === spaceId && !c.ended).length;
+      if (mode === "busy" || going >= MAX_LIVE_CALLS)
+        throw new HttpError(
+          "conflict",
+          `This space already has ${MAX_LIVE_CALLS} calls going. Hang up one first.`,
+          { reason: "too_many_calls" },
+        );
+      await new Promise<void>((done) => ctx.later(400, done));
+      if (mode === "token_error")
+        throw new HttpError(
+          "upstream_error",
+          "ElevenLabs could not start the call. Try again in a minute.",
+        );
+      const callId = ctx.uuid();
+      const conversationId = `conv_mock_${callId.slice(0, 8)}`;
+      live.set(callId, { callId, spaceId, conversationId, listeners: new Set(), ended: false });
+      return {
+        callId,
+        conversationId,
+        token: "mock-conversation-token",
+        agent: {
+          id: agent.id,
+          name: agent.name,
+          avatarSeed: agent.avatarSeed,
+          characterStyle: agent.characterStyle ?? null,
+          characterLook: agent.characterLook ?? null,
+        },
+      };
+    },
+    201,
+  ),
+
+  route("POST", "/calls/:id/end", (ctx) => {
+    ctx.space();
+    endMockCall(ctx.params.id ?? "");
+    return undefined;
   }),
 
   route("POST", "/dictation", async (ctx) => {
@@ -162,8 +240,7 @@ export const routes = [
   route("GET", "/calls/voices", async (ctx): Promise<CallVoices> => {
     ctx.space();
     const s = current();
-    if (s !== "on")
-      throw new HttpError("conflict", VOICE_REFUSALS[s], { reason: s });
+    if (s !== "on") throw new HttpError("conflict", VOICE_REFUSALS[s], { reason: s });
     await new Promise<void>((done) => ctx.later(300, done));
     const mode = voicesNow();
     if (mode === "error")
@@ -179,3 +256,289 @@ export const routes = [
     };
   }),
 ];
+
+/* ---- the call (voice calls plan §8) ----
+ *
+ * `POST /calls`, `POST /calls/:id/end` and the call's event stream, with a scripted voice in
+ * place of ElevenLabs: no network and no microphone. The script connects, plays a short exchange
+ * whose levels move the mouth, puts a page on screen, runs a task in the background until it is
+ * done, then listens. `setCallsMock` (or the localStorage key `polvo.mock.calls`) plays the other
+ * states: `off` (calls switched off: no Call button, and a start is refused), `busy` (the space
+ * has its calls going), `token_error` (ElevenLabs fails to start it), `mic_denied` (the browser
+ * refuses the microphone), `drop` (the connection drops mid-call), `switch_off` (calls are
+ * switched off mid-call). Tests replace the voice with `setMockCallVoice`.
+ */
+export type CallsMock =
+  "on" | "off" | "busy" | "token_error" | "mic_denied" | "drop" | "switch_off";
+
+const CALL_MODES: readonly CallsMock[] = [
+  "off",
+  "busy",
+  "token_error",
+  "mic_denied",
+  "drop",
+  "switch_off",
+];
+let callsState: CallsMock = "on";
+/** The script's `switch_off` switched calls off for the rest of the page's life. */
+let switchedOff = false;
+
+export const setCallsMock = (s: CallsMock): void => {
+  callsState = s;
+};
+
+const CALLS_KEY = "polvo.mock.calls";
+
+function callsNow(): CallsMock {
+  if (switchedOff) return "off";
+  try {
+    const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(CALLS_KEY);
+    const found = CALL_MODES.find((m) => m === stored);
+    if (found) return found;
+  } catch {
+    // ignore: no storage, so the switch in memory decides
+  }
+  return callsState;
+}
+
+interface MockLiveCall {
+  callId: string;
+  spaceId: string;
+  conversationId: string;
+  listeners: Set<(e: CallEvent) => void>;
+  ended: boolean;
+}
+
+/** Live mock calls, by call id. */
+const live = new Map<string, MockLiveCall>();
+
+/** Sends an event on a live mock call's streams (the script; tests play the server with it). */
+export function emitCall(callId: string, e: CallEvent): void {
+  const call = live.get(callId);
+  if (!call || call.ended) return;
+  for (const l of call.listeners) l(e);
+}
+
+/** Ends a mock call: its streams hear `ended`. A second time does nothing. */
+export function endMockCall(callId: string): void {
+  const call = live.get(callId);
+  if (!call || call.ended) return;
+  emitCall(callId, { type: "ended" });
+  call.ended = true;
+  call.listeners.clear();
+}
+
+/**
+ * `/calls/:id/events?space=<id>`: the call's events from now on. A call that is not live (or of
+ * another space) fires `onerror`, like a 404 on a real EventSource.
+ */
+export class MockCallEvents implements RunEventSource {
+  onerror: ((ev: Event) => void) | null = null;
+  private readonly listeners = new Map<string, Set<(ev: MessageEvent<unknown>) => void>>();
+  private closed = false;
+  private unsubscribe: (() => void) | null = null;
+
+  constructor(callId: string, space: string | null) {
+    // Connect on the next tick, like a real EventSource (listeners are attached first).
+    setTimeout(() => {
+      if (this.closed) return;
+      const call = live.get(callId);
+      if (!call || call.ended || (space && call.spaceId !== space)) {
+        this.onerror?.(new Event("error"));
+        return;
+      }
+      const listener = (e: CallEvent) => this.dispatch(e);
+      call.listeners.add(listener);
+      this.unsubscribe = () => call.listeners.delete(listener);
+    }, 0);
+  }
+
+  addEventListener(type: string, listener: (ev: MessageEvent<unknown>) => void): void {
+    let set = this.listeners.get(type);
+    if (!set) this.listeners.set(type, (set = new Set()));
+    set.add(listener);
+  }
+
+  close(): void {
+    this.closed = true;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+  }
+
+  private dispatch(e: CallEvent): void {
+    if (this.closed) return;
+    const ev = new MessageEvent(e.type, { data: JSON.stringify(e) });
+    for (const l of this.listeners.get(e.type) ?? []) l(ev);
+  }
+}
+
+/** One step of the scripted call, `at` ms after it connected. */
+interface Step {
+  at: number;
+  run: (c: ScriptedCall) => void;
+}
+
+interface ScriptedCall {
+  start: CallVoiceStart;
+  speaking: boolean;
+  /** A short line the agent says: speaking now, listening after `ms`. */
+  say(text: string, ms: number): void;
+}
+
+const PAGE = [
+  "# This week",
+  "",
+  "Three things, in order.",
+  "",
+  "1. **Send the quarterly report** by Wednesday.",
+  "2. Review the two open pull requests.",
+  "3. Book the team lunch for Friday.",
+  "",
+  "> The report is the one with a date on it.",
+].join("\n");
+
+const SCRIPT: Step[] = [
+  { at: 900, run: (c) => c.start.events.onLine("owner", "Hi. What is on for this week?") },
+  { at: 1000, run: (c) => emitCall(c.start.callId, { type: "thinking" }) },
+  {
+    at: 1700,
+    run: (c) => {
+      c.say("Three things. I have put them on your screen.", 2600);
+      c.start.clientTools.show_page?.({ title: "This week", markdown: PAGE });
+    },
+  },
+  {
+    at: 5600,
+    run: (c) => c.start.events.onLine("owner", "Can you check the open invoices while we talk?"),
+  },
+  { at: 5700, run: (c) => emitCall(c.start.callId, { type: "thinking" }) },
+  {
+    at: 6400,
+    run: (c) => {
+      c.say("Yes. I am looking at them in the background now.", 2400);
+      emitCall(c.start.callId, {
+        type: "task",
+        id: "mock-task-1",
+        state: "running",
+        title: "Check open invoices",
+      });
+    },
+  },
+  {
+    at: 12000,
+    run: (c) => {
+      emitCall(c.start.callId, {
+        type: "task",
+        id: "mock-task-1",
+        state: "done",
+        title: "Check open invoices",
+      });
+      emitCall(c.start.callId, { type: "thinking" });
+    },
+  },
+  {
+    at: 12800,
+    run: (c) => {
+      c.say("The invoices are checked. Two are overdue; the links are on your screen.", 3400);
+      c.start.clientTools.show_sources?.({
+        title: "Overdue invoices",
+        sources: [
+          {
+            title: "Invoice 1042",
+            url: "https://example.com/invoices/1042",
+            note: "Due 12 days ago.",
+          },
+          {
+            title: "Invoice 1057",
+            url: "https://example.com/invoices/1057",
+            note: "Due 3 days ago.",
+          },
+        ],
+      });
+    },
+  },
+];
+
+/** What the mock's call voice is: the script, unless a test put its own in. */
+let voiceOverride: CallVoiceStarter | null = null;
+
+/** Replace the scripted voice (tests); null puts the script back. */
+export const setMockCallVoice = (starter: CallVoiceStarter | null): void => {
+  voiceOverride = starter;
+};
+
+/** The scripted call: what `mockCallVoice` in the transport switch hands the call screen. */
+export const startMockCallVoice: CallVoiceStarter = (start) => {
+  if (voiceOverride) return voiceOverride(start);
+  const mode = callsNow();
+  if (mode === "mic_denied")
+    return Promise.reject(new CallVoiceError("mic_denied", "The browser refused the microphone."));
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const later = (ms: number, fn: () => void) => {
+    const t = setTimeout(() => {
+      timers.delete(t);
+      fn();
+    }, ms);
+    timers.add(t);
+  };
+  let over = false;
+  const call: ScriptedCall = {
+    start,
+    speaking: false,
+    say(text, ms) {
+      call.speaking = true;
+      start.events.onMode("speaking");
+      start.events.onLine("agent", text);
+      later(ms, () => {
+        call.speaking = false;
+        start.events.onMode("listening");
+      });
+    },
+  };
+  const link: CallVoiceLink = {
+    setMuted: () => undefined,
+    // A voice-like loudness: syllables at about 5 a second, with a slower swell.
+    level: () => {
+      if (!call.speaking) return 0;
+      const t = performance.now() / 1000;
+      return Math.max(0, 0.55 * Math.abs(Math.sin(t * 15)) + 0.25 * Math.sin(t * 2.3));
+    },
+    nudge: () => undefined,
+    end() {
+      over = true;
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+    },
+  };
+  return new Promise<CallVoiceLink>((resolve) => {
+    later(600, () => {
+      if (over) return;
+      start.events.onConnect(start.conversationId);
+      start.events.onMode("listening");
+      for (const step of SCRIPT) later(step.at, () => step.run(call));
+      if (mode === "drop")
+        later(7000, () => start.events.onDisconnect("error", "The connection dropped."));
+      if (mode === "switch_off")
+        later(7000, () => {
+          switchedOff = true;
+          endMockCall(start.callId);
+        });
+      resolve(link);
+    });
+  });
+};
+
+/**
+ * Forget every mock call (a new or reset mock server). The switches (`setCallsMock`,
+ * `setMockCallVoice`) stay: a test sets them before it mounts the app.
+ */
+export function resetMockCalls(): void {
+  // Quietly: a mock server going away is not the call ending, and a page still following it
+  // would ask the next server about it.
+  for (const call of live.values()) {
+    call.ended = true;
+    call.listeners.clear();
+  }
+  live.clear();
+  switchedOff = false;
+}

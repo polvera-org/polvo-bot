@@ -60,10 +60,20 @@ export interface ElevenLabsControlService extends VoiceControlService {
   /**
    * A call is live: the voice route answers for its conversation id. A second register replaces it
    * (the first ends). `chatSummary`: a summary of the chat the call starts from, for the prompt.
+   * With `sessionId` and `userId` the talker writes each finished line into that call session
+   * (`src/talker/transcript.ts`): the owner's as ElevenLabs hands them over, the agent's as spoken.
    */
   registerCall(
     space: SpaceRef,
-    call: { conversationId: string; agentId: string; startedAt?: Date; chatSummary?: string },
+    call: {
+      conversationId: string;
+      agentId: string;
+      startedAt?: Date;
+      chatSummary?: string;
+      /** With `userId`: the transcript is written into this call session as the call runs. */
+      sessionId?: string;
+      userId?: string;
+    },
   ): LiveCall;
   /** Hang-up: the voice route stops answering for it, and its event streams end. False when it was not live. */
   endCall(space: SpaceRef, conversationId: string): boolean;
@@ -113,6 +123,7 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
       const s = state.scopes.get(req.space.id);
       const call = callOf(req.space, req.conversationId);
       if (!s || !call) return Promise.resolve(null);
+      call.live.lastTurnAt = now();
       return Promise.resolve(answerTurn({ s, call, handOff: s.deps.handOff, body: req.body, signal: req.signal }));
     },
     // Async throughout, so a space where the plugin is off is a rejection, not a throw.
@@ -168,6 +179,9 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
         agentId: call.agentId,
         startedAt: call.startedAt ?? now(),
         chatSummary: call.chatSummary ?? "",
+        sessionId: call.sessionId && call.userId ? call.sessionId : null,
+        userId: call.sessionId && call.userId ? call.userId : null,
+        lastTurnAt: null,
       };
       const calls = callsIn(space.id);
       const before = calls.get(call.conversationId);

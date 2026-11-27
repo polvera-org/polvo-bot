@@ -16,6 +16,7 @@ import {
   type SpaceRef,
 } from "@polvo/kernel";
 
+import { removeAgent } from "./agents.js";
 import { CALLS_FIELD, callsLock, healthOf, runCheck } from "./check.js";
 import { DEFAULT_API_BASE, elevenLabsEnv, type ElevenLabsEnv } from "./env.js";
 import { createControl, ElevenLabsControl } from "./control.js";
@@ -173,6 +174,15 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
         if (e.pluginId !== PLUGIN_ID) return;
         for (const call of state.calls.get(e.spaceId)?.values() ?? []) endCallState(call);
         state.calls.delete(e.spaceId);
+      });
+      // A Polvo agent deleted: its ElevenLabs agent goes too, where the plugin is on. Where it is
+      // off nothing is asked, and the ElevenLabs agent stays until it is deleted there.
+      host.events.on("agent.deleted", (e) => {
+        const s = state.scopes.get(e.spaceId);
+        if (!s) return;
+        removeAgent(s, e.agentId).catch((err: unknown) => {
+          s.ctx.log.warn({ err, agentId: e.agentId }, "elevenlabs: the deleted agent's ElevenLabs agent could not be deleted");
+        });
       });
     },
     enable(ctx) {

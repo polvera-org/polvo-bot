@@ -33,6 +33,7 @@ import { agentProfileRoutes } from "./modules/agents/agent-profile.routes.js";
 import { agentRoutes } from "./modules/agents/agents.routes.js";
 import { automationRoutes } from "./modules/automations/automations.routes.js";
 import { callsRoutes } from "./modules/calls/calls.routes.js";
+import type { CallReaperTimings } from "./modules/calls/live-calls.js";
 import { dictationRoutes } from "./modules/calls/dictation.routes.js";
 import { voiceRoutes } from "./modules/calls/voice.routes.js";
 import { childrenRoutes } from "./modules/children/children.routes.js";
@@ -73,6 +74,8 @@ export interface RouteContext {
   market: Market;
   /** Comment line interval on SSE streams. */
   sseHeartbeatMs: number;
+  /** When the calls routes end a call the page lost. Default `CALL_REAPER`. */
+  callReaper?: Partial<CallReaperTimings>;
 }
 
 export interface RouteInfo {
@@ -100,6 +103,7 @@ export interface CreateAppOptions {
   auth?: Auth;
   /** Default 15 s. */
   sseHeartbeatMs?: number;
+  callReaper?: Partial<CallReaperTimings>;
 }
 
 /**
@@ -162,7 +166,13 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
     limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 4 },
   });
 
-  const ctx: RouteContext = { deps, auth, market, sseHeartbeatMs: opts.sseHeartbeatMs ?? SSE_HEARTBEAT_MS };
+  const ctx: RouteContext = {
+    deps,
+    auth,
+    market,
+    sseHeartbeatMs: opts.sseHeartbeatMs ?? SSE_HEARTBEAT_MS,
+    ...(opts.callReaper ? { callReaper: opts.callReaper } : {}),
+  };
   const z = app.withTypeProvider<ZodTypeProvider>();
   instanceRoutes(z, ctx);
   spaceRoutes(z, ctx);

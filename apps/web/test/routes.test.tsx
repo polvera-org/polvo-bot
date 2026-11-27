@@ -90,6 +90,9 @@ describe("route smoke tests (mock transport)", () => {
   it("one agent's chats", () => expectView(`/chats/${agent}`, "Chats with Zine Editor"));
   it("settings: leads", () => expectView("/settings/leads", "Leads and merging"));
 
+  // calls-screen (voice calls): the mock's scripted call
+  it("call", () => expectView(`/call/${agent}?thread=${threadOf(agent)}`, "Call with Zine Editor"));
+
   it("unknown path keeps the frame and offers the way home", () =>
     expectView("/nope", "Not found"));
 });

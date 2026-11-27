@@ -2,7 +2,7 @@
 // work in a space, and its failures in plain words. Dictation and the voice list both refuse with
 // the same 409 `conflict` and `details.reason` (`off`, `no_api_key`), each in its own words.
 import type { SpaceRef } from "@polvo/kernel";
-import type { DictationStatus, DictationUnavailable } from "@polvo/shared";
+import type { DictationUnavailable, VoiceAvailability } from "@polvo/shared";
 
 import type { ApiDeps } from "../../deps.js";
 import { ApiError } from "../../http/errors.js";
@@ -28,15 +28,18 @@ export const controlOf = (deps: ApiDeps): ElevenLabsControlService | null =>
 export const refusal = (reason: DictationUnavailable, words: PluginWords): ApiError =>
   new ApiError("conflict", words[reason], { reason });
 
-/** Whether the plugin can reach ElevenLabs in this space, and if not, why. */
-export async function availabilityOf(deps: ApiDeps, space: SpaceRef): Promise<DictationStatus> {
+/**
+ * Whether the plugin can reach ElevenLabs in this space, and if not, why; and whether calls are on
+ * (switched on, with their lock open), so the chat knows both from one request.
+ */
+export async function availabilityOf(deps: ApiDeps, space: SpaceRef): Promise<VoiceAvailability> {
   const control = controlOf(deps);
-  if (!control) return { available: false, reason: "off" };
+  if (!control) return { available: false, reason: "off", calls: false };
   try {
     const s = await control.status(space);
-    return s.apiKeySaved ? { available: true } : { available: false, reason: "no_api_key" };
+    return s.apiKeySaved ? { available: true, calls: s.callsOn } : { available: false, reason: "no_api_key", calls: false };
   } catch (err) {
-    if (isElevenLabsError(err, "off")) return { available: false, reason: "off" };
+    if (isElevenLabsError(err, "off")) return { available: false, reason: "off", calls: false };
     throw err;
   }
 }

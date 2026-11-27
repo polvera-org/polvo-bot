@@ -1,6 +1,7 @@
 import { isTerminalRunState, type ApiErrorBody } from "@polvo/shared";
 
 import { allRoutes } from "./domains";
+import { MockCallEvents, resetMockCalls } from "./domains/calls";
 import { seed } from "./fixtures";
 import { HttpError, type Method, type MockContext, type MockServices } from "./http";
 import { uuid } from "./ids";
@@ -62,7 +63,7 @@ const errorBody = (code: ApiErrorBody["error"]["code"], message: string, details
 /**
  * In-browser stand-in for the API: same paths, same DTOs, same error bodies. Requests go through
  * the route table; run streams through `MockEventSource`, which replays the stored events after
- * `after` and then follows the live player.
+ * `after` and then follows the live player; a call's stream through `MockCallEvents`.
  */
 export function createMockServer(opts: MockServerOptions = {}): MockServer {
   const storage = opts.storage === undefined ? defaultStorage() : opts.storage;
@@ -88,6 +89,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServer {
     uuid,
     later,
     reset: () => {
+      resetMockCalls();
       player.stopAll();
       for (const t of timers) clearTimeout(t);
       timers.clear();
@@ -148,6 +150,9 @@ export function createMockServer(opts: MockServerOptions = {}): MockServer {
   }
 
   function openEventSource(url: string): RunEventSource {
+    const { path, query } = splitUrl(url);
+    const call = /^\/calls\/([^/]+)\/events$/.exec(path)?.[1];
+    if (call) return new MockCallEvents(decodeURIComponent(call), query.get("space"));
     return new MockEventSource(url, db, player);
   }
 
@@ -158,6 +163,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServer {
     openEventSource,
     reset: services.reset,
     dispose: () => {
+      resetMockCalls();
       player.stopAll();
       for (const t of timers) clearTimeout(t);
       timers.clear();

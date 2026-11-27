@@ -48,7 +48,7 @@ function pausedTable(ctx: MockContext) {
   return table;
 }
 
-const isPaused = (ctx: MockContext, agentId: string) =>
+export const isPaused = (ctx: MockContext, agentId: string) =>
   pausedTable(ctx).get(agentId)?.paused === true;
 
 /** Call another domain's read handler with the same context. */

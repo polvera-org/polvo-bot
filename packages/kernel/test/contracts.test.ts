@@ -341,6 +341,7 @@ describe("kernel events", () => {
       spaceId: string;
       threadId: string;
     }>();
+    expectTypeOf<KernelEvents["agent.deleted"]>().toEqualTypeOf<{ spaceId: string; agentId: string }>();
     expectTypeOf<KernelEvents["sample.pinged"]>().toEqualTypeOf<{ spaceId: string; n: number }>();
   });
 });

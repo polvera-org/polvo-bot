@@ -122,3 +122,60 @@ export const callVoicesSchema = z.object({
   defaultVoiceId: z.string().nullable(),
 });
 export type CallVoices = z.infer<typeof callVoicesSchema>;
+
+// --- the call itself (voice calls plan §8, ticket 8) ------------------------------------------
+//
+// `POST /api/calls` starts a call with an agent, `GET /api/calls/:id/events` follows it (SSE of
+// `CallEvent`s, closing after `ended`), `POST /api/calls/:id/end` hangs up. The call's id is its
+// call session's id. The transcript is written on the server by the talker, not sent by the page.
+
+/** Live calls one space may have at once. A call the page lost is ended by the server's reaper. */
+export const MAX_LIVE_CALLS = 2;
+
+/**
+ * `GET /api/dictation`, with whether calls are on as well: the chat reads both in one request.
+ * `calls`: the Voice calls plugin's "Calls on" is switched on and its lock is open, so the chat
+ * shows the Call button.
+ */
+export const voiceAvailabilitySchema = dictationStatusSchema.extend({ calls: z.boolean() });
+export type VoiceAvailability = z.infer<typeof voiceAvailabilitySchema>;
+
+/** `POST /api/calls`: the agent to call, and the chat the call is placed from (its summary goes to the prompt). */
+export const callStartInput = z.object({
+  agentId: z.uuid(),
+  threadId: z.uuid().optional(),
+});
+export type CallStartInput = z.infer<typeof callStartInput>;
+
+/** The agent called, as the call screen draws it (`@polvo/character`). */
+export const callAgentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  avatarSeed: z.string().nullable(),
+  /** Null: the `polvo` style. */
+  characterStyle: z.string().nullable(),
+  /** The style's stored look. Null: the look from the seed (else the name). */
+  characterLook: z.record(z.string(), z.unknown()).nullable(),
+});
+export type CallAgent = z.infer<typeof callAgentSchema>;
+
+/**
+ * `POST /api/calls` (201): the call's id (its call session), ElevenLabs' conversation id and the
+ * WebRTC conversation token the browser SDK starts with. The token is for this one conversation.
+ */
+export const callStartSchema = z.object({
+  callId: z.string(),
+  conversationId: z.string(),
+  token: z.string(),
+  agent: callAgentSchema,
+});
+export type CallStarted = z.infer<typeof callStartSchema>;
+
+/**
+ * Why `POST /api/calls` refused (409 `conflict`, `details.reason`): calls are not on in this space
+ * (`calls_off`), the agent takes no direct chat or is paused, or the space already has
+ * {@link MAX_LIVE_CALLS} live calls (`too_many_calls`). The message says it in plain words.
+ */
+export const CALL_REFUSALS = ["calls_off", "no_direct_chat", "paused", "too_many_calls"] as const;
+export const callRefusalSchema = z.object({ reason: z.enum(CALL_REFUSALS) });
+export type CallRefusal = z.infer<typeof callRefusalSchema>["reason"];

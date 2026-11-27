@@ -1,6 +1,7 @@
-// What the talker keeps on a live call, in memory only (nothing reaches a database in this ticket):
-// the agent and its prompt parts, work handed off and its results, what the agent did that the
-// transcript does not show, the turn in flight, and the page's event listeners.
+// What the talker keeps on a live call, in memory: the agent and its prompt parts, work handed off
+// and its results, what the agent did that the transcript does not show, the turn in flight, the
+// page's event listeners, and how far the transcript is written (`transcript.ts`; the lines
+// themselves go to the call session).
 //
 // Two rules from the voice calls plan §6 live here:
 //   - The same turn twice. ElevenLabs retries a turn whose first words are late, with the same
@@ -16,6 +17,7 @@ import type { CallEvent, CallTaskState } from "@polvo/shared";
 import type { LiveCall, VoiceAgent } from "../scope.js";
 import type { FinishedWork } from "./prompt.js";
 import { createQueue, type Queue } from "./queue.js";
+import { createTranscript, type TranscriptState } from "./transcript.js";
 
 /** Hand-off answers kept per call, newest last: a retry comes within seconds. */
 const HAND_OFFS_KEPT = 32;
@@ -49,6 +51,7 @@ export interface CallState {
   attempt: CallAttempt | null;
   lastTurnKey: string | null;
   listeners: Set<Queue<CallEvent>>;
+  transcript: TranscriptState;
   ended: boolean;
 }
 
@@ -63,6 +66,7 @@ export function createCallState(space: SpaceRef, live: LiveCall): CallState {
     attempt: null,
     lastTurnKey: null,
     listeners: new Set(),
+    transcript: createTranscript(),
     ended: false,
   };
 }

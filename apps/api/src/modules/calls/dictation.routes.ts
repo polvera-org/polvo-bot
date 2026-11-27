@@ -4,7 +4,8 @@
 // leaves the server. The words go back to the box. Nothing here sends a message.
 //
 // `GET /api/dictation` says whether the microphone records in this space, and why not, so the app
-// can point to the plugin's settings before anything is recorded.
+// can point to the plugin's settings before anything is recorded; and whether calls are on, so the
+// chat shows its Call button from the same answer.
 //
 // What is refused is refused before the body is read: a type no browser records, a declared size
 // over the cap, too many recordings in a minute. The audio is never stored or logged.
@@ -12,9 +13,9 @@ import {
   DICTATION_MEDIA_TYPES,
   MAX_DICTATION_BYTES,
   dictationResultSchema,
-  dictationStatusSchema,
   isDictationType,
   mediaTypeOf,
+  voiceAvailabilitySchema,
 } from "@polvo/shared";
 import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -44,7 +45,7 @@ export function dictationRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps } = ctx;
   const limiter = createRateLimiter({ limit: DICTATION_RATE_LIMIT, windowMs: 60_000 });
 
-  app.get("/api/dictation", { schema: { response: { 200: dictationStatusSchema } } }, (req) => availabilityOf(deps, spaceOf(req)));
+  app.get("/api/dictation", { schema: { response: { 200: voiceAvailabilitySchema } } }, (req) => availabilityOf(deps, spaceOf(req)));
 
   // The recording is the body itself, so this route has a parser of its own for the three audio
   // types, in a scope of its own: no other route takes audio.

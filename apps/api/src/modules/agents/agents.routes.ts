@@ -260,6 +260,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
       // Archived with it, every chat: they stay readable and take no new messages.
       await tx.archiveAgentThreads(gone.id);
     });
+    // After the row: a plugin that keeps something per agent (the Voice calls plugin) drops it.
+    deps.kernel.events.emit("agent.deleted", { spaceId: spaceOf(req).id, agentId: req.params.id });
     return reply.code(204).send();
   });
 

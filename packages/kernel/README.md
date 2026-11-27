@@ -152,7 +152,7 @@ declare module "@polvo/kernel" {
 }
 ```
 
-Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`, `page.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
+Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `agent.deleted` (the API emits it after an agent's row is soft-deleted), `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`, `page.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
 
 **Errors.** Everything the kernel throws is a `KernelError` with a `code` (`unknown_plugin`, `unknown_space`, `requirement_disabled`, `invalid_config`, `duplicate_registration`, ...).
 

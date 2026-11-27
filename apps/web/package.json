@@ -13,7 +13,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@elevenlabs/client": "1.38.0",
     "@phosphor-icons/react": "2.1.10",
+    "@polvo/character": "workspace:*",
     "@polvo/shared": "workspace:*",
     "@polvo/ui": "workspace:*",
     "@tanstack/react-query": "5.104.5",

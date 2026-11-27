@@ -1,0 +1,577 @@
+// The call screen (issue #64, voice calls plan §8) on the mock, with a fake call voice put in
+// through `setMockCallVoice`: the chat's Call button, the start and its refusals, the character's
+// state, the transcript sticking to the bottom, the screen tools' cards, mute, the hang-up (the
+// button, leaving the route, closing the tab) and each way a call stops. No network, no microphone.
+import {
+  registerStyle,
+  type CharacterHandle,
+  type CharacterState,
+  type CharacterStyle,
+} from "@polvo/character";
+import type { CallAgent } from "@polvo/shared";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { spaceKey } from "../src/api/queryClient";
+import { CallVoiceError, type CallVoiceLink, type CallVoiceStart } from "../src/api/calls";
+import {
+  emitCall,
+  setCallsMock,
+  setDictationMock,
+  setMockCallVoice,
+} from "../src/mock/domains/calls";
+import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { CallCharacter } from "../src/routes/call/CallCharacter";
+import {
+  characterStateOf,
+  screenTools,
+  statusOf,
+  EMPTY_DECK,
+  type Deck,
+} from "../src/routes/call/state";
+import { STICK_PX, Transcript, type CallLine } from "../src/routes/call/Transcript";
+import { user } from "./chat-helpers";
+import { renderApp } from "./helpers";
+
+const THREAD = threadOf(AGENT.caciShop);
+const CALL_PATH = `/call/${AGENT.caciShop}?thread=${THREAD}`;
+
+/** A voice that does what the test says, and records what the screen asked of it. */
+function fakeVoice(o: { fail?: CallVoiceError } = {}) {
+  const v = {
+    start: null as CallVoiceStart | null,
+    muted: [] as boolean[],
+    ended: 0,
+    nudges: 0,
+    level: 0,
+  };
+  setMockCallVoice((start) => {
+    v.start = start;
+    if (o.fail) return Promise.reject(o.fail);
+    const link: CallVoiceLink = {
+      setMuted: (m) => v.muted.push(m),
+      level: () => v.level,
+      nudge: () => {
+        v.nudges += 1;
+      },
+      end: () => {
+        v.ended += 1;
+      },
+    };
+    return Promise.resolve(link);
+  });
+  return v;
+}
+
+type Voice = ReturnType<typeof fakeVoice>;
+/** A spy on the mock server's `fetch`: every request the app made. */
+interface Requests {
+  mock: { calls: unknown[][] };
+}
+
+/** Requests with this method to a path containing `part`, with their init. */
+const sent = (requests: Requests, method: string, part: string) =>
+  (requests.mock.calls as [string, RequestInit | undefined][]).filter(
+    ([url, init]) => String(url).includes(part) && (init?.method ?? "GET") === method,
+  );
+
+/** Opens the call screen and waits until the voice was asked to join. */
+async function openCall(voice: Voice, path = CALL_PATH, spaceId = SPACE.caci) {
+  const app = renderApp(path, { spaceId });
+  const requests = vi.spyOn(app.server, "fetch");
+  await waitFor(() => expect(voice.start).not.toBeNull());
+  return { ...app, requests };
+}
+
+/** The voice connected and listening. */
+async function connect(voice: Voice) {
+  await act(async () => {
+    voice.start!.events.onConnect(voice.start!.conversationId);
+    voice.start!.events.onMode("listening");
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(screen.getByTestId("call-status")).toHaveTextContent("Listening"));
+}
+
+const status = () => screen.getByTestId("call-status").textContent;
+/** The chat has what the Call button is decided from: the dictation answer and the agents. */
+async function chatLoaded(app: ReturnType<typeof renderApp>) {
+  await waitFor(() => {
+    expect(app.queryClient.getQueryData(spaceKey(SPACE.caci, "dictation"))).toBeDefined();
+    expect(app.queryClient.getQueryData(spaceKey(SPACE.caci, "agents"))).toBeDefined();
+  });
+  // One more turn for the header to draw from them.
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+}
+
+const ends = (app: { requests: Requests }) => sent(app.requests, "POST", "/end");
+
+beforeEach(() => {
+  setCallsMock("on");
+  setDictationMock("on");
+});
+afterEach(async () => {
+  // Unmount now and let the screen's hang-up (a tick after unmount) go out, so no call of this
+  // test is still followed when the next one starts.
+  cleanup();
+  await new Promise((r) => setTimeout(r, 10));
+  setMockCallVoice(null);
+  setCallsMock("on");
+  setDictationMock("on");
+  vi.restoreAllMocks();
+});
+
+describe("the chat's Call button", () => {
+  it("is there while calls are on, and opens the call with the chat it came from", async () => {
+    const voice = fakeVoice();
+    const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    const button = await screen.findByTestId("call-button");
+    expect(button).toHaveAccessibleName("Call Shop Assistant");
+    await user().click(button);
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/call/${AGENT.caciShop}`));
+    expect(app.router.state.location.search).toBe(`?thread=${THREAD}`);
+    await waitFor(() => expect(voice.start).not.toBeNull());
+  });
+
+  it("is not there while calls are off, or while the plugin cannot be reached", async () => {
+    setCallsMock("off");
+    const off = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    await chatLoaded(off);
+    expect(screen.queryByTestId("call-button")).toBeNull();
+    off.unmount();
+
+    setCallsMock("on");
+    setDictationMock("off");
+    await chatLoaded(renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci }));
+    expect(screen.queryByTestId("call-button")).toBeNull();
+  });
+
+  it("is not there for an agent that only takes work from other agents", async () => {
+    await chatLoaded(renderApp(`/chat/${threadOf(AGENT.caciStock)}`, { spaceId: SPACE.caci }));
+    expect(screen.queryByTestId("call-button")).toBeNull();
+  });
+});
+
+describe("starting a call", () => {
+  it("starts on the server, joins the voice with its token and says Connecting until connected", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    expect(voice.start).toMatchObject({ token: "mock-conversation-token" });
+    expect(Object.keys(voice.start!.clientTools).sort()).toEqual([
+      "close_card",
+      "show_page",
+      "show_sources",
+    ]);
+    expect(status()).toBe("Connecting");
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Call with Shop Assistant" }),
+    ).toBeInTheDocument();
+    await connect(voice);
+    expect(ends(app)).toEqual([]);
+  });
+
+  it("refused: the space has its calls going, in plain words, with a way back and a way to call again", async () => {
+    setCallsMock("busy");
+    const app = renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    const over = await screen.findByTestId("call-over");
+    expect(over.dataset.problem).toBe("refused");
+    expect(over).toHaveTextContent(/already has 2 calls going/);
+    expect(within(over).getByRole("button", { name: "Call again" })).toBeInTheDocument();
+    await user().click(within(over).getByRole("button", { name: "Back to the chat" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chat/${THREAD}`));
+  });
+
+  it("refused: a paused agent, without Call again", async () => {
+    fakeVoice();
+    renderApp(`/call/${AGENT.museRelease}`, { spaceId: SPACE.muse });
+    const over = await screen.findByTestId("call-over");
+    expect(over).toHaveTextContent(/Release Manager is paused/);
+    expect(within(over).queryByRole("button", { name: "Call again" })).toBeNull();
+    expect(within(over).getByRole("button", { name: "Back to the chat" })).toBeInTheDocument();
+  });
+
+  it("refused: calls off", async () => {
+    fakeVoice();
+    setCallsMock("off");
+    renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    const over = await screen.findByTestId("call-over");
+    expect(over.dataset.problem).toBe("refused");
+    expect(over).toHaveTextContent(/Calls are off/);
+  });
+
+  it("the token failed: says so, and calling again starts a new call", async () => {
+    setCallsMock("token_error");
+    const voice = fakeVoice();
+    renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    const over = await screen.findByTestId("call-over");
+    expect(over.dataset.problem).toBe("start_failed");
+    expect(over).toHaveTextContent("The call did not start");
+    expect(over).toHaveTextContent(/ElevenLabs could not start the call/);
+    expect(voice.start).toBeNull();
+
+    setCallsMock("on");
+    await user().click(within(over).getByRole("button", { name: "Call again" }));
+    await waitFor(() => expect(voice.start).not.toBeNull());
+    expect(screen.queryByTestId("call-over")).toBeNull();
+  });
+
+  it("the microphone refused: says how to allow it, and hangs the call up on the server", async () => {
+    const voice = fakeVoice({
+      fail: new CallVoiceError("mic_denied", "The browser refused the microphone."),
+    });
+    const app = await openCall(voice);
+    const over = await screen.findByTestId("call-over");
+    expect(over.dataset.problem).toBe("mic_denied");
+    expect(over).toHaveTextContent("The microphone is blocked");
+    await waitFor(() => expect(ends(app)).toHaveLength(1));
+  });
+});
+
+describe("during a call", () => {
+  it("shows the lines as they come, with who said them", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    act(() => {
+      voice.start!.events.onLine("owner", "What is on today?");
+      voice.start!.events.onLine("agent", "Two orders to ship.");
+    });
+    const lines = screen.getAllByTestId("call-line");
+    expect(lines.map((l) => l.textContent)).toEqual([
+      "YouWhat is on today?",
+      "Shop AssistantTwo orders to ship.",
+    ]);
+    expect(screen.getByRole("log", { name: "Transcript" })).toBeInTheDocument();
+  });
+
+  it("thinking, speaking and listening move the status line and the character", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    const character = () => screen.getByTestId("call-character").dataset.state;
+    expect(character()).toBe("listening");
+    act(() => emitCall(voice.start!.callId, { type: "thinking" }));
+    await waitFor(() => expect(status()).toBe("Thinking"));
+    expect(character()).toBe("thinking");
+    act(() => voice.start!.events.onMode("speaking"));
+    expect(status()).toBe("Speaking");
+    expect(character()).toBe("talking");
+    act(() => voice.start!.events.onMode("listening"));
+    expect(status()).toBe("Listening");
+  });
+
+  it("background work shows with its state, and a finished one lets a quiet agent say so", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    act(() =>
+      emitCall(voice.start!.callId, {
+        type: "task",
+        id: "t1",
+        state: "running",
+        title: "Check invoices",
+      }),
+    );
+    const task = await screen.findByTestId("call-task");
+    expect(task).toHaveTextContent("WorkingCheck invoices");
+    expect(voice.nudges).toBe(0);
+    act(() =>
+      emitCall(voice.start!.callId, {
+        type: "task",
+        id: "t1",
+        state: "done",
+        title: "Check invoices",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("call-task")).toHaveTextContent("DoneCheck invoices"),
+    );
+    expect(voice.nudges).toBe(1);
+  });
+
+  it("the screen tools open cards, tabs between them, and close them", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    const tools = voice.start!.clientTools;
+    let answer = "";
+    act(() => {
+      answer = tools.show_page!({ title: "Plan", markdown: "# Plan\n\n- **Ship** the orders" });
+    });
+    expect(answer).toBe('"Plan" is on the owner\'s screen.');
+    const card = screen.getByTestId("call-card");
+    expect(within(card).getByText("Ship").tagName).toBe("STRONG");
+
+    act(() => {
+      answer = tools.show_sources!({
+        title: "Links",
+        sources: [
+          { title: "Orders", url: "https://example.com/orders", note: "Two today." },
+          { title: "Bad", url: "javascript:alert(1)" },
+        ],
+      });
+    });
+    expect(answer).toBe("1 link is on the owner's screen.");
+    expect(screen.getByRole("tab", { name: "Links" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: "Orders" })).toHaveAttribute(
+      "href",
+      "https://example.com/orders",
+    );
+    expect(screen.queryByText("Bad")).toBeNull();
+
+    await user().click(screen.getByRole("tab", { name: "Plan" }));
+    expect(screen.getByRole("tab", { name: "Plan" })).toHaveAttribute("aria-selected", "true");
+
+    act(() => {
+      answer = tools.close_card!({ which: "front" });
+    });
+    expect(answer).toBe('Closed "Plan".');
+    expect(screen.getAllByTestId("call-card")).toHaveLength(1);
+    expect(screen.queryByRole("tab")).toBeNull();
+
+    await user().click(screen.getByRole("button", { name: "Close Links" }));
+    expect(screen.queryByTestId("call-card")).toBeNull();
+
+    act(() => {
+      tools.show_page!({ title: "A", markdown: "a" });
+      tools.show_page!({ title: "B", markdown: "b" });
+    });
+    await user().click(screen.getByRole("button", { name: "Close all" }));
+    expect(screen.queryByTestId("call-card")).toBeNull();
+    expect(tools.close_card!({ which: "all" })).toBe("Nothing was on screen.");
+  });
+
+  it("mute: the microphone off, the button pressed and the status says Muted; unmute puts it back", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    const mute = screen.getByRole("button", { name: "Mute" });
+    expect(mute).toHaveAttribute("aria-pressed", "false");
+    await user().click(mute);
+    expect(voice.muted).toEqual([true]);
+    const unmute = screen.getByRole("button", { name: "Unmute" });
+    expect(unmute).toHaveAttribute("aria-pressed", "true");
+    expect(status()).toBe("Muted");
+    expect(screen.getByTestId("call-character").dataset.state).toBe("idle");
+    await user().click(unmute);
+    expect(voice.muted).toEqual([true, false]);
+    expect(status()).toBe("Listening");
+  });
+
+  it("mute and hang-up are reachable from the keyboard; Escape does not hang up", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    const controls = screen.getByRole("group", { name: "Call controls" });
+    const buttons = within(controls).getAllByRole("button");
+    expect(buttons.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
+      "Mute",
+      "Hang up",
+    ]);
+    for (const b of buttons) expect(b).not.toHaveAttribute("tabindex", "-1");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(buttons[1]!, { key: "Escape" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ends(app)).toEqual([]);
+    expect(voice.ended).toBe(0);
+    expect(status()).toBe("Listening");
+  });
+});
+
+describe("hanging up", () => {
+  it("the button: leaves the voice, ends the call on the server and goes back to the chat", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    await user().click(screen.getByRole("button", { name: "Hang up" }));
+    expect(voice.ended).toBe(1);
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chat/${THREAD}`));
+    const [end] = ends(app);
+    expect(end![0]).toContain(`/calls/${voice.start!.callId}/end`);
+  });
+
+  it("leaving the route hangs up", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    await act(async () => {
+      await app.router.navigate("/");
+    });
+    await waitFor(() => expect(ends(app)).toHaveLength(1));
+    expect(ends(app)[0]![1]).toMatchObject({ keepalive: true });
+    expect(voice.ended).toBe(1);
+  });
+
+  it("closing the tab hangs up with a request that outlives the page", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    await waitFor(() => expect(ends(app)).toHaveLength(1));
+    expect(ends(app)[0]![1]).toMatchObject({ keepalive: true });
+  });
+});
+
+describe("when a call stops on its own", () => {
+  it("the connection dropped", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    act(() => voice.start!.events.onLine("owner", "Hello?"));
+    act(() => voice.start!.events.onDisconnect("error", "ICE failed"));
+    const over = await screen.findByTestId("call-over");
+    expect(over.dataset.problem).toBe("connection_lost");
+    expect(over).toHaveTextContent("The call dropped");
+    expect(within(over).getByRole("button", { name: "Call again" })).toBeInTheDocument();
+    // What was said stays to read.
+    expect(within(over).getByTestId("call-line")).toHaveTextContent("Hello?");
+    await waitFor(() => expect(ends(app)).toHaveLength(1));
+  });
+
+  it("calls were switched off mid-way: says where to switch them back, without Call again", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    setCallsMock("off");
+    act(() => emitCall(voice.start!.callId, { type: "ended" }));
+    const over = await screen.findByTestId("call-over");
+    expect(over.dataset.problem).toBe("calls_off");
+    expect(over).toHaveTextContent("Calls were switched off");
+    expect(within(over).queryByRole("button", { name: "Call again" })).toBeNull();
+    expect(voice.ended).toBe(1);
+    // Polvo ended it: no hang-up is sent.
+    expect(ends(app)).toEqual([]);
+  });
+
+  it("the agent ended it", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    act(() => voice.start!.events.onDisconnect("agent"));
+    const over = await screen.findByTestId("call-over");
+    expect(over).toHaveTextContent("Shop Assistant ended the call.");
+  });
+});
+
+describe("the rules underneath", () => {
+  const now = { connected: true, speaking: false, thinking: false, muted: false };
+
+  it("maps the call to the character's state and the status word", () => {
+    expect(characterStateOf({ ...now, connected: false })).toBe("idle");
+    expect(statusOf({ ...now, connected: false })).toBe("Connecting");
+    expect([characterStateOf(now), statusOf(now)]).toEqual(["listening", "Listening"]);
+    expect(characterStateOf({ ...now, thinking: true })).toBe("thinking");
+    expect(characterStateOf({ ...now, thinking: true, speaking: true })).toBe("talking");
+    expect(statusOf({ ...now, speaking: true, muted: true })).toBe("Speaking");
+    expect([characterStateOf({ ...now, muted: true }), statusOf({ ...now, muted: true })]).toEqual([
+      "idle",
+      "Muted",
+    ]);
+  });
+
+  it("the character: its own style, its state set as it changes, its mouth fed the voice's level each frame", async () => {
+    const states: CharacterState[] = [];
+    const levels: number[] = [];
+    let disposed = 0;
+    const looks: unknown[] = [];
+    const fake: CharacterStyle = {
+      id: "test-fake",
+      name: "Test fake",
+      defaultLook: (seed) => ({ style: "test-fake", version: 1, data: { seed } }),
+      avatar: () => ({ kind: "svg", markup: "<svg/>", width: 1, height: 1 }),
+      mount(_el, look): CharacterHandle {
+        looks.push(look);
+        return {
+          setState: (s) => states.push(s),
+          express: () => undefined,
+          setLevel: (l) => levels.push(l),
+          resize: () => undefined,
+          dispose: () => {
+            disposed += 1;
+          },
+        };
+      },
+    };
+    registerStyle(fake);
+    const agent: CallAgent = {
+      id: AGENT.caciShop,
+      name: "Shop Assistant",
+      avatarSeed: "shop",
+      characterStyle: "test-fake",
+      characterLook: null,
+    };
+    const { rerender, unmount } = render(
+      <CallCharacter agent={agent} state="listening" level={() => 0.6} />,
+    );
+    await waitFor(() => expect(states).toEqual(["listening"]));
+    expect(looks).toEqual([{ style: "test-fake", version: 1, data: { seed: "shop" } }]);
+    await waitFor(() => expect(levels).toContain(0.6));
+    rerender(<CallCharacter agent={agent} state="talking" level={() => 0.6} />);
+    await waitFor(() => expect(states).toEqual(["listening", "talking"]));
+    unmount();
+    expect(disposed).toBe(1);
+  });
+
+  it("the screen tools refuse what they cannot show", () => {
+    let deck: Deck = EMPTY_DECK;
+    const tools = screenTools({
+      deck: () => deck,
+      setDeck: (d) => {
+        deck = d;
+      },
+      newId: () => "x",
+    });
+    expect(tools.show_page!({ title: "Empty", markdown: "  " })).toBe(
+      "Nothing shown: the page was empty.",
+    );
+    expect(tools.show_sources!({ sources: [{ url: "ftp://x" }, "nope"] })).toBe(
+      "Nothing shown: no source had a web address.",
+    );
+    expect(deck).toBe(EMPTY_DECK);
+  });
+});
+
+describe("the transcript", () => {
+  const linesOf = (n: number): CallLine[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: i + 1,
+      role: i % 2 ? "agent" : "owner",
+      text: `Line ${i + 1}`,
+    }));
+
+  /** A scroll box jsdom does not lay out: its height grows 40 px per line, the view is 100 px. */
+  function sized(el: HTMLElement, lines: () => number) {
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 100 });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => lines() * 40 });
+  }
+
+  it("sticks to the newest line, unless scrolled up to read; back at the bottom it sticks again", () => {
+    let count = 5;
+    const { rerender } = render(<Transcript lines={linesOf(count)} agentName="Shop Assistant" />);
+    const log = screen.getByRole("log", { name: "Transcript" });
+    expect(log).toHaveClass("polvo-scroll");
+    sized(log, () => count);
+
+    count = 6;
+    rerender(<Transcript lines={linesOf(count)} agentName="Shop Assistant" />);
+    expect(log.scrollTop).toBe(240);
+
+    // Scrolled up to read: a new line does not pull the view down.
+    log.scrollTop = 20;
+    fireEvent.scroll(log);
+    count = 7;
+    rerender(<Transcript lines={linesOf(count)} agentName="Shop Assistant" />);
+    expect(log.scrollTop).toBe(20);
+
+    // Back near the bottom (within STICK_PX): it sticks again.
+    log.scrollTop = 280 - 100 - STICK_PX + 1;
+    fireEvent.scroll(log);
+    count = 8;
+    rerender(<Transcript lines={linesOf(count)} agentName="Shop Assistant" />);
+    expect(log.scrollTop).toBe(320);
+  });
+});
