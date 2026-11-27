@@ -117,7 +117,7 @@ steps:
     title: "Review the adapter, the switch and the folders: what a sandbox can reach, mounts and forwards exact, no path outside the roots, the local path unchanged when the variable is unset"
     depends_on: ["agent-folders"]
     artifacts: ["docs/plans/sandcrab-adoption.review.md"]
-    status: doing
+    status: done
 
   - id: same-path-go
     phase: verify
@@ -125,7 +125,7 @@ steps:
     title: "Owner picks the maintenance window for the volume move (human)"
     depends_on: ["service", "verify-code"]
     artifacts: []
-    status: todo
+    status: done
 
   - id: same-path
     phase: implement
@@ -133,7 +133,7 @@ steps:
     title: "Phase 2: polvo's data and harness volumes become host folders bound at the same path; backup, restore and the installer learn the paths; polvo stays on users. Backup first; the way back to volumes tried"
     depends_on: ["same-path-go"]
     artifacts: ["deploy/workspace/", "docs/research/sandcrab-service.md"]
-    status: todo
+    status: doing
 
   - id: runs-live
     phase: verify
