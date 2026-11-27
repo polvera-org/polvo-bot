@@ -2,14 +2,19 @@
 // with POLVO_VOICE_URL set, called over real HTTP the way ElevenLabs calls it: a bearer voice key
 // and an `X-Conversation-Id` header. The plugin's side (the keys and the live calls) is the
 // kernel's fakes, provided on the composed kernel as the ElevenLabs plugin does in `load` (the
-// plugin is left out of this stack). A second stack without POLVO_VOICE_URL shows the listener does not start and the app is as before.
+// plugin is left out of this stack). A second stack runs the real Voice calls plugin with the
+// kernel's fake fast model: a registered call's turn goes through the talker end to end. A third
+// stack without POLVO_VOICE_URL shows the listener does not start and the app is as before.
 import { Writable } from "node:stream";
 
 import { getSpace, listAudit } from "@polvo/db";
 import { VoiceControl, VoiceKeys, createVoiceKey, rotateVoiceKey } from "@polvo/kernel";
 import type { Disposable, SpaceRef, VoiceReply } from "@polvo/kernel";
-import { createFakeVoiceControl, createMemoryVoiceKeys } from "@polvo/kernel/testing";
+import { createFakeFastModel, createFakeVoiceControl, createMemoryVoiceKeys } from "@polvo/kernel/testing";
 import type { FakeVoiceControl, MemoryVoiceKeys } from "@polvo/kernel/testing";
+import { ElevenLabsControl, createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
+import { createFakeConversation, createFakeElevenLabs, overHttp } from "@polvo/plugin-elevenlabs/testing";
+import type { FakeElevenLabs } from "@polvo/plugin-elevenlabs/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -298,6 +303,71 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
     expect(text).toContain("voice request refused");
     expect(text).not.toMatch(/pvk_[0-9a-f]{16}_[A-Za-z0-9_-]{43}/);
     expect(text).not.toContain(key.slice(-43));
+  });
+});
+
+describe.skipIf(!reachable)("contract: voice listener with the Voice calls plugin", () => {
+  let db: Awaited<ReturnType<typeof throwawayDb>>;
+  let dataDir: string;
+  let stack: Stack;
+  let elevenLabs: FakeElevenLabs;
+  let space: SpaceRef;
+  let agentId = "";
+  let key = "";
+  const fastModel = createFakeFastModel();
+  const CALL = "conv_01jtalkerturn";
+  const talkTo = (conversationId: string) =>
+    createFakeConversation({ send: overHttp({ url: stack.urls.voice!, key, conversationId }) });
+
+  beforeAll(async () => {
+    db = await throwawayDb();
+    dataDir = tempDir();
+    elevenLabs = await createFakeElevenLabs();
+    stack = await startStack({
+      dbUrl: db.url,
+      dataDir,
+      env: { POLVO_VOICE_URL: "https://voice.example.test", POLVO_VOICE_PORT: "0" },
+      // The real plugin; ElevenLabs and the fast model are fakes, so nothing leaves the machine.
+      voicePlugin: createElevenLabsPlugin({ apiBase: elevenLabs.apiBase, fastModel }),
+    });
+    const c = new Client(stack.urls.api);
+    const { spaceId } = await setupOwner(c);
+    space = spaceRefOf((await getSpace(spaceId))!);
+    expect((await c.call("PATCH", "/api/plugins/elevenlabs", { enabled: true })).status).toBe(200);
+    agentId = (await c.get<{ items: { id: string }[] }>("/api/agents")).json.items[0]!.id;
+    await rotateVoiceKey({
+      store: stack.composed.kernel.services.get(VoiceKeys),
+      space,
+      actor: { kind: "system" },
+      publish: (k) => {
+        key = k;
+        return Promise.resolve();
+      },
+    });
+  });
+  afterAll(async () => {
+    await stack?.stop();
+    await elevenLabs?.close();
+    await db?.drop();
+    if (dataDir) removeDir(dataDir);
+  });
+
+  it("answers a registered call's turn through the talker, and only while the call is live", async () => {
+    const control = stack.composed.kernel.services.get(ElevenLabsControl);
+    control.registerCall(space, { conversationId: CALL, agentId });
+    fastModel.push({ text: "Hello from Polvo." });
+    const talk = talkTo(CALL);
+    const [turn] = await talk.say("Hi there");
+    expect(turn).toMatchObject({ text: "Hello from Polvo.", done: true, functionCalls: [] });
+    expect(turn!.frames.map((f) => f.event).slice(0, 2)).toEqual(["response.created", "response.in_progress"]);
+    expect(turn!.frames.at(-1)!.event).toBe("response.completed");
+    const asked = fastModel.calls.at(-1)!;
+    expect(asked).toMatchObject({ spaceId: space.id, agentId });
+    expect(asked.messages.at(-1)).toEqual({ role: "user", content: "Hi there" });
+
+    await expect(talkTo("conv_not_live").say("Hi")).rejects.toThrow(/404/);
+    control.endCall(space, CALL);
+    await expect(talk.say("Still there?")).rejects.toThrow(/404/);
   });
 });
 
