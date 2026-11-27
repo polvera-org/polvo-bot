@@ -15,13 +15,19 @@ import {
   PYTHON_BIN,
   addRunUserHold,
   bindLauncher,
+  bindRunLauncher,
   createLineSplitter,
   createLocalLauncher,
   currentLauncher,
+  currentRunLauncher,
+  runHarnessDuplex,
+  runHarnessProcess,
   launchNetworkOf,
   launchSpecOf,
   runIdentity,
+  type LaunchExit,
   type LaunchSpec,
+  type Launcher,
   type SpawnFn,
 } from "../src/harness/index.js";
 import {
@@ -466,6 +472,71 @@ describe("bindLauncher", () => {
     expect(currentLauncher()).toBe(a);
     undoA();
     expect(currentLauncher()).toBe(before);
+  });
+});
+
+/** A launcher whose every spawn ends at once with `exit`, and that records the specs. */
+function endingLauncher(exit: Partial<LaunchExit> = {}): Launcher & { specs: LaunchSpec[] } {
+  const specs: LaunchSpec[] = [];
+  const full: LaunchExit = { code: 0, signal: null, stderrTail: "", spawnError: null, unavailable: false, ...exit };
+  const fail = () => Promise.reject(new Error("not used"));
+  return {
+    specs,
+    spawn(spec) {
+      specs.push(spec);
+      return {
+        stdout: (async function* () {})(),
+        write: () => {},
+        end: () => {},
+        cancel: () => Promise.resolve(),
+        cancelled: () => false,
+        exit: Promise.resolve(full),
+        started: true,
+        orphan: null,
+      };
+    },
+    exec: fail,
+    sweep: fail,
+    reap: () => Promise.resolve("unknown"),
+    capabilities: () => ({
+      backend: "test",
+      isolation: { ok: false, reason: "test" },
+      computer: { ok: false, reason: "test" },
+    }),
+  };
+}
+
+/** Every event of a run, in order. */
+async function eventsOf(handle: { events: AsyncIterable<unknown>; exit: Promise<unknown> }): Promise<unknown[]> {
+  const out: unknown[] = [];
+  for await (const ev of handle.events) out.push(ev);
+  await handle.exit;
+  return out;
+}
+
+describe("bindRunLauncher", () => {
+  it("harness runs start through the run launcher; everything else keeps the process's launcher", async () => {
+    const all = endingLauncher();
+    const runs = endingLauncher();
+    const undoAll = bindLauncher(all);
+    try {
+      expect(currentRunLauncher()).toBe(all); // nothing bound for runs: the process's launcher
+      const undoRuns = bindRunLauncher(runs);
+      expect(currentRunLauncher()).toBe(runs);
+      expect(currentLauncher()).toBe(all);
+      const req = request();
+      await eventsOf(runHarnessProcess({ req, prepared: prepared(["/opt/cli"]), name: "cli", map: () => [] }));
+      await eventsOf(
+        runHarnessDuplex({ req, prepared: prepared(["/opt/cli"]), name: "cli", drive: () => Promise.resolve(), settleMs: 0 }),
+      );
+      expect(runs.specs.map((s) => s.label)).toEqual([`run:${req.runId}`, `run:${req.runId}`]);
+      expect(all.specs).toEqual([]);
+      undoRuns();
+      undoRuns(); // twice is safe
+      expect(currentRunLauncher()).toBe(all);
+    } finally {
+      undoAll();
+    }
   });
 });
 

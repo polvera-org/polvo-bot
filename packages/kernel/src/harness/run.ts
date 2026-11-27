@@ -11,7 +11,7 @@ import type {
   RunHandle,
   RunRequest,
 } from "../points/harness.js";
-import { currentLauncher } from "./bound.js";
+import { currentRunLauncher } from "./bound.js";
 import { linesOf, parseJsonLine } from "./jsonl.js";
 import { binOutsideHomeError, launchSpecOf } from "./launch-spec.js";
 import type { LaunchHandle, Launcher } from "./launcher.js";
@@ -32,7 +32,7 @@ export interface ProcessRunOptions {
   flush?(exit: ProcExit): HarnessEvent[];
   /** A stdout line that is not a JSON object (a CLI printing a plain error). Never shown as is. */
   rawLine?(line: string): void;
-  /** Default: the bound launcher (`currentLauncher`). */
+  /** Default: the launcher bound for harness runs (`currentRunLauncher`). */
   launcher?: Launcher;
 }
 
@@ -59,7 +59,7 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
   emit(o.initial ?? []);
   let handle: LaunchHandle;
   try {
-    handle = (o.launcher ?? currentLauncher()).spawn(launchSpecOf(req, prepared, { stdin: "end" }));
+    handle = (o.launcher ?? currentRunLauncher()).spawn(launchSpecOf(req, prepared, { stdin: "end" }));
   } catch (err) {
     return failedHandle(`${o.name}: ${errorMessage(err)}`, prepared);
   }

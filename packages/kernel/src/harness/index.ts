@@ -1,7 +1,8 @@
 // @polvo/kernel/harness: process helpers for harness adapters. An adapter's `start` and `resume`
 // call its own `prepare`, then `runHarnessProcess` (one-shot) or `runHarnessDuplex` (a child that
 // talks over stdin for its whole life). Every process starts through a `Launcher`: the bound one
-// (`currentLauncher`), the local launcher unless the host bound another.
+// (`currentLauncher`), the local launcher unless the host bound another; a harness run through
+// the one bound for runs (`currentRunLauncher`), when the host bound one.
 
 export {
   AGENT_BIN_DIR,
@@ -30,7 +31,7 @@ export {
   type ReapResult,
 } from "./launcher.js";
 export { checkLaunchSpec, launchNetworkOf, launchSpecOf } from "./launch-spec.js";
-export { bindLauncher, currentLauncher } from "./bound.js";
+export { bindLauncher, bindRunLauncher, currentLauncher, currentRunLauncher } from "./bound.js";
 export {
   createLocalLauncher,
   localUidBusy,

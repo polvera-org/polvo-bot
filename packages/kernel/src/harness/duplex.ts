@@ -12,7 +12,7 @@ import type {
   RunHandle,
   RunRequest,
 } from "../points/harness.js";
-import { currentLauncher } from "./bound.js";
+import { currentRunLauncher } from "./bound.js";
 import { linesOf } from "./jsonl.js";
 import { binOutsideHomeError, launchSpecOf } from "./launch-spec.js";
 import type { LaunchHandle, Launcher } from "./launcher.js";
@@ -48,7 +48,7 @@ export interface DuplexRunOptions {
   /** Called once, synchronously, when `RunHandle.cancel` is called, before the kill. */
   onCancel?(): void;
   settleMs?: number;
-  /** Default: the bound launcher (`currentLauncher`). */
+  /** Default: the launcher bound for harness runs (`currentRunLauncher`). */
   launcher?: Launcher;
 }
 
@@ -82,7 +82,7 @@ export function runHarnessDuplex(o: DuplexRunOptions): RunHandle {
 
   let handle: LaunchHandle;
   try {
-    handle = (o.launcher ?? currentLauncher()).spawn(launchSpecOf(req, prepared, { stdin: "open" }));
+    handle = (o.launcher ?? currentRunLauncher()).spawn(launchSpecOf(req, prepared, { stdin: "open" }));
   } catch (err) {
     return failedHandle(`${o.name}: ${errorMessage(err)}`, prepared);
   }
