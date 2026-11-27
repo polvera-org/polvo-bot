@@ -29,6 +29,12 @@ export {
 } from "./fake-services.js";
 export { createFakeSandbox, type FakeSandbox, type FakeSandboxStep } from "./fake-sandbox.js";
 export {
+  FAKE_FAST_MODEL_REPLY,
+  createFakeFastModel,
+  type FakeFastModel,
+  type FakeFastModelTurn,
+} from "./fake-fast-model.js";
+export {
   createFakeBundledAgents,
   createFakeManagedWorkspaces,
   type FakeBundledAgents,

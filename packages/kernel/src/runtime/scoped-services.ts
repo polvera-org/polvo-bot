@@ -31,10 +31,11 @@ export const SPACE_BOUND_SERVICES = [
   "managed-workspaces",
   "sandbox",
   "bundled-agents",
+  "fast-model",
 ] as const;
 
 /** The methods of space-bound services that answer synchronously. Every other one returns a promise. */
-const SYNC_METHODS = new Set(["listen", "available"]);
+const SYNC_METHODS = new Set(["listen", "available", "stream"]);
 
 /** Services whose second argument names a plugin, which must be the caller. */
 const OWN_PLUGIN_SERVICES = new Set(["managed-workspaces", "bundled-agents", "sandbox"]);
