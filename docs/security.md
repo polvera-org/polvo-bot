@@ -7,7 +7,7 @@ The detailed audits are in [docs/reviews/security-review.md](reviews/security-re
 (findings S-01 to S-20) and [docs/reviews/health-github-review.md](reviews/health-github-review.md)
 (findings R-01 to R-20). This page is the summary a developer or an admin needs.
 
-## The two modes
+## The modes
 
 Everything below depends on `POLVO_ISOLATION`:
 
@@ -21,6 +21,11 @@ Everything below depends on `POLVO_ISOLATION`:
   checks) runs as separate slot users from `POLVO_UNTRUSTED_POOL`. The setup is the
   workspace container, [deploy/workspace](../deploy/workspace/README.md). Its users-mode paths are
   covered by tests that are skipped on macOS; check that README for what has been run on Linux.
+- **`sandcrab` (opt-in, a Linux host with a Sandcrab server).** Everything `users` is, plus one
+  wall: each harness run starts in a Sandcrab sandbox of its own that holds only the run's
+  folders. Every other process polvo starts stays where it is under `users`.
+  [Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run) says what that gives and what it
+  does not.
 
 ## Threat model: agents on untrusted pull requests
 
@@ -169,8 +174,10 @@ ask.". `GET /api/instance/isolation` and `polvo verify` still show the self-test
 **What the launcher does not wall off.** A launch spec names the process's `folders` and
 `network`. The local launcher (`packages/kernel/src/harness/local/`) checks their shape (absolute
 paths, no folder inside another, a run's `spawn` must name its folders, real port numbers) but
-does not enforce them: the process can read and reach whatever its uid can. On Linux in `users`
-mode the walls are the file modes, one uid per space, and the firewall rules in
+does not enforce them: the process can read and reach whatever its uid can. Under `sandcrab` a
+harness run's folders and network are enforced by its sandbox
+([below](#sandcrab-sandboxes-one-per-harness-run)); every other process still starts through the
+local launcher. On Linux in `users` mode the walls are the file modes, one uid per space, and the firewall rules in
 `deploy/workspace/polvo.nft`, which give each pool uid the three proxies and nothing else. And
 the login file of a file sign-in passes through the API process: the last step runs `cat` as the
 sign-in uid and the API writes its output into the stored file
@@ -291,7 +298,8 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
 
 1. **The instance switch:** `POLVO_COMPUTER=on` in `polvo.env`. Only `on` counts; unset, empty,
    `off` or a typo leave it off.
-2. **Isolation `users`.** Never in development mode (`POLVO_ISOLATION=none`).
+2. **Isolation `users`.** Never in development mode (`POLVO_ISOLATION=none`). `sandcrab` counts
+   as `users` here; a computer run in a Sandcrab sandbox has not been tried.
 3. **Not an untrusted run** (GitHub reviews and fixes) and not a short ask (a summary, a writeup,
    a hand-over).
 4. **Work without asking** said yes for this run: the agent's own switch (or its plugin's
@@ -406,7 +414,9 @@ whatever secrets those workflows use. What bounds the damage: the token (few rep
 permissions, an expiry), the owner's review at merge, and branch protection if the owner turns it
 on (private repositories need a paid plan). The agent's processes also share a container and a
 kernel with the app's own secrets, apart only by OS user; the four self-test lines check that
-separation, but a kernel or container escape reaches everything in the container.
+separation, but a kernel or container escape reaches everything in the container. Under
+`sandcrab` the harness's own processes are in a container of their own instead, still on the
+host's kernel.
 
 Also accepted:
 
@@ -537,10 +547,110 @@ a link needs a shell as the space's user, which can write the target itself. Acc
 
 **Not covered.** The changes of a run that touched only `_shared/` show no line under the turn
 (they are in the history). Inside a space, the separation between agents' folders holds for the
-file tools, not for a computer run's shell.
+file tools, not for a computer run's shell. Under `sandcrab` another agent's memory folder is not
+in the run's sandbox at all, shell included; but the agents of a space still share one HOME and
+one harness state folder, which can hold copies of what an agent read from its memory
+([Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run)). Memory contents are not private
+to an agent in any mode.
+
+## Sandcrab sandboxes: one per harness run
+
+`POLVO_ISOLATION=sandcrab` is opt-in. It needs Linux, rootful Docker, a
+[Sandcrab server](../deploy/sandcrab/README.md) running as a root service beside polvo's
+container, and polvo's data in host folders at the same path
+([deploy/workspace, "Same path for Sandcrab"](../deploy/workspace/README.md#same-path-for-sandcrab)).
+It is `users` plus one thing: each harness run of a space (Claude Code, Codex, Cursor,
+Antigravity) starts in a Sandcrab sandbox of its own, made when the run starts and destroyed when
+it ends, when it is stopped and when polvo shuts down. The sandbox runs as the space's own run
+user, so files keep the owners they have under `users`. The uid pools, the firewall, the run-env
+guard and the sweeps stay as they are; a sweep of a space's run user also destroys that user's
+sandboxes. The wiring is `apps/api/src/sandcrab.ts`, the adapter
+[`@polvo/launcher-sandcrab`](../packages/launcher-sandcrab/README.md).
+
+**What a sandbox holds.** The run's folders, each at the same absolute path as on the host, and
+nothing else of the host's files:
+
+| Folder | Mode |
+| --- | --- |
+| The workdir (a session checkout or a scratch folder), and each extra folder (at most four) | read-write |
+| The git mirror of the workdir and of each extra folder | read-only |
+| The agent's own memory folder and the space's `_shared` folder: two mounts, never the memory root. Trusted runs only | read-write |
+| The space's HOME (`agent-home/<hex>`, or an untrusted run's own), the run's folder, the harness state folder when the plugin uses one | read-write |
+| The harness CLIs, `/opt/polvo-harness` | read-only |
+
+The adapter refuses, before a sandbox is made: a folder outside the mount roots, a symlink in a
+mount path, a folder that is a whole mount root, read-write under a read-only root, and a fifth
+extra folder. The server checks again against its own `[[mount_roots]]`
+(`deploy/sandcrab/server.toml`): polvo's data folders by name and the harness root read-only,
+never the data folder itself, so the database, the keys and the pages cannot be mounted.
+
+**Network.** None, and no DNS. The sandbox gets four loopback forwards into polvo's own process:
+the tool proxy, the egress proxy, the model proxy and the test database. A run reaches the
+internet only through polvo's egress proxy, which still decides the hosts; Sandcrab has no host
+allowlist of its own.
+
+**The agent's own folder.** Each trusted run gets a folder in the space's HOME,
+`agent-home/<hex>/agents/<agent slug>/` (`ensureAgentDir` in `packages/workspaces`), and its
+instructions name it as the place for clones and downloads (`agentDirLine` in
+`packages/engine/src/runs/instructions.ts`). In every mode, not only `sandcrab`. It is tidiness,
+not a wall: the agents of a space run as one user with one HOME, so each can open the others'
+folders, and the instructions say so. In the live runs the agents wrote there with no approval
+card. No harness has an allow rule of its own for the folder, so a run that asks may still get a
+card for a file-tool write there.
+
+**Verified live** (2026-11-27, a real server, real runs of all four harnesses):
+
+- Each run started in its own sandbox, which was destroyed at the run's end, at a stop and at
+  polvo's shutdown.
+- Inside a sandbox: only that agent's memory folder and the space's `_shared`. Other agents'
+  memory folders, the memory repository's `.git`, the database, the config and the Sandcrab
+  server's socket are absent. The harness folder is read-only. No network and no DNS beyond the
+  forwards.
+- The server refuses a mount outside its mount roots, a symlink that leaves them, read-write on a
+  read-only root, root as the sandbox user, and a uid that is neither the client's own nor in the
+  allowed ranges.
+- polvo refuses to start, with no fallback to `users`, when the server is unreachable, refuses
+  polvo, is incompatible or has no passed self-test for the template. `polvo verify` prints a
+  `Sandcrab:` line, and Settings › About says each run starts in a sandbox of its own.
+- A Sandcrab server restart during a run ends the run within about a second with one readable
+  error ("… was lost: its sandbox went away (the sandbox service restarted, or the sandbox was
+  stopped) …"), and the next run works. A sweep waits up to 10 s for the server to come back.
+- A polvo restart during a run destroys polvo's own sandboxes (by the owner label,
+  `POLVO_SANDCRAB_OWNER`) and leaves others alone; the chat shows "The app restarted while this
+  run was active".
+- The server's journal does not record a run's environment, which carries the run's proxy tokens.
+- Back to `users` is one line in `.env` and a restart; tried both ways.
+
+**What it does not give:**
+
+- **A container, not a VM.** The backend is Docker: a hardened container on the host's kernel. A
+  kernel exploit is not walled off.
+- **One user and one HOME per space.** The agents of a space run as the same user with the same
+  HOME and harness state: sign-ins, CLI state, transcripts and caches. Memory folders are separated
+  by mounts; the HOME is not. A transcript or cache there can quote what an agent read from its own
+  memory, so memory contents can cross between the agents of a space. The
+  [Work without asking](#work-without-asking-one-space-no-secrets-beside-it) rules, sign-ins
+  included, are unchanged.
+- **Only harness runs.** polvo's own tasks (git, checks, memory commands, sign-ins, the plugins'
+  own checks) still run in the workspace container, as under `users`. A check runs code the agent
+  wrote, so checks are the next to move; until then the [sandboxed checks](#sandboxed-checks-a-network-of-their-own)
+  are their wall.
+- **The self-test is checked when polvo starts**, not before every run. A server that restarts
+  later with a failed self-test is shown by `polvo verify` and the isolation report.
+- **One stack per host** can use the same-path layout. Each stack that shares one Sandcrab server
+  needs its own `POLVO_SANDCRAB_OWNER`: with the same label, each one's start and stop destroy the
+  other's sandboxes.
+- **Disk.** Docker does not enforce a sandbox's disk size, so a run can fill the disk, as it can
+  through its folders under `users`.
+- **Not tested:** a host reboot (the start order of Docker, the Sandcrab server and polvo);
+  Postgres with the same-path overlay; `install.sh` on a same-path install (it does not ship the
+  overlay file yet); a computer run in a sandbox. `polvo restore` of a SQLite backup is broken on
+  both layouts (found during this work, not caused by it).
 
 ## Known limits
 
+- **Sandcrab** (`POLVO_ISOLATION=sandcrab`): a shared kernel, a shared HOME per space, harness runs
+  only. See [Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run).
 - **S-03 is partial (R-09).** An untrusted review or fix run still runs as the space's pool user,
   not a slot user. That is safe only because the untrusted profile starts no process and reads
   are confined by the harness's allow rules. **Invariant: an untrusted run never gets a tool
@@ -595,6 +705,10 @@ file tools, not for a computer run's shell.
 
 ## Verified live
 
+- **Sandcrab sandboxes, one per harness run** (2026-11-27, a real server, Claude Code, Codex,
+  Cursor and Antigravity). What a sandbox holds and refuses, the start's refusals, a server and a
+  polvo restart during a run, and the switch back to `users`:
+  [Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run).
 - **Work without asking, end to end** (2026-11-23, homelab, image `9188ee3ffa3f` and earlier `7ecd5bc35fea`). The owner turned on Work without asking on a Claude Code agent with `POLVO_COMPUTER=on`. The run got the computer (the four computer self-test lines passed), edited a file, committed, pushed `polvo/fix-tab-size-on-hover` with real `git` through the credential broker and opened pull request #15 with `gh`. With the setting off, the same request fell back to a pull request proposal, as designed.
 
 ## Not yet verified
