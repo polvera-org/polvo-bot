@@ -60,7 +60,8 @@ async function dropSeeds(G: Git, parent: string | null): Promise<void> {
  * An empty `MEMORY.md` in an agent's folder when it has none, so the file every run is shown is
  * always there to write in. Made as the run user, like every file the agent writes there (the
  * snapshot skips a file of another owner); an entry already there, a link included, is left as it
- * is. Never committed on its own (`dropSeeds`). The caller holds the root's memory lock.
+ * is. Never committed on its own (`dropSeeds`). Throws on a failed write; `ensureMemory` logs it
+ * and goes on. The caller holds the root's memory lock.
  */
 async function seedIndex(dir: string, runAs: RunAs | null, launcher: WsCore["launcher"]): Promise<void> {
   const file = path.join(dir, MEMORY_INDEX_FILE);
@@ -82,7 +83,7 @@ async function seedIndex(dir: string, runAs: RunAs | null, launcher: WsCore["lau
 }
 
 export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
-  const { memoryLocks, dataDir, hostGit, launcher } = core;
+  const { memoryLocks, dataDir, hostGit, launcher, log } = core;
   const { snapshotWith } = snap;
   /** The memory root's `.git`, refused unless it is the host's own directory. */
   async function hostGitDir(real: string): Promise<string> {
@@ -222,7 +223,11 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
         }
         await chmod(gitDir, 0o700);
         const dir = await groupDir(real, o.agentSlug, o.gid, "agent memory path");
-        await seedIndex(dir, o.runAs ?? null, launcher);
+        // A seed that fails (a read-only root, a full disk) never fails the run: its context then
+        // shows empty contents for MEMORY.md, as for an empty file.
+        await seedIndex(dir, o.runAs ?? null, launcher).catch((err: unknown) =>
+          log.warn({ err, dir }, "could not seed MEMORY.md; the run goes on"),
+        );
         const knowledgeDir = await groupDir(real, SHARED_DIR, o.gid, "shared memory path");
         return { dir, knowledgeDir };
       });

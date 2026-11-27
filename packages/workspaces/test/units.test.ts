@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -14,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
@@ -392,6 +394,32 @@ describe("memory and attachments", () => {
     expect(lstatSync(path.join(kepler, "MEMORY.md")).isSymbolicLink()).toBe(true);
     expect(existsSync(target)).toBe(false);
   });
+
+  // root writes into a 0555 folder anyway.
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a seed that cannot be written is logged, and ensureMemory still resolves",
+    async () => {
+      const log = createMemoryLogger();
+      const g = makeFixture({ ws: { log } });
+      try {
+        const root = path.join(g.data, "memory", "space5");
+        const { dir } = await g.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+        rmSync(path.join(dir, "MEMORY.md"));
+        chmodSync(dir, 0o555);
+        try {
+          await expect(g.ws.ensureMemory({ root, agentSlug: "ada", gid: null })).resolves.toMatchObject({ dir });
+          expect(existsSync(path.join(dir, "MEMORY.md"))).toBe(false);
+          const line = log.entries.find((e) => e.msg === "could not seed MEMORY.md; the run goes on");
+          expect(line).toMatchObject({ level: "warn", data: { dir } });
+          expect(line?.data.err).toBeInstanceOf(Error);
+        } finally {
+          chmodSync(dir, 0o755);
+        }
+      } finally {
+        g.cleanup();
+      }
+    },
+  );
 
   test("a link in place of the shared folder is refused", async () => {
     const root = path.join(f.data, "memory", "space3");
