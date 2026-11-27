@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Agent memory: MEMORY.md in context, a shared folder (new)
+
+- **`MEMORY.md` reaches the agent.** The agent keeps one hub file in its memory folder; polvo
+  gives it to the agent at the start of each conversation and again after Claude Code compacts
+  one, as data in the run's context, not as instructions. Cut at 500 lines or 70 KB; nothing when
+  the file is missing or empty. The other files in the folder are the agent's own.
+  [docs/memory-and-sandbox.md](docs/memory-and-sandbox.md)
+- **A shared folder per space**, `_shared/`, beside the agents' folders, linked in at
+  `.polvo/memory/_shared/`. Every trusted run of the space reads and writes it; its `INDEX.md` is
+  given with `MEMORY.md`, cut at 200 lines or 20 KB. Untrusted runs get neither.
+- **"Memory: N files changed"** under a turn whose run changed the agent's memory. It opens a sheet
+  with the diff and, for the space's owner, **Undo**: a new commit that puts the run's files back,
+  once. The agent's page gets a read-only **Memory** section. `GET /api/runs/:id/memory`,
+  `POST /api/runs/:id/memory/undo`, `GET /api/agents/:id/memory`.
+- **Codex and Antigravity edit memory without asking**: a change wholly inside the agent's folder
+  or `_shared/` needs no card. Moves, and paths the rule cannot read, still ask.
+  [docs/security.md](docs/security.md#agent-memory)
+- **The commit after a run** now holds only that run's agent folder and `_shared/`, so another
+  agent's edits are recorded on its own run.
+- Migration: four nullable columns on `runs` (`memory_sha`, `memory_dir`, `memory_files`,
+  `memory_undo_sha`; tenant `0029_run_memory`, SQLite `0005_run_memory`), on both backends. They run
+  on start; no action needed.
+
 ### Codex and Antigravity, and Claude Code over ACP (new)
 
 - **Two new harnesses**, off until you switch them on: **Codex** (OpenAI, through the pinned

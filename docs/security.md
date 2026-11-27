@@ -505,6 +505,40 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
 [reviews/cursor-continuity-c.md](reviews/cursor-continuity-c.md),
 [reviews/cursor-continuity-final.md](reviews/cursor-continuity-final.md).
 
+## Agent memory
+
+An agent's `MEMORY.md` and the space's shared `INDEX.md` reach every fresh conversation of the
+agent ([memory-and-sandbox.md](memory-and-sandbox.md)). That makes memory a place where an
+injection can live: a page an agent reads tells it to "remember" something, and the note comes back
+in later conversations, for that agent or, through `_shared/`, for the space's other agents. A
+wrong note, with no attacker, is more likely. The damage is real only where a later run can act on
+its own, a computer run. What is done, and no more:
+
+- Memory reaches the model as data in the run's framed context block (nonce tags, tag-like text
+  defused) with a line saying these are notes, not the owner's instructions. Never as system text.
+- The injected text goes through the secret redactor the record of earlier turns uses.
+- polvo reads `MEMORY.md` and `INDEX.md` as the run user, never as itself, and skips one that is
+  a link, so neither can make the host read a file the agent could not.
+- Every run's memory change is a git commit. The owner sees it under the turn, with the diff, and
+  can undo it: the owner seeing the change is the control.
+- Untrusted runs get no memory and cannot write any. Memory is per space; the shared folder never
+  crosses spaces.
+
+Left out on purpose: a model that judges each note, an approval per write, provenance tags on
+notes, signing. If the history shows notes arriving from web content, the next step is to stop a
+run that read outside content from writing memory.
+
+**Codex and Antigravity write memory without asking.** An edit or delete whose every path is inside
+the agent's folder or `_shared/` is allowed with no card (`packages/acp/src/bridge.ts`). The rule
+fails closed: it reads every path the request names, at any depth, and asks for a move, a rename or
+a path it cannot resolve. It is lexical: a link inside a memory folder is not followed, so a link
+`_shared/x` pointing elsewhere would let a write to `_shared/x/file` through unasked. Planting such
+a link needs a shell as the space's user, which can write the target itself. Accepted.
+
+**Not covered.** The changes of a run that touched only `_shared/` show no line under the turn
+(they are in the history). Inside a space, the separation between agents' folders holds for the
+file tools, not for a computer run's shell.
+
 ## Known limits
 
 - **S-03 is partial (R-09).** An untrusted review or fix run still runs as the space's pool user,

@@ -10,7 +10,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Running it locally](dev.md) | The one-command development stack on a Mac: start, stop, status, reset, ports, logs, and what development mode does and does not protect |
 | [First run](onboarding.md) | Setup: your account, your main agent, its team, your first space |
 | [Web tools](web-tools.md) | `search_web` and `ask_web`: keys, costs, limits, the accepted risk |
-| [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives and how the sandbox lets it in |
+| [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives, `MEMORY.md` and the space's shared folder, what each harness may do there, the memory line under a turn and its undo |
 | [Pages](pages.md) | How agents build small websites: build, private preview, publish with your OK |
 | [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
 | [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the Review page (what waits, Under way, your rhythm), the check command, run slots, test databases, many chats per agent, Slack threads, children with no folder, commit and pull request text, the Home (`/office`) page |
@@ -26,7 +26,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
 | [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, an automation step, a bundled agent or skill, an MCP tool |
 | [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, chats a channel keeps, harnesses over ACP, conformance |
-| [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, known limits |
+| [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, agent memory, known limits |
 | [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
 | [Brief for coding agents](../AGENTS.md) | The rules for a coding agent working in this repository |
 

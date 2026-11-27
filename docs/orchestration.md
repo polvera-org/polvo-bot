@@ -378,7 +378,7 @@ Every agent has a **default chat**, and any number of others.
 
 A harness keeps its own conversation. When a run starts a **fresh** one in a chat that already has
 earlier runs, the agent would see message 2 or 3 with no history. So the host hands it the history
-in the run's instructions. This happens when the harness cannot resume (Cursor, unless Continue
+in the run's context, sent with the prompt. This happens when the harness cannot resume (Cursor, unless Continue
 chats is in effect), when a resume was not possible, and on a harness or model switch.
 
 - **The record of earlier turns** (`packages/engine/src/runs/record.ts`). What the owner (and
@@ -393,6 +393,9 @@ chats is in effect), when a resume was not possible, and on a harness or model s
 - **Untrusted runs get none.** A run on an untrusted pull request has no record and no hand-over
   note.
 - **The cost.** The record makes the prompt larger, so a fresh run's estimate goes up.
+- **Memory comes first.** Every fresh conversation, in a new chat too, also starts with the agent's
+  `MEMORY.md` and the space's shared `INDEX.md`, as data blocks ahead of the record. They are not
+  resent on later turns. [memory-and-sandbox.md](memory-and-sandbox.md#memorymd-the-agents-hub)
 
 **Switching harness or model.** After the first run of a chat, choosing another harness or model
 opens a new segment with a hand-over note:
