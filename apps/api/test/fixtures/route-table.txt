@@ -32,6 +32,7 @@ GET /api/automations/bundled private space -
 GET /api/automations/catalog private space -
 GET /api/automations/node-types private space -
 GET /api/budget private space -
+GET /api/calls/:id/events private space -
 GET /api/calls/voices private space -
 GET /api/credentials private space -
 GET /api/dictation private space -
@@ -122,6 +123,8 @@ POST /api/automations/:id/run private space -
 POST /api/automations/:id/update private space -
 POST /api/automations/bundled/install private space -
 POST /api/automations/validate private space -
+POST /api/calls private space -
+POST /api/calls/:id/end private space -
 POST /api/children/:id/merge private space -
 POST /api/children/:id/stop private space -
 POST /api/credentials private space -

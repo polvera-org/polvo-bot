@@ -61,7 +61,7 @@ import { createWorkspaces } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
 import { createApp, createVoiceApp } from "./app.js";
-import type { App } from "./app.js";
+import type { App, CreateAppOptions } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
 import { harnessBuildPath } from "./compose/build-path.js";
@@ -121,6 +121,8 @@ export interface ComposeOptions {
   logDestination?: DestinationStream;
   /** SSE comment interval (tests). */
   sseHeartbeatMs?: number;
+  /** When the calls routes end a call the page lost (tests: short). */
+  callReaper?: CreateAppOptions["callReaper"];
   version?: string;
   hostLabel?: string;
   /** Replaces the Web Push sender (tests: a fake that records; never a real push service). */
@@ -502,7 +504,11 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   await pages.reconcile(active);
   automations.start();
 
-  const app = await createApp(deps, { auth, ...(opts.sseHeartbeatMs ? { sseHeartbeatMs: opts.sseHeartbeatMs } : {}) });
+  const app = await createApp(deps, {
+    auth,
+    ...(opts.sseHeartbeatMs ? { sseHeartbeatMs: opts.sseHeartbeatMs } : {}),
+    ...(opts.callReaper ? { callReaper: opts.callReaper } : {}),
+  });
   // A degraded space is retried when a request for it arrives (after the guard has set `req.space`).
   app.addHook("preHandler", (req) => spaces.retryHook(req));
 
