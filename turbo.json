@@ -51,6 +51,11 @@
       "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
       "outputs": [".vitest/**"]
     },
+    "@polvo/launcher-sandcrab#test": {
+      "dependsOn": ["^transit"],
+      "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE", "POLVO_TEST_SANDCRAB_*", "SANDCRAB_HOME", "SANDCRAB_TEMPLATE_PINS", "SANDCRAB_CRABD"],
+      "outputs": [".vitest/**"]
+    },
     "@polvo/ui#test": {
       "dependsOn": ["^transit"],
       "inputs": [
