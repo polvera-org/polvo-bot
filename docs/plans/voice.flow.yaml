@@ -170,7 +170,7 @@ steps:
     title: "Ticket 10: hang-up writes the transcript, posts the `call` card in the agent's chat, the engine carries the transcript to the agent's next turn once; the Calls list"
     depends_on: ["ask-agent"]
     artifacts: ["packages/shared/src/run-events.ts", "packages/engine/src/runs/request.ts", "packages/plugins/elevenlabs/src/**", "apps/web/src/routes/chat/**", "apps/web/src/routes/call/**"]
-    status: doing
+    status: done
 
   - id: read-tools
     phase: implement
@@ -180,12 +180,20 @@ steps:
     artifacts: ["packages/kernel/src/runtime/scoped-services.ts", "packages/plugins/elevenlabs/src/talker/**"]
     status: done
 
+  - id: ui-fixes
+    phase: implement
+    agent: ada
+    title: "Fix round from the live checks and the review's unowned notes: an approval is fully visible on the call screen, a recording does not carry over to another chat, hang-up write-up survives a restart, small doc and deploy gaps"
+    depends_on: ["hang-up", "read-tools", "core-fixes"]
+    artifacts: ["apps/web/src/routes/call/**", "apps/web/src/routes/chat/Composer.tsx", "apps/api/src/modules/calls/**", "packages/plugins/elevenlabs/README.md", "deploy/**"]
+    status: doing
+
   # ---- gate ----
   - id: review
     phase: verify
     agent: nebula
     title: "Full review against #64's Done-when list and the design: correctness, security, both database backends, checks green on the check host"
-    depends_on: ["hang-up", "read-tools", "dither-style", "dictation", "core-fixes"]
+    depends_on: ["ui-fixes", "dither-style", "dictation"]
     artifacts: ["docs/plans/voice.review.md"]
     status: todo
 
@@ -193,7 +201,7 @@ steps:
     phase: verify
     agent: nova
     title: "agent-browser against the fake ElevenLabs: dictation, a call with a hand-off and an approval, hang-up card, Calls list, voice and style pickers; light and dark, muted"
-    depends_on: ["hang-up", "read-tools", "dither-style", "dictation", "core-fixes"]
+    depends_on: ["ui-fixes", "dither-style", "dictation"]
     artifacts: []
     status: todo
 
