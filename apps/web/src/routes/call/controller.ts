@@ -83,20 +83,21 @@ function startProblem(err: unknown): CallProblem {
   };
 }
 
+/** Arrow-typed members: the screen hands them around unbound (`onClick={call.closeAll}`). */
 export interface CallController {
-  view(): CallView;
-  subscribe(fn: () => void): () => void;
-  start(): void;
-  setMuted(muted: boolean): void;
+  view: () => CallView;
+  subscribe: (fn: () => void) => () => void;
+  start: () => void;
+  setMuted: (muted: boolean) => void;
   /** The owner hangs up (`keepalive`: the tab is closing). A second time does nothing. */
-  hangUp(o?: { keepalive?: boolean }): void;
-  bringToFront(cardId: string): void;
-  closeCard(cardId: string): void;
-  closeAll(): void;
+  hangUp: (o?: { keepalive?: boolean }) => void;
+  bringToFront: (cardId: string) => void;
+  closeCard: (cardId: string) => void;
+  closeAll: () => void;
   /** How loud the agent is now, 0 to 1. */
-  level(): number;
+  level: () => number;
   /** The call's id once started (null before). */
-  callId(): string | null;
+  callId: () => string | null;
 }
 
 export function createCallController(o: {

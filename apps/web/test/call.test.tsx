@@ -9,7 +9,7 @@ import {
   type CharacterStyle,
 } from "@polvo/character";
 import type { CallAgent } from "@polvo/shared";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { spaceKey } from "../src/api/queryClient";
@@ -64,10 +64,13 @@ function fakeVoice(o: { fail?: CallVoiceError } = {}) {
 }
 
 type Voice = ReturnType<typeof fakeVoice>;
-type App = ReturnType<typeof renderApp>;
+/** A spy on the mock server's `fetch`: every request the app made. */
+interface Requests {
+  mock: { calls: unknown[][] };
+}
 
 /** Requests with this method to a path containing `part`, with their init. */
-const sent = (requests: ReturnType<typeof vi.spyOn>, method: string, part: string) =>
+const sent = (requests: Requests, method: string, part: string) =>
   (requests.mock.calls as [string, RequestInit | undefined][]).filter(
     ([url, init]) => String(url).includes(part) && (init?.method ?? "GET") === method,
   );
@@ -91,14 +94,29 @@ async function connect(voice: Voice) {
 }
 
 const status = () => screen.getByTestId("call-status").textContent;
-const ends = (app: App & { requests: ReturnType<typeof vi.spyOn> }) =>
-  sent(app.requests, "POST", "/end");
+/** The chat has what the Call button is decided from: the dictation answer and the agents. */
+async function chatLoaded(app: ReturnType<typeof renderApp>) {
+  await waitFor(() => {
+    expect(app.queryClient.getQueryData(spaceKey(SPACE.caci, "dictation"))).toBeDefined();
+    expect(app.queryClient.getQueryData(spaceKey(SPACE.caci, "agents"))).toBeDefined();
+  });
+  // One more turn for the header to draw from them.
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+}
+
+const ends = (app: { requests: Requests }) => sent(app.requests, "POST", "/end");
 
 beforeEach(() => {
   setCallsMock("on");
   setDictationMock("on");
 });
-afterEach(() => {
+afterEach(async () => {
+  // Unmount now and let the screen's hang-up (a tick after unmount) go out, so no call of this
+  // test is still followed when the next one starts.
+  cleanup();
+  await new Promise((r) => setTimeout(r, 10));
   setMockCallVoice(null);
   setCallsMock("on");
   setDictationMock("on");
@@ -119,24 +137,19 @@ describe("the chat's Call button", () => {
 
   it("is not there while calls are off, or while the plugin cannot be reached", async () => {
     setCallsMock("off");
-    const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
-    await screen.findAllByText("Shop Assistant");
-    await waitFor(() =>
-      expect(app.queryClient.getQueryData(spaceKey(SPACE.caci, "dictation"))).toBeDefined(),
-    );
+    const off = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    await chatLoaded(off);
     expect(screen.queryByTestId("call-button")).toBeNull();
-    app.unmount();
+    off.unmount();
 
     setCallsMock("on");
     setDictationMock("off");
-    renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
-    await screen.findAllByText("Shop Assistant");
+    await chatLoaded(renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci }));
     expect(screen.queryByTestId("call-button")).toBeNull();
   });
 
   it("is not there for an agent that only takes work from other agents", async () => {
-    renderApp(`/chat/${threadOf(AGENT.caciStock)}`, { spaceId: SPACE.caci });
-    await screen.findAllByText("Stock Checker");
+    await chatLoaded(renderApp(`/chat/${threadOf(AGENT.caciStock)}`, { spaceId: SPACE.caci }));
     expect(screen.queryByTestId("call-button")).toBeNull();
   });
 });

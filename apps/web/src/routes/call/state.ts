@@ -152,7 +152,7 @@ export type CallProblem =
 export function problemWords(p: CallProblem, agentName: string): { title: string; text: string } {
   switch (p.kind) {
     case "refused":
-      return { title: `${agentName} cannot be called now`, text: p.message };
+      return { title: "The call cannot start now", text: p.message };
     case "start_failed":
       return { title: "The call did not start", text: p.message };
     case "mic_denied":

@@ -533,7 +533,12 @@ export const startMockCallVoice: CallVoiceStarter = (start) => {
  * `setMockCallVoice`) stay: a test sets them before it mounts the app.
  */
 export function resetMockCalls(): void {
-  for (const id of live.keys()) endMockCall(id);
+  // Quietly: a mock server going away is not the call ending, and a page still following it
+  // would ask the next server about it.
+  for (const call of live.values()) {
+    call.ended = true;
+    call.listeners.clear();
+  }
   live.clear();
   switchedOff = false;
 }
