@@ -101,7 +101,7 @@ steps:
     title: "POLVO_ISOLATION=sandcrab: harness runs start through the Sandcrab launcher, one sandbox per run; everything else stays on the local launcher; recovery of orphaned sandboxes by label at start; a clear error when the service is missing"
     depends_on: ["mounts-and-forwards"]
     artifacts: ["apps/api/src/compose/", "packages/engine/src/", "packages/kernel/src/harness/"]
-    status: doing
+    status: done
 
   - id: agent-folders
     phase: implement
@@ -109,7 +109,7 @@ steps:
     title: "A folder per agent inside the shared agent-home, as the run's home working area; sign-ins stay one per space; documented as tidiness, not a wall"
     depends_on: ["mode-switch"]
     artifacts: ["packages/workspaces/src/", "packages/engine/src/sessions/"]
-    status: todo
+    status: doing
 
   - id: verify-code
     phase: verify
