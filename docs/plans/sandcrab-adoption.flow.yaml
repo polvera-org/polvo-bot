@@ -1,0 +1,152 @@
+# ministack execution flow: sandcrab-adoption. Harness runs move into Sandcrab sandboxes on Linux
+# with Docker: phases 0 to 3 of docs/plans/sandcrab-adoption.design.md. Checks, the pool, the rest
+# and the removal (phases 4 to 6) are later flows.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/sandcrab-adoption.flow.yaml
+
+slug: sandcrab-adoption
+name: "Sandcrab adoption: harness runs in a sandbox each"
+summary: >-
+  Polvo has a pilot Sandcrab launcher that nothing calls, and the server has no Sandcrab service.
+  This flow installs Sandcrab on the server, moves polvo's data from Docker volumes to host folders
+  at the same path, and starts each harness run in its own sandbox behind POLVO_ISOLATION=sandcrab,
+  with only that agent's memory folder and the space's shared folder mounted. Sandboxes keep the
+  space's uid, so the old launcher keeps working beside the new one and the switch back works.
+created: "2026-11-27"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Design: Sandcrab as it is, the gap table, the phases"
+    depends_on: []
+    artifacts: ["docs/plans/sandcrab-adoption.design.md"]
+    status: done
+
+  - id: decisions
+    phase: plan
+    agent: nicolas
+    title: "Owner settles the 13 open questions (human)"
+    depends_on: ["design"]
+    artifacts: ["docs/plans/sandcrab-adoption.design.md"]
+    status: done
+
+  - id: ground
+    phase: plan
+    agent: nova
+    title: "Phase 0: dev merged into the pilot branch, SDK tarball hash and source recorded, checks run, branch pushed"
+    depends_on: ["decisions"]
+    artifacts: ["vendor/sandcrab-pilot/README.md"]
+    status: done
+
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Write the flow and the plan"
+    depends_on: ["ground"]
+    artifacts: ["docs/plans/sandcrab-adoption.flow.yaml", "docs/plans/sandcrab-adoption.plan.mdx"]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the plan in the browser (human)"
+    depends_on: ["plan"]
+    artifacts: []
+    status: todo
+
+  - id: adapter-package
+    phase: implement
+    agent: ada
+    title: "Move the pilot adapter out of the kernel into its own package; only it imports the SDK (lint rule); the kernel's conformance suite stays and the new package runs it; pilot design header and flow statuses corrected"
+    depends_on: ["plan-approval"]
+    artifacts: ["packages/launcher-sandcrab/", "packages/kernel/src/harness/", "eslint.config.js"]
+    status: todo
+
+  - id: server-survey
+    phase: implement
+    agent: nova
+    title: "Server, read-only: is there a Sandcrab binary with the server command; what can be freed (merged worktrees, caches, leftover containers, images, volumes from earlier builds); a list for the owner with sizes"
+    depends_on: ["plan-approval"]
+    artifacts: ["docs/private/"]
+    status: todo
+
+  - id: server-go
+    phase: implement
+    agent: nicolas
+    title: "Owner approves the clean-up list and the Sandcrab install on the server (human)"
+    depends_on: ["server-survey"]
+    artifacts: []
+    status: todo
+
+  - id: service
+    phase: implement
+    agent: ada
+    title: "Phase 1: Sandcrab on the server as a root service, no change to polvo: binary (found or built there after the clean-up), unit, config with polvo's uid, the pool uid and gid ranges, mount roots by name; the polvo template from the base stage, pinned, 2 vCPU and 2048 MB. Self-test 15 of 15 called as polvo's uid from inside polvo's container; a sandbox as a pool uid; idle cost measured"
+    depends_on: ["server-go"]
+    artifacts: ["deploy/sandcrab/", "docs/research/sandcrab-service.md"]
+    status: todo
+
+  - id: mounts-and-forwards
+    phase: implement
+    agent: ada
+    title: "Adapter: mounts from launchSpecOf (the agent's memory folder and _shared as two mounts, never the memory root), one read-only mount per extra folder and a fifth refused, the harness root read-only, forwards to the tool, egress and model proxies and the test database, the space's uid and gid, labels for recovery"
+    depends_on: ["adapter-package"]
+    artifacts: ["packages/launcher-sandcrab/", "packages/kernel/src/harness/launch-spec.ts"]
+    status: todo
+
+  - id: mode-switch
+    phase: implement
+    agent: ada
+    title: "POLVO_ISOLATION=sandcrab: harness runs start through the Sandcrab launcher, one sandbox per run; everything else stays on the local launcher; recovery of orphaned sandboxes by label at start; a clear error when the service is missing"
+    depends_on: ["mounts-and-forwards"]
+    artifacts: ["apps/api/src/compose/", "packages/engine/src/", "packages/kernel/src/harness/"]
+    status: todo
+
+  - id: agent-folders
+    phase: implement
+    agent: ada
+    title: "A folder per agent inside the shared agent-home, as the run's home working area; sign-ins stay one per space; documented as tidiness, not a wall"
+    depends_on: ["mode-switch"]
+    artifacts: ["packages/workspaces/src/", "packages/engine/src/sessions/"]
+    status: todo
+
+  - id: verify-code
+    phase: verify
+    agent: nebula
+    title: "Review the adapter, the switch and the folders: what a sandbox can reach, mounts and forwards exact, no path outside the roots, the local path unchanged when the variable is unset"
+    depends_on: ["agent-folders"]
+    artifacts: ["docs/plans/sandcrab-adoption.review.md"]
+    status: todo
+
+  - id: same-path-go
+    phase: verify
+    agent: nicolas
+    title: "Owner picks the maintenance window for the volume move (human)"
+    depends_on: ["service", "verify-code"]
+    artifacts: []
+    status: todo
+
+  - id: same-path
+    phase: implement
+    agent: ada
+    title: "Phase 2: polvo's data and harness volumes become host folders bound at the same path; backup, restore and the installer learn the paths; polvo stays on users. Backup first; the way back to volumes tried"
+    depends_on: ["same-path-go"]
+    artifacts: ["deploy/workspace/", "docs/research/sandcrab-service.md"]
+    status: todo
+
+  - id: runs-live
+    phase: verify
+    agent: nova
+    title: "Phase 3 on the server: a run of each harness in a sandbox. From inside: another agent's memory folder does not exist, _shared is writable, an address outside the forwards is refused, file owners match users. Memory and time per harness measured; the variable switched back and a run works"
+    depends_on: ["same-path"]
+    artifacts: ["docs/research/sandcrab-service.md"]
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs: security.md, architecture.md, deploy/workspace/README.md, CHANGELOG: the new walls and what they do not give (shared kernel, shared home, checks still outside until the next flow)"
+    depends_on: ["runs-live"]
+    artifacts: ["docs/security.md", "docs/architecture.md", "deploy/workspace/README.md", "CHANGELOG.md"]
+    status: todo
