@@ -59,7 +59,7 @@ steps:
     title: "agent-browser on :4400: every section, hero demo taken over, light and dark, before/after screenshots"
     depends_on: ["structure-css"]
     artifacts: []
-    status: doing
+    status: done
 
   - id: docs
     phase: document
