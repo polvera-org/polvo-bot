@@ -135,9 +135,10 @@ describe("mount", () => {
     const { svg } = mounted();
     expect(svg.getAttribute("viewBox")).toBe("0 0 100 100");
     expect(svg.getAttribute("aria-hidden")).toBe("true");
-    expect(svg.querySelector('[data-part="head"]')?.getAttribute("d")).toBe(
-      polvoStillFrame(polvoSpecForSeed("Planner"), "full", "idle").head,
-    );
+    /* it is live: the first frame already breathes, so compare the paint, not the still path */
+    const head = svg.querySelector<SVGElement>('[data-part="head"]')!;
+    expect(head.getAttribute("d")).toMatch(/^M[\d.-]+ [\d.-]+Q.*Z$/);
+    expect(head.style.fill).toBe(`var(--polvo-char-${polvoSpecForSeed("Planner").color})`);
   });
 
   it("shows the state, and an emotion over it until it is cleared", () => {
