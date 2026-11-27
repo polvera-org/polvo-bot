@@ -6,7 +6,7 @@ import type { PolvoExpression } from "@polvo/ui";
 
 import { PHONE, PHONE_STEPS, type PhoneStepId } from "../content";
 import { reached } from "../lib/script";
-import type { ApprovalState, StatusTone } from "../screen/parts";
+import type { ApprovalState, StatusTone } from "../screen/types";
 
 export interface PhoneView {
   sent: boolean;

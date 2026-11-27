@@ -19,10 +19,7 @@ import type { ReactNode, Ref } from "react";
 import { CAST, type CastId } from "../cast";
 import { Icon } from "../lib/icons";
 
-/** How a screen's header line reads: plain, at work, or waiting on you. */
-export type StatusTone = "plain" | "working" | "needs";
-/** Where a request for your OK stands, in any screen that shows one. */
-export type ApprovalState = "none" | "waiting" | "pressed" | "yes";
+import type { StatusTone } from "./types";
 
 export function Face({
   who,

@@ -9,7 +9,7 @@ import type { PolvoExpression } from "@polvo/ui";
 import type { CastId } from "../cast";
 import { DEMO, DEMO_STEPS, OFFICE, type DemoStepId, type OfficeMember } from "../content";
 import { reached } from "../lib/script";
-import type { ApprovalState, StatusTone } from "../screen/parts";
+import type { ApprovalState, StatusTone } from "../screen/types";
 
 export type HelperState = "idle" | "working" | "done";
 
