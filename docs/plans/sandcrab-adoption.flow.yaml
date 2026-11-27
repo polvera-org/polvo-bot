@@ -109,7 +109,7 @@ steps:
     title: "A folder per agent inside the shared agent-home, as the run's home working area; sign-ins stay one per space; documented as tidiness, not a wall"
     depends_on: ["mode-switch"]
     artifacts: ["packages/workspaces/src/", "packages/engine/src/sessions/"]
-    status: doing
+    status: done
 
   - id: verify-code
     phase: verify
@@ -117,7 +117,7 @@ steps:
     title: "Review the adapter, the switch and the folders: what a sandbox can reach, mounts and forwards exact, no path outside the roots, the local path unchanged when the variable is unset"
     depends_on: ["agent-folders"]
     artifacts: ["docs/plans/sandcrab-adoption.review.md"]
-    status: todo
+    status: doing
 
   - id: same-path-go
     phase: verify
