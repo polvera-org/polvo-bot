@@ -20,14 +20,11 @@ export interface LoopState {
   fixesPaused: boolean;
 }
 
-/** The permission the review loop needs to read a head's workflow runs, as GitHub's token page names it. */
-export const ACTIONS_READ = `${PERMISSION_NAMES.actions}: Read`;
-
 /**
  * The loop entry's CI line when the head's workflow runs could not be read (`unknown` in `ci.ts`):
  * what the loop waits for, and the permission to grant.
  */
-export const CI_UNREADABLE = `The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has ${ACTIONS_READ}.`;
+export const CI_UNREADABLE = `The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has ${PERMISSION_NAMES.actions}: Read.`;
 
 /** CI in words when GitHub started none of the head's failed jobs (`not_run` in `ci.ts`). */
 export const CI_NOT_RUN =

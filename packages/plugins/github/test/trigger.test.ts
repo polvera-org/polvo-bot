@@ -536,9 +536,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     // Statuses empty: not `none`.
     await held();
     const warned = logEntries().filter((e) => e.level === "warn" && e.msg.startsWith("github: CI unreadable"));
-    expect(warned[0]!.msg).toBe(
-      "github: CI unreadable, the review loop waits for this head. polvo could not read the workflow runs: the GitHub token has no access to them. Give the token Actions: Read.",
-    );
+    expect(warned[0]!.msg).toBe("github: CI unreadable, the review loop waits for this head: the token cannot read its workflow runs, give it Actions: Read");
     expect(warned[0]!.data).toMatchObject({ unread: [{ source: "workflow runs", denied: true }] });
     // A green status: not `green`.
     w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "success" }] } };

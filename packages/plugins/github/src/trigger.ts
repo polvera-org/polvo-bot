@@ -45,9 +45,8 @@ import { isGithubError, type GhPull } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
 import { shortError } from "./common.js";
 import { answersWaitForCi, pausedWork } from "./ci-pause.js";
-import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, unreadWords, type CiState } from "./ci.js";
+import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
-import { ACTIONS_READ } from "./loop.js";
 import { dueAnswers, readAnswers } from "./questions.js";
 import { dayOf, nextMidnight } from "./store.js";
 import { readFailed } from "./reads.js";
@@ -378,7 +377,7 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
       // entry; read again slowly. Never ready, fixed or re-run, whatever the statuses say.
       s.ctx.log.warn(
         { repo: pr.fullName, pr: pr.number, sha: head, unreadable: ci.unreadable ?? [], unread: ci.unread ?? [] },
-        `github: CI unreadable, the review loop waits for this head. ${unreadWords(ci.unread)} Give the token ${ACTIONS_READ}.`,
+        "github: CI unreadable, the review loop waits for this head: the token cannot read its workflow runs, give it Actions: Read",
       );
       await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: new Date(now.getTime() + CI_UNREADABLE_RETRY_MS), ciUnread: unreadToStore(ci) });
       return;
