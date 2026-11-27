@@ -142,15 +142,17 @@ function rawPaths(raw: Record<string, unknown>): string[] {
 
 /**
  * Whether a file change touches only the agent's own folders (agent memory design 2.6): an edit or
- * delete, not a polvo tool, whose every path is inside `req.memoryDir`. A lexical check: paths are
+ * delete, not a polvo tool, whose every path is inside `req.memoryDir` or the space's shared
+ * folder `req.knowledgeDir` (design 3.1). A lexical check: paths are
  * resolved against the session's cwd (`req.workdir`) with `..` folded, nothing read from the disk
  * (this layer never touches it), so a link inside the folder is not followed. The memory link in
  * the checkout (`.polvo/memory/<agent>/`) is not mapped: the request does not carry the agent's
- * slug, so such a path is asked as before. Null `memoryDir` (an untrusted run): never.
+ * slug, so such a path is asked as before. Null `memoryDir` and `knowledgeDir` (an untrusted
+ * run): never.
  */
 function ownFoldersOnly(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): boolean {
   if (!ROOTED_KINDS.has(view.kind) || i.profile.appTool(view)) return false;
-  const roots = [i.req.memoryDir].filter((d): d is string => !!d);
+  const roots = [i.req.memoryDir, i.req.knowledgeDir].filter((d): d is string => !!d);
   const paths = [...pathsOf(i.profile, view), ...rawPaths(view.rawInput ?? {}), ...rawPaths(request.input)];
   return insideAny(paths, roots, i.req.workdir);
 }

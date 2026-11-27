@@ -283,6 +283,24 @@ describe("the agent's own memory folder", () => {
     expect(inside.asked).toEqual([]);
   });
 
+  it("the space's shared folder is a second root: an edit inside it is allowed, outside asked", async () => {
+    const SHARED = "/mem/_shared";
+    for (const toolCall of [edit([`${SHARED}/INDEX.md`]), edit([`${MEM}/MEMORY.md`, `${SHARED}/deploy.md`])]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM, knowledgeDir: SHARED } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+    for (const [toolCall, request] of [
+      [edit([`${SHARED}/a.md`, "/w/a.ts"]), { memoryDir: MEM, knowledgeDir: SHARED }],
+      [edit(["/mem/b.md"]), { memoryDir: MEM, knowledgeDir: SHARED }],
+      [edit([SHARED]), { memoryDir: MEM, knowledgeDir: SHARED }],
+      [edit([`${SHARED}/a.md`]), { memoryDir: null, knowledgeDir: null }],
+    ] as const) {
+      const { permissions } = await ask({ toolCall, request });
+      expect(permissions!.asked).toHaveLength(1);
+    }
+  });
+
   it("a read run still refuses an edit inside it", async () => {
     const { answer, permissions } = await ask({ toolCall: edit([`${MEM}/a.md`]), request: { memoryDir: MEM, permission: "read" } });
     expect(answer).toEqual(REJECT);
