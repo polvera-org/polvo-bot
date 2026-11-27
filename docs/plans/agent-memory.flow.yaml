@@ -117,7 +117,7 @@ steps:
     title: "Review _shared/: another space cannot read it, untrusted runs get none, every harness handles knowledgeDir"
     depends_on: ["shared"]
     artifacts: ["docs/plans/agent-memory.review.md"]
-    status: doing
+    status: done
 
   - id: live-check
     phase: verify
@@ -125,7 +125,7 @@ steps:
     title: "Live: tell an agent a preference, open a new chat, ask; one agent writes a shared fact, another answers from it; run card and agent page in the browser, light and dark; a Codex memory write does not ask"
     depends_on: ["verify-core", "verify-shared"]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: docs
     phase: document
