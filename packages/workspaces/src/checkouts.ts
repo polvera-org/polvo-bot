@@ -1,7 +1,7 @@
-// Checkouts (architecture 6.2): a session checkout, a scratch folder, memory links, removal and
-// the stale report. Split from workspaces.ts.
+// Checkouts (architecture 6.2): a session checkout, a scratch folder, memory links, an agent's
+// folder in the space's HOME, removal and the stale report. Split from workspaces.ts.
 
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { exists } from "@polvo/base/node";
@@ -10,8 +10,12 @@ import type { AgentGitOps } from "./agent-git.js";
 import { DAY_MS, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import { AGENT_BRANCH_RE, assertBranchName, assertSlug, newPath, realDir } from "./paths.js";
-import { git, uploadPackFor, type RunAs } from "./proc.js";
+import { git, uploadPackFor, util, type RunAs } from "./proc.js";
 import type { CheckoutRef } from "./types.js";
+
+/** The folder of the space's harness HOME that holds one folder per agent (`ensureAgentDir`). */
+const AGENT_DIRS = "agents";
+const REALPATH = "/usr/bin/realpath";
 
 /** The memory a new folder links in: the agent's folder and, when given, the space's shared one. */
 type MemoryLink = { agentSlug: string; dir: string; knowledgeDir?: string | null };
@@ -170,6 +174,35 @@ export function createCheckoutOps(core: WsCore, agent: AgentGitOps) {
       const root = await realDir(o.path, await dataDir(), "checkout");
       await mkdirsAs([path.join(root, ".polvo", "memory")], o.runAs, null);
       await linkMemoryAs(root, o.agentSlug, o.memoryDir, o.runAs, o.knowledgeDir);
+    },
+
+    /**
+     * The agent's own folder in the space's harness HOME, `<home>/agents/<agentSlug>`, made if
+     * missing (sandcrab adoption Q9). Made as the harness user, `2770` with isolation like the
+     * other folders that user writes: the HOME is that user's, 0700, and the host cannot enter it.
+     * Nothing else in the HOME moves: the CLIs' sign-ins, settings, conversations and caches stay
+     * where they are, one set per space. This is tidiness, not a wall: every agent of the space
+     * runs as the same user and can open another agent's folder here. What is private to an agent
+     * is its memory folder. `mkdir -p` follows a link left in place of either folder, so the path
+     * must resolve to itself; a link or a file there is refused. Returns the folder.
+     */
+    async ensureAgentDir(o: {
+      home: string;
+      agentSlug: string;
+      runAs: RunAs | null;
+      gid: number | null;
+    }): Promise<string> {
+      assertSlug(o.agentSlug, "agent slug");
+      const home = await realDir(o.home, await dataDir(), "harness home");
+      const parent = path.join(home, AGENT_DIRS);
+      const dir = path.join(parent, o.agentSlug);
+      await mkdirsAs([parent, dir], o.runAs, o.gid);
+      // As the harness user, the one who can see inside the HOME.
+      const real = o.runAs
+        ? (await util(REALPATH, ["-e", "--", dir], { runAs: o.runAs, launcher })).stdout.trim()
+        : await realpath(dir);
+      if (real !== dir) throw new WorkspaceError("confinement", "agent folder is not a directory");
+      return dir;
     },
 
     /** Remove a scratch folder or an orphaned checkout directory. Does not touch any branch. */
