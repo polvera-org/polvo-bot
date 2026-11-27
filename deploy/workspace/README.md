@@ -14,6 +14,7 @@ child process dropped to a pool user. The design is
 | `seccomp.json` | The seccomp profile to run it with, on every runtime. |
 | `compose.yaml` | The stack: `workspace` (this image, its database SQLite in the data volume) and `test-db` (the runs' test Postgres). |
 | `compose.postgres.yaml` | Postgres instead of SQLite, on top of it: `db` (live Postgres) and its volume. See [Database](#database). |
+| `compose.sandcrab.yaml` | On top of it, for Sandcrab: data and harness in host folders at the same path instead of volumes, the Sandcrab server's socket folder, and `POLVO_ISOLATION` from `.env`. See [Same path for Sandcrab](#same-path-for-sandcrab). |
 | `compose.dev.yaml` | The development stack `pnpm dev:stack` runs (target `base`, the repository mounted read-only with its secret files covered, project `polvo-dev`). See docs/dev.md. |
 | `compose.isolation.yaml` | The stack `pnpm test:isolation` runs the isolation suites in (target `base`, the repository mounted read-only, project `polvo-isolation`). See CONTRIBUTING.md. |
 | `install.sh` | The installer: finds or (with your yes) installs a runtime, writes the install dir, starts the stack, checks isolation. See [Install](#install). |
@@ -612,6 +613,148 @@ Desktop, after `kill -9` of the API (twice) and a `docker restart`, `/health` an
 3 to 4 s and the test databases were back within about 10 s. `docker kill` or `docker stop` of the
 workspace is a deliberate stop: nothing restarts, and `docker compose up -d` starts it again.
 
+### Same path for Sandcrab
+
+[Sandcrab](../sandcrab/README.md) runs on the host and mounts a folder by its host path, and
+polvo hands it the paths it sees inside its container. So before polvo can use it
+(`POLVO_ISOLATION=sandcrab`), polvo's data and its harness CLIs must be host folders bound at the
+same path on both sides. `compose.sandcrab.yaml`, on top of `compose.yaml` (and
+`compose.postgres.yaml` on Postgres), does that:
+
+- `/var/lib/polvo` and `/opt/polvo-harness` on the host, bound at the same paths, instead of the
+  two volumes. The paths are fixed: another host path would break the rule. A missing folder is
+  an error at start, never an empty folder.
+- `/run/sandcrab-server` bound read-only at the same path: the server's socket folder, not the
+  socket file, so a server restart does not lose it. It sits on top of the `/run` tmpfs, like
+  `/run/polvo-tmp`. Docker makes the folder when it is missing (after a reboot polvo may start
+  before the server). No extra group: the socket's group is polvo's own gid.
+- `POLVO_ISOLATION` from `.env`: `users` when unset, or `sandcrab`. The API still refuses `none`
+  in the container.
+
+It is opt-in: `.env`'s `COMPOSE_FILE` names it, which a plain `docker compose` in the stack's
+folder reads, and `bin/polvo` and `install.sh` read too (polvo adds it to every compose call,
+passes the folder to backup and restore, and checks the folders instead of the volumes). Without
+it nothing changes: the named volumes, `POLVO_ISOLATION=users`.
+
+Limits: Linux with rootful Docker. One stack per host can use it, since the paths are fixed; a
+development or test stack on the same host stays on volumes. `install.sh` does not ship this file
+yet: copy it into the install's folder by hand, and again after an upgrade when it changed.
+
+#### The move, once
+
+A maintenance window: polvo is stopped while the volumes are copied. How long depends on the
+disk and the number of files, which step 1 prints; it has not been measured on a live install.
+The volumes are copied, never moved or changed: they stay as the way back. As root on the host,
+in the stack's folder (the one that holds `compose.yaml`, `.env` and `polvo.env`). On an install
+made by `install.sh`, the same, with `polvo stop` and `polvo start` (as the install's owner) for
+the `docker compose` lines of steps 3 and 6:
+
+```sh
+# 0. The overlay beside compose.yaml, from a clone of the same version.
+cp <clone>/deploy/workspace/compose.sandcrab.yaml .
+test ! -e /var/lib/polvo && test ! -e /opt/polvo-harness && echo "both paths free"
+
+# 1. What the stack runs on now, read from the running workspace container.
+ws=$(docker compose ps -q workspace)
+project=$(docker inspect "$ws" --format '{{index .Config.Labels "com.docker.compose.project"}}')
+docker inspect "$ws" --format '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}'
+data=polvo_data; harness=polvo_harness      # the two volume names it printed
+src_data=$(docker volume inspect -f '{{.Mountpoint}}' "$data")
+src_harness=$(docker volume inspect -f '{{.Mountpoint}}' "$harness")
+du -sh "$src_data" "$src_harness"; df -h /var/lib /opt      # room for a second copy?
+find "$src_data" | wc -l                                    # files to copy
+
+# 2. A backup, while it runs (bin/polvo installs: polvo backup).
+POLVO_COMPOSE_FILE=$PWD/compose.yaml POLVO_CONFIG_DIR=$PWD POLVO_DATA_VOLUME=$data \
+  POLVO_COMPOSE_PROJECT=$project bash <clone>/deploy/workspace/backup.sh --volume \
+  --out /root/polvo-before-same-path.tar
+
+# 3. Stop the whole project, and check that nothing has the volumes open.
+docker compose stop
+docker ps -q --filter volume="$data" --filter volume="$harness"     # must print nothing
+
+# 4. Copy: owners and modes, numeric ids, hard links, xattrs and ACLs, times.
+cp -a "$src_data" /var/lib/polvo
+cp -a "$src_harness" /opt/polvo-harness
+
+# 5. Compare the copies with the volumes: owner, group, mode, links, type, size, time, path.
+list() { (cd "$1" && find . -printf '%U %G %m %n %y %s %T@ %p\n' | LC_ALL=C sort); }
+diff <(list "$src_data") <(list /var/lib/polvo) && echo "data: same"
+diff <(list "$src_harness") <(list /opt/polvo-harness) && echo "harness: same"
+#    and the extended attributes, where python3 is installed:
+xattrs() { python3 -c 'import os, sys
+r = sys.argv[1]
+for d, ds, fs in os.walk(r):
+    for p in [d] + [os.path.join(d, f) for f in fs]:
+        for a in sorted(os.listxattr(p, follow_symlinks=False)):
+            print(os.path.relpath(p, r), a, os.getxattr(p, a, follow_symlinks=False).hex())' "$1" | LC_ALL=C sort; }
+diff <(xattrs "$src_data") <(xattrs /var/lib/polvo) && echo "data xattrs: same"
+
+# 6. Point the stack at the folders. SQLite (no COMPOSE_FILE line in .env yet):
+grep '^COMPOSE_FILE=' .env
+echo 'COMPOSE_FILE=compose.yaml:compose.sandcrab.yaml' >> .env
+#    On Postgres, change the line to compose.yaml:compose.postgres.yaml:compose.sandcrab.yaml.
+docker compose config --quiet && docker compose up -d --wait
+
+# 7. Check it.
+ws=$(docker compose ps -q workspace)
+docker inspect "$ws" --format '{{range .Mounts}}{{.Type}} {{.Source}} {{.Destination}}{{println}}{{end}}'
+#    bind /var/lib/polvo, bind /opt/polvo-harness, bind /run/sandcrab-server, and no volume
+docker compose logs workspace | grep '"database opened"'
+docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs db-user-count
+docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
+```
+
+Then sign in and run an agent once. Never `chown` the folders: they keep the volumes' numeric
+owners (polvo is 60999, each run user its own uid), and the entrypoint refuses a data folder that
+is not polvo's. A copy taken while the stack runs is not consistent (SQLite's `-wal` file changes
+under it): only after `docker compose stop` has returned.
+
+If anything looks wrong, go back (below) to the volumes: they are the fallback, not a restore.
+`polvo restore` of a SQLite backup fails at the moment, on volumes as on folders (its staged copy
+is in `/var/lib/polvo/tmp/`, which the entrypoint of its one-off container removes), and leaves
+the install as it was.
+
+After the move, backups and restores read the folder: `polvo backup` does it by itself; by hand
+pass `POLVO_DATA_VOLUME=/var/lib/polvo` to `backup.sh` and `restore.sh` (with
+`compose.sandcrab.yaml` beside `compose.yaml`, which they then add to their compose calls).
+
+#### The way back to volumes
+
+To the volumes as they were at the move. Whatever changed since (chats, memory, checkouts) is in
+the folders, not in them:
+
+```sh
+docker compose stop
+#    .env: COMPOSE_FILE as it was: delete the line on SQLite, compose.yaml:compose.postgres.yaml
+#    on Postgres.
+docker compose up -d --wait
+```
+
+Keeping what changed: copy the folders into a new volume and run on that (the old one stays as it
+was):
+
+```sh
+docker compose stop
+docker volume create polvo_data_2       # bin/polvo installs add: --label org.polvera.polvo.install=<POLVO_INSTALL_ID of .env>
+dst=$(docker volume inspect -f '{{.Mountpoint}}' polvo_data_2)
+cp -a /var/lib/polvo/. "$dst"/
+diff <(list /var/lib/polvo) <(list "$dst") && echo "same"
+#    .env: POLVO_DATA_VOLUME=polvo_data_2, and COMPOSE_FILE as above.
+docker compose up -d --wait
+```
+
+The harness volume can stay the old one: it holds only the CLIs, which the plugin's page installs
+again. The folders are left in place either way; remove them once you are sure
+(`rm -rf /var/lib/polvo /opt/polvo-harness`, cannot be undone).
+
+#### Turning Sandcrab on
+
+With the overlay in place, `POLVO_ISOLATION=sandcrab` in `.env` and `docker compose up -d`; back
+with `POLVO_ISOLATION=users` (or no line). The Sandcrab server must run with polvo's folders as
+mount roots first ([deploy/sandcrab](../sandcrab/README.md#phase-2-polvos-data-folders-as-mount-roots)):
+under `sandcrab` the API does not start without it.
+
 ### Settings Compose reads
 
 **The agent's computer** is switched in `polvo.env`, not in the compose `.env`: set
@@ -640,14 +783,16 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_MEMORY` | `6g` | The container's memory cap (`/tmp`, 2 GB of tmpfs, counts against it). |
 | `POLVO_CPUS` | `0` (no cap) | A CPU cap, like `2`. |
 | `POLVO_CONFIG_DIR` | `.` | Folder of `polvo.env`, `postgres.env` and `test-postgres.env`. |
-| `POLVO_DATA_VOLUME` | `polvo_data` | Volume mounted at `/var/lib/polvo`. |
-| `POLVO_HARNESS_VOLUME` | `polvo_harness` | Volume mounted at `/opt/polvo-harness`, so installed CLIs survive recreation. |
+| `POLVO_DATA_VOLUME` | `polvo_data` | Volume mounted at `/var/lib/polvo`. Not used with `compose.sandcrab.yaml`. |
+| `POLVO_HARNESS_VOLUME` | `polvo_harness` | Volume mounted at `/opt/polvo-harness`, so installed CLIs survive recreation. Not used with `compose.sandcrab.yaml`. |
+| `POLVO_ISOLATION` | `users` | Read only with `compose.sandcrab.yaml`: `users` or `sandcrab` ([Same path for Sandcrab](#same-path-for-sandcrab)). |
 | `POLVO_PG_VOLUME` | `polvo_pgdata` | The live database's volume (an older install's existing one has this name). |
 | `POLVO_PG_IMAGE` | `pgvector/pgvector:0.8.0-pg17` | Image of `db` and `test-db`. |
 | `POLVO_INSTALL_ID` | empty | The install's id (32 hex, written by `install.sh`): the value of the label `org.polvera.polvo.install` on every container and the network. Volumes get it from `install.sh`. Empty when you run compose by hand. |
 
 Fixed in `compose.yaml`, whatever `polvo.env` says: `POLVO_DATA_DIR`, `POLVO_WEB_DIST`,
-`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`, `POLVO_ISOLATION=users`.
+`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`, `POLVO_ISOLATION=users` (with
+`compose.sandcrab.yaml`, `users` or `sandcrab` from `.env`).
 `POLVO_WORKSPACE` is set only by the entrypoint. `POLVO_ISOLATION=none`, the explicit unsafe option
 (design 14, amendment 2), exists only for the by-hand host path with `POLVO_UNSAFE_NO_ISOLATION=1`;
 the API refuses it inside the container, with or without that flag.
