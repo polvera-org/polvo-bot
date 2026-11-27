@@ -29,6 +29,7 @@ import { modelSettings, type ModelSettings } from "./model.js";
 import { systemPrompt, turnNote } from "./prompt.js";
 import { converse, type RoundsOutcome } from "./rounds.js";
 import { createResponsesWriter, type ResponsesWriter } from "./stream.js";
+import { writeAgentLine, writeOwnerLines } from "./transcript.js";
 
 /** How the prompt names an agent that cannot be read. */
 const UNKNOWN_AGENT = "the agent the owner called";
@@ -167,6 +168,7 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
 export function answerTurn(i: TurnInput): VoiceReply {
   const started = Date.now();
   const items = inputOf(i.body);
+  writeOwnerLines(i.s, i.call, items);
   const turnKey = turnKeyOf(i.call.live.conversationId, items);
   const attempt = beginAttempt(i.call, turnKey);
   const stop = AbortSignal.any([i.signal, attempt.abort.signal]);
@@ -196,6 +198,7 @@ export function answerTurn(i: TurnInput): VoiceReply {
     .finally(() => {
       stop.removeEventListener("abort", onStop);
       endAttempt(i.call, attempt);
+      writeAgentLine(i.s, i.call, writer.text);
     });
   return { contentType: "text/event-stream", body: writer.frames };
 }

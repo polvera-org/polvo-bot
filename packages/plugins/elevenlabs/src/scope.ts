@@ -69,6 +69,14 @@ export interface LiveCall {
   startedAt: Date;
   /** A summary of the chat the call was started from, for the talker's prompt. Empty: none. */
   chatSummary: string;
+  /**
+   * The Polvo call session (`Sessions.createCall`) the transcript is written into, and the owner
+   * who placed the call, the author of their lines. Null: no transcript is written.
+   */
+  sessionId: string | null;
+  userId: string | null;
+  /** When ElevenLabs last asked for a turn of this call (the voice route); null: not yet. */
+  lastTurnAt: Date | null;
 }
 
 /** Process-wide: shared by the services provided in `load` and every space's scope. */

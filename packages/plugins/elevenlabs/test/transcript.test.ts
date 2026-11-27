@@ -1,0 +1,105 @@
+// A call's transcript, written by the talker into the call session as the call runs (voice calls
+// plan §7): the owner's words from each request, the agent's from what it streamed, one message per
+// line with the key `call:<session>:line:<n>`, in order, nothing twice for a retried turn, and no
+// line for the page's `[[polvo-done]]` nudge. The kernel's fake sessions record the messages.
+import { createFakeFastModel, type FakeFastModel } from "@polvo/kernel/testing";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { MAX_LINE_CHARS, lineKey } from "../src/index.js";
+import { conversation, setup, type Env } from "./support.js";
+
+let env: Env;
+afterEach(() => env.close());
+
+const CONV = "conv_transcript";
+const SESSION = "11111111-1111-4111-8111-111111111111";
+
+async function live(o: { register?: { sessionId?: string; userId?: string } } = {}): Promise<FakeFastModel> {
+  const fake = createFakeFastModel();
+  env = await setup({ over: { fastModel: fake } });
+  env.control.registerCall(env.host.space, {
+    conversationId: CONV,
+    agentId: "agent-1",
+    ...(o.register ?? { sessionId: SESSION, userId: "user-1" }),
+  });
+  return fake;
+}
+
+/** The lines written so far, once every queued write is done. */
+async function lines() {
+  await new Promise((r) => setTimeout(r, 0));
+  return env.host.fakes.sessions.messages.map((m) => ({
+    sessionId: m.sessionId,
+    author: m.msg.author,
+    text: m.msg.text,
+    key: m.msg.idempotencyKey,
+  }));
+}
+
+describe("the call's transcript", () => {
+  it("writes the owner's words and the agent's reply, one line each, in order", async () => {
+    const fake = await live();
+    fake.push({ text: "Hello, I am here." }, { text: "Two things today." });
+    const talk = conversation(env, CONV);
+    await talk.say("Hi there");
+    await talk.say("What is on my list?");
+    expect(await lines()).toEqual([
+      { sessionId: SESSION, author: { kind: "owner", userId: "user-1" }, text: "Hi there", key: lineKey(SESSION, 1) },
+      { sessionId: SESSION, author: { kind: "agent", agentId: "agent-1" }, text: "Hello, I am here.", key: lineKey(SESSION, 2) },
+      { sessionId: SESSION, author: { kind: "owner", userId: "user-1" }, text: "What is on my list?", key: lineKey(SESSION, 3) },
+      { sessionId: SESSION, author: { kind: "agent", agentId: "agent-1" }, text: "Two things today.", key: lineKey(SESSION, 4) },
+    ]);
+    expect(lineKey(SESSION, 1)).toBe(`call:${SESSION}:line:1`);
+  });
+
+  it("writes nothing twice when ElevenLabs sends the same turn again", async () => {
+    const fake = await live();
+    fake.push({ text: "First." }, { text: "Second." });
+    const talk = conversation(env, CONV);
+    talk.input.push({ role: "user", content: [{ type: "input_text", text: "Once" }] });
+    await talk.send();
+    await talk.send();
+    const written = await lines();
+    expect(written.filter((l) => l.author.kind === "owner").map((l) => l.text)).toEqual(["Once"]);
+    expect(written.filter((l) => l.author.kind === "agent").map((l) => l.text)).toEqual(["First.", "Second."]);
+  });
+
+  it("skips the page's nudge, and keeps a long line to its limit", async () => {
+    const fake = await live();
+    fake.push({ text: "Done, here it is." }, { text: "Sure." });
+    const talk = conversation(env, CONV);
+    await talk.nudge();
+    await talk.say(`  ${"word ".repeat(1200)}  `);
+    const written = await lines();
+    expect(written.map((l) => l.author.kind)).toEqual(["agent", "owner", "agent"]);
+    expect(written[1]!.text).toHaveLength(MAX_LINE_CHARS);
+    expect(written[1]!.text.startsWith("word word")).toBe(true);
+  });
+
+  it("writes nothing for a call registered without a session", async () => {
+    const fake = await live({ register: {} });
+    fake.push({ text: "Hello." });
+    await conversation(env, CONV).say("Hi");
+    expect(await lines()).toEqual([]);
+  });
+
+  it("goes on talking when a line cannot be written", async () => {
+    const fake = await live();
+    fake.push({ text: "Still here." });
+    const sessions = env.host.fakes.sessions;
+    const post = sessions.post.bind(sessions);
+    sessions.post = () => Promise.reject(new Error("database gone"));
+    const [turn] = await conversation(env, CONV).say("Hello?");
+    expect(turn!.text).toBe("Still here.");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(env.host.log.text()).toContain("a line of the call's transcript could not be written");
+    sessions.post = post;
+  });
+
+  it("knows when ElevenLabs last asked for a turn", async () => {
+    await live();
+    expect(env.control.liveCall(env.host.space, CONV)!.lastTurnAt).toBeNull();
+    await conversation(env, CONV).say("Hi");
+    expect(env.control.liveCall(env.host.space, CONV)!.lastTurnAt).toBeInstanceOf(Date);
+  });
+});

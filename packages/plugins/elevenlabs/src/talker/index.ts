@@ -25,6 +25,7 @@ export { DEFAULT_MODEL, modelSettings, type ModelSettings } from "./model.js";
 export { VOICE_RULES, systemPrompt, type PromptParts } from "./prompt.js";
 export { MAX_ROUNDS } from "./rounds.js";
 export { createResponsesWriter, type ResponsesWriter } from "./stream.js";
+export { MAX_LINE_CHARS, lineKey } from "./transcript.js";
 export {
   ASK_AGENT,
   ASK_AGENT_TOOL,

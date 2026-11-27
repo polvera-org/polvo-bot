@@ -15,8 +15,9 @@ What is here now:
 - a fake ElevenLabs in `@polvo/plugin-elevenlabs/testing`, with its side of a call's Responses
   exchange.
 
-Not here yet: the calls routes and screen (ticket 8), and real hand-offs (ticket 9: `ask_agent`
-answers "not available yet" until then).
+The calls routes and the call screen (ticket 8) are in `apps/api/src/modules/calls/` and
+`apps/web/src/routes/call/`. Not here yet: real hand-offs (ticket 9: `ask_agent` answers "not
+available yet" until then).
 
 The plugin is off until the owner switches it on (`defaultEnabled: false`). It registers no tool,
 channel, step or harness, and it has no HTTP routes: the API's `apps/api/src/modules/calls/` reach
@@ -108,15 +109,18 @@ and its name (`Polvo: <agent name>`):
   `conversation_config_override` fields named in the code, all `false`;
 - one fixed prompt line; the talker builds the real prompt.
 
-No kernel event tells a plugin that an agent was deleted. `removeAgent(space, agentId)` is there
-for the agents route to call; it is not wired yet. Switching the plugin off does not delete the
-ElevenLabs agents either.
+When the host emits the kernel event `agent.deleted` (the agents route and a market undo do,
+after the row), the plugin deletes that agent's ElevenLabs agent with `removeAgent`, in a space
+where it is on; a failure is logged. Where it is off nothing is asked, and the ElevenLabs agent
+stays. Switching the plugin off does not delete the ElevenLabs agents either.
 
 ### Live calls
 
 `registerCall` / `endCall` keep a small in-memory map per space, by ElevenLabs conversation id;
 switching the plugin off in a space ends its calls. `registerCall` takes an optional `chatSummary`
-for the prompt. `respond` hands a live call's request to the talker; anything else gets null (the
+for the prompt, and the call session (`sessionId`) with the owner who placed it (`userId`) for the
+transcript. `respond` hands a live call's request to the talker and notes the time
+(`LiveCall.lastTurnAt`, which the calls routes' reaper reads); anything else gets null (the
 route's 404). The call is the route's `X-Conversation-Id`, never anything in the body.
 
 ### The talker
@@ -146,6 +150,13 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   turn key (and per ask within it).
 - **Finished work** (`reportTask`) stays pending until a reply that carries it completes. The page
   sends `[[polvo-done]]` as the spike's did; the model reads it as nobody speaking.
+- **The transcript** (`transcript.ts`) is written here, not by the page, so the page cannot
+  forge it. Each request's user items not seen before are the owner's lines (ElevenLabs' final
+  speech-to-text; the `[[polvo-done]]` nudge is skipped), and what the talker streamed in an
+  attempt is the agent's line, written when the attempt ends. One message per line in the call
+  session, key `call:<session id>:line:<n>`, queued per call so the order holds, cut at
+  `MAX_LINE_CHARS` (4000). A retried turn adds no owner line. An interrupted reply is written as
+  far as it was streamed, which can be more than the owner heard. A failed write is logged.
 - **The page's events** (`events`): `thinking`, `tool` (a screen tool was handed back), `task`,
   `timing`, and `ended` last. Their schema is `callEventSchema` in `@polvo/shared`.
 
@@ -200,8 +211,8 @@ pnpm --filter @polvo/plugin-elevenlabs test
 
 `pluginConformance` with every button pressed against the fake; the talker's turns (plain, screen
 tool, `ask_agent`, the slow model with fake timers, a retried turn, an interrupted reply, no key and
-budget, the prompt, the Responses stream's shape); Set up and Regenerate key (the old key refused,
+budget, the prompt, the Responses stream's shape); the transcript lines, their keys and order; Set up and Regenerate key (the old key refused,
 an ElevenLabs failure keeps it); key lookup across two spaces; `ensureAgent` create,
-update, unchanged, re-create and delete, and the exact config sent; the token, voices, speech to
+update, unchanged, re-create and delete (also on `agent.deleted`), and the exact config sent; the token, voices, speech to
 text and live calls; health wording and the lock; and that the API key and the voice key reach no
 log, error, answer or stored value. No test calls ElevenLabs.
