@@ -93,3 +93,32 @@ export const callEventSchema = z.discriminatedUnion("type", [
 ]);
 export type CallEvent = z.infer<typeof callEventSchema>;
 export type CallEventType = CallEvent["type"];
+
+// --- voices (the agent editor's picker): `GET /api/calls/voices` ------------------------------
+
+/**
+ * One ElevenLabs voice, for the agent editor's picker. `previewUrl`: a short public sample on
+ * ElevenLabs' CDN (HTTPS only; null when ElevenLabs gives none), played by the browser directly.
+ */
+export const callVoiceSchema = z.object({
+  voiceId: z.string(),
+  name: z.string(),
+  /** ElevenLabs' kind of voice: `premade`, `cloned`, `generated`, `professional`. */
+  category: z.string().nullable(),
+  previewUrl: z.string().nullable(),
+});
+export type CallVoice = z.infer<typeof callVoiceSchema>;
+
+/**
+ * `GET /api/calls/voices`: the account's voices, in ElevenLabs' order. `truncated`: the account has
+ * more than the plugin reads (500). `defaultVoiceId`: the plugin's Default voice setting, which an
+ * agent with no voice of its own speaks with; null when it is not set. Refused with the 409
+ * `conflict` of dictation (`details` as {@link dictationRefusalSchema}) when the plugin is off or
+ * has no key.
+ */
+export const callVoicesSchema = z.object({
+  items: z.array(callVoiceSchema),
+  truncated: z.boolean(),
+  defaultVoiceId: z.string().nullable(),
+});
+export type CallVoices = z.infer<typeof callVoicesSchema>;

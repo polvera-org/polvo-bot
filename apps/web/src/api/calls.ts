@@ -1,5 +1,7 @@
 import {
   dictationRefusalSchema,
+  type CallVoice,
+  type CallVoices,
   type DictationResult,
   type DictationStatus,
   type DictationUnavailable,
@@ -8,11 +10,12 @@ import {
 import { ApiError, request } from "./client";
 import { useSpaceQuery } from "./hooks";
 
-export type { DictationStatus, DictationUnavailable };
+export type { CallVoice, CallVoices, DictationStatus, DictationUnavailable };
 
 /**
- * Voice (issue #64). Dictation only for now: whether the composer's microphone records in this
- * space, and the words of one recording. Calls will add their routes here.
+ * Voice (issue #64). Dictation: whether the composer's microphone records in this space, and the
+ * words of one recording. Calls: the account's voices for the agent editor. The call screen will
+ * add its routes here.
  */
 export const getDictationStatus = () => request<DictationStatus>("/dictation");
 
@@ -30,8 +33,18 @@ export const transcribeRecording = async (audio: Blob, signal?: AbortSignal) =>
     })
   ).text;
 
-/** Whether the microphone records here. Read when a chat opens. */
+/**
+ * Whether the Voice calls plugin can reach ElevenLabs here (on, with a key): the microphone
+ * records, and the agent editor shows its voice picker. Read when a chat or the editor opens.
+ */
 export const useDictationStatus = () => useSpaceQuery(["dictation"], getDictationStatus);
+
+/** The ElevenLabs voices and the plugin's default voice. A 409 `dictationRefusalOf` says why not. */
+export const getCallVoices = () => request<CallVoices>("/calls/voices");
+
+/** The voices, read only while `enabled` (the plugin is available). */
+export const useCallVoices = (enabled = true) =>
+  useSpaceQuery(["calls", "voices"], getCallVoices, enabled);
 
 /** Why dictation was refused (the plugin is off, or has no key), or null for any other failure. */
 export function dictationRefusalOf(err: unknown): DictationUnavailable | null {

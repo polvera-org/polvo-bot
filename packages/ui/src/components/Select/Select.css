@@ -123,6 +123,30 @@
     animation: polvo-pop-in var(--polvo-duration-base) var(--polvo-ease-out);
   }
 
+  /* Searchable: the box holds the search field and the options; only the options scroll. */
+  .polvo-select__list--search {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow: hidden;
+  }
+  .polvo-select__search {
+    flex: none;
+  }
+  .polvo-select__options {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .polvo-select__empty {
+    margin: 0;
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+  }
+
   /* Option state model: three independent channels so they never clobber:
      - selected  -> check icon + medium weight
      - active    -> background-image overlay (hover and keyboard highlight)
@@ -144,6 +168,22 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* With a description: the label over a muted second line. */
+  .polvo-select__option-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    padding-block: var(--polvo-space-1);
+  }
+  .polvo-select__option-description {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-regular);
+    color: var(--polvo-text-muted);
   }
   .polvo-select__option[aria-selected="true"] {
     font-weight: var(--polvo-weight-medium);

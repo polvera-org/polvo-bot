@@ -32,6 +32,7 @@ GET /api/automations/bundled private space -
 GET /api/automations/catalog private space -
 GET /api/automations/node-types private space -
 GET /api/budget private space -
+GET /api/calls/voices private space -
 GET /api/credentials private space -
 GET /api/dictation private space -
 GET /api/harnesses private space -
