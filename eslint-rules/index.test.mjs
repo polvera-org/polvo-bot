@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { ESLint, RuleTester } from "eslint";
 import tseslint from "typescript-eslint";
 
-import config, { noSpawn } from "../eslint.config.js";
+import config, { noSpawn, sandcrabBoundary } from "../eslint.config.js";
 import polvo from "./index.js";
 
 RuleTester.describe = describe;
@@ -287,5 +287,51 @@ describe("polvo/no-spawn in eslint.config.js", () => {
     equal((await ruleIds(SPAWN, "packages/kernel/src/harness/local/x.ts")).includes("polvo/no-spawn"), false);
     equal((await ruleIds(SPAWN, "packages/engine/test/x.test.ts")).includes("polvo/no-spawn"), false);
     equal((await ruleIds(SPAWN, "packages/kernel/src/testing/x.ts")).includes("polvo/no-spawn"), false);
+  });
+});
+
+// The Sandcrab SDK through the repository's own blocks (eslint.config.js `sandcrabBoundary`): only
+// @polvo/launcher-sandcrab imports it; the kernel stays transport-neutral.
+describe("the Sandcrab SDK boundary in eslint.config.js", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const eslint = new ESLint({
+    cwd: root,
+    overrideConfigFile: true,
+    overrideConfig: [
+      { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser } },
+      { plugins: { "@typescript-eslint": tseslint.plugin } },
+      ...sandcrabBoundary,
+    ],
+  });
+  const ruleIds = async (code, file) => {
+    const [res] = await eslint.lintText(code, { filePath: `${root}${file}` });
+    return res.messages.map((m) => m.ruleId);
+  };
+  const RULE = "@typescript-eslint/no-restricted-imports";
+  const SDK = 'import { connect } from "@sandcrab/sdk";\nexport { connect };\n';
+  const SDK_TYPE = 'import type { Sandbox } from "@sandcrab/sdk";\nexport type { Sandbox };\n';
+  const SDK_SUBPATH = 'import { x } from "@sandcrab/sdk/dist/exec.js";\nexport { x };\n';
+  const INTERNAL = 'import { x } from "@polvo/kernel/src/index.js";\nexport { x };\n';
+
+  it("fails outside the adapter package, in sources and tests, for values, types and subpaths", async () => {
+    deepEqual(await ruleIds(SDK, "packages/kernel/src/harness/x.ts"), [RULE]);
+    deepEqual(await ruleIds(SDK, "packages/kernel/test/x.test.ts"), [RULE]);
+    deepEqual(await ruleIds(SDK, "packages/engine/src/x.ts"), [RULE]);
+    deepEqual(await ruleIds(SDK, "apps/api/src/x.ts"), [RULE]);
+    deepEqual(await ruleIds(SDK_TYPE, "packages/kernel/src/harness/x.ts"), [RULE]);
+    deepEqual(await ruleIds(SDK_SUBPATH, "packages/engine/src/x.ts"), [RULE]);
+  });
+
+  it("passes in @polvo/launcher-sandcrab, which still may not reach into another package's src", async () => {
+    deepEqual(await ruleIds(SDK, "packages/launcher-sandcrab/src/x.ts"), []);
+    deepEqual(await ruleIds(SDK_TYPE, "packages/launcher-sandcrab/src/x.ts"), []);
+    deepEqual(await ruleIds(SDK, "packages/launcher-sandcrab/test/x.test.ts"), []);
+    deepEqual(await ruleIds(INTERNAL, "packages/launcher-sandcrab/src/x.ts"), [RULE]);
+  });
+
+  it("the web views' block restates the SDK ban", () => {
+    const views = config.filter((b) => b.files?.includes("apps/web/src/routes/**/*.{ts,tsx}"));
+    const patterns = views.flatMap((b) => b.rules?.[RULE]?.[1]?.patterns ?? []);
+    equal(patterns.some((p) => p.group.includes("@sandcrab/*")), true);
   });
 });

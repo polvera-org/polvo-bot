@@ -360,6 +360,31 @@ export const engineAreas = [
   { files: ["packages/engine/src/**/*.ts"], rules: { "polvo/engine-areas": ["error", ENGINE_AREAS] } },
 ];
 
+// ---------- package internals and the Sandcrab SDK ----------
+//
+// Another package is imported through its public entries, never its src/ or dist/. Only
+// @polvo/launcher-sandcrab imports the Sandcrab SDK, so the kernel and everything else stay
+// transport-neutral (docs/plans/sandcrab-adoption.design.md, Q12). One rule,
+// @typescript-eslint/no-restricted-imports: a later block that sets it replaces these patterns, so
+// such a block restates them (the web views' block below).
+const INTERNALS = {
+  group: ["@polvo/*/src", "@polvo/*/src/*", "@polvo/*/dist/*"],
+  message: "Import from the package's public index (@polvo/<pkg>), not its internals.",
+};
+const SANDCRAB_SDK = {
+  group: ["@sandcrab/*", "@sandcrab/*/**"],
+  message: "Only @polvo/launcher-sandcrab imports the Sandcrab SDK: start a process through a Launcher.",
+};
+const restrictImports = (...patterns) => ["error", { patterns }];
+// Exported for eslint-rules/index.test.mjs, which lints probe files with it.
+export const sandcrabBoundary = [
+  { rules: { "@typescript-eslint/no-restricted-imports": restrictImports(INTERNALS, SANDCRAB_SDK) } },
+  {
+    files: ["packages/launcher-sandcrab/**/*.ts"],
+    rules: { "@typescript-eslint/no-restricted-imports": restrictImports(INTERNALS) },
+  },
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -417,21 +442,12 @@ export default tseslint.config(
       "@typescript-eslint/no-unsafe-argument": "warn",
       "no-console": "off",
       "no-debugger": "error",
-
-      // Cross-package imports go through the package's public index only.
-      "@typescript-eslint/no-restricted-imports": [
-        "error",
-        {
-          patterns: [
-            {
-              group: ["@polvo/*/src", "@polvo/*/src/*", "@polvo/*/dist/*"],
-              message: "Import from the package's public index (@polvo/<pkg>), not its internals.",
-            },
-          ],
-        },
-      ],
     },
   },
+
+  // Cross-package imports go through the package's public index only; the Sandcrab SDK only in
+  // its adapter package.
+  ...sandcrabBoundary,
 
   // Browser apps and UI lib: browser globals + hooks rules.
   {
@@ -449,7 +465,7 @@ export default tseslint.config(
 
   // The mock server is a transport detail: only src/api/transport.ts (and src/mock itself, tests)
   // may load it. Views never import it, so the build drops it when VITE_MOCK is off.
-  // Restates the package-internals pattern: overriding a rule replaces its options.
+  // Restates the package-internals and Sandcrab patterns: overriding a rule replaces its options.
   {
     files: [
       "apps/web/src/routes/**/*.{ts,tsx}",
@@ -457,22 +473,10 @@ export default tseslint.config(
       "apps/web/src/layout/**/*.{ts,tsx}",
     ],
     rules: {
-      "@typescript-eslint/no-restricted-imports": [
-        "error",
-        {
-          patterns: [
-            {
-              group: ["@polvo/*/src", "@polvo/*/src/*", "@polvo/*/dist/*"],
-              message: "Import from the package's public index (@polvo/<pkg>), not its internals.",
-            },
-            {
-              group: ["**/mock", "**/mock/*", "**/mock/**"],
-              message:
-                "Views never import the mock. Go through src/api; the transport switch picks mock or real.",
-            },
-          ],
-        },
-      ],
+      "@typescript-eslint/no-restricted-imports": restrictImports(INTERNALS, SANDCRAB_SDK, {
+        group: ["**/mock", "**/mock/*", "**/mock/**"],
+        message: "Views never import the mock. Go through src/api; the transport switch picks mock or real.",
+      }),
     },
   },
 
