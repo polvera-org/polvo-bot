@@ -632,9 +632,10 @@ card for a file-tool write there.
   [Work without asking](#work-without-asking-one-space-no-secrets-beside-it) rules, sign-ins
   included, are unchanged.
 - **Only harness runs.** polvo's own tasks (git, checks, memory commands, sign-ins, the plugins'
-  own checks) still run in the workspace container, as under `users`. A check runs code the agent
-  wrote, so checks are the next to move; until then the [sandboxed checks](#sandboxed-checks-a-network-of-their-own)
-  are their wall.
+  own checks) still run in the workspace container, as under `users`, and are not planned to move.
+  A check that polvo starts runs code the agent wrote; its wall is the
+  [sandboxed checks](#sandboxed-checks-a-network-of-their-own). A test or build that an agent
+  starts itself during a run is a child of the harness, so it runs inside the run's sandbox.
 - **The self-test is checked when polvo starts**, not before every run. A server that restarts
   later with a failed self-test is shown by `polvo verify` and the isolation report.
 - **One stack per host** can use the same-path layout. Each stack that shares one Sandcrab server
