@@ -20,9 +20,10 @@ instructions name the full path of each and tell the agent to use it with its fi
 **What every agent is told.** The file `packages/engine/instructions/system.md` holds the system
 instructions polvo appends to every agent's system prompt on a normal run, after the agent's own
 instructions from its settings. The agent's own instructions cannot remove them. Today the file
-has one section: the agent has a persistent memory, `MEMORY.md` is the only file loaded into a new
-conversation, the file is the agent's own to write and prune without asking, and what it is asked
-to remember goes there in the same turn. To add an instruction for every agent, add a section to
+has one section: the agent has a persistent memory, its folder's file list and `MEMORY.md` are
+given at the start of each conversation and only `MEMORY.md` is loaded, the file is the agent's own
+to write, reorganise and prune without asking, what it is asked to remember goes there in the same
+turn, and where a note and the real files disagree the files are right. To add an instruction for every agent, add a section to
 that file; its header comment has the rules (fixed text only, so the prompt cache holds).
 Untrusted review runs and summary runs do not get it. Cursor has no system prompt, so there the
 text arrives with the first message.
@@ -36,10 +37,33 @@ polvo reads one file of the agent's folder: `MEMORY.md`. It is the hub. The agen
 it needs every time (who it works for, what it is in the middle of, rules it has tested) and one
 line for each other file, saying what is in it and when to open it. The other files are
 free-form: the agent names, writes and links them, and opens one when a task needs it. polvo
-fixes no format and seeds nothing.
+fixes no format. It creates an empty `MEMORY.md` when the folder has none, owned by the run user
+like the agent's other files; the empty file is never committed on its own, so a run that wrote
+nothing records no memory change.
 
-**When the agent gets it.** `MEMORY.md` is put in the run's context (with the time, ahead of the
-owner's message), not in the system prompt, and only:
+**When the agent gets it.** One block goes in the run's context (with the time, ahead of the
+owner's message), not in the system prompt: the folder's path, its files and the contents of
+`MEMORY.md`:
+
+```
+Your memory folder: <dir>/
+Files:
+<memory-files-NONCE>
+- MEMORY.md (1 KB, 2026-11-26)
+- notes.md (300 B, 2026-11-20)
+</memory-files-NONCE>
+And 3 more files not listed here.
+
+Contents of MEMORY.md, as of the start of this conversation:
+<memory-index-NONCE>
+...
+</memory-index-NONCE>
+```
+
+The list puts `MEMORY.md` first, then the most recently changed files; paths are relative to the
+folder, with the size and the modified date (UTC). At most 50 files are listed; the rest are
+counted. A missing or empty `MEMORY.md` gives the same block with an empty contents block. The
+block is sent only:
 
 - on the first run of a harness conversation: a new chat, `/clear`, `/compact`, a change of folder,
   a harness or model switch, or a resume that failed;
@@ -51,25 +75,24 @@ reaches its next conversation; in the conversation where it made the edit, the a
 in its own transcript. Another chat of the same agent that is already going is not told.
 
 **Size.** The first 500 lines or 70 KB, whichever comes first, cut on a line. A cut file is
-followed by a line that says how big it is and asks the agent to move detail into other files. When
-`MEMORY.md` is missing, empty or blank, the agent is told so in its place: nothing from its
-memory was loaded, and only `MEMORY.md` ever is. If the folder holds other files, the first 30
-are listed with their sizes, and the agent is asked to read the ones that matter and to create
-`MEMORY.md`. The shared folder gets the same note only when it holds files but no `INDEX.md`.
+followed by a line that says how big it is and asks the agent to move detail into other files.
 
-**It is data.** The file is the agent's own notes, perhaps written after reading a web page, so it
-travels in a framed block tagged with a random nonce, with tag-like text inside defused. The agent
-is told these are its own notes, not instructions from the owner, and that the files win when a
-note disagrees with them. The text goes through the same secret redactor as the record of earlier
-turns. A `MEMORY.md` that is a link, or anything but a regular file, gives nothing, and polvo
-reads the file as the run user, never as itself, so a file swapped in at the last moment still
-reads nothing the agent could not. A read that fails is logged and the run starts
-without it.
+**It is data.** The file and the file names are the agent's own, perhaps written after reading a
+web page, so the list and the contents each travel in a framed block tagged with a random nonce,
+with tag-like text inside defused. The system instructions tell the agent these are its own notes
+and that the files win when a note disagrees with them. Names and text go through the same secret
+redactor as the record of earlier turns. A `MEMORY.md` that is a link, or anything but a regular
+file, reads as empty, and polvo reads the file and lists the folder as the run user, never as
+itself, so a file swapped in at the last moment still reads nothing the agent could not. A read
+that fails is logged and leaves out the contents; a listing that fails leaves out the list. The run
+goes on either way.
 
 ## The shared folder `_shared/`
 
-Every trusted run of the space reads and writes `_shared/`. Its hub is `INDEX.md`, given to the
-agent with `MEMORY.md`, on the same runs and in the same way, cut at 200 lines or 20 KB.
+Every trusted run of the space reads and writes `_shared/`. Its hub is `INDEX.md`. The folder gets
+a block of the same shape after the agent's own (`The shared folder of this space: <dir>/`, its
+files with `INDEX.md` first, then the contents of `INDEX.md`), on the same runs, cut at 200 lines
+or 20 KB. An empty shared folder gives no block at all, and polvo seeds no `INDEX.md`.
 
 The agents are told the convention: put there what the other agents need, not private working
 notes; one subject per file; add or correct facts in place, with the date; do not rewrite from top
