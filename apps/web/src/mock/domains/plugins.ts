@@ -797,9 +797,9 @@ async function runAction(
       ok: true,
       message:
         actionId === "setUp"
-          ? "Voice calls are set up: ElevenLabs holds the new voice key, and Polvo keeps only a hash of it. Press Check next."
+          ? "Voice calls are set up: ElevenLabs holds the new voice key, and Polvo keeps only a hash of it. Switching the plugin off stops the key only until it is on again; only Regenerate key replaces it. Press Check next."
           : actionId === "regenerate"
-            ? "A new voice key is in place on ElevenLabs. The old key no longer works."
+            ? "A new voice key is in place on ElevenLabs. The old key no longer works. Switching the plugin off stops the key only until it is on again; only Regenerate key replaces it."
             : "The check passed. ElevenLabs takes the key, and the voice address answers.",
       tookMs: 900,
     };

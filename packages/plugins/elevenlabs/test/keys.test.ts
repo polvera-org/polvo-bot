@@ -15,6 +15,7 @@ describe("Set up", () => {
     const r = await env.action("setUp");
     expect(r).toMatchObject({ ok: true });
     expect(r.message).toMatch(/set up/i);
+    expect(r.message).toMatch(/only Regenerate key replaces it/);
 
     const posts = env.fake.calls("POST", "/v1/convai/secrets");
     expect(posts).toHaveLength(1);

@@ -119,6 +119,10 @@ async function rotate(s: Scope, keys: VoiceKeyStore, keyId: string | undefined, 
   });
 }
 
+/** Said after each new key: switching the plugin off pauses a key, it does not revoke it (review note 5). */
+const REVOKE =
+  "Switching the plugin off stops the key only until it is on again; only Regenerate key replaces it.";
+
 /** What went wrong, for the owner. ElevenLabs' messages are scrubbed already; anything else is logged. */
 function failure(s: Scope, err: unknown, what: string): string {
   if (isElevenLabsError(err)) return err.message;
@@ -141,7 +145,10 @@ export function setUp(s: Scope, keys: VoiceKeyStore): Promise<ActionAnswer> {
       s.ctx.log.warn({ err }, "elevenlabs: the voice key is in place, but its audit row was not written");
     }
     const next = s.deps.env().voiceUrl ? "Press Check next." : "Set POLVO_VOICE_URL so ElevenLabs can reach Polvo, then press Check.";
-    return { ok: true, message: `Voice calls are set up: ElevenLabs holds the new voice key, and Polvo keeps only a hash of it. ${next}` };
+    return {
+      ok: true,
+      message: `Voice calls are set up: ElevenLabs holds the new voice key, and Polvo keeps only a hash of it. ${REVOKE} ${next}`,
+    };
   });
 }
 
@@ -168,6 +175,6 @@ export function regenerate(s: Scope, keys: VoiceKeyStore): Promise<ActionAnswer>
         return { ok: false, message: `The key was not changed, and the old key still works. ${failure(s, err, "change the key")}` };
       }
     }
-    return { ok: true, message: "A new voice key is in place on ElevenLabs. The old key no longer works." };
+    return { ok: true, message: `A new voice key is in place on ElevenLabs. The old key no longer works. ${REVOKE}` };
   });
 }
