@@ -41,7 +41,7 @@ describe("the cast", () => {
     expect(CONNECTIONS.agents.map((a) => a.name).sort()).toEqual([...bundled.keys()].sort());
     for (const a of CONNECTIONS.agents) expect(a.seed, a.name).toBe(bundled.get(a.name));
     // and draws each one from its seed's preset, never a generated look
-    const market = readFileSync(join(here, "../src/market.tsx"), "utf8");
+    const market = readFileSync(join(here, "../src/market/Market.tsx"), "utf8");
     expect(market).toContain("spec={agentAvatarSpec(agent.seed)}");
   });
 

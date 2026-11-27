@@ -45,7 +45,7 @@ import { LoopDiagram } from "./diagrams/LoopDiagram";
 import { OrgDiagram } from "./diagrams/OrgDiagram";
 import { useSeen } from "./lib/hooks";
 import { Icon } from "./lib/icons";
-import { Market } from "./market";
+import { Market } from "./market/Market";
 import { PhoneDemo } from "./scenes/PhoneDemo";
 import {
   ApprovalMock,
