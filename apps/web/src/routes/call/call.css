@@ -11,6 +11,9 @@
 }
 .call-screen--live > .polvo-screen__body > .polvo-screen__column {
   height: 100%;
+  /* The column is a grid: its one row must take the height, or the call area (a size container,
+     so it has no height of its own) collapses to nothing. */
+  grid-template-rows: minmax(0, 1fr);
 }
 /* The call area is the container the layout answers to (its own width and height, not the
    window's: the shell's side list takes part of the window). */
