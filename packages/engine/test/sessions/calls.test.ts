@@ -173,20 +173,38 @@ describe.skipIf(!reachable)("calls as sessions", () => {
     expect((await getSession(t.space, id))!.checkoutPath).toBeNull();
     const [run] = await listSessionRuns(t.space, child.id);
     expect(run).toMatchObject({ origin: "owner", parentRunId: null, depth: 0, status: "succeeded" });
+  });
 
-    // Work under a child of the call keeps the call as its root, one level deeper.
-    const deeper = await t.engine.runs.start(t.space, {
-      agentId: agent.id,
-      prompt: "and this",
-      origin: owner(t.ownerId),
-      parentSessionId: child.id,
-    });
-    await t.done(deeper.runId);
-    expect(await getSession(t.space, deeper.sessionId)).toMatchObject({
-      parentSessionId: child.id,
-      rootSessionId: id,
-      depth: 2,
-    });
+  it("refuses a parent that is not a call (a chat segment, a call's own child) or a call that ended", async () => {
+    const agent = await t.agent();
+    const id = await call(agent.id);
+    const child = await handOff(agent.id, id);
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const before = (await listSessions(t.space, { includeArchived: true, limit: 1000 })).length;
+    const start = (parentSessionId: string) =>
+      refusal(
+        t.engine.runs.start(t.space, {
+          agentId: agent.id,
+          prompt: "go",
+          origin: owner(t.ownerId),
+          parentSessionId,
+        }),
+      );
+    const refused = (err: unknown, reason: string) => {
+      expect(isEngineError(err, "invalid")).toBe(true);
+      expect(err).toMatchObject({ detail: { reason } });
+    };
+    refused(await start(ref.sessionId), "not_a_call");
+    refused(await start(child.sessionId), "not_a_call");
+
+    // Hung up: the race the talker meets when a hand-off is asked as the call ends.
+    await t.engine.sessions.endCall(t.space, id);
+    const ended = await start(id);
+    refused(ended, "call_ended");
+    expect((ended as Error).message).toBe("Work can be handed off only from a call that is still going.");
+    expect((await listSessions(t.space, { includeArchived: true, limit: 1000 })).length).toBe(before);
+    // The work handed off before the hang-up is still the call's only child.
+    expect((await t.engine.sessions.getCall(t.space, id))?.children).toHaveLength(1);
   });
 
   it("refuses a parent that is missing, another agent's or another space's, and leaves nothing behind", async () => {
