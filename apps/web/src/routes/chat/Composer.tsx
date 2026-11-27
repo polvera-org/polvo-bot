@@ -216,6 +216,22 @@ export function Composer({
       recording.current = null;
     };
   }, []);
+  // A recording belongs to the chat it started in. Switching to another chat (or tab) without
+  // leaving this box drops it the same way, and a write-out still on its way lands nowhere.
+  const chat = useRef(threadId);
+  useEffect(() => {
+    if (chat.current === threadId) return;
+    chat.current = threadId;
+    recording.current?.cancel();
+    recording.current = null;
+  }, [threadId]);
+  const [micChat, setMicChat] = useState(threadId);
+  if (micChat !== threadId) {
+    setMicChat(threadId);
+    setMic("idle");
+  }
+  /** Still mounted, and still in the chat `from` was. */
+  const stillIn = (from: string) => mounted.current && chat.current === from;
 
   const unavailable = (reason: DictationUnavailable) =>
     toast({
@@ -240,10 +256,11 @@ export function Composer({
       unavailable(voice.status.reason ?? "off");
       return;
     }
+    const from = chat.current;
     setMic("starting");
     try {
       const r = await startRecording();
-      if (!mounted.current) {
+      if (!stillIn(from)) {
         r.cancel();
         return;
       }
@@ -252,7 +269,7 @@ export function Composer({
       setElapsed(0);
       setMic("recording");
     } catch (err) {
-      if (!mounted.current) return;
+      if (!stillIn(from)) return;
       setMic("idle");
       const message = err instanceof MicError ? err.message : MIC_PROBLEMS.failed;
       toast({ id: "voice-input", title: message, variant: "danger" });
@@ -263,16 +280,17 @@ export function Composer({
   const finishMic = async () => {
     const r = recording.current;
     if (!r) return;
+    const from = chat.current;
     recording.current = null;
     setMic("writing");
     try {
       const audio = await r.stop();
       const words = audio.size > 0 ? (await voice.transcribe(audio)).trim() : "";
-      if (!mounted.current) return;
+      if (!stillIn(from)) return;
       if (words === "") toast({ id: "voice-input", title: NOTHING_HEARD });
       else insert(words);
     } catch (err) {
-      if (!mounted.current) return;
+      if (!stillIn(from)) return;
       const reason = dictationRefusalOf(err);
       if (reason) unavailable(reason);
       else
@@ -282,7 +300,7 @@ export function Composer({
           variant: "danger",
         });
     } finally {
-      if (mounted.current) {
+      if (stillIn(from)) {
         setMic("idle");
         box.current?.focus();
       }

@@ -1,11 +1,14 @@
 // A voice call as the wire carries it (voice calls plan §8): the Calls list's rows, one call's
 // transcript and the work handed off in it, and the `call` card of the message the hang-up posts in
-// the agent's chat (`modules/calls/hang-up.ts` writes it; `load.ts` draws it as a thread item).
+// the agent's chat (`call-write-up.ts` writes it; `load.ts` draws it as a thread item).
 import type { CallDetail, Message } from "@polvo/db";
 import type { CallCard, CallDetailDto, CallLineDto, CallSummary, CallTaskDto, CallTaskState } from "@polvo/shared";
 
 /** The idempotency key of the transcript the hang-up posts as the call session's last message. */
 export const callTranscriptKey = (callId: string) => `call:${callId}:transcript`;
+
+/** Every call's transcript key, as SQL `LIKE` matches it (finds the calls never written up). */
+export const CALL_TRANSCRIPT_KEY_LIKE = "call:%:transcript";
 
 /** The idempotency key of the message the hang-up posts in the agent's chat. */
 export const callCardKey = (callId: string) => `call:${callId}:card`;

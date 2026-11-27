@@ -91,6 +91,7 @@ export function ApprovalCard({
   agentName,
   kind,
   readOnly = false,
+  fit = false,
 }: {
   approval: ApprovalView;
   /** The agent that asks, for "Always allow"'s explanation. */
@@ -102,6 +103,11 @@ export function ApprovalCard({
   kind?: ApprovalDto["kind"] | undefined;
   /** It cannot be answered from here (handed-off work in the chat). */
   readOnly?: boolean;
+  /**
+   * It fits the height it is given (the call screen): while it waits, its details scroll inside
+   * it and its title and buttons stay in view.
+   */
+  fit?: boolean;
 }) {
   const { answer, pending, stored } = useAnswerApproval(approval.id);
   const about = approval.kind ?? kind;
@@ -126,6 +132,7 @@ export function ApprovalCard({
     <ChatCard
       testId="approval-card"
       consent
+      scrollBody={fit}
       tone="needs"
       pill="Needs your OK"
       icon={<Icon icon={HandPalmIcon} size={14} />}

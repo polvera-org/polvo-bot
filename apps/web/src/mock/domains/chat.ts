@@ -506,10 +506,17 @@ function decide(ctx: MockContext, approvalId: string): ApprovalDto {
 export const routes = [
   route("GET", "/sessions", (ctx) => {
     const archived = ctx.query.get("archived") === "true";
+    // Like the API: work started in a voice call is under the call, not a top-level session.
+    const calls = ctx.db.table(T.calls);
     return items(
       ctx.db
         .table<SessionRow>(T.sessions)
-        .where((s) => s.spaceId === ctx.space() && (s.status === "archived") === archived)
+        .where(
+          (s) =>
+            s.spaceId === ctx.space() &&
+            (s.status === "archived") === archived &&
+            !(s.parentSessionId && calls.get(s.parentSessionId)),
+        )
         .sort(byNewest),
     );
   }),

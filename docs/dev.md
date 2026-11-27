@@ -234,8 +234,9 @@ that is a Tailscale Funnel to port 4440, which the stack publishes on `127.0.0.1
 
 1. Open the Funnel on the Mac (Funnel must be allowed for this machine in your tailnet's policy;
    the command says how when it is not). It prints the public address,
-   `https://<machine>.<tailnet>.ts.net`; `tailscale funnel status` shows it again later, and
-   `tailscale funnel reset` closes it (with any other serve or funnel entry):
+   `https://<machine>.<tailnet>.ts.net`; `tailscale funnel status` shows it again later.
+   `tailscale funnel --https=443 off` closes this one only (the command below serves on 443, the
+   default); `tailscale funnel reset` clears every serve and funnel entry of the machine:
 
    ```sh
    tailscale funnel --bg 4440

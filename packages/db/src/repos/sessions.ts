@@ -221,14 +221,29 @@ export async function endSession(db: Db, id: string): Promise<Session | null> {
 }
 
 /**
- * Ends every call session still open (a restart: no call outlives the process). Answers the
- * sessions it ended.
+ * Ends every call session still open (a restart: no call outlives the process), at its last
+ * activity. Answers the sessions it ended.
  */
 export async function endOpenCallSessions(db: Db): Promise<Session[]> {
   const at = stamp(db.kind);
+  // A call cut off by a restart ended when it last heard something: its last line (a message
+  // bumps `last_activity_at`), else its start. Not now, which may be hours later.
   const rows = await db.all(sql`
-    UPDATE sessions SET ended_at = ${at}, updated_at = ${at}
+    UPDATE sessions SET ended_at = last_activity_at, updated_at = ${at}
     WHERE kind = 'call' AND ended_at IS NULL RETURNING *`);
+  return rows.map((r) => sessionRow(r, db.kind));
+}
+
+/**
+ * Call sessions none of whose messages has an idempotency key `LIKE` `keyLike`, oldest first: the
+ * calls the API's hang-up never wrote up (its transcript key is `call:<id>:transcript`).
+ */
+export async function listCallSessionsWithout(db: Db, keyLike: string): Promise<Session[]> {
+  const rows = await db.all(sql`
+    SELECT * FROM sessions
+    WHERE kind = 'call'
+      AND id NOT IN (SELECT session_id FROM messages WHERE idempotency_key LIKE ${keyLike})
+    ORDER BY created_at, id`);
   return rows.map((r) => sessionRow(r, db.kind));
 }
 

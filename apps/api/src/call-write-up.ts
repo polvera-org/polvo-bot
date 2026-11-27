@@ -1,5 +1,6 @@
 // The hang-up's writing (voice calls plan §7, "Hang-up"), once per call, on every way a call ends
-// (the owner's hang-up, the reaper, the agent deleted, the plugin switched off, shutdown):
+// (the owner's hang-up, the reaper, the agent deleted, the plugin switched off, shutdown), and at
+// start-up for any call the last process never wrote up (a crash, or a write-up that failed):
 //
 //   1. The plugin settles the call (`hangUp`): the turn in flight has stopped and every line is
 //      stored in the call session.
@@ -11,19 +12,30 @@
 //      placed from, else the agent's main chat, as "Call transcript: ..." with a `call` card. The
 //      engine carries it to the agent's next turn in that chat (`engine/src/runs/carried.ts`).
 //
-// Each post has its own idempotency key, so a second hang-up writes nothing twice.
-import { getAgent, getCurrentSegment, getThread, type CallDetail } from "@polvo/db";
+// Each post has its own idempotency key, so a second hang-up writes nothing twice. Everything the
+// write-up needs is in the database: the lines are the call session's messages, the work its child
+// sessions with their latest run, and the chat it was placed from rides in the session's origin
+// (`{ kind: "owner", userId, threadId }`, set by `Sessions.createCall`). So the routes' memory of a
+// live call is not needed for it, and `writeUpLeftCalls` does the same after a restart.
+//
+// Host code, not a module: the calls routes and start-up (`compose.ts`) both call it.
+import { getAgent, getCurrentSegment, getThread, type CallDetail, type Session } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import type { CallCard } from "@polvo/shared";
+import { z } from "zod";
 
-import type { ApiDeps } from "../../deps.js";
+import type { ApiDeps } from "./deps.js";
 import {
+  CALL_TRANSCRIPT_KEY_LIKE,
   callCardKey,
   callDurationMs,
   callLinesOf,
   callTasksOf,
   callTranscriptKey,
-} from "../../dto/calls.js";
+} from "./dto/calls.js";
+
+/** What the write-up uses of the API's dependencies. */
+type WriteUpDeps = Pick<ApiDeps, "engine" | "log">;
 
 /** The longest result of one piece of work in the transcript; the rest is cut. */
 export const MAX_TASK_RESULT_CHARS = 600;
@@ -116,7 +128,7 @@ export function callCardFor(d: CallDetail, now: Date): CallCard {
 }
 
 /** The session of the chat to post in: the call's own chat when it can take it, else the main one. */
-async function chatSessionOf(deps: ApiDeps, e: EndedCall): Promise<string | null> {
+async function chatSessionOf(deps: WriteUpDeps, e: EndedCall): Promise<string | null> {
   if (e.threadId) {
     const thread = await getThread(e.space, e.threadId);
     if (thread && thread.agentId === e.agentId && !thread.archivedAt) {
@@ -133,7 +145,7 @@ async function chatSessionOf(deps: ApiDeps, e: EndedCall): Promise<string | null
  * Writes the call up, once: the transcript in the call session and in the agent's chat, then ends
  * the session; or deletes the session of a call nobody spoke in. Call after the plugin settled it.
  */
-export async function writeUpCall(deps: ApiDeps, e: EndedCall, now: Date): Promise<HangUpResult> {
+export async function writeUpCall(deps: WriteUpDeps, e: EndedCall, now: Date): Promise<HangUpResult> {
   const { sessions } = deps.engine;
   const d = await sessions.getCall(e.space, e.callId);
   if (!d) return { kind: "empty" };
@@ -165,4 +177,44 @@ export async function writeUpCall(deps: ApiDeps, e: EndedCall, now: Date): Promi
     idempotencyKey: callCardKey(e.callId),
   });
   return { kind: "posted", chatMessageId: posted.messageId };
+}
+
+const callOrigin = z.object({ userId: z.string(), threadId: z.string().nullish() });
+
+/**
+ * Who placed a call and the chat it came from, as the call session's origin keeps them. Null when
+ * the origin names no owner. A call from before the chat was kept there has no `threadId`: its
+ * write-up goes to the agent's main chat.
+ */
+export function callOriginOf(session: Pick<Session, "originRef">): { userId: string; threadId: string | null } | null {
+  const parsed = callOrigin.safeParse(session.originRef);
+  return parsed.success ? { userId: parsed.data.userId, threadId: parsed.data.threadId ?? null } : null;
+}
+
+/**
+ * At start-up, before any request: no call outlives the process. A call session left open was cut
+ * off; it ends at its last line. Then every call without its transcript message (open until now,
+ * or ended while its write-up failed) is written up as a hang-up would: the transcript in the call
+ * and the card in the chat it came from (else the agent's main chat), or the session deleted when
+ * nobody spoke. The keys make it safe to run again. Answers how many it wrote up or deleted.
+ */
+export async function writeUpLeftCalls(deps: WriteUpDeps, space: SpaceRef): Promise<number> {
+  const { sessions } = deps.engine;
+  await sessions.endOpenCalls(space);
+  let done = 0;
+  for (const s of await sessions.callsWithout(space, CALL_TRANSCRIPT_KEY_LIKE)) {
+    const origin = callOriginOf(s);
+    if (!s.agentId || !origin) {
+      deps.log.warn({ spaceId: space.id, callId: s.id }, "calls: a call left from before the restart names no agent or owner; left as it is");
+      continue;
+    }
+    try {
+      const e: EndedCall = { space, callId: s.id, agentId: s.agentId, userId: origin.userId, threadId: origin.threadId };
+      await writeUpCall(deps, e, s.endedAt ?? s.lastActivityAt);
+      done += 1;
+    } catch (err) {
+      deps.log.warn({ err, spaceId: space.id, callId: s.id }, "calls: could not write up a call left from before the restart; the next start tries again");
+    }
+  }
+  return done;
 }

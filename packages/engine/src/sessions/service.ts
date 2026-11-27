@@ -10,6 +10,7 @@ import {
   getAgent,
   getSession,
   listCallSessions,
+  listCallSessionsWithout,
   readCallSession,
 } from "@polvo/db";
 import type { CallDetail, Session } from "@polvo/db";
@@ -37,10 +38,16 @@ export interface EngineCalls {
   /** `EngineThreads.deleteCall`: the call and the sessions under it. Throws `not_found`, `busy`. */
   deleteCall(space: SpaceRef, sessionId: string, o: { by: { userId: string } }): Promise<void>;
   /**
-   * Ends every call session still open. For start-up only: a restart has no live call, so one
-   * left open was cut off by the restart. Answers the ids it ended.
+   * Ends every call session still open, at its last activity (its last line, or its start). For
+   * start-up only: a restart has no live call, so one left open was cut off by the restart.
+   * Answers the ids it ended.
    */
   endOpenCalls(space: SpaceRef): Promise<string[]>;
+  /**
+   * Call sessions none of whose messages has an idempotency key like `keyLike` (SQL `LIKE`),
+   * oldest first. The API finds the calls its hang-up never wrote up with it.
+   */
+  callsWithout(space: SpaceRef, keyLike: string): Promise<Session[]>;
 }
 
 export type EngineSessions = SessionService &
@@ -119,7 +126,12 @@ export function createSessions(d: {
         workspaceId: null,
         harness: CALL_HARNESS,
         originKind: "owner",
-        originRef: { kind: "owner", userId: input.userId },
+        // The chat it came from rides with the owner: the write-up reads it, also after a restart.
+        originRef: {
+          kind: "owner",
+          userId: input.userId,
+          ...(input.threadId ? { threadId: input.threadId } : {}),
+        },
       });
       d.events.emit("session.changed", { spaceId: space.id, sessionId: session.id, threadId: null });
       return { sessionId: session.id };
@@ -138,6 +150,7 @@ export function createSessions(d: {
         d.events.emit("session.changed", { spaceId: space.id, sessionId: s.id, threadId: null });
       return ended.map((s) => s.id);
     },
+    callsWithout: (space, keyLike) => listCallSessionsWithout(space, keyLike),
     listCalls: (space, q = {}) => listCallSessions(space, q),
     getCall: (space, sessionId) => readCallSession(space, sessionId),
     deleteCall: (space, sessionId, o) => threads.deleteCall(space, sessionId, o),

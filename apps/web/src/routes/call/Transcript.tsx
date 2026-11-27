@@ -35,31 +35,37 @@ export function useStickToBottom(revision: unknown) {
   return { ref, onScroll };
 }
 
-/** The live transcript: newest at the bottom, the agent's lines under its name and yours under "You". */
+/**
+ * The live transcript: newest at the bottom, the agent's lines under its name and yours under "You".
+ * The divider and the room under it belong to a frame that does not scroll, so a line scrolled
+ * half out of view is cut a space below the divider, never against it.
+ */
 export function Transcript({ lines, agentName }: { lines: CallLine[]; agentName: string }) {
   const { ref, onScroll } = useStickToBottom(lines.length);
   return (
-    <ScrollArea
-      ref={ref}
-      onScroll={onScroll}
-      className="call-transcript"
-      role="log"
-      aria-label="Transcript"
-      aria-live="polite"
-      tabIndex={0}
-    >
-      {lines.length === 0 ? (
-        <p className="call-transcript__empty">What you both say shows here.</p>
-      ) : (
-        <ol className="call-transcript__lines">
-          {lines.map((l) => (
-            <li key={l.id} className={`call-line call-line--${l.role}`} data-testid="call-line">
-              <span className="call-line__who">{l.role === "agent" ? agentName : "You"}</span>
-              <span className="call-line__text">{l.text}</span>
-            </li>
-          ))}
-        </ol>
-      )}
-    </ScrollArea>
+    <div className="call-transcript" data-testid="call-transcript">
+      <ScrollArea
+        ref={ref}
+        onScroll={onScroll}
+        className="call-transcript__scroll"
+        role="log"
+        aria-label="Transcript"
+        aria-live="polite"
+        tabIndex={0}
+      >
+        {lines.length === 0 ? (
+          <p className="call-transcript__empty">What you both say shows here.</p>
+        ) : (
+          <ol className="call-transcript__lines">
+            {lines.map((l) => (
+              <li key={l.id} className={`call-line call-line--${l.role}`} data-testid="call-line">
+                <span className="call-line__who">{l.role === "agent" ? agentName : "You"}</span>
+                <span className="call-line__text">{l.text}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </ScrollArea>
+    </div>
   );
 }

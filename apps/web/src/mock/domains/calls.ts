@@ -409,7 +409,7 @@ export interface MockCallCardRow {
   card: CallCard;
 }
 
-const CALLS = "calls";
+const CALLS = T.calls;
 const CALL_CARDS = "callCards";
 
 function summaryOf(row: MockCallRow): CallSummary {

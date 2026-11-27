@@ -80,6 +80,49 @@
   }
 }
 
+/* Something waits on the owner's OK (DESIGN.md "Approvals"). The notes lose their cap and grow to
+   show the whole card, buttons included; the transcript gives way down to its minimum (its row's
+   floor, --call-lines). The notes' row is `auto` and the transcript's is `minmax(--call-lines, fr)`,
+   so the grid gives the notes their whole content before any `fr` row gets more than its floor.
+   The agent steps back to make room: smaller, and on a short call area a header row beside its
+   status word, as on a phone with a card open. */
+.call-screen__live[data-approval="waiting"] .call-notes {
+  max-height: none;
+}
+.call-screen__live[data-approval="waiting"]:not([data-panel="open"]) .call-layout {
+  --call-character: clamp(64px, 16cqh, 128px);
+}
+@container call (height < 40rem) {
+  .call-screen__live[data-approval="waiting"]:not([data-panel="open"]) .call-layout {
+    --call-character: 48px;
+  }
+  .call-screen__live[data-approval="waiting"]:not([data-panel="open"]) .call-stage {
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+  }
+}
+@container call (width >= 56rem) and (height < 40rem) {
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-layout {
+    --call-character: 48px;
+  }
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-stage {
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+  }
+}
+/* A card open on a narrow call area: the card on screen gives way before the approval does, down
+   to its title row (3.5rem); what does not fit there is cut, not drawn over the notes. */
+@container call (width < 56rem) {
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-layout {
+    grid-template-rows: auto minmax(3.5rem, 3fr) auto minmax(var(--call-lines), 2fr);
+  }
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-screen__deck {
+    overflow: clip;
+  }
+}
+
 /* The agent with what it is doing under it. */
 .call-stage {
   grid-area: stage;
@@ -128,18 +171,59 @@
 }
 
 /* Beside the conversation: the work handed off and what waits on the owner. Scrolls inside itself
-   past a share of the call area, so the transcript keeps its lines. */
+   past a share of the call area, so the transcript keeps its lines (no share while an approval
+   waits: see above). A column: everything keeps its height except the approval shown in full,
+   which gives way first, and inside it only its details (its title and buttons stay). */
 .call-notes {
   grid-area: notes;
-  display: grid;
-  align-content: start;
-  justify-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: var(--polvo-space-3);
   min-height: 0;
   max-height: var(--call-notes-max);
 }
+.call-notes > * {
+  flex: none;
+}
 .call-screen__live[data-panel="open"] .call-notes {
-  justify-items: stretch;
+  align-items: stretch;
+}
+.call-notes__waiting {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 30rem;
+  min-height: 0;
+}
+.call-notes__waiting > .chat-card--consent {
+  flex: 0 1 auto;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, auto) auto;
+}
+/* The approvals waiting behind it: one line each. */
+.call-more {
+  display: grid;
+  gap: var(--polvo-space-1);
+  width: 100%;
+  max-width: 30rem;
+}
+.call-more__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-more__line {
+  max-width: 100%;
+  justify-content: flex-start;
+}
+.call-more__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .call-note {
   margin: 0;
@@ -238,18 +322,27 @@
 }
 
 /* The transcript: ink lines under who said them, newest at the bottom. During the call it takes
-   the rest of its column; after it (the stopped states) it is a box of its own height. */
+   the rest of its column; after it (the stopped states) it is a box of its own height.
+   The divider and the space under it are on the frame, which does not scroll; only the lines
+   inside scroll. Padding on the scroll box itself would scroll away with the lines, and the line
+   stuck at the top would be cut right against the divider. */
 .call-transcript {
   grid-area: transcript;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   border-top: 1px solid var(--polvo-border);
   padding-top: var(--polvo-space-3);
+}
+.call-transcript__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .call-screen__over .call-transcript {
   max-height: 40vh;
   min-height: 6rem;
 }
-.call-transcript:focus-visible {
+.call-transcript__scroll:focus-visible {
   outline: 2px solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }

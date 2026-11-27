@@ -22,6 +22,7 @@ import {
   createSession,
   endOpenCallSessions,
   endSession,
+  listCallSessionsWithout,
   getSession,
   listCallSessions,
   listSessionTree,
@@ -143,6 +144,44 @@ describe.skipIf(!reachable)("calls: sessions of kind call", () => {
     expect((await withSpaceDb(S, (db) => getSession(db, ended.id)))?.endedAt).toEqual(was?.endedAt);
     expect((await withSpaceDb(S, (db) => getSession(db, task.id)))?.endedAt).toBeNull();
     expect(await withSpaceDb(S, (db) => endOpenCallSessions(db))).toEqual([]);
+  });
+
+  it("ends an open call at its last line, or at its start when nobody spoke", async () => {
+    const quiet = await call(ada.id);
+    const spoke = await call(ada.id);
+    await new Promise((r) => setTimeout(r, 15));
+    await withSpaceDb(S, (db) =>
+      appendMessage(db, { sessionId: spoke.id, author: { kind: "owner", ref: "u" }, text: "Hello" }),
+    );
+    const lastLine = (await withSpaceDb(S, (db) => getSession(db, spoke.id)))!.lastActivityAt;
+    await new Promise((r) => setTimeout(r, 15));
+    await withSpaceDb(S, (db) => endOpenCallSessions(db));
+    const q = (await withSpaceDb(S, (db) => getSession(db, quiet.id)))!;
+    const s = (await withSpaceDb(S, (db) => getSession(db, spoke.id)))!;
+    expect(q.endedAt).toEqual(q.lastActivityAt);
+    expect(q.endedAt).toEqual(quiet.createdAt);
+    expect(s.endedAt).toEqual(lastLine);
+    expect(s.endedAt!.getTime()).toBeGreaterThan(spoke.createdAt.getTime());
+  });
+
+  it("finds the calls that have no message with a key like the one given, oldest first", async () => {
+    const without = await call(bob.id);
+    const withKey = await call(bob.id);
+    await withSpaceDb(S, (db) =>
+      appendMessage(db, {
+        sessionId: withKey.id,
+        author: { kind: "agent", ref: bob.id },
+        text: "the transcript",
+        idempotencyKey: `call:${withKey.id}:transcript`,
+      }),
+    );
+    const found = await withSpaceDb(S, (db) => listCallSessionsWithout(db, "call:%:transcript"));
+    const ids = found.map((x) => x.id);
+    expect(ids).toContain(without.id);
+    expect(ids).not.toContain(withKey.id);
+    expect(found.every((x) => x.kind === "call")).toBe(true);
+    const times = found.map((x) => x.createdAt.getTime());
+    expect([...times].sort((a, b) => a - b)).toEqual(times);
   });
 
   it("reads a call with its transcript and its tasks with their latest run", async () => {

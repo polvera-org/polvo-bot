@@ -274,7 +274,7 @@ export async function loadTranscript(
       }
     }
     if (card?.kind === "call") {
-      // A voice call that ended (`modules/calls/hang-up.ts`): a card of its own when it parses.
+      // A voice call that ended (`call-write-up.ts`): a card of its own when it parses.
       const call = callCardOf(m.card);
       if (call) {
         items.push({
