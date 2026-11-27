@@ -21,7 +21,7 @@ const fakeDither: CharacterStyle = {
   defaultLook: (seed) => ({ style: "dither", version: 1, data: { seed } }),
   avatar: (look, size) => ({
     kind: "image",
-    url: `data:image/png;base64,${btoa(`${String(look.data.seed)}@${size}`)}`,
+    url: `data:image/png;base64,${btoa(`${typeof look.data.seed === "string" ? look.data.seed : ""}@${size}`)}`,
     width: size,
     height: size,
   }),

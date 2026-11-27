@@ -18,7 +18,7 @@ function fakeStyle(id: string): CharacterStyle {
     defaultLook: (seed) => ({ style: id, version: 1, data: { seed } }),
     avatar: (look: CharacterLook, size) => ({
       kind: "image",
-      url: `data:image/png;base64,${btoa(`${String(look.data.seed)}@${size}`)}`,
+      url: `data:image/png;base64,${btoa(`${typeof look.data.seed === "string" ? look.data.seed : ""}@${size}`)}`,
       width: size,
       height: size,
     }),
