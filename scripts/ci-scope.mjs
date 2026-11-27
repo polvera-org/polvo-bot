@@ -83,6 +83,9 @@ export const ISOLATION_PATHS = [
   // The launcher the API binds and proves, and the sweep of the sign-in uid it wires.
   "apps/api/src/compose.ts",
   "apps/api/src/compose/harness.ts",
+  // The Sandcrab launcher: a wall of its own (POLVO_ISOLATION=sandcrab), and where the API wires it.
+  "packages/launcher-sandcrab/",
+  "apps/api/src/sandcrab.ts",
   // Run by the pool-uid suite (packages/engine/test/isolation/privilege-drop.test.ts).
   "packages/kernel/src/testing/conformance/launcher.ts",
   "scripts/test-isolation.mjs",
