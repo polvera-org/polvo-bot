@@ -10,6 +10,7 @@ import { CALL_HARNESS, Sessions } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import {
+  createAgent,
   createSession,
   deleteAgent,
   getSession,
@@ -193,7 +194,9 @@ describe.skipIf(!reachable)("calls as sessions", () => {
     const other = await t.agent();
     const id = await call(other.id);
     const elsewhere = await db.space();
-    const foreign = await createSession(elsewhere, { agentId: null, originKind: "owner" });
+    // The same agent id cannot exist there, so the session names another space's own agent.
+    const stranger = await createAgent(elsewhere, { name: "Stranger", slug: "stranger" });
+    const foreign = await createSession(elsewhere, { agentId: stranger.id, originKind: "owner" });
     const before = (await listSessions(t.space, { includeArchived: true, limit: 1000 })).length;
     const start = (parentSessionId: string, more: { threadId?: string; sessionId?: string } = {}) =>
       refusal(
