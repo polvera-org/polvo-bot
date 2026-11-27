@@ -48,7 +48,7 @@ async function saved(server: ReturnType<typeof startMockServer>): Promise<Saved>
 
 const styles = () => screen.findByRole("radiogroup", { name: "Drawn as" });
 const preview = () =>
-  document.querySelector<HTMLImageElement>(".agent-editor__look img.polvo-agent-avatar__picture");
+  document.querySelector<HTMLImageElement>(".agent-editor__style img.polvo-agent-avatar__picture");
 
 describe("agent editor: style row", () => {
   it("offers the styles, previews the chosen one and saves it with the look cleared", async () => {
@@ -67,7 +67,7 @@ describe("agent editor: style row", () => {
     const octopus = within(group).getByRole("radio", { name: "Polvo" });
     expect(octopus).toBeChecked();
     expect(preview()).toBeNull();
-    expect(document.querySelector(".agent-editor__look svg.polvo-character")).not.toBeNull();
+    expect(document.querySelector(".agent-editor__style svg.polvo-character")).not.toBeNull();
 
     await user.click(within(group).getByRole("radio", { name: "Portrait" }));
     expect(within(group).getByRole("radio", { name: "Portrait" })).toBeChecked();
