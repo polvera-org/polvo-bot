@@ -36,7 +36,9 @@ const SECRET = "sk-live-0123456789abcdefSECRET";
 const results = z.strictObject({ ok: z.literal(true), results: z.array(z.strictObject({ title: z.string(), url: z.string() })) });
 
 /** A read tool shaped like `search_web`, counting its runs. */
-function searchTool(o: { name?: string; execute?: ToolDef["execute"]; everyAgent?: boolean } = {}) {
+type SearchRun = (input: { query: string }) => Promise<{ output: z.input<typeof results> }>;
+
+function searchTool(o: { name?: string; execute?: SearchRun; everyAgent?: boolean } = {}) {
   const runs: unknown[] = [];
   const tool = defineTool({
     name: o.name ?? "search_web",

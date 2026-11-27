@@ -29,7 +29,7 @@ const tool = (name: string, over: Partial<ToolDef> = {}): ToolDef =>
     ...io,
     execute: (i: { q: string }) => Promise.resolve({ output: { a: `${name}:${i.q}` }, costMicrousd: 8_000 }),
     ...over,
-  } as ToolDef);
+  });
 
 function fakes(defs: ToolDef[], o: { grants?: Grants | string; allowed?: string[] | null; overCap?: boolean } = {}) {
   const byName = new Map(defs.map((d) => [d.name, d]));
