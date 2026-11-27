@@ -203,7 +203,7 @@ steps:
     title: "agent-browser against the fake ElevenLabs: dictation, a call with a hand-off and an approval, hang-up card, Calls list, voice and style pickers; light and dark, muted"
     depends_on: ["ui-fixes", "dither-style", "dictation"]
     artifacts: []
-    status: doing
+    status: done
 
   - id: docs
     phase: document
