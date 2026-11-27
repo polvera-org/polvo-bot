@@ -179,6 +179,7 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
   let resuming: FakeHarness;
   let reads = 0;
   let failReads = false;
+  let failSharedReads = false;
 
   beforeAll(async () => {
     db = await openTestDb();
@@ -197,6 +198,7 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
         readMemoryIndex: async (o) => {
           reads += 1;
           if (failReads) throw new Error("EIO: the disk said no");
+          if (failSharedReads && o.dir === t.knowledgeDir()) throw new Error("EIO: the shared disk said no");
           return w.readMemoryIndex(o);
         },
       }),
@@ -208,6 +210,7 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
   });
   beforeEach(() => {
     failReads = false;
+    failSharedReads = false;
   });
 
   function share(text: string): string {
@@ -338,6 +341,26 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     const { req: second } = await say(resuming, ref.threadId, "again", fakeScripts.reply("hi again"));
     expect(second.context).not.toContain("INDEX.md");
     expect(second.instructions).toBe(first.instructions);
+    share("- small.md\n");
+  });
+
+  it("a shared INDEX.md that cannot be read leaves MEMORY.md in and the run goes on", async () => {
+    const agent = await t.agent({ name: "Broken shared disk" });
+    remember(agent, "# Memory\n- still mine\n");
+    share("- deploy.md: unreadable today\n");
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    failSharedReads = true;
+    const { req, outcome } = await say(resuming, ref.threadId, "hello", fakeScripts.reply("hi"));
+    expect(outcome.state).toBe("succeeded");
+    expect(req.context).toContain("memory-index");
+    expect(req.context).toContain("- still mine");
+    expect(req.context).not.toContain("shared-index");
+    expect(req.context).not.toContain("unreadable today");
+    expect(
+      t.log.entries.some(
+        (e) => e.level === "warn" && e.msg === "could not read the space's shared INDEX.md; the run starts without it",
+      ),
+    ).toBe(true);
     share("- small.md\n");
   });
 

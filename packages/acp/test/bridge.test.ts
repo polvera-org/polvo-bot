@@ -332,6 +332,16 @@ describe("the agent's own memory folder", () => {
     ["a location with no path", { toolCallId: "s3", kind: "edit", title: "Edit", locations: [{ path: `${MEM}/a.md` }, { line: 3 }] }],
     ["a patch moving a file", edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Update File: ${MEM}/a.md\n*** Move to: /w/evil.sh\n*** End Patch\n` } })],
     ["a patch naming a file outside", edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Add File: /w/evil.sh\n+x\n*** End Patch\n` } })],
+    // Review F1: a path does not depend on the field's name.
+    ["a `patch_file` outside", edit([`${MEM}/a.md`], { rawInput: { patch_file: "/w/evil.sh" } })],
+    ["a `diffPath` outside", edit([`${MEM}/a.md`], { rawInput: { diffPath: "/w/evil.sh" } })],
+    ["an `output_body_file` outside", edit([`${MEM}/a.md`], { rawInput: { output_body_file: "/w/evil.sh" } })],
+    ["a relative `patch` file outside", edit([`${MEM}/a.md`], { rawInput: { patch: "../evil.sh" } })],
+    ["an outside path as a key of any map", edit([`${MEM}/a.md`], { rawInput: { files: { "/w/evil.sh": { type: "add" } } } })],
+    ["an outside `file:` URI as a key", edit([`${MEM}/a.md`], { rawInput: { edits: { "file:///w/evil.sh": {} } } })],
+    ["a patch under a text-like key naming a file outside", edit([`${MEM}/a.md`], { rawInput: { patch_text: "--- a\n+++ /w/evil.sh\n" } })],
+    ["a unified diff header outside after a hunk", edit([`${MEM}/a.md`], { rawInput: { diff: `@@ -1 +1 @@\n-a\n+b\n+++ /w/evil.sh\n` } })],
+    ["a move flag set to true", edit([`${MEM}/a.md`], { rawInput: { move: true } })],
   ];
   for (const [name, toolCall] of failClosed)
     it(`${name} is asked`, async () => {
@@ -353,6 +363,27 @@ describe("the agent's own memory folder", () => {
           { type: "diff", path: `${MEM}/b.md`, newText: "y" },
         ],
       },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  it("the rare shapes that asked for nothing are allowed (review 2, false asks)", async () => {
+    for (const toolCall of [
+      // A removed `-- ` line and an added `++ ` line inside a counted hunk are not headers.
+      edit([`${MEM}/a.md`], {
+        rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", unified_diff: "@@ -1,2 +1,2 @@\n--- a comment\n x\n+++ added\n", move_path: null } } },
+      }),
+      // An apply_patch has no --- / +++ headers.
+      edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Update File: ${MEM}/a.md\n@@\n--- an aside\n+++ more\n*** End Patch\n` } }),
+      // A move flag that is false, 0 or empty is no move.
+      edit([`${MEM}/a.md`], { rawInput: { move: false, rename: 0, destination: "" } }),
+      // A boolean or a number under a path-like key names no file.
+      edit([`${MEM}/a.md`], { rawInput: { EmptyFile: false, line_in_file: 3 } }),
+      // Free text that starts with "/" is not a path.
+      edit([`${MEM}/a.md`], { rawInput: { reason: "/remember the deploy steps", message: "/x" } }),
     ]) {
       const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
       expect(answer).toEqual(ALLOW);
@@ -384,6 +415,65 @@ describe("the agent's own memory folder", () => {
           { type: "diff", path: "/w/.claude/settings.json", newText: "y" },
         ],
       },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(REJECT);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  // Review B1: the control-file check reads paths and commands, never the text of a change.
+  it("a change whose text mentions a control file is not refused for it", async () => {
+    const outside = [
+      edit(["/w/docs/setup.md"], {
+        rawInput: {
+          changes: {
+            "/w/docs/setup.md": { type: "update", unified_diff: "@@ -1 +1,2 @@\n x\n+Config lives in .testagent/config.toml\n", move_path: null },
+            "/w/docs/new.md": { type: "add", content: "see .claude/settings.json" },
+          },
+          reason: "document .testagent",
+        },
+      }),
+      {
+        toolCallId: "b1",
+        kind: "edit",
+        title: "Edit",
+        locations: [{ path: "/w/a.md" }],
+        content: [{ type: "diff", path: "/w/a.md", oldText: "in .claude/", newText: "in .testagent/" }],
+        rawInput: { file_path: "/w/a.md", old_string: "in .claude/", new_string: "in .testagent/" },
+      },
+      edit(["/w/a.md"], { rawInput: { patch: "*** Begin Patch\n*** Update File: /w/a.md\n-x\n+.testagent/x\n*** End Patch\n" } }),
+      edit(["/w/a.md"], { rawInput: { diff: "--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-.claude/x\n+.testagent/x\n" } }),
+    ];
+    for (const toolCall of outside) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toHaveLength(1);
+    }
+    const note = edit([`${MEM}/a.md`], {
+      rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", unified_diff: "@@ -1 +1 @@\n-x\n+config lives in `.testagent/`\n", move_path: null } } },
+    });
+    const inside = await ask({ toolCall: note, request: { memoryDir: MEM } });
+    expect(inside.answer).toEqual(ALLOW);
+    expect(inside.permissions!.asked).toEqual([]);
+  });
+
+  it("a control file in a path, a patch header, a move target, a key or a command is still refused", async () => {
+    for (const toolCall of [
+      edit(["/w/a.md"], { rawInput: { changes: { "/w/.testagent/x": { type: "add", content: "x" } } } }),
+      edit(["/w/a.md"], { rawInput: { changes: { "/w/a.md": { type: "update", move_path: "/w/.testagent/x" } } } }),
+      edit(["/w/a.md"], { rawInput: { files: { "/w/.testagent/x": {} } } }),
+      edit(["/w/a.md"], { rawInput: { patch: "*** Begin Patch\n*** Update File: /w/a.md\n*** Move to: .testagent/x\n*** End Patch\n" } }),
+      edit(["/w/a.md"], { rawInput: { patch: "*** Begin Patch\n*** Add File: .claude/settings.json\n+{}\n*** End Patch\n" } }),
+      edit(["/w/a.md"], { rawInput: { diff: "--- a/.testagent/x\n+++ b/.testagent/x\n@@ -1 +1 @@\n-a\n+b\n" } }),
+      edit(["/w/a.md"], { rawInput: { diff: "diff --git a/a.md b/.testagent/x\nrename from a.md\nrename to .testagent/x\n" } }),
+      edit(["/w/a.md"], { rawInput: { diff: "@@ -1 +1 @@\n-a\n+b\n+++ b/.testagent/x\n" } }),
+      edit(["/w/a.md"], { rawInput: { diffPath: "/w/.testagent/x" } }),
+      edit(["/w/a.md"], { rawInput: { output_body_file: "/w/.testagent/x" } }),
+      { toolCallId: "b2", kind: "execute", title: "Run", rawInput: { command: ["sh", "-c", "cat .testagent/config.toml"] } },
+      { toolCallId: "b3", kind: "execute", title: "Run", rawInput: { CommandLine: "rm -rf .claude", Cwd: "/w" } },
+      { toolCallId: "b4", kind: "execute", title: "Run", rawInput: { command: "ls", cwd: "/w/.testagent" } },
+      { toolCallId: "b5", kind: "search", title: "Find", rawInput: { pattern: "**/.claude/*" } },
     ]) {
       const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
       expect(answer).toEqual(REJECT);

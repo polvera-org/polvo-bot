@@ -88,8 +88,26 @@ const rawCall = (i: BridgeInput): Record<string, unknown> =>
   isRecord(i.params.toolCall) ? i.params.toolCall : {};
 
 /**
- * Every string a request carries that could be a path or a command, at any depth, keys included,
- * and the path of every diff (review S1). Null when a walk hit its bounds before seeing everything.
+ * Words a key ends in when its value is text, never a path or a command: `file_text`, `newText`,
+ * `content`, `old_string`, `description`, Codex's `reason`. Only the end counts (review F1):
+ * `output_body_file` and `diffPath` name files. Not `pattern` nor `query`: a glob names paths.
+ */
+const TEXT_END = /(text|contents?|string|body|summary|description|title|reason|message)$/i;
+/** Keys that end in a patch or a diff: a one-line value under one is a path (review F1). */
+const PATCH_END = /(patch|diff)$/i;
+/**
+ * A value that is a patch, not a path (review F1): under a key naming a patch or a diff anywhere
+ * (`unified_diff`, `patch_text`), over more than one line or starting with a header.
+ */
+const isPatch = (key: string, v: string): boolean =>
+  /patch|diff/i.test(key) && (v.includes("\n") || /^(@@|\*\*\* |--- |\+\+\+ |diff --git )/.test(v));
+
+/**
+ * Every string a request carries that names a path or a command, at any depth (review S1, B1): its
+ * title, locations and diff paths; every object key; the file headers and move targets of a patch;
+ * every other string value except text (`TEXT_END`), so a change whose text mentions a control
+ * file is not refused for it. Commands (`command`, `CommandLine`) and their folder are kept. Null
+ * when a walk hit its bounds before seeing everything.
  */
 function stringsOf(view: ToolCallView, input: Record<string, unknown>, raw: unknown): string[] | null {
   const out: string[] = [view.title];
@@ -97,8 +115,11 @@ function stringsOf(view: ToolCallView, input: Record<string, unknown>, raw: unkn
   if (view.diff) out.push(view.diff.path);
   out.push(...(view.diffPaths ?? []));
   for (const source of [view.rawInput ?? {}, input, raw]) {
-    const whole = walk(source, (_k, v) => {
-      if (typeof v === "string") out.push(v);
+    const whole = walk(source, (k, v) => {
+      if (typeof v !== "string") return;
+      if (k === "") out.push(v);
+      else if (isPatch(k, v)) out.push(...patchPaths(v).names);
+      else if (!TEXT_END.test(k)) out.push(v);
     });
     if (!whole) return null;
   }
@@ -162,35 +183,93 @@ function insideAny(paths: string[], roots: string[], cwd: string): boolean {
   return paths.every((p) => p !== "" && rs.some((r) => insideRoot(r, resolve(cwd, p))));
 }
 
-/** Keys whose value names a file: `file_path`, `Path`, `uri`, `destination`, `move_path`, `to`. */
+/**
+ * Keys whose value names a file: `file_path`, `Path`, `uri`, `destination`, `move_path`, `to`, and
+ * `patch_file`, `diffPath`, `output_body_file`; not when the key ends in a text word (`TEXT_END`).
+ */
 const PATH_KEY = /path|file|dir|dest|target|source|uri|location|move|rename|^(to|from)$/i;
-/** Keys whose value is text, never a path to check: `file_text`, `newText`, `content`, `command`. */
-const TEXT_KEY = /text|content|string|body|diff|patch|summary|description|title|command|pattern|query/i;
 /** Keys that name where a file goes: a move or rename, never allowed unasked (review S1). */
 const MOVE_KEY = /move|rename|dest|^to$|^new_?(path|name|file)/i;
+/** A string that reads as a path wherever it sits: absolute, home-relative, or a `file:` URI. */
+const LOOKS_PATH = /^(\/|~|file:)/i;
 
-/** Keys whose value is a patch or a diff: the files it names are read off its headers. */
-const PATCH_KEY = /patch|diff/i;
+/** apply_patch's file headers: `*** Update File: x`, `*** Move to: y`. */
+const APPLY_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/;
+const APPLY_MOVE = /^\*\*\* Move to: (.+)$/;
+/** A unified hunk's range: `@@ -1,3 +1,4 @@` (a missing count is 1). */
+const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+/** Git's own header lines that name a file. */
+const GIT_FILE = /^(?:diff --git|Index:|(rename|copy) (?:from|to)) (.+)$/;
 
 /**
- * The files a patch names: apply_patch headers (`*** Update File: x`, `*** Move to: y`) and unified
- * diff headers (`--- a/x`, `+++ b/x`, the `a/` `b/` prefixes kept: such a path is resolved against
- * the cwd, so it is asked unless it is literally inside). A move anywhere is reported.
+ * What a patch names, read off its headers only, never its changed lines (review B1). `paths`: the
+ * files, the `a/` `b/` prefixes kept (such a path is resolved against the cwd, so it is asked
+ * unless it is literally inside). `names`: `paths` and, for the control-file check, every other
+ * line of a unified diff that is not a changed or context line (a header of a format not read
+ * here). `moves`: a move or rename anywhere.
+ *
+ * An apply_patch (`*** Begin Patch`) has only `*** ` headers. In a unified diff a `--- `/`+++ ` line
+ * is a header when it is half of a `---` then `+++` pair, or outside a hunk; inside a hunk, counted
+ * by its `@@` range, a lone one is a removed `-- ` or added `++ ` line.
  */
-function patchPaths(text: string): { paths: string[]; moves: boolean } {
+function patchPaths(text: string): { paths: string[]; names: string[]; moves: boolean } {
+  const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
   const paths: string[] = [];
+  const names: string[] = [];
   let moves = false;
-  for (const line of text.split("\n")) {
-    const file = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line);
-    if (file) paths.push(asPath(file[1]!.trim()));
-    if (/^\*\*\* Move to:/.test(line) || /^rename (from|to) /.test(line)) moves = true;
-    const header = /^(?:\+\+\+|---) (.+)$/.exec(line);
-    if (header) {
-      const name = header[1]!.split("\t")[0]!.trim();
-      if (name !== "/dev/null") paths.push(asPath(name));
+  const file = (name: string) => {
+    const n = name.split("\t")[0]!.trim();
+    if (n !== "/dev/null") paths.push(n);
+  };
+  if (lines.some((l) => /^\*\*\* Begin Patch/.test(l) || APPLY_FILE.test(l))) {
+    for (const line of lines) {
+      const at = APPLY_FILE.exec(line) ?? APPLY_MOVE.exec(line);
+      if (at) file(at[1]!);
+      if (APPLY_MOVE.test(line)) moves = true;
     }
+    return { paths, names: paths, moves };
   }
-  return { paths, moves };
+  const body = hunkLines(lines);
+  lines.forEach((line, n) => {
+    if (body.has(n) || HUNK.test(line)) return;
+    const header = /^(?:\+\+\+|---) (.*)$/.exec(line);
+    const git = GIT_FILE.exec(line);
+    if (header) file(header[1]!);
+    else if (git) {
+      file(git[2]!);
+      if (git[1] === "rename") moves = true;
+    } else if (!/^[-+ \\]/.test(line) && line !== "") names.push(line);
+  });
+  return { paths, names: [...paths, ...names], moves };
+}
+
+/** Line `n` is half of a `--- x` then `+++ y` pair: a unified diff's file header. */
+const headerPair = (lines: string[], n: number): boolean =>
+  (lines[n]!.startsWith("--- ") && !!lines[n + 1]?.startsWith("+++ ")) ||
+  (lines[n]!.startsWith("+++ ") && !!lines[n - 1]?.startsWith("--- "));
+
+/** The indexes of a unified diff's changed and context lines, counted by each `@@` range. */
+function hunkLines(lines: string[]): Set<number> {
+  const body = new Set<number>();
+  let oldLeft = 0;
+  let newLeft = 0;
+  lines.forEach((line, n) => {
+    const range = HUNK.exec(line);
+    if (range) {
+      oldLeft = Number(range[1] ?? 1);
+      newLeft = Number(range[2] ?? 1);
+      return;
+    }
+    const c = line[0] ?? " ";
+    if ((oldLeft <= 0 && newLeft <= 0) || !" -+\\".includes(c) || headerPair(lines, n)) {
+      oldLeft = newLeft = 0;
+      return;
+    }
+    body.add(n);
+    if (c === " " || c === "-") oldLeft--;
+    if (c === " " || c === "+") newLeft--;
+  });
+  return body;
 }
 
 /** A path as the rule compares it: a `file:` URI as its path; "" (never inside) for anything else odd. */
@@ -211,11 +290,13 @@ function asPath(s: string): string {
 
 /**
  * Every path a request names, from its locations, every diff, and its raw input and the request's
- * input walked at any depth (review S1): strings under a path-like key, the keys of a `changes` map
- * (a patch over many files), and any other string outside text that looks like a path. "" for
- * something path-like this rule cannot resolve (another URI scheme, a number under a path key, a
- * location with no path, a walk that hit its bounds), which is never inside. Null when the request
- * moves or renames a file anywhere: never allowed unasked.
+ * input walked at any depth (review S1, F1): strings under a path-like key unless it ends in a text
+ * word, a one-line value under a patch key, the headers of a patch, every key of a `changes` map
+ * (a patch over many files), any other object key that looks like a path, and any other string
+ * outside text that looks like one. A boolean or a number names no file. "" for something
+ * path-like this rule cannot resolve (another URI scheme, a location with no path, a walk that hit
+ * its bounds), which is never inside. Null when the request moves or renames a file anywhere (a
+ * move key set to anything but null, false, 0 or ""): never allowed unasked.
  */
 function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): string[] | null {
   const raw = rawCall(i);
@@ -223,18 +304,20 @@ function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionR
   let moves = false;
   const collect = (source: unknown) => {
     const whole = walk(source, (key, v) => {
-      if (v === null || v === undefined || v === "") return;
-      // An object's key: a path only in a `changes` map (`changesKeys`).
-      if (key === "") return;
-      if (MOVE_KEY.test(key) && !TEXT_KEY.test(key)) moves = true;
-      const pathKey = PATH_KEY.test(key) && !TEXT_KEY.test(key);
-      if (typeof v === "string" && PATCH_KEY.test(key)) {
+      if (v === null || v === undefined || v === "" || v === false || v === 0) return;
+      // An object's key: a path when it looks like one; every key of a `changes` map (`changesKeys`).
+      if (key === "") {
+        if (typeof v === "string" && LOOKS_PATH.test(v)) out.push(asPath(v));
+        return;
+      }
+      const text = TEXT_END.test(key);
+      if (MOVE_KEY.test(key) && !text) moves = true;
+      if (typeof v !== "string") return;
+      if (isPatch(key, v)) {
         const named = patchPaths(v);
         if (named.moves) moves = true;
-        out.push(...named.paths);
-      } else if (typeof v === "string") {
-        if (pathKey || (!TEXT_KEY.test(key) && /^(\/|~|file:)/i.test(v))) out.push(asPath(v));
-      } else if (pathKey) out.push("");
+        out.push(...named.paths.map(asPath));
+      } else if (!text && (PATH_KEY.test(key) || PATCH_END.test(key) || LOOKS_PATH.test(v))) out.push(asPath(v));
     });
     if (!whole) out.push("");
     out.push(...changesKeys(source));
