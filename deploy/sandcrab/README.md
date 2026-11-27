@@ -6,9 +6,12 @@ systemd service next to polvo's container, in phases 1 and 2 of
 Phase 1: the service runs with one scratch mount root, and polvo does not use it. Phase 2: polvo's
 data is in host folders at the same path
 ([deploy/workspace, "Same path for Sandcrab"](../workspace/README.md#same-path-for-sandcrab)), and
-the server may mount polvo's data folders. `server.toml` and `polvo.conf` here are the phase 2
-form. What was measured on a live server is in
-[docs/research/sandcrab-service.md](../../docs/research/sandcrab-service.md).
+the server may mount polvo's data folders. Phase 3: polvo uses it, with `POLVO_ISOLATION=sandcrab`
+([Turning Sandcrab on](../workspace/README.md#turning-sandcrab-on)): each harness run starts in a
+sandbox of its own. `server.toml` and `polvo.conf` here are the phase 2 form. What was measured on
+a live server is in [docs/research/sandcrab-service.md](../../docs/research/sandcrab-service.md);
+what a run's sandbox holds and does not wall off is in
+[docs/security.md](../../docs/security.md#sandcrab-sandboxes-one-per-harness-run).
 
 | File | Installed as | What it is |
 | --- | --- | --- |
@@ -128,6 +131,13 @@ where the script calls `connect({ socketPath: "/run/sandcrab-server/server.sock"
   read-only. A sandbox can leave a setuid file in a read-write mount, which the host
   would honour as that pool uid: those uids own nothing outside polvo's data.
 
+Tried on a live server with polvo as the client (2026-11-27): the server refused a mount outside
+its mount roots, a symlink that leaves them, read-write on a read-only root, root as the sandbox
+user, and a uid that is neither the client's own nor in the ranges. Its journal does not record a
+run's environment (which carries the run's proxy tokens). The server has no egress allowlist:
+a sandbox's network is off, and polvo's egress proxy, reached through a forward, decides the
+hosts.
+
 ## polvo's container as the client
 
 [`deploy/workspace/compose.sandcrab.yaml`](../workspace/compose.sandcrab.yaml) gives polvo's
@@ -168,7 +178,10 @@ and a missing one would stop the unit from starting.
 ## Upgrade
 
 A restart ends every sandbox, and nothing is kept across it (decision Q11: stop polvo's runs
-first, or pick a time with none).
+first, or pick a time with none). Under `sandcrab` each run in flight ends within about a second
+with one error ("… was lost: its sandbox went away …"); polvo reconnects by itself, and the next
+run works. polvo reads the template's self-test when it starts, not before each run: after an
+upgrade, check `polvo verify` (its `Sandcrab:` line), or restart polvo.
 
 ```sh
 SANDCRAB_HOME=/var/lib/sandcrab SANDCRAB_CRABD=/usr/local/lib/sandcrab/crabd \
