@@ -51,6 +51,14 @@ steps:
     title: "Review against the acceptance criteria; a red or not-run head with readable runs behaves as before"
     depends_on: ["fold", "settings"]
     artifacts: []
+    status: done
+
+  - id: review-fixes
+    phase: implement
+    agent: ada
+    title: "Review fixes: a CI-gated fix or sync waits on an unknown head; words for a 404; held entry waits on the owner; mock store version"
+    depends_on: ["review"]
+    artifacts: ["packages/plugins/github/src/**", "packages/engine/src/queue/github.ts", "apps/web/src/mock/store.ts"]
     status: doing
 
   - id: live-check
@@ -65,6 +73,6 @@ steps:
     phase: document
     agent: rosetta
     title: "The token's permissions and what the loop does without Actions: Read; changelog"
-    depends_on: ["review", "live-check"]
+    depends_on: ["review-fixes", "live-check"]
     artifacts: ["docs/**", "packages/plugins/github/README.md", "CHANGELOG.md"]
     status: todo
