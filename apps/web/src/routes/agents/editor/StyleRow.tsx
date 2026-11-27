@@ -26,15 +26,15 @@ export function StyleRow({
     options.push({ value, label: `${value} (not in this version)` });
 
   return (
-    <div className="agent-editor__look">
+    <div className="agent-editor__style">
       <AgentAvatar
         seed={seed}
         size={64}
         characterStyle={value}
         name={`${name.trim() || "It"}, drawn as ${styleName(value)}`}
-        className="agent-editor__look-preview"
+        className="agent-editor__style-preview"
       />
-      <div className="agent-editor__look-pick">
+      <div className="agent-editor__style-pick">
         <p className="agent-editor__trait-label" aria-hidden="true">
           Drawn as
         </p>

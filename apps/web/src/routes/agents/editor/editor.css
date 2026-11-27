@@ -231,16 +231,17 @@
   display: none;
 }
 
-/* Its look: the preview at avatar size beside the style picker. */
-.agent-editor__look {
+/* How it is drawn: the preview at avatar size beside the style picker. (Not `__look`: that is
+   the hero's look buttons.) */
+.agent-editor__style {
   display: flex;
   align-items: flex-start;
   gap: var(--polvo-space-4);
 }
-.agent-editor__look-preview {
+.agent-editor__style-preview {
   flex: none;
 }
-.agent-editor__look-pick {
+.agent-editor__style-pick {
   display: grid;
   flex: 1;
   min-width: 0;
