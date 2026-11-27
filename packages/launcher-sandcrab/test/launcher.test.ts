@@ -110,6 +110,7 @@ describe.skipIf(!BIN)(`the Sandcrab launcher on ${BACKEND}`, () => {
       local: createLocalLauncher(),
       template: TEMPLATE,
       owner: `pilot-${process.pid}`,
+      mountRoots: [{ path: data, mode: "rw" }],
       sandboxUser: "peer",
     });
     await launcher.ready();

@@ -20,19 +20,45 @@ const launcher = createSandcrabLauncher({
   local: createLocalLauncher(), // every `host` spec goes here
   template: "ts-dev",
   owner: "polvo",               // the `polvo.owner` label: what `close()` and `reap` find
+  programDirs: ["/opt/polvo-harness"],          // read-only in every sandbox
+  mountRoots: [                                 // the server config's [[mount_roots]], real paths
+    { path: "/var/lib/polvo/checkouts", mode: "rw" },
+    // ...one per data folder: repos, scratch, memory, agent-home, harness-state, runs, untrusted
+    { path: "/opt/polvo-harness", mode: "ro" },
+  ],
   sandboxUser: "runAs",         // `runAs`: the spec's uid:gid (Docker); `peer`: the server's default
 });
 await launcher.ready();         // reads the server's capabilities; never rejects
 ```
+
+## What a sandbox gets
+
+A run's spec comes from `launchSpecOf` (`@polvo/kernel/harness`); the adapter reads nothing else.
+
+| | |
+| --- | --- |
+| Mounts | Each folder of the spec at the same absolute path, at its mode: the workdir, each extra folder, the agent's memory folder and the space's `_shared` folder (two mounts, never the memory root), the harness home, the run folder and the state folder read-write; the git mirror of the workdir and of each extra folder read-only. Then `programDirs` read-only. A normal run has 8 mounts, plus 2 per extra folder |
+| Forwards | Each endpoint of the spec's network: the same loopback port in the sandbox, to the same port on polvo's loopback (or the endpoint's Unix socket). A run has the tool proxy, the egress proxy, the model proxy and the test database (4421, 4422, 4423 and 5442 in the default stack), so the URLs in its env work unchanged. The network is otherwise `disabled`; only a spec with an `open` network gets `unrestricted`, and `launchSpecOf` never gives a run user one |
+| User | `runAs`: the spec's run user's uid and gid, the ones the local launcher would use, so files keep their owners. The server's config must allow them (`allow_sandbox_uids`, `allow_sandbox_gids`) |
+| Labels | `polvo.owner` (this install), `polvo.group` (`groupOf(as)`: for a run `uid:<uid>`, the space's own uid), `polvo.label` (the spec's label, `pool` for an exec), `polvo.run` (the run id, for a `run:<id>` label) |
+
+Refused with `LauncherError("invalid_spec")` before any sandbox is made, with a sentence that
+names the folder: more than four extra folders (`MAX_EXTRA_FOLDERS`); two mounts that are equal or
+nest; a folder outside every mount root, or read-write under a read-only root; a path with `.`,
+`..` or a trailing slash; more mounts than the server's cap (16 on Docker); more than 16 forwards;
+with `sandboxUser: "runAs"`, a run identity with no run user. A mount path that does not exist or
+has a symlink in it is refused the same way; that check reads the disk (`realpath`), at `spawn` and
+`exec`.
 
 ## Files
 
 | File | What |
 | --- | --- |
 | `src/index.ts` | `createSandcrabLauncher`: one sandbox per `spawn` and one per `exec` (no pool yet), labels, TTL renewal, `sweep` by group, `reap`, `capabilities`, `ready`, `close`. |
+| `src/mounts.ts` | the mounts of a sandbox and their checks: roots, nesting, the cap, extra folders, symlinks. |
 | `src/spawn.ts` | a `spawn` in a fresh sandbox: the `LaunchHandle`, destroyed before the exit is handed back. |
 | `src/exec.ts` | an `exec` in a fresh sandbox: the bound covers the create, the output cap, the stderr tail kept by the adapter. |
-| `src/map.ts` | launcher spec to Sandcrab sandbox and process, Sandcrab exit to launcher exit. Pure. |
+| `src/map.ts` | launcher spec to Sandcrab sandbox (labels, forwards, user) and process, Sandcrab exit to launcher exit. Pure. |
 
 ## The SDK
 
@@ -41,7 +67,11 @@ holds its SHA-256 and source commit. Sandcrab does not publish the SDK yet.
 
 ## Tests
 
+`test/map.test.ts` and `test/mounts.test.ts` cover the mapping and the refusals with no Sandcrab
+server; they run in every check.
+
 `test/launcher.test.ts` runs the kernel's launcher conformance suite (`launcherConformance` from
 `@polvo/kernel/testing`) through the adapter against a real `sandcrab server`, plus folders,
 network, the server's self-test and timings. It is skipped unless `POLVO_TEST_SANDCRAB_BIN` names a
-`sandcrab` binary; the file's header lists the other variables.
+`sandcrab` binary; the file's header lists the other variables. `turbo.json` passes them to this
+package's tests: `POLVO_TEST_SANDCRAB_BIN=<path> pnpm turbo run test --filter @polvo/launcher-sandcrab`.

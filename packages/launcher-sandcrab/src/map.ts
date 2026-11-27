@@ -1,16 +1,19 @@
 // How a launcher spec becomes a Sandcrab sandbox and process, and how a Sandcrab exit becomes a
 // launcher exit. Pure functions: nothing here talks to the server. Design:
-// docs/plans/sandcrab-launcher.design.md, sections 4.2 and 4.3.
-import type { ProcessExit, SandboxSpec, SpawnOptions } from "@sandcrab/sdk";
+// docs/plans/sandcrab-launcher.design.md, sections 3.2, 4.2, 4.3 and 5;
+// docs/plans/sandcrab-adoption.design.md, phase 3.
+import type { ForwardSpec, ProcessExit, SandboxSpec, SpawnOptions } from "@sandcrab/sdk";
 
 import { errorMessage } from "@polvo/base";
 import {
   LauncherError,
   type ExecSpec,
   type LaunchExit,
-  type LaunchFolder,
+  type LaunchNetwork,
   type LaunchSpec,
 } from "@polvo/kernel/harness";
+
+import { mountsOf, type MountRoot } from "./mounts.js";
 
 /** `RUN_OOM_SCORE` of the local launcher: a run goes before the app under memory pressure. */
 const RUN_OOM_SCORE = 800;
@@ -18,6 +21,20 @@ const RUN_OOM_SCORE = 800;
 const MIN_DATA_BYTES = 32 * 1024 * 1024;
 /** The guest keeps at most this much stderr tail. */
 const MAX_TAIL_BYTES = 65_536;
+/** Sandcrab's cap on forwards per sandbox (the SDK's `MAX_FORWARDS`). */
+export const MAX_FORWARDS = 16;
+
+/** The labels on every sandbox the launcher makes. */
+export const LABELS = {
+  /** This install (`SandcrabLauncherOptions.owner`): what `close` finds. */
+  owner: "polvo.owner",
+  /** `groupOf(as)`: what `sweep` stops. For a run, `uid:<uid>`: the space, by its own uid. */
+  group: "polvo.group",
+  /** The spec's label for a spawn (`run:<runId>`), `pool` for an exec: what `reap` finds. */
+  label: "polvo.label",
+  /** The run id, when the spec's label is `run:<runId>`. */
+  run: "polvo.run",
+} as const;
 export const DEFAULT_STDERR_CHARS = 4096;
 export const LOST_LINE =
   "polvo: the sandbox server went away while this ran; how it ended is not known";
@@ -36,6 +53,7 @@ export interface SandboxShape {
   template: string;
   owner: string;
   programDirs: readonly string[];
+  mountRoots: readonly MountRoot[];
   sandboxUser: "runAs" | "peer";
   maxMounts: number;
   /** `host_uid` (Docker): RLIMIT_NPROC counts every process of the uid, so it goes to `pidsMax`. */
@@ -45,25 +63,60 @@ export interface SandboxShape {
 
 const invalid = (message: string) => new LauncherError("invalid_spec", message);
 
-/** `path` is `dir` or inside it. */
-const within = (dir: string, path: string) =>
-  path === dir || path.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+/** The labels of a sandbox: this install, the group, the label, and the run id when it is a run. */
+export function labelsOf(
+  spec: LaunchSpec | ExecSpec,
+  group: string,
+  label: string,
+  owner: string,
+): Record<string, string> {
+  const labels: Record<string, string> = {
+    [LABELS.owner]: owner,
+    [LABELS.group]: group,
+    [LABELS.label]: label,
+  };
+  const run = /^run:(.+)$/.exec(spec.label)?.[1];
+  if (run) labels[LABELS.run] = run;
+  return labels;
+}
 
-/** The spec's folders plus the program folders (read-only), minus a program folder inside a declared one. */
-export function mountsOf(
-  folders: readonly LaunchFolder[] | undefined,
-  shape: SandboxShape,
-): LaunchFolder[] {
-  const declared = [...(folders ?? [])];
-  const program = shape.programDirs
-    .filter((p) => !declared.some((f) => within(f.path, p)))
-    .map((path) => ({ path, mode: "ro" as const }));
-  const all = [...declared, ...program];
-  if (all.length > shape.maxMounts)
+/**
+ * The network of a sandbox. `none`: disabled. `endpoints`: disabled, and each endpoint a forward
+ * from the same loopback port in the sandbox to the same port on polvo's loopback (or its Unix
+ * socket), so the URLs in the env work unchanged. `open`: unrestricted.
+ */
+export function networkOf(
+  network: LaunchNetwork | undefined,
+): Pick<SandboxSpec, "network" | "forwards"> {
+  const net = network ?? { kind: "none" };
+  if (net.kind === "open") return { network: "unrestricted" };
+  if (net.kind === "none") return { network: "disabled" };
+  if (net.endpoints.length > MAX_FORWARDS)
     throw invalid(
-      `${all.length} folders (with the program folders) is over the sandbox's cap of ${shape.maxMounts} mounts`,
+      `${net.endpoints.length} endpoints is over the sandbox's cap of ${MAX_FORWARDS} forwards`,
     );
-  return all;
+  const forwards: ForwardSpec[] = net.endpoints.map((e) => ({
+    guestPort: e.port,
+    target: e.socket ? { socketPath: e.socket } : { port: e.port, host: "127.0.0.1" },
+  }));
+  return { network: "disabled", forwards };
+}
+
+/**
+ * The sandbox's user. `runAs`: the spec's uid and gid, the ones the local launcher would use, so
+ * files keep their owners; a run identity with no run user is refused. `peer`: the server's default.
+ */
+export function userOf(
+  spec: LaunchSpec | ExecSpec,
+  sandboxUser: SandboxShape["sandboxUser"],
+): SandboxSpec["user"] {
+  if (sandboxUser === "peer" || spec.as.kind !== "run") return undefined;
+  const runAs = spec.as.runAs;
+  if (!runAs)
+    throw invalid(
+      "the Sandcrab launcher runs a sandbox as the space's uid, and this run identity has none",
+    );
+  return { uid: runAs.uid, gid: runAs.gid };
 }
 
 /** The sandbox a spec runs in. Throws `invalid_spec` for what the server would refuse anyway. */
@@ -73,22 +126,16 @@ export function sandboxSpecOf(
   label: string,
   shape: SandboxShape,
 ): SandboxSpec {
-  const net = spec.network ?? { kind: "none" };
   const out: SandboxSpec = {
     template: shape.template,
-    labels: { "polvo.owner": shape.owner, "polvo.group": group, "polvo.label": label },
+    labels: labelsOf(spec, group, label, shape.owner),
     ttlMs: shape.ttlMs,
     mounts: mountsOf(spec.folders, shape),
-    network: net.kind === "open" ? "unrestricted" : "disabled",
+    ...networkOf(spec.network),
     tmpExec: true,
   };
-  if (net.kind === "endpoints")
-    out.forwards = net.endpoints.map((e) => ({
-      guestPort: e.port,
-      target: e.socket ? { socketPath: e.socket } : { port: e.port, host: "127.0.0.1" as const },
-    }));
-  const runAs = spec.as.kind === "run" ? spec.as.runAs : null;
-  if (shape.sandboxUser === "runAs" && runAs) out.user = { uid: runAs.uid, gid: runAs.gid };
+  const user = userOf(spec, shape.sandboxUser);
+  if (user) out.user = user;
   const l = spec.limits;
   if (l) {
     out.resources = { nofile: l.openFiles };

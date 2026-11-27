@@ -4,11 +4,15 @@
 //
 // - One sandbox per `spawn` and one per `exec` (no pool yet): created for the call, destroyed
 //   before the exit or the outcome is handed back, so nothing a call started outlives it.
-// - Labels `polvo.owner` (this install), `polvo.group` (`groupOf(as)`) and `polvo.label`
-//   (the spec's label for a spawn, `pool` for an exec) are how `sweep` and `reap` find sandboxes.
+// - Mounts are the spec's folders at the same path plus the program folders read-only, checked
+//   against the server's mount roots before anything is made (`mounts.ts`). Forwards are the
+//   spec's endpoints, network otherwise off; the user is the spec's run user (`map.ts`).
+// - Labels `polvo.owner` (this install), `polvo.group` (`groupOf(as)`), `polvo.label`
+//   (the spec's label for a spawn, `pool` for an exec) and `polvo.run` are how `sweep` and `reap`
+//   find sandboxes.
 // - Every sandbox has a server-side TTL renewed while the call lives, so a crashed polvo's
 //   sandboxes expire by themselves.
-import type { Capabilities, Sandbox, SandcrabClient } from "@sandcrab/sdk";
+import type { Capabilities, Sandbox, SandboxSpec, SandcrabClient } from "@sandcrab/sdk";
 
 import {
   LauncherError,
@@ -28,11 +32,16 @@ import { runSandboxExec } from "./exec.js";
 import { spawnInSandbox } from "./spawn.js";
 import {
   DEFAULT_STDERR_CHARS,
+  LABELS,
   processOf,
   sandboxSpecOf,
   tailBytesFor,
   type SandboxShape,
 } from "./map.js";
+import { checkRealPaths, type MountRoot } from "./mounts.js";
+
+export { LABELS, MAX_FORWARDS } from "./map.js";
+export { MAX_EXTRA_FOLDERS, type MountRoot } from "./mounts.js";
 
 export interface SandcrabLauncherOptions {
   /** A connected client of @sandcrab/sdk. The launcher does not close it. */
@@ -45,6 +54,11 @@ export interface SandcrabLauncherOptions {
   owner: string;
   /** Read-only mounts every sandbox gets: the harness root. */
   programDirs?: readonly string[];
+  /**
+   * The server config's `[[mount_roots]]`, as real paths. A folder outside every root, or above
+   * its root's mode, is refused before a sandbox is made.
+   */
+  mountRoots: readonly MountRoot[];
   /** `runAs`: the spec's uid:gid (Docker). `peer`: the server's default (libkrun). */
   sandboxUser: "runAs" | "peer";
   /** Server-side TTL of a sandbox, renewed while the call lives. Default 2 minutes. */
@@ -61,6 +75,18 @@ export interface SandcrabLauncher extends Launcher {
 const DEFAULT_TTL_MS = 120_000;
 /** Sandcrab's per-sandbox mount cap, until `ready()` read the server's. */
 const DEFAULT_MAX_MOUNTS = 16;
+
+/** The sandbox of a spec; `invalid_spec` for what Sandcrab would refuse, before anything is made. */
+function checkedSandbox(
+  spec: LaunchSpec | ExecSpec,
+  group: string,
+  label: string,
+  s: SandboxShape,
+): SandboxSpec {
+  const sb = sandboxSpecOf(spec, group, label, s);
+  checkRealPaths(sb.mounts ?? []);
+  return sb;
+}
 
 /** The group a `run` spec's sandbox is swept by; `invalid_spec` for the host or no group. */
 function groupFor(as: LaunchIdentity, what: string): string {
@@ -86,6 +112,7 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
     template: o.template,
     owner: o.owner,
     programDirs: o.programDirs ?? [],
+    mountRoots: o.mountRoots,
     sandboxUser: o.sandboxUser,
     maxMounts: caps?.max_mounts ?? DEFAULT_MAX_MOUNTS,
     nprocScope: caps?.nproc_scope ?? "sandbox",
@@ -128,7 +155,7 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
     checkLaunchSpec(spec, "spawn");
     const group = groupFor(spec.as, "spawn");
     const s = shape();
-    const sbSpec = sandboxSpecOf(spec, group, spec.label, s);
+    const sbSpec = checkedSandbox(spec, group, spec.label, s);
     const proc = {
       ...processOf(spec, s),
       stderrTailBytes: tailBytesFor(DEFAULT_STDERR_CHARS),
@@ -143,7 +170,7 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
     checkLaunchSpec(spec, "exec");
     const group = groupFor(spec.as, "exec");
     const s = shape();
-    const sbSpec = sandboxSpecOf(spec, group, "pool", s);
+    const sbSpec = checkedSandbox(spec, group, "pool", s);
     const proc = processOf(spec, s);
     return runSandboxExec(spec, proc, s.ttlMs, (signal) => create(sbSpec, group, signal), destroy);
   }
@@ -153,14 +180,14 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
     const inFlight = [...(creating.get(group) ?? [])];
     for (const e of inFlight) e.swept = true;
     await Promise.all(inFlight.map((e) => e.settled));
-    const r = await client.destroyByLabel({ "polvo.owner": o.owner, "polvo.group": group });
+    const r = await client.destroyByLabel({ [LABELS.owner]: o.owner, [LABELS.group]: group });
     return r.empty;
   }
 
   async function reap(orphan: { label: string; since: Date }): Promise<ReapResult> {
     try {
       const found = await client.listSandboxes({
-        labels: { "polvo.owner": o.owner, "polvo.label": orphan.label },
+        labels: { [LABELS.owner]: o.owner, [LABELS.label]: orphan.label },
         createdAfter: orphan.since,
       });
       if (found.length === 0) return "gone";
@@ -208,7 +235,7 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
     },
     async close() {
       try {
-        await client.destroyByLabel({ "polvo.owner": o.owner });
+        await client.destroyByLabel({ [LABELS.owner]: o.owner });
       } catch {
         // ignore: the server is gone, and its sandboxes with it, or their TTL ends them
       }
