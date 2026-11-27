@@ -118,6 +118,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
       root: spaces.paths(rt).memoryRoot,
       agentSlug: agent.slug,
       gid: rt.gid,
+      runAs: rt.runAs,
     });
     return { agentSlug: agent.slug, dir, knowledgeDir };
   }

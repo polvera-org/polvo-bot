@@ -235,6 +235,7 @@ async function build(who: RunAs, hex: string, runId: string): Promise<SpaceFixtu
     root: p.memoryRoot,
     agentSlug: "polvo",
     gid: who.gid,
+    runAs: who,
   });
   const scratch = await workspaces.createScratch({
     path: p.scratch(randomUUID()),

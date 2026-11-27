@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -359,6 +360,37 @@ describe("memory and attachments", () => {
     expect(existsSync(path.join(scratch, ".polvo", "memory", "_shared"))).toBe(false);
     await f.ws.linkMemory({ path: scratch, agentSlug: "ada", memoryDir: dir, knowledgeDir, runAs: null });
     expect(readlinkSync(path.join(scratch, ".polvo", "memory", "_shared"))).toBe(knowledgeDir);
+  });
+
+  test("an agent's folder always has a MEMORY.md: an empty seed that no commit takes on its own", async () => {
+    const root = path.join(f.data, "memory", "space4");
+    const { dir, knowledgeDir } = await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    const hub = path.join(dir, "MEMORY.md");
+    expect(readFileSync(hub, "utf8")).toBe("");
+    // The shared folder gets no INDEX.md.
+    expect(existsSync(path.join(knowledgeDir, "INDEX.md"))).toBe(false);
+    // Nothing but the seed: no commit, whole root or the run's folders.
+    expect(await f.ws.commitMemory({ root, folders: ["ada", "_shared"] })).toMatchObject({ sha: null, files: [] });
+    expect(await f.ws.commitMemory({ root })).toMatchObject({ sha: null, files: [] });
+    // Another file is committed, the empty seed still is not.
+    writeFileSync(path.join(dir, "notes.md"), "- tabs\n");
+    expect((await f.ws.commitMemory({ root, folders: ["ada"] })).files).toEqual(["ada/notes.md"]);
+    // Once written, it is committed; emptied later, that is a change too.
+    writeFileSync(hub, "# Memory\n");
+    expect((await f.ws.commitMemory({ root, folders: ["ada"] })).files).toEqual(["ada/MEMORY.md"]);
+    writeFileSync(hub, "");
+    expect((await f.ws.commitMemory({ root, folders: ["ada"] })).files).toEqual(["ada/MEMORY.md"]);
+    // Never overwritten, and a link in its place is left as it is, never followed.
+    writeFileSync(hub, "# Memory\n- mine\n");
+    await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    expect(readFileSync(hub, "utf8")).toBe("# Memory\n- mine\n");
+    const kepler = (await f.ws.ensureMemory({ root, agentSlug: "kepler", gid: null })).dir;
+    rmSync(path.join(kepler, "MEMORY.md"));
+    const target = path.join(f.tmp, "seed-target.md");
+    symlinkSync(target, path.join(kepler, "MEMORY.md"));
+    await f.ws.ensureMemory({ root, agentSlug: "kepler", gid: null });
+    expect(lstatSync(path.join(kepler, "MEMORY.md")).isSymbolicLink()).toBe(true);
+    expect(existsSync(target)).toBe(false);
   });
 
   test("a link in place of the shared folder is refused", async () => {
