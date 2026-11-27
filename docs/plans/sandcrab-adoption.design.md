@@ -1,8 +1,8 @@
 # Sandcrab adoption: what exists, what is missing, and a phased port
 
 A plan, not a build. It compares what polvo's plans assume about Sandcrab with what Sandcrab is on
-2026-11-26, and proposes the order of the port. Issue: #68. Nothing here is decided until the owner
-signs the open questions in section 8.
+2026-11-26, and proposes the order of the port. Issue: #68. The owner settled the open
+questions on 2026-11-26: section 8 records the decisions.
 
 Commits read:
 
@@ -262,7 +262,7 @@ Each phase ends with something run on the server, and each can stop there.
 
 | Phase | What | What it proves |
 | --- | --- | --- |
-| 0. Ground | Sign the open questions. Merge `dev` into the pilot branch and push it. Correct its flow's statuses. Record the tarball's hash and source commit | The suite is still green through the adapter at today's `dev`, on Docker and libkrun |
+| 0. Ground | The open questions are signed (section 8). Merge `dev` into the pilot branch and push it. Correct its flow's statuses. Record the tarball's hash and source commit | The suite is still green through the adapter at today's `dev`, on Docker and libkrun |
 | 1. Service | Sandcrab on the server as a root service, with no change to polvo: a binary built on the build host or from a release, the unit, a config with polvo's uid, the pool ranges and one scratch mount root. The `polvo` external template from the `base` stage, pinned. Memory and vCPU set in the template | The install path. The self-test, 15 of 15, called as polvo's uid from inside polvo's container. A sandbox as a pool uid on a root service. What the service costs idle |
 | 2. Same path | Polvo's two volumes become host folders bound at `/var/lib/polvo` and `/opt/polvo-harness`. Backup, restore and the installer learn the paths. Polvo stays on `users` | Polvo runs unchanged on bind mounts. The way back to volumes works. This is a maintenance window |
 | 3. Runs | `POLVO_ISOLATION=sandcrab`: a harness run starts through the Sandcrab launcher, one sandbox per run, as the space's uid. Folders from `launchSpecOf` plus each mirror and the harness root read-only. Forwards to the tool proxy, the egress proxy, the model proxy and the test database. Recovery by label. Everything else stays on the local launcher | A run of each harness in a sandbox. From inside it: another agent's memory folder does not exist, `_shared` is writable, an address outside the forwards is refused. File owners are the same as under `users`. Switching the variable back works |
@@ -275,23 +275,35 @@ The Mac is not a phase here (section 5, point 3).
 Phase 1 and phase 0 do not touch each other and can run together. Phase 2 needs phase 1 only for
 its last check. Phase 3 needs all three.
 
-## 8. Open questions, each with a recommendation
+## 8. Decisions
 
-| # | Question | Recommendation | Cost of the recommendation |
+Settled by the owner on 2026-11-26. Each was an open question. **Changed** marks an answer that
+differs from this page's recommendation; the phases in section 7 are read with these in force.
+
+| # | Question | Decision | What follows |
 | --- | --- | --- | --- |
 | Q1 | What moves first | The harness run, one sandbox per run. Then checks. Then polvo's own commands | Two launch paths for a while; nothing deleted until phase 6 |
-| Q2 | Backend on Linux | Docker. The server has no KVM, and libkrun on x86_64 holds 4 mounts | A shared kernel. Right for one owner; not a wall against a kernel exploit |
-| Q3 | Sandbox user during the transition | The uid the local launcher uses, through `allow_sandbox_uids` and `allow_sandbox_gids` for 60997 to 62063 | A sandbox can leave a setuid file in a read-write mount, and the host would honour it as that pool uid. Those uids own nothing else. Accepted |
-| Q4 | Mount roots | The data folders by name (`repos`, `checkouts`, `scratch`, `memory`, `agent-home`, `harness-state`, `runs`, `untrusted`) and the harness root read-only. Never the data directory itself: `db/`, `policy/` and `ops/` stay outside every root | A new top-level data folder needs a line in the server's config |
-| Q5 | Mirrors | One read-only mount per checkout. Refuse a fifth extra folder | Four extra folders at most per run |
-| Q6 | How Sandcrab reaches a server | A Sandcrab release with checksums, and the unit, the sample config and the SDK tarball added to it. Until then: build on the build host, copy `sandcrab` and `crabd`, check their SHA-256 | Work in Sandcrab's repository before `install.sh` can be written for other people |
-| Q7 | The SDK tarball in git | Keep one tarball, name its SHA-256 and source commit beside it, allow it to merge. Move to a registry when Sandcrab publishes | A binary file in the repository until then |
-| Q8 | Memory and CPU per sandbox | Start at 2 vCPU and 2048 MB in the `polvo` template, measure a real run of each harness in phase 3, then set the number and the run limit together | Until measured, the number is a guess. On this server two runs at that size take most of the memory left beside the app |
-| Q9 | `agent-home` and `harness-state` shared by the agents of a space | Leave as they are. Write it down as a known limit | An agent can still reach another agent of its space through a shared home. Not through memory |
-| Q10 | The Mac | Out of #68. Its own issue after phase 3 | PS decision 3 changes: `users` is deleted on Linux before a Mac install exists |
-| Q11 | Upgrading Sandcrab | Stop polvo, upgrade, start. No live drain | Every upgrade of Sandcrab ends every run |
-| Q12 | Where the adapter lives | The kernel folder with the lint rule, as SL O1 says | `@polvo/kernel` depends on the SDK |
-| Q13 | The design on the pilot branch | It stays the reference for the adapter (sections 2 to 4 and 10). Its order (section 9), its deployment status and its "not built" lines are replaced by this page | Two documents until the pilot branch lands |
+| Q2 | Backend on Linux | Docker | A shared kernel. Right for one owner; not a wall against a kernel exploit |
+| Q3 | Sandbox user | **Changed.** One fixed sandbox user, not the space's pool uid | No uid allow-list in Sandcrab's config. The data folders are re-owned to that user. See the note under this table: this does not fit Q1 as phase 3 is written |
+| Q4 | Mount roots | The data folders by name (`repos`, `checkouts`, `scratch`, `memory`, `agent-home`, `harness-state`, `runs`, `untrusted`) and the harness root read-only. Never the data directory itself | A new top-level data folder needs a line in the server's config |
+| Q5 | Mirrors | One read-only mount per checkout. A fifth extra folder is refused | Four extra folders at most per run |
+| Q6 | How Sandcrab reaches the server | **Changed.** Use a binary already on the server if one has the `server` command. If not, free disk on the server first (merged worktrees, caches, leftover containers, images and volumes from earlier Sandcrab builds), then build there | No build host copy step. Section 2 found only an older binary without `server`, so expect the clean-up and the build. A release with checksums is still needed before anyone else can install |
+| Q7 | The SDK tarball in git | Keep one tarball, with its SHA-256 and source commit beside it; it may merge. A registry when Sandcrab publishes | A binary file in the repository until then |
+| Q8 | Memory and CPU per sandbox | Start at 2 vCPU and 2048 MB in the `polvo` template; measure a real run of each harness in phase 3; then set the number and the run limit together | Until measured, a guess. Two runs at that size take most of the memory left beside the app |
+| Q9 | `agent-home` and `harness-state` | **Changed in part.** They stay shared by the agents of a space, so the harness sign-ins stay one per space. Inside them each agent gets its own folder to work in. This is tidiness, not a wall: an agent can still walk to another agent's folder there. Memory stays private. Written down as a known limit | A small layout change in the shared home; no new sign-ins |
+| Q10 | The Mac | Out of #68. Its own issue after phase 3 | `users` is deleted on Linux before a Mac install exists |
+| Q11 | Upgrading Sandcrab | Stop polvo, upgrade, start. No live drain. The owner picks a time with no runs | An upgrade at the wrong time ends the runs in flight |
+| Q12 | Where the adapter lives | **Changed.** Its own package, not the kernel folder | `@polvo/kernel` does not depend on the SDK. The pilot's files move out of `packages/kernel/src/harness/sandcrab/`; the conformance suite stays in the kernel and the new package runs it |
+| Q13 | The design on the pilot branch | It stays the reference for the adapter. Its order, its deployment status and its "not built" lines are replaced by this page | Two documents until the pilot branch lands |
+
+**Q3 against Q1, to settle when the flow is written.** Phase 3 says a sandboxed run keeps the
+space's uid so that file owners match the `users` launcher and the switch back works. With one
+fixed sandbox user that no longer holds: files a sandboxed run writes belong to the fixed user,
+and a run of the old launcher, as the space's uid, may not be able to change them. Two ways to
+keep the gradual move of Q1: re-own the data to the fixed user once, in the phase 2 window, and
+let the old launcher run as that user too until phase 6 (the per-space uid wall is gone during
+the move; the sandbox is the wall for runs, nothing is for checks until phase 4); or keep both
+owners working through a shared group and group-writable folders. The first is simpler.
 
 ## 9. Not verified
 
