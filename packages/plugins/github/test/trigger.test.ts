@@ -6,6 +6,8 @@ import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubPullReques
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS } from "../src/ci.js";
+import { CI_UNREAD, CI_UNREADABLE } from "../src/loop.js";
+import { githubQueue } from "../src/queue.js";
 import type { FakeActionsRun } from "../src/testing/index.js";
 import { pollOnce, SYNC_SETTLE_MS } from "../src/trigger.js";
 import {
@@ -527,7 +529,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     const held = async () => {
       const row = (await pr())!;
       expect(row).toMatchObject({ ciSha: HEAD, ciState: "unknown", readySha: null, ciReranSha: null, ciFiredSha: null });
-      expect(row.ciUnread).toEqual([{ source: "workflow runs", denied: true }]);
+      expect(row.ciUnread).toEqual([{ source: "workflow runs", denied: true, needs: "actions" }]);
       expect(row.ciNextAt!.getTime() - row.ciCheckedAt!.getTime()).toBe(CI_UNREADABLE_RETRY_MS);
       expect(comments()).toHaveLength(0);
       expect(t.ci()).toHaveLength(0);
@@ -536,8 +538,10 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     // Statuses empty: not `none`.
     await held();
     const warned = logEntries().filter((e) => e.level === "warn" && e.msg.startsWith("github: CI unreadable"));
-    expect(warned[0]!.msg).toBe("github: CI unreadable, the review loop waits for this head: the token cannot read its workflow runs, give it Actions: Read");
-    expect(warned[0]!.data).toMatchObject({ unread: [{ source: "workflow runs", denied: true }] });
+    // The message names no permission; the fields say what GitHub named.
+    expect(warned[0]!.msg).toBe("github: CI unreadable, the review loop waits for this head: its workflow runs could not be read; read again later");
+    expect(warned[0]!.data).toMatchObject({ unread: [{ source: "workflow runs", denied: true, needs: "actions" }] });
+    expect((await githubQueue(w.scope))[0]!.loop!.ci).toBe(CI_UNREADABLE);
     // A green status: not `green`.
     w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "success" }] } };
     later(CI_UNREADABLE_RETRY_MS);
@@ -562,6 +566,21 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     expect(t.ci()).toHaveLength(1);
   });
 
+  // GitHub answers 403 without `x-accepted-github-permissions` for SSO or an IP allow list: nothing
+  // proves Actions: Read is what is missing, so no permission is named.
+  it("workflow runs refused without a named permission (403, no header): unknown, and the entry names no permission", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([{ id: 5, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.failNext.push({ prefix: `/repos/${REPO}/actions/runs`, status: 403, count: 1 });
+    const t = trigger();
+    await t.poll();
+    await cleanReview();
+    expect(await pr()).toMatchObject({ ciState: "unknown", readySha: null, ciUnread: [{ source: "workflow runs", denied: true }] });
+    expect((await githubQueue(w.scope))[0]).toMatchObject({ kind: "loop", loop: { waitingOn: "ci", ci: CI_UNREAD }, ci: { state: "unknown", unread: [{ source: "workflow runs", denied: true }] } });
+    expect(comments()).toHaveLength(0);
+  });
+
   it("workflow runs that fail another way (404): unknown too, and read again", async () => {
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: HEAD });
@@ -571,6 +590,7 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     await t.poll();
     await cleanReview();
     expect(await pr()).toMatchObject({ ciState: "unknown", readySha: null, ciUnread: [{ source: "workflow runs", denied: false }] });
+    expect((await githubQueue(w.scope))[0]!.loop!.ci).toBe(CI_UNREAD);
     expect(comments()).toHaveLength(0);
     later(CI_UNREADABLE_RETRY_MS);
     await t.poll();

@@ -1,7 +1,7 @@
 import type { GhPr, GhQuestion, GhRun } from "@polvo/db/github";
 import { describe, expect, it } from "vitest";
 
-import { CI_NOT_RUN, CI_UNREADABLE, loopOf } from "../src/loop.js";
+import { CI_NOT_RUN, CI_UNREAD, CI_UNREADABLE, loopOf } from "../src/loop.js";
 
 const HEAD = "a".repeat(40);
 const at = new Date("2026-11-01T00:00:00Z");
@@ -100,8 +100,19 @@ describe("loopOf: what the loop waits on, first match wins", () => {
   });
 
   it("names unreadable CI on the entry", () => {
-    expect(loopOf(pr({ ciState: "unknown" }), [], []).ci).toBe(CI_UNREADABLE);
+    const ci = (ciUnread: unknown) => loopOf(pr({ ciState: "unknown", ciUnread }), [], []).ci;
+    // The permission is named only when GitHub named it on the 403 (`needs`).
+    expect(ci([{ source: "workflow runs", denied: true, needs: "actions" }])).toBe(CI_UNREADABLE);
     expect(CI_UNREADABLE).toBe("The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has Actions: Read.");
+    // A 403 that named nothing, a 404, a row stored before `needs`, nothing stored: no permission named.
+    expect(ci([{ source: "workflow runs", denied: true }])).toBe(CI_UNREAD);
+    expect(ci([{ source: "workflow runs", denied: false }])).toBe(CI_UNREAD);
+    expect(ci([{ source: "check runs", denied: true, needs: "actions" }])).toBe(CI_UNREAD);
+    expect(ci(null)).toBe(CI_UNREAD);
+    expect(loopOf(pr({ ciState: "unknown" }), [], []).ci).toBe(CI_UNREAD);
+    expect(CI_UNREAD).toBe(
+      "polvo could not read this commit's workflow runs. Check the bot token's access to this repository and its Actions permission. polvo reads again in 15 minutes.",
+    );
   });
 
   it("says CI GitHub did not start on the entry, with what to do", () => {

@@ -47,11 +47,12 @@ export interface GithubQueueItem {
 
 /**
  * GitHub CI on a ready head, or on the head of a loop in progress (the plugin's `gh_prs.ci_state` and `ci_unread`). `state` null: not
- * read on this head. `unread`: a source the token could not read; `denied` when GitHub refused it.
+ * read on this head. `unread`: a source the token could not read; `denied` when GitHub refused it,
+ * `needs` when GitHub named the permission the workflow runs want (`actions`).
  */
 export interface GithubCi {
   state: string | null;
-  unread: { source: string; denied: boolean }[];
+  unread: { source: string; denied: boolean; needs?: string | undefined }[];
 }
 
 /** Where a PR's loop stands (the plugin's `LoopState`). */
@@ -166,8 +167,10 @@ function unreadWords(unread: GithubCi["unread"]): string {
   const denied = names(true);
   const failed = names(false);
   const the = (xs: string[]) => andList(xs.map((x) => `the ${x}`));
+  // Actions: Read is asked for only when GitHub named it.
+  const named = unread.some((u) => u.source === "workflow runs" && u.needs === "actions");
   return [
-    ...(denied.length ? [`Could not read ${the(denied)}: the GitHub token has no access to them.`, ...denied.flatMap((d) => GRANT[d] ?? [])] : []),
+    ...(denied.length ? [`Could not read ${the(denied)}: the GitHub token has no access to them.`, ...denied.flatMap((d) => (d === "workflow runs" && !named ? [] : (GRANT[d] ?? [])))] : []),
     ...(failed.length ? [`Could not read ${the(failed)}.`] : []),
   ].join(" ");
 }
@@ -205,14 +208,25 @@ function readyChecksWords(checks: GithubQueueItem["checks"], ci: GithubCi | unde
 const detail = (label: string, value: string | null | undefined) => (value ? [{ label, value }] : []);
 
 /**
- * A loop held because GitHub refused the head's workflow runs (the plugin's CI state `unknown`,
- * issue #57): the loop calls nothing ready and starts no fix until the token has Actions: Read.
+ * A loop held because GitHub refused the head's workflow runs and named Actions as what they need
+ * (the plugin's CI state `unknown`, issue #57): the loop calls nothing ready until the token has
+ * Actions: Read.
  */
 export const LOOP_NEEDS_ACTIONS_WORDS =
   "Polvo is waiting: it cannot see whether CI ran on this pull request until the GitHub token has Actions: Read. Give the token that permission on GitHub, then check the connection again in Settings.";
 
+/**
+ * A loop held because the head's workflow runs could not be read and nothing proves which
+ * permission is missing (a 403 that names none, a 401, a 404; the plugin's `CI_UNREAD`).
+ */
+export const LOOP_CI_UNREAD_WORDS =
+  "Polvo is waiting: it could not read this pull request's workflow runs, so it cannot see whether CI ran. Check the bot token's access to this repository and its Actions permission. Polvo reads again by itself.";
+
+/** The loop waits on a head whose workflow runs could not be read (the plugin's CI state `unknown`). */
+const heldUnread = (i: GithubQueueItem): boolean => i.loop?.waitingOn === "ci" && i.ci?.state === "unknown";
+/** GitHub named Actions as what the runs need (`needs`): only then is the permission named. */
 const heldForActions = (i: GithubQueueItem): boolean =>
-  i.loop?.waitingOn === "ci" && i.ci?.state === "unknown" && i.ci.unread.some((u) => u.source === "workflow runs" && u.denied);
+  heldUnread(i) && !!i.ci?.unread.some((u) => u.source === "workflow runs" && u.needs === "actions");
 
 /** What each kind is called, says and shows. */
 function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details" | "problem"> {
@@ -289,7 +303,9 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
           ? stopWords(i.loop?.lastStop?.reason ?? null, i.loop?.ci ?? null)
           : heldForActions(i)
             ? LOOP_NEEDS_ACTIONS_WORDS
-            : "Polvo is still working on this pull request. Nothing to do yet.",
+            : heldUnread(i)
+              ? LOOP_CI_UNREAD_WORDS
+              : "Polvo is still working on this pull request. Nothing to do yet.",
         details: [...loopDetails(i.loop), repo, ...pr],
         problem: null,
       };

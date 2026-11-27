@@ -7,6 +7,7 @@ import { createGithubApi, type GhActionsRun } from "../src/api.js";
 import {
   CI_BACKOFF_MS,
   CI_JOB_BYTES,
+  CI_UNREADABLE_RETRY_MS,
   ciBackoff,
   ciFailuresPrompt,
   ciReadyLine,
@@ -184,11 +185,24 @@ describe("ci: one state from what could be read", () => {
 
   it("the CI line of an unknown head says what the loop waits for, and what else was not read", () => {
     const unknown = { state: "unknown" as const, failed: [], reran: false, total: 0 };
+    // GitHub named Actions on the 403 (`needs`): the permission is named.
     const waits = "CI: unknown. The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has Actions: Read.";
-    expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: true }] })).toBe(waits);
-    expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: false }, { source: "check runs", denied: true }] })).toBe(
+    expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: true, needs: "actions" }] })).toBe(waits);
+    expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: true, needs: "actions" }, { source: "check runs", denied: true }] })).toBe(
       `${waits} polvo could not read the check runs: the GitHub token has no access to them.`,
     );
+    // Anything else names none: a 403 that named nothing (SSO, an IP allow list), a 401 or 404,
+    // a row stored before `needs` was kept, nothing recorded.
+    const generic =
+      "CI: unknown. polvo could not read this commit's workflow runs. Check the bot token's access to this repository and its Actions permission. polvo reads again in 15 minutes.";
+    expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: true }] })).toBe(generic);
+    expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: false }] })).toBe(generic);
+    expect(ciReadyLine({ ...unknown, unread: storedUnread([{ source: "workflow runs", denied: true }]) })).toBe(generic);
+    expect(ciReadyLine(unknown)).toBe(generic);
+    expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: false }, { source: "check runs", denied: true }] })).toBe(
+      `${generic} polvo could not read the check runs: the GitHub token has no access to them.`,
+    );
+    expect(generic).toContain(`${CI_UNREADABLE_RETRY_MS / 60_000} minutes`);
   });
 
   // Live: a fine-grained token is refused the check runs; "none" was what the other sources said.
@@ -215,6 +229,11 @@ describe("ci: one state from what could be read", () => {
   it("reads back what gh_prs keeps of the unread sources; anything else is nothing", () => {
     const unread = [{ source: "check runs", denied: true }];
     expect(storedUnread(unread)).toEqual(unread);
+    // The proof of the missing permission is kept; a row stored without it reads back without it.
+    const named = [{ source: "workflow runs", denied: true, needs: "actions" }];
+    expect(storedUnread(named)).toEqual(named);
+    expect(storedUnread([{ source: "workflow runs", denied: true }])).toEqual([{ source: "workflow runs", denied: true }]);
+    expect(storedUnread([{ source: "workflow runs", denied: true, needs: "contents" }])).toEqual([]);
     expect(storedUnread(null)).toEqual([]);
     expect(storedUnread([{ source: "elsewhere", denied: true }])).toEqual([]);
     expect(unreadToStore({ state: "green", failed: [], reran: false, total: 1 })).toBeNull();

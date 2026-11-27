@@ -15,8 +15,9 @@ import { ghRepoHasCi } from "@polvo/db/github";
 import { z } from "zod";
 
 import { isGithubError, type GhActionsJob, type GhActionsRun, type GhCheckRun, type GithubApi, type GithubError } from "./api.js";
+import { learnFromForbidden } from "./connection.js";
 import { JOB_LOG_BYTES, JOB_LOG_TIMEOUT_MS } from "./log-hosts.js";
-import { CI_NOT_RUN, CI_UNREADABLE } from "./loop.js";
+import { CI_NOT_RUN, ciUnreadableWords } from "./loop.js";
 import { stripAnsi, tailBytes } from "./checks.js";
 import { readFailed, unreadableAs, type ReadAt } from "./reads.js";
 import { learnOrLog, withApi, type Scope } from "./scope.js";
@@ -63,11 +64,13 @@ export type CiSource = "workflow runs" | "check runs" | "commit statuses";
 
 /**
  * A CI source that could not be read. `denied`: GitHub refused it (403: the token has no access);
- * else it failed another way (401, 404).
+ * else it failed another way (401, 404). `needs`: on the workflow runs only, when the 403's
+ * `x-accepted-github-permissions` named Actions: the one proof that Actions: Read is what is missing.
  */
 export interface CiUnread {
   source: CiSource;
   denied: boolean;
+  needs?: "actions" | undefined;
 }
 
 /** A failed job with the excerpt of its log, for the Fixer. */
@@ -84,11 +87,7 @@ export const FAILED = new Set(["failure", "timed_out", "cancelled", "action_requ
 
 /** How long the CI watch waits between reads of a pending head: 30 s, 60 s, 2 min, then 5 min. */
 export const CI_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000] as const;
-/**
- * How long the CI watch waits before reading again a head whose CI the token could not read, or
- * whose CI GitHub did not start (`not_run`).
- */
-export const CI_UNREADABLE_RETRY_MS = 15 * 60_000;
+export { CI_UNREADABLE_RETRY_MS } from "./loop.js";
 
 /**
  * How long a red head waits for its pull request's first review before `ci_failed` gives up on it
@@ -144,7 +143,10 @@ export async function orNull<T>(
     readFailed(s, err, at);
     if (err.kind === "forbidden" && err.acceptedPermissions) await learnOrLog(s, err.acceptedPermissions);
     why?.out.push(`${why.label}: ${err.status ?? err.kind}${err.acceptedPermissions ? ` (${err.acceptedPermissions})` : ""}`);
-    if (why?.source) why.unread?.push({ source: why.source, denied: err.kind === "forbidden" });
+    if (why?.source) {
+      const named = why.source === "workflow runs" && learnFromForbidden(err.acceptedPermissions).some((p) => p.permission === "actions");
+      why.unread?.push({ source: why.source, denied: err.kind === "forbidden", ...(named ? { needs: "actions" as const } : {}) });
+    }
     return null;
   }
 }
@@ -366,7 +368,8 @@ export function unreadWords(unread: readonly CiUnread[] | undefined): string {
 /**
  * The ready comment's CI line (github-loop design §3.3). A source that could not be read is named:
  * the state is what the others said, and "none" is only none found. `unknown` is never ready; its
- * line says what the loop waits for (`CI_UNREADABLE`), then what else was not read.
+ * line says what the loop waits for (`ciUnreadableWords`: the permission only when GitHub named
+ * it), then what else was not read.
  */
 export function ciReadyLine(ci: CiState): string {
   const unread = unreadWords(ci.unread);
@@ -376,12 +379,15 @@ export function ciReadyLine(ci: CiState): string {
   if (ci.state === "not_run") return `CI: not run. ${CI_NOT_RUN}${tail}`;
   if (ci.state === "unknown") {
     const others = unreadWords(ci.unread?.filter((u) => u.source !== "workflow runs"));
-    return `CI: unknown. ${CI_UNREADABLE}${others ? ` ${others}` : ""}`;
+    return `CI: unknown. ${ciUnreadableWords(ci.unread)}${others ? ` ${others}` : ""}`;
   }
   return `CI: ${ci.state}.${tail}`;
 }
 
-const ciUnreadSchema = z.array(z.object({ source: z.enum(["workflow runs", "check runs", "commit statuses"]), denied: z.boolean() }));
+// `needs` is optional: a row kept before it was recorded parses, and says nothing of the permission.
+const ciUnreadSchema = z.array(
+  z.object({ source: z.enum(["workflow runs", "check runs", "commit statuses"]), denied: z.boolean(), needs: z.literal("actions").optional() }),
+);
 
 /** `gh_prs.ci_unread` read back: what could not be read on `ci_sha`; [] when nothing (or not recorded). */
 export function storedUnread(value: unknown): CiUnread[] {

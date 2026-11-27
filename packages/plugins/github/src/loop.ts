@@ -21,10 +21,37 @@ export interface LoopState {
 }
 
 /**
- * The loop entry's CI line when the head's workflow runs could not be read (`unknown` in `ci.ts`):
- * what the loop waits for, and the permission to grant.
+ * How long the CI watch waits before reading again a head whose CI the token could not read, or
+ * whose CI GitHub did not start (`not_run`). Here, not in `ci.ts`, for the sentence that names it.
+ */
+export const CI_UNREADABLE_RETRY_MS = 15 * 60_000;
+
+/**
+ * The loop entry's CI line when GitHub refused the head's workflow runs and named the permission
+ * it wants (`unknown` in `ci.ts`; a 403 whose `x-accepted-github-permissions` names Actions): what
+ * the loop waits for, and the permission to grant.
  */
 export const CI_UNREADABLE = `The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has ${PERMISSION_NAMES.actions}: Read.`;
+
+/**
+ * The same line when nothing proves which permission is missing: a 403 without that header (SSO,
+ * an IP allow list), a 401, a 404 (the token may not reach the repository at all).
+ */
+export const CI_UNREAD = `polvo could not read this commit's workflow runs. Check the bot token's access to this repository and its ${PERMISSION_NAMES.actions} permission. polvo reads again in ${CI_UNREADABLE_RETRY_MS / 60_000} minutes.`;
+
+/**
+ * Whether GitHub itself said the workflow runs need Actions (`CiUnread.needs`), in what a read
+ * left unread: `CiUnread[]`, or `gh_prs.ci_unread` as stored (a row kept before `needs` has none).
+ */
+export const runsNeedActions = (unread: unknown): boolean =>
+  Array.isArray(unread) &&
+  unread.some((u: unknown) => {
+    const o = (u ?? {}) as { source?: unknown; needs?: unknown };
+    return o.source === "workflow runs" && o.needs === "actions";
+  });
+
+/** CI in words on a head whose workflow runs could not be read: `CI_UNREADABLE` when GitHub named the permission, else `CI_UNREAD`. */
+export const ciUnreadableWords = (unread: unknown): string => (runsNeedActions(unread) ? CI_UNREADABLE : CI_UNREAD);
 
 /** CI in words when GitHub started none of the head's failed jobs (`not_run` in `ci.ts`). */
 export const CI_NOT_RUN =
@@ -102,7 +129,7 @@ export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopSt
     waitingOn,
     round: { used: pr.fixPrs, of: runs.find((r) => r.kind === "fix" && r.roundsMax !== null)?.roundsMax ?? null },
     tries: trying ? { k: Math.max(1, trying.attempts), of: trying.attemptsMax } : null,
-    ci: pr.ciState === "unknown" ? CI_UNREADABLE : pr.ciState === "not_run" ? (notRun(pr) ? CI_NOT_RUN : null) : pr.ciState,
+    ci: pr.ciState === "unknown" ? ciUnreadableWords(pr.ciUnread) : pr.ciState === "not_run" ? (notRun(pr) ? CI_NOT_RUN : null) : pr.ciState,
     lastStop: stop ? { reason: stop.reason, message: stop.message, at: stop.finishedAt ?? stop.createdAt } : null,
     fixesPaused: paused(pr, runs),
   };
