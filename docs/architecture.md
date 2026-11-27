@@ -56,6 +56,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/bundles` | `@polvo/bundles` | The catalog behind the Market: ready-made agents, skills and automations, as data ([README](../packages/bundles/README.md)) |
 | `packages/shared` | `@polvo/shared` | The zod schemas and types the API and the web app share: the DTO contract ([README](../packages/shared/README.md)) |
 | `packages/ui` | `@polvo/ui` | The design kit (components, tokens, blocks) and the Polvo character engine ([README](../packages/ui/README.md), [DESIGN-A.md](../packages/ui/DESIGN-A.md)) |
+| `packages/launcher-sandcrab` | `@polvo/launcher-sandcrab` | A `Launcher` that runs each harness run in a Sandcrab sandbox of its own, for `POLVO_ISOLATION=sandcrab`. The only package that imports the Sandcrab SDK ([README](../packages/launcher-sandcrab/README.md)) |
 | `packages/acp` | `@polvo/acp` | The base for harnesses that speak the Agent Client Protocol: a plugin describes its agent as an `AcpProfile`, and `createAcpHarness` gives the engine an ordinary `Harness`. A library, not a plugin ([README](../packages/acp/README.md)) |
 | `packages/plugins/claude` | `@polvo/plugin-claude` | The Claude Code harness, with two transports: `cli` (the default, the CLI's own JSON stream) and `acp` (the Claude Code ACP adapter over `@polvo/acp`). Both run one pinned CLI ([README](../packages/plugins/claude/README.md)) |
 | `packages/plugins/codex` | `@polvo/plugin-codex` | The Codex harness, on `@polvo/acp`. Off until switched on ([README](../packages/plugins/codex/README.md)) |
@@ -88,6 +89,9 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
   (it uses `site-kit` only in its tests). They reach the engine only through the kernel's service
   keys.
 - `shared` and `router` import `zod` and `base` only.
+- `launcher-sandcrab` imports `kernel`, `base` and the Sandcrab SDK (`@sandcrab/sdk`), never the
+  engine. It is the only package that imports the SDK; ESLint refuses `@sandcrab/*` anywhere else.
+  Only `apps/api` imports it.
 - `apps/api` is the only place that imports everything and wires it together.
 - `apps/web` imports `shared` and `ui`. It never imports a server package.
 
@@ -107,7 +111,7 @@ plugin, and `kernel` depends on `base` only. The other lines above are kept by r
 | 4410 | the app (`apps/web`, Vite; proxies `/api` to 4420) | this machine |
 | 4420 | the API (`POLVO_PORT`) | `POLVO_HOST`, default `127.0.0.1` |
 | 4421 | the MCP tool proxy (`POLVO_MCP_PORT`) | loopback only |
-| 4422 | the egress proxy (`POLVO_EGRESS_PORT`), only with `POLVO_ISOLATION=users` | loopback only |
+| 4422 | the egress proxy (`POLVO_EGRESS_PORT`), only with `POLVO_ISOLATION=users` or `sandcrab` | loopback only |
 | 4423 | the model proxy (`POLVO_MODEL_PROXY_PORT`; off with `POLVO_MODEL_PROXY=off`) | loopback only |
 | 4430 | published pages and previews (`POLVO_PAGES_PORT`) | `POLVO_HOST` |
 
@@ -133,8 +137,12 @@ environment; every problem is reported together and the process exits with code 
    SQLite: the landlord migrates as it opens, each space file on first use; the process lock
    (`polvo.db.lock`) is taken, so a second polvo on the same folder stops with
    `DatabaseLockedError`.
-3. The safety layer: credential store, budget, workspaces, and the egress proxy when isolation is
-   `users`.
+3. The safety layer: credential store, budget, workspaces, the local launcher, and the egress
+   proxy when isolation is `users` or `sandcrab`. With `sandcrab`, before the egress proxy, the Sandcrab server
+   (`apps/api/src/sandcrab.ts`): polvo connects, checks the server can run its runs (it answers,
+   the template's self-test passed, it mounts folders and forwards ports) and destroys the
+   sandboxes an earlier process of this install left (by the owner label). A server that cannot be
+   used stops the start with what to check; there is no fallback to `users`.
 4. The pages service.
 5. The kernel, with three host contributions registered as plugin `core`: the automation step
    types, the page tools and the web tools.
@@ -277,7 +285,11 @@ every process polvo starts, a harness run, a probe or a file helper, goes throug
 launcher (`src/harness/local/`) runs it on this host, in its own process group, as a run user
 through the privilege drop, and is the only code that imports `node:child_process` (lint rule
 `polvo/no-spawn`); a plugin never sees a launcher, only `runHarnessProcess`, `runHarnessDuplex`
-and `execCapture`. `@polvo/kernel/testing` has a fake harness, a fake launcher, a stand-in CLI
+and `execCapture`. With `POLVO_ISOLATION=sandcrab`, `apps/api` binds a second launcher for harness
+runs alone (`bindRunLauncher`): `runHarnessProcess` and `runHarnessDuplex` start a space's run in a
+Sandcrab sandbox of its own ([`@polvo/launcher-sandcrab`](../packages/launcher-sandcrab/README.md)),
+while every other process (git, checks, memory commands, sign-ins, probes) stays on the local
+launcher. A run whose sandbox went away ends with one error that says so. `@polvo/kernel/testing` has a fake harness, a fake launcher, a stand-in CLI
 that replays recorded output, and the conformance suites every harness and every launcher must
 pass; ESLint refuses it in production sources, as it does `@polvo/db/testing`. See
 [the kernel README](../packages/kernel/README.md#harness).
@@ -514,18 +526,21 @@ tables. It is off without `POLVO_VAPID_*` keys. Guide: [notifications.md](notifi
 | Redaction | `packages/engine/src/redact` | Known secret values are masked in run events, logs and tool results before anything is stored or streamed |
 | Budget | `packages/engine/src/budget` | Caps per space, per agent, per run and per automation day, in integer micro-USD. At a cap the run stops and says so. A harness set to subscription billing counts $0 for its own work and stops on turns and time instead ([engine README](../packages/engine/README.md#budget-srcbudget)) |
 | Approvals | `packages/engine/src/approvals` | The row is the truth. The first decision wins, an approval is used at most once, and no answer in time means no |
-| Egress proxy | `packages/engine/src/egress` | With `POLVO_ISOLATION=users`: a CONNECT-only proxy that limits which hosts a run can reach |
+| Egress proxy | `packages/engine/src/egress` | With `POLVO_ISOLATION=users` or `sandcrab`: a CONNECT-only proxy that limits which hosts a run can reach |
 | Model proxy | `packages/engine/src/egress/model-proxy.ts` | Keeps the model credential out of the run's environment (S-01) |
 | Sandbox | `packages/engine/src/sandbox` | Runs repository commands as a slot user in users mode; refuses in development |
 | Audit | `packages/engine/src/audit` | An append-only log of outward actions, and of plugins' undeclared service use |
 
-**Isolation.** `POLVO_ISOLATION` has two values. `users`, the default, is what a deployed host
+**Isolation.** `POLVO_ISOLATION` has three values. `users`, the default, is what a deployed host
 and the development stack (`pnpm dev:stack`, in the workspace container) run: each space gets its
 own OS user from `POLVO_AGENT_POOL`, network access goes through the egress proxy, and untrusted
-commands run as slot users from `POLVO_UNTRUSTED_POOL`. `none` is the explicit unsafe option, by
+commands run as slot users from `POLVO_UNTRUSTED_POOL`. `sandcrab`, opt-in on a Linux host with a
+Sandcrab server ([deploy/sandcrab](../deploy/sandcrab/README.md)), is `users` plus a sandbox per
+harness run: the run sees only its own folders and reaches nothing but polvo's proxies. The rest
+of polvo reads it as `users`. `none` is the explicit unsafe option, by
 hand on the host with `POLVO_UNSAFE_NO_ISOLATION=1`: agents run as your own OS user with your own
 login, inside the harness's own sandbox. [dev.md](dev.md#without-the-container-unsafe) says
-plainly what `none` does and does not protect; [security.md](security.md) covers both modes and
+plainly what `none` does and does not protect; [security.md](security.md) covers every mode and
 the known limits.
 
 ## Data model
