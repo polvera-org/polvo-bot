@@ -734,7 +734,8 @@ test("the voice port is checked only when polvo.env sets POLVO_VOICE_URL, like t
     const w = world();
     const [p1, p2] = await ports();
     assert.equal(run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]).code, 0);
-    rmSync(path.join(w.state, "up"));
+    // Stopped, so a re-run picks its ports again (a running stack of its own holds them).
+    assert.equal(polvo(w, ["stop"]).code, 0);
     const dotenv = path.join(w.dir, ".env");
     writeFileSync(dotenv, `${readFileSync(dotenv, "utf8")}POLVO_HOST_VOICE_PORT=${taken}\n`);
     // No voice address: the voice port is not looked at.
@@ -745,8 +746,8 @@ test("the voice port is checked only when polvo.env sets POLVO_VOICE_URL, like t
     // With one, a busy voice port is left alone and the next free one is taken (--yes).
     const env = path.join(w.dir, "polvo.env");
     writeFileSync(env, `${readFileSync(env, "utf8")}POLVO_VOICE_URL=https://voice.example.test\n`);
-    // The re-run above started the stack again: stopped, the ports are picked again.
-    rmSync(path.join(w.state, "up"), { force: true });
+    // The re-run above started the stack again.
+    assert.equal(polvo(w, ["stop"]).code, 0);
     r = run(w, ["--yes", "--no-open"]);
     assert.equal(r.code, 0, r.all);
     assert.match(r.all, new RegExp(`port ${taken} on 127.0.0.1 is in use`));
