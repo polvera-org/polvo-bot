@@ -1,13 +1,44 @@
-// The kernel's `Sessions` key, plus the session actions the API calls.
+// The kernel's `Sessions` key, plus the session actions and the voice calls' reads and delete
+// the API calls.
+import { CALL_HARNESS } from "@polvo/kernel";
 import type { Author, EventBus, SessionService, SpaceRef } from "@polvo/kernel";
-import { appendMessage, getSession } from "@polvo/db";
+import {
+  appendMessage,
+  createSession,
+  endSession,
+  getAgent,
+  getSession,
+  listCallSessions,
+  readCallSession,
+} from "@polvo/db";
+import type { CallDetail, Session } from "@polvo/db";
 
-import { EngineError } from "../core/errors.js";
+import { EngineError, pausedError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { EngineThreads } from "../threads/service.js";
 import type { SessionActions } from "./actions.js";
 
+/** Which calls `listCalls` reads: one agent's or all, newest first, paged by start time. */
+export interface CallListQuery {
+  agentId?: string;
+  /** Only calls that began before this. */
+  before?: Date;
+  /** Default 50. */
+  limit?: number;
+}
+
+/** Voice calls as the API's calls routes read and delete them (voice design 7). */
+export interface EngineCalls {
+  /** The space's call sessions, newest first. */
+  listCalls(space: SpaceRef, q?: CallListQuery): Promise<Session[]>;
+  /** One call with its transcript and the sessions handed off from it, each with its latest run. Null: no such call. */
+  getCall(space: SpaceRef, sessionId: string): Promise<CallDetail | null>;
+  /** `EngineThreads.deleteCall`: the call and the sessions under it. Throws `not_found`, `busy`. */
+  deleteCall(space: SpaceRef, sessionId: string, o: { by: { userId: string } }): Promise<void>;
+}
+
 export type EngineSessions = SessionService &
+  EngineCalls &
   Pick<
     SessionActions,
     | "status"
@@ -70,6 +101,34 @@ export function createSessions(d: {
         d.events.emit("thread.changed", { spaceId: space.id, threadId: session.threadId });
       return { messageId: message.id };
     },
+    async createCall(space, input) {
+      const agent = await getAgent(space, input.agentId);
+      if (!agent || agent.deletedAt)
+        throw new EngineError("agent_unavailable", "That agent does not exist.");
+      if (agent.pausedAt) throw pausedError(agent.name);
+      const session = await createSession(space, {
+        kind: "call",
+        agentId: agent.id,
+        title: `Call with ${agent.name}`,
+        workspaceId: null,
+        harness: CALL_HARNESS,
+        originKind: "owner",
+        originRef: { kind: "owner", userId: input.userId },
+      });
+      d.events.emit("session.changed", { spaceId: space.id, sessionId: session.id, threadId: null });
+      return { sessionId: session.id };
+    },
+    async endCall(space, sessionId) {
+      const session = await getSession(space, sessionId);
+      if (!session || session.kind !== "call")
+        throw new EngineError("not_found", "That call does not exist.");
+      // Null: it had ended already, and a second hang-up changes nothing.
+      if (await endSession(space, sessionId))
+        d.events.emit("session.changed", { spaceId: space.id, sessionId, threadId: null });
+    },
+    listCalls: (space, q = {}) => listCallSessions(space, q),
+    getCall: (space, sessionId) => readCallSession(space, sessionId),
+    deleteCall: (space, sessionId, o) => threads.deleteCall(space, sessionId, o),
     routineThread: (space, automationId) => threads.openRoutine(space, automationId),
     agentThread: (space, agentId) => threads.open(space, agentId),
     startSegment: (space, threadId, input) => threads.startSegment(space, threadId, input),

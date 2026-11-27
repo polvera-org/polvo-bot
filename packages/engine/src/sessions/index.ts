@@ -7,4 +7,4 @@ export type { IsComputerRun } from "./adopt.js";
 export { createSessions } from "./service.js";
 export { nextRemoteNames, publishBranch, remoteNameCandidates } from "./publish.js";
 export type { PublishBinding, PublishDeps, Published } from "./publish.js";
-export type { EngineSessions } from "./service.js";
+export type { CallListQuery, EngineCalls, EngineSessions } from "./service.js";
