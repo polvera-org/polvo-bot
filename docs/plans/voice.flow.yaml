@@ -55,7 +55,7 @@ steps:
     title: "Ticket 3: the voice listener on its own port (`POLVO_VOICE_PORT`, `POLVO_VOICE_URL`), key generate, hash, constant-time check, regenerate, audit rows, body limit and rate limit"
     depends_on: ["plan-approval"]
     artifacts: ["apps/api/src/modules/calls/voice.routes.ts", "apps/api/src/config/**", "apps/api/src/compose/**", "apps/api/test/**"]
-    status: doing
+    status: done
 
   - id: fast-model
     phase: implement
@@ -80,7 +80,7 @@ steps:
     title: "Ticket 4: `packages/plugins/elevenlabs`: manifest, settings, Set up / Regenerate / Check actions, health, one ElevenLabs agent per Polvo agent, `VoiceControl` service, fake ElevenLabs in `/testing`"
     depends_on: ["voice-listener", "schema"]
     artifacts: ["packages/plugins/elevenlabs/**", "packages/bundles/**"]
-    status: todo
+    status: doing
 
   - id: character-contract
     phase: implement
