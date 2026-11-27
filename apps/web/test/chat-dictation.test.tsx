@@ -1,21 +1,24 @@
 // The composer's microphone (issue #64, dictation), on the mock with a fake `MediaRecorder` and a
 // fake `getUserMedia`: record, stop, the words land at the caret; cancel drops the recording; the
 // plugin off or without a key points to its settings; a refused microphone, a failed upload and a
-// silent recording say so. Nothing is ever sent as a message by the microphone.
+// silent recording say so; switching chat drops a recording. Nothing is ever sent as a message by
+// the microphone.
 import { MAX_DICTATION_MS } from "@polvo/shared";
-import { screen, waitFor } from "@testing-library/react";
+import { ToastProvider } from "@polvo/ui";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { spaceKey } from "../src/api/queryClient";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { MOCK_TRANSCRIPT, setDictationMock } from "../src/mock/domains/calls";
-import { NOTHING_HEARD, VOICE_UNAVAILABLE } from "../src/routes/chat/Composer";
+import { Composer, NOTHING_HEARD, VOICE_UNAVAILABLE } from "../src/routes/chat/Composer";
 import { MIC_PROBLEMS, VOICE_PLUGIN_PATH } from "../src/routes/chat/dictation";
 import { readDraft } from "../src/routes/chat/drafts";
 import { box, composer, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
 const THREAD = threadOf(AGENT.caciShop);
+const OTHER = threadOf(AGENT.caciCopy);
 
 /** A `MediaRecorder` that records nothing and hands over `FakeRecorder.audio` when stopped. */
 class FakeRecorder {
@@ -315,5 +318,104 @@ describe("the composer's microphone", () => {
     await waitFor(() => expect(sent(requests, "POST", "/dictation")).toHaveLength(1));
     await waitFor(() => expect(screen.getAllByText(NOTHING_HEARD).length).toBeGreaterThan(0));
     expect(input).toHaveValue("");
+  });
+
+  it("switching to another chat drops the recording, lets the microphone go and shows nothing there", async () => {
+    const u = user();
+    const { router, requests } = await open();
+    await u.click(await mic());
+    await screen.findByTestId("recording");
+
+    await act(() => router.navigate(`/chat/${OTHER}`));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${OTHER}`));
+    const input = (await box()) as HTMLTextAreaElement;
+    expect(track.stop).toHaveBeenCalled();
+    expect(screen.queryByTestId("recording")).toBeNull();
+    expect(await mic()).toHaveAttribute("aria-pressed", "false");
+    expect(input).toHaveValue("");
+    expect(sent(requests, "POST", "/dictation")).toEqual([]);
+    noMessageSent(requests);
+  });
+
+  it("a write-out still on its way when the chat changes lands in neither chat", async () => {
+    const u = user();
+    const { router, requests, real } = await open();
+    await u.click(await mic());
+    await screen.findByTestId("recording");
+    const release = holdUpload(requests, real);
+    await u.click(await mic());
+    await screen.findByTestId("writing-out");
+
+    await act(() => router.navigate(`/chat/${OTHER}`));
+    const input = (await box()) as HTMLTextAreaElement;
+    release();
+    await waitFor(() => expect(sent(requests, "POST", "/dictation")).toHaveLength(1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(input).toHaveValue("");
+    expect(screen.queryByTestId("writing-out")).toBeNull();
+    expect(readDraft(THREAD)).not.toContain(MOCK_TRANSCRIPT);
+    expect(readDraft(OTHER)).not.toContain(MOCK_TRANSCRIPT);
+  });
+});
+
+describe("the composer's microphone when its chat changes under it", () => {
+  /** The box alone, as a chat would draw it, with `transcribe` in the test's hands. */
+  function box1(threadId: string, transcribe: (audio: Blob) => Promise<string>) {
+    return (
+      <ToastProvider>
+        <Composer
+          threadId={threadId}
+          agentName="Shop Assistant"
+          running={false}
+          commands={{
+            running: false,
+            hasChanges: false,
+            hasKept: false,
+            canOpenPr: false,
+            hasConversation: false,
+            hasHistory: false,
+          }}
+          onSend={() => Promise.resolve()}
+          onCommand={vi.fn()}
+          onStop={vi.fn()}
+          upload={() => Promise.reject(new Error("not in this test"))}
+          onUploadError={vi.fn()}
+          voice={{ status: null, transcribe, openSettings: vi.fn() }}
+        />
+      </ToastProvider>
+    );
+  }
+
+  it("a new thread id without a remount drops the recording and the words still coming", async () => {
+    const u = user();
+    let answer!: (words: string) => void;
+    const transcribe = vi.fn(() => new Promise<string>((r) => (answer = r)));
+    const view = render(box1("thread-dictation-a", transcribe));
+    const input = (await box()) as HTMLTextAreaElement;
+
+    // Recording, then the chat changes: the microphone is let go and the button is idle again.
+    await u.click(await mic());
+    await screen.findByTestId("recording");
+    view.rerender(box1("thread-dictation-b", transcribe));
+    await waitFor(() => expect(screen.queryByTestId("recording")).toBeNull());
+    expect(track.stop).toHaveBeenCalled();
+    expect(FakeRecorder.made[0]!.state).toBe("inactive");
+    expect(await mic()).toHaveAttribute("aria-pressed", "false");
+    expect(transcribe).not.toHaveBeenCalled();
+
+    // Writing out, then the chat changes back: the words that arrive go nowhere.
+    await u.click(await mic());
+    await screen.findByTestId("recording");
+    await u.click(await mic());
+    await waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1));
+    view.rerender(box1("thread-dictation-a", transcribe));
+    await act(async () => {
+      answer(MOCK_TRANSCRIPT);
+      await Promise.resolve();
+    });
+    expect(input).toHaveValue("");
+    expect(await mic()).not.toHaveAttribute("aria-busy");
   });
 });

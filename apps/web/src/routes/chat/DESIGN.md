@@ -226,7 +226,9 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   go where the caret is (over a selection), with a space on each side where the text there has
   none; the caret goes after them, focus returns to the box, and the draft is saved as for typed
   words. "Cancel" drops the recording, uploads nothing and gives the microphone back. A recording
-  stops by itself at five minutes (`MAX_DICTATION_MS`). Leaving the chat drops one in progress.
+  stops by itself at five minutes (`MAX_DICTATION_MS`). Leaving the chat, or switching to another
+  chat or tab, drops one in progress and lets the microphone go; words still being written out
+  land nowhere.
   Whether it can work is read when the chat opens (`GET /api/dictation`). With the Voice calls
   plugin off or without its ElevenLabs key, pressing it asks for no microphone and shows a toast
   ("Voice input needs the Voice calls plugin." or "... an ElevenLabs API key.") with "Open
