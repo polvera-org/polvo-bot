@@ -492,6 +492,25 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/plugins/elevenlabs:
+    dependencies:
+      '@polvo/base':
+        specifier: workspace:*
+        version: link:../../base
+      '@polvo/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../../kernel
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/plugins/github:
     dependencies:
       '@polvo/base':

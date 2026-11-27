@@ -66,6 +66,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/plugins/slack` | `@polvo/plugin-slack` | Slack: a channel, the `slack_post` tool, a message trigger and a send step. Tested against a fake only ([README](../packages/plugins/slack/README.md)) |
 | `packages/plugins/research` | `@polvo/plugin-research` | A research pipeline: each stage is a tool and an automation step, plus a bundled routine ([README](../packages/plugins/research/README.md)) |
 | `packages/plugins/github` | `@polvo/plugin-github` | Pull-request reviews, automated fixes, CI fixes and base sync by a bot account: a trigger, review, escalate, fix and sync steps, four tools, and three ready-made automations running Wren and Bram from the core catalog ([README](../packages/plugins/github/README.md), owner's guide: [github.md](github.md)) |
+| `packages/plugins/elevenlabs` | `@polvo/plugin-elevenlabs` | Voice calls with ElevenLabs: the API key, the voice key (Set up, Regenerate key), Check, and one ElevenLabs agent per Polvo agent; provides `VoiceKeys`, `VoiceControl` and `ElevenLabsControl`. Off until switched on; the talker and the calls screen come later. Tested against a fake only ([README](../packages/plugins/elevenlabs/README.md)) |
 
 Other folders: `scripts/dev-stack.mjs` (the development stack, see [dev.md](dev.md)),
 `deploy/workspace` (the image, its Compose stack, `install.sh` and the `polvo` command: how polvo
