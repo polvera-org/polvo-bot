@@ -1,6 +1,6 @@
 // Agent memory (architecture 6.4): a space's memory repository and its commits. Split from workspaces.ts.
 
-import { chmod, chown, lstat, mkdir } from "node:fs/promises";
+import { chmod, chown, lstat, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { exists } from "@polvo/base/node";
@@ -18,7 +18,7 @@ import {
   type UndoMemoryInput,
 } from "./memory-history.js";
 import { readMemoryIndex, SHARED_DIR, type ReadIndexInput } from "./memory-index.js";
-import { assertSlug, isInside, realDir } from "./paths.js";
+import { assertSlug, isInside, literal, realDir } from "./paths.js";
 import { git, type RunAs } from "./proc.js";
 import type { SnapshotOps } from "./snapshot.js";
 import type { SkippedFile } from "./types.js";
@@ -43,21 +43,43 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
   }
 
   /**
-   * Commit whatever changed under `real`, the memory root, as the host. The caller holds the
-   * root's memory lock.
+   * Commit whatever changed under `real`, the memory root, as the host. `folders` (top-level
+   * folder names: agent slugs or `_shared`): only those are staged, from a fresh index of the
+   * last commit, so the commit holds nothing else (review S2); absent, the whole root. The caller
+   * holds the root's memory lock.
    */
   async function commitLocked(
     real: string,
     message: string | undefined,
     runAs: RunAs | null,
+    folders?: string[],
   ): Promise<{ sha: string | null; files: string[]; skipped: SkippedFile[] }> {
+    for (const f of folders ?? []) if (f !== SHARED_DIR) assertSlug(f, "memory folder");
+    if (folders && folders.length === 0) return { sha: null, files: [], skipped: [] };
     const gitDir = await hostGitDir(real);
     const head = await hostGit(gitDir, ["rev-parse", "--verify", "-q", "HEAD^{commit}"], {
       ok: [0, 1, 128],
     });
     const parent = head.code === 0 ? head.stdout.trim() : null;
     const index = path.join(gitDir, "index");
-    const { G, skipped } = await snapshotWith(gitDir, real, index, parent, runAs, []);
+    // Limited: start from the last commit, never from what an earlier snapshot left staged. A
+    // folder neither on disk nor in that commit is left out (`git add` refuses a pathspec that
+    // matches nothing).
+    let include: string[] | undefined;
+    if (folders) {
+      await rm(index, { force: true });
+      include = [];
+      for (const f of folders) {
+        const known =
+          (await exists(path.join(real, f))) ||
+          (parent !== null &&
+            (await hostGit(gitDir, ["cat-file", "-e", `${parent}:${f}`], { ok: [0, 1, 128] }))
+              .code === 0);
+        if (known) include.push(literal(f));
+      }
+      if (include.length === 0) return { sha: null, files: [], skipped: [] };
+    }
+    const { G, skipped } = await snapshotWith(gitDir, real, index, parent, runAs, [], include);
     const tree = (await G(["write-tree"])).stdout.trim();
     const files = parent
       ? (
@@ -143,16 +165,22 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
     },
 
     /**
-     * Commit whatever changed in a space's memory (after a run). The host runs git here as itself:
-     * the repository's `.git` is host-only, so nothing an agent wrote can configure it.
+     * Commit whatever changed in a space's memory (after a run). `folders`: only these top-level
+     * folders (the run's agent folder and `_shared`), so a run's commit holds only what that run
+     * could write and another agent's edits wait for their own run's commit (review S2); absent,
+     * the whole root. The host runs git here as itself: the repository's `.git` is host-only, so
+     * nothing an agent wrote can configure it.
      */
     async commitMemory(o: {
       root: string;
       message?: string;
       runAs?: RunAs | null;
+      folders?: string[];
     }): Promise<{ sha: string | null; files: string[]; skipped: SkippedFile[] }> {
       const real = await realDir(o.root, await dataDir(), "memory root");
-      return memoryLocks.run(real, () => commitLocked(real, o.message, o.runAs ?? null));
+      return memoryLocks.run(real, () =>
+        commitLocked(real, o.message, o.runAs ?? null, o.folders),
+      );
     },
 
     /** What a memory commit changed in one agent's folder, with bounded patches (memory-history.ts). */
