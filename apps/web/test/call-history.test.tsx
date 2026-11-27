@@ -133,7 +133,8 @@ describe("the Calls list", () => {
     expect(row).toHaveTextContent("Plan the week with me");
     expect(row).toHaveTextContent("1 piece of work");
 
-    await user().click(row);
+    // The row is a list item; its button opens the call.
+    await user().click(within(row).getByRole("button"));
     await screen.findByText("Work started in the call");
     expect(screen.getByTestId("call-task")).toHaveTextContent("Check open invoices");
     expect(within(screen.getByTestId("call-log")).getAllByRole("listitem")).toHaveLength(2);

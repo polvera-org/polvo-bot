@@ -1,6 +1,7 @@
 DELETE /api/account private no-space -
 DELETE /api/agents/:id private space -
 DELETE /api/automations/:id private space -
+DELETE /api/calls/:id private space -
 DELETE /api/credentials/:id private space -
 DELETE /api/market/:id private space -
 DELETE /api/pages/:name private space -
@@ -32,6 +33,8 @@ GET /api/automations/bundled private space -
 GET /api/automations/catalog private space -
 GET /api/automations/node-types private space -
 GET /api/budget private space -
+GET /api/calls private space -
+GET /api/calls/:id private space -
 GET /api/calls/:id/events private space -
 GET /api/calls/voices private space -
 GET /api/credentials private space -

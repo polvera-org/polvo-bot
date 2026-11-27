@@ -815,10 +815,9 @@ describe.skipIf(!reachable)("calls contract: the hang-up's write-up and the Call
       expect(d.session.endedAt).not.toBeNull();
       expect(d.messages.at(-1)!.idempotencyKey).toBe(`call:${call.callId}:transcript`);
     }, { timeout: 5000 });
-    expect((await listAudit(space, { action: "call.ended", limit: 10 })).at(-1)).toMatchObject({
-      target: call.callId,
-      detail: expect.objectContaining({ by: "gone" }) as unknown,
-    });
+    const audit = (await listAudit(space, { action: "call.ended", limit: 50 })).filter((a) => a.target === call.callId);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ detail: expect.objectContaining({ by: "gone" }) as unknown });
   });
 
   it("the plugin switched off mid-call: the reaper writes it up once in the agent's main chat", async () => {
