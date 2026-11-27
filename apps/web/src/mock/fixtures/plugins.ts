@@ -662,6 +662,78 @@ export const pluginManifests: PluginManifest[] = [
     needsCredentials: [],
   },
   githubManifest,
+  // As `@polvo/plugin-elevenlabs` (packages/plugins/elevenlabs/src/plugin.ts).
+  {
+    id: "elevenlabs",
+    name: "Voice calls",
+    version: "0.1.0",
+    icon: "phone-call",
+    summary: "Call your agents and hear them answer, with ElevenLabs voices.",
+    description:
+      "Lets you call any agent you chat with directly. ElevenLabs carries the voice; every word the agent says comes from Polvo. Each agent gets its own ElevenLabs agent with its voice set on it, created the first time you call it. Add your ElevenLabs API key, press Set up (Polvo makes a voice key and stores it on ElevenLabs for you), then press Check. Calls need a public HTTPS address for Polvo's voice route (POLVO_VOICE_URL).",
+    provides: ["ui"],
+    abilities: [
+      "Call any agent you chat with directly, and hear it answer in its own voice.",
+      "Give each agent its own ElevenLabs voice, with one default for the rest.",
+    ],
+    needs: [
+      "An ElevenLabs account and an API key that may read and write Agents.",
+      "A public HTTPS address for Polvo's voice route (POLVO_VOICE_URL), such as a Tailscale Funnel.",
+    ],
+    requires: [],
+    contributes: { harnesses: [], channels: [], automationNodes: [], tools: [], bundles: [] },
+    settings: {
+      fields: [
+        {
+          key: "apiKey",
+          kind: "secret",
+          label: "ElevenLabs API key",
+          help: "From ElevenLabs › Developers › API keys. It needs read and write access to Agents, and access to Voices and Speech to text.",
+          required: true,
+          credentialType: "api_key",
+        },
+        {
+          key: "calls",
+          kind: "toggle",
+          label: "Calls on",
+          help: "Shows the Call button. It can be on only while the last check passed.",
+          default: false,
+        },
+        {
+          key: "defaultVoice",
+          kind: "text",
+          label: "Default voice",
+          help: "The ElevenLabs voice id an agent speaks with when it has no voice of its own.",
+        },
+        {
+          key: "model",
+          kind: "text",
+          label: "Fast model",
+          help: "The OpenRouter model id the agent talks with during a call.",
+          default: "deepseek/deepseek-v4.1-flash-1017",
+        },
+        {
+          key: "reasoning",
+          kind: "toggle",
+          label: "Let the fast model reason",
+          help: "Slower to answer. Off keeps replies within about a second.",
+          default: false,
+        },
+        {
+          key: "fallbackModel",
+          kind: "text",
+          label: "Fallback model",
+          help: "Another OpenRouter model id, tried when the fast model fails. Leave empty for none.",
+        },
+      ],
+      actions: [
+        { id: "setUp", label: "Set up" },
+        { id: "regenerate", label: "Regenerate key" },
+        { id: "check", label: "Check" },
+      ],
+    },
+    needsCredentials: [],
+  },
 ];
 
 /**
@@ -761,6 +833,9 @@ export function defaultRuntime(spaceId: string, pluginId: string): PluginRuntime
       : { ...base, scenario: "no_token", secretsSet: [] };
   if (spaceId === SPACE.caci && pluginId === "slack")
     return { ...base, scenario: "connection_lost", secretsSet: ["botToken", "appToken"] };
+  // Voice calls has its key in the demo space only.
+  if (pluginId === "elevenlabs")
+    return { ...base, scenario: "ok", secretsSet: spaceId === SPACE.polvera ? ["apiKey"] : [] };
   if (spaceId === SPACE.muse && pluginId === "cursor")
     return { ...base, scenario: "not_signed_in", secretsSet: [] };
   return { ...base, scenario: "ok", secretsSet: [] };
@@ -786,6 +861,8 @@ export const pluginStates = (): PluginStateRow[] => [
   state(SPACE.polvera, "claude", true),
   state(SPACE.polvera, "research", true),
   state(SPACE.polvera, "github", true),
+  // The voice picker's default (`GET /api/calls/voices`, mock/domains/calls.ts).
+  state(SPACE.polvera, "elevenlabs", true, { defaultVoice: "mock_voice_rachel" }),
   state(SPACE.muse, "claude", true),
   state(SPACE.muse, "cursor", true),
 ];
