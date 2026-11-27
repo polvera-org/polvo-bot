@@ -3,7 +3,7 @@
 // line with the key `call:<session>:line:<n>`, in order, nothing twice for a retried turn, and no
 // line for the page's `[[polvo-done]]` nudge. The kernel's fake sessions record the messages.
 import { createFakeFastModel, type FakeFastModel } from "@polvo/kernel/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_LINE_CHARS, lineKey } from "../src/index.js";
 import { conversation, setup, type Env } from "./support.js";
@@ -101,5 +101,31 @@ describe("the call's transcript", () => {
     expect(env.control.liveCall(env.host.space, CONV)!.lastTurnAt).toBeNull();
     await conversation(env, CONV).say("Hi");
     expect(env.control.liveCall(env.host.space, CONV)!.lastTurnAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("the hang-up's wait (hangUp)", () => {
+  it("waits for the turn in flight and its queued lines, closes the transcript, and answers once", async () => {
+    const reply = "one two three four five six seven eight nine ten";
+    const fake = createFakeFastModel({ wordMs: 40 });
+    env = await setup({ over: { fastModel: fake } });
+    env.control.registerCall(env.host.space, { conversationId: CONV, agentId: "agent-1", sessionId: SESSION, userId: "user-1" });
+    fake.push({ text: reply }, { text: "never said" });
+    const talk = conversation(env, CONV);
+    const said = talk.say("Hi there").catch(() => undefined);
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(await env.control.hangUp(env.host.space, CONV)).toBe(true);
+    // No extra tick: every line there will be is stored when the hang-up's wait is over.
+    const written = env.host.fakes.sessions.messages.map((m) => [m.msg.author.kind, m.msg.text]);
+    expect(written[0]).toEqual(["owner", "Hi there"]);
+    expect(written[1]![0]).toBe("agent");
+    expect(written[1]![1]!.length).toBeGreaterThan(0);
+    expect(reply.startsWith(written[1]![1]!)).toBe(true);
+    expect(written).toHaveLength(2);
+    expect(await env.control.hangUp(env.host.space, CONV)).toBe(false);
+    await said;
+    expect(env.host.fakes.sessions.messages).toHaveLength(2);
   });
 });

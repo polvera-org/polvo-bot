@@ -74,6 +74,8 @@ export interface CallState {
   reads: { count: number; answers: Map<string, Promise<string>> };
   /** The turn being answered now. */
   attempt: CallAttempt | null;
+  /** Called once no turn is being answered (`whenIdle`). */
+  idle: Set<() => void>;
   lastTurnKey: string | null;
   listeners: Set<Queue<CallEvent>>;
   transcript: TranscriptState;
@@ -93,6 +95,7 @@ export function createCallState(space: SpaceRef, live: LiveCall): CallState {
     readTools: null,
     reads: { count: 0, answers: new Map() },
     attempt: null,
+    idle: new Set(),
     lastTurnKey: null,
     listeners: new Set(),
     transcript: createTranscript(),
@@ -119,7 +122,30 @@ export function beginAttempt(call: CallState, turnKey: string): CallAttempt {
 }
 
 export function endAttempt(call: CallState, attempt: CallAttempt): void {
-  if (call.attempt === attempt) call.attempt = null;
+  if (call.attempt !== attempt) return;
+  call.attempt = null;
+  // The turn's last line is queued in the same tick (`answerTurn`'s `finally`), before these run.
+  const waiting = [...call.idle];
+  call.idle.clear();
+  for (const done of waiting) queueMicrotask(done);
+}
+
+/**
+ * Resolves once no turn is being answered (at once when none is), or after `timeoutMs`: a model
+ * stream that does not stop when told must not hold up the hang-up.
+ */
+export function whenIdle(call: CallState, timeoutMs: number): Promise<void> {
+  if (!call.attempt) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      call.idle.delete(done);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    timer.unref?.();
+    call.idle.add(done);
+  });
 }
 
 /** Runs `start` once per turn key; a retried turn gets the first answer. */
@@ -229,4 +255,23 @@ export function endCallState(call: CallState): void {
   emit(call, { type: "ended" });
   for (const l of call.listeners) l.end();
   call.listeners.clear();
+}
+
+/** How long the hang-up waits for a turn still being answered to write its last line. */
+export const SETTLE_TURN_MS = 5_000;
+
+/**
+ * The hang-up's wait (voice calls plan §7): the call has ended (`endCallState`), so the turn in
+ * flight is stopping. Once it has stopped (its cut-off line is queued then) or `turnMs` passed,
+ * every queued write is awaited, and the transcript is closed: what the hang-up reads from the call
+ * session is then every line there will ever be.
+ */
+export async function settleTranscript(call: CallState, turnMs = SETTLE_TURN_MS): Promise<void> {
+  await whenIdle(call, turnMs);
+  let chain: Promise<void>;
+  do {
+    chain = call.transcript.chain;
+    await chain;
+  } while (chain !== call.transcript.chain);
+  call.transcript.closed = true;
 }

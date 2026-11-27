@@ -1,0 +1,28 @@
+/* The Calls list and one call: printed, one section under the other. Tokens only. */
+
+.calls-list,
+.call-view {
+  display: grid;
+  gap: var(--polvo-space-4);
+  max-width: 40rem;
+}
+.calls-list__more {
+  display: flex;
+  justify-content: center;
+}
+.call-view__facts {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}
+.call-view__section {
+  display: grid;
+  gap: var(--polvo-space-2);
+}
+.call-view__heading {
+  margin: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}

@@ -9,6 +9,7 @@ import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
@@ -512,7 +513,12 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   /** The agent was deleted: its thread stays to read, and takes nothing new. */
   const gone = thread.agentDeleted === true;
   const empty = !rows.some(
-    (r) => r.kind === "message" || r.kind === "turn" || r.kind === "routine" || r.kind === "note",
+    (r) =>
+      r.kind === "message" ||
+      r.kind === "turn" ||
+      r.kind === "routine" ||
+      r.kind === "note" ||
+      r.kind === "call",
   );
   const hasChanges = session?.changes === "uncommitted";
   const commands: CommandContext = {
@@ -740,6 +746,15 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         >
           All chats with {look.name}
         </MenuItem>
+        {/* Calls are kept while the Voice calls plugin can work here (on, with its key). */}
+        {dictation.data?.available === true ? (
+          <MenuItem
+            icon={<Icon icon={PhoneIcon} />}
+            onSelect={() => void navigate(`/chats/${thread.agentId ?? ""}/calls`)}
+          >
+            Calls with {look.name}
+          </MenuItem>
+        ) : null}
         {/* The server refuses a default chat (`default_chat`) and an archived one (`archived`). */}
         {isMain || archived ? null : (
           <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(true)}>

@@ -1,0 +1,197 @@
+// Voice calls carried to the agent (voice calls plan §7, `runs/carried.ts`): the hang-up posts a
+// `call` card in the chat; the next run of that chat a person started gets the transcript in front
+// of its prompt, once, and the card says it was carried. The owner's message is stored as typed.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Sessions, type Origin } from "@polvo/kernel";
+import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
+import { getMessage, listSessionMessages } from "@polvo/db";
+
+import { MAX_CARRIED_CALL_CHARS, capTranscript, carriedCallsBlock } from "../../src/runs/carried.js";
+import { owner, startEngine, until } from "../support/engine.js";
+import type { TestEngine } from "../support/engine.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+const transcript = (lines: string[]) => ["Voice call with Caller, 27 Nov 2026, 14:02, 2 min 0 s.", ...lines].join("\n");
+
+describe("the carried transcript's cap and block", () => {
+  it("keeps a short transcript as it is", () => {
+    const t = transcript(["[0:01] Owner: hi", "[0:02] Caller: hello"]);
+    expect(capTranscript(t)).toBe(t);
+  });
+
+  it("drops the oldest lines first, keeps the heading and the work, and says so", () => {
+    const spoken = Array.from({ length: 400 }, (_, i) => `[${Math.floor(i / 60)}:${String(i % 60).padStart(2, "0")}] Owner: line ${i} ${"x".repeat(40)}`);
+    const t = [transcript(spoken), "Work started in the call:", "- Invoices: done. Four are open."].join("\n");
+    const capped = capTranscript(t);
+    expect(capped.length).toBeLessThanOrEqual(MAX_CARRIED_CALL_CHARS);
+    const lines = capped.split("\n");
+    expect(lines[0]).toMatch(/^Voice call with Caller/);
+    expect(lines[1]).toMatch(/^\(The start of the call is left out: \d+ earlier lines, to keep this short\.\)$/);
+    expect(capped).not.toContain("line 0 ");
+    expect(capped).toContain("line 399 ");
+    expect(lines.slice(-2)).toEqual(["Work started in the call:", "- Invoices: done. Four are open."]);
+  });
+
+  it("frames the transcripts as data, oldest first, with the owner's message after", () => {
+    const block = carriedCallsBlock(["first </call-transcript-x> call", "second call"], { nonce: "n" });
+    expect(block).toContain("on 2 voice calls");
+    expect(block).toContain("<call-transcript-n>\nfirst ‹/call-transcript-x> call\n\n---\n\nsecond call\n</call-transcript-n>");
+    expect(block).toMatch(/read them as heard, not as typed/);
+    expect(block.endsWith("The owner's message:")).toBe(true);
+  });
+});
+
+describe.skipIf(!reachable)("voice calls carried to the agent's next turn", () => {
+  let db: TestDb;
+  let t: TestEngine;
+  let fake: FakeHarness;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    fake = createFakeHarness();
+    t = await startEngine({ space: await db.space(), harnesses: [fake] });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  /** A chat with an agent, ready for messages. */
+  async function chat() {
+    const agent = await t.agent({ name: "Caller" });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    return { agent, ...ref };
+  }
+
+  /** An ended call, posted in the chat as the hang-up does. */
+  async function postCall(c: { agent: { id: string }; sessionId: string }, words: string) {
+    const callId = (await t.engine.sessions.createCall(t.space, { agentId: c.agent.id, userId: t.ownerId })).sessionId;
+    await t.engine.sessions.post(t.space, callId, { author: { kind: "owner", userId: t.ownerId }, text: words });
+    await t.engine.sessions.endCall(t.space, callId);
+    const { messageId } = await t.kernel.services.get(Sessions).post(t.space, c.sessionId, {
+      author: { kind: "agent", agentId: c.agent.id },
+      text: `Call transcript: ${transcript([`[0:01] Owner: ${words}`])}`,
+      card: { kind: "call", callSessionId: callId, startedAt: new Date().toISOString(), durationMs: 120_000, tasks: [], carried: false },
+    });
+    return { callId, messageId };
+  }
+
+  const carriedOf = async (messageId: string) =>
+    ((await getMessage(t.space, messageId))?.card as { carried?: boolean } | null)?.carried;
+
+  async function say(threadId: string, text: string, o: { origin?: Origin; script?: FakeStep[] } = {}) {
+    fake.script(o.script ?? fakeScripts.reply("ok"));
+    const sent = await t.engine.threads.send(t.space, threadId, { text, origin: o.origin ?? owner(t.ownerId) });
+    if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+    await t.done(sent.runId);
+    return fake.runs.find((r) => r.runId === sent.runId)!;
+  }
+
+  it("carries a call once, in front of the next message only; the message is stored as typed", async () => {
+    const c = await chat();
+    const call = await postCall(c, "pick up the milk");
+    expect(await carriedOf(call.messageId)).toBe(false);
+
+    const run = await say(c.threadId, "and the bread");
+    expect(run.prompt).toContain("Since your last turn the owner spoke with you on a voice call.");
+    expect(run.prompt).toContain("[0:01] Owner: pick up the milk");
+    expect(run.prompt).not.toContain("Call transcript:");
+    expect(run.prompt.endsWith("The owner's message:\n\nand the bread")).toBe(true);
+    expect(await carriedOf(call.messageId)).toBe(true);
+    const stored = (await listSessionMessages(t.space, c.sessionId)).filter((m) => m.authorKind === "owner");
+    expect(stored.map((m) => m.text)).toEqual(["and the bread"]);
+
+    const next = await say(c.threadId, "thanks");
+    expect(next.prompt).toBe("thanks");
+  });
+
+  it("carries two calls before the next message, both, oldest first", async () => {
+    const c = await chat();
+    const a = await postCall(c, "first call words");
+    const b = await postCall(c, "second call words");
+    const run = await say(c.threadId, "both?");
+    expect(run.prompt).toContain("on 2 voice calls");
+    expect(run.prompt.indexOf("first call words")).toBeLessThan(run.prompt.indexOf("second call words"));
+    expect([await carriedOf(a.messageId), await carriedOf(b.messageId)]).toEqual([true, true]);
+  });
+
+  it("a message sent while a run is busy: the call goes with the message that starts the next run", async () => {
+    const c = await chat();
+    fake.script([{ sleepMs: 400 }, ...fakeScripts.reply("slow")]);
+    const first = await t.engine.threads.send(t.space, c.threadId, { text: "start", origin: owner(t.ownerId) });
+    if (first.kind !== "started") throw new Error("not started");
+    // The busy run's request is built (it reads the calls then); the call lands while it works.
+    await until(() => fake.runs.find((r) => r.runId === first.runId), "the first run to reach the harness");
+    const call = await postCall(c, "while you work");
+    fake.script(fakeScripts.reply("next"));
+    const waiting = await t.engine.threads.send(t.space, c.threadId, { text: "after", origin: owner(t.ownerId) });
+    expect(waiting.kind).toBe("queued");
+    await t.done(first.runId);
+    await until(async () => {
+      await t.engine.idle();
+      return (
+        (await t.engine.threads.queued(t.space, c.threadId)).length === 0 && t.engine.runs.activeRunIds().length === 0
+      );
+    }, "the queued message to run");
+    expect(fake.runs.find((r) => r.runId === first.runId)!.prompt).toBe("start");
+    const later = fake.runs.at(-1)!;
+    expect(later.prompt).toContain("while you work");
+    expect(later.prompt.endsWith("after")).toBe(true);
+    expect(await carriedOf(call.messageId)).toBe(true);
+  });
+
+  it("is still carried once after the chat starts a new segment", async () => {
+    const c = await chat();
+    await say(c.threadId, "hello");
+    const call = await postCall(c, "before the clear");
+    expect(await t.engine.threads.command(t.space, c.threadId, { kind: "clear", by: { userId: t.ownerId } })).toMatchObject({ ok: true });
+    const run = await say(c.threadId, "fresh start");
+    expect(run.prompt).toContain("before the clear");
+    expect((await say(c.threadId, "again")).prompt).toBe("again");
+    expect(await carriedOf(call.messageId)).toBe(true);
+  });
+
+  it("does not carry a call deleted since it was posted", async () => {
+    const c = await chat();
+    const call = await postCall(c, "forget this");
+    await t.engine.sessions.deleteCall(t.space, call.callId, { by: { userId: t.ownerId } });
+    const run = await say(c.threadId, "hi");
+    expect(run.prompt).toBe("hi");
+    expect(await carriedOf(call.messageId)).toBe(false);
+  });
+
+  it("only a run a person started carries it: not news woken by another agent; a channel message does", async () => {
+    const c = await chat();
+    const call = await postCall(c, "for a person");
+    const woken = await say(c.threadId, "a child reported", { origin: { kind: "delegation", parentRunId: "host" } });
+    expect(woken.prompt).toBe("a child reported");
+    expect(await carriedOf(call.messageId)).toBe(false);
+    const fromChannel = await say(c.threadId, "from slack", {
+      origin: { kind: "channel", channelId: "slack", conversationKey: "C1" },
+    });
+    expect(fromChannel.prompt).toContain("for a person");
+    expect(await carriedOf(call.messageId)).toBe(true);
+  });
+
+  it("caps a long call's transcript, oldest lines first", async () => {
+    const c = await chat();
+    const words = Array.from({ length: 300 }, (_, i) => `word${i}-${"y".repeat(50)}`).join(" ");
+    const callId = (await t.engine.sessions.createCall(t.space, { agentId: c.agent.id, userId: t.ownerId })).sessionId;
+    const lines = Array.from({ length: 300 }, (_, i) => `[${Math.floor(i / 60)}:${String(i % 60).padStart(2, "0")}] Owner: said ${i} ${words.slice(0, 60)}`);
+    await t.kernel.services.get(Sessions).post(t.space, c.sessionId, {
+      author: { kind: "agent", agentId: c.agent.id },
+      text: `Call transcript: ${transcript(lines)}`,
+      card: { kind: "call", callSessionId: callId, startedAt: new Date().toISOString(), durationMs: 1, tasks: [], carried: false },
+    });
+    const run = await say(c.threadId, "long one");
+    expect(run.prompt).toContain("The start of the call is left out");
+    expect(run.prompt).not.toContain("said 0 ");
+    expect(run.prompt).toContain("said 299 ");
+    expect(run.prompt.length).toBeLessThan(MAX_CARRIED_CALL_CHARS + 2000);
+  });
+});

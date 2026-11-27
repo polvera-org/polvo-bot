@@ -32,6 +32,8 @@ export interface LiveCallEntry {
   agentId: string;
   /** The signed-in owner who placed it: the only one who may follow or end it. */
   userId: string;
+  /** The chat it was placed from, where the hang-up posts its transcript; null: the agent's main chat. */
+  threadId: string | null;
   startedAt: number;
   /** Event streams open now. */
   streams: number;

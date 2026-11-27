@@ -292,6 +292,7 @@ export const {
   settleQueuedMessage,
   setMessageRun,
   setMessageCard,
+  listUncarriedCallMessages,
 } = spaceFns(messages);
 export type { MessageAppend, Message } from "./repos/messages.js";
 

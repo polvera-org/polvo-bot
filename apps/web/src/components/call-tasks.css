@@ -1,0 +1,42 @@
+/* Work started in a voice call: printed rows, ruled by hairlines; a row that opens the work reads
+   as a link. Tokens only. */
+
+.call-tasks {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-tasks > li + li {
+  border-top: 1px solid var(--polvo-border);
+}
+.call-tasks__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-height: 44px;
+  color: var(--polvo-text);
+  border-radius: var(--polvo-radius-sm);
+}
+.call-tasks__row--link {
+  text-decoration: none;
+}
+.call-tasks__row--link:hover .call-tasks__title {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.call-tasks__row--link:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.call-tasks__title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--polvo-weight-semibold);
+}
+.call-tasks__go {
+  flex: none;
+  color: var(--polvo-text-muted);
+}

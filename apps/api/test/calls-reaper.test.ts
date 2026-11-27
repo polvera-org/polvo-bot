@@ -28,7 +28,7 @@ describe("call reaper", () => {
     return live;
   };
   const add = (live: ReturnType<typeof make>, callId: string) =>
-    live.add({ space: SPACE, callId, conversationId: `conv_${callId}`, agentId: "a", userId: "u", startedAt: Date.now() });
+    live.add({ space: SPACE, callId, conversationId: `conv_${callId}`, agentId: "a", userId: "u", threadId: null, startedAt: Date.now() });
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -107,7 +107,7 @@ describe("call reaper", () => {
     const live = make();
     add(live, "c1");
     add(live, "c2");
-    live.add({ space: { ...SPACE, id: "other" }, callId: "c3", conversationId: "x", agentId: "a", userId: "u", startedAt: Date.now() });
+    live.add({ space: { ...SPACE, id: "other" }, callId: "c3", conversationId: "x", agentId: "a", userId: "u", threadId: null, startedAt: Date.now() });
     expect(live.countIn(SPACE.id)).toBe(2);
     expect(live.remove("c2")).toBe(true);
     expect(live.remove("c2")).toBe(false);

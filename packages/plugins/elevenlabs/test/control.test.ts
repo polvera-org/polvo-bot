@@ -2,7 +2,7 @@
 // and the voice route's side (`reached`, `respond`).
 import { VoiceControl, type VoiceReply } from "@polvo/kernel";
 import { FAKE_FAST_MODEL_REPLY, createFakeFastModel } from "@polvo/kernel/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { STT_MODEL, VOICE_PAGES, isElevenLabsError } from "../src/index.js";
 import { bodyText } from "../src/testing/index.js";
@@ -87,6 +87,36 @@ describe("ElevenLabsControl", () => {
     await env.host.kernel.enable(other.id, "elevenlabs");
     await new Promise((r) => setTimeout(r, 10));
     expect(await ask(other, "conv_3")).toBeNull();
+  });
+
+  it("hangUp ends a live call and settles it once; a call the plugin ended itself is settled too", async () => {
+    env = await setup();
+    const other = await env.host.openSpace();
+    env.control.registerCall(env.host.space, { conversationId: "conv_1", agentId: "agent-1" });
+    expect(await env.control.hangUp(env.host.space, "conv_1")).toBe(true);
+    expect(env.control.liveCall(env.host.space, "conv_1")).toBeNull();
+    expect(await env.control.hangUp(env.host.space, "conv_1")).toBe(false);
+    expect(await env.control.hangUp(env.host.space, "conv_unknown")).toBe(false);
+
+    // Ended by `endCall` (the page's hang-up before the write-up): still settled once.
+    env.control.registerCall(env.host.space, { conversationId: "conv_2", agentId: "agent-1" });
+    expect(env.control.endCall(env.host.space, "conv_2")).toBe(true);
+    expect(await env.control.hangUp(env.host.space, "conv_2")).toBe(true);
+    expect(await env.control.hangUp(env.host.space, "conv_2")).toBe(false);
+
+    // Switched off in the space: the call ends with it and waits for the hang-up there.
+    env.control.registerCall(other, { conversationId: "conv_off", agentId: "agent-1" });
+    await env.host.kernel.disable(other.id, "elevenlabs");
+    expect(env.control.liveCall(other, "conv_off")).toBeNull();
+    expect(await env.control.hangUp(other, "conv_off")).toBe(true);
+    expect(await env.control.hangUp(other, "conv_off")).toBe(false);
+
+    // The agent deleted: the same.
+    env.control.registerCall(env.host.space, { conversationId: "conv_gone", agentId: "agent-2" });
+    env.host.kernel.events.emit("agent.deleted", { spaceId: env.host.space.id, agentId: "agent-2" });
+    await vi.waitFor(() => expect(env.control.liveCall(env.host.space, "conv_gone")).toBeNull());
+    expect(await env.control.hangUp(env.host.space, "conv_gone")).toBe(true);
+    expect(await env.control.hangUp(env.host.space, "conv_gone")).toBe(false);
   });
 
   it("records when ElevenLabs reached Polvo, storing it at most once a minute", async () => {

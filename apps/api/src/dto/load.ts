@@ -44,6 +44,7 @@ import type {
 } from "@polvo/shared";
 
 import type { Market } from "../market/service.js";
+import { callCardOf } from "./calls.js";
 import { agentDto, approvalDto, automationRunDto, iso, messageDto, runDto, sessionDto, threadDto } from "./map.js";
 import type { AttachmentUrl, ThreadFacts } from "./map.js";
 
@@ -268,6 +269,23 @@ export async function loadTranscript(
           note: note.data,
           // The lead's answer lives in the run the note woke: without it the answer is never drawn.
           runId: m.runId ?? null,
+        });
+        continue;
+      }
+    }
+    if (card?.kind === "call") {
+      // A voice call that ended (`modules/calls/hang-up.ts`): a card of its own when it parses.
+      const call = callCardOf(m.card);
+      if (call) {
+        items.push({
+          kind: "call",
+          id: m.id,
+          at: iso(m.createdAt),
+          segmentIndex,
+          agentId: m.authorRef ?? thread.agentId ?? "",
+          text: m.text,
+          card: call,
+          gone: !(await getSession(space, call.callSessionId)),
         });
         continue;
       }

@@ -94,6 +94,12 @@ export interface PluginState {
   reached: Map<string, { at: Date; storedAt: number }>;
   /** Live calls by space id, then ElevenLabs conversation id, with what the talker keeps on each. */
   calls: Map<string, Map<string, CallState>>;
+  /**
+   * Calls that ended and the hang-up has not settled yet (`hangUp` in `control.ts`), by space id
+   * then conversation id, with when they ended: the plugin ends some itself (switched off in the
+   * space, the agent deleted) before the calls routes hear of it.
+   */
+  ended: Map<string, Map<string, { call: CallState; at: number }>>;
   /** `ensureAgent` work in flight, by space id and agent id, so two calls make one agent. */
   inflight: Map<string, Promise<unknown>>;
   /** Runs handed off from a call and not finished yet, by run id (`hand-off.ts`). */
@@ -111,6 +117,7 @@ export const createState = (): PluginState => ({
   keyIndex: new Map(),
   reached: new Map(),
   calls: new Map(),
+  ended: new Map(),
   inflight: new Map(),
   runs: new Map(),
 });
