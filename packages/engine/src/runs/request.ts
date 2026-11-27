@@ -8,7 +8,13 @@ import { buildHarnessEnv } from "@polvo/kernel/harness";
 import type { RunRequest, SpaceRef } from "@polvo/kernel";
 import { getAgent, lastRunCompacted, listAgentSkills } from "@polvo/db";
 import type { Agent, Session } from "@polvo/db";
-import { attachmentPromptLine, strippedNotice } from "@polvo/workspaces";
+import {
+  attachmentPromptLine,
+  SHARED_INDEX_FILE,
+  SHARED_INDEX_MAX_BYTES,
+  SHARED_INDEX_MAX_LINES,
+  strippedNotice,
+} from "@polvo/workspaces";
 
 import { harnessCostCap } from "../budget/index.js";
 import type { SpaceRuntime } from "../core/context.js";
@@ -83,12 +89,12 @@ export function createRequestOps(
   }
 
   /**
-   * The index files a harness conversation starts with (agent memory design 2.3, 2.4): the
-   * agent's `MEMORY.md`, read as the run user and redacted. Read for the first run of a
-   * conversation, and for the first after the harness compacted it by itself (the snapshot may
-   * be summarised away, and the compaction rewrote the cached prefix anyway). Never for an
-   * untrusted run (no memory folder) or a short ask. A read that fails is logged and carries
-   * nothing: it never fails the run.
+   * The index files a harness conversation starts with (agent memory design 2.3, 2.4, 3.1): the
+   * agent's `MEMORY.md` and the space's shared `_shared/INDEX.md`, each read as the run user and
+   * redacted. Read for the first run of a conversation, and for the first after the harness
+   * compacted it by itself (the snapshot may be summarised away, and the compaction rewrote the
+   * cached prefix anyway). Never for an untrusted run (no memory folder) or a short ask. A read
+   * that fails is logged and carries nothing: it never fails the run, nor drops the other index.
    */
   async function indexesOf(p: {
     space: SpaceRef;
@@ -97,10 +103,11 @@ export function createRequestOps(
     runId: string;
     runAs: SpaceRuntime["runAs"];
     memoryDir: string | null;
+    knowledgeDir: string | null;
     conversationId: string | null;
     summary: boolean;
-  }): Promise<{ memory: IndexSnapshot | null }> {
-    const none = { memory: null };
+  }): Promise<{ memory: IndexSnapshot | null; knowledge: IndexSnapshot | null }> {
+    const none = { memory: null, knowledge: null };
     if (!p.memoryDir || p.summary) return none;
     if (p.conversationId !== null) {
       const compacted = await lastRunCompacted(p.space, p.session.id, p.runId).catch(
@@ -114,18 +121,34 @@ export function createRequestOps(
       );
       if (!compacted) return none;
     }
-    const dir = p.memoryDir;
-    try {
-      const read = await workspaces.readMemoryIndex({ dir, runAs: p.runAs });
-      if (!read) return none;
-      return { memory: { ...read, dir, text: redactor.redact(read.text) } };
-    } catch (err) {
-      log.warn(
-        { runId: p.runId, agentId: p.agent.id, err },
-        "could not read the agent's MEMORY.md; the run starts without it",
-      );
-      return none;
-    }
+    const read = async (
+      dir: string,
+      caps: { file: string; maxLines: number; maxBytes: number } | null,
+      failed: string,
+    ): Promise<IndexSnapshot | null> => {
+      try {
+        const got = await workspaces.readMemoryIndex({ dir, runAs: p.runAs, ...caps });
+        return got ? { ...got, dir, text: redactor.redact(got.text) } : null;
+      } catch (err) {
+        log.warn({ runId: p.runId, agentId: p.agent.id, err }, failed);
+        return null;
+      }
+    };
+    const [memory, knowledge] = await Promise.all([
+      read(p.memoryDir, null, "could not read the agent's MEMORY.md; the run starts without it"),
+      p.knowledgeDir
+        ? read(
+            p.knowledgeDir,
+            {
+              file: SHARED_INDEX_FILE,
+              maxLines: SHARED_INDEX_MAX_LINES,
+              maxBytes: SHARED_INDEX_MAX_BYTES,
+            },
+            "could not read the space's shared INDEX.md; the run starts without it",
+          )
+        : null,
+    ]);
+    return { memory, knowledge };
   }
 
   // --- executing ----------------------------------------------------------------------------
@@ -236,6 +259,8 @@ export function createRequestOps(
     const skills = untrusted ? [] : await listAgentSkills(space, a.agent.id);
     const mcp = untrusted ? null : x.mcp;
     const memoryDir = untrusted ? null : x.workdir.memoryDir;
+    // The space's shared folder: with the agent's own, never without it.
+    const knowledgeDir = untrusted || !memoryDir ? null : x.workdir.knowledgeDir;
     const conversationId =
       !untrusted && x.harness.capabilities.resume ? a.session.conversationId : null;
     // A fresh harness conversation in a session with earlier turns: they come along as a record.
@@ -251,6 +276,7 @@ export function createRequestOps(
       runId: x.runId,
       runAs: rt.runAs,
       memoryDir,
+      knowledgeDir,
       conversationId,
       summary: x.summary === true,
     });
@@ -267,6 +293,7 @@ export function createRequestOps(
       workdir: x.workdir.path,
       home,
       memoryDir,
+      knowledgeDir,
       ...(extras.length > 0 ? { extraDirs: extras.map((e) => e.path) } : {}),
       runDir,
       ...(stateDir ? { stateDir } : {}),
@@ -455,6 +482,7 @@ export function createRequestOps(
             extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
             hasTools: mcp !== null,
             memoryDir,
+            knowledgeDir,
             tools,
             ...(computer ? { computer: true } : {}),
           }),

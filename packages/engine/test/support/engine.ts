@@ -57,6 +57,8 @@ export interface TestEngine {
   agent(over?: Partial<AgentCreate>): Promise<Agent>;
   /** Where an agent's memory folder is (`ensureMemory` makes it on the agent's first run). */
   memoryDir(agent: Pick<Agent, "slug">): string;
+  /** The space's shared knowledge folder (`<memory root>/_shared`). */
+  knowledgeDir(): string;
   /** A git repository with one commit, registered as a ready workspace. */
   workspace(name?: string): Promise<Workspace>;
   /** The run's stored events. */
@@ -208,6 +210,8 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     },
     memoryDir: (agent) =>
       path.join(dataDir, "memory", space.schemaName.slice("space_".length), agent.slug),
+    knowledgeDir: () =>
+      path.join(dataDir, "memory", space.schemaName.slice("space_".length), "_shared"),
     async workspace(name = `ws-${randomBytes(3).toString("hex")}`) {
       const repo = path.join(dataDir, "sources", name);
       mkdirSync(repo, { recursive: true });

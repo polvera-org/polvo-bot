@@ -108,6 +108,7 @@ export function createExecuteOps(
           workspace,
           session: a.session,
           memoryDir: null,
+          knowledgeDir: null,
           created: true,
           extras: [],
           skipped: [],

@@ -17,7 +17,8 @@ import { asEngineError } from "../sessions/errors.js";
 /**
  * Records the memory commit made after a run on the run, when it changed the run's own agent
  * folder (`memoryDir`, a direct child of the memory root). A commit that changed only other
- * folders (another agent's run still writing) records nothing.
+ * folders (another agent's run still writing, or the space's shared `_shared/`) records nothing:
+ * the change is in the commit, but the run's changes and undo cover the agent's own folder only.
  */
 export async function recordRunMemory(
   space: SpaceRef,
