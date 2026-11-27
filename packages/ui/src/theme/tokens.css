@@ -151,7 +151,7 @@
        the team's bodies, each carrying an ink face at 6:1 or better. lime = the "needs you" badge
        (lime-rim keeps it visible on a light page), flame = the "failed" badge. fg / bg are what
        accessories and state glyphs off the body are drawn in: the page's text and background,
-       so a cap or a check mark stays visible in dark. test/polvoEngine.test.ts checks the
+       so a cap or a check mark stays visible in dark. test/polvoTheme.test.ts checks the
        face contrast from this file. */
     --polvo-char-ink: #252422;
     --polvo-char-sky: #48cae4;

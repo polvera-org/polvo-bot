@@ -1,4 +1,22 @@
 import {
+  POLVO_EXPRESSIONS,
+  collectPolvoNodes,
+  createPolvoIdle,
+  createPolvoLive,
+  normalizePolvoSpec,
+  paintPolvoParts,
+  PolvoParts,
+  polvoStillFrame,
+  polvoTierFor,
+  usePolvoMotion,
+  type PolvoExpression,
+  type PolvoIdleAction,
+  type PolvoLive,
+  type PolvoSayOptions,
+  type PolvoSpec,
+  type PolvoTier,
+} from "@polvo/character";
+import {
   forwardRef,
   useEffect,
   useImperativeHandle,
@@ -10,19 +28,6 @@ import {
 } from "react";
 
 import { cx } from "../../internal/cx.js";
-import {
-  POLVO_EXPRESSIONS,
-  normalizePolvoSpec,
-  polvoStillFrame,
-  polvoTierFor,
-  type PolvoExpression,
-  type PolvoSpec,
-  type PolvoTier,
-} from "./engine.js";
-import { createPolvoIdle, type PolvoIdleAction } from "./idle.js";
-import { usePolvoMotion } from "./motion.js";
-import { collectPolvoNodes, paintPolvoParts, PolvoParts } from "./parts.js";
-import { createPolvoLive, type PolvoLive, type PolvoSayOptions } from "./runtime.js";
 
 export interface PolvoCharacterProps extends Omit<
   SVGAttributes<SVGSVGElement>,

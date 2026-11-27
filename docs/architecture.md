@@ -55,7 +55,8 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/router` | `@polvo/router` | Picks a harness and model for the first prompt of a conversation, and drafts agent instructions and skills, through OpenRouter ([README](../packages/router/README.md)) |
 | `packages/bundles` | `@polvo/bundles` | The catalog behind the Market: ready-made agents, skills and automations, as data ([README](../packages/bundles/README.md)) |
 | `packages/shared` | `@polvo/shared` | The zod schemas and types the API and the web app share: the DTO contract ([README](../packages/shared/README.md)) |
-| `packages/ui` | `@polvo/ui` | The design kit (components, tokens, blocks) and the Polvo character engine ([README](../packages/ui/README.md), [DESIGN-A.md](../packages/ui/DESIGN-A.md)) |
+| `packages/ui` | `@polvo/ui` | The design kit (components, tokens, blocks), and `PolvoCharacter` and `AgentAvatar` over the character engine, which it re-exports ([README](../packages/ui/README.md), [DESIGN-A.md](../packages/ui/DESIGN-A.md)) |
+| `packages/character` | `@polvo/character` | The Polvo character engine, style `polvo`: the drawing, its motion and the idle scheduler. Depends on no workspace package; React is a peer ([README](../packages/character/README.md)) |
 | `packages/launcher-sandcrab` | `@polvo/launcher-sandcrab` | A `Launcher` that runs each harness run in a Sandcrab sandbox of its own, for `POLVO_ISOLATION=sandcrab`. The only package that imports the Sandcrab SDK ([README](../packages/launcher-sandcrab/README.md)) |
 | `packages/acp` | `@polvo/acp` | The base for harnesses that speak the Agent Client Protocol: a plugin describes its agent as an `AcpProfile`, and `createAcpHarness` gives the engine an ordinary `Harness`. A library, not a plugin ([README](../packages/acp/README.md)) |
 | `packages/plugins/claude` | `@polvo/plugin-claude` | The Claude Code harness, with two transports: `cli` (the default, the CLI's own JSON stream) and `acp` (the Claude Code ACP adapter over `@polvo/acp`). Both run one pinned CLI ([README](../packages/plugins/claude/README.md)) |
@@ -94,6 +95,7 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
   Only `apps/api` imports it.
 - `apps/api` is the only place that imports everything and wires it together.
 - `apps/web` imports `shared` and `ui`. It never imports a server package.
+- `ui` imports `character`. `character` imports no workspace package (React is a peer).
 
 Across packages, import the public entry (`@polvo/<pkg>`) or an entry in its `exports`. ESLint
 refuses `@polvo/*/src` and `@polvo/*/dist/*`. Package edges are the `dependencies` of each

@@ -24,8 +24,8 @@ import {
   type PolvoIdleAction,
   type PolvoState,
 } from "../src/index.js";
-import { polvoStaticClock } from "../src/components/PolvoCharacter/engine.js";
-import { startPolvoSpeech } from "../src/components/PolvoCharacter/runtime.js";
+import { polvoStaticClock } from "../src/engine.js";
+import { startPolvoSpeech } from "../src/runtime.js";
 
 const spec = normalizePolvoSpec();
 const run = (state: PolvoState, seconds: number, dt = 1 / 60) => {

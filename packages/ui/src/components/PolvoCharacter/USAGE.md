@@ -16,7 +16,9 @@ import { PolvoCharacter, PolvoIcon, PolvoWordmark, PolvoMotion } from "@polvo/ui
 import { generatePolvoAgent, generatePolvoTeam, POLVO_ROLES } from "@polvo/ui";
 ```
 
-Styles come from `import "@polvo/ui/styles.css"` once per app.
+Styles come from `import "@polvo/ui/styles.css"` once per app. The engine itself is the
+`@polvo/character` package ([README](../../../../character/README.md)); the kit re-exports it, so
+apps import everything from `@polvo/ui`.
 
 ## Props
 

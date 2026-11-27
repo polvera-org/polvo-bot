@@ -25,9 +25,10 @@ const realDir = (p: string): string => {
 
 /**
  * The directories of node, pnpm/npm and git, plus what `polvo-site` needs: a `polvo-site`
- * executable (a small wrapper under the data directory), the site-kit package, `@polvo/ui` and
- * pnpm's package store. The Claude plugin puts these first on every run's PATH and makes them
- * readable inside its sandbox, so an agent can build a page with nothing installed in its folder.
+ * executable (a small wrapper under the data directory), the site-kit package, `@polvo/ui` (with
+ * `@polvo/character`, which it imports) and pnpm's package store. The Claude plugin puts these
+ * first on every run's PATH and makes them readable inside its sandbox, so an agent can build a
+ * page with nothing installed in its folder.
  */
 export function harnessBuildPath(config: Pick<ApiConfig, "harness" | "hostEnv">, dataDir: string): string[] {
   const base = config.harness.buildPath ?? [
@@ -70,7 +71,13 @@ function siteKitPaths(dataDir: string): { wrapperBin: string; readable: string[]
   const wrapperBin = siteKitWrapper(dataDir, cli);
   const readable = [path.join(root, "bin")];
   const ui = path.join(root, "node_modules", "@polvo", "ui");
-  if (existsSync(ui)) readable.push(realDir(ui));
+  if (existsSync(ui)) {
+    const uiDir = realDir(ui);
+    readable.push(uiDir);
+    // @polvo/ui draws its characters with @polvo/character, another workspace package.
+    const character = path.join(uiDir, "node_modules", "@polvo", "character");
+    if (existsSync(character)) readable.push(realDir(character));
+  }
   const vite = path.join(root, "node_modules", "vite");
   if (existsSync(vite)) {
     const real = realDir(vite);

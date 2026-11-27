@@ -1,7 +1,8 @@
 # @polvo/ui
 
-The Polvo design kit (direction A): UI components, static-page blocks, design tokens and the Polvo
-character engine. Used by `apps/web`, `apps/www` and `packages/site-kit`.
+The Polvo design kit (direction A): UI components, static-page blocks, design tokens, and the
+Polvo character components over the engine in [`@polvo/character`](../character/README.md), which
+the kit re-exports. Used by `apps/web`, `apps/www` and `packages/site-kit`.
 
 The design authority is [DESIGN-A.md](DESIGN-A.md); token semantics live in
 [src/theme/README.md](src/theme/README.md); the short guide is
@@ -11,7 +12,7 @@ The design authority is [DESIGN-A.md](DESIGN-A.md); token semantics live in
 
 | Import | What is in it |
 | --- | --- |
-| `@polvo/ui` | Components, page blocks, `PolvoCharacter`, `AgentAvatar`, `PolvoIcon`, `PolvoWordmark` |
+| `@polvo/ui` | Components, page blocks, `PolvoCharacter`, `AgentAvatar`, `PolvoIcon`, `PolvoWordmark`, and the engine's exports from `@polvo/character` |
 | `@polvo/ui/styles.css` | Combined token and component stylesheet (copied into `dist/` by `scripts/copy-css.mjs`) |
 
 ## Layout
@@ -22,7 +23,7 @@ The design authority is [DESIGN-A.md](DESIGN-A.md); token semantics live in
 | `src/components/<Name>/` | App UI components: `<Name>.tsx`, `<Name>.css`, `index.ts` and `USAGE.md` (template: [USAGE.template.md](USAGE.template.md)) |
 | `src/blocks/<Name>/` | Static-site blocks used by `@polvo/site-kit` (`Hero`, `Section`, `CardGrid`, `FAQ`, `Footer` and others), each with its own `USAGE.md` |
 | `src/internal/` | Shared private utilities |
-| `test/` | Component tests, `contrast.test.ts` (WCAG contrast assertions across light and dark) and `agent-presets.test.ts` |
+| `test/` | Component tests, `contrast.test.ts` (WCAG contrast assertions across light and dark), `polvoTheme.test.ts` (the character tokens, and parity with the moodboard prototype) and `agent-presets.test.ts`. The engine's own tests are in `packages/character/test` |
 
 ## Rules
 

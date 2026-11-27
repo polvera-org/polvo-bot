@@ -66,7 +66,7 @@ const healthRatchet = [
   {
     files: [
       "apps/**/src/**/*.{ts,tsx}",
-      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,engine,ui,site-kit,acp}/src/**/*.ts",
+      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,engine,ui,character,site-kit,acp}/src/**/*.ts",
       "packages/plugins/{claude,slack,codex,antigravity}/src/**/*.ts",
     ],
     rules: { "max-depth": ["error", 4] },
@@ -449,9 +449,14 @@ export default tseslint.config(
   // its adapter package.
   ...sandcrabBoundary,
 
-  // Browser apps and UI lib: browser globals + hooks rules.
+  // Browser apps, the UI lib and the character engine: browser globals + hooks rules.
   {
-    files: ["apps/web/**/*.{ts,tsx}", "apps/www/**/*.{ts,tsx}", "packages/ui/**/*.{ts,tsx}"],
+    files: [
+      "apps/web/**/*.{ts,tsx}",
+      "apps/www/**/*.{ts,tsx}",
+      "packages/ui/**/*.{ts,tsx}",
+      "packages/character/**/*.{ts,tsx}",
+    ],
     languageOptions: {
       globals: { ...globals.browser },
     },
@@ -483,7 +488,7 @@ export default tseslint.config(
   // Node packages/apps.
   {
     files: ["apps/api/**/*.ts", "packages/**/*.ts"],
-    ignores: ["packages/ui/**"],
+    ignores: ["packages/ui/**", "packages/character/**"],
     languageOptions: {
       globals: { ...globals.node },
     },
