@@ -1,16 +1,24 @@
 // The calls contract (`modules/calls/calls.routes.ts`, issue #64), live: the composed server with
 // the real Voice calls plugin pointed at the fake ElevenLabs (`@polvo/plugin-elevenlabs/testing`,
 // through POLVO_ELEVENLABS_API_BASE), driven by the web app's own client (`apps/web/src/api/calls.ts`,
-// and `plugins.ts` to switch the plugin and save its key).
+// and `plugins.ts` and `agents.ts` to switch the plugin, save its key and change an agent's voice).
 // Every answer is parsed with the shared schemas. No test reaches ElevenLabs.
+//
+// An agent's voice reaches its ElevenLabs agent lazily: the agents route knows nothing of the
+// plugin, and the plugin's `ensureAgent` runs before every conversation token, sending the agent
+// again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
+import { getSpace } from "@polvo/db";
+import type { SpaceRef } from "@polvo/kernel";
 import { createFakeElevenLabs, type FakeElevenLabs } from "@polvo/plugin-elevenlabs/testing";
-import { callVoicesSchema, dictationRefusalSchema } from "@polvo/shared";
-import type { PluginPatchInput } from "@polvo/shared";
+import { agentSchema, callVoicesSchema, dictationRefusalSchema } from "@polvo/shared";
+import type { AgentCreateInput, AgentPatch, PluginActionResult, PluginPatchInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { ElevenLabsControl } from "../../src/plugins/registry.js";
+import { spaceRefOf } from "../../src/spaces.js";
 import { SKIP_MESSAGE, dbReachable } from "../e2e/support/stack.js";
 import { refusal, startManage } from "./support/manage.js";
 import type { Manage } from "./support/manage.js";
@@ -24,6 +32,11 @@ interface CallsClient {
 }
 interface PluginsClient {
   updatePlugin(id: string, body: PluginPatchInput): Promise<unknown>;
+  runPluginAction(id: string, action: string): Promise<PluginActionResult>;
+}
+interface AgentsClient {
+  createAgent(body: AgentCreateInput): Promise<unknown>;
+  updateAgent(id: string, body: AgentPatch): Promise<unknown>;
 }
 
 const errorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
@@ -34,6 +47,8 @@ describe.skipIf(!reachable)("calls contract (web client against the composed ser
   let m: Manage;
   let web: CallsClient;
   let plugins: PluginsClient;
+  let agents: AgentsClient;
+  let space: SpaceRef;
   let apiKey = "";
   const logLines: string[] = [];
 
@@ -50,12 +65,17 @@ describe.skipIf(!reachable)("calls contract (web client against the composed ser
       mode: "fake",
       env: {
         POLVO_ELEVENLABS_API_BASE: fake.apiBase,
+        // `ensureAgent` needs the voice address; the voice listener takes any free port.
+        POLVO_VOICE_URL: "https://voice.example.test",
+        POLVO_VOICE_PORT: "0",
         POLVO_LOG_LEVEL: "debug",
       },
       logDestination: logs,
     });
     web = await m.web<CallsClient>("api/calls.ts");
     plugins = await m.web<PluginsClient>("api/plugins.ts");
+    agents = await m.web<AgentsClient>("api/agents.ts");
+    space = spaceRefOf((await getSpace(m.spaceId))!);
   });
   afterAll(async () => {
     await m?.stop();
@@ -150,5 +170,48 @@ describe.skipIf(!reachable)("calls contract (web client against the composed ser
     expect(res.status).toBe(401);
     expect(errorBody.parse(await res.json()).error.code).toBe("unauthenticated");
     expect(fake.calls("GET", "/v2/voices").length).toBe(before);
+  });
+
+  describe("an agent's voice reaches its ElevenLabs agent at the next call", () => {
+    let agentId = "";
+    const control = () => m.composed.kernel.services.get(ElevenLabsControl);
+    /** The voice the agent's ElevenLabs agent was last sent with, as the fake keeps it. */
+    const voiceOnElevenLabs = (elevenAgentId: string) =>
+      (fake.agents.get(elevenAgentId) as { conversation_config: { tts: { voice_id: string } } }).conversation_config.tts.voice_id;
+
+    beforeAll(async () => {
+      expect((await plugins.runPluginAction("elevenlabs", "setUp")).ok).toBe(true);
+      agentId = agentSchema.parse(await agents.createAgent({ name: "Caller", job: "Answers the phone" })).id;
+    });
+
+    it("a new agent with no voice speaks with the default voice", async () => {
+      const t = await control().conversationToken(space, agentId);
+      expect(voiceOnElevenLabs(t.elevenAgentId)).toBe("voice_adam");
+      expect(fake.calls("POST", "/v1/convai/agents/create")).toHaveLength(1);
+    });
+
+    it("a voice saved through PATCH /api/agents/:id is sent to ElevenLabs before the next token", async () => {
+      const saved = agentSchema.parse(await agents.updateAgent(agentId, { voiceId: "voice_rachel" }));
+      expect(saved.voiceId).toBe("voice_rachel");
+      // Saving the agent alone asks ElevenLabs nothing.
+      expect(fake.calls("PATCH", "/v1/convai/agents/")).toHaveLength(0);
+
+      const t = await control().conversationToken(space, agentId);
+      expect(fake.calls("PATCH", `/v1/convai/agents/${t.elevenAgentId}`)).toHaveLength(1);
+      expect(voiceOnElevenLabs(t.elevenAgentId)).toBe("voice_rachel");
+      expect(fake.tokens.at(-1)!.agentId).toBe(t.elevenAgentId);
+      expect(fake.calls("POST", "/v1/convai/agents/create")).toHaveLength(1);
+
+      // Unchanged: no second update.
+      await control().conversationToken(space, agentId);
+      expect(fake.calls("PATCH", `/v1/convai/agents/${t.elevenAgentId}`)).toHaveLength(1);
+    });
+
+    it("back to the default (null): the default voice again", async () => {
+      expect(agentSchema.parse(await agents.updateAgent(agentId, { voiceId: null })).voiceId).toBeNull();
+      const t = await control().conversationToken(space, agentId);
+      expect(voiceOnElevenLabs(t.elevenAgentId)).toBe("voice_adam");
+      expect(fake.calls("PATCH", `/v1/convai/agents/${t.elevenAgentId}`)).toHaveLength(2);
+    });
   });
 });
