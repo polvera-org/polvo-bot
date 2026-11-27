@@ -10,6 +10,10 @@ import { DbError } from "../db-error.js";
  * SQLite migrations: `migrations/sqlite/{landlord,space}/NNNN_name.sql`, applied in order, each
  * file in one transaction. `PRAGMA user_version` holds the number of files applied, so a file's
  * version is its `NNNN` + 1. Files are append-only: never edit one that has shipped.
+ *
+ * Foreign keys are off while the files run (SQLite's own recipe for rebuilding a table, which is
+ * how a check constraint changes): dropping a rebuilt table then deletes no row that references
+ * it. `PRAGMA foreign_key_check` must come back empty before each file commits.
  */
 
 // Resolves from both `src/` and `dist/`.
@@ -54,16 +58,34 @@ export function migrateSqlite(db: DatabaseSync, folder: string): number {
   const current = schemaVersion(db);
   if (current > list.length)
     throw new DbError("migration", `sqlite database is at version ${current}, newer than this polvo (${list.length})`);
-  for (const m of list.slice(current)) {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      db.exec(readFileSync(resolve(folder, m.file), "utf8"));
-      db.exec(`PRAGMA user_version = ${m.version}`);
-      db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw new DbError("migration", `sqlite migration ${m.file} failed: ${errorMessage(err)}`, { cause: err });
+  const pending = list.slice(current);
+  if (pending.length === 0) return 0;
+  // Only outside a transaction does this pragma take effect; restored however the run ends.
+  const fk = (db.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys;
+  if (fk) db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    for (const m of pending) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.exec(readFileSync(resolve(folder, m.file), "utf8"));
+        const broken = db.prepare("PRAGMA foreign_key_check").all() as {
+          table: string;
+          parent: string;
+        }[];
+        const first = broken[0];
+        if (first)
+          throw new Error(
+            `${broken.length} row(s) break a foreign key (first: ${first.table} → ${first.parent})`,
+          );
+        db.exec(`PRAGMA user_version = ${m.version}`);
+        db.exec("COMMIT");
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw new DbError("migration", `sqlite migration ${m.file} failed: ${errorMessage(err)}`, { cause: err });
+      }
     }
+  } finally {
+    if (fk) db.exec("PRAGMA foreign_keys = ON");
   }
-  return list.length - current;
+  return pending.length;
 }
