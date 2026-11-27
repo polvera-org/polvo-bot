@@ -58,7 +58,8 @@ should.
   thing other packages import. A few packages have secondary entries declared in `exports`:
   `@polvo/base/node`, `@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`,
   `@polvo/db/github`, `@polvo/db/testing`, `@polvo/shared/automation-graph`, `@polvo/ui/styles.css`,
-  `@polvo/pages/testing`, `@polvo/acp/testing`, `@polvo/character/testing`,
+  `@polvo/pages/testing`, `@polvo/acp/testing`, `@polvo/character/dither` (the `dither` style,
+  which the registry loads with a dynamic import), `@polvo/character/testing`,
   `@polvo/plugin-elevenlabs/testing`,
   `@polvo/plugin-github/testing`, `@polvo/plugin-research/testing` and
   `@polvo/plugin-slack/testing`. A `/testing` entry is for tests: ESLint refuses every one in

@@ -4,13 +4,19 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
+  "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "assets"
   ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./dither": {
+      "types": "./dist/dither/index.d.ts",
+      "default": "./dist/dither/index.js"
     },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
