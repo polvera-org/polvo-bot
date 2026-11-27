@@ -22,9 +22,8 @@ What goes where on the server:
 | `/usr/local/lib/sandcrab/crabd` | root, 0755 | The static musl agent Sandcrab injects into every sandbox |
 | `/etc/sandcrab/` | root, 0755 | `server.toml` and `templates/polvo/sandcrab.toml` |
 | `/var/lib/sandcrab/` | root, 0700 | State: template pins, run directories |
-| `/run/sandcrab-server/` | root, 0755 (systemd) | The socket `server.sock`, `0660 root:sandcrab`; kept across restarts |
+| `/run/sandcrab-server/` | root, 0755 (systemd) | The socket `server.sock`, `0660 root:60999` (polvo's gid); kept across restarts |
 | `/srv/sandcrab-scratch/` | 60999:60999, 0711 | The one phase 1 mount root; polvo's uid makes folders in it |
-| group `sandcrab` | system group | The socket's group |
 
 ## Before you start
 
@@ -82,7 +81,7 @@ Check it:
 
 ```sh
 systemctl status sandcrab-server
-ls -l /run/sandcrab-server/       # server.sock, srw-rw---- root sandcrab
+ls -l /run/sandcrab-server/       # server.sock, srw-rw---- root 60999 (or the name of a host group with that gid)
 journalctl -u sandcrab-server     # "docker backend, listening on /run/sandcrab-server/server.sock"
 ```
 
@@ -106,7 +105,8 @@ where the script calls `connect({ socketPath: "/run/sandcrab-server/server.sock"
 ## Who may do what
 
 - **Connect:** uid 60999 only (`allow_uids`), and only through the socket's group (`0660
-  root:sandcrab`). Root and every other uid get `UNAUTHORIZED` even when they reach the socket.
+  root:60999`, polvo's own gid). Root and every other uid get `UNAUTHORIZED` even when they
+  reach the socket.
 - **Sandbox user:** 60999 by default. polvo may name its pool users, and only those:
   60997 to 61255 and 62000 to 62063 (`allow_sandbox_uids`, `allow_sandbox_gids`; the numbers are
   in [deploy/workspace/Dockerfile](../workspace/Dockerfile)). Root, and any uid or gid outside the
