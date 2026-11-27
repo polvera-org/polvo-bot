@@ -41,7 +41,8 @@ import {
   type DemoStepId,
 } from "./content";
 import { AppDemo } from "./demo/AppDemo";
-import { LoopDiagram, OrgDiagram } from "./diagrams";
+import { LoopDiagram } from "./diagrams/LoopDiagram";
+import { OrgDiagram } from "./diagrams/OrgDiagram";
 import { useSeen } from "./lib/hooks";
 import { Icon } from "./lib/icons";
 import { Market } from "./market";

@@ -2,17 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { DEMO, DEMO_STEPS, LOOP, ORG_STEPS, PHONE_STEPS, TEAM } from "../src/content";
 import { demoView } from "../src/demo/view";
-import { loopLayout, orgLayout } from "../src/diagrams";
+import { loopLayout } from "../src/diagrams/LoopDiagram";
+import { orgLayout } from "../src/diagrams/OrgDiagram";
+import { ORG_ROUNDS, orgView } from "../src/diagrams/org-view";
 import { curve } from "../src/lib/geometry";
-import {
-  ORG_ROUNDS,
-  SCRIPT_START,
-  beatAt,
-  orgView,
-  reached,
-  scriptNext,
-  scriptSeconds,
-} from "../src/lib/script";
+import { SCRIPT_START, beatAt, reached, scriptNext, scriptSeconds } from "../src/lib/script";
 import { phoneView } from "../src/scenes/phone-view";
 
 describe("a script", () => {
