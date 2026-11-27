@@ -295,12 +295,14 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
     ...(req.stateDir ? readWriteTree(resolve(req.stateDir)) : []),
     ...writeTree(resolve(req.runDir)),
     ...writeTree(resolve(o.configDir)),
-    // The agent's memory is linked into the workdir from outside it: its root stays open too.
+    // The agent's memory and the space's shared folder are linked into the workdir from outside
+    // it: their roots stay open too.
     ...extraRules.deny,
     ...outsideDenies([
       req.workdir,
       ...extra,
       ...(req.memoryDir ? [req.memoryDir] : []),
+      ...(req.knowledgeDir ? [req.knowledgeDir] : []),
       ...(o.skillsDir ? [o.skillsDir] : []),
     ]),
     // read and the summary: no shell and no writes at all.
