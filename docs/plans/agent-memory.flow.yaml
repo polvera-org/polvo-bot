@@ -101,7 +101,7 @@ steps:
     title: "_shared/ per space: folder and link at .polvo/memory/_shared/, RunRequest.knowledgeDir handled wherever memoryDir is, INDEX.md injected with MEMORY.md (200 lines or 20 KB), instructions for the shared folder, the acp rule extended to it"
     depends_on: ["inject", "acp-rule", "memory-api"]
     artifacts: ["packages/workspaces/src/", "packages/kernel/src/harness/launch-spec.ts", "packages/plugins/claude/src/", "packages/plugins/cursor/src/permissions.ts", "packages/acp/src/", "packages/engine/src/runs/"]
-    status: doing
+    status: done
 
   - id: verify-core
     phase: verify
@@ -117,7 +117,7 @@ steps:
     title: "Review _shared/: another space cannot read it, untrusted runs get none, every harness handles knowledgeDir"
     depends_on: ["shared"]
     artifacts: ["docs/plans/agent-memory.review.md"]
-    status: todo
+    status: doing
 
   - id: live-check
     phase: verify
