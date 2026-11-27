@@ -181,6 +181,7 @@ export type {
   AgentCreate,
   AgentPatch,
   AgentWithGrants,
+  CharacterLook,
   DelegationEdge,
 } from "./repos/agents.js";
 

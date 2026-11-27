@@ -371,7 +371,7 @@ export interface FakeBudget extends BudgetService {
   checks: { spaceId: string; agentId?: string; estimateMicrousd: number }[];
   recorded: {
     spaceId: string;
-    kind: "router" | "assist" | "node";
+    kind: "router" | "assist" | "node" | "voice";
     microusd: number;
     estimated: boolean;
     ref?: string;

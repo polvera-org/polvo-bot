@@ -63,6 +63,12 @@ const agentFields = {
    * refused for a harness that cannot (Cursor).
    */
   autonomy: z.boolean(),
+  /** Character style id (`polvo`, `dither`). Null: the `polvo` style. */
+  characterStyle: z.string().trim().min(1).max(64).nullable(),
+  /** The style's look for this agent (a JSON object only the style reads). Null: from the seed. */
+  characterLook: z.record(z.string(), z.unknown()).nullable(),
+  /** Voice id for calls. Null: the voice plugin's default voice. */
+  voiceId: z.string().trim().min(1).max(100).nullable(),
 };
 
 export const agentInputSchema = z.object({
@@ -86,6 +92,9 @@ export const agentInputSchema = z.object({
   weeklyLimitUsd: agentFields.weeklyLimitUsd.default(null),
   canLead: agentFields.canLead.optional(),
   autonomy: agentFields.autonomy.optional(),
+  characterStyle: agentFields.characterStyle.default(null),
+  characterLook: agentFields.characterLook.default(null),
+  voiceId: agentFields.voiceId.default(null),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
 /** What a client sends on create (before server defaults). */
@@ -123,6 +132,11 @@ export const agentSchema = z.object({
   canLead: z.boolean().default(false),
   /** Work without asking. Optional in the type, like `canLead`; the API sends it. */
   autonomy: z.boolean().default(false),
+  // Character and voice (null: the `polvo` style, the look from the seed, the default voice).
+  // Optional so rows built before them type-check; the API always sends them.
+  characterStyle: z.string().nullable().optional(),
+  characterLook: z.record(z.string(), z.unknown()).nullable().optional(),
+  voiceId: z.string().nullable().optional(),
   isBundled: z.boolean(),
   bundledVersion: z.string().nullable(),
   /** Bundled copy is unedited and a newer bundled version exists. */

@@ -225,6 +225,38 @@ describe.skipIf(!reachable)("repositories", () => {
       );
       expect(patched).toMatchObject({ description: "Helps", slug: "helper" });
     });
+
+    it("tenant 0030 / space 0006: character style, look and voice are null until set", async () => {
+      const none = { characterStyle: null, characterLook: null, voiceId: null };
+      expect(agent).toMatchObject(none);
+      const look = { hue: 210, eyes: "round", parts: ["hat"] };
+      const made = await withSpaceDb(S, (db) =>
+        createAgent(db, {
+          name: "Talker",
+          slug: "talker",
+          characterStyle: "dither",
+          characterLook: look,
+          voiceId: "voice-1",
+        }),
+      );
+      expect(made).toMatchObject({
+        characterStyle: "dither",
+        characterLook: look,
+        voiceId: "voice-1",
+      });
+      // A patch leaves out what it does not name, and null clears.
+      const kept = await withSpaceDb(S, (db) => updateAgent(db, made.id, { voiceId: "voice-2" }));
+      expect(kept).toMatchObject({
+        characterStyle: "dither",
+        characterLook: look,
+        voiceId: "voice-2",
+      });
+      const cleared = await withSpaceDb(S, (db) =>
+        updateAgent(db, made.id, { characterStyle: null, characterLook: null, voiceId: null }),
+      );
+      expect(cleared).toMatchObject(none);
+      expect(await withSpaceDb(S, (db) => getAgentBySlug(db, "talker"))).toMatchObject(none);
+    });
   });
 
   describe("credentials and plugin state", () => {
@@ -472,6 +504,18 @@ describe.skipIf(!reachable)("repositories", () => {
       });
       expect(await withSpaceDb(S, (db) => setRunMemoryUndo(db, r.run.id, "d".repeat(40)))).toBeNull();
       expect((await withSpaceDb(S, (db) => getRun(db, r.run.id)))!.memoryUndoSha).toBe("b".repeat(40));
+    });
+  });
+
+  describe("sessions", () => {
+    it("tenant 0030 / space 0006: a session of kind `call` is kept; an unknown kind is refused", async () => {
+      const call = await withSpaceDb(S, (db) =>
+        createSession(db, { kind: "call", agentId: agent.id, harness: "polvo-voice" }),
+      );
+      expect(call).toMatchObject({ kind: "call", agentId: agent.id, threadId: null });
+      await expect(
+        withSpaceDb(S, (db) => createSession(db, { kind: "bogus" as never, agentId: agent.id })),
+      ).rejects.toSatisfy(violates("sessions_kind_check"));
     });
   });
 
@@ -729,6 +773,22 @@ describe.skipIf(!reachable)("repositories", () => {
       expect(
         await withSpaceDb(S, (db) => agentSpendSince(db, agent.id, new Date(0))),
       ).toBeGreaterThanOrEqual(1334);
+    });
+
+    it("tenant 0030 / space 0006: kind `voice` counts toward the agent's week", async () => {
+      const since = new Date(0);
+      const opts = { includeSpend: true };
+      const before = await withSpaceDb(S, (db) => agentSpendSince(db, child.id, since, opts));
+      const row = await withSpaceDb(S, (db) =>
+        recordSpend(db, { kind: "voice", microusd: 400, estimated: false, agentId: child.id }),
+      );
+      expect(row.kind).toBe("voice");
+      expect(await withSpaceDb(S, (db) => agentSpendSince(db, child.id, since, opts))).toBe(
+        before + 400,
+      );
+      await expect(
+        withSpaceDb(S, (db) => recordSpend(db, { kind: "bogus" as never, microusd: 1 })),
+      ).rejects.toSatisfy(violates("spend_kind_check"));
     });
   });
 

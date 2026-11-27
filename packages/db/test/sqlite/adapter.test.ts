@@ -3,7 +3,17 @@
 // sqlite-vec. Runs anywhere: no server needed.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,7 +28,7 @@ import { SpaceNotFoundError } from "../../src/errors.js";
 import { openDatabase } from "../../src/lifecycle.js";
 import { inSpaceTx, onLandlord, onSpace } from "../../src/scope.js";
 import { sql } from "../../src/sql.js";
-import { LOCK_FILE, activeSqlite, openSqlite } from "../../src/sqlite/adapter.js";
+import { LOCK_FILE, activeSqlite, openSqlite, regexp } from "../../src/sqlite/adapter.js";
 import type { SqliteDatabase } from "../../src/sqlite/adapter.js";
 import {
   DatabaseLockedError,
@@ -86,6 +96,80 @@ describe("migrations", () => {
     const db = new DatabaseSync(":memory:");
     db.exec("PRAGMA user_version = 999");
     expect(() => migrateSqlite(db, SQLITE_SPACE_MIGRATIONS)).toThrow(/newer than this polvo/);
+    db.close();
+  });
+
+  it("space 0006 rebuilds `sessions` for kind `call` and keeps every row that references it", () => {
+    // A space at 0005 with a chat, its helper and their transcript, then migrated to 0006.
+    const folder = join(dir, "upto-0005");
+    mkdirSync(folder);
+    const files = readdirSync(SQLITE_SPACE_MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f));
+    for (const f of files.filter((f) => f < "0006"))
+      copyFileSync(join(SQLITE_SPACE_MIGRATIONS, f), join(folder, f));
+    const db = new DatabaseSync(join(dir, "space-0005.db"));
+    db.exec("PRAGMA foreign_keys = ON");
+    db.function("regexp", { deterministic: true }, regexp);
+    migrateSqlite(db, folder);
+    expect(schemaVersion(db)).toBe(6);
+    db.exec(`
+      INSERT INTO agents (id, name, slug) VALUES ('a1', 'Ada', 'ada');
+      INSERT INTO sessions (id, kind, agent_id) VALUES ('s1', 'chat', 'a1');
+      INSERT INTO sessions (id, kind, agent_id, parent_session_id, root_session_id, depth)
+        VALUES ('s2', 'chat', 'a1', 's1', 's1', 1);
+      INSERT INTO messages (id, session_id, seq, author_kind) VALUES ('m1', 's1', 1, 'owner');
+      INSERT INTO messages (id, session_id, seq, author_kind) VALUES ('m2', 's2', 2, 'agent');
+      INSERT INTO spend (id, kind, microusd, agent_id) VALUES ('p1', 'router', 5, 'a1');
+    `);
+
+    expect(migrateSqlite(db, SQLITE_SPACE_MIGRATIONS)).toBe(files.length - 6);
+    const all = (q: string) => db.prepare(q).all();
+    expect(all("SELECT id, parent_session_id AS p FROM sessions ORDER BY id")).toEqual([
+      { id: "s1", p: null },
+      { id: "s2", p: "s1" },
+    ]);
+    expect(all("SELECT id FROM messages ORDER BY id")).toEqual([{ id: "m1" }, { id: "m2" }]);
+    expect(all("SELECT id, kind FROM spend")).toEqual([{ id: "p1", kind: "router" }]);
+    // References still name `sessions`; foreign keys are on again and hold.
+    expect(all(`SELECT "table" AS t FROM pragma_foreign_key_list('messages')`)).toContainEqual({
+      t: "sessions",
+    });
+    expect(all("PRAGMA foreign_key_check")).toEqual([]);
+    expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    expect(db.prepare("PRAGMA legacy_alter_table").get()).toEqual({ legacy_alter_table: 0 });
+    expect(all("SELECT name FROM sqlite_master WHERE name LIKE '%_old'")).toEqual([]);
+    const indexes = all(
+      `SELECT name FROM sqlite_master
+        WHERE type = 'index' AND tbl_name = 'sessions' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+    );
+    expect(indexes).toEqual(
+      [
+        "sessions_activity_idx",
+        "sessions_agent_idx",
+        "sessions_parent_idx",
+        "sessions_thread_segment_uq",
+      ].map((name) => ({ name })),
+    );
+
+    // The new values pass their checks; others still fail. Deleting a session still cascades.
+    const run = (q: string) => () => db.exec(q);
+    run("INSERT INTO sessions (id, kind, agent_id) VALUES ('c1', 'call', 'a1')")();
+    run("INSERT INTO spend (id, kind, microusd, agent_id) VALUES ('p2', 'voice', 7, 'a1')")();
+    expect(run("INSERT INTO sessions (id, kind, agent_id) VALUES ('x', 'bogus', 'a1')")).toThrow(
+      /CHECK constraint failed/,
+    );
+    expect(run("INSERT INTO spend (id, kind, microusd) VALUES ('x', 'bogus', 1)")).toThrow(
+      /CHECK constraint failed/,
+    );
+    expect(
+      run("INSERT INTO messages (id, session_id, seq, author_kind) VALUES ('x', 'no', 3, 'owner')"),
+    ).toThrow(/FOREIGN KEY/);
+    db.exec("DELETE FROM sessions WHERE id = 's2'");
+    expect(all("SELECT id FROM messages ORDER BY id")).toEqual([{ id: "m1" }]);
+
+    // The agent's character and voice: null until set.
+    expect(
+      all("SELECT character_style AS s, character_look AS l, voice_id AS v FROM agents"),
+    ).toEqual([{ s: null, l: null, v: null }]);
     db.close();
   });
 });
