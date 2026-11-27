@@ -5,6 +5,8 @@
 // taken, and one comment on the pull request says why. The CI watch starts the waiting work again
 // once CI on that head runs: green fires the fix once (`ci_resumed`), red goes the `ci_failed`
 // way, once. Answers whose fix waited are held until then. Polvo's sandbox mode never waits.
+// A head whose workflow runs could not be read (`unknown`, issue #57) waits the same way, with
+// words of its own, and goes on once the runs are read.
 import { randomUUID } from "node:crypto";
 
 import { getGhDaily, getGhPr, insertGhQuestions, listGhQuestions, saveGhIdentity, seeGhPr, setGhPrCi, type GhRun } from "@polvo/db/github";
@@ -21,8 +23,8 @@ import {
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { CI_UNREADABLE_RETRY_MS } from "../src/ci.js";
-import { CI_PAUSED_TEXT, ciPausedMarker } from "../src/ci-pause.js";
-import { CI_NOT_RUN } from "../src/loop.js";
+import { CI_PAUSED_TEXT, CI_PAUSED_UNREAD, ciPausedMarker } from "../src/ci-pause.js";
+import { CI_NOT_RUN, CI_UNREAD, CI_UNREADABLE } from "../src/loop.js";
 import { buildNodes } from "../src/nodes.js";
 import { githubQueue } from "../src/queue.js";
 import { finishReview, startReview } from "../src/review.js";
@@ -389,5 +391,185 @@ describe.skipIf(!available)("fixes wait for GitHub CI that did not run", () => {
     later(CI_UNREADABLE_RETRY_MS);
     await t.poll();
     expect(t.of("base_sync").filter((f) => f.key.includes(":resume:"))).toHaveLength(1);
+  });
+  // Issue #57, review finding M1: a head whose workflow runs the token cannot read is `unknown`.
+  // Where GitHub CI checks what lands, a fix or sync of it would land with nothing checked and
+  // nothing seen, so it waits as on `not_run`.
+  const NEEDS_ACTIONS = `${CI_PAUSED_UNREAD} ${CI_UNREADABLE}`;
+  const NOT_READ = `${CI_PAUSED_UNREAD} ${CI_UNREAD}`;
+  const actions = (access: "none" | "read") => {
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: access };
+  };
+
+  it("CI gates, the workflow runs refused: the fix waits with nothing taken, says why once; Actions: Read granted and CI green, it resumes and lands", async () => {
+    await setup();
+    await repoHasCi();
+    const r = await review(findingsMessage([minor()]));
+    actions("none");
+    setRuns([green()]); // there, and unseen
+    const waited = await fix({ reviewId: r.id });
+    expect(waited).toMatchObject({ status: "succeeded", port: "not_fixed", output: { state: "skipped", reason: "ci_not_run" } });
+    expect(summary(waited)).toBe(NEEDS_ACTIONS);
+    expect(NEEDS_ACTIONS).toBe(
+      "Fixes are paused until CI on this commit can be read. The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has Actions: Read.",
+    );
+    await nothingTaken();
+    // Kept as the watch keeps it, read again in 15 minutes.
+    const row = (await pr())!;
+    expect(row).toMatchObject({ ciSha: HEAD, ciState: "unknown", ciUnread: [{ source: "workflow runs", denied: true, needs: "actions" }] });
+    expect(row.ciNextAt!.getTime() - row.ciCheckedAt!.getTime()).toBe(CI_UNREADABLE_RETRY_MS);
+    // One comment with the sentence, nothing of CI that did not run; no label.
+    expect(waitComments()).toHaveLength(1);
+    expect(waitComments()[0]!.body).toContain(NEEDS_ACTIONS);
+    expect(waitComments()[0]!.body).toContain("Once polvo can read CI on this commit, it goes on with the fix by itself.");
+    expect(waitComments()[0]!.body).not.toContain(CI_NOT_RUN);
+    expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
+    // A second fix of the head (now from the stored state) waits too and says nothing more.
+    const again = await fix({ reviewId: r.id });
+    expect(summary(again)).toBe(NEEDS_ACTIONS);
+    expect(waitComments()).toHaveLength(1);
+    await nothingTaken();
+    // The Review page: waiting on CI it cannot read, the fixes paused.
+    expect((await githubQueue(w.scope))[0]).toMatchObject({ kind: "loop", loop: { waitingOn: "ci", ci: CI_UNREADABLE, fixesPaused: true } });
+    // Still refused at the next read: nothing fires.
+    const t = trigger();
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(t.of("ci_resumed")).toHaveLength(0);
+    // The owner grants Actions: Read: the head is read green, the waiting fix fires once and lands.
+    actions("read");
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    const resumed = t.of("ci_resumed");
+    expect(resumed).toEqual([
+      expect.objectContaining({ key: `${REPO}#1@${HEAD}:resume:${(again as { output: GithubFixNodeOutput }).output.fixId}`, overlap: "allow" }),
+    ]);
+    expect(resumed[0]!.payload).toMatchObject({ event: "ci_resumed", headSha: HEAD, reviewId: r.id });
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(t.of("ci_resumed")).toHaveLength(1);
+    expect(t.of("ci_failed")).toHaveLength(0);
+    expect(await fix({ reviewId: resumed[0]!.payload.reviewId, headSha: HEAD })).toMatchObject({ output: { state: "fixed" } });
+    expect(w.workspaces.published).toEqual([expect.objectContaining({ mode: "land", expectHeadSha: HEAD })]);
+    expect((await githubQueue(w.scope))[0]?.loop?.fixesPaused ?? false).toBe(false);
+  });
+
+  it("the runs unread with no permission named (403 without the header, 404, a stored row): the fix waits and names none", async () => {
+    await setup();
+    await repoHasCi();
+    const r = await review(findingsMessage([minor()]));
+    setRuns([green()]);
+    // SSO or an IP allow list: GitHub refuses without saying which permission.
+    w.gh.state.failNext.push({ prefix: `/repos/${REPO}/actions/runs`, status: 403, count: 1 });
+    const out = await fix({ reviewId: r.id });
+    expect(out).toMatchObject({ output: { state: "skipped", reason: "ci_not_run" } });
+    expect(summary(out)).toBe(NOT_READ);
+    expect(NOT_READ).toBe(
+      "Fixes are paused until CI on this commit can be read. polvo could not read this commit's workflow runs. Check the bot token's access to this repository and its Actions permission. polvo reads again in 15 minutes.",
+    );
+    expect((await pr())!.ciUnread).toEqual([{ source: "workflow runs", denied: true }]);
+    expect(waitComments()[0]!.body).toContain(NOT_READ);
+    expect(waitComments()[0]!.body).not.toContain("Actions: Read");
+    // A 404 read by the fix itself (the watch last read the head pending).
+    await keepCi("pending");
+    w.gh.state.failNext.push({ prefix: `/repos/${REPO}/actions/runs`, status: 404, count: 1 });
+    expect(summary(await fix({ reviewId: r.id }))).toBe(NOT_READ);
+    expect((await pr())!.ciUnread).toEqual([{ source: "workflow runs", denied: false }]);
+    // What the watch stored before the proof was kept.
+    await setGhPrCi(w.space, REPO, 1, HEAD, { ciSha: HEAD, ciState: "unknown", ciUnread: [{ source: "workflow runs", denied: true }] });
+    expect(summary(await fix({ reviewId: r.id }))).toBe(NOT_READ);
+    await nothingTaken();
+    expect(waitComments()).toHaveLength(1);
+  });
+
+  it("the runs unread, not gated by CI: the fix runs on the repo's own checks in the sandbox", async () => {
+    await setup();
+    const r = await review(findingsMessage([minor()]));
+    actions("none");
+    await keepCi("unknown");
+    // The repo's CI was never seen (the token never read a run): the sandbox checks the fix.
+    expect(await fix({ reviewId: r.id })).toMatchObject({ output: { state: "fixed" } });
+    expect(w.sandbox.calls.length).toBeGreaterThan(0);
+    // Seen, but the automation checks in the sandbox, or lands nothing.
+    await repoHasCi();
+    const calls = w.sandbox.calls.length;
+    expect(await fix({ reviewId: r.id, checksMode: "sandbox" })).toMatchObject({ output: { state: "fixed" } });
+    expect(w.sandbox.calls.length).toBeGreaterThan(calls);
+    expect(waitComments()).toHaveLength(0);
+  });
+
+  it("the runs unread, then read red: the normal CI fix fires once and the waiting fix does not", async () => {
+    await setup();
+    await repoHasCi();
+    const r = await review(findingsMessage([minor()]));
+    actions("none");
+    setRuns([red()]);
+    expect(await fix({ reviewId: r.id })).toMatchObject({ output: { reason: "ci_not_run" } });
+    const t = trigger();
+    actions("read");
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(t.of("ci_failed")).toHaveLength(1);
+    expect(t.of("ci_failed")[0]!.payload).toMatchObject({ headSha: HEAD, reviewId: r.id });
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(t.of("ci_failed")).toHaveLength(1);
+    expect(t.of("ci_resumed")).toHaveLength(0);
+  });
+
+  it("answers whose fix waited are held while the runs cannot be read, and fire once they can", async () => {
+    await setup();
+    await repoHasCi();
+    const r = await review(findingsMessage([human()]));
+    const [q] = await insertGhQuestions(w.space, [{ fullName: REPO, prNumber: 1, reviewRunId: r.id, findingIndex: 0, state: "answered", answer: JSON.stringify([{ author: "owner", body: "Yes." }]), answeredAt: w.clock.now }]);
+    actions("none");
+    setRuns([green()]);
+    const t = trigger({ debounceMinutes: 3 });
+    later(4 * 60_000);
+    await t.poll();
+    expect(t.of("answered")).toHaveLength(1);
+    expect(await fix({ reviewId: r.id, findings: "answered", headSha: HEAD, questionIds: [q!.id] })).toMatchObject({ output: { reason: "ci_not_run" } });
+    for (let i = 0; i < 3; i++) {
+      later(4 * 60_000);
+      await t.poll();
+    }
+    expect(t.of("answered")).toHaveLength(1);
+    actions("read");
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll(); // the watch reads it green
+    await t.poll(); // the answers go
+    expect(t.of("answered")).toHaveLength(2);
+    expect(t.of("answered")[1]!.payload).toMatchObject({ questionIds: [q!.id], reviewId: r.id });
+  });
+
+  it("the base sync waits the same way on runs it cannot read: nothing pushed; read green, base_sync fires once", async () => {
+    await setup({ state: "behind" });
+    await repoHasCi();
+    actions("none");
+    setRuns([green()]);
+    const waited = await run<GithubSyncNodeOutput>(syncCtx());
+    expect(waited).toMatchObject({ output: { state: "skipped", reason: "ci_not_run" } });
+    expect(summary(waited)).toBe(NEEDS_ACTIONS);
+    expect(w.gh.state.writes.filter((x) => x.path.endsWith("/update-branch"))).toHaveLength(0);
+    expect(edits()).toHaveLength(0);
+    expect(w.workspaces.published).toHaveLength(0);
+    expect((await pr())!.syncs).toBe(0);
+    expect((await githubQueue(w.scope))[0]).toMatchObject({ kind: "loop", loop: { waitingOn: "ci", fixesPaused: true } });
+    const syncId = (waited as { output: GithubSyncNodeOutput }).output.syncId;
+    const t = trigger();
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(t.of("base_sync").filter((f) => f.key.includes(":resume:"))).toHaveLength(0);
+    actions("read");
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    const syncs = t.of("base_sync").filter((f) => f.key.includes(":resume:"));
+    expect(syncs).toEqual([expect.objectContaining({ key: `${REPO}#1@${HEAD}:base:${BASE}:resume:${syncId}` })]);
+    later(CI_UNREADABLE_RETRY_MS);
+    await t.poll();
+    expect(t.of("base_sync").filter((f) => f.key.includes(":resume:"))).toHaveLength(1);
+    // Not gated: the sync goes on.
+    await keepCi("unknown");
+    expect(await run<GithubSyncNodeOutput>(syncCtx({ checksMode: "sandbox" }))).toMatchObject({ output: { state: "fixed" } });
   });
 });

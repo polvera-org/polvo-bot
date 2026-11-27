@@ -242,6 +242,16 @@ describe("github entries", () => {
     expect(waitsOnOwner(paused)).toBe(true);
     // Nothing waited (a clean review): CI alone is said.
     expect(loop(false).details.map((d) => d.label)).not.toContain("Fixes");
+    // On a head whose workflow runs could not be read, CI may have run: the words say read, not run.
+    const unread = githubEntry(
+      item({
+        kind: "loop",
+        loop: { waitingOn: "ci", round: { used: 0, of: 3 }, tries: null, ci: "polvo could not read this commit's workflow runs.", lastStop: null, fixesPaused: true },
+        ci: { state: "unknown", unread: [{ source: "workflow runs", denied: false }] },
+      }),
+      null,
+    );
+    expect(unread.details).toContainEqual({ label: "Fixes", value: "Fixes are paused until CI on this commit can be read." });
     // Answers whose fix waits for CI go on by themselves once it runs.
     const answered = githubEntry(item({ kind: "answered", count: 1, reason: "ci_not_run", message: `Fixes are paused until CI runs. ${notRun}` }), null);
     expect(answered.asks).toContain("starts it again by itself");

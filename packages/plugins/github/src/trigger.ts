@@ -11,7 +11,7 @@
 // for a clean review of that head; red re-runs the failed jobs once (Actions write) and, still red,
 // fires `ci_failed` once per head for automations that list it; CI GitHub never started (`not_run`)
 // is read again slowly, with no re-run and no firing. Where a fix or sync of the head waited for CI
-// that did not run (`ci_not_run`, `ci-pause.ts`), CI turning green (or none) fires that work again
+// that did not run or could not be read (`ci_not_run`, `ci-pause.ts`), CI turning green (or none) fires that work again
 // once (`ci_resumed` for the fix, `base_sync` for the sync); red goes the `ci_failed` way. The base
 // watch (design §4.2): with `base_sync` in its events, a new head that is behind its base (where branch protection wants it
 // up to date) or conflicts with it fires `base_sync` instead of the review, once per head and base;
@@ -375,7 +375,8 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
     if (ci.state === "unknown") {
       // Not pending: the workflow runs could not be read (`unread` says whether GitHub refused
       // them, and whether it named Actions). Said in the log and on the loop entry; read again slowly. Never ready, fixed or
-      // re-run, whatever the statuses say.
+      // re-run, whatever the statuses say; where GitHub CI checks the fixes, a fix or sync of
+      // the head waits too (`ci-pause.ts`).
       s.ctx.log.warn(
         { repo: pr.fullName, pr: pr.number, sha: head, unreadable: ci.unreadable ?? [], unread: ci.unread ?? [] },
         "github: CI unreadable, the review loop waits for this head: its workflow runs could not be read; read again later",

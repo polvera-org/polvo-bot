@@ -93,6 +93,11 @@ describe("loopOf: what the loop waits on, first match wins", () => {
     // CI ran since, or a new head came: nothing is paused any more.
     expect(loopOf(pr({ ciState: "green" }), [waiting("fix")], []).fixesPaused).toBe(false);
     expect(loopOf(pr({ ciState: "not_run", ciSha: "b".repeat(40) }), [waiting("fix")], []).fixesPaused).toBe(false);
+    // The same on a head whose workflow runs could not be read: the entry waits on CI, fixes paused.
+    for (const kind of ["fix", "sync"] as const)
+      expect(loopOf(pr({ ciState: "unknown" }), [waiting(kind), run({ headSha: HEAD })], [])).toMatchObject({ waitingOn: "ci", ci: CI_UNREAD, fixesPaused: true, lastStop: null });
+    expect(loopOf(pr({ ciState: "unknown" }), [run({ headSha: HEAD })], []).fixesPaused).toBe(false);
+    expect(loopOf(pr({ ciState: "unknown", ciSha: "b".repeat(40) }), [waiting("fix")], []).fixesPaused).toBe(false);
     // A clean review, nothing waited: CI alone holds it.
     expect(loopOf(pr({ ciState: "not_run" }), [run({ headSha: HEAD })], []).fixesPaused).toBe(false);
     // The resumed fix runs: the loop waits on it.

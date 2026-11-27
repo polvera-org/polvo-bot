@@ -75,8 +75,10 @@ export const githubConnectionSchema = z.object({
   /**
    * What the review loop needs and the token is known to lack (Actions read, learned from a 403).
    * Not part of `status`: the token still works for chat tools and Work. While it is not empty the
-   * loop holds every pull request: it calls none ready and starts no fix. Empty when the
-   * permission is there or was never probed.
+   * loop holds every pull request: it calls none ready, starts no CI fix and re-runs no job. Where
+   * GitHub CI checks the fixes, a fix of the review's findings and a base sync wait too; elsewhere
+   * they run on the repository's own checks in the sandbox. Empty when the permission is there or
+   * was never probed.
    */
   loopMissing: z.array(githubScopeSchema),
   /** From `github-authentication-token-expiration`. Null: never expires, or not known. */

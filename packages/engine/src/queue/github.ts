@@ -62,12 +62,14 @@ export interface GithubLoop {
   tries: { k: number; of: number | null } | null;
   ci: string | null;
   lastStop: { reason: string | null; message: string | null; at: Date } | null;
-  /** A fix or base sync of the head waits for GitHub CI, which GitHub did not start. */
+  /** A fix or base sync of the head waits for GitHub CI, which GitHub did not start or the plugin could not read. */
   fixesPaused?: boolean;
 }
 
 /** A fix or sync that waits for GitHub CI to run (the plugin's `CI_PAUSED`). */
 export const FIXES_PAUSED_WORDS = "Fixes are paused until CI runs.";
+/** The same on a head whose workflow runs could not be read (the plugin's `CI_PAUSED_UNREAD`). */
+export const FIXES_PAUSED_UNREAD_WORDS = "Fixes are paused until CI on this commit can be read.";
 
 const WAIT_WORDS: Record<GithubLoop["waitingOn"], string> = {
   sync: "Merging its base",
@@ -86,7 +88,8 @@ const plainReason = (reason: string | null): string => {
   return words ? words[0]!.toUpperCase() + words.slice(1) : "";
 };
 
-function loopDetails(l: GithubLoop | undefined): { label: string; value: string }[] {
+/** `unread`: CI on the head could not be read (the plugin's `unknown`). */
+function loopDetails(l: GithubLoop | undefined, unread = false): { label: string; value: string }[] {
   if (!l) return [];
   const of = (n: number | null) => (n === null ? "" : ` of ${n}`);
   // The stop's own sentence. Its reason is a code for the ledger, shown (in plain words) only
@@ -97,7 +100,7 @@ function loopDetails(l: GithubLoop | undefined): { label: string; value: string 
     { label: "Round", value: `${l.round.used}${of(l.round.of)}` },
     ...(l.tries ? [{ label: "Try", value: `${l.tries.k}${of(l.tries.of)}` }] : []),
     ...detail("CI", l.ci),
-    ...(l.fixesPaused ? [{ label: "Fixes", value: FIXES_PAUSED_WORDS }] : []),
+    ...(l.fixesPaused ? [{ label: "Fixes", value: unread ? FIXES_PAUSED_UNREAD_WORDS : FIXES_PAUSED_WORDS }] : []),
     ...detail("Last stop", stop),
   ];
 }
@@ -209,8 +212,9 @@ const detail = (label: string, value: string | null | undefined) => (value ? [{ 
 
 /**
  * A loop held because GitHub refused the head's workflow runs and named Actions as what they need
- * (the plugin's CI state `unknown`, issue #57): the loop calls nothing ready until the token has
- * Actions: Read.
+ * (the plugin's CI state `unknown`, issue #57): until the token has Actions: Read the loop calls
+ * nothing ready, starts no CI fix, and, where GitHub CI checks the fixes, holds the fixes and base
+ * syncs (elsewhere they run on the repository's own checks in the sandbox).
  */
 export const LOOP_NEEDS_ACTIONS_WORDS =
   "Polvo is waiting: it cannot see whether CI ran on this pull request until the GitHub token has Actions: Read. Give the token that permission on GitHub, then check the connection again in Settings.";
@@ -306,7 +310,7 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
             : heldUnread(i)
               ? LOOP_CI_UNREAD_WORDS
               : "Polvo is still working on this pull request. Nothing to do yet.",
-        details: [...loopDetails(i.loop), repo, ...pr],
+        details: [...loopDetails(i.loop, i.ci?.state === "unknown"), repo, ...pr],
         problem: null,
       };
     }

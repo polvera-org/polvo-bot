@@ -16,7 +16,7 @@ export interface LoopState {
   ci: string | null;
   /** The newest run that stopped short: escalated, failed, or a review skip the owner must act on. */
   lastStop: { reason: string | null; message: string | null; at: Date } | null;
-  /** A fix or base sync of the head waits for GitHub CI, which GitHub did not start (`ci_not_run`). */
+  /** A fix or base sync of the head waits for GitHub CI, which GitHub did not start or polvo could not read (`ci_not_run`). */
   fixesPaused: boolean;
 }
 
@@ -66,7 +66,8 @@ const live = (r: GhRun) => r.state === "queued" || r.state === "running";
  * is raised elsewhere), `paused` (the owner's own switch), `stale_head` (a newer head comes),
  * `duplicate` (the head's earlier outcome stands), `own_commit` (polvo's own head), `draft` (the
  * PR's author marks it ready, and that fires a review). A fix or sync skipped `ci_not_run` is no
- * review skip: it waits for CI, and the entry waits on the owner through CI itself (`ciStuck`).
+ * review skip: it waits for CI, and the entry waits on the owner through CI itself (`ciStuck`, or
+ * CI that could not be read).
  */
 export const OWNER_SKIPS: ReadonlySet<string> = new Set(["too_large", "pr_cap"]);
 
@@ -87,9 +88,12 @@ const notRun = (pr: GhPr) => pr.ciState === "not_run" && pr.ciSha === pr.headSha
  */
 const ciStuck = (pr: GhPr) => notRun(pr) || (pr.ciState === "red" && pr.ciFiredSha === pr.headSha);
 
-/** The head's newest fix or sync waits for CI that GitHub did not start on it (`ci-pause.ts`). */
+/** The head's workflow runs could not be read (`unknown`): read on this very head, as `notRun`. */
+const unreadHead = (pr: GhPr) => pr.ciState === "unknown" && pr.ciSha === pr.headSha;
+
+/** The head's newest fix or sync waits for CI that GitHub did not start on it, or that could not be read (`ci-pause.ts`). */
 const paused = (pr: GhPr, runs: GhRun[]) =>
-  notRun(pr) && runs.find((r) => (r.kind === "fix" || r.kind === "sync") && r.headSha === pr.headSha)?.reason === "ci_not_run";
+  (notRun(pr) || unreadHead(pr)) && runs.find((r) => (r.kind === "fix" || r.kind === "sync") && r.headSha === pr.headSha)?.reason === "ci_not_run";
 
 /**
  * `runs` newest first. Precedence: running sync → sync; running review → review; running fix →
