@@ -141,7 +141,7 @@ steps:
     title: "Phase 3 on the server: a run of each harness in a sandbox. From inside: another agent's memory folder does not exist, _shared is writable, an address outside the forwards is refused, file owners match users. Memory and time per harness measured; the variable switched back and a run works"
     depends_on: ["same-path"]
     artifacts: ["docs/research/sandcrab-service.md"]
-    status: doing
+    status: done
 
   - id: docs
     phase: document
@@ -149,4 +149,4 @@ steps:
     title: "Docs: security.md, architecture.md, deploy/workspace/README.md, CHANGELOG: the new walls and what they do not give (shared kernel, shared home, checks still outside until the next flow)"
     depends_on: ["runs-live"]
     artifacts: ["docs/security.md", "docs/architecture.md", "deploy/workspace/README.md", "CHANGELOG.md"]
-    status: todo
+    status: doing
