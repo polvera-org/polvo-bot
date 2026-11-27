@@ -17,6 +17,7 @@ import { rid } from "../src/mock/fixtures/chat";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { T, type RunRow, type SpaceRow } from "../src/mock/types";
 import { MemorySheet } from "../src/routes/chat/Memory";
+import { fileVerb } from "../src/routes/chat/words";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
 import { renderApp, startMockServer } from "./helpers";
@@ -60,9 +61,11 @@ describe("memory words", () => {
     expect(memoryRefusalOf(err({ reason: "memory_undone" }, 403))).toBeNull();
     expect(memoryRefusalOf(new Error("x"))).toBeNull();
     expect(refusalWords({ reason: "memory_conflict", files: ["MEMORY.md"] })).toBe(
-      "The memory changed since in the same places, so this can't be undone cleanly: MEMORY.md. Nothing was changed.",
+      "The same lines were changed again later, so this can't be undone cleanly: MEMORY.md. Nothing was changed.",
     );
     expect(refusalWords({ reason: "memory_unchanged" })).toMatch(/nothing to undo/);
+    // A file that became a link (or the other way round), in plain words.
+    expect(fileVerb("type_changed")).toBe("Replaced");
   });
 });
 
@@ -150,12 +153,17 @@ describe("the memory sheet", () => {
     const rows = await files();
     expect(rows).toHaveLength(5);
     const dialog = screen.getByRole("dialog", { name: "Memory" });
-    expect(dialog).toHaveTextContent("7 files in Lesson Writer's memory.");
+    expect(dialog).toHaveTextContent("This run changed 7 files in Lesson Writer's memory.");
     // The first file with lines is open; its lines are the diff.
     expect(rows[0]).toHaveTextContent("Edited");
     expect(rows[0]).toHaveTextContent("+2 −1");
     const added = [...rows[0]!.querySelectorAll(".diff__line--add")].map((l) => l.textContent);
     expect(added.some((t) => t?.includes("three beats at most"))).toBe(true);
+    // git's header lines are not lines added or removed.
+    const removed = [...rows[0]!.querySelectorAll(".diff__line--del")].map((l) => l.textContent);
+    expect(added.some((t) => t?.startsWith("+++ "))).toBe(false);
+    expect(removed.some((t) => t?.startsWith("--- "))).toBe(false);
+    expect(removed.some((t) => t?.includes("about 20 minutes"))).toBe(true);
     expect(rows[1]).toHaveTextContent("New");
     expect(rows[1]!.querySelector("pre")).toBeNull();
     // Not every file is listed: it says so.

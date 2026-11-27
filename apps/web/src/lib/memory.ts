@@ -28,7 +28,7 @@ export function refusalWords(r: MemoryRefusal): string {
       return "The memory is already as it was before this run. There is nothing to undo.";
     case "memory_conflict":
       return r.files.length > 0
-        ? `The memory changed since in the same places, so this can't be undone cleanly: ${r.files.join(", ")}. Nothing was changed.`
-        : "The memory changed since in the same places, so this can't be undone cleanly. Nothing was changed.";
+        ? `The same lines were changed again later, so this can't be undone cleanly: ${r.files.join(", ")}. Nothing was changed.`
+        : "The same lines were changed again later, so this can't be undone cleanly. Nothing was changed.";
   }
 }
