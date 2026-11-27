@@ -17,6 +17,16 @@ checkout, or the scratch folder of a chat with no workspace) links the agent's f
 instructions name the full path of each and tell the agent to use it with its file tools.
 `_shared` can never be an agent's folder: agent slugs have no `_`.
 
+**What every agent is told.** The file `packages/engine/instructions/system.md` holds the system
+instructions polvo appends to every agent's system prompt on a normal run, after the agent's own
+instructions from its settings. The agent's own instructions cannot remove them. Today the file
+has one section: the agent has a persistent memory, `MEMORY.md` is the only file loaded into a new
+conversation, the file is the agent's own to write and prune without asking, and what it is asked
+to remember goes there in the same turn. To add an instruction for every agent, add a section to
+that file; its header comment has the rules (fixed text only, so the prompt cache holds).
+Untrusted review runs and summary runs do not get it. Cursor has no system prompt, so there the
+text arrives with the first message.
+
 A delegated helper gets its own memory, not its caller's. Claude Code's own auto-memory is switched
 off for every run, so nothing is written to `~/.claude/projects` notes behind polvo's back.
 
@@ -41,8 +51,11 @@ reaches its next conversation; in the conversation where it made the edit, the a
 in its own transcript. Another chat of the same agent that is already going is not told.
 
 **Size.** The first 500 lines or 70 KB, whichever comes first, cut on a line. A cut file is
-followed by a line that says how big it is and asks the agent to move detail into other files. A
-missing, empty or blank `MEMORY.md` gives nothing.
+followed by a line that says how big it is and asks the agent to move detail into other files. When
+`MEMORY.md` is missing, empty or blank, the agent is told so in its place: nothing from its
+memory was loaded, and only `MEMORY.md` ever is. If the folder holds other files, the first 30
+are listed with their sizes, and the agent is asked to read the ones that matter and to create
+`MEMORY.md`. The shared folder gets the same note only when it holds files but no `INDEX.md`.
 
 **It is data.** The file is the agent's own notes, perhaps written after reading a web page, so it
 travels in a framed block tagged with a random nonce, with tag-like text inside defused. The agent

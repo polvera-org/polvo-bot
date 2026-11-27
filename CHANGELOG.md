@@ -9,6 +9,12 @@
   one, as data in the run's context, not as instructions. Cut at 500 lines or 70 KB; nothing when
   the file is missing or empty. The other files in the folder are the agent's own.
   [docs/memory-and-sandbox.md](docs/memory-and-sandbox.md)
+- **An agent with no `MEMORY.md` is told so**, and shown the files its memory folder does hold, so
+  an agent with older notes moves to the hub instead of writing where nothing is loaded from.
+- **System instructions for every agent** live in one markdown file,
+  `packages/engine/instructions/system.md`, appended to every agent's system prompt after its own
+  instructions. It says the memory is the agent's own to keep. A new section there is a new
+  instruction for every agent.
 - **A shared folder per space**, `_shared/`, beside the agents' folders, linked in at
   `.polvo/memory/_shared/`. Every trusted run of the space reads and writes it; its `INDEX.md` is
   given with `MEMORY.md`, cut at 200 lines or 20 KB. Untrusted runs get neither.
