@@ -235,6 +235,13 @@ does not provide them.
 
 ## Prerequisites on the Sandcrab side
 
+> **Status, 2026-11-26.** Sandcrab has since shipped a host server and a TypeScript SDK. Items 1
+> and 2 below are met, and so is every smaller gap of item 3 except the template, which is polvo
+> work. Decision 7's "a Rust SDK and a one-shot CLI today" and decision 8's spike are settled the
+> same way: polvo talks to a host daemon over a Unix socket; Docker on Linux, libkrun on a Mac.
+> The text below is kept as it was written. The current state, with evidence, is in
+> [`sandcrab-adoption.design.md`](sandcrab-adoption.design.md).
+
 Polvo moves to Sandcrab only after these exist. None of them is polvo work.
 
 1. **A TypeScript SDK.** Today there is a Rust SDK (`sandcrab:crates/sandcrab-sdk`) and a CLI
