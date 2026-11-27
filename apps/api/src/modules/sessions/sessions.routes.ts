@@ -51,7 +51,9 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     async (req) => {
       const pending = await pendingSessions(engine, spaceOf(req));
       const space = spaceOf(req);
-      const rows = await listSessions(space, { includeArchived: req.query.archived === "true", limit: 200 });
+      // Voice calls have a list of their own (the calls routes); work handed off from a call has
+      // a parent session, so it is not top-level either.
+      const rows = await listSessions(space, { includeArchived: req.query.archived === "true", excludeKinds: ["call"], limit: 200 });
       const items = [];
       for (const s of rows) {
         if (!s.agentId) continue;

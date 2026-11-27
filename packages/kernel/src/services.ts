@@ -71,6 +71,13 @@ export interface StartRunInput {
   threadId?: string;
   /** Follow-up in exactly this session (segment) when set. */
   sessionId?: string;
+  /**
+   * A new session under this one (outside any thread), as work handed off from a voice call:
+   * the new session's parent, its root taken from it, one level deeper, in a folder of its own.
+   * The session must be the same agent's; it need not have a live run. Exclusive with
+   * `threadId`, `sessionId` and `checkout`.
+   */
+  parentSessionId?: string;
   /** Null = scratch. Ignored on a follow-up. */
   workspaceId?: string | null;
   harness?: string;
@@ -219,8 +226,30 @@ export interface StartSegmentInput {
   summary?: string;
 }
 
+/** The harness label of a call session. Not a registered harness, so no run starts in one. */
+export const CALL_HARNESS = "polvo-voice";
+
+/** Who a voice call is with, and who placed it. */
+export interface CallStart {
+  agentId: string;
+  /** The signed-in owner who placed the call: the session's origin. */
+  userId: string;
+}
+
 export interface SessionService {
+  /**
+   * Adds a message to any session (a thread's segment, or a call's transcript). With an
+   * `idempotencyKey` a repeat writes nothing and returns the first message.
+   */
   post(space: SpaceRef, sessionId: string, msg: PostMessage): Promise<{ messageId: string }>;
+  /**
+   * A voice call's session (voice design 7): kind `call`, harness label `polvo-voice`, outside
+   * any thread, with the owner as its origin. No run ever starts in it: `polvo-voice` is not a
+   * registered harness. Work handed off from the call is a run with `parentSessionId` set to it.
+   */
+  createCall(space: SpaceRef, input: CallStart): Promise<{ sessionId: string }>;
+  /** Hang-up: sets the call session's end time. A second call changes nothing. */
+  endCall(space: SpaceRef, sessionId: string): Promise<void>;
   /** The routine's own thread, created on first use (AUTO-14). */
   routineThread(space: SpaceRef, automationId: string): Promise<ThreadRef>;
   /** The one thread the owner has with this agent in the space, created on first use. */

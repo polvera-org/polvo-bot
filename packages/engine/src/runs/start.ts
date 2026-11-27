@@ -1,6 +1,6 @@
 // Starting a run: the checks before its session exists, the session outside a thread (a delegated
-// child, an automation node's own), and the untrusted profile's pinned checkout. Every path ends in
-// `startInSession` (start-session.ts).
+// child, an automation node's own, work handed off from a call), and the untrusted profile's
+// pinned checkout. Every path ends in `startInSession` (start-session.ts).
 import type { Origin, SpaceRef, StartRunInput, StartedRun } from "@polvo/kernel";
 import {
   createSession,
@@ -86,6 +86,11 @@ export function createStartOps(
     if (c.state.shuttingDown) throw new EngineError("shutting_down", "The app is shutting down.");
     if (input.threadId && input.sessionId)
       throw new EngineError("invalid", "Pass a thread or a session, not both.");
+    if (input.parentSessionId && (input.threadId || input.sessionId || internal.parent))
+      throw new EngineError(
+        "invalid",
+        "Work under a session starts a session of its own: pass no thread, session or parent run.",
+      );
     if (input.idempotencyKey) {
       const key = input.idempotencyKey;
       const dup = await getRunByIdempotencyKey(space, key);
@@ -114,14 +119,18 @@ export function createStartOps(
       return c.ops.startInSession(space, session, p, internal);
     }
 
-    // A session outside any thread: a delegated child, or an automation node's own session.
+    // A session outside any thread: a delegated child, an automation node's own session, or work
+    // handed off from a call (`parentSessionId`: a parent session with no live run behind it).
     const agent = await getAgent(space, input.agentId);
     if (!agent || agent.deletedAt)
       throw new EngineError("agent_unavailable", "That agent does not exist.");
     // Before its session is made: a refused start leaves nothing behind.
     if (agent.pausedAt) throw pausedError(agent.name);
     const parent = internal.parent;
-    const parentSession = parent ? await getSession(space, parent.sessionId) : null;
+    const under = input.parentSessionId
+      ? await parentSessionOf(space, input.parentSessionId, agent.id)
+      : null;
+    const parentSession = parent ? await getSession(space, parent.sessionId) : under;
     const share = !!(parent && internal.shareParentWorkdir && parentSession);
     const session = await (async () => {
       const created = await createSession(space, {
@@ -133,9 +142,9 @@ export function createStartOps(
           : input.workspaceId !== undefined
             ? input.workspaceId
             : agent.defaultWorkspaceId,
-        parentSessionId: parent?.sessionId ?? null,
+        parentSessionId: parent?.sessionId ?? under?.id ?? null,
         rootSessionId: parentSession ? (parentSession.rootSessionId ?? parentSession.id) : null,
-        depth: parent ? parent.depth + 1 : 0,
+        depth: parent ? parent.depth + 1 : under ? under.depth + 1 : 0,
         originKind: input.origin.kind,
         originRef: input.origin,
         automationId: input.origin.kind === "automation" ? input.origin.automationId : null,
@@ -155,6 +164,22 @@ export function createStartOps(
   }
 
   /**
+   * The session `parentSessionId` names, for a run started under it. It must exist in this space
+   * (another space's session is not found) and be the same agent's.
+   */
+  async function parentSessionOf(
+    space: SpaceRef,
+    id: string,
+    agentId: string,
+  ): Promise<Session> {
+    const session = await getSession(space, id);
+    if (!session) throw new EngineError("not_found", "That parent session does not exist.");
+    if (session.agentId !== agentId)
+      throw new EngineError("invalid", "That parent session belongs to another agent.");
+    return session;
+  }
+
+  /**
    * Profile "untrusted" (design §6.1, enforced here and in the harness, never by a prompt): a
    * harness that implements it, a fresh pinned checkout, a session of its own that takes no
    * second run. Refuses rather than degrades. A refused start leaves nothing behind.
@@ -170,7 +195,12 @@ export function createStartOps(
     const pin = input.checkout;
     if (!pin)
       throw new EngineError("invalid", 'An "untrusted" run needs a pinned checkout to work in.');
-    if (input.threadId || input.sessionId || input.workspaceId !== undefined)
+    if (
+      input.threadId ||
+      input.sessionId ||
+      input.parentSessionId ||
+      input.workspaceId !== undefined
+    )
       throw new EngineError(
         "invalid",
         "A pinned checkout cannot be combined with a thread, a session or a workspace.",

@@ -27,6 +27,7 @@ import {
   type AuditLog,
   type BudgetCap,
   type BudgetService,
+  type CallStart,
   type ChannelIntake,
   type PostMessage,
   type Redactor,
@@ -310,6 +311,8 @@ function createFakeApprovals(events?: EventBus): FakeApprovals {
 export interface FakeSessions extends SessionService {
   /** Every posted message, in order. A repeat with a known idempotency key is not added again. */
   messages: { space: SpaceRef; sessionId: string; messageId: string; msg: PostMessage }[];
+  /** Every call session made, in order; `endedAt` is set by `endCall`. */
+  calls: { spaceId: string; sessionId: string; agentId: string; userId: string; endedAt: string | null }[];
   /** Every segment of every thread, in creation order. */
   segments: FakeSegment[];
   /** The current segment of a thread. */
@@ -318,6 +321,7 @@ export interface FakeSessions extends SessionService {
 
 function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessions {
   const messages: FakeSessions["messages"] = [];
+  const calls: FakeSessions["calls"] = [];
   const byKey = new Map<string, string>();
   const threadOf = (space: SpaceRef, owner: string): ThreadRef => {
     const k = `${space.id}:${owner}`;
@@ -327,6 +331,7 @@ function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessio
   };
   return {
     messages,
+    calls,
     segments: threads.segments,
     current: (threadId) => threads.current(threadId),
     post(space, sessionId, msg) {
@@ -342,6 +347,17 @@ function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessio
         threadId: threads.ofSession(sessionId)?.threadId ?? null,
       });
       return Promise.resolve({ messageId });
+    },
+    createCall(space, input: CallStart) {
+      const sessionId = randomUUID();
+      calls.push({ spaceId: space.id, sessionId, ...input, endedAt: null });
+      return Promise.resolve({ sessionId });
+    },
+    endCall(space, sessionId) {
+      const call = calls.find((c) => c.spaceId === space.id && c.sessionId === sessionId);
+      if (!call) return Promise.reject(new Error(`fake sessions: unknown call ${sessionId}`));
+      call.endedAt ??= now();
+      return Promise.resolve();
     },
     routineThread: (space, automationId) =>
       Promise.resolve(threadOf(space, `automation:${automationId}`)),

@@ -7,7 +7,7 @@
 import type { SpaceRef } from "../db.js";
 import { getAgent } from "../repos/agents.js";
 import type { Agent } from "../repos/agents.js";
-import type { Session, Thread } from "../repos/conversation-rows.js";
+import type { Message, Run, Session, Thread } from "../repos/conversation-rows.js";
 import {
   createCredential,
   getCredential,
@@ -22,10 +22,14 @@ import type {
   CredentialPatch,
   CredentialSecret,
 } from "../repos/credentials.js";
+import { listSessionMessages } from "../repos/messages.js";
+import { listSessionRuns } from "../repos/runs.js";
 import {
   deleteSessionWorkspace,
   getSession,
   getSessionWorkspace,
+  listChildSessions,
+  listSessionTree,
   moveSessionWorkspaces,
   updateSession,
 } from "../repos/sessions.js";
@@ -34,6 +38,7 @@ import {
   countOpenChildrenOf,
   createThread,
   deleteChats,
+  deleteSessionTree,
   ensureCurrentSegment,
   getThread,
   listChatSessions,
@@ -46,7 +51,7 @@ import type { SessionChanges, ThreadOrigin } from "../types.js";
 import type { Workspace } from "../repos/workspaces.js";
 import { isUniqueViolation } from "../errors.js";
 import { PROPOSAL_LIVE_UQ } from "../repos/proposals.js";
-import { inSpaceTx } from "../scope.js";
+import { inSpaceTx, onSpace } from "../scope.js";
 
 // ── Credentials ────────────────────────────────────────────────────────────
 
@@ -214,6 +219,81 @@ export function deleteChatThread(
     });
     const removed = await deleteChats(db, tree, sessions);
     return { ...removed, tree, sessions };
+  });
+}
+
+// ── Calls ──────────────────────────────────────────────────────────────────
+
+/** What `deleteCallSession`'s guard sees before anything is deleted. */
+export interface CallDeleteFacts {
+  call: Session;
+  /** The call session first, then every session handed off from it, at any depth. */
+  sessions: Session[];
+  /** A queued or running run in any of them, or null. */
+  activeRunId: string | null;
+}
+
+/** What a deleted call left on disk to remove: its sessions' folders and its run ids. */
+export interface DeletedCall extends DeletedChats {
+  /** The call session and the sessions under it, as they were before the delete. */
+  sessions: Session[];
+}
+
+/**
+ * Deletes a voice call (a session of kind `call`) and the sessions handed off from it (their
+ * `root_session_id` names it), in one transaction (`deleteSessionTree`): the walk chat deletion
+ * does from a chat's segments, started from the call. `guard` runs first, on the facts read in
+ * the transaction; it throws to refuse, and then nothing is deleted. Null: no such call.
+ */
+export function deleteCallSession(
+  space: SpaceRef,
+  sessionId: string,
+  guard: (facts: CallDeleteFacts) => void,
+): Promise<DeletedCall | null> {
+  return inSpaceTx(space, async (db) => {
+    const sessions = await listSessionTree(db, sessionId);
+    const call = sessions[0];
+    if (!call || call.kind !== "call") return null;
+    guard({
+      call,
+      sessions,
+      activeRunId: await activeRunOfSessions(
+        db,
+        sessions.map((s) => s.id),
+      ),
+    });
+    const removed = await deleteSessionTree(db, sessions, `call:${call.id}`);
+    return { ...removed, sessions };
+  });
+}
+
+/** A session handed off from a call, with its latest run (null before its first run exists). */
+export interface CallChild {
+  session: Session;
+  run: Run | null;
+}
+
+/** One call: its session, its transcript and the work handed off from it. */
+export interface CallDetail {
+  session: Session;
+  /** The call's messages in transcript order. */
+  messages: Message[];
+  /** The sessions started from the call (`parent_session_id`), oldest first. */
+  children: CallChild[];
+}
+
+/** A call with its messages and its child sessions with their runs. Null: no such call. */
+export function readCallSession(space: SpaceRef, sessionId: string): Promise<CallDetail | null> {
+  return onSpace(space, async (db) => {
+    const session = await getSession(db, sessionId);
+    if (!session || session.kind !== "call") return null;
+    const messages = await listSessionMessages(db, session.id);
+    const children: CallChild[] = [];
+    for (const child of await listChildSessions(db, session.id)) {
+      const runs = await listSessionRuns(db, child.id);
+      children.push({ session: child, run: runs.at(-1) ?? null });
+    }
+    return { session, messages, children };
   });
 }
 

@@ -25,6 +25,7 @@
 //   types.ts      public types and constants      messages.ts   send, queue, drain
 //   segments.ts   next segment, /clear, /compact  compaction.ts compaction by the engine
 //   handover.ts   harness or model switch, runs   chats.ts      create, rename, archive, delete
+//                                                               (a chat, or a voice call)
 import type { SpaceRef, ThreadRef } from "@polvo/kernel";
 import {
   ensureCurrentSegment,
@@ -41,7 +42,7 @@ import { KeyedMutex } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
 import { Tasks } from "../core/util.js";
-import { archive, create, remove, rename, unarchive } from "./chats.js";
+import { archive, create, remove, removeCall, rename, unarchive } from "./chats.js";
 import { afterRun, beforeRunEnds, compactSegment } from "./compaction.js";
 import type { ThreadsCtx, ThreadsOps } from "./ctx.js";
 import { key, refOf, threadOf } from "./ctx.js";
@@ -130,6 +131,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     archive: (space, threadId, o) => archive(c, space, threadId, o),
     unarchive: (space, threadId) => unarchive(c, space, threadId),
     delete: (space, threadId, o) => remove(c, space, threadId, o),
+    deleteCall: (space, sessionId, o) => removeCall(c, space, sessionId, o),
     onIdle(fn) {
       c.idleListeners.add(fn);
       return { dispose: () => void c.idleListeners.delete(fn) };
