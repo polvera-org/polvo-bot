@@ -65,6 +65,7 @@ import {
 import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { BarContext } from "../../layout/barSlot";
+import { CallButton } from "../call/CallButton";
 import { OpenChatsButton } from "../../layout/OpenChatsMenu";
 import { RoutineMark } from "../../components/RoutineMark";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
@@ -703,6 +704,17 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const name = routine ? thread.title : look.name;
   const chatTitle = !isMain && !routine && !gone ? thread.title : null;
   const toParent = () => void navigate(`/chat/${thread.parentThreadId ?? ""}`);
+  // The Call button (`routes/call`): shown while calls are on, for an agent that takes a call.
+  const callButton =
+    thread.agentId && agent ? (
+      <CallButton
+        className="on-band"
+        agentId={thread.agentId}
+        agentName={look.name}
+        threadId={threadId}
+        callable={!routine && !gone && !archived && !pausedNow && agent.directChat}
+      />
+    ) : null;
 
   // The "…" menu, built once: in the top bar on wide screens, in the header on a phone.
   const moreMenu =
@@ -844,6 +856,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       }}
       actions={
         <>
+          {callButton}
           <OpenChatsButton />
           {moreMenu}
         </>
@@ -970,6 +983,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
             <ParentLink name={parentName(parent, asker?.name)} onClick={toParent} />
           ) : null}
           <ThreadStatus status={status} />
+          {callButton}
           {moreMenu}
         </BarContext>
       )}

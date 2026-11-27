@@ -1,0 +1,180 @@
+/* The call screen (DESIGN.md beside this file). Tokens only; printed on the page, nothing boxed
+   but the cards the agent puts on screen. Sky is the conversation, flame the one way out. */
+
+.call-screen__live {
+  display: grid;
+  gap: var(--polvo-space-5);
+  min-width: 0;
+  padding-bottom: var(--polvo-space-5);
+}
+
+/* The agent, large, with what it is doing under it. */
+.call-screen__stage {
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-3);
+  padding-top: var(--polvo-space-5);
+}
+.call-character {
+  width: min(280px, 60vw);
+  aspect-ratio: 1;
+  position: relative;
+}
+.call-character > canvas,
+.call-character > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+/* Before the server says who answers: the place the character will take, empty. */
+.call-character--waiting {
+  border-radius: var(--polvo-radius-full);
+  background: var(--polvo-surface-2);
+}
+
+/* "Listening", "Thinking", "Speaking": the conversation's state, sky words; the others ink. */
+.call-status {
+  margin: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+.call-status[data-status="Listening"],
+.call-status[data-status="Thinking"],
+.call-status[data-status="Speaking"] {
+  color: var(--polvo-sky-text);
+}
+
+/* Work handed off: a quiet list under the status. */
+.call-tasks {
+  display: grid;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-task {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  font-size: var(--polvo-text-sm);
+}
+.call-task__title {
+  color: var(--polvo-text);
+}
+
+/* What the agent put on screen. */
+.call-screen__deck {
+  min-width: 0;
+}
+.call-deck__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-3);
+  margin-bottom: var(--polvo-space-3);
+  min-width: 0;
+}
+.call-card {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: min(60vh, 560px);
+  min-width: 0;
+}
+.call-card__head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-bottom: 1px solid var(--polvo-border);
+}
+.call-card__title {
+  margin: 0;
+  font-size: var(--polvo-text-md);
+  font-weight: var(--polvo-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.call-card__body {
+  padding: var(--polvo-space-4);
+  min-height: 0;
+}
+.call-sources {
+  display: grid;
+  gap: var(--polvo-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-source {
+  display: grid;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+.call-source__title {
+  overflow-wrap: anywhere;
+}
+.call-source__note {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+
+/* The transcript: ink lines under who said them, newest at the bottom. */
+.call-transcript {
+  max-height: 40vh;
+  min-height: 6rem;
+  border-top: 1px solid var(--polvo-border);
+  padding-top: var(--polvo-space-3);
+}
+.call-transcript:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.call-transcript__empty {
+  margin: 0;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.call-transcript__lines {
+  display: grid;
+  gap: var(--polvo-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-line {
+  display: grid;
+  gap: var(--polvo-space-1);
+}
+.call-line__who {
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+.call-line__text {
+  color: var(--polvo-text);
+  line-height: var(--polvo-leading-normal);
+  overflow-wrap: anywhere;
+}
+
+/* Mute and hang-up, pinned at the bottom of the call where a thumb reaches them. */
+.call-controls {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--polvo-space-4);
+  padding: var(--polvo-space-3) 0;
+  background: var(--polvo-bg);
+}
+
+.call-screen__over {
+  display: grid;
+  gap: var(--polvo-space-5);
+  padding-top: var(--polvo-space-6);
+}

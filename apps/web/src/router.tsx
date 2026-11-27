@@ -9,6 +9,7 @@ import { agentEditorRoutes } from "./routes/agents/editor";
 import { signInRoutes, welcomeRoutes } from "./routes/auth";
 import { automationsRoutes } from "./routes/automations";
 import { automationEditorRoutes } from "./routes/automations/editor";
+import { callRoutes } from "./routes/call";
 import { chatRoutes } from "./routes/chat";
 import { marketRoutes } from "./routes/market";
 import { officeRoutes } from "./routes/office";
@@ -47,6 +48,7 @@ export const appRoutes: RouteObject[] = [
                 errorElement: <RouteError />,
                 children: [
                   ...chatRoutes,
+                  ...callRoutes,
                   ...agentsRoutes,
                   ...agentEditorRoutes,
                   ...skillsRoutes,
