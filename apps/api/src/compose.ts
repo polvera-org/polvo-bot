@@ -42,7 +42,7 @@ import type {
   IsolationProbes,
   OrchestrationConfig,
 } from "@polvo/engine";
-import { Budget, BundledAgents, PluginFailures, Redact, createKernel } from "@polvo/kernel";
+import { Budget, BundledAgents, FastModel, PluginFailures, Redact, createKernel } from "@polvo/kernel";
 import type { Kernel, Plugin } from "@polvo/kernel";
 import { bindLauncher, bindRunLauncher, createLocalLauncher } from "@polvo/kernel/harness";
 import {
@@ -55,7 +55,7 @@ import {
   pagesHost,
 } from "@polvo/pages";
 import type { PagesServer, PagesService } from "@polvo/pages";
-import { createAssist, createRouter } from "@polvo/router";
+import { createAssist, createRouter, createStreamChat } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
@@ -72,6 +72,7 @@ import { createSpaceOpener } from "./compose/spaces.js";
 import { ConfigError, createReader, engineConfigOf, harnessBins, pluginHostEnv, sidePortsFrom } from "./config.js";
 import type { ApiConfig, SidePorts } from "./config.js";
 import type { ApiDeps } from "./deps.js";
+import { createFastModel } from "./fast-model.js";
 import { createApiLogger } from "./logger.js";
 import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
@@ -352,6 +353,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   await pages.init();
 
   // The kernel is built with `automations.host` in it; automations read the kernel lazily.
+  // Saved OpenRouter and Tavily keys, else the env: the web tools and the fast model.
+  const keys = webKeys(config, credentials, log);
   // eslint-disable-next-line prefer-const -- assigned below, read later by closures
   let kernel!: Kernel;
   // eslint-disable-next-line prefer-const -- same
@@ -373,7 +376,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       automations.host,
       pagesHost(pages),
       // `search_web` and `ask_web`: every agent has them (a sandboxed run cannot reach the web).
-      webToolsHost({ keys: webKeys(config, credentials, log), ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
+      webToolsHost({ keys, ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
     ],
     env: pluginHostEnv(config, { buildPath, installer: managedBins }),
     // Plugin `uses` declarations are audited; POLVO_PLUGIN_STRICT=1 refuses undeclared services.
@@ -427,6 +430,16 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // The kernel's failure ledger: the tool pipeline, the node runner and the intake report into the
   // same `PluginStatus` the plugins page shows (H-04).
   if (!kernel.services.maybe(PluginFailures)) kernel.services.provide(PluginFailures, kernel.failures);
+  // A voice call's fast model (voice plan section 5): the key, the budget and the spend are the host's.
+  kernel.services.provide(
+    FastModel,
+    createFastModel({
+      keys,
+      budget,
+      client: createStreamChat({ redact }),
+      log: log.child({ area: "fast-model" }),
+    }),
+  );
   // A plugin's tool asks for its bundled agent by key (contract G2); GitHub's are core agents.
   if (!kernel.services.maybe(BundledAgents))
     kernel.services.provide(

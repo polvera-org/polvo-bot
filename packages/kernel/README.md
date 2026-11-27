@@ -527,6 +527,7 @@ The seams between packages. The engine provides them; everyone else consumes the
 | `Sandbox` | `SandboxService` | `available`, `exec`, `dropCache`: runs repository check commands as an untrusted slot user |
 | `RunNetwork` | `RunNetworkService` | For a host-side tool: `network(space, runId)` is the live run's network policy (`on` or `off`) and `profile(space, runId)` its profile; both null outside a live run. Read with `services.maybe` |
 | `RunPermissions` | `RunPermissionsService` | For a duplex adapter whose agent requests a permission: `ask(space, runId, request)` (a `RunPermissionRequest`) resolves `{ allow, message }` and never rejects; `allowed(space, runId, request)` records an approval the host gave itself (`approvals: "auto"`). Read with `services.maybe`; absent, the adapter refuses what it would have asked |
+| `FastModel` | `FastModelService` | A voice call's fast model (provided by the API, not the engine): `stream(space, { agentId, model, fallbackModel?, reasoning, messages, tools?, signal?, ref? })` gives `text` deltas, `usage`, whole `tool_call`s, then one `done` or `error` (`no_key`, `budget` with `cap`, `timeout`, `aborted`, ...), and never throws; `ready(space, { agentId? })` says whether a key is there, for health. The host finds the OpenRouter key, checks the agent's budget first and records the cost as spend `voice`; the plugin never sees the key. Fake: `createFakeFastModel` |
 | `PluginFailures` | `PluginFailureSink` | `report(spaceId, pluginId, op, error)`, `ok(spaceId, pluginId, op)`: where plugin failures go (from `src/guard.ts`; provided by the host, whose ledger is `FailureLedger` in `src/runtime/failures.ts`) |
 | `VoiceKeys` | `VoiceKeyStore` | The voice route's keys (`src/points/voice.ts`): `lookup(keyId)` in any space, `put(space, entry)` replaces the space's entry. Provided in `load` by the plugin that keeps them; the API's voice route reads it with `services.maybe` and answers 404 without it. `createVoiceKey`, `checkVoiceKey` (shape, key id, then a constant-time SHA-256 compare) and `rotateVoiceKey` (publish the new key, then store its hash, then audit) are the helpers both sides use; only the hash is ever stored |
 | `VoiceControl` | `VoiceControlService` | The voice route's second lock: `reached(space, at)` for every request whose key passed, then `respond({ space, conversationId, body, signal })`, which answers a `VoiceReply` (a string or a stream) for a live call, or null (the route's 404) |
@@ -673,6 +674,16 @@ Options: `enable: "all" | "defaults" | string[]` (default all), `host` (contribu
 | `intake` | Offers a message to listeners of its space and channel; the first that returns true claims it | `received`, `unclaimed` |
 
 Also for the voice route: `createMemoryVoiceKeys()` (a `VoiceKeyStore` in memory, `entries` by space id) and `createFakeVoiceControl()` (`open(spaceId, conversationId, reply?)`, `end`, `requests`, `lastReached`).
+
+### Fake fast model
+
+`createFakeFastModel({ turns?, reply?, ready?, wordMs? })` plays scripted turns with no network: each
+turn's `text` word by word, then `usage`, its `toolCalls` (arguments given as objects are sent as JSON
+text) and `done`; `error: { code }` ends a turn with that error instead. Queued turns (`turns`, `push`)
+play first, then `reply(request, space)` answers (default `FAKE_FAST_MODEL_REPLY`). An aborted signal
+ends the stream with `aborted`. `setReady("message")` makes `ready` and every stream answer `no_key`.
+Provide it as the sandbox fake is: `host.kernel.services.provide(FastModel, createFakeFastModel())`;
+`calls` holds every request.
 
 ### The fake harness
 

@@ -1,6 +1,7 @@
-// Cross-package service keys (architecture 2.3). `engine` provides them at boot; `automations`,
-// the plugins and `pages` consume them and never import `engine`. Fakes for all of them but
-// `RunNetwork` and `RunPermissions` (each test writes its own) are in `@polvo/kernel/testing`.
+// Cross-package service keys (architecture 2.3). `engine` provides them at boot (`FastModel`: the
+// API, beside it); `automations`, the plugins and `pages` consume them and never import `engine`.
+// Fakes for all of them but `RunNetwork` and `RunPermissions` (each test writes its own) are in
+// `@polvo/kernel/testing`.
 import { serviceKey, type Disposable, type SpaceRef } from "./kernel.js";
 import type { InboundMessage } from "./points/channel.js";
 import type { EndReason, RunState } from "./points/harness.js";
@@ -20,6 +21,7 @@ export const ManagedWorkspaces = serviceKey<ManagedWorkspaceService>("managed-wo
 export const Sandbox = serviceKey<SandboxService>("sandbox");
 export const RunNetwork = serviceKey<RunNetworkService>("run-network");
 export const RunPermissions = serviceKey<RunPermissionsService>("run-permissions");
+export const FastModel = serviceKey<FastModelService>("fast-model");
 
 /** Where a run, a tool call or an approval came from. */
 export type Origin =
@@ -519,4 +521,115 @@ export interface RunPermissionsService {
   ): Promise<{ allow: boolean; message: string }>;
   /** Records on the run that the host allowed this itself (approvals: auto). */
   allowed(space: SpaceRef, runId: string, request: RunPermissionRequest): void;
+}
+
+// --- fast model (voice plan section 5) --------------------------------------------------------
+//
+// The one place Polvo runs a model turn itself: a voice call's talker streams a short spoken reply
+// here, and hands real work to the agent's harness. The host finds the OpenRouter key (one the
+// owner saved, else the host's), checks the agent's budget before the turn and records what it
+// cost as spend `voice` against the agent. The plugin never sees the key.
+
+/** A tool call as the model made it. `arguments` is the JSON text the model wrote ("{}" when empty). */
+export interface FastModelToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export type FastModelMessage =
+  | { role: "system"; content: string }
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string | null; toolCalls?: FastModelToolCall[] }
+  | { role: "tool"; toolCallId: string; content: string };
+
+/** A function the model may call. `parameters` is a JSON Schema object. */
+export interface FastModelTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface FastModelRequest {
+  /** Whose turn it is: the key the agent may use, its week's budget, and the spend row. */
+  agentId: string;
+  /** An OpenRouter model id. */
+  model: string;
+  /** Tried once when `model` fails before it said anything. */
+  fallbackModel?: string;
+  /** False: reasoning off, for a fast first word. True: the model's own default. */
+  reasoning: boolean;
+  messages: FastModelMessage[];
+  tools?: FastModelTool[];
+  /** Aborted (the caller interrupted): the request stops and the stream ends with `aborted`. */
+  signal?: AbortSignal;
+  /** Kept on the spend row, e.g. the call's id and turn. */
+  ref?: string;
+}
+
+/**
+ * `no_key`: no OpenRouter key saved and none on the host. `budget`: the agent's or the space's
+ * week is used up (`cap` says which). The rest are the model call's own outcomes.
+ */
+export type FastModelErrorCode =
+  | "no_key"
+  | "budget"
+  | "invalid_input"
+  | "timeout"
+  | "aborted"
+  | "http"
+  | "network"
+  | "provider"
+  | "empty"
+  | "unavailable";
+
+/** One model call of a turn and how it ended. */
+export interface FastModelAttempt {
+  model: string;
+  outcome: "ok" | FastModelErrorCode;
+}
+
+/**
+ * In order: `text` deltas as they arrive, `usage` once per model call that reported it,
+ * `tool_call` once each call is complete, then exactly one `done` or `error`. Never throws.
+ */
+export type FastModelEvent =
+  | { type: "text"; delta: string }
+  | { type: "tool_call"; call: FastModelToolCall }
+  | { type: "usage"; model: string; inputTokens: number; outputTokens: number; costMicrousd: number }
+  | {
+      type: "done";
+      /** The model that answered: `model` or `fallbackModel`. */
+      model: string;
+      text: string;
+      toolCalls: FastModelToolCall[];
+      /** Every call's cost, failed ones included. */
+      costMicrousd: number;
+      /** False when no call reported usage. */
+      usageKnown: boolean;
+      attempts: FastModelAttempt[];
+    }
+  | {
+      type: "error";
+      code: FastModelErrorCode;
+      /** For a person (the plugin may show it in health or on the call screen); never a secret. */
+      message: string;
+      /** Short, safe to log. */
+      detail: string;
+      costMicrousd: number;
+      usageKnown: boolean;
+      attempts: FastModelAttempt[];
+      /** `budget` only. */
+      cap?: BudgetCap;
+      resetsAt?: string;
+    };
+
+export interface FastModelService {
+  /** For a plugin's health: whether a key is there for this agent, without calling the model. */
+  ready(
+    space: SpaceRef,
+    q: { agentId?: string },
+  ): Promise<{ ok: true } | { ok: false; code: "no_key"; message: string }>;
+  /** Streams one reply. Synchronous: the budget check and the key lookup run on the first read. */
+  stream(space: SpaceRef, req: FastModelRequest): AsyncIterable<FastModelEvent>;
 }
