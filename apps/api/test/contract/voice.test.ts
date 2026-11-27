@@ -205,8 +205,9 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
     control.end(space.id, CONVERSATION);
   });
 
-  it("writes an audit row for every request whose key passed, and none for a refused key", async () => {
+  it("writes one audit row per conversation per minute for a key that passed, and none for a refused key", async () => {
     const before = (await listAudit(space, { action: "voice.key_used", limit: 1000 })).length;
+    await call({ conversationId: "conv_audit" });
     await call({ conversationId: "conv_audit" });
     await call({ key: createVoiceKey().key, conversationId: "conv_audit" });
     const rows = await listAudit(space, { action: "voice.key_used", limit: 1000 });
@@ -215,6 +216,9 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ actorKind: "system", target: keyId });
     expect(JSON.stringify(rows)).not.toContain(key);
+    // Another conversation is its own row.
+    await call({ conversationId: "conv_audit_2" });
+    expect((await listAudit(space, { action: "voice.key_used", limit: 1000 })).length).toBe(before + 2);
   });
 
   it("aborts the turn when ElevenLabs drops the request before the plugin answers", async () => {
