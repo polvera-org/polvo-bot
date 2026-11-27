@@ -85,7 +85,7 @@ steps:
     title: "Phase 1: Sandcrab on the server as a root service, no change to polvo: binary (found or built there after the clean-up), unit, config with polvo's uid, the pool uid and gid ranges, mount roots by name; the polvo template from the base stage, pinned, 2 vCPU and 2048 MB. Self-test 15 of 15 called as polvo's uid from inside polvo's container; a sandbox as a pool uid; idle cost measured"
     depends_on: ["server-go"]
     artifacts: ["deploy/sandcrab/", "docs/research/sandcrab-service.md"]
-    status: doing
+    status: done
 
   - id: mounts-and-forwards
     phase: implement
@@ -93,7 +93,7 @@ steps:
     title: "Adapter: mounts from launchSpecOf (the agent's memory folder and _shared as two mounts, never the memory root), each extra folder as its writable checkout plus its git mirror read-only, and a fifth refused, the harness root read-only, forwards to the tool, egress and model proxies and the test database, the space's uid and gid, labels for recovery"
     depends_on: ["adapter-package"]
     artifacts: ["packages/launcher-sandcrab/", "packages/kernel/src/harness/launch-spec.ts"]
-    status: doing
+    status: done
 
   - id: mode-switch
     phase: implement
@@ -101,7 +101,7 @@ steps:
     title: "POLVO_ISOLATION=sandcrab: harness runs start through the Sandcrab launcher, one sandbox per run; everything else stays on the local launcher; recovery of orphaned sandboxes by label at start; a clear error when the service is missing"
     depends_on: ["mounts-and-forwards"]
     artifacts: ["apps/api/src/compose/", "packages/engine/src/", "packages/kernel/src/harness/"]
-    status: todo
+    status: doing
 
   - id: agent-folders
     phase: implement
