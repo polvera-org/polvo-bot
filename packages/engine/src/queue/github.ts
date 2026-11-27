@@ -88,6 +88,9 @@ const plainReason = (reason: string | null): string => {
   return words ? words[0]!.toUpperCase() + words.slice(1) : "";
 };
 
+/** What a loop held on CI it cannot read waits on: the owner, who alone can let the token read it. */
+const WAIT_UNREAD_WORDS = "You: Polvo cannot read GitHub CI";
+
 /** `unread`: CI on the head could not be read (the plugin's `unknown`). */
 function loopDetails(l: GithubLoop | undefined, unread = false): { label: string; value: string }[] {
   if (!l) return [];
@@ -96,7 +99,7 @@ function loopDetails(l: GithubLoop | undefined, unread = false): { label: string
   // when the run left no sentence.
   const stop = l.lastStop ? (l.lastStop.message ?? plainReason(l.lastStop.reason)) : "";
   return [
-    { label: "Waiting on", value: WAIT_WORDS[l.waitingOn] },
+    { label: "Waiting on", value: unread && l.waitingOn === "ci" ? WAIT_UNREAD_WORDS : WAIT_WORDS[l.waitingOn] },
     { label: "Round", value: `${l.round.used}${of(l.round.of)}` },
     ...(l.tries ? [{ label: "Try", value: `${l.tries.k}${of(l.tries.of)}` }] : []),
     ...detail("CI", l.ci),
@@ -226,7 +229,11 @@ export const LOOP_NEEDS_ACTIONS_WORDS =
 export const LOOP_CI_UNREAD_WORDS =
   "Polvo is waiting: it could not read this pull request's workflow runs, so it cannot see whether CI ran. Check the bot token's access to this repository and its Actions permission. Polvo reads again by itself.";
 
-/** The loop waits on a head whose workflow runs could not be read (the plugin's CI state `unknown`). */
+/**
+ * The loop waits on a head whose workflow runs could not be read (the plugin's CI state `unknown`).
+ * Only the owner can change that (the token's permission or its access), so the entry waits on the
+ * owner and counts in the badge, as a stopped loop does.
+ */
 const heldUnread = (i: GithubQueueItem): boolean => i.loop?.waitingOn === "ci" && i.ci?.state === "unknown";
 /** GitHub named Actions as what the runs need (`needs`): only then is the permission named. */
 const heldForActions = (i: GithubQueueItem): boolean =>
@@ -302,7 +309,7 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
     case "loop": {
       const stopped = i.loop?.waitingOn === "owner";
       return {
-        title: stopped ? `Stopped: ${i.prTitle}` : `In the loop: ${i.prTitle}`,
+        title: stopped ? `Stopped: ${i.prTitle}` : heldUnread(i) ? `Waiting on you: ${i.prTitle}` : `In the loop: ${i.prTitle}`,
         asks: stopped
           ? stopWords(i.loop?.lastStop?.reason ?? null, i.loop?.ci ?? null)
           : heldForActions(i)
@@ -340,7 +347,8 @@ export function githubEntry(i: GithubQueueItem, automationName: string | null): 
     blocking: false,
     since: i.since,
     expiresAt: null,
-    state: i.kind === "loop" && i.loop?.waitingOn !== "owner" ? "in_progress" : "waiting",
+    // A loop held on CI it cannot read is not under way: only the owner can let the token read it.
+    state: i.kind === "loop" && i.loop?.waitingOn !== "owner" && !heldUnread(i) ? "in_progress" : "waiting",
   };
 }
 

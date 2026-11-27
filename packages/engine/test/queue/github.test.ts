@@ -168,11 +168,14 @@ describe("github entries", () => {
   it("a loop held because the workflow runs could not be read names the permission only when GitHub named it; other waits on CI say nothing", () => {
     const loop = { waitingOn: "ci" as const, round: { used: 0, of: null }, tries: null, ci: "The review loop waits until the token has Actions: Read.", lastStop: null };
     const held = githubEntry(item({ kind: "loop", loop, ci: { state: "unknown", unread: [{ source: "workflow runs", denied: true, needs: "actions" }] } }), null);
-    expect(held.title).toBe("In the loop: Add chat tabs");
+    // Only the owner can unblock it: it waits on the owner and counts in the badge, not under way.
+    expect(held.title).toBe("Waiting on you: Add chat tabs");
+    expect(held.state).toBe("waiting");
+    expect(waitsOnOwner(held)).toBe(true);
     expect(held.asks).toBe(
       "Polvo is waiting: it cannot see whether CI ran on this pull request until the GitHub token has Actions: Read. Give the token that permission on GitHub, then check the connection again in Settings.",
     );
-    expect(held.details).toContainEqual({ label: "Waiting on", value: "GitHub CI" });
+    expect(held.details).toContainEqual({ label: "Waiting on", value: "You: Polvo cannot read GitHub CI" });
     expect(held.details).toContainEqual({ label: "CI", value: loop.ci });
     expect(held.actions).toEqual(["open"]);
     const working = "Polvo is still working on this pull request. Nothing to do yet.";
@@ -187,6 +190,20 @@ describe("github entries", () => {
     expect(asks({ state: "unknown", unread: [{ source: "workflow runs", denied: false }] })).toBe(generic);
     expect(asks({ state: "unknown", unread: [{ source: "commit statuses", denied: true }] })).toBe(generic);
     expect(asks({ state: "unknown", unread: [] })).toBe(generic);
+    // Both tiers wait on the owner; CI that still runs, or was not read on this head, does not.
+    const entry = (ci: GithubQueueItem["ci"], over: Partial<typeof loop> = {}) => githubEntry(item({ kind: "loop", loop: { ...loop, ...over }, ...(ci ? { ci } : {}) }), null);
+    const unnamed = entry({ state: "unknown", unread: [{ source: "workflow runs", denied: false }] });
+    expect(unnamed).toMatchObject({ title: "Waiting on you: Add chat tabs", state: "waiting", actions: ["open"] });
+    expect(unnamed.details).toContainEqual({ label: "Waiting on", value: "You: Polvo cannot read GitHub CI" });
+    expect(waitingCount([held, unnamed])).toBe(2);
+    const running = entry({ state: "pending", unread: [] }, { ci: "pending" });
+    expect(running).toMatchObject({ title: "In the loop: Add chat tabs", state: "in_progress" });
+    expect(running.details).toContainEqual({ label: "Waiting on", value: "GitHub CI" });
+    expect(waitsOnOwner(running)).toBe(false);
+    expect(entry(undefined).state).toBe("in_progress");
+    // A review running on such a head is under way: the loop waits on the review, not on CI.
+    const reviewing = githubEntry(item({ kind: "loop", loop: { ...loop, waitingOn: "review" }, ci: { state: "unknown", unread: [] } }), null);
+    expect(reviewing).toMatchObject({ title: "In the loop: Add chat tabs", state: "in_progress" });
     // CI not kept for this head, or an item without it.
     expect(asks({ state: null, unread: [] })).toBe(working);
     expect(asks(undefined)).toBe(working);
