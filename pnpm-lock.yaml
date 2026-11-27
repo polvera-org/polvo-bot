@@ -361,12 +361,25 @@ importers:
       '@polvo/base':
         specifier: workspace:*
         version: link:../base
-      '@sandcrab/sdk':
-        specifier: file:../../vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz
-        version: file:vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+    devDependencies:
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/launcher-sandcrab:
+    dependencies:
+      '@polvo/base':
+        specifier: workspace:*
+        version: link:../base
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@sandcrab/sdk':
+        specifier: file:../../vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz
+        version: file:vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz
     devDependencies:
       vitest:
         specifier: ^3.2.0

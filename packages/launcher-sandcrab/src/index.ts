@@ -12,6 +12,7 @@ import type { Capabilities, Sandbox, SandcrabClient } from "@sandcrab/sdk";
 
 import {
   LauncherError,
+  checkLaunchSpec,
   groupOf,
   type ExecOutcome,
   type ExecSpec,
@@ -21,8 +22,8 @@ import {
   type Launcher,
   type LauncherCapabilities,
   type ReapResult,
-} from "../launcher.js";
-import { checkLaunchSpec } from "../launch-spec.js";
+} from "@polvo/kernel/harness";
+
 import { runSandboxExec } from "./exec.js";
 import { spawnInSandbox } from "./spawn.js";
 import {

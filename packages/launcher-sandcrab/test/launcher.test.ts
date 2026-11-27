@@ -17,15 +17,10 @@ import path from "node:path";
 import { connect, type SandcrabClient } from "@sandcrab/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import {
-  HOST,
-  createLocalLauncher,
-  createSandcrabLauncher,
-  runIdentity,
-  type LaunchHandle,
-  type SandcrabLauncher,
-} from "../src/harness/index.js";
-import { launcherConformance, registerConformance } from "../src/testing/index.js";
+import { HOST, createLocalLauncher, runIdentity, type LaunchHandle } from "@polvo/kernel/harness";
+import { launcherConformance, registerConformance } from "@polvo/kernel/testing";
+
+import { createSandcrabLauncher, type SandcrabLauncher } from "../src/index.js";
 
 const env = process.env;
 const BIN = env.POLVO_TEST_SANDCRAB_BIN ?? "";

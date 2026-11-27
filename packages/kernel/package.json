@@ -26,7 +26,6 @@
   },
   "dependencies": {
     "@polvo/base": "workspace:*",
-    "@sandcrab/sdk": "file:../../vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz",
     "zod": "^4.6.7"
   },
   "devDependencies": {

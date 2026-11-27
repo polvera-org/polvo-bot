@@ -4,14 +4,13 @@
 import type { ProcessExit, SandboxSpec, SpawnOptions } from "@sandcrab/sdk";
 
 import { errorMessage } from "@polvo/base";
-
 import {
   LauncherError,
   type ExecSpec,
   type LaunchExit,
   type LaunchFolder,
   type LaunchSpec,
-} from "../launcher.js";
+} from "@polvo/kernel/harness";
 
 /** `RUN_OOM_SCORE` of the local launcher: a run goes before the app under memory pressure. */
 const RUN_OOM_SCORE = 800;

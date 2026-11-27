@@ -6,7 +6,7 @@ import type { Writable } from "node:stream";
 
 import type { ExecOutput, Sandbox, SpawnOptions } from "@sandcrab/sdk";
 
-import type { ExecOutcome, ExecSpec } from "../launcher.js";
+import type { ExecOutcome, ExecSpec } from "@polvo/kernel/harness";
 import { DEFAULT_STDERR_CHARS, exitOf, exitOfError, lastChars } from "./map.js";
 
 const NOTHING_RAN: ExecOutcome = {

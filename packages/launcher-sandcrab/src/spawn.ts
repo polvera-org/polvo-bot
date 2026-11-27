@@ -3,7 +3,7 @@
 // sandbox is destroyed before `exit` resolves.
 import type { ProcessHandle, Sandbox, SpawnOptions } from "@sandcrab/sdk";
 
-import type { LaunchExit, LaunchHandle } from "../launcher.js";
+import type { LaunchExit, LaunchHandle } from "@polvo/kernel/harness";
 import { DEFAULT_STDERR_CHARS, exitOf, exitOfError } from "./map.js";
 
 /** What a process a sweep or a cancel stopped before it started exits with. */

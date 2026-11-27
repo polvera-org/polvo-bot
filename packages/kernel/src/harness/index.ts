@@ -36,11 +36,6 @@ export {
   type LocalLauncher,
   type LocalLauncherOptions,
 } from "./local/index.js";
-export {
-  createSandcrabLauncher,
-  type SandcrabLauncher,
-  type SandcrabLauncherOptions,
-} from "./sandcrab/index.js";
 export { describeLimitStop, execCapture, type ExecResult } from "./proc.js";
 export { binOutsideHomeError } from "./launch-spec.js";
 export { eventQueue, type EventQueue } from "./queue.js";
