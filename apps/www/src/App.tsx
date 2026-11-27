@@ -25,7 +25,7 @@ import {
 } from "./page/sections";
 import { TopBar } from "./page/TopBar";
 
-/** The class the landing's own base rules hang on (www.css). Also set in index.html. */
+/** The class the landing's own base rules hang on (styles/base.css). Also set in index.html. */
 const SCOPE = "polvo-a";
 
 export function App() {
