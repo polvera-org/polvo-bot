@@ -34,12 +34,15 @@ import {
   COMMIT_MUTATION_KEY,
   PR_MUTATION_KEY,
   cancelRun,
+  dictationRefusalOf,
   errorMessage,
   resetThread,
+  transcribeRecording,
   unsavedWorkOf,
   uploadAttachment,
   useAgents,
   useCommitSession,
+  useDictationStatus,
   useEdges,
   useHarnesses,
   useInvalidateSpace,
@@ -77,7 +80,8 @@ import { StatusLine, type LineFolder } from "./StatusLine";
 import { WorkRows } from "./WorkRows";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
-import { Composer } from "./Composer";
+import { Composer, type VoiceInput } from "./Composer";
+import { VOICE_PLUGIN_PATH } from "./dictation";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
 import { buildTimeline, type Row } from "./history";
@@ -227,6 +231,22 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const phone = useIsPhone();
   const { toast } = useToast();
   const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh);
+
+  // The microphone: whether this space writes out recordings (the Voice calls plugin), read when
+  // the chat opens and again when a recording is refused.
+  const dictation = useDictationStatus();
+  const voice: VoiceInput = {
+    status: dictation.data ?? null,
+    transcribe: async (audio) => {
+      try {
+        return await transcribeRecording(audio);
+      } catch (err) {
+        if (dictationRefusalOf(err)) void dictation.refetch();
+        throw err;
+      }
+    },
+    openSettings: () => void navigate(VOICE_PLUGIN_PATH),
+  };
 
   // A run that ended well while this thread was open: the agent looks pleased for a moment.
   const [wasRunning, setWasRunning] = useState(running);
@@ -923,6 +943,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 onStop={stop}
                 upload={(file) => uploadAttachment(threadId, file)}
                 onUploadError={(message) => toast({ title: message, variant: "danger" })}
+                voice={voice}
               />
             </>
           )}

@@ -3,6 +3,7 @@ import { routes as agents } from "./agents";
 import { routes as agentProfile } from "./agentProfile";
 import { freshInstall, routes as auth } from "./auth";
 import { routes as automations } from "./automations";
+import { routes as calls } from "./calls";
 import { routes as chat } from "./chat";
 import { routes as github } from "./github";
 import { routes as market } from "./market";
@@ -45,6 +46,7 @@ export const allRoutes: MockRoute[] = [
   ...market,
   ...settings,
   ...push,
+  ...calls,
   // Mock-only: Settings → General → Reset demo data. Back to a fresh install, so the first run
   // can be walked through again; `?demo=1` (POST /__mock/sample-data) brings the samples back.
   route("POST", "/__mock/reset", (ctx) => {

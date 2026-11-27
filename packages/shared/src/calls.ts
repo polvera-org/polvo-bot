@@ -1,0 +1,63 @@
+import { z } from "zod";
+
+/**
+ * Voice (issue #64). Dictation: the composer's microphone records in the browser, sends the
+ * recording once when the owner stops, and gets the words back as text for the box. Nothing is
+ * sent as a message: the owner still presses Send. The Voice calls plugin (`elevenlabs`) does the
+ * speech-to-text with its own API key, which never leaves the server. Routes: `GET` and
+ * `POST /api/dictation`, in the active space.
+ *
+ * Calls (the call screen and its routes) will add their shapes to this file.
+ */
+
+/**
+ * What a browser's `MediaRecorder` makes, by media type without parameters: WebM/Opus (Chrome,
+ * Edge, newer Safari and Firefox), Ogg/Opus (Firefox), MP4/AAC (Safari). The recording is the raw
+ * request body with one of these as its content type (`audio/webm;codecs=opus` is fine).
+ */
+export const DICTATION_MEDIA_TYPES = ["audio/webm", "audio/ogg", "audio/mp4"] as const;
+export type DictationMediaType = (typeof DICTATION_MEDIA_TYPES)[number];
+
+/** The largest recording the server takes. */
+export const MAX_DICTATION_BYTES = 10 * 1024 * 1024;
+
+/**
+ * The longest recording the composer makes: it stops by itself here. At the bit rate it asks for
+ * (`DICTATION_BITS_PER_SECOND`) that is under 2.5 MB, well inside {@link MAX_DICTATION_BYTES}
+ * even where a browser ignores the request and records at 256 kbit/s.
+ */
+export const MAX_DICTATION_MS = 5 * 60_000;
+
+/** The audio bit rate the composer asks `MediaRecorder` for. Speech needs no more. */
+export const DICTATION_BITS_PER_SECOND = 64_000;
+
+/** Why dictation cannot work in this space: the plugin is off, or it has no ElevenLabs key. */
+export const DICTATION_UNAVAILABLE = ["off", "no_api_key"] as const;
+export const dictationUnavailable = z.enum(DICTATION_UNAVAILABLE);
+export type DictationUnavailable = z.infer<typeof dictationUnavailable>;
+
+/** `GET /api/dictation`: whether the microphone records, and if not, why. */
+export const dictationStatusSchema = z.object({
+  available: z.boolean(),
+  reason: dictationUnavailable.optional(),
+});
+export type DictationStatus = z.infer<typeof dictationStatusSchema>;
+
+/** `POST /api/dictation`: the words heard. Empty when nothing was heard. */
+export const dictationResultSchema = z.object({ text: z.string() });
+export type DictationResult = z.infer<typeof dictationResultSchema>;
+
+/**
+ * `details` of the 409 `POST /api/dictation` answers when dictation cannot work in the space, so
+ * the app can say why and point to the plugin's settings.
+ */
+export const dictationRefusalSchema = z.object({ reason: dictationUnavailable });
+export type DictationRefusal = z.infer<typeof dictationRefusalSchema>;
+
+/** The media type of a `Content-Type` header without its parameters, lower case. */
+export const mediaTypeOf = (contentType: string | null | undefined): string =>
+  (contentType ?? "").split(";")[0]!.trim().toLowerCase();
+
+/** Whether a content type is one {@link DICTATION_MEDIA_TYPES} takes. */
+export const isDictationType = (contentType: string | null | undefined): boolean =>
+  (DICTATION_MEDIA_TYPES as readonly string[]).includes(mediaTypeOf(contentType));

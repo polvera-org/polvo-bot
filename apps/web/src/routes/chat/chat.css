@@ -1310,6 +1310,45 @@
   font-size: var(--polvo-text-xs);
   color: var(--polvo-text-muted);
 }
+/* the microphone while it records: one line under the box, so the box keeps its shape. Sky is
+   work in motion (the microphone itself is the kit's sky button then); the words stay ink and
+   muted, the time is counted in mono. The dot pulses only while something is recorded. */
+.composer__recording {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  padding: 0 var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.composer__recording-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-sky);
+  animation: composer-recording 1.6s ease-in-out infinite;
+}
+@keyframes composer-recording {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer__recording-dot {
+    animation: none;
+  }
+}
+.composer__recording-label {
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-semibold);
+}
+.composer__recording-time {
+  min-width: 4ch;
+  font-family: var(--polvo-font-mono);
+  font-variant-numeric: tabular-nums;
+}
 /* under the composer: the folder's branch, uncommitted files and pull request, in one quiet line.
    Muted words at rest; only files nobody kept yet are printed in ink. No lime (it asks nothing)
    and no flame (nothing failed). */
