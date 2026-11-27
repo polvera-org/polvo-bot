@@ -60,7 +60,7 @@ import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
-import { createApp } from "./app.js";
+import { createApp, createVoiceApp } from "./app.js";
 import type { App } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
@@ -136,6 +136,8 @@ export interface Listening {
   api: string;
   pages: string;
   mcp: string;
+  /** The voice listener's bound URL. Null: POLVO_VOICE_URL is unset, so it did not start. */
+  voice: string | null;
 }
 
 export interface Composed {
@@ -148,7 +150,7 @@ export interface Composed {
   auth: Auth;
   /** The site-kit and build tools runs see first on their PATH. */
   buildPath: string[];
-  /** Listens on the API port and the pages port. Resolves with the bound URLs. */
+  /** Listens on the API port, the pages port and, with POLVO_VOICE_URL, the voice port. Resolves with the bound URLs. */
   start(): Promise<Listening>;
   /** Stops in reverse order. Safe to call twice. */
   stop(): Promise<void>;
@@ -488,6 +490,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // A degraded space is retried when a request for it arrives (after the guard has set `req.space`).
   app.addHook("preHandler", (req) => spaces.retryHook(req));
 
+  // The voice listener (POLVO_VOICE_URL): ElevenLabs' one route, on a port of its own, so a public
+  // address for it exposes nothing else. Unset: it is not built and nothing listens.
+  const voiceApp = config.voice ? createVoiceApp(deps) : null;
+
   // The pages listener reads the owner's session cookie only when it is on the app's host (another
   // port). On its own host (POLVO_PAGES_URL, e.g. pages.<app host>) the `__Host-` cookies never
   // arrive, so a live entry without a session hands off to `GET /api/pages/open/…` on the app.
@@ -538,19 +544,24 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     buildPath,
     async start() {
       const api = await app.listen({ host: config.host, port: config.port });
+      // Before pages: `stop` closes the voice app whether or not `start` got through.
+      const voice = voiceApp && config.voice ? await voiceApp.listen({ host: config.host, port: config.voice.port }) : null;
       const pagesPort = await pagesServer.listen(ports.pages, config.host);
       // Reported, not gating (W3): without the socket only `polvo verify` is lost.
       await opsSocket?.listen().catch((err: unknown) => log.error({ err }, "the ops socket for `polvo verify` did not open"));
       listening = true;
       autoInstallHarnesses(harnessInstaller, config.harnessAutoInstall ?? [], log);
       const host = config.host.includes(":") ? `[${config.host}]` : config.host;
-      return { api, pages: `http://${host}:${pagesPort}`, mcp: mcpUrl };
+      return { api, pages: `http://${host}:${pagesPort}`, mcp: mcpUrl, voice };
     },
     stop() {
       stopped ??= (async () => {
         // Stop taking requests; long-lived streams are cut once the runs behind them have ended.
         const closing = listening ? app.close() : Promise.resolve();
         const pagesClosing = listening ? pagesServer.close() : Promise.resolve();
+        // A call's stream is cut at once: the engine below is about to stop.
+        const voiceClosing = voiceApp ? voiceApp.close() : Promise.resolve();
+        voiceApp?.server.closeAllConnections();
         const opsClosing = opsSocket ? opsSocket.close() : Promise.resolve();
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
@@ -565,6 +576,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         app.server.closeAllConnections();
         await closing;
         await pagesClosing;
+        await voiceClosing;
         await opsClosing;
         if (!listening) await app.close();
         await kernel.dispose();
