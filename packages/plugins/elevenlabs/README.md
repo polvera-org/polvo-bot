@@ -134,10 +134,12 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   `close_card`) and `ask_agent({ title, brief })`. The request's own `tools` are not offered. A
   screen tool is handed back to ElevenLabs as a function call; ElevenLabs runs it in the page
   (every ElevenLabs agent is sent them as client tools) and calls the route again with the output.
-  `ask_agent` goes to the `handOff` seam (plugin option), which by default answers "not available
-  yet".
+  `ask_agent` goes to the `handOff` seam (plugin option; tests replace it), by default
+  `src/hand-off.ts` (below).
 - **The prompt** is built per call: fixed voice rules, the agent's name and instructions, and the
-  call's `chatSummary`, passed through the host's redactor.
+  call's `chatSummary`, passed through the host's redactor. Only the newest `MAX_INPUT_CHARS`
+  (48 000) characters of the conversation go with it, the oldest dropped first (a tool call stays
+  with its result), with one line saying earlier talk was left out.
 - **The model** is the host's `FastModel` (the `fastModel` option replaces it in tests), with the
   `model`, `reasoning` and `fallbackModel` settings, the agent's id and `ref`
   `call:<conversation id>:<turn key>`. Up to four model calls per turn (`MAX_ROUNDS`).
@@ -148,8 +150,9 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
 - **The same turn twice**: the turn key is a hash of the conversation id, the number of input
   items and the last user item. A new request cancels the one in flight; `ask_agent` runs once per
   turn key (and per ask within it).
-- **Finished work** (`reportTask`) stays pending until a reply that carries it completes. The page
-  sends `[[polvo-done]]` as the spike's did; the model reads it as nobody speaking.
+- **Finished work** (`reportTask`) stays pending until a reply that carries it completes, and so
+  does an approval the work waits on. The page sends `[[polvo-done]]` as the spike's did; the
+  model reads it as nobody speaking.
 - **The transcript** (`transcript.ts`) is written here, not by the page, so the page cannot
   forge it. Each request's user items not seen before are the owner's lines (ElevenLabs' final
   speech-to-text; the `[[polvo-done]]` nudge is skipped), and what the talker streamed in an
@@ -158,7 +161,27 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   `MAX_LINE_CHARS` (4000). A retried turn adds no owner line. An interrupted reply is written as
   far as it was streamed, which can be more than the owner heard. A failed write is logged.
 - **The page's events** (`events`): `thinking`, `tool` (a screen tool was handed back), `task`,
-  `timing`, and `ended` last. Their schema is `callEventSchema` in `@polvo/shared`.
+  `approval`, `timing`, and `ended` last. Their schema is `callEventSchema` in `@polvo/shared`.
+
+### Hand-offs (`src/hand-off.ts`)
+
+- `ask_agent` starts `Runs.start` with the brief as the prompt, `parentSessionId` the call session,
+  origin `{ kind: "owner", userId }` of the owner who placed the call, and the agent's own
+  `harness` and `model` when it has them. The idempotency key is
+  `call:<conversation id>:ask:<turn key>:<n>` (n: the ask's place in the turn), so a retried turn
+  starts nothing new. The model hears that the work started; the page gets a `running` task whose
+  id is the run's.
+- At most `MAX_RUNNING_HAND_OFFS` (8) running at once and `MAX_HAND_OFFS_PER_CALL` (30) per call;
+  past either the model is told plainly and nothing starts. A refused start (paused, the program
+  unavailable, the call ending) is a sentence for the model, not an error.
+- `run.finished` for one of these runs reads `Runs.wait` and reports the task `done` or `failed`
+  with the run's summary (already redacted; cut at `MAX_RESULT_CHARS`).
+- `approval.requested` from one of these runs becomes an `approval` event (`waiting: true`) for the
+  page, which shows the app's approval card, and a note for the talker; `approval.resolved` sends
+  `waiting: false`. The talker has no tool that answers an approval.
+- A run still going at the hang-up keeps going. The call's tasks (`CallState.tasks`: run id,
+  title, state, result, child `sessionId`) are what the hang-up reads.
+- `agent.deleted` ends that agent's live calls.
 
 ## What `ctx.data` holds
 

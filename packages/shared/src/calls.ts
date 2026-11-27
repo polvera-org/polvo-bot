@@ -82,6 +82,13 @@ export const callEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("tool"), callId: z.string(), name: z.string() }),
   /** Work handed to the agent started, finished or failed. */
   z.object({ type: z.literal("task"), id: z.string(), state: callTaskState, title: z.string() }),
+  /**
+   * Work handed off from the call asks for the owner's OK (`waiting`): the call screen shows the
+   * app's approval card for approval `id` (read with `GET /api/approvals/:id`, answered through the
+   * approval routes). `waiting: false`: it was answered, ran out or was cancelled. `title` is the
+   * approval's action ("Run a command"). The talker is told, and can never answer it.
+   */
+  z.object({ type: z.literal("approval"), id: z.string(), title: z.string(), waiting: z.boolean() }),
   /** One turn's times: to the first word (null: no word) and to its end, in milliseconds. */
   z.object({
     type: z.literal("timing"),

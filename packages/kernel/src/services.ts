@@ -76,8 +76,8 @@ export interface StartRunInput {
   /**
    * A new session under this one (outside any thread), as work handed off from a voice call:
    * the new session's parent, its root taken from it, one level deeper, in a folder of its own.
-   * The session must be the same agent's; it need not have a live run. Exclusive with
-   * `threadId`, `sessionId` and `checkout`.
+   * The session must be the same agent's call session, not yet ended; it need not have a live
+   * run. Exclusive with `threadId`, `sessionId` and `checkout`.
    */
   parentSessionId?: string;
   /** Null = scratch. Ignored on a follow-up. */

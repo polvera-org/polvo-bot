@@ -1,0 +1,122 @@
+/* A note in a conversation (the chat, a call): printed on the page with a rule on the left (lime
+   when it is the owner's turn, flame when it broke), or the kit's consent card (an ink edge) for
+   the one thing that waits on a yes or a no. No card ever sits inside another. Tokens only.
+   Moved from the chat's CSS; the chat's own variants (the page card) stay in chat.css and are
+   written so they win whichever file loads first. */
+
+.chat-card {
+  display: grid;
+  gap: var(--polvo-space-2);
+  width: 100%;
+  max-width: 30rem;
+  font-size: var(--polvo-text-sm);
+  text-align: left;
+}
+.chat-card--printed {
+  padding: var(--polvo-space-1) 0 var(--polvo-space-1) var(--polvo-space-3);
+  border-left: 2px solid var(--polvo-border);
+}
+.chat-card--printed.chat-card--needs {
+  border-left-color: var(--polvo-lime-line);
+}
+.chat-card--printed.chat-card--failed {
+  border-left-color: var(--polvo-flame);
+}
+.chat-card--consent {
+  padding: var(--polvo-space-4);
+}
+.chat-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.chat-card__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--polvo-text-md);
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
+  overflow-wrap: anywhere;
+}
+.chat-card__head > .chat-card__title {
+  flex: 1;
+}
+.chat-card__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-card__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--polvo-text-muted);
+}
+.chat-card__body {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.chat-card__body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* Text shown as written (an approval's summary): no markdown, line breaks kept. */
+.chat-card__body .chat-card__literal {
+  white-space: pre-wrap;
+}
+.chat-card__note {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}
+.chat-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  margin-top: var(--polvo-space-1);
+}
+.chat-card__actions > .polvo-button {
+  min-height: 44px;
+}
+
+/* the facts of a thing: hairline rows, a small label and what it is. No fill, no box. */
+.chat-facts {
+  display: grid;
+  margin: 0;
+  border-bottom: 1px solid var(--polvo-border);
+}
+.chat-facts > div {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  padding: var(--polvo-space-2) 0;
+  border-top: 1px solid var(--polvo-border);
+}
+.chat-facts dt {
+  padding-top: 2px;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.chat-facts dd {
+  margin: 0;
+  line-height: var(--polvo-leading-normal);
+  overflow-wrap: anywhere;
+}
+/* a long fact (a pull request's description): shown whole, lines kept, scrolling in place */
+.chat-facts__long {
+  white-space: pre-wrap;
+  padding-right: var(--polvo-space-2);
+  font-size: var(--polvo-text-sm);
+}
+.chat-facts__long:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}

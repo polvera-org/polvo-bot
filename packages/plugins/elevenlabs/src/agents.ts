@@ -130,8 +130,8 @@ export function ensureAgent(state: PluginState, s: Scope, agentId: string): Prom
 
 /**
  * Deletes the agent's ElevenLabs agent and forgets it. False when it never had one. One that
- * ElevenLabs no longer has counts as deleted. No kernel event tells a plugin that an agent was
- * deleted yet, so the agents route calls this (through `ElevenLabsControl.removeAgent`).
+ * ElevenLabs no longer has counts as deleted. The plugin calls it on the kernel's `agent.deleted`
+ * event; `ElevenLabsControl.removeAgent` reaches it too.
  */
 export async function removeAgent(s: Scope, agentId: string): Promise<boolean> {
   const known = readAgents(s.ctx.data)[agentId];

@@ -112,6 +112,8 @@ export function createFakeConversation(o: {
   toolOutput?: (call: { name: string; arguments: string }) => string;
   /** At most this many requests per `say`. Default 4. */
   maxRequests?: number;
+  /** The request's `tools`, as ElevenLabs would send them. Default none. The talker never reads them. */
+  tools?: Record<string, unknown>[];
 }): FakeConversation {
   const input: Record<string, unknown>[] = [];
   const toolOutput = o.toolOutput ?? (() => "Shown.");
@@ -121,7 +123,7 @@ export function createFakeConversation(o: {
     input,
     max_output_tokens: 300,
     temperature: 0.5,
-    tools: [],
+    tools: o.tools ?? [],
   });
   const send = async () => parseResponses(await o.send(structuredClone(request())));
 

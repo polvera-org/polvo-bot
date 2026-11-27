@@ -36,6 +36,16 @@ export interface CallTask {
   state: CallTaskState;
 }
 
+/**
+ * An approval that work from the call asked for: the screen shows the app's approval card for it
+ * (read by its id). `waiting` false: answered, ran out or cancelled; the card stays as a record.
+ */
+export interface CallApproval {
+  id: string;
+  title: string;
+  waiting: boolean;
+}
+
 export interface CallView {
   phase: CallPhase;
   /** The agent as the server answered the start (null until then). */
@@ -43,6 +53,7 @@ export interface CallView {
   now: CallNow;
   lines: CallLine[];
   tasks: CallTask[];
+  approvals: CallApproval[];
   deck: Deck;
   /** Why the call is over, when the owner did not hang up. */
   problem: CallProblem | null;
@@ -112,6 +123,7 @@ export function createCallController(o: {
     now: QUIET,
     lines: [],
     tasks: [],
+    approvals: [],
     deck: EMPTY_DECK,
     problem: null,
   };
@@ -165,6 +177,16 @@ export function createCallController(o: {
         set({ tasks });
         // Back while the agent is quiet: let it say so now rather than at the owner's next turn.
         if (e.state !== "running" && !view.now.speaking) link?.nudge();
+        return;
+      }
+      case "approval": {
+        const next = { id: e.id, title: e.title, waiting: e.waiting };
+        const approvals = view.approvals.some((a) => a.id === e.id)
+          ? view.approvals.map((a) => (a.id === e.id ? next : a))
+          : [...view.approvals, next];
+        set({ approvals });
+        // Something waits on the owner: a quiet agent says so now (it cannot answer it).
+        if (e.waiting && !view.now.speaking) link?.nudge();
         return;
       }
       case "ended":

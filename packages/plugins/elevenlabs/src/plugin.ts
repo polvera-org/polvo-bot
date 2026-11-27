@@ -3,7 +3,8 @@
 // provides three process-wide services in `load`: the kernel's `VoiceKeys` and `VoiceControl` for
 // the voice route, and `ElevenLabsControl` for the API's calls routes. It registers nothing: the
 // routes live in `apps/api/src/modules/calls/`. The talker (`src/talker/`) answers the voice route
-// through the host's `FastModel`.
+// through the host's `FastModel`, and hands real work to the agent as runs under the call session
+// (`src/hand-off.ts`).
 import { getAgent } from "@polvo/db";
 import {
   VoiceControl,
@@ -20,6 +21,7 @@ import { removeAgent } from "./agents.js";
 import { CALLS_FIELD, callsLock, healthOf, runCheck } from "./check.js";
 import { DEFAULT_API_BASE, elevenLabsEnv, type ElevenLabsEnv } from "./env.js";
 import { createControl, ElevenLabsControl } from "./control.js";
+import { createHandOff, endCallsOf, onApprovalRequested, onApprovalResolved, onRunFinished } from "./hand-off.js";
 import { createKeyStore, indexKey, regenerate, setUp } from "./keys.js";
 import {
   API_KEY_SLOT,
@@ -29,13 +31,13 @@ import {
   type PluginDeps,
   type Scope,
 } from "./scope.js";
-import { DEFAULT_MODEL, HAND_OFF_NOT_AVAILABLE, endCallState } from "./talker/index.js";
+import { DEFAULT_MODEL, endCallState } from "./talker/index.js";
 
 export const PLUGIN_ID = "elevenlabs";
 export { DEFAULT_MODEL };
 
-/** Services this plugin reads now (`audit`, `fast-model`, `redact`) or with the next tickets (hand-offs). */
-const SERVICES = ["audit", "runs", "sessions", "tools", "budget", "redact", "fast-model"];
+/** Services this plugin reads: hand-offs use `runs` and `approvals`, the transcript `sessions`. */
+const SERVICES = ["audit", "runs", "approvals", "sessions", "tools", "budget", "redact", "fast-model"];
 
 export const ELEVENLABS_FACTS: PluginFacts = {
   abilities: [
@@ -52,7 +54,9 @@ export const ELEVENLABS_FACTS: PluginFacts = {
 /** The agent as the plugin needs it, from the space's database; null when missing or deleted. */
 const agentFromDb: AgentLookup = async (space, agentId) => {
   const a = await getAgent(space, agentId);
-  return a && !a.deletedAt ? { id: a.id, name: a.name, voiceId: a.voiceId, instructions: a.instructions } : null;
+  return a && !a.deletedAt
+    ? { id: a.id, name: a.name, voiceId: a.voiceId, instructions: a.instructions, harness: a.harness, model: a.model }
+    : null;
 };
 
 export interface ElevenLabsPluginOptions {
@@ -66,12 +70,9 @@ export interface ElevenLabsPluginOptions {
   agentOf?: AgentLookup;
   /** The fast model calls talk with (tests: `createFakeFastModel`). Default: the host's `FastModel`. */
   fastModel?: FastModelService;
-  /** How `ask_agent` hands work to the agent. Default: the model hears it is not available yet. */
+  /** How `ask_agent` hands work to the agent (tests). Default: a run under the call session. */
   handOff?: HandOff;
 }
-
-/** `ask_agent` until hand-offs start real runs (voice calls plan ticket 9). */
-const handOffNotYet: HandOff = () => Promise.resolve(HAND_OFF_NOT_AVAILABLE);
 
 export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin {
   const state = createState();
@@ -85,7 +86,7 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
     env: () => env,
     now,
     agentOf: o.agentOf ?? agentFromDb,
-    handOff: o.handOff ?? handOffNotYet,
+    handOff: o.handOff ?? createHandOff(state),
     ...(o.fastModel ? { fastModel: o.fastModel } : {}),
     ...(o.fetch ? { fetch: o.fetch } : {}),
   };
@@ -170,14 +171,20 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
       host.services.provide(VoiceControl, control);
       host.services.provide(ElevenLabsControl, control);
       // Switched off in a space: its live calls end with it.
+      // Work handed off from a call: its end, and the approvals it asks for (`hand-off.ts`).
+      host.events.on("run.finished", (e) => onRunFinished(state, e));
+      host.events.on("approval.requested", (e) => onApprovalRequested(state, e));
+      host.events.on("approval.resolved", (e) => onApprovalResolved(state, e));
       host.events.on("plugin.disabled", (e) => {
         if (e.pluginId !== PLUGIN_ID) return;
         for (const call of state.calls.get(e.spaceId)?.values() ?? []) endCallState(call);
         state.calls.delete(e.spaceId);
       });
-      // A Polvo agent deleted: its ElevenLabs agent goes too, where the plugin is on. Where it is
-      // off nothing is asked, and the ElevenLabs agent stays until it is deleted there.
+      // A Polvo agent deleted: its live calls end, and its ElevenLabs agent goes too, where the
+      // plugin is on. Where it is off nothing is asked, and the ElevenLabs agent stays until it is
+      // deleted there.
       host.events.on("agent.deleted", (e) => {
+        endCallsOf(state, { id: e.spaceId }, e.agentId, endCallState);
         const s = state.scopes.get(e.spaceId);
         if (!s) return;
         removeAgent(s, e.agentId).catch((err: unknown) => {

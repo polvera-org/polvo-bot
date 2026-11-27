@@ -8,7 +8,10 @@
 // agent, then a space-wide one, then POLVO_OPENROUTER_API_KEY. It is used only inside the
 // credential store's callback, for the length of the stream, and goes nowhere but the client.
 // After the turn: what it cost, when the provider reported it, is recorded as spend `voice` against
-// the agent, also when the caller aborted after usage arrived. The stream ends after that record.
+// the agent, also when the caller aborted after usage arrived. A turn the caller aborted after the
+// request went out, with no usage reported, is recorded as the estimate above (`estimated: true`):
+// the provider bills the input all the same, so a stream of cancelled turns cannot spend for
+// nothing. The stream ends after that record.
 import { listAgentCredentialIds } from "@polvo/db";
 import type {
   BudgetCap,
@@ -70,12 +73,14 @@ export function createFastModel(deps: FastModelDeps): FastModelService {
 
   async function record(space: SpaceRef, req: FastModelRequest, end: FastModelEvent | null) {
     if (!end || (end.type !== "done" && end.type !== "error")) return;
-    if (!end.usageKnown || end.costMicrousd <= 0) return;
+    // Aborted with at least one request sent (an attempt was made) and no usage known.
+    const guessed = end.type === "error" && end.code === "aborted" && !end.usageKnown && end.attempts.length > 0;
+    if (!guessed && (!end.usageKnown || end.costMicrousd <= 0)) return;
     try {
       await deps.budget.record(space, {
         kind: "voice",
-        microusd: end.costMicrousd,
-        estimated: false,
+        microusd: guessed ? estimate : end.costMicrousd,
+        estimated: guessed,
         agentId: req.agentId,
         ...(req.ref ? { ref: req.ref } : {}),
       });

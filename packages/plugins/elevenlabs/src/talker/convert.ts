@@ -6,13 +6,24 @@
 //
 // `input` becomes chat messages for the fast model. Anything not recognised is skipped. The model
 // refuses a tool result without its call, or a call without a result, so both are mended.
+//
+// ElevenLabs sends the whole conversation on every turn, so a long call (or a hostile body, up to
+// the route's 1 MiB) would grow every turn's cost and first-word time without bound. Only the
+// newest {@link MAX_INPUT_CHARS} characters go to the model, the oldest dropped first, a tool call
+// never parted from its result (review-core SF-3).
 import { isRecord } from "@polvo/base";
 import type { FastModelMessage, FastModelToolCall } from "@polvo/kernel";
 
 /** What the page sends as a user message when handed-off work came back and the agent is quiet. */
 export const POLVO_DONE = "[[polvo-done]]";
 /** What the model reads in its place: nobody spoke. */
-export const POLVO_DONE_SAID = "(no words from the owner: work you handed off just came back)";
+export const POLVO_DONE_SAID = "(no words from the owner: news about work you handed off just came in)";
+
+/** The most characters of the conversation sent to the model in one turn (the prompt aside). */
+export const MAX_INPUT_CHARS = 48_000;
+/** Put first when older talk was left out. */
+export const CUT_NOTE =
+  "Earlier talk on this call was left out to keep replies quick. Do not guess what was said in it.";
 
 type Item = Record<string, unknown>;
 
@@ -104,4 +115,59 @@ export function toMessages(items: Item[]): FastModelMessage[] {
 export function lastUserText(messages: FastModelMessage[]): string {
   const m = messages.findLast((x) => x.role === "user");
   return m?.role === "user" ? m.content : "";
+}
+
+/** A message's size in characters: its text and the arguments of its tool calls. */
+function sizeOf(m: FastModelMessage): number {
+  const text = m.content?.length ?? 0;
+  if (m.role !== "assistant" || !m.toolCalls) return text;
+  return text + m.toolCalls.reduce((n, c) => n + c.name.length + c.arguments.length, 0);
+}
+
+/** Keeps the end of each text in `n` characters; tool arguments longer than that become `{}`. */
+function clip(m: FastModelMessage, n: number): FastModelMessage {
+  if (m.role !== "assistant") return { ...m, content: m.content.slice(-n) };
+  return {
+    ...m,
+    content: m.content === null ? null : m.content.slice(-n),
+    ...(m.toolCalls
+      ? { toolCalls: m.toolCalls.map((c) => (c.arguments.length > n ? { ...c, arguments: "{}" } : c)) }
+      : {}),
+  };
+}
+
+/**
+ * The newest messages that fit in `max` characters, oldest dropped first, with {@link CUT_NOTE}
+ * first when any were. A tool call and its results are kept or dropped together. When even the
+ * newest one (or call with its results) is over, the end of its text is kept.
+ */
+export function capMessages(messages: FastModelMessage[], max = MAX_INPUT_CHARS): FastModelMessage[] {
+  // Units: a message alone, or a call with every result that answers it (and anything between).
+  const units: FastModelMessage[][] = [];
+  const unitOfCall = new Map<string, number>();
+  for (const m of messages) {
+    const at = m.role === "tool" ? unitOfCall.get(m.toolCallId) : undefined;
+    if (at !== undefined) {
+      const merged = units.splice(at).flat();
+      units.push([...merged, m]);
+      for (const [id, u] of unitOfCall) if (u > at) unitOfCall.set(id, at);
+      continue;
+    }
+    units.push([m]);
+    if (m.role === "assistant") for (const c of m.toolCalls ?? []) unitOfCall.set(c.id, units.length - 1);
+  }
+  const size = (u: FastModelMessage[]) => u.reduce((n, m) => n + sizeOf(m), 0);
+  let room = max;
+  let first = units.length;
+  while (first > 0 && size(units[first - 1]!) <= room) {
+    room -= size(units[first - 1]!);
+    first--;
+  }
+  if (first === 0) return messages;
+  const newest = units.at(-1)!;
+  const kept =
+    first === units.length
+      ? newest.map((m) => clip(m, Math.floor(max / newest.length)))
+      : units.slice(first).flat();
+  return [{ role: "system", content: CUT_NOTE }, ...kept];
 }

@@ -1,8 +1,9 @@
 // One turn of a call (voice calls plan §6; the spike's `respond`). The route hands over ElevenLabs'
 // request; the answer is a Responses event stream that starts at once and fills as the model talks.
 //
-//   - The prompt is built for the call (`prompt.ts`), the input converted (`convert.ts`), and a
-//     note added for finished work not yet reported.
+//   - The prompt is built for the call (`prompt.ts`), the input converted (`convert.ts`) and cut
+//     to its newest `MAX_INPUT_CHARS` characters, and a note added for finished work, and
+//     approvals the work waits on, not yet reported.
 //   - A retry of a turn (same key) cancels the attempt in flight; `ask_agent` runs once per key.
 //   - If the model says nothing for `SLOW_MODEL_MS`, the talker says a fixed line and ends the turn.
 //   - A model that cannot answer (no key, budget, failure) gets a plain spoken line, not a broken
@@ -22,7 +23,7 @@ import {
   turnKeyOf,
   type CallState,
 } from "./call.js";
-import { inputOf, lastUserText, toMessages } from "./convert.js";
+import { capMessages, inputOf, lastUserText, toMessages } from "./convert.js";
 import { SLOW_MODEL_LINE, SLOW_MODEL_MS, startSlowGuard } from "./guard.js";
 import { LOST_LINE, lineFor } from "./lines.js";
 import { modelSettings, type ModelSettings } from "./model.js";
@@ -72,7 +73,7 @@ async function messagesFor(
   const redactor = i.s.ctx.services.maybe(Redact);
   return [
     { role: "system", content: redactor ? redactor.redact(prompt) : prompt },
-    ...toMessages(items),
+    ...capMessages(toMessages(items)),
   ];
 }
 
@@ -92,6 +93,7 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
   const note = turnNote({
     done: i.call.done,
     finished: pending.work,
+    waiting: pending.waiting,
     lastUser: lastUserText(messages),
   });
   if (note) messages.push(note);
@@ -147,7 +149,7 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
     if (!t.writer.text) say(lineFor(outcome.failure!));
   }
   t.writer.complete(outcome.usage);
-  if (!failed && !guard.fired) markDelivered(i.call, pending.ids);
+  if (!failed && !guard.fired) markDelivered(i.call, pending);
   const totalMs = Date.now() - t.started;
   emit(i.call, { type: "timing", ttftMs, totalMs });
   i.s.ctx.log.debug(

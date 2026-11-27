@@ -3,17 +3,29 @@ import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { MicrophoneSlashIcon } from "@phosphor-icons/react/dist/csr/MicrophoneSlash";
 import { PhoneDisconnectIcon } from "@phosphor-icons/react/dist/csr/PhoneDisconnect";
 import { PhoneXIcon } from "@phosphor-icons/react/dist/csr/PhoneX";
-import { Button, EmptyState, Icon, IconButton, StatusPill, type StatusTone } from "@polvo/ui";
+import {
+  Button,
+  EmptyState,
+  Icon,
+  IconButton,
+  ScrollArea,
+  StatusPill,
+  type StatusTone,
+} from "@polvo/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 
+import { useApproval } from "../../api";
+import { ApprovalCard } from "../../components/ApprovalCard";
 import { PageScaffold } from "../../components/PageScaffold";
 import { CallCharacter } from "./CallCharacter";
 import {
   createCallController,
   realCallDeps,
+  type CallApproval,
   type CallController,
   type CallTask,
+  type CallView,
 } from "./controller";
 import { OnScreen } from "./OnScreen";
 import { canCallAgain, characterStateOf, problemWords, statusOf } from "./state";
@@ -45,6 +57,66 @@ function Tasks({ tasks }: { tasks: CallTask[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * One approval that work from the call waits on: the app's own approval card, read by its id and
+ * answered through the approval routes. Once the server says it is settled, it is read again so
+ * the card shows the answer.
+ */
+function Approval({ approval, agentName }: { approval: CallApproval; agentName: string }) {
+  const q = useApproval(approval.id);
+  const { refetch } = q;
+  useEffect(() => {
+    if (!approval.waiting) void refetch();
+  }, [approval.waiting, refetch]);
+  if (q.data) return <ApprovalCard approval={q.data} agentName={agentName} />;
+  if (q.isError)
+    return (
+      <p className="call-note" data-testid="call-approval-missing">
+        {`"${approval.title}" waits for your OK, but it could not be shown here. Try again in a moment.`}
+      </p>
+    );
+  return null;
+}
+
+/** What the call left beside the conversation: the work in the background and what waits on you. */
+function Notes({ view, agentName }: { view: CallView; agentName: string }) {
+  if (!view.tasks.length && !view.approvals.length) return null;
+  return (
+    <ScrollArea className="call-notes" data-testid="call-notes">
+      <Tasks tasks={view.tasks} />
+      {view.approvals.map((a) => (
+        <Approval key={a.id} approval={a} agentName={agentName} />
+      ))}
+    </ScrollArea>
+  );
+}
+
+/** Mute and Hang up: the screen's bar at the bottom, the same place whatever is open above. */
+function Controls({ call, view }: { call: CallController; view: CallView }) {
+  const muted = view.now.muted;
+  return (
+    <div className="call-controls" role="group" aria-label="Call controls">
+      <IconButton
+        variant="secondary"
+        className="call-mute"
+        icon={<Icon icon={muted ? MicrophoneSlashIcon : MicrophoneIcon} />}
+        aria-label={muted ? "Unmute" : "Mute"}
+        aria-pressed={muted}
+        disabled={view.phase === "starting"}
+        onClick={() => call.setMuted(!muted)}
+      />
+      <Button
+        variant="danger"
+        tone="solid"
+        leadingIcon={<Icon icon={PhoneDisconnectIcon} />}
+        onClick={() => call.hangUp()}
+      >
+        Hang up
+      </Button>
+    </div>
   );
 }
 
@@ -121,44 +193,40 @@ function LiveCall({
   }
 
   const status = view.phase === "starting" ? "Connecting" : statusOf(view.now);
-  const muted = view.now.muted;
+  // The layout (call.css, DESIGN.md "Layout"): with nothing on screen the agent is large over the
+  // transcript; with a card open the card takes the room and the agent steps aside (a side column
+  // on a wide screen, a header row on a narrow one).
+  const panel = view.deck.cards.length > 0 ? "open" : "closed";
   return (
-    <div className="call-screen__live" data-phase={view.phase}>
-      <div className="call-screen__stage">
-        {view.agent ? (
-          <CallCharacter agent={view.agent} state={characterStateOf(view.now)} level={call.level} />
-        ) : (
-          <div className="call-character call-character--waiting" aria-hidden="true" />
-        )}
-        <p className="call-status" role="status" data-testid="call-status" data-status={status}>
-          {status}
-        </p>
-        <Tasks tasks={view.tasks} />
-      </div>
-      <OnScreen
-        deck={view.deck}
-        onFront={call.bringToFront}
-        onClose={call.closeCard}
-        onCloseAll={call.closeAll}
-      />
-      <Transcript lines={view.lines} agentName={name} />
-      <div className="call-controls" role="group" aria-label="Call controls">
-        <IconButton
-          variant="secondary"
-          icon={<Icon icon={muted ? MicrophoneSlashIcon : MicrophoneIcon} />}
-          aria-label={muted ? "Unmute" : "Mute"}
-          aria-pressed={muted}
-          disabled={view.phase === "starting"}
-          onClick={() => call.setMuted(!muted)}
+    <div
+      className="call-screen__live"
+      data-phase={view.phase}
+      data-panel={panel}
+      data-testid="call-live"
+    >
+      <div className="call-layout">
+        <div className="call-stage" data-testid="call-stage">
+          {view.agent ? (
+            <CallCharacter
+              agent={view.agent}
+              state={characterStateOf(view.now)}
+              level={call.level}
+            />
+          ) : (
+            <div className="call-character call-character--waiting" aria-hidden="true" />
+          )}
+          <p className="call-status" role="status" data-testid="call-status" data-status={status}>
+            {status}
+          </p>
+        </div>
+        <OnScreen
+          deck={view.deck}
+          onFront={call.bringToFront}
+          onClose={call.closeCard}
+          onCloseAll={call.closeAll}
         />
-        <Button
-          variant="danger"
-          tone="solid"
-          leadingIcon={<Icon icon={PhoneDisconnectIcon} />}
-          onClick={() => call.hangUp()}
-        >
-          Hang up
-        </Button>
+        <Notes view={view} agentName={name} />
+        <Transcript lines={view.lines} agentName={name} />
       </div>
     </div>
   );
@@ -181,13 +249,18 @@ function CallSession({
   );
   const view = useSyncExternalStore(call.subscribe, call.view);
   const name = view.agent?.name ?? "the agent";
+  // While the call is on, the screen fits the window and nothing scrolls but its parts; the
+  // controls are the screen's pinned footer. Once over, it is an ordinary page.
+  const on = view.phase !== "over";
   return (
     <PageScaffold
-      className="call-screen"
+      className={on ? "call-screen call-screen--live" : "call-screen"}
       title={view.agent ? `Call with ${view.agent.name}` : "Call"}
       documentTitle={view.agent ? `Call · ${view.agent.name}` : "Call"}
       back={backTo}
-      width="wide"
+      width={on ? "full" : "wide"}
+      padded={!on}
+      footer={on ? <Controls call={call} view={view} /> : undefined}
     >
       <LiveCall call={call} agentName={name} backTo={backTo} onAgain={onAgain} />
     </PageScaffold>

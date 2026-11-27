@@ -25,9 +25,10 @@ export function lookFor(style: CharacterStyle, agent: CallAgent): Look {
 }
 
 /**
- * The agent, large, drawn live by its character style (`@polvo/character`). `state` is set as it
- * changes; `level` (the agent's voice, 0 to 1) is read every animation frame for the mouth, except
- * under "reduce motion", where the style holds still poses anyway.
+ * The agent, drawn live by its character style (`@polvo/character`), at the size the call's layout
+ * gives it (call.css). `state` is set as it changes; `level` (the agent's voice, 0 to 1) is read
+ * every animation frame for the mouth, except under "reduce motion", where the style holds still
+ * poses anyway. A change of size redraws it (`resize`).
  */
 export function CallCharacter({
   agent,
@@ -71,11 +72,19 @@ export function CallCharacter({
     handle?.setState(state);
   }, [handle, state]);
 
+  // The layout changes the character's size (a panel opens, the window turns): the style redraws
+  // at the new size. Without ResizeObserver, the window's own resize is the next best thing.
   useEffect(() => {
-    if (!handle) return;
+    const node = el.current;
+    if (!handle || !node) return;
     const onResize = () => handle.resize();
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
+    }
+    const watch = new ResizeObserver(onResize);
+    watch.observe(node);
+    return () => watch.disconnect();
   }, [handle]);
 
   useEffect(() => {

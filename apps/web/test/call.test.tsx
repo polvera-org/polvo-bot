@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spaceKey } from "../src/api/queryClient";
 import { CallVoiceError, type CallVoiceLink, type CallVoiceStart } from "../src/api/calls";
 import {
+  askMockCallApproval,
   emitCall,
   setCallsMock,
   setDictationMock,
@@ -380,6 +381,127 @@ describe("during a call", () => {
   });
 });
 
+describe("the layout", () => {
+  const live = () => screen.getByTestId("call-live");
+  const controls = () => screen.getByRole("group", { name: "Call controls" });
+
+  it("the controls sit in the screen's pinned footer, outside the call area, and stay there when a card opens", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    const footer = controls().closest(".polvo-screen__footer");
+    expect(footer).not.toBeNull();
+    expect(live()).not.toContainElement(controls());
+    expect(live().closest(".call-screen")).toHaveClass("call-screen--live");
+    expect(live().dataset.panel).toBe("closed");
+
+    act(() => {
+      voice.start!.clientTools.show_page!({ title: "Plan", markdown: "# Plan" });
+    });
+    expect(live().dataset.panel).toBe("open");
+    expect(controls().closest(".polvo-screen__footer")).toBe(footer);
+
+    act(() => {
+      voice.start!.clientTools.close_card!({ which: "all" });
+    });
+    expect(live().dataset.panel).toBe("closed");
+  });
+
+  it("the character and its status are the stage; tasks and approvals live with the transcript, not between", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    act(() =>
+      emitCall(voice.start!.callId, {
+        type: "task",
+        id: "t1",
+        state: "running",
+        title: "Check invoices",
+      }),
+    );
+    const stage = screen.getByTestId("call-stage");
+    expect(within(stage).getByTestId("call-character")).toBeInTheDocument();
+    expect(within(stage).getByTestId("call-status")).toBeInTheDocument();
+    const notes = await screen.findByTestId("call-notes");
+    expect(within(notes).getByTestId("call-task")).toBeInTheDocument();
+    expect(stage).not.toContainElement(screen.getByTestId("call-task"));
+    // Order in the call area: the stage, the notes, then the transcript.
+    const layout = live().firstElementChild!;
+    const parts = [...layout.children].map(
+      (c) => (c as HTMLElement).dataset.testid ?? c.getAttribute("role"),
+    );
+    expect(parts).toEqual(["call-stage", "call-notes", "log"]);
+  });
+
+  it("is an ordinary page again once the call is over", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    act(() => voice.start!.events.onDisconnect("agent"));
+    const over = await screen.findByTestId("call-over");
+    expect(over.closest(".call-screen")).not.toHaveClass("call-screen--live");
+    expect(screen.queryByRole("group", { name: "Call controls" })).toBeNull();
+  });
+});
+
+describe("an approval from work handed off", () => {
+  it("shows the app's approval card, lets a quiet agent say so, and is answered through the approval routes", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    let id: string | null = null;
+    act(() => {
+      id = askMockCallApproval(voice.start!.callId);
+    });
+    expect(id).not.toBeNull();
+    const card = await screen.findByTestId("approval-card");
+    expect(card).toHaveTextContent("Needs your OK");
+    expect(card).toHaveTextContent("Send an email");
+    expect(card).toHaveTextContent(
+      "Send the overdue reminder for invoice 1042 to billing@example.com.",
+    );
+    expect(within(screen.getByTestId("call-notes")).getByTestId("approval-card")).toBe(card);
+    // No mascot on a consent surface.
+    expect(card.querySelector(".polvo-agent-avatar, [data-testid='call-character']")).toBeNull();
+    // The agent was quiet: it is nudged to say something waits on the owner.
+    expect(voice.nudges).toBe(1);
+    // A tool's approval offers "Always allow" too.
+    expect(within(card).getByRole("button", { name: "Always allow" })).toBeInTheDocument();
+
+    await user().click(within(card).getByRole("button", { name: "Allow" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("approval-card")).toHaveTextContent("You said yes"),
+    );
+    expect(sent(app.requests, "POST", `/approvals/${id}/decision`)).toHaveLength(1);
+  });
+
+  it("an approval the server says is settled is read again and shows how it ended", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    act(() => {
+      voice.start!.events.onMode("speaking");
+    });
+    let id = "";
+    act(() => {
+      id = askMockCallApproval(voice.start!.callId)!;
+    });
+    await screen.findByTestId("approval-card");
+    // Speaking: no nudge.
+    expect(voice.nudges).toBe(0);
+    act(() =>
+      emitCall(voice.start!.callId, {
+        type: "approval",
+        id,
+        title: "Send an email",
+        waiting: false,
+      }),
+    );
+    // The mock still has it pending (nobody answered): the card stays as it is.
+    expect(screen.getByTestId("approval-card")).toHaveTextContent("Needs your OK");
+  });
+});
+
 describe("hanging up", () => {
   it("the button: leaves the voice, ends the call on the server and goes back to the chat", async () => {
     const voice = fakeVoice();
@@ -514,6 +636,57 @@ describe("the rules underneath", () => {
     await waitFor(() => expect(states).toEqual(["listening", "talking"]));
     unmount();
     expect(disposed).toBe(1);
+  });
+
+  it("the character redraws when the layout changes its size (ResizeObserver)", async () => {
+    let resized = 0;
+    const watchers: { fn: () => void; el: Element | null; on: boolean }[] = [];
+    class FakeResizeObserver {
+      private readonly w: { fn: () => void; el: Element | null; on: boolean };
+      constructor(fn: () => void) {
+        this.w = { fn, el: null, on: true };
+        watchers.push(this.w);
+      }
+      observe(el: Element) {
+        this.w.el = el;
+      }
+      unobserve() {}
+      disconnect() {
+        this.w.on = false;
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    registerStyle({
+      id: "test-resize",
+      name: "Test resize",
+      defaultLook: (seed) => ({ style: "test-resize", version: 1, data: { seed } }),
+      avatar: () => ({ kind: "svg", markup: "<svg/>", width: 1, height: 1 }),
+      mount: (): CharacterHandle => ({
+        setState: () => undefined,
+        express: () => undefined,
+        setLevel: () => undefined,
+        resize: () => {
+          resized += 1;
+        },
+        dispose: () => undefined,
+      }),
+    });
+    const agent: CallAgent = {
+      id: AGENT.caciShop,
+      name: "Shop Assistant",
+      avatarSeed: "shop",
+      characterStyle: "test-resize",
+      characterLook: null,
+    };
+    const { unmount } = render(<CallCharacter agent={agent} state="idle" level={() => 0} />);
+    await waitFor(() => expect(watchers.some((w) => w.el !== null)).toBe(true));
+    const w = watchers.find((x) => x.el !== null)!;
+    expect(w.el).toBe(screen.getByTestId("call-character"));
+    act(() => w.fn());
+    expect(resized).toBe(1);
+    unmount();
+    expect(w.on).toBe(false);
+    vi.unstubAllGlobals();
   });
 
   it("the screen tools refuse what they cannot show", () => {

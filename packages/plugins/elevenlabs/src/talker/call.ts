@@ -1,7 +1,8 @@
 // What the talker keeps on a live call, in memory: the agent and its prompt parts, work handed off
-// and its results, what the agent did that the transcript does not show, the turn in flight, the
-// page's event listeners, and how far the transcript is written (`transcript.ts`; the lines
-// themselves go to the call session).
+// (each a run in a child session of the call) and its results, approvals that work waits on, what
+// the agent did that the transcript does not show, the turn in flight, the page's event listeners,
+// and how far the transcript is written (`transcript.ts`; the lines themselves go to the call
+// session).
 //
 // Two rules from the voice calls plan §6 live here:
 //   - The same turn twice. ElevenLabs retries a turn whose first words are late, with the same
@@ -10,6 +11,7 @@
 //     not. A new attempt cancels the one in flight, and `ask_agent` runs at most once per key.
 //   - Pending results. A finished hand-off's result stays pending until a reply that carries it
 //     completes: an interrupted reply does not drop it (the spike marked it told as it was sent).
+//     An approval the work waits on is pending the same way, until a reply that said so completes.
 import { sha256Hex } from "@polvo/base/node";
 import type { SpaceRef } from "@polvo/kernel";
 import type { CallEvent, CallTaskState } from "@polvo/shared";
@@ -22,6 +24,10 @@ import { createTranscript, type TranscriptState } from "./transcript.js";
 /** Hand-off answers kept per call, newest last: a retry comes within seconds. */
 const HAND_OFFS_KEPT = 32;
 
+/**
+ * Work handed off from the call. `id` is its run's id. It stays here after the hang-up, still
+ * `running` when the run had not finished, for the hang-up's transcript (voice calls plan §7).
+ */
 export interface CallTask {
   id: string;
   title: string;
@@ -30,6 +36,17 @@ export interface CallTask {
   result: string;
   /** Reported in a reply that completed. */
   delivered: boolean;
+  /** The child session of the call the run works in. Null: not known (reported from outside). */
+  sessionId: string | null;
+}
+
+/** An approval that work handed off from the call waits on. Gone once answered. */
+export interface CallApproval {
+  id: string;
+  /** The approval's action: "Run a command". */
+  title: string;
+  /** Said in a reply that completed. */
+  told: boolean;
 }
 
 export interface CallAttempt {
@@ -43,10 +60,14 @@ export interface CallState {
   /** The agent as the prompt needs it, read once on the first turn. */
   agent: Promise<VoiceAgent | null> | null;
   tasks: Map<string, CallTask>;
+  /** Approvals the work waits on now, by approval id. */
+  approvals: Map<string, CallApproval>;
+  /** Hand-offs counted against the call's cap: started, or starting now. */
+  handOffs: { counted: number; starting: number };
   /** What the agent did on this call that ElevenLabs' transcript does not show. */
   done: string[];
-  /** `ask_agent` answers by turn key. */
-  handOffs: Map<string, Promise<string>>;
+  /** `ask_agent` answers by turn key and position. */
+  answers: Map<string, Promise<string>>;
   /** The turn being answered now. */
   attempt: CallAttempt | null;
   lastTurnKey: string | null;
@@ -61,8 +82,10 @@ export function createCallState(space: SpaceRef, live: LiveCall): CallState {
     live,
     agent: null,
     tasks: new Map(),
+    approvals: new Map(),
+    handOffs: { counted: 0, starting: 0 },
     done: [],
-    handOffs: new Map(),
+    answers: new Map(),
     attempt: null,
     lastTurnKey: null,
     listeners: new Set(),
@@ -99,11 +122,11 @@ export function handOffOnce(
   turnKey: string,
   start: () => Promise<string>,
 ): Promise<string> {
-  const known = call.handOffs.get(turnKey);
+  const known = call.answers.get(turnKey);
   if (known) return known;
   const p = start();
-  call.handOffs.set(turnKey, p);
-  if (call.handOffs.size > HAND_OFFS_KEPT) call.handOffs.delete(call.handOffs.keys().next().value!);
+  call.answers.set(turnKey, p);
+  if (call.answers.size > HAND_OFFS_KEPT) call.answers.delete(call.answers.keys().next().value!);
   return p;
 }
 
@@ -130,7 +153,7 @@ export function listen(call: CallState): AsyncIterable<CallEvent> {
 /** A hand-off started, finished or failed. A result stays pending until a reply carries it. */
 export function reportTask(
   call: CallState,
-  t: { id: string; title: string; state: CallTaskState; result?: string },
+  t: { id: string; title: string; state: CallTaskState; result?: string; sessionId?: string },
 ): void {
   const prev = call.tasks.get(t.id);
   call.tasks.set(t.id, {
@@ -139,13 +162,35 @@ export function reportTask(
     state: t.state,
     result: t.result ?? prev?.result ?? "",
     delivered: prev?.delivered ?? false,
+    sessionId: t.sessionId ?? prev?.sessionId ?? null,
   });
   emit(call, { type: "task", id: t.id, state: t.state, title: t.title });
 }
 
-/** Finished work not yet reported in a completed reply. */
-export function pendingWork(call: CallState): { ids: string[]; work: FinishedWork[] } {
+/**
+ * Work handed off asks for the owner's OK (`waiting`), or no longer does (answered, ran out). The
+ * page shows or settles the approval card; the talker is told once. Repeats change nothing.
+ */
+export function reportApproval(call: CallState, a: { id: string; title: string; waiting: boolean }): void {
+  if (a.waiting) {
+    if (call.approvals.has(a.id)) return;
+    call.approvals.set(a.id, { id: a.id, title: a.title, told: false });
+  } else if (!call.approvals.delete(a.id)) return;
+  emit(call, { type: "approval", id: a.id, title: a.title, waiting: a.waiting });
+}
+
+/** What the next reply should carry: finished work, and approvals, not yet told in a completed reply. */
+export interface Pending {
+  ids: string[];
+  work: FinishedWork[];
+  approvalIds: string[];
+  /** The titles of the approvals waiting, not yet told. */
+  waiting: string[];
+}
+
+export function pendingWork(call: CallState): Pending {
   const ready = [...call.tasks.values()].filter((t) => t.state !== "running" && !t.delivered);
+  const untold = [...call.approvals.values()].filter((a) => !a.told);
   return {
     ids: ready.map((t) => t.id),
     work: ready.map((t) => ({
@@ -153,14 +198,20 @@ export function pendingWork(call: CallState): { ids: string[]; work: FinishedWor
       failed: t.state === "failed",
       result: t.result || "(no result)",
     })),
+    approvalIds: untold.map((a) => a.id),
+    waiting: untold.map((a) => a.title),
   };
 }
 
-/** A reply that carried these results completed. */
-export function markDelivered(call: CallState, ids: readonly string[]): void {
-  for (const id of ids) {
+/** A reply that carried these results and approvals completed. */
+export function markDelivered(call: CallState, p: Pick<Pending, "ids" | "approvalIds">): void {
+  for (const id of p.ids) {
     const t = call.tasks.get(id);
     if (t) t.delivered = true;
+  }
+  for (const id of p.approvalIds) {
+    const a = call.approvals.get(id);
+    if (a) a.told = true;
   }
 }
 

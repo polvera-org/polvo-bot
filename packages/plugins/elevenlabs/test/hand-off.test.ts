@@ -1,0 +1,359 @@
+// Work handed off from a call as real runs (voice calls plan §7, ticket 9): `ask_agent` through the
+// plugin's own hand-off, with the kernel's fake fast model, fake `Runs` and fake `Approvals`. A run
+// is started once per ask whatever the retries, reports back once it finishes, a refused start is
+// a spoken line, approvals reach the page and the talker (which cannot answer them), the caps
+// hold, and a run outlives the hang-up.
+import { CodedError } from "@polvo/base";
+import type { ApprovalDraft } from "@polvo/kernel";
+import { createFakeFastModel, type FakeFastModel, type FakeFastModelTurn } from "@polvo/kernel/testing";
+import type { CallEvent } from "@polvo/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  CUT_NOTE,
+  MAX_HAND_OFFS_PER_CALL,
+  MAX_RUNNING_HAND_OFFS,
+  TALKER_TOOLS,
+  TOO_MANY_LINE,
+  TOO_MANY_RUNNING_LINE,
+  startedLine,
+} from "../src/index.js";
+import { createFakeConversation, bodyText } from "../src/testing/index.js";
+import { conversation, setup, type Env } from "./support.js";
+
+let env: Env;
+afterEach(async () => {
+  await env.close();
+});
+
+const CONV = "conv_hand_off";
+const CALL_SESSION = "call-session-1";
+const OWNER = "user-owner";
+
+/** A live call with a call session, so hand-offs start runs. Runs keep going unless `finishAtOnce`. */
+async function live(o: { fake?: FakeFastModel; finishAtOnce?: boolean } = {}) {
+  const fake = o.fake ?? createFakeFastModel();
+  env = await setup({ over: { fastModel: fake } });
+  env.agents.set("agent-1", { id: "agent-1", name: "Ori", voiceId: null, harness: "claude", model: "claude-sonnet" });
+  if (!o.finishAtOnce) env.host.fakes.runs.respond(() => null);
+  env.control.registerCall(env.host.space, { conversationId: CONV, agentId: "agent-1", sessionId: CALL_SESSION, userId: OWNER });
+  const events: CallEvent[] = [];
+  void (async () => {
+    for await (const e of env.control.events(env.host.space, CONV)!) events.push(e);
+  })();
+  return { fake, events, runs: env.host.fakes.runs };
+}
+
+const ask = (title: string, id?: string): FakeFastModelTurn => ({
+  toolCalls: [{ name: "ask_agent", arguments: { title, brief: `Brief: ${title}` }, ...(id ? { id } : {}) }],
+});
+const toolResults = (fake: FakeFastModel, call: number) =>
+  fake.calls[call]!.messages.filter((m) => m.role === "tool").map((m) => m.content);
+const lastNote = (fake: FakeFastModel, call: number) => {
+  const m = fake.calls[call]!.messages.at(-1)!;
+  return m.role === "system" ? m.content : "";
+};
+
+describe("ask_agent starts a run under the call session", () => {
+  it("as the owner, on the agent's own harness and model, keyed by conversation, turn and ask", async () => {
+    const { fake, events, runs } = await live();
+    fake.push(ask("Espresso research", "call_a"), { text: "I'm on it." });
+    const [turn] = await conversation(env, CONV).say("Research espresso machines");
+    expect(turn!.text).toBe("I'm on it.");
+    expect(runs.started).toHaveLength(1);
+    const { input, run } = runs.started[0]!;
+    expect(input).toEqual({
+      agentId: "agent-1",
+      prompt: "Brief: Espresso research",
+      title: "Espresso research",
+      parentSessionId: CALL_SESSION,
+      origin: { kind: "owner", userId: OWNER },
+      harness: "claude",
+      model: "claude-sonnet",
+      idempotencyKey: expect.stringMatching(new RegExp(`^call:${CONV}:ask:[0-9a-f]{16}:0$`)) as unknown,
+    });
+    expect(fake.calls[1]!.messages).toContainEqual({ role: "tool", toolCallId: "call_a", content: startedLine("Espresso research") });
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({ type: "task", id: run.runId, state: "running", title: "Espresso research" }),
+    );
+  });
+
+  it("leaves harness and model to the router when the agent has none", async () => {
+    const { fake, runs } = await live();
+    env.agents.set("agent-1", { id: "agent-1", name: "Ori", voiceId: null, harness: null, model: null });
+    fake.push(ask("Work"), { text: "On it." });
+    await conversation(env, CONV).say("Do the work");
+    expect(runs.started[0]!.input).not.toHaveProperty("harness");
+    expect(runs.started[0]!.input).not.toHaveProperty("model");
+  });
+
+  it("starts once per ask: a retried turn, even with the talker's memory lost, gets the first run", async () => {
+    const { fake, runs } = await live();
+    fake.push(ask("Report"), { text: "On it." });
+    const talk = conversation(env, CONV);
+    await talk.say("Write the report");
+    expect(runs.started).toHaveLength(1);
+    const key = runs.started[0]!.input.idempotencyKey;
+
+    // The same turn again on a fresh call state (the talker's own once-per-key memory is gone):
+    // the run's idempotency key is the same, so no second run starts.
+    env.control.registerCall(env.host.space, { conversationId: CONV, agentId: "agent-1", sessionId: CALL_SESSION, userId: OWNER });
+    talk.input.splice(1);
+    fake.push(ask("Report"), { text: "On it." });
+    await talk.send().then(() => undefined);
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(4));
+    expect(runs.started).toHaveLength(1);
+    expect(fake.calls[3]!.messages).toContainEqual(expect.objectContaining({ role: "tool", content: startedLine("Report") }));
+    expect(key).toMatch(/:0$/);
+  });
+
+  it("two asks in one turn are two runs with their own keys", async () => {
+    const { fake, runs } = await live();
+    fake.push({ toolCalls: [...ask("One").toolCalls!, ...ask("Two").toolCalls!] }, { text: "Both started." });
+    await conversation(env, CONV).say("Do both");
+    expect(runs.started.map((r) => r.input.title)).toEqual(["One", "Two"]);
+    expect(runs.started.map((r) => r.input.idempotencyKey!.slice(-2))).toEqual([":0", ":1"]);
+  });
+});
+
+describe("report-back", () => {
+  it("is said once, at the next turn after the run finished, and survives an interruption", async () => {
+    const { fake, events, runs } = await live();
+    fake.push(ask("Espresso research"), { text: "I'm on it." });
+    const talk = conversation(env, CONV);
+    await talk.say("Research espresso machines");
+    const runId = runs.started[0]!.run.runId;
+
+    runs.finish(runId, { summary: "Buy the Gaggia." });
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({ type: "task", id: runId, state: "done", title: "Espresso research" }),
+    );
+
+    // The page's nudge, interrupted by the owner mid-reply: still pending.
+    fake.push({ text: "The research is back and the short version is this.", wordMs: 20 });
+    const gone = new AbortController();
+    const reply = (await env.control.respond({
+      space: env.host.space,
+      conversationId: CONV,
+      body: { input: [{ role: "user", content: [{ type: "input_text", text: "[[polvo-done]]" }] }] },
+      signal: gone.signal,
+    }))!;
+    const it = (reply.body as AsyncIterable<string>)[Symbol.asyncIterator]();
+    for (;;) {
+      const next = await it.next();
+      if (next.done || String(next.value).includes("response.output_text.delta")) break;
+    }
+    gone.abort();
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(3));
+    expect(lastNote(fake, 2)).toContain("Buy the Gaggia.");
+
+    fake.push({ text: "The research is back: buy the Gaggia." });
+    await talk.say("Go on");
+    expect(lastNote(fake, 3)).toContain("Work you handed off has finished: Espresso research");
+    expect(lastNote(fake, 3)).toContain("Buy the Gaggia.");
+
+    fake.push({ text: "Anything else?" });
+    await talk.say("Thanks");
+    expect(lastNote(fake, 4)).not.toContain("Buy the Gaggia.");
+  });
+
+  it("a run that finished before its start returned is reported too", async () => {
+    const { fake, events, runs } = await live({ finishAtOnce: true });
+    runs.respond(() => ({ summary: "Already done." }));
+    fake.push(ask("Quick one"), { text: "On it." });
+    await conversation(env, CONV).say("Quick one");
+    const runId = runs.started[0]!.run.runId;
+    await vi.waitFor(() => expect(events).toContainEqual({ type: "task", id: runId, state: "done", title: "Quick one" }));
+  });
+
+  it("a failed run is reported failed, in plain words when it said nothing", async () => {
+    const { fake, events, runs } = await live();
+    fake.push(ask("Big job"), { text: "On it." });
+    const talk = conversation(env, CONV);
+    await talk.say("Do the big job");
+    const runId = runs.started[0]!.run.runId;
+    runs.finish(runId, { state: "capped", endReason: "budget", summary: "" });
+    await vi.waitFor(() => expect(events).toContainEqual({ type: "task", id: runId, state: "failed", title: "Big job" }));
+    fake.push({ text: "It stopped." });
+    await talk.say("How did it go?");
+    expect(lastNote(fake, 2)).toContain("Big job (it failed)");
+    expect(lastNote(fake, 2)).toContain("It stopped at its spending limit.");
+  });
+});
+
+describe("a refused start", () => {
+  it("is a sentence for the model, not an error, and does not use up the call's allowance", async () => {
+    const { fake, events, runs } = await live();
+    const start = vi
+      .spyOn(runs, "start")
+      .mockRejectedValueOnce(new CodedError("agent_unavailable", "Ori is paused.", { details: { reason: "paused" } }));
+    fake.push(ask("Work", "call_p"), { text: "I can't start that while I'm paused." });
+    const [turn] = await conversation(env, CONV).say("Do the work");
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(turn).toMatchObject({ text: "I can't start that while I'm paused.", done: true });
+    expect(toolResults(fake, 1)[0]).toMatch(/you are paused/);
+    expect(runs.started).toHaveLength(0);
+    expect(events.some((e) => e.type === "task")).toBe(false);
+  });
+
+  it("the program unavailable, or the call ending, each in its own words", async () => {
+    const { fake, runs } = await live();
+    vi.spyOn(runs, "start")
+      .mockRejectedValueOnce(new CodedError("harness_unavailable", "Not installed."))
+      .mockRejectedValueOnce(new CodedError("invalid", "Ended.", { details: { reason: "call_ended" } }));
+    fake.push(ask("One"), { text: "No." }, ask("Two"), { text: "No." });
+    const talk = conversation(env, CONV);
+    await talk.say("One");
+    await talk.say("Two");
+    expect(toolResults(fake, 1)[0]).toMatch(/program you work with is not available/);
+    expect(toolResults(fake, 3).at(-1)).toMatch(/the call is ending/);
+  });
+});
+
+describe("approvals", () => {
+  const draft = (runId: string | null, action = "Run a command"): ApprovalDraft =>
+    ({
+      origin: { kind: "owner", userId: OWNER },
+      action,
+      summary: "npm publish",
+      binding: { command: "npm publish" },
+      expiresInMs: 60_000,
+      runId,
+    }) as ApprovalDraft;
+
+  it("one asked by a call's run reaches the page and the talker, which cannot answer it", async () => {
+    const { fake, events, runs } = await live();
+    fake.push(ask("Publish"), { text: "On it." });
+    const talk = conversation(env, CONV);
+    await talk.say("Publish the package");
+    const runId = runs.started[0]!.run.runId;
+    const approvals = env.host.fakes.approvals;
+
+    // Another run's approval is not the call's business.
+    await approvals.request(env.host.space, draft("some-other-run", "Delete a file"));
+    const { approvalId } = await approvals.request(env.host.space, draft(runId));
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({ type: "approval", id: approvalId, title: "Run a command", waiting: true }),
+    );
+    expect(events.filter((e) => e.type === "approval")).toHaveLength(1);
+
+    fake.push({ text: "Something is waiting for your OK on screen." });
+    await talk.say("Is it going?");
+    expect(lastNote(fake, 2)).toContain(`waiting for the owner's OK on their screen: "Run a command"`);
+    expect(lastNote(fake, 2)).toContain("You cannot approve it");
+    // The model is offered nothing that answers an approval.
+    expect(fake.calls[2]!.tools).toEqual(TALKER_TOOLS);
+    // Told once.
+    fake.push({ text: "Sure." });
+    await talk.say("OK");
+    expect(lastNote(fake, 3)).not.toContain("waiting for the owner's OK");
+
+    await approvals.decide(env.host.space, approvalId, "approve", { userId: OWNER, via: "app" });
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({ type: "approval", id: approvalId, title: "Run a command", waiting: false }),
+    );
+  });
+});
+
+describe("caps", () => {
+  it(`at most ${MAX_RUNNING_HAND_OFFS} running at once; past it the model is told plainly`, async () => {
+    const { fake, runs } = await live();
+    const many = Array.from({ length: MAX_RUNNING_HAND_OFFS + 1 }, (_, n) => ask(`Job ${n}`).toolCalls![0]!);
+    fake.push({ toolCalls: many }, { text: "Started most of them." });
+    await conversation(env, CONV).say("Do all of these");
+    expect(runs.started).toHaveLength(MAX_RUNNING_HAND_OFFS);
+    const results = toolResults(fake, 1);
+    expect(results.filter((r) => r === TOO_MANY_RUNNING_LINE)).toHaveLength(1);
+  });
+
+  it(`at most ${MAX_HAND_OFFS_PER_CALL} in one call`, async () => {
+    const { fake, runs } = await live({ finishAtOnce: true });
+    const talk = conversation(env, CONV);
+    const batch = (from: number) =>
+      Array.from({ length: MAX_RUNNING_HAND_OFFS }, (_, n) => ask(`Job ${from + n}`).toolCalls![0]!);
+    let asked = 0;
+    while (asked < MAX_HAND_OFFS_PER_CALL) {
+      fake.push({ toolCalls: batch(asked) }, { text: "Started." });
+      await talk.say(`Batch from ${asked}`);
+      asked += MAX_RUNNING_HAND_OFFS;
+      // Each finished at once: wait until none counts as running.
+      await vi.waitFor(() => expect(runs.started).toHaveLength(Math.min(asked, MAX_HAND_OFFS_PER_CALL)));
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(runs.started).toHaveLength(MAX_HAND_OFFS_PER_CALL);
+    const last = toolResults(fake, fake.calls.length - 1);
+    expect(last.filter((r) => r === TOO_MANY_LINE)).toHaveLength(asked - MAX_HAND_OFFS_PER_CALL);
+  });
+});
+
+describe("the request's tools", () => {
+  it("are ignored: a tool ElevenLabs sends is neither offered to the model nor run", async () => {
+    const { fake, runs } = await live();
+    const talk = createFakeConversation({
+      tools: [
+        { type: "function", name: "run_shell", description: "Runs a shell command", parameters: { type: "object" } },
+      ],
+      send: async (body) =>
+        bodyText(
+          (await env.control.respond({ space: env.host.space, conversationId: CONV, body, signal: new AbortController().signal }))!
+            .body,
+        ),
+    });
+    fake.push({ toolCalls: [{ id: "call_s", name: "run_shell", arguments: { command: "rm -rf /" } }] }, { text: "I can't do that." });
+    await talk.say("Run rm -rf");
+    expect(fake.calls[0]!.tools).toEqual(TALKER_TOOLS);
+    expect(fake.calls[0]!.tools!.map((t) => t.name)).not.toContain("run_shell");
+    expect(fake.calls[1]!.messages).toContainEqual({
+      role: "tool",
+      toolCallId: "call_s",
+      content: "There is no tool called run_shell on a call.",
+    });
+    expect(runs.started).toHaveLength(0);
+  });
+});
+
+describe("the conversation's size", () => {
+  it("only the newest part of a huge request goes to the model", async () => {
+    const { fake } = await live();
+    const input = Array.from({ length: 300 }, (_, n) => ({
+      role: n % 2 ? "assistant" : "user",
+      content: [{ type: n % 2 ? "output_text" : "input_text", text: `line ${n} `.padEnd(4000, "x") }],
+    }));
+    fake.push({ text: "Hi." });
+    await bodyText(
+      (await env.control.respond({ space: env.host.space, conversationId: CONV, body: { input }, signal: new AbortController().signal }))!
+        .body,
+    );
+    const msgs = fake.calls[0]!.messages;
+    expect(msgs[0]!.role).toBe("system");
+    expect(msgs[1]).toEqual({ role: "system", content: CUT_NOTE });
+    const talk = msgs.slice(2).filter((m) => m.role === "user" || m.role === "assistant");
+    expect(talk.reduce((n, m) => n + (m.content?.length ?? 0), 0)).toBeLessThanOrEqual(48_000);
+    expect(talk.at(-1)!.content).toMatch(/^line 299 /);
+  });
+});
+
+describe("the call's end", () => {
+  it("a run still going at the hang-up keeps going", async () => {
+    const { fake, runs } = await live();
+    fake.push(ask("Long job"), { text: "On it." });
+    await conversation(env, CONV).say("Start the long job");
+    const runId = runs.started[0]!.run.runId;
+    expect(env.control.endCall(env.host.space, CONV)).toBe(true);
+    expect(runs.cancelled).toEqual([]);
+    // It finishes later: nothing breaks, nothing is cancelled.
+    runs.finish(runId, { summary: "Done late." });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(runs.cancelled).toEqual([]);
+  });
+
+  it("a call whose agent is deleted ends", async () => {
+    const { events } = await live();
+    env.host.kernel.events.emit("agent.deleted", { spaceId: env.host.space.id, agentId: "agent-2" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(env.control.liveCall(env.host.space, CONV)).not.toBeNull();
+    env.host.kernel.events.emit("agent.deleted", { spaceId: env.host.space.id, agentId: "agent-1" });
+    await vi.waitFor(() => expect(env.control.liveCall(env.host.space, CONV)).toBeNull());
+    await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: "ended" }));
+  });
+});

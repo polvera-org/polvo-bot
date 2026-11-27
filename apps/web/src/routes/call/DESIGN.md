@@ -13,9 +13,32 @@ for a decision.
 
 Top to bottom: the agent, large (its own character style, the look it wears everywhere, alive:
 idle, listening, thinking, talking with its mouth moving to its voice); the status word under it
-(_Connecting_, _Listening_, _Thinking_, _Speaking_, _Muted_); the work it took on in the background,
-one line each with its state; the cards it put on screen; the transcript; mute and hang-up pinned at
-the bottom, where a thumb reaches them.
+(_Connecting_, _Listening_, _Thinking_, _Speaking_, _Muted_); the notes: the work it took on in the
+background, one line each with its state, and any approval that work waits on; the transcript; mute
+and hang-up in the bar at the bottom, where a thumb reaches them.
+
+## Layout
+
+While the call is on, the screen fits the window: the page itself never scrolls, and each part that
+can grow scrolls inside itself (`call.css`). The layout answers to the call area's own size (a
+container query), not the window's, since the shell's side list takes part of the window.
+
+- **The controls never move.** Mute and Hang up are the screen's footer (`Screen`'s `footer`),
+  pinned under everything, whatever opens above them.
+- **Nothing on screen.** The agent large and centred (up to 280 px, smaller on a short window) with
+  its status word; the notes under it; the transcript takes the rest, never less than about three
+  lines, and sticks to the newest line.
+- **A card open, call area 56rem (about 900 px) or wider.** The card takes the main room on the
+  left; a side column on the right holds a small agent (up to 128 px), its status, the notes and
+  the transcript.
+- **A card open, narrower (a phone, 360 px).** The agent shrinks to a 48 px header row with the
+  status word beside it; the card, the notes and the transcript stack under it, each scrolling
+  inside itself.
+- The notes (tasks and approval cards) live with the transcript, never between the agent and the
+  card, and scroll inside themselves past a share of the height so the transcript keeps its lines.
+- A change of the agent's size redraws it (`resize`, through a `ResizeObserver`). The size eases
+  between layouts, except under "reduce motion", where it jumps.
+- Once the call is over (the states below) it is an ordinary page again, with no bar at the bottom.
 
 ## The look: direction A, the four jobs
 
@@ -32,12 +55,22 @@ Printed on the page (`packages/ui/DESIGN-A.md`). Each colour does its one job an
   the conversation for good, it has no confirm (a phone does not ask), and it must be found without
   looking. Work that failed is the flame _Didn't work_ pill. The states where the call stopped carry
   a crossed-out phone and plain words, not a flame block: nothing the owner did was wrong.
-- **Lime is unused here.** Lime means "your turn"; in a call, waiting on the owner is the agent
-  listening, which is the conversation (sky). Approvals asked during a call come with the hand-off
-  step and will be lime there.
+- **Lime waits on the owner.** An approval that work handed off from the call asks for is the app's
+  own approval card, _Needs your OK_ (lime, the same card as in the chat). The agent listening is
+  not lime: that is the conversation (sky).
 
-Only the agent's cards are framed (`Card`, outlined: an object put on screen). Everything else is
-printed. Both themes use the same tokens; nothing here has its own colour.
+Only the agent's cards (`Card`, outlined: an object put on screen) and the approval's consent card
+are framed. Everything else is printed. Both themes use the same tokens; nothing here has its own
+colour.
+
+## Approvals
+
+Work handed off from the call can ask for the owner's OK. The page hears it (`approval` event) and
+shows the app's approval card (`components/ApprovalCard.tsx`, shared with the chat, not a copy) in
+the notes: the exact words of what will happen, _Allow_, _Not now_ and, for a tool, _Always allow_,
+answered through the approval routes. No character on it. The agent is told that something waits on
+the owner's screen and says so once; it has no way to approve anything itself. Once answered, run
+out or cancelled, the card stays as a printed record of how it ended.
 
 ## The cards
 
@@ -69,8 +102,10 @@ call no page follows anyway.
 ## Motion and keyboard
 
 Under "reduce motion" the character holds still poses for each state, the mouth does not follow the
-voice, and the status word says everything. Mute (`aria-pressed`) and Hang up are ordinary buttons
-in the tab order with their names; the transcript is a focusable `log` region that announces new
+voice, the layout's size changes jump instead of easing, and the status word says everything. Mute
+(`aria-pressed`) and Hang up are ordinary buttons in the tab order with their names; pressed, Mute
+has a fill of its own, and its hover and press fills are a step past it, so a hovered pressed Mute
+still reads as pressed; the transcript is a focusable `log` region that announces new
 lines politely. It sticks to the newest line unless the owner scrolled up to read.
 
 ## Layouts considered
@@ -80,5 +115,7 @@ lines politely. It sticks to the newest line unless the owner scrolled up to rea
 2. **The call inside the chat, a strip over the composer.** Rejected for now: the character is the
    point of a call, and a strip makes it a 40 px avatar; the chat would also need to hold two live
    streams at once.
-3. **Its own screen in the app's frame, the agent large over the transcript.** Chosen: one column,
-   the same bar and back arrow as every screen, works the same on a phone and a desktop.
+3. **Its own screen in the app's frame, the agent large over the transcript.** Chosen: the same bar
+   and back arrow as every screen. At first one scrolling column; it left the transcript below the
+   fold once a card opened, so the screen now fits the window and the agent steps aside for a card
+   (see "Layout").

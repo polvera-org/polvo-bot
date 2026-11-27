@@ -18,7 +18,8 @@ import {
   type CallVoiceStarter,
 } from "../../api/calls";
 import type { RunEventSource } from "../../api/transport";
-import { HttpError, parse, route } from "../http";
+import { HttpError, parse, route, type MockContext } from "../http";
+import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow } from "../player";
 import { T, type AgentRow, type PluginStateRow } from "../types";
 import { isPaused } from "./agentProfile";
 import { getInSpace, inSpace } from "./util";
@@ -196,7 +197,14 @@ export const routes = [
         );
       const callId = ctx.uuid();
       const conversationId = `conv_mock_${callId.slice(0, 8)}`;
-      live.set(callId, { callId, spaceId, conversationId, listeners: new Set(), ended: false });
+      live.set(callId, {
+        callId,
+        spaceId,
+        conversationId,
+        listeners: new Set(),
+        ended: false,
+        approvals: approvalsFor(ctx, spaceId),
+      });
       return {
         callId,
         conversationId,
@@ -261,8 +269,9 @@ export const routes = [
  *
  * `POST /calls`, `POST /calls/:id/end` and the call's event stream, with a scripted voice in
  * place of ElevenLabs: no network and no microphone. The script connects, plays a short exchange
- * whose levels move the mouth, puts a page on screen, runs a task in the background until it is
- * done, then listens. `setCallsMock` (or the localStorage key `polvo.mock.calls`) plays the other
+ * whose levels move the mouth, puts a page on screen, runs a task in the background, asks for the
+ * owner's OK on an email while it runs (an approval card on screen), finishes the task, then
+ * listens. `setCallsMock` (or the localStorage key `polvo.mock.calls`) plays the other
  * states: `off` (calls switched off: no Call button, and a start is refused), `busy` (the space
  * has its calls going), `token_error` (ElevenLabs fails to start it), `mic_denied` (the browser
  * refuses the microphone), `drop` (the connection drops mid-call), `switch_off` (calls are
@@ -307,6 +316,61 @@ interface MockLiveCall {
   conversationId: string;
   listeners: Set<(e: CallEvent) => void>;
   ended: boolean;
+  approvals: MockCallApprovals;
+}
+
+/**
+ * The script's approval moment: work from the call asks for the owner's OK. A real approval row,
+ * so the call screen reads it (`GET /approvals/:id`) and answers it (`POST /approvals/:id/decision`)
+ * as on the real server. One still waiting when the call ends is cancelled, so it does not linger
+ * in the space.
+ */
+interface MockCallApprovals {
+  ask(): { id: string; title: string };
+  settle(): void;
+}
+
+const MOCK_APPROVAL = {
+  action: "Send an email",
+  summary: "Send the overdue reminder for invoice 1042 to billing@example.com.",
+  details: [
+    { label: "To", value: "billing@example.com" },
+    { label: "Subject", value: "Invoice 1042 is overdue" },
+  ],
+};
+
+function approvalsFor(
+  ctx: Pick<MockContext, "db" | "uuid" | "now">,
+  spaceId: string,
+): MockCallApprovals {
+  const asked: string[] = [];
+  const table = () => ctx.db.table<ApprovalRow>(APPROVALS);
+  return {
+    ask() {
+      const now = ctx.now();
+      const id = ctx.uuid();
+      table().insert({
+        id,
+        spaceId,
+        kind: "tool",
+        status: "pending",
+        ...MOCK_APPROVAL,
+        runId: null,
+        sessionId: null,
+        threadId: null,
+        requestedAt: now,
+        expiresAt: new Date(Date.parse(now) + APPROVAL_TTL_MS).toISOString(),
+        decidedAt: null,
+      });
+      asked.push(id);
+      return { id, title: MOCK_APPROVAL.action };
+    },
+    settle() {
+      for (const id of asked)
+        if (table().get(id)?.status === "pending")
+          table().update(id, { status: "cancelled", decidedAt: ctx.now() });
+    },
+  };
 }
 
 /** Live mock calls, by call id. */
@@ -319,6 +383,18 @@ export function emitCall(callId: string, e: CallEvent): void {
   for (const l of call.listeners) l(e);
 }
 
+/**
+ * The script's approval moment, on demand (tests play the server with it): a real approval row
+ * and the `approval` event for it. Answers its id, or null when the call is not live.
+ */
+export function askMockCallApproval(callId: string): string | null {
+  const call = live.get(callId);
+  if (!call || call.ended) return null;
+  const asked = call.approvals.ask();
+  emitCall(callId, { type: "approval", id: asked.id, title: asked.title, waiting: true });
+  return asked.id;
+}
+
 /** Ends a mock call: its streams hear `ended`. A second time does nothing. */
 export function endMockCall(callId: string): void {
   const call = live.get(callId);
@@ -326,6 +402,7 @@ export function endMockCall(callId: string): void {
   emitCall(callId, { type: "ended" });
   call.ended = true;
   call.listeners.clear();
+  call.approvals.settle();
 }
 
 /**
@@ -422,6 +499,13 @@ const SCRIPT: Step[] = [
         state: "running",
         title: "Check open invoices",
       });
+    },
+  },
+  {
+    at: 9000,
+    run: (c) => {
+      if (!askMockCallApproval(c.start.callId)) return;
+      c.say("One thing needs your OK on screen: an email to billing.", 2400);
     },
   },
   {

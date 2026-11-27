@@ -10,6 +10,7 @@ import {
   CASCADE_TIMEOUT_SECONDS,
   HAND_OFF_NOT_AVAILABLE,
   NO_KEY_LINE,
+  POLVO_DONE_SAID,
   SLOW_MODEL_LINE,
   SLOW_MODEL_MS,
   TALKER_TOOLS,
@@ -257,7 +258,7 @@ describe("the talker", () => {
     });
   });
 
-  it("says hand-offs are not available yet by default", async () => {
+  it("says hand-offs are not available on a call with no call session", async () => {
     const { fake } = await live();
     fake.push(
       {
@@ -439,7 +440,7 @@ describe("finished work", () => {
     expect(finishedNote(fake.calls[0]!.messages)).toBe(true);
     expect(fake.calls[0]!.messages.find((m) => m.role === "user")).toEqual({
       role: "user",
-      content: "(no words from the owner: work you handed off just came back)",
+      content: POLVO_DONE_SAID,
     });
 
     // Still pending: the next reply carries it, and completes.

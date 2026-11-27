@@ -19,6 +19,9 @@ export interface VoiceAgent {
   voiceId: string | null;
   /** The agent's own instructions, for the talker's prompt. Absent: none. */
   instructions?: string;
+  /** The agent's own harness and model, for work handed off from a call. Absent or null: the router's. */
+  harness?: string | null;
+  model?: string | null;
 }
 
 /** The agent, or null when it does not exist or was deleted. */
@@ -37,6 +40,8 @@ export interface HandOffRequest {
   brief: string;
   /** The turn's key (see `turnKeyOf`): a retried turn has the same one. */
   turnKey: string;
+  /** Which `ask_agent` of the turn this is, from 0. */
+  nth: number;
 }
 
 /**
@@ -91,6 +96,14 @@ export interface PluginState {
   calls: Map<string, Map<string, CallState>>;
   /** `ensureAgent` work in flight, by space id and agent id, so two calls make one agent. */
   inflight: Map<string, Promise<unknown>>;
+  /** Runs handed off from a call and not finished yet, by run id (`hand-off.ts`). */
+  runs: Map<string, HandOffRun>;
+}
+
+/** A run started from a call: the call's state (kept after the hang-up) and the work's title. */
+export interface HandOffRun {
+  call: CallState;
+  title: string;
 }
 
 export const createState = (): PluginState => ({
@@ -99,6 +112,7 @@ export const createState = (): PluginState => ({
   reached: new Map(),
   calls: new Map(),
   inflight: new Map(),
+  runs: new Map(),
 });
 
 /** The space's live scope; `off` when the plugin is not on there. */

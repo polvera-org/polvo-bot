@@ -1,7 +1,9 @@
 // ElevenLabs' Responses input as the fast model's messages, and the turn key (voice calls plan §6).
 import { describe, expect, it } from "vitest";
 
-import { POLVO_DONE, turnKeyOf } from "../src/index.js";
+import type { FastModelMessage } from "@polvo/kernel";
+
+import { CUT_NOTE, MAX_INPUT_CHARS, POLVO_DONE, capMessages, turnKeyOf } from "../src/index.js";
 import { inputOf, toMessages } from "../src/talker/convert.js";
 
 describe("toMessages", () => {
@@ -55,7 +57,7 @@ describe("toMessages", () => {
     );
     expect(m).toEqual({
       role: "user",
-      content: "(no words from the owner: work you handed off just came back)",
+      content: "(no words from the owner: news about work you handed off just came in)",
     });
   });
 });
@@ -68,5 +70,61 @@ describe("turnKeyOf", () => {
     expect(turnKeyOf("conv_1", structuredClone(items))).toBe(key);
     expect(turnKeyOf("conv_1", [...items, { role: "assistant", content: "Hello." }])).not.toBe(key);
     expect(turnKeyOf("conv_2", items)).not.toBe(key);
+  });
+});
+
+describe("capMessages (review-core SF-3)", () => {
+  const said = (n: number, size: number): FastModelMessage => ({
+    role: n % 2 ? "assistant" : "user",
+    content: `${n}:`.padEnd(size, "x"),
+  });
+  const chars = (ms: FastModelMessage[]) =>
+    ms.reduce(
+      (n, m) =>
+        n +
+        (m.content?.length ?? 0) +
+        (m.role === "assistant" ? (m.toolCalls ?? []).reduce((k, c) => k + c.name.length + c.arguments.length, 0) : 0),
+      0,
+    );
+
+  it("keeps a conversation that fits as it is", () => {
+    const ms = [said(0, 100), said(1, 100)];
+    expect(capMessages(ms)).toBe(ms);
+  });
+
+  it("drops the oldest first, says so, and keeps the newest within the budget", () => {
+    const ms = Array.from({ length: 40 }, (_, n) => said(n, 3000));
+    const out = capMessages(ms);
+    expect(out[0]).toEqual({ role: "system", content: CUT_NOTE });
+    const kept = out.slice(1);
+    expect(chars(kept)).toBeLessThanOrEqual(MAX_INPUT_CHARS);
+    expect(kept).toHaveLength(16);
+    expect(kept.at(-1)).toBe(ms.at(-1));
+    expect(kept[0]).toBe(ms[24]);
+  });
+
+  it("never parts a tool call from its result", () => {
+    const call: FastModelMessage = {
+      role: "assistant",
+      content: null,
+      toolCalls: [{ id: "c1", name: "show_page", arguments: `{"markdown":"${"y".repeat(500)}"}` }],
+    };
+    const result: FastModelMessage = { role: "tool", toolCallId: "c1", content: "z".repeat(600) };
+    const tail = said(9, 400);
+    // The budget reaches into the result but not the call: both go.
+    const both = capMessages([said(0, 50), call, result, tail], 400 + 600 + 100);
+    expect(both.slice(1)).toEqual([tail]);
+    // Room for the pair: both stay, in order.
+    const kept = capMessages([said(0, 5000), call, result, tail], 2000);
+    expect(kept.slice(1)).toEqual([call, result, tail]);
+  });
+
+  it("keeps the end of a newest message that is over the budget by itself", () => {
+    const huge: FastModelMessage = { role: "user", content: `start${"x".repeat(1_000_000)}end` };
+    const out = capMessages([said(0, 10), huge]);
+    expect(out[0]).toEqual({ role: "system", content: CUT_NOTE });
+    expect(out).toHaveLength(2);
+    expect(chars(out.slice(1))).toBe(MAX_INPUT_CHARS);
+    expect(out[1]!.content!.endsWith("end")).toBe(true);
   });
 });

@@ -165,7 +165,10 @@ export function createStartOps(
 
   /**
    * The session `parentSessionId` names, for a run started under it. It must exist in this space
-   * (another space's session is not found) and be the same agent's.
+   * (another space's session is not found), be the same agent's, and be a voice call that is
+   * still going: work is handed off from a call only (voice calls plan §7). An ended call would
+   * hide the work from its transcript; a chat segment would make the run a hidden child of that
+   * chat. `detail.reason` says which: `not_a_call` or `call_ended`.
    */
   async function parentSessionOf(
     space: SpaceRef,
@@ -176,6 +179,14 @@ export function createStartOps(
     if (!session) throw new EngineError("not_found", "That parent session does not exist.");
     if (session.agentId !== agentId)
       throw new EngineError("invalid", "That parent session belongs to another agent.");
+    if (session.kind !== "call")
+      throw new EngineError("invalid", "Work can be handed off only from a call.", {
+        reason: "not_a_call",
+      });
+    if (session.endedAt !== null)
+      throw new EngineError("invalid", "Work can be handed off only from a call that is still going.", {
+        reason: "call_ended",
+      });
     return session;
   }
 
