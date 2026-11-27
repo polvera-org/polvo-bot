@@ -130,7 +130,7 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
     invokeForRun: (scope, call) =>
       run(scope.space, { ...call, origin: scope.origin, grants: scope.grants }, scope),
     async invokeForCall(space, c) {
-      const via: CallVia = { kind: "call", agentId: c.agentId, callSessionId: c.callSessionId };
+      const via: CallVia = { kind: "call", agentId: c.agentId, callSessionId: c.callSessionId, userId: c.userId };
       try {
         const grants = await callGrants(deps, space, via);
         if (typeof grants === "string") return refused("unavailable", grants);

@@ -3,11 +3,14 @@
 // name only who is calling and from where:
 //
 //   - The call session must be a call (`kind = 'call'`), the same agent's, and not ended, as for
-//     work handed off from a call (`runs/start.ts`, `parentSessionOf`).
+//     work handed off from a call (`runs/start.ts`, `parentSessionOf`). The user the plugin names
+//     must be the one who placed it (the session's origin), so a call's reads cannot be put on
+//     another member of the space.
 //   - The grants are the agent's own, resolved as its run's are (`agentToolGrants` and its granted
 //     credentials), never taken from the caller.
 //   - Only a tool whose registered effect is `read` runs (the kernel's scoped `Tools` checks the
 //     same before the call reaches here).
+import { isRecord } from "@polvo/base";
 import { agentToolGrants, type Grants, type SpaceRef } from "@polvo/kernel";
 import { getAgent, getSession, listAgentCredentialIds } from "@polvo/db";
 
@@ -21,6 +24,11 @@ export const AGENT_GONE = "The agent on this call no longer exists.";
 export const CALL_CANNOT_ASK =
   "This needs the owner's OK, which cannot be asked on a call. Offer to hand it off instead.";
 
+/** The user who placed a call, from its session's origin (`{ kind: "owner", userId, ... }`). */
+function placedBy(originRef: unknown): string | null {
+  return isRecord(originRef) && typeof originRef.userId === "string" ? originRef.userId : null;
+}
+
 /** The agent's grants for a call, from the database; a string when the call does not qualify. */
 export async function callGrantsFromDb(
   deps: Pick<ToolPipelineDeps, "registry">,
@@ -29,6 +37,7 @@ export async function callGrantsFromDb(
 ): Promise<Grants | string> {
   const session = await getSession(space, via.callSessionId);
   if (!session || session.kind !== "call" || session.agentId !== via.agentId) return NOT_THIS_CALL;
+  if (placedBy(session.originRef) !== via.userId) return NOT_THIS_CALL;
   if (session.endedAt !== null) return CALL_OVER;
   const agent = await getAgent(space, via.agentId);
   if (!agent || agent.deletedAt) return AGENT_GONE;

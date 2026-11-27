@@ -1,8 +1,10 @@
 // A voice call's tool calls through the pipeline (`invokeForCall`, `readToolsFor`; voice calls plan
-// §5, ticket 11). No database: the call's grants and the agent's tool list are injected, as the
-// composition root's database lookups would answer them (`steps/call.ts`).
-import { describe, expect, it } from "vitest";
+// §5, ticket 11). No database for the pipeline: the call's grants and the agent's tool list are
+// injected, as the composition root's database lookups would answer them (`steps/call.ts`). The
+// lookup itself (`callGrantsFromDb`) runs against a test database at the end.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { defineTool } from "@polvo/kernel";
+import { createFakeHarness } from "@polvo/kernel/testing";
 import type {
   CallToolCall,
   Grants,
@@ -15,6 +17,14 @@ import { z } from "zod";
 
 import { createSecretRedactor, createToolPipeline } from "../../src/index.js";
 import type { ToolPipelineDeps } from "../../src/index.js";
+import { NOT_THIS_CALL, callGrantsFromDb } from "../../src/tools/steps/call.js";
+import { startEngine } from "../support/engine.js";
+import type { TestEngine } from "../support/engine.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
 
 const SECRET = "ghp_Zx81kQ0pLmN7vB3cR5tY9uW2aS4dF6gH8jK0";
 const space: SpaceRef = { id: "s1", schemaName: "space_s1", slug: "s1", timezone: "UTC" };
@@ -99,7 +109,7 @@ describe("invokeForCall", () => {
     const f = fakes([tool("look")]);
     const out = await createToolPipeline(f.deps).invokeForCall(space, call("look"));
     expect(out).toMatchObject({ status: "ok", output: { a: "look:espresso" }, costMicrousd: 8_000 });
-    expect(f.grantsAsked).toEqual([{ kind: "call", agentId: "agent-1", callSessionId: "call-1" }]);
+    expect(f.grantsAsked).toEqual([{ kind: "call", agentId: "agent-1", callSessionId: "call-1", userId: "owner-1" }]);
     // The agent's week is checked, and the cost counts toward it.
     expect(f.checks).toEqual([{ agentId: "agent-1", estimateMicrousd: 0 }]);
     expect(f.spend).toEqual([
@@ -211,5 +221,30 @@ describe("readToolsFor", () => {
   it("is empty for an agent that does not exist", async () => {
     const f = fakes([tool("look", { everyAgent: true })], { allowed: null });
     expect(await createToolPipeline(f.deps).readToolsFor(space, "gone")).toEqual([]);
+  });
+});
+
+describe.skipIf(!reachable)("callGrantsFromDb", () => {
+  let db: TestDb;
+  let t: TestEngine;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    t = await startEngine({ space: await db.space(), harnesses: [createFakeHarness()] });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  const registry = { tool: () => undefined, tools: () => [] } as unknown as Registry;
+  const deps = { registry: () => registry };
+
+  it("gives the agent's grants to the user who placed the call, and refuses anyone else", async () => {
+    const agent = await t.agent({ name: "Caller" });
+    const { sessionId } = await t.engine.sessions.createCall(t.space, { agentId: agent.id, userId: t.ownerId });
+    const via = { kind: "call" as const, agentId: agent.id, callSessionId: sessionId };
+    expect(await callGrantsFromDb(deps, t.space, { ...via, userId: t.ownerId })).toMatchObject({ credentials: [] });
+    expect(await callGrantsFromDb(deps, t.space, { ...via, userId: "another-member" })).toBe(NOT_THIS_CALL);
   });
 });
