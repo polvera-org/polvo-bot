@@ -1,20 +1,25 @@
 /*
- * Seed → who to draw, and state → how they look. Pure: no DOM and no colours (those are the
- * `--polvo-char-*` tokens). The drawing itself is the Polvo character engine.
+ * State → how an agent looks. Pure: no DOM and no colours (those are the `--polvo-char-*`
+ * tokens). The drawing itself is the Polvo character engine.
  *
- * Every agent is Polvo's grammar with one crayon, one head and at most one accessory. The look
- * comes from the saved avatar seed, so an agent is the same drawing on every screen and on the
- * landing page. The bundled team has fixed looks (`POLVO_PRESETS`); the main agent is Polvo
- * itself: sky, no accessory.
+ * Seed → who to draw (the presets, `avatarPresetOf`, the seeded look) lives in `@polvo/character`
+ * (`src/looks.ts`), so `AgentAvatar` and the `polvo` style's `defaultLook` share one
+ * implementation; this file re-exports it under the names the kit has always had.
  */
 import {
-  POLVO,
-  generatePolvoAgent,
-  normalizePolvoSpec,
+  polvoSpecForSeed,
   polvoTierFor,
   type PolvoExpression,
+  type PolvoPresetId,
   type PolvoSpec,
   type PolvoTier,
+} from "@polvo/character";
+
+export {
+  POLVO_PRESETS,
+  avatarPresetOf,
+  type PolvoLook,
+  type PolvoPresetId,
 } from "@polvo/character";
 
 /**
@@ -60,72 +65,16 @@ export const AGENT_AVATAR_MOODS: readonly AgentAvatarMood[] = [
   "playful",
 ];
 
-/** The three things that make an agent recognisable: its crayon, its head, one accessory. */
-export type PolvoLook = Pick<PolvoSpec, "color" | "head" | "accessory">;
-
-export type PolvoPresetId =
-  "polvo" | "scout" | "pixel" | "quill" | "juno" | "noor" | "sweep" | "bram" | "wren";
-
-/**
- * Fixed looks: Polvo, and the bundled team. `polvo` is the main agent, the one you talk to: the
- * sky body with no accessory. Scout always wears the glasses, Quill always carries the pencil.
- */
-export const POLVO_PRESETS: Readonly<Record<PolvoPresetId, PolvoLook>> = {
-  polvo: { color: POLVO.color, head: POLVO.head, accessory: POLVO.accessory },
-  scout: { color: "sun", head: "round", accessory: "glasses" },
-  pixel: { color: "rose", head: "wide", accessory: "beret" },
-  quill: { color: "lilac", head: "tall", accessory: "pencil" },
-  juno: { color: "leaf", head: "bulb", accessory: "cap" },
-  noor: { color: "coral", head: "round", accessory: "sprout" },
-  sweep: { color: "stone", head: "wide", accessory: "headset" },
-  bram: { color: "moss", head: "bell", accessory: "visor" },
-  wren: { color: "sand", head: "tall", accessory: "none" },
-};
-
-/** Saved avatar seeds that always get a preset. The lead agent is Polvo. */
-const PRESET_BY_SEED: Readonly<Record<string, PolvoPresetId>> = {
-  polvo: "polvo",
-  "polvo-lead": "polvo",
-  "otto-lead": "polvo",
-  "scout-researcher": "scout",
-  "pixel-page-maker": "pixel",
-  "quill-writer": "quill",
-  "juno-planner": "juno",
-  "noor-clarifier": "noor",
-  "sweep-operator": "sweep",
-  "bram-builder": "bram",
-  "wren-reviewer": "wren",
-};
-
-const FALLBACK_SEED = "polvo";
-
-function isPresetId(look: string): look is PolvoPresetId {
-  return Object.prototype.hasOwnProperty.call(POLVO_PRESETS, look);
-}
-
-/**
- * The fixed look a saved avatar seed always gets, or `undefined` for a seed drawn from its hash.
- * Every bundled agent's `avatarSeed` has one (a test in this package guards it).
- */
-export function avatarPresetOf(seed: string): PolvoPresetId | undefined {
-  return Object.prototype.hasOwnProperty.call(PRESET_BY_SEED, seed) ? PRESET_BY_SEED[seed] : undefined;
-}
-
 /**
  * The drawing for a saved avatar seed: the same seed is the same agent, everywhere. An empty
- * seed is Polvo. `look` overrides it: a preset id, or any part of a spec.
+ * seed is Polvo. `look` overrides it: a preset id, or any part of a spec. The derivation lives in
+ * `@polvo/character` (`polvoSpecForSeed`), which the `polvo` style's `defaultLook` uses too.
  */
 export function agentAvatarSpec(
   seed: string,
   look?: PolvoPresetId | Partial<PolvoSpec>,
 ): PolvoSpec {
-  const key = seed.trim() === "" ? FALLBACK_SEED : seed;
-  const preset = typeof look === "string" && isPresetId(look) ? look : PRESET_BY_SEED[key];
-  const base =
-    preset === "polvo"
-      ? normalizePolvoSpec(POLVO)
-      : { ...generatePolvoAgent(key), ...(preset ? POLVO_PRESETS[preset] : null) };
-  return typeof look === "object" ? normalizePolvoSpec({ ...base, ...look }) : base;
+  return polvoSpecForSeed(seed, look);
 }
 
 /**

@@ -10,3 +10,4 @@ export * from "./runtime.js";
 export * from "./idle.js";
 export * from "./parts.js";
 export * from "./motion.js";
+export * from "./looks.js";
