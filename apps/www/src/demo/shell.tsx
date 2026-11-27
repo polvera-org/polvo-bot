@@ -38,7 +38,7 @@ import {
 import { Icon } from "../lib/icons";
 import { Composer, Face, MockHead, Thread } from "../screen/parts";
 
-import { TeamChart } from "./team-chart";
+import { TeamChart } from "./TeamChart";
 import { folderSentence, officeCount, reachSentence } from "./team-model";
 import type { OfficeView } from "./view";
 
@@ -314,7 +314,7 @@ export function TalkStage({ who, row }: { who: keyof typeof TALKS; row: SideRow 
 }
 
 /**
- * Overview: the team chart (team-chart.tsx), with the same facts as a list one press away (the
+ * Overview: the team chart (TeamChart.tsx), with the same facts as a list one press away (the
  * switch in the header). The header says how many of the octopuses drawn are at work, the lead
  * among them. A press on an agent opens its chat, as a tap does in the app.
  */

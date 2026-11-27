@@ -1,5 +1,5 @@
 /*
- * The geometry every drawn line on the page shares: the hero's team chart (demo/team-chart.tsx)
+ * The geometry every drawn line on the page shares: the hero's team chart (demo/TeamChart.tsx)
  * and the team picture (diagrams/OrgDiagram.tsx) write their paths with these.
  */
 

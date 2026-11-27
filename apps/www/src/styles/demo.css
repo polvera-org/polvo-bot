@@ -235,7 +235,7 @@
   color: var(--polvo-text);
 }
 
-/* Overview: the team chart (demo/team-chart.tsx), printed on the pane: no boxes. Its box takes
+/* Overview: the team chart (demo/TeamChart.tsx), printed on the pane: no boxes. Its box takes
    the pane's size and everything in it is placed in pixels from that size (demo/team-model.ts),
    so what is drawn can never change the pane's size, and the pane never scrolls. It shares the
    lines, the names and the disc that is you with the page's own team picture (.org__*,
