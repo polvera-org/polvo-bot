@@ -8,8 +8,8 @@
 //   against the server's mount roots before anything is made (`mounts.ts`). Forwards are the
 //   spec's endpoints, network otherwise off; the user is the spec's run user (`map.ts`).
 // - Labels `polvo.owner` (this install), `polvo.group` (`groupOf(as)`), `polvo.label`
-//   (the spec's label for a spawn, `pool` for an exec) and `polvo.run` are how `sweep` and `reap`
-//   find sandboxes.
+//   (the spec's label for a spawn, `pool` for an exec) and `polvo.run` are how `sweep`, `reap`
+//   and `recoverSandboxes` find sandboxes.
 // - Every sandbox has a server-side TTL renewed while the call lives, so a crashed polvo's
 //   sandboxes expire by themselves.
 import type { Capabilities, Sandbox, SandboxSpec, SandcrabClient } from "@sandcrab/sdk";
@@ -42,6 +42,7 @@ import { checkRealPaths, type MountRoot } from "./mounts.js";
 
 export { LABELS, MAX_FORWARDS } from "./map.js";
 export { MAX_EXTRA_FOLDERS, type MountRoot } from "./mounts.js";
+export { recoverSandboxes, type RecoveredSandboxes } from "./recover.js";
 
 export interface SandcrabLauncherOptions {
   /** A connected client of @sandcrab/sdk. The launcher does not close it. */

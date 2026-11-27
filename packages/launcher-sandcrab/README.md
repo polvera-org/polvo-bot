@@ -50,12 +50,18 @@ with `sandboxUser: "runAs"`, a run identity with no run user. A mount path that 
 has a symlink in it is refused the same way; that check reads the disk (`realpath`), at `spawn` and
 `exec`.
 
+`recoverSandboxes(client, { owner, before })` lists the sandboxes with this owner's label (made
+before `before`, when given), destroys each, and returns `{ found, destroyed, remaining, runs }`,
+`runs` being the `polvo.run` labels it found. It rejects only when the list cannot be had. Nothing
+calls it yet.
+
 ## Files
 
 | File | What |
 | --- | --- |
 | `src/index.ts` | `createSandcrabLauncher`: one sandbox per `spawn` and one per `exec` (no pool yet), labels, TTL renewal, `sweep` by group, `reap`, `capabilities`, `ready`, `close`. |
 | `src/mounts.ts` | the mounts of a sandbox and their checks: roots, nesting, the cap, extra folders, symlinks. |
+| `src/recover.ts` | `recoverSandboxes`: this install's sandboxes, listed by label and destroyed. |
 | `src/spawn.ts` | a `spawn` in a fresh sandbox: the `LaunchHandle`, destroyed before the exit is handed back. |
 | `src/exec.ts` | an `exec` in a fresh sandbox: the bound covers the create, the output cap, the stderr tail kept by the adapter. |
 | `src/map.ts` | launcher spec to Sandcrab sandbox (labels, forwards, user) and process, Sandcrab exit to launcher exit. Pure. |
@@ -67,8 +73,8 @@ holds its SHA-256 and source commit. Sandcrab does not publish the SDK yet.
 
 ## Tests
 
-`test/map.test.ts` and `test/mounts.test.ts` cover the mapping and the refusals with no Sandcrab
-server; they run in every check.
+`test/map.test.ts`, `test/mounts.test.ts` and `test/recover.test.ts` cover the mapping, the
+refusals and recovery with no Sandcrab server; they run in every check.
 
 `test/launcher.test.ts` runs the kernel's launcher conformance suite (`launcherConformance` from
 `@polvo/kernel/testing`) through the adapter against a real `sandcrab server`, plus folders,

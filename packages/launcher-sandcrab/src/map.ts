@@ -26,7 +26,7 @@ export const MAX_FORWARDS = 16;
 
 /** The labels on every sandbox the launcher makes. */
 export const LABELS = {
-  /** This install (`SandcrabLauncherOptions.owner`): what `close` finds. */
+  /** This install (`SandcrabLauncherOptions.owner`): what `close` and `recoverSandboxes` find. */
   owner: "polvo.owner",
   /** `groupOf(as)`: what `sweep` stops. For a run, `uid:<uid>`: the space, by its own uid. */
   group: "polvo.group",
