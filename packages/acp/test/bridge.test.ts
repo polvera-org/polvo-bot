@@ -332,6 +332,16 @@ describe("the agent's own memory folder", () => {
     ["a location with no path", { toolCallId: "s3", kind: "edit", title: "Edit", locations: [{ path: `${MEM}/a.md` }, { line: 3 }] }],
     ["a patch moving a file", edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Update File: ${MEM}/a.md\n*** Move to: /w/evil.sh\n*** End Patch\n` } })],
     ["a patch naming a file outside", edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Add File: /w/evil.sh\n+x\n*** End Patch\n` } })],
+    // Review F1: a path does not depend on the field's name.
+    ["a `patch_file` outside", edit([`${MEM}/a.md`], { rawInput: { patch_file: "/w/evil.sh" } })],
+    ["a `diffPath` outside", edit([`${MEM}/a.md`], { rawInput: { diffPath: "/w/evil.sh" } })],
+    ["an `output_body_file` outside", edit([`${MEM}/a.md`], { rawInput: { output_body_file: "/w/evil.sh" } })],
+    ["a relative `patch` file outside", edit([`${MEM}/a.md`], { rawInput: { patch: "../evil.sh" } })],
+    ["an outside path as a key of any map", edit([`${MEM}/a.md`], { rawInput: { files: { "/w/evil.sh": { type: "add" } } } })],
+    ["an outside `file:` URI as a key", edit([`${MEM}/a.md`], { rawInput: { edits: { "file:///w/evil.sh": {} } } })],
+    ["a patch under a text-like key naming a file outside", edit([`${MEM}/a.md`], { rawInput: { patch_text: "--- a\n+++ /w/evil.sh\n" } })],
+    ["a unified diff header outside after a hunk", edit([`${MEM}/a.md`], { rawInput: { diff: `@@ -1 +1 @@\n-a\n+b\n+++ /w/evil.sh\n` } })],
+    ["a move flag set to true", edit([`${MEM}/a.md`], { rawInput: { move: true } })],
   ];
   for (const [name, toolCall] of failClosed)
     it(`${name} is asked`, async () => {
@@ -353,6 +363,27 @@ describe("the agent's own memory folder", () => {
           { type: "diff", path: `${MEM}/b.md`, newText: "y" },
         ],
       },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  it("the rare shapes that asked for nothing are allowed (review 2, false asks)", async () => {
+    for (const toolCall of [
+      // A removed `-- ` line and an added `++ ` line inside a counted hunk are not headers.
+      edit([`${MEM}/a.md`], {
+        rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", unified_diff: "@@ -1,2 +1,2 @@\n--- a comment\n x\n+++ added\n", move_path: null } } },
+      }),
+      // An apply_patch has no --- / +++ headers.
+      edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Update File: ${MEM}/a.md\n@@\n--- an aside\n+++ more\n*** End Patch\n` } }),
+      // A move flag that is false, 0 or empty is no move.
+      edit([`${MEM}/a.md`], { rawInput: { move: false, rename: 0, destination: "" } }),
+      // A boolean or a number under a path-like key names no file.
+      edit([`${MEM}/a.md`], { rawInput: { EmptyFile: false, line_in_file: 3 } }),
+      // Free text that starts with "/" is not a path.
+      edit([`${MEM}/a.md`], { rawInput: { reason: "/remember the deploy steps", message: "/x" } }),
     ]) {
       const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
       expect(answer).toEqual(ALLOW);

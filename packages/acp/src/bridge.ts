@@ -93,8 +93,14 @@ const rawCall = (i: BridgeInput): Record<string, unknown> =>
  * `output_body_file` and `diffPath` name files. Not `pattern` nor `query`: a glob names paths.
  */
 const TEXT_END = /(text|contents?|string|body|summary|description|title|reason|message)$/i;
-/** Keys whose value, over more than one line, is a patch or a diff: only its headers are read. */
+/** Keys that end in a patch or a diff: a one-line value under one is a path (review F1). */
 const PATCH_END = /(patch|diff)$/i;
+/**
+ * A value that is a patch, not a path (review F1): under a key naming a patch or a diff anywhere
+ * (`unified_diff`, `patch_text`), over more than one line or starting with a header.
+ */
+const isPatch = (key: string, v: string): boolean =>
+  /patch|diff/i.test(key) && (v.includes("\n") || /^(@@|\*\*\* |--- |\+\+\+ |diff --git )/.test(v));
 
 /**
  * Every string a request carries that names a path or a command, at any depth (review S1, B1): its
@@ -112,7 +118,7 @@ function stringsOf(view: ToolCallView, input: Record<string, unknown>, raw: unkn
     const whole = walk(source, (k, v) => {
       if (typeof v !== "string") return;
       if (k === "") out.push(v);
-      else if (PATCH_END.test(k) && v.includes("\n")) out.push(...patchPaths(v).names);
+      else if (isPatch(k, v)) out.push(...patchPaths(v).names);
       else if (!TEXT_END.test(k)) out.push(v);
     });
     if (!whole) return null;
@@ -177,15 +183,15 @@ function insideAny(paths: string[], roots: string[], cwd: string): boolean {
   return paths.every((p) => p !== "" && rs.some((r) => insideRoot(r, resolve(cwd, p))));
 }
 
-/** Keys whose value names a file: `file_path`, `Path`, `uri`, `destination`, `move_path`, `to`. */
+/**
+ * Keys whose value names a file: `file_path`, `Path`, `uri`, `destination`, `move_path`, `to`, and
+ * `patch_file`, `diffPath`, `output_body_file`; not when the key ends in a text word (`TEXT_END`).
+ */
 const PATH_KEY = /path|file|dir|dest|target|source|uri|location|move|rename|^(to|from)$/i;
-/** Keys whose value is text, never a path to check: `file_text`, `newText`, `content`, `command`. */
-const TEXT_KEY = /text|content|string|body|diff|patch|summary|description|title|command|pattern|query/i;
 /** Keys that name where a file goes: a move or rename, never allowed unasked (review S1). */
 const MOVE_KEY = /move|rename|dest|^to$|^new_?(path|name|file)/i;
-
-/** Keys whose value is a patch or a diff: the files it names are read off its headers. */
-const PATCH_KEY = /patch|diff/i;
+/** A string that reads as a path wherever it sits: absolute, home-relative, or a `file:` URI. */
+const LOOKS_PATH = /^(\/|~|file:)/i;
 
 /** apply_patch's file headers: `*** Update File: x`, `*** Move to: y`. */
 const APPLY_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/;
@@ -284,11 +290,13 @@ function asPath(s: string): string {
 
 /**
  * Every path a request names, from its locations, every diff, and its raw input and the request's
- * input walked at any depth (review S1): strings under a path-like key, the keys of a `changes` map
- * (a patch over many files), and any other string outside text that looks like a path. "" for
- * something path-like this rule cannot resolve (another URI scheme, a number under a path key, a
- * location with no path, a walk that hit its bounds), which is never inside. Null when the request
- * moves or renames a file anywhere: never allowed unasked.
+ * input walked at any depth (review S1, F1): strings under a path-like key unless it ends in a text
+ * word, a one-line value under a patch key, the headers of a patch, every key of a `changes` map
+ * (a patch over many files), any other object key that looks like a path, and any other string
+ * outside text that looks like one. A boolean or a number names no file. "" for something
+ * path-like this rule cannot resolve (another URI scheme, a location with no path, a walk that hit
+ * its bounds), which is never inside. Null when the request moves or renames a file anywhere (a
+ * move key set to anything but null, false, 0 or ""): never allowed unasked.
  */
 function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): string[] | null {
   const raw = rawCall(i);
@@ -296,18 +304,20 @@ function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionR
   let moves = false;
   const collect = (source: unknown) => {
     const whole = walk(source, (key, v) => {
-      if (v === null || v === undefined || v === "") return;
-      // An object's key: a path only in a `changes` map (`changesKeys`).
-      if (key === "") return;
-      if (MOVE_KEY.test(key) && !TEXT_KEY.test(key)) moves = true;
-      const pathKey = PATH_KEY.test(key) && !TEXT_KEY.test(key);
-      if (typeof v === "string" && PATCH_KEY.test(key)) {
+      if (v === null || v === undefined || v === "" || v === false || v === 0) return;
+      // An object's key: a path when it looks like one; every key of a `changes` map (`changesKeys`).
+      if (key === "") {
+        if (typeof v === "string" && LOOKS_PATH.test(v)) out.push(asPath(v));
+        return;
+      }
+      const text = TEXT_END.test(key);
+      if (MOVE_KEY.test(key) && !text) moves = true;
+      if (typeof v !== "string") return;
+      if (isPatch(key, v)) {
         const named = patchPaths(v);
         if (named.moves) moves = true;
         out.push(...named.paths.map(asPath));
-      } else if (typeof v === "string") {
-        if (pathKey || (!TEXT_KEY.test(key) && /^(\/|~|file:)/i.test(v))) out.push(asPath(v));
-      } else if (pathKey) out.push("");
+      } else if (!text && (PATH_KEY.test(key) || PATCH_END.test(key) || LOOKS_PATH.test(v))) out.push(asPath(v));
     });
     if (!whole) out.push("");
     out.push(...changesKeys(source));
