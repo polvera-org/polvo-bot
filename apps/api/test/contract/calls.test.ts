@@ -528,7 +528,7 @@ describe.skipIf(!reachable)("calls contract: the reaper ends a call the page lef
       expect((await m.composed.engine.sessions.getCall(space, call.callId))!.session.endedAt).not.toBeNull();
       expect((await listAudit(space, { action: "call.ended", limit: 10 })).at(-1)).toMatchObject({
         target: call.callId,
-        actor: expect.objectContaining({ kind: "system" }) as unknown,
+        actorKind: "system",
         detail: expect.objectContaining({ by: "abandoned" }) as unknown,
       });
     });
