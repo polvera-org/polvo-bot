@@ -199,6 +199,8 @@ if [[ ! $eph_first =~ ^[0-9]+$ || ! $eph_last =~ ^[0-9]+$ ]] || ((eph_first < 10
 fi
 overlaps() { (($1 <= eph_last && $2 >= eph_first)); }
 ! overlaps 4420 4430 || die "the ephemeral port range $eph_first-$eph_last overlaps polvo's ports 4420-4430"
+# The voice listener (4440, compose.voice.yaml) listens only when polvo.env sets POLVO_VOICE_URL.
+[[ -z ${POLVO_VOICE_URL:-} ]] || ! overlaps 4440 4440 || die "the ephemeral port range $eph_first-$eph_last holds the voice listener's port 4440"
 [[ -z $testport ]] || ! overlaps "$testport" "$testport" || die "the ephemeral port range $eph_first-$eph_last holds the test Postgres port $testport"
 ! overlaps "$run_first" "$run_last" || die "the ephemeral port range $eph_first-$eph_last overlaps the run slots' ports $run_first-$run_last (lower POLVO_MAX_RUNS)"
 

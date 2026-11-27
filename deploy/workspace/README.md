@@ -163,7 +163,8 @@ It runs as root, and every failure exits non-zero before any app code runs.
 4. Renders `polvo.nft` into `/run/polvo/polvo.nft` from `POLVO_AGENT_POOL` (required),
    `POLVO_UNTRUSTED_POOL`, `POLVO_MAX_RUNS` (default 4), the port of `POLVO_TEST_PG_URL` (which
    must name a loopback address) and the container's `net.ipv4.ip_local_port_range` (refused when
-   it overlaps polvo's ports, the test Postgres port or the run slots), and fills in the image's two reserved uids:
+   it overlaps polvo's ports, the voice listener's 4440 when `POLVO_VOICE_URL` is set, the test
+   Postgres port or the run slots), and fills in the image's two reserved uids:
    `polvo-harness-check` (`IMAGE_CHECK_UID`, refused every packet) and `polvo-harness-login`
    (`IMAGE_LOGIN_UID`, the egress proxy on 127.0.0.1/::1 port 4422 only). Then `nft -c -f`,
    `nft -f` and `nft list table inet polvo`. Both uids are passed to the API as
