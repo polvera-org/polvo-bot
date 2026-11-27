@@ -430,7 +430,7 @@ describe("the layout", () => {
     const parts = [...layout.children].map(
       (c) => (c as HTMLElement).dataset.testid ?? c.getAttribute("role"),
     );
-    expect(parts).toEqual(["call-stage", "call-notes", "log"]);
+    expect(parts).toEqual(["call-stage", "call-notes", "call-transcript"]);
   });
 
   it("is an ordinary page again once the call is over", async () => {
@@ -727,6 +727,10 @@ describe("the transcript", () => {
     const { rerender } = render(<Transcript lines={linesOf(count)} agentName="Shop Assistant" />);
     const log = screen.getByRole("log", { name: "Transcript" });
     expect(log).toHaveClass("polvo-scroll");
+    // The divider and the room under it are on a frame that does not scroll, so the top line is
+    // never cut against the divider.
+    expect(log.parentElement).toHaveClass("call-transcript");
+    expect(log).not.toHaveClass("call-transcript");
     sized(log, () => count);
 
     count = 6;

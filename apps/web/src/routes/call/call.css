@@ -238,18 +238,27 @@
 }
 
 /* The transcript: ink lines under who said them, newest at the bottom. During the call it takes
-   the rest of its column; after it (the stopped states) it is a box of its own height. */
+   the rest of its column; after it (the stopped states) it is a box of its own height.
+   The divider and the space under it are on the frame, which does not scroll; only the lines
+   inside scroll. Padding on the scroll box itself would scroll away with the lines, and the line
+   stuck at the top would be cut right against the divider. */
 .call-transcript {
   grid-area: transcript;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   border-top: 1px solid var(--polvo-border);
   padding-top: var(--polvo-space-3);
+}
+.call-transcript__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .call-screen__over .call-transcript {
   max-height: 40vh;
   min-height: 6rem;
 }
-.call-transcript:focus-visible {
+.call-transcript__scroll:focus-visible {
   outline: 2px solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }

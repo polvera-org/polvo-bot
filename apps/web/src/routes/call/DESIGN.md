@@ -27,7 +27,8 @@ container query), not the window's, since the shell's side list takes part of th
   pinned under everything, whatever opens above them.
 - **Nothing on screen.** The agent large and centred (up to 280 px, smaller on a short window) with
   its status word; the notes under it; the transcript takes the rest, never less than about three
-  lines, and sticks to the newest line.
+  lines, and sticks to the newest line. Its divider and the space under it do not scroll: a line
+  half scrolled out is cut a space below the divider, not against it (flat: no fade).
 - **A card open, call area 56rem (about 900 px) or wider.** The card takes the main room on the
   left; a side column on the right holds a small agent (up to 128 px), its status, the notes and
   the transcript.
