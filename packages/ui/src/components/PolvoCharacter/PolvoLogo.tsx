@@ -1,8 +1,7 @@
+import { POLVO, PolvoParts, polvoStillFrame, type PolvoExpression } from "@polvo/character";
 import type { SVGAttributes } from "react";
 
 import { cx } from "../../internal/cx.js";
-import { POLVO, polvoStillFrame, type PolvoExpression } from "./engine.js";
-import { PolvoParts } from "./parts.js";
 
 export interface PolvoIconProps extends Omit<
   SVGAttributes<SVGSVGElement>,

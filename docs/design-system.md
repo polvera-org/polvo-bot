@@ -31,8 +31,9 @@ One set, `@phosphor-icons/react`, drawn through the kit's `Icon`. Import each gl
 
 ## Agents: the Polvo character engine
 
-Every agent is drawn by one engine. `PolvoCharacter` is the character; `AgentAvatar` draws an agent
-from its saved avatar seed, so the same seed gives the same face on every screen.
+Every agent is drawn by one engine, `@polvo/character`; the kit wraps it and re-exports it.
+`PolvoCharacter` is the character; `AgentAvatar` draws an agent from its saved avatar seed, so the
+same seed gives the same face on every screen.
 
 - The main agent is Polvo by default: sky, no accessory. Every other agent is one of eight crayons
   with one accessory. If you gave your main agent another look at setup, the app draws that.

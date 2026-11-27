@@ -9,7 +9,7 @@
  * Ported from docs/design/moodboard-a/polvo-engine.js (the chosen direction). Nothing in this file
  * touches the DOM or holds a raw colour: it turns a spec, a size tier, an expression and a clock
  * into path data, and names colours by key. `runtime.ts` advances the clock, `PolvoCharacter.tsx`
- * paints, and the colours live in theme/tokens.css (`--polvo-char-*`).
+ * (in @polvo/ui) paints, and the colours live in @polvo/ui's theme/tokens.css (`--polvo-char-*`).
  *
  * Coordinates: 100 x 100 user space, y down. Angles in degrees, 0 = right, 90 = down.
  */

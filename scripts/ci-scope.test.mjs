@@ -244,7 +244,8 @@ describe("decide: changed packages only", () => {
     const rest = groupsFor([], { full: true }).find((g) => g.group === "rest");
     assert.equal(
       rest.filter,
-      "--filter=!@polvo/engine --filter=!@polvo/api --filter=!@polvo/web --filter=!@polvo/ui --filter=!@polvo/www",
+      "--filter=!@polvo/engine --filter=!@polvo/api --filter=!@polvo/web --filter=!@polvo/ui " +
+        "--filter=!@polvo/character --filter=!@polvo/www",
     );
   });
 });

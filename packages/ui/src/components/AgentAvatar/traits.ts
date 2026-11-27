@@ -15,7 +15,7 @@ import {
   type PolvoExpression,
   type PolvoSpec,
   type PolvoTier,
-} from "../PolvoCharacter/engine.js";
+} from "@polvo/character";
 
 /**
  * What the agent is doing. Each state is a face, a pose and (from 29px up) a glyph, never only a

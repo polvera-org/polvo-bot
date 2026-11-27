@@ -1,9 +1,7 @@
+import { PolvoParts, polvoStillFrame, usePolvoMotion, type PolvoSpec } from "@polvo/character";
 import { forwardRef, useMemo, type CSSProperties, type HTMLAttributes } from "react";
 
 import { cx } from "../../internal/cx.js";
-import { polvoStillFrame, type PolvoSpec } from "../PolvoCharacter/engine.js";
-import { usePolvoMotion } from "../PolvoCharacter/motion.js";
-import { PolvoParts } from "../PolvoCharacter/parts.js";
 import { PolvoCharacter } from "../PolvoCharacter/PolvoCharacter.js";
 import {
   agentAvatarDetail,

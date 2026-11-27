@@ -63,6 +63,7 @@ The detail of each part lives next to its code.
 | Router and writing helpers | [packages/router](../packages/router/README.md) |
 | The catalog | [packages/bundles](../packages/bundles/README.md) |
 | Design kit | [packages/ui](../packages/ui/README.md), [DESIGN-A.md](../packages/ui/DESIGN-A.md), [theme](../packages/ui/src/theme/README.md) |
+| The Polvo character engine | [packages/character](../packages/character/README.md) |
 | The base for ACP harnesses | [packages/acp](../packages/acp/README.md) |
 | Claude Code harness | [packages/plugins/claude](../packages/plugins/claude/README.md) |
 | Codex harness | [packages/plugins/codex](../packages/plugins/codex/README.md) |
