@@ -3,9 +3,9 @@
  * pane of a given size, and each agent as one sentence. Pure, so it can be tested without a
  * browser, and so the chart and its list say the same.
  */
-import type { CastId } from "./cast";
-import { OFFICE, type FolderId, type ReachId } from "./content";
-import { officeTiers, type OfficeAgentView, type OfficeView } from "./script";
+import type { CastId } from "../cast";
+import { OFFICE, type FolderId, type ReachId } from "../content";
+import { officeTiers, type OfficeAgentView, type OfficeView } from "./view";
 
 /* ------------------------------------------------------------------ */
 /* Layout: where everything is, from the pane's width and height       */
@@ -58,15 +58,6 @@ const FOOT = 8;
 /** How far the lines and the octopuses may shrink to fit a short pane. Lines give way first. */
 const MIN_DROP = 0.55;
 const MIN_SIZE = 0.3;
-
-/** A coordinate as it is written into a path: one decimal. */
-export const px = (n: number) => Math.round(n * 10) / 10;
-
-/** A soft S from a point down to a point: the same curve the app's team picture draws. */
-export function curve(x1: number, y1: number, x2: number, y2: number): string {
-  const bend = Math.max(28, (y2 - y1) / 2);
-  return `M ${px(x1)} ${px(y1)} C ${px(x1)} ${px(y1 + bend)}, ${px(x2)} ${px(y2 - bend)}, ${px(x2)} ${px(y2)}`;
-}
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 

@@ -1,58 +1,24 @@
 /*
- * The two scenes that play: one job in the desktop app, from the first message to the result
- * (the first fold), and a Slack post approved from a phone. Both are drawn from the kit's own
- * components and follow a script (script.ts, content.ts), so they never rest on "thinking".
+ * The first fold: one job in the desktop app, from the first message to the result. It is drawn
+ * from the kit's own components and follows a script (view.ts, content.ts), so it never rests on
+ * "thinking".
  *
- * A scene plays only while it is on screen and motion is on. With motion off it is one still
- * picture of the finished job. The first fold can also be used: its frame is in shell.tsx.
+ * It plays only while it is on screen and motion is on. With motion off it is one still picture
+ * of the finished job. It can also be used: its frame is in shell.tsx.
  */
 import { Button, TypingDots, usePolvoMotion } from "@polvo/ui";
 import { useEffect, useState } from "react";
 
-import type { CastId } from "./cast";
-import { DEMO, DEMO_STEPS, PHONE, PHONE_STEPS, type DemoStepId, type PlaceId } from "./content";
-import { useInView, useScript, useTyped } from "./hooks";
-import { Icon } from "./icons";
-import { AskCard, Composer, Face, MockFigure, MockHead, Outcome, Thread } from "./mocks";
-import {
-  beatAt,
-  demoPlace,
-  demoView,
-  officeView,
-  phoneView,
-  type DemoView,
-  type HelperState,
-} from "./script";
-import { OverviewStage, PlaceStage, PlaceStrip, Roster, TalkStage, type SideRow } from "./shell";
+import type { CastId } from "../cast";
+import { DEMO, DEMO_STEPS, type DemoStepId, type PlaceId } from "../content";
+import { useInView, useScript, useTyped } from "../lib/hooks";
+import { Icon } from "../lib/icons";
+import { beatAt } from "../lib/script";
+import { Beats } from "../screen/Beats";
+import { AskCard, Composer, Face, MockHead, Outcome, Thread } from "../screen/parts";
 
-/**
- * The beats of a scene, in words, with the current one marked. It repeats what the picture
- * shows, so it is hidden from assistive technology; the caption says the same in a sentence.
- */
-export function Beats({
-  beats,
-  at,
-  done = false,
-}: {
-  beats: readonly { label: string }[];
-  /** The beat the scene is on, or -1. */
-  at: number;
-  /** Every beat has happened (a still picture of the finished scene). */
-  done?: boolean;
-}) {
-  return (
-    <ol className="beats" aria-hidden="true">
-      {beats.map((beat, i) => {
-        const state = done || i < at ? "is-past" : i === at ? "is-on" : "";
-        return (
-          <li key={beat.label} className={state || undefined}>
-            {beat.label}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
+import { OverviewStage, PlaceStage, PlaceStrip, Roster, TalkStage, type SideRow } from "./shell";
+import { demoPlace, demoView, officeView, type DemoView, type HelperState } from "./view";
 
 function helperRow(
   who: CastId,
@@ -407,68 +373,5 @@ export function AppDemo({ onStep }: { onStep?: (step: DemoStepId) => void }) {
       />
       <figcaption className="mock-cap">{DEMO.caption}</figcaption>
     </figure>
-  );
-}
-
-/** The same app on a phone: a Slack post goes out only after you allow the exact text. */
-export function PhoneDemo() {
-  const motion = usePolvoMotion();
-  const [ref, inView] = useInView<HTMLElement>();
-  const at = useScript(PHONE_STEPS, motion && inView);
-  const step = PHONE_STEPS[motion ? at.index : PHONE_STEPS.length - 1]!;
-  const view = phoneView(step.id);
-  const m = PHONE.mock;
-  const a = m.approval;
-
-  return (
-    <MockFigure
-      name="phone"
-      caption={PHONE.caption}
-      className="phone-fig"
-      frame="phone"
-      figureRef={ref}
-    >
-      <p className="phone__bar">
-        <span>{m.time}</span>
-      </p>
-      <MockHead
-        who="quill"
-        expression={view.quill}
-        title={m.title}
-        sub={view.status}
-        tone={view.tone}
-        busy={view.tone === "working"}
-      />
-      <Thread>
-        {view.sent ? <p className="msg-you enter">{m.you}</p> : null}
-        {view.draft ? (
-          <div className="msg enter">
-            <Face who="quill" size={32} />
-            <p className="msg__text">{m.draft}</p>
-          </div>
-        ) : null}
-        {view.approval === "waiting" || view.approval === "pressed" ? (
-          <AskCard
-            testId="phone-approval"
-            status={a.status}
-            action={a.action}
-            summary={a.message}
-            facts={a.facts}
-            allow={a.allow}
-            deny={a.deny}
-            pressed={view.approval === "pressed"}
-          />
-        ) : null}
-        {view.approval === "yes" ? <Outcome title={a.yes} note={a.yesNote} /> : null}
-        {view.posted ? (
-          <div className="msg enter">
-            <Face who="quill" size={32} />
-            <p className="msg__text">{m.posted}</p>
-          </div>
-        ) : null}
-      </Thread>
-      <Composer label={m.composer} />
-      <span className="phone__home" />
-    </MockFigure>
   );
 }

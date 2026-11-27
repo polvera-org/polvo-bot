@@ -1,0 +1,86 @@
+---
+slug: www-cleanup
+name: "Landing page: one folder per concern"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Landing page: one folder per concern — Execution Plan
+
+`apps/www/src` is 16 flat files with mixed concerns. This flow moves them into folders by concern
+and fixes imports that point the wrong way. Nothing the visitor sees changes: no markup, class,
+copy or behaviour edits.
+
+The pure-HTML mockups (`apps/www/mockups/*.html`) are already gone (`3a0ca5ba`), so there is no
+deletion step.
+
+<PhaseTimeline src="./www-cleanup.flow.yaml" />
+
+## What is wrong today
+
+| File | Lines | Problem |
+| --- | --- | --- |
+| `App.tsx` | 568 | Page composition, 13 sections, top bar, footer and 6 shared parts in one file |
+| `script.ts` | 365 | The script engine plus the view models of four different scenes |
+| `mocks.tsx` | 459 | Seven still screens, and the chat parts the hero demo is drawn from |
+| `demos.tsx` | 474 | Hero demo and phone scene; also `Beats`, which `diagrams.tsx` imports from here |
+| `team-model.ts` | 267 | Chart layout; also `curve`/`px`, which `diagrams.tsx` imports from here |
+| `www.css` | 1,976 | Every style of the page in one file |
+
+## Target layout
+
+```
+apps/www/src/
+  main.tsx
+  App.tsx              providers and the list of sections, nothing else
+  content.ts           unchanged: every word stays in one file (docs/coding-standards.md)
+  cast.ts
+  page/                the page itself
+    TopBar.tsx  Footer.tsx  sections.tsx
+    parts.tsx          LinkButton, OpenApp, Reveal, SpokenLine, Says, Head
+  demo/                the hero's simulated app
+    AppDemo.tsx  shell.tsx  team-chart.tsx  team-model.ts
+    view.ts            demoView, demoPlace, officeView (from script.ts)
+  scenes/              the app drawn elsewhere on the page
+    PhoneDemo.tsx  phone-view.ts  stills.tsx (the seven still screens)
+  screen/              parts every drawn screen shares
+    parts.tsx          Face, MockFigure, MockHead, Composer, Thread, AskCard, Outcome
+    Beats.tsx
+  diagrams/
+    OrgDiagram.tsx  LoopDiagram.tsx  org-view.ts
+  market/
+    Market.tsx
+  lib/                 no React components that draw the page
+    script.ts (engine only)  hooks.ts  theme.ts  icons.tsx  geometry.ts (curve, px)
+  styles/
+    index.css          imports the rest, in today's order
+    base.css  kit.css  top.css  hero.css  screen.css  demo.css  scenes.css
+    diagrams.css  sections.css
+```
+
+Import rule after the move: `lib` ← `screen` ← `demo` / `scenes` / `diagrams` / `market` ← `page`
+← `App`. No sideways imports between `demo`, `scenes`, `diagrams` and `market`.
+
+## Flow
+
+<ExecutionFlowchart src="./www-cleanup.flow.yaml" />
+
+The two implement steps are serial: both touch `main.tsx` and the tests.
+
+## Work
+
+<TodoList src="./www-cleanup.flow.yaml" />
+
+## Risks & open questions
+
+- **CSS order.** Splitting a stylesheet can change which rule wins. `styles/index.css` imports the
+  parts in the order the rules have today, and the live check compares before/after screenshots
+  in light and dark.
+- **Tests that read files by path.** `test/cast.test.ts` reads `src/market.tsx` and walks `src/`;
+  `test/tokens.test.ts` reads the stylesheet. Both get new paths, same assertions.
+- **`content.ts` stays one 1,172-line file** on purpose: the docs say every word lives there so
+  the wording can be reviewed together. Say so if you want it split per section instead.
+- **Open: the seven still screens** (`ApprovalMock`, `InboxMock`, `ReceiptMock`, `BudgetMock`,
+  `PausedMock`, `RoutineMock`, `OnboardMock`) and the phone scene are still on the page. They are
+  React built from `@polvo/ui`, not the HTML mockups. This plan keeps them, in `scenes/`. If "keep
+  just the hero's simulated app" meant these too, say so and I add a removal step first.

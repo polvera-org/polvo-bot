@@ -1,0 +1,32 @@
+/* Motion off and the smallest screens. These rules override rules in every file above, so this
+   file is imported last. */
+
+/* ------------------------------------------------------------------ */
+/* Motion off, and small screens                                       */
+/* ------------------------------------------------------------------ */
+.no-motion *,
+.no-motion *::before,
+.no-motion *::after {
+  transition: none !important;
+  animation: none !important;
+}
+.no-motion .reveal,
+.no-motion .w {
+  opacity: 1;
+  transform: none;
+}
+@media (max-width: 380px) {
+  .wrap {
+    width: calc(100% - 32px);
+  }
+  .top {
+    padding-inline: 16px;
+  }
+  .org__name {
+    font-size: 14.5px;
+  }
+  .org__role {
+    font-size: 10px;
+    letter-spacing: 0.02em;
+  }
+}

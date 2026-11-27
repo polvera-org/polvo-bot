@@ -1,8 +1,4 @@
-import { IconButton } from "@polvo/ui";
 import { useCallback, useState } from "react";
-
-import { CONTROLS } from "./content";
-import { Icon } from "./icons";
 
 /** Same key as the pre-paint script in index.html. */
 const STORAGE_KEY = "polvo-www-theme";
@@ -46,25 +42,4 @@ export function usePageTheme(): ThemeState {
     storeTheme(next);
   }, []);
   return { theme, setTheme };
-}
-
-export interface ThemeToggleProps {
-  theme: PageTheme;
-  onChange: (theme: PageTheme) => void;
-}
-
-/**
- * One icon button. It shows where a press takes you: the moon in the light theme, the sun in the
- * dark one. Its name says the same in words.
- */
-export function ThemeToggle({ theme, onChange }: ThemeToggleProps) {
-  const dark = theme === "dark";
-  return (
-    <IconButton
-      size="sm"
-      aria-label={dark ? CONTROLS.toLight : CONTROLS.toDark}
-      icon={<Icon name={dark ? "sun" : "moon"} size={18} />}
-      onClick={() => onChange(dark ? "light" : "dark")}
-    />
-  );
 }

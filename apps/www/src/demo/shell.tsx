@@ -19,7 +19,7 @@ import {
 } from "@polvo/ui";
 import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { CastId } from "./cast";
+import type { CastId } from "../cast";
 import {
   DEMO,
   MOCK,
@@ -34,12 +34,13 @@ import {
   USAGE,
   type PlaceId,
   type Talk,
-} from "./content";
-import { Icon } from "./icons";
-import { Composer, Face, MockHead, Thread } from "./mocks";
-import type { OfficeView } from "./script";
-import { TeamChart } from "./team-chart";
+} from "../content";
+import { Icon } from "../lib/icons";
+import { Composer, Face, MockHead, Thread } from "../screen/parts";
+
+import { TeamChart } from "./TeamChart";
 import { folderSentence, officeCount, reachSentence } from "./team-model";
+import type { OfficeView } from "./view";
 
 /** One row of the chat list: who, what is going on, and how it reads. */
 export interface SideRow {
@@ -313,7 +314,7 @@ export function TalkStage({ who, row }: { who: keyof typeof TALKS; row: SideRow 
 }
 
 /**
- * Overview: the team chart (team-chart.tsx), with the same facts as a list one press away (the
+ * Overview: the team chart (TeamChart.tsx), with the same facts as a list one press away (the
  * switch in the header). The header says how many of the octopuses drawn are at work, the lead
  * among them. A press on an agent opens its chat, as a tap does in the app.
  */

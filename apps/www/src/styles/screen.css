@@ -1,0 +1,337 @@
+/* The parts of a drawn screen, shared by every scene (screen/parts.tsx, screen/Beats.tsx): the
+   figure, the head, a thread and its messages, the approval, its outcome, the composer. */
+
+/* ------------------------------------------------------------------ */
+/* Screens: the app, drawn on the page                                 */
+/* ------------------------------------------------------------------ */
+.mocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 24px 20px;
+  align-items: start;
+  width: 100%;
+}
+.mock-fig {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+  min-width: 0;
+}
+/* the frame both screens share with the stills: the hero's app (.demo__app) and the phone */
+.mock,
+.demo__app,
+.phone {
+  overflow: hidden;
+  background: var(--polvo-bg);
+  color: var(--polvo-text);
+  font-size: 14.5px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: default;
+  user-select: none;
+}
+.mock {
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: 22px;
+}
+.mock-cap {
+  max-width: 48ch;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--polvo-text-subtle);
+}
+.mock-cap--center {
+  max-width: 60ch;
+  margin: 20px auto 0;
+  text-align: center;
+}
+.m-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--polvo-border);
+}
+.m-id {
+  flex: 1;
+  min-width: 0;
+}
+.m-title {
+  font-size: 15.5px;
+  line-height: 1.2;
+  font-weight: 800;
+}
+.m-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--polvo-text-muted);
+}
+.m-sub--working {
+  color: var(--polvo-sky-text);
+  font-weight: 600;
+}
+.m-sub--needs {
+  color: var(--polvo-lime-text);
+  font-weight: 700;
+}
+.m-group {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 14px 4px;
+  font-family: var(--polvo-font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.m-body {
+  display: grid;
+  gap: 14px;
+  padding: 14px 12px;
+}
+
+/* A thread has a fixed height. A short one starts at the top; once it no longer fits, the newest
+   message stays in view and the oldest leave at the top. (In a reversed column the auto margin
+   takes the spare room while there is some, and gives way when there is none.) */
+.thread {
+  display: flex;
+  flex-direction: column-reverse;
+  height: var(--thread-h, 440px);
+  overflow: hidden;
+}
+.thread__in {
+  display: grid;
+  flex: none;
+  gap: 14px;
+  align-content: start;
+  margin-bottom: auto;
+  padding: 14px 12px;
+}
+
+/* your messages sit in a bubble; an agent's are printed on the page */
+.msg-you {
+  justify-self: end;
+  max-width: min(86%, 520px);
+  padding: 9px 13px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--polvo-surface-2);
+}
+.msg {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 9px;
+  align-items: start;
+}
+.msg__text {
+  max-width: 62ch;
+  padding-top: 5px;
+}
+.msg__text--quiet {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--polvo-sky-text);
+  font-weight: 600;
+}
+.msg__text .receipt__line {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+/* .handoffs and .handoff*: drawn only by demo/AppDemo.tsx; they stay here to keep rule order */
+/* a hand-off is tied to the message above it by one rule on the left: no box */
+.handoffs {
+  display: grid;
+  gap: 14px;
+  margin-left: 15px;
+  padding-left: 14px;
+  border-left: 2px solid var(--polvo-border);
+}
+.handoff {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+.handoff__text {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+.handoff__title {
+  font-family: var(--polvo-font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.handoff__task {
+  font-weight: 700;
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.status--done {
+  color: var(--polvo-text);
+}
+.status--working {
+  color: var(--polvo-sky-text);
+}
+.status--needs {
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  background: var(--polvo-lime);
+  color: var(--polvo-on-lime);
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--polvo-sky-text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.composer {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--polvo-border);
+}
+.composer > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.polvo-a .composer .polvo-input {
+  height: 42px;
+  border-radius: 999px;
+}
+.polvo-a .composer .composer__send {
+  width: 42px;
+  height: 42px;
+  flex: none;
+}
+
+/* Approval: plain on purpose. No character, and the action is ink, not sky. */
+.approve {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin: 12px;
+  padding: 16px;
+  border: 1.5px solid var(--polvo-text);
+  border-radius: 16px;
+  background: var(--polvo-surface);
+}
+.approve--chat {
+  gap: 10px;
+  width: min(100%, 460px);
+  margin: 0;
+  padding: 14px;
+}
+.page .approve__title {
+  font-size: 19px;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  font-weight: 800;
+}
+.page .approve--chat .approve__title {
+  font-size: 17px;
+}
+.approve__literal {
+  overflow-wrap: anywhere;
+}
+.facts {
+  display: grid;
+  width: 100%;
+}
+.facts > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--polvo-border);
+}
+.facts dt {
+  padding-top: 3px;
+  font-family: var(--polvo-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.facts dd {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.approve__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  width: 100%;
+}
+.approve__actions .polvo-button {
+  flex: 1 1 auto;
+}
+/* the moment "Allow" is tapped in a scene: the pressed fill, and one ring going out */
+.polvo-a .approve__actions .polvo-button.is-pressed {
+  position: relative;
+  overflow: visible;
+  background-image: none;
+  background-color: var(--polvo-solid-active);
+  transform: scale(0.96);
+}
+.approve__actions .polvo-button.is-pressed::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 2px solid var(--polvo-text);
+  border-radius: inherit;
+  animation: tap 0.6s ease-out both;
+}
+@keyframes tap {
+  from {
+    opacity: 1;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.1);
+  }
+}
+.approve__note {
+  font-size: 12.5px;
+  color: var(--polvo-text-muted);
+}
+/* what an answered request turns into: one printed line */
+.outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin-left: 41px;
+  font-size: 13.5px;
+}
+.outcome b {
+  font-weight: 700;
+}
+.outcome span {
+  color: var(--polvo-text-muted);
+}
+
+/* Chat list */
+/* .inbox: drawn by scenes/stills.tsx and demo/shell.tsx, so it is shared and belongs here */
+.inbox {
+  padding: 6px;
+}

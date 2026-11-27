@@ -18,7 +18,10 @@ const bundled = new Map(
     .filter((f) => f.endsWith(".md"))
     .map((f) => {
       const text = readFileSync(agentsDir + f, "utf8");
-      return [/^name:\s*(.+)$/m.exec(text)![1]!.trim(), /^avatarSeed:\s*(\S+)$/m.exec(text)![1]!] as const;
+      return [
+        /^name:\s*(.+)$/m.exec(text)![1]!.trim(),
+        /^avatarSeed:\s*(\S+)$/m.exec(text)![1]!,
+      ] as const;
     }),
 );
 
@@ -41,13 +44,14 @@ describe("the cast", () => {
     expect(CONNECTIONS.agents.map((a) => a.name).sort()).toEqual([...bundled.keys()].sort());
     for (const a of CONNECTIONS.agents) expect(a.seed, a.name).toBe(bundled.get(a.name));
     // and draws each one from its seed's preset, never a generated look
-    const market = readFileSync(join(here, "../src/market.tsx"), "utf8");
+    const market = readFileSync(join(here, "../src/market/Market.tsx"), "utf8");
     expect(market).toContain("spec={agentAvatarSpec(agent.seed)}");
   });
 
   it("keeps no colour, head or accessory of its own", () => {
     const srcDir = join(here, "../src/");
-    for (const f of readdirSync(srcDir).filter((x) => /\.tsx?$/.test(x))) {
+    const files = readdirSync(srcDir, { recursive: true, encoding: "utf8" });
+    for (const f of files.filter((x) => /\.tsx?$/.test(x))) {
       const text = readFileSync(srcDir + f, "utf8");
       expect(text, f).not.toMatch(/accessory:\s*"/);
       expect(text, f).not.toMatch(/\bhead:\s*"(round|wide|tall|bulb|bell|polvo)"/);

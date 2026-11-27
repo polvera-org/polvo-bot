@@ -1,0 +1,56 @@
+/* The first fold (page/Hero.tsx): Polvo, the sentence, the name. */
+
+/* ------------------------------------------------------------------ */
+/* The first fold: Polvo, one sentence, and the app at work under it   */
+/* ------------------------------------------------------------------ */
+/* kept short on purpose: the top half of the app has to fit in the first fold under it */
+.hero {
+  padding-block: clamp(8px, 2vw, 20px) clamp(56px, 9vw, 104px);
+}
+.hero__in {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
+}
+.hero__polvo {
+  width: clamp(132px, 20vw, 172px);
+  height: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.hero__hello {
+  font-size: clamp(44px, 8vw, 80px);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-weight: 800;
+}
+.hero__hello .w {
+  opacity: 0.14;
+  transform: translateY(6px);
+}
+.hero__hello .w.is-on {
+  opacity: 1;
+  transform: none;
+}
+/* the name, underlined in sky: the line is the accent, the word stays ink */
+.hero__hello .u {
+  text-decoration-line: underline;
+  text-decoration-color: var(--polvo-sky);
+  text-decoration-thickness: 0.1em;
+  text-underline-offset: 0.12em;
+  text-decoration-skip-ink: none;
+}
+.pitch {
+  max-width: 46ch;
+  font-size: clamp(18px, 2vw, 21px);
+  line-height: 1.4;
+  font-weight: 500;
+}
+.hero__in .row {
+  margin-top: 6px;
+}
+.hero__demo {
+  margin-top: clamp(20px, 3vw, 28px);
+}

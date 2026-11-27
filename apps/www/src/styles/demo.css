@@ -1,0 +1,485 @@
+/* The desktop app in the hero (demo/): the places strip, usage rings, place stages, the team
+   chart, diagrams and files in an answer, and the hint line under it. */
+
+/* The desktop app, playing one job. Its top half sits in the first fold. */
+.demo {
+  gap: 14px;
+  justify-items: center;
+  max-width: none;
+}
+.demo__app {
+  --demo-h: 596px;
+  display: grid;
+  grid-template-columns: 56px 264px minmax(0, 1fr);
+  width: 100%;
+  max-width: 1000px;
+  /* one height for every place and chat, so nothing moves when you open another */
+  height: var(--demo-h);
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: 22px;
+  cursor: auto;
+}
+.demo__side,
+.demo__main,
+.demo__still {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.demo__side {
+  border-right: 1px solid var(--polvo-border);
+}
+.demo__still {
+  flex: 1;
+}
+.demo__scroll,
+.demo__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* a pane whose content is fitted to it: it never scrolls */
+.demo__body--fit {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.demo .thread {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+.demo .thread__in {
+  padding-inline: clamp(12px, 2.4vw, 24px);
+}
+.demo .mock-cap {
+  max-width: 72ch;
+  text-align: center;
+}
+
+/* The places: a strip of icons on the far left, on the sunken paper tone: one small step darker
+   than the chat list in both themes. The current place is the sky fill, and the pointer lays its
+   tint over whatever is under it, so a hovered current place still reads as current. */
+.demo__strip {
+  min-height: 0;
+  background: var(--polvo-surface-2);
+  border-right: 1px solid var(--polvo-border);
+}
+/* (two classes, so the padding is not reset by the page's rule for lists) */
+.demo .strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  /* clear of the frame's rounded corners at both ends */
+  padding: 18px 0;
+}
+.strip__cell {
+  position: relative;
+  display: flex;
+}
+.strip__cell--foot {
+  margin-top: auto;
+}
+.polvo-a .strip__item {
+  --_border: transparent;
+  --_fg: var(--polvo-text-muted);
+  /* the kit's ghost fills with this same sunken tone under the pointer, which would not show */
+  --_bg-hover: transparent;
+  --_bg-active: transparent;
+  position: relative;
+  width: 40px;
+  height: 40px;
+  color: var(--_fg);
+}
+.polvo-a .strip__item:hover {
+  --_fg: var(--polvo-text);
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.polvo-a .strip__item:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.strip__usage:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 0;
+}
+/* declared after :hover and more specific, so the current place keeps its fill and its ink */
+.polvo-a .strip__item[aria-current="page"] {
+  --_bg: var(--polvo-selected-bg);
+  --_bg-hover: var(--polvo-selected-bg);
+  --_bg-active: var(--polvo-selected-bg);
+  --_fg: var(--polvo-text);
+}
+.strip__dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  pointer-events: none;
+}
+/* the name of a place, or a ring's numbers, printed beside it under the pointer and on focus */
+.strip [data-tip]::before {
+  content: attr(data-tip);
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 10px);
+  z-index: 2;
+  width: max-content;
+  max-width: 220px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+  font-family: var(--polvo-font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: left;
+  transform: translateY(-50%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.strip [data-tip]:hover::before,
+.strip [data-tip]:focus-visible::before {
+  opacity: 1;
+  visibility: visible;
+}
+/* Soon: a ring per subscription, filled by how much of its limit is used */
+.strip__usage {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  width: 48px;
+  padding: 3px 0;
+  border-radius: 10px;
+}
+.strip__usage circle {
+  fill: none;
+  stroke-width: 3.5;
+}
+.strip__track {
+  stroke: var(--polvo-border-strong);
+}
+.strip__used {
+  stroke: var(--polvo-sky);
+  stroke-linecap: round;
+}
+.strip__usage--near .strip__used {
+  stroke: var(--polvo-lime-line);
+}
+.strip__usage--hit .strip__used {
+  stroke: var(--polvo-flame);
+}
+.strip__name {
+  font-family: var(--polvo-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+
+/* A place other than a chat: printed on the stage, rows ruled by hairlines */
+.demo__lede,
+.demo__quiet {
+  padding: 12px 14px 0;
+  color: var(--polvo-text-muted);
+}
+.demo__quiet {
+  padding-block: 4px 8px;
+  font-size: 13.5px;
+}
+.demo__rows > li + li,
+.demo__lines > li + li {
+  border-top: 1px solid var(--polvo-border);
+}
+.polvo-a .demo__rows .polvo-nav-row {
+  min-height: 60px;
+  padding-inline: 14px;
+  font-size: 14.5px;
+}
+.polvo-a .demo__rows .polvo-nav-row__icon > svg {
+  width: 40px;
+  height: 40px;
+}
+.demo__lines > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin-inline: 14px;
+  padding-block: 9px;
+}
+.demo__lines b {
+  font-weight: 700;
+}
+.demo__lines span {
+  font-size: 13px;
+  color: var(--polvo-text-muted);
+}
+.demo__empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: 44ch;
+  margin: 56px auto 0;
+  padding-inline: 14px;
+  text-align: center;
+  color: var(--polvo-text-muted);
+}
+.demo__empty .m-title {
+  color: var(--polvo-text);
+}
+
+/* Overview: the team chart (demo/TeamChart.tsx), printed on the pane: no boxes. Its box takes
+   the pane's size and everything in it is placed in pixels from that size (demo/team-model.ts),
+   so what is drawn can never change the pane's size, and the pane never scrolls. It shares the
+   lines, the names and the disc that is you with the page's own team picture (.org__*,
+   .you-dot). */
+.chart {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  user-select: none;
+}
+.chart__sheet {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+/* the lines of the agent under the pointer: thicker, same colour; work on a line is thickest */
+.chart .org__curve[data-lit] {
+  stroke-width: 4.5;
+}
+.chart .org__curve.is-busy {
+  stroke-width: 5.5;
+}
+/* one agent: its octopus, its name and one status word, all of it the target */
+.chart__agent {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 2px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--polvo-radius-card);
+  background-color: transparent;
+  color: var(--polvo-text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transform: translateX(-50%);
+  touch-action: manipulation;
+}
+.chart__agent:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.chart__agent:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.chart__agent:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: -2px;
+}
+.chart__agent .polvo-character {
+  display: block;
+  pointer-events: none;
+}
+.chart__agent .org__name {
+  max-width: 100%;
+  white-space: nowrap;
+}
+/* the word under a name is the kit's StatusPill (its colour is the state's); here it only takes
+   the chart's mono label type */
+.chart__tag {
+  justify-self: center;
+  font-family: var(--polvo-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.chart[data-compact] .org__name:not(.org__name--lead) {
+  font-size: 14.5px;
+}
+.chart[data-compact] :is(.chart__tag, .org__role) {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+.chart[data-compact] .chart__tag.polvo-status--needs {
+  padding-inline: 7px;
+}
+.demo__switch {
+  flex: none;
+}
+
+/* A diagram in an answer, printed on the message itself: no card, no fill. The steps are thin
+   ink outlines joined by arrows; they share the message's width, and stand in a column on a
+   narrow screen. Above them, two quiet words switch between the drawing and its source. */
+.diagram {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+.polvo-a .diagram .polvo-segmented {
+  justify-self: end;
+  gap: 10px;
+  height: auto;
+  padding: 0;
+  background: none;
+}
+.polvo-a .diagram .polvo-segmented__option {
+  padding: 2px 0;
+  border-radius: 4px;
+  background: none;
+  font-family: var(--polvo-font-mono);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.polvo-a .diagram .polvo-segmented__option:hover {
+  color: var(--polvo-text);
+}
+/* the one in use is ink and underlined: the pointer can make another ink, never underlined */
+.polvo-a .diagram .polvo-segmented__option[aria-checked="true"] {
+  color: var(--polvo-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.diagram__flow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 76px;
+}
+.diagram__step {
+  display: grid;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1.5px solid var(--polvo-border-strong);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: center;
+}
+.diagram__step:last-child {
+  border-radius: 999px;
+}
+.diagram__step b {
+  font-weight: 700;
+}
+.diagram__step span {
+  font-size: 12px;
+  color: var(--polvo-text-muted);
+}
+.diagram__arrow {
+  display: flex;
+  flex: none;
+  color: var(--polvo-text-muted);
+}
+.diagram__code {
+  min-height: 76px;
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--polvo-font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+  user-select: text;
+}
+.diagram__code:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Files handed over with an answer: rows, no boxes */
+.files {
+  margin-top: 12px;
+  border-block: 1px solid var(--polvo-border);
+}
+.file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+}
+.file + .file {
+  border-top: 1px solid var(--polvo-border);
+}
+.file__name {
+  overflow: hidden;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.file__size {
+  flex: none;
+  margin-right: auto;
+  font-family: var(--polvo-font-mono);
+  font-size: 12px;
+  color: var(--polvo-text-subtle);
+}
+.status--quiet {
+  color: var(--polvo-text-muted);
+}
+
+/* under the app: what it is doing, and the way back to the script. One fixed line, so the page
+   does not move when the button appears. */
+.demo__hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 12px;
+  min-height: 34px;
+  font-size: 13.5px;
+  color: var(--polvo-text-muted);
+}
+@media (max-width: 799px) {
+  /* one pane next to the strip, as on a phone: the chat list, or what you opened */
+  .demo__app {
+    --demo-h: 566px;
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .demo__app[data-pane="stage"] .demo__side,
+  .demo__app[data-pane="list"] .demo__main {
+    display: none;
+  }
+  .demo__side {
+    border-right: 0;
+  }
+  .demo__hint {
+    min-height: 76px;
+  }
+  .demo .strip {
+    gap: 2px;
+    padding-block: 14px;
+  }
+  .strip [data-tip]::before {
+    max-width: 180px;
+  }
+  .diagram__flow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .diagram__arrow {
+    justify-content: center;
+    transform: rotate(90deg);
+  }
+  .diagram__step {
+    flex: none;
+    padding-block: 5px;
+  }
+}

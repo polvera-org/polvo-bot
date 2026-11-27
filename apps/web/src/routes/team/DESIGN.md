@@ -11,7 +11,7 @@ as tapping an agent, starting with "Who needs a helper?". The real gesture is th
 
 ## What they see first
 
-The org diagram from the landing page (`apps/www/src/diagrams.tsx`, `OrgDiagram`), drawn from the real team and
+The org diagram from the landing page (`apps/www/src/diagrams/OrgDiagram.tsx`, `OrgDiagram`), drawn from the real team and
 printed on the page: no boxes. You sit on top as a small ink disc ("You"), with a dotted line to every agent you
 talk to in your chats. Each agent is its engine-drawn octopus (`AgentAvatar`) with its name, placed **below
 everyone who can ask it**: direction reads from position, so there are no arrowheads to squint at. Sky curves fan

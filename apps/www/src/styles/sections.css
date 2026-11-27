@@ -1,0 +1,208 @@
+/* The written sections (page/sections.tsx, market/Market.tsx, page/Footer.tsx): type, points,
+   connections, limits, the closing and the footer. */
+
+/* ------------------------------------------------------------------ */
+/* Typography sections                                                 */
+/* ------------------------------------------------------------------ */
+.split {
+  display: grid;
+  gap: clamp(8px, 4vw, 64px);
+}
+.split > * {
+  min-width: 0;
+}
+@media (min-width: 900px) {
+  .split {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: start;
+  }
+  .split--mock {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  }
+  /* the picture on the left, the words on the right */
+  .split--flip {
+    align-items: center;
+  }
+  .split--flip > :first-child {
+    order: 2;
+  }
+  .split .block-head {
+    margin-bottom: 0;
+  }
+  .split--mock .block-head {
+    margin-bottom: 28px;
+  }
+}
+/* points are printed on the page, one hairline between them: no cards */
+.points {
+  display: grid;
+}
+.points li {
+  display: grid;
+  gap: 4px;
+  padding: 16px 0;
+  border-top: 1px solid var(--polvo-border);
+}
+.points p {
+  max-width: 56ch;
+  color: var(--polvo-text-muted);
+}
+.points--wide {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  column-gap: clamp(24px, 4vw, 56px);
+}
+/* connections: a mark, a name, one sentence */
+/* Connections: a small marketplace. Entries are printed on the page under one hairline each, in
+   columns; the three kinds lie in the same place and only the chosen one shows, so the section
+   is as tall as the longest and nothing moves when you switch. */
+.market {
+  display: grid;
+  gap: 18px;
+  justify-items: start;
+}
+.market__lists {
+  display: grid;
+  width: 100%;
+}
+.market__list {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.market__list[inert] {
+  visibility: hidden;
+}
+.conns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  column-gap: clamp(20px, 3vw, 40px);
+}
+.conn {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-content: start;
+  gap: 3px 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--polvo-border);
+}
+.conn__icon {
+  grid-row: 1 / span 3;
+  padding-top: 1px;
+}
+.page .conn h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.conn p {
+  max-width: 56ch;
+  color: var(--polvo-text-muted);
+}
+.conn .conn__note,
+.market__more,
+.market__legend {
+  font-family: var(--polvo-font-mono);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--polvo-text-subtle);
+}
+.market__more {
+  padding-top: 12px;
+  border-top: 1px solid var(--polvo-border);
+}
+/* where an entry stands, in words: ink for built in, quiet for available, an edge for soon */
+.conn__state {
+  font-family: var(--polvo-font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.conn__state--builtin {
+  color: var(--polvo-text);
+}
+.conn__state--soon {
+  padding: 1px 9px;
+  border: 1.5px solid var(--polvo-border-strong);
+  border-radius: 999px;
+}
+/* not here yet: quieter, and it says so in words */
+.conn.is-soon :is(.conn__icon, h3) {
+  color: var(--polvo-text-subtle);
+}
+.steps {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 28px;
+  counter-reset: step;
+}
+/* The call to action under the setup steps needs air: without it, it touches the list. */
+.steps + .row {
+  margin-top: var(--polvo-space-6);
+}
+.steps li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  max-width: 56ch;
+  font-size: 16px;
+}
+.steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--polvo-surface-2);
+  color: var(--polvo-text-muted);
+  font-family: var(--polvo-font-mono);
+  font-size: 12px;
+}
+.aside-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 36px;
+  margin-bottom: clamp(24px, 4vw, 40px);
+}
+.aside-head .block-head {
+  flex: 1 1 28ch;
+  margin-bottom: 0;
+}
+.closing__in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 56px;
+}
+.closing__copy {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  flex: 1 1 28ch;
+  min-width: 0;
+}
+.closing__copy .quote {
+  font-size: 19px;
+}
+.foot {
+  padding: 28px 0 56px;
+  border-top: 1px solid var(--polvo-border);
+  font-size: 13px;
+  color: var(--polvo-text-subtle);
+}
+.foot__in {
+  display: grid;
+  gap: 6px;
+}
+.foot .brand {
+  margin-bottom: 6px;
+}
+.foot .mono {
+  font-size: 12.5px;
+  color: var(--polvo-text-muted);
+}

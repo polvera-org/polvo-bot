@@ -9,8 +9,8 @@
 import { PolvoCharacter, SegmentedControl, agentAvatarSpec } from "@polvo/ui";
 import { useState, type ReactNode } from "react";
 
-import { CONNECTIONS, type MarketKind, type MarketState } from "./content";
-import { Icon } from "./icons";
+import { CONNECTIONS, type MarketKind, type MarketState } from "../content";
+import { Icon } from "../lib/icons";
 
 function Entry({
   id,
