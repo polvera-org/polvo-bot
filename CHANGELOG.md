@@ -147,6 +147,29 @@
   review cap stops the loop and waits on you, and a size skip posts one comment per commit.
   [docs/github.md](docs/github.md)
 
+### GitHub: the review loop waits when it cannot read CI
+
+- **Behaviour change: Actions: Read is needed by the review loop.** When Polvo cannot read a
+  commit's workflow runs (GitHub answers 403, 401 or 404), CI there is "unknown", whatever the
+  check runs and commit statuses say. Before, a token without Actions: Read could let a pull
+  request be called ready, or a fix land, with CI unseen. Now Polvo calls nothing ready, starts no
+  CI fix and re-runs nothing on that commit, and reads again every 15 minutes. Check runs or
+  statuses unreadable alone hold nothing, as before.
+- **Fixes wait too** where GitHub CI checks them: Bram's fix and the base sync are skipped
+  (`ci_not_run`) with one comment, "Fixes are paused until CI on this commit can be read.", and
+  start by themselves once CI can be read. Where Polvo's sandbox checks the fixes they still run.
+- **What you see.** The Review page entry is "Waiting on you:" with the pull request's title and
+  counts in your badge. It names Actions: Read only when GitHub's refusal named it; otherwise it
+  says to check the token's access to the repository and its Actions permission. Settings ›
+  GitHub says, under "Connected", "The review loop is waiting: polvo can't see whether CI ran
+  until the token has Actions: Read."
+- **What to do.** On GitHub, give the bot's token Actions: Read (write too, for the one re-run),
+  then press Check again. The token still counts as working without it: chats and Work do not
+  need it. The loop goes on at its next read, up to 15 minutes later.
+- **Limits.** A commit called ready before this change is not judged again. A CI read that fails
+  outright (rate limit, GitHub down) pauses nothing, as before.
+  [docs/github.md](docs/github.md#the-review-loop-review-and-fix-issues)
+
 ### Health pass: one config parser, typed errors, logs you can search, a factory team
 
 - **The default team is a software factory.** First run offers Noor, Bram, Wren and Scout as
