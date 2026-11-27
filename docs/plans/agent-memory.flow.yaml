@@ -109,7 +109,7 @@ steps:
     title: "Review phases 1 to 3: block only on a new segment or after compaction, same instruction bytes across runs, cap and cut line, a MEMORY.md link reads nothing, untrusted runs get none, undo is a new commit"
     depends_on: ["inject", "acp-rule", "memory-web"]
     artifacts: ["docs/plans/agent-memory.review.md"]
-    status: todo
+    status: done
 
   - id: verify-shared
     phase: verify
