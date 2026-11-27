@@ -17,8 +17,16 @@ import path from "node:path";
 import { connect, type SandcrabClient } from "@sandcrab/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { HOST, createLocalLauncher, runIdentity, type LaunchHandle } from "@polvo/kernel/harness";
-import { launcherConformance, registerConformance } from "@polvo/kernel/testing";
+import type { HarnessEvent } from "@polvo/kernel";
+import {
+  HOST,
+  bindRunLauncher,
+  createLocalLauncher,
+  runHarnessProcess,
+  runIdentity,
+  type LaunchHandle,
+} from "@polvo/kernel/harness";
+import { launcherConformance, registerConformance, tempRunRequest } from "@polvo/kernel/testing";
 
 import { createSandcrabLauncher, type SandcrabLauncher } from "../src/index.js";
 
@@ -197,6 +205,43 @@ describe.skipIf(!BIN)(`the Sandcrab launcher on ${BACKEND}`, () => {
     } finally {
       srv.close();
     }
+  });
+
+  it("a harness run end to end: runHarnessProcess through the launcher bound for runs, in a sandbox", async () => {
+    // The run's folders under the mount root, at the same path in the sandbox.
+    const root = path.join(data, "run-e2e");
+    const [workdir, home, runDir] = ["work", "home", "run"].map((n) => path.join(root, n));
+    for (const d of [workdir!, home!, runDir!]) mkdirSync(d, { recursive: true });
+    const base = tempRunRequest();
+    rmSync(path.join(base.workdir, ".."), { recursive: true, force: true }); // its own temp folders go unused
+    const req = { ...base, workdir: workdir!, home: home!, runDir: runDir! };
+    // A fake harness: reads the prompt, leaves a file in its working folder, answers in JSON lines.
+    const cli = [
+      "let p='';process.stdin.on('data',d=>p+=d).on('end',()=>{",
+      "require('fs').writeFileSync('seen.txt',p);",
+      "console.log(JSON.stringify({type:'result',text:'got '+p,cwd:process.cwd()}));});",
+    ].join("");
+    // This server runs as the test's own user (`peer`): a run identity with a group, not a pool uid.
+    const l = launcher!;
+    const unbind = bindRunLauncher({ ...l, spawn: (spec) => l.spawn({ ...spec, as: AS }) });
+    const events: HarnessEvent[] = [];
+    try {
+      const h = runHarnessProcess({
+        req,
+        prepared: { argv: [PROGRAM, "-e", cli], env: { HOME: home! }, stdin: "hello", cleanup: () => Promise.resolve() },
+        name: "fake",
+        map: (m) =>
+          m.type === "result"
+            ? [{ kind: "result", ok: true, text: `${String(m.text)} in ${String(m.cwd)}`, stopReason: "end_turn" }]
+            : [],
+      });
+      for await (const ev of h.events) events.push(ev);
+      expect((await h.exit).code).toBe(0);
+    } finally {
+      unbind();
+    }
+    expect(events).toEqual([{ kind: "result", ok: true, text: `got hello in ${workdir}`, stopReason: "end_turn" }]);
+    expect(readFileSync(path.join(workdir!, "seen.txt"), "utf8")).toBe("hello");
   });
 
   it("the server's self-test proves isolation; the launcher says so", async () => {
