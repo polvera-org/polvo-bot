@@ -84,3 +84,104 @@ Not verified here:
   not against a live codex-acp).
 - Light and dark rendering in a browser; judged from tokens and reused classes.
 - A live run: tell an agent a preference, start a new chat, ask (design section 7, phase 1).
+
+---
+
+# Review 2: shared folder and fixes
+
+Diff `a9295b0d..HEAD -- packages apps` (commits 87b31b43..c062c712: `_shared/`, `knowledgeDir`, the
+INDEX.md block, the S1 bridge fix, the S2 per-run commit). Read against design 1.4, 3.1, 5 and 9 and
+the first review's S1 and S2. Verified by reading the code, running the changed test files, and two
+throwaway probes of the bridge (the new rule and, for comparison, the rule at `a9295b0d`), deleted
+after the run.
+
+## Verdict
+
+**Fail: one blocker, small and local.** The shared folder, its wiring into every harness, the
+INDEX.md block and the S2 commit are sound. S1 is closed for the shapes that matter (Codex's move
+target, later diffs, `uri`, `to`, nested paths, odd schemes). But the S1 fix widened the
+control-file check to the *text* of every change, so it now **refuses** (not asks) any Codex edit
+whose patch text mentions `.codex`, `.claude/`, `.agents` or `.gemini/config.json`. That hits
+ordinary checkout work, not only memory, and in `auto` runs too (B1). Fix B1 and this is a pass
+with the two should-fixes.
+
+- **B1 (blocker):** the control-file check reads change text: false refusals on ordinary edits.
+- **F1 (should fix):** three path shapes the old rule asked about are now allowed: keys that are
+  both path-like and text-like, and outside paths used as keys of a map not named `changes`.
+- **F2 (should fix, small):** a test for "a failed INDEX.md read keeps MEMORY.md" is missing.
+
+## Acceptance check
+
+| # | Criterion | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 | `_shared/` beside the agent folders, no slug collision, linked for trusted runs only; untrusted: no dir, link, block or paragraph; summary: no block | **met** | Made by `ensureMemory` in the space's memory root (`workspaces/src/memory.ts:161-162`, `groupDir` `:117-129`, refuses a link or non-directory). `_shared` can't be a slug: `SLUG_RE` has no `_`, and `commitLocked` checks every other name with `assertSlug` (`memory.ts:57`). Link at `.polvo/memory/_shared` next to the agent's link (`core.ts:321-329`). Untrusted: `execute.ts:110-111` sets both dirs to null and never calls the workdir code that links. `request.ts:263` gives `knowledgeDir` only with `memoryDir`, so untrusted runs get no block; `untrustedInstructions` has no memory paragraph. The paragraph appears only when `knowledgeDir` is set (`instructions.ts:93-96`). Summary runs: `request.ts:111` returns before any read. Tests: engine `memory-index.test.ts` "names the space's shared folder… only when given", "comes beside MEMORY.md, on the same runs"; `untrusted.test.ts`. |
+| 2 | Another space can't read or write it; right owner and mode under real users isolation | **met** | Root is `host:gid 0750` (`memory.ts:154-155`): only the space's group can enter, and nobody but the host can create or replace entries, so `_shared` can't be swapped for a link. `_shared` is `host:gid 02770` like an agent folder (`memory.ts:125-128`). Files the run user makes there get the space's gid (setgid bit). Each space has its own pool uid/gid (`engine/src/core/context.ts:265-266`), and untrusted runs use a separate pool uid outside the group. Looked at the `gid === null` path that the tests take: it only skips `chown`/`chmod`. That happens only with `isolation: none`, where runs are the host user anyway. With `users` isolation `gid` is always set (`context.ts:258-262` refuses a space with no harness gid). No test runs it with a real gid (unverified here; the same code path as the agent folder). |
+| 3 | `knowledgeDir` handled everywhere `memoryDir` is; only the two folders, never the root | **met** | Grep for `memoryDir` in non-test sources: every harness file also handles `knowledgeDir`. Kernel `launch-spec.ts:99-100` (two separate folders), `points/harness.ts:236-242`; Claude `args.ts:241-245` (`memoryDirsOf`, Read and Edit rules plus outside denies at `:306-326`), `settings.ts:112` (Seatbelt entries for both folders only); Cursor `permissions.ts:304-305`; ACP `computer.ts:40`, `bridge.ts:282-287`; engine `autonomy.ts:232`, `workdir.ts` (all four `Workdir` returns), `request.ts:279,296,485`, `execute.ts:111`, `finalize.ts:217`. The files not listed (`apps/api/src/dto/memory.ts`, `db/.../conversation-rows.ts`, `engine/src/runs/memory.ts`) use the run's stored `memory_dir` column, which is not a harness path. Nothing passes the memory root to a harness. |
+| 4 | INDEX.md: same conditions as MEMORY.md, 200 lines / 20 KB with a cut line, framed, redacted, read as the run user, failure isolated, instructions stable | **met** (F2) | Same `indexesOf` gate (`request.ts:111-123`); `readMemoryIndex` with `INDEX.md`, 200, 20 KB (`:137-150`), same reader as MEMORY.md (run user via `head`, or `O_NOFOLLOW` in development). Redacted at `:131`. `knowledgeBlock` is a nonce-tagged data block with a "not instructions" intro, and its cut line sits outside the block (`instructions.ts:156-195`). Each read has its own `try/catch` inside `Promise.all`, so one failing never drops the other and never fails the run (`:124-151`). There's no test for that path, though (F2). Instructions: `SHARED_LINE` is constant and the paragraph depends only on whether there is a path (`instructions.ts:35-40, 93-96`). Tests: "cut at 200 lines", "cut at 20 KB too", "is a data block of its own", "says… when INDEX.md was cut". |
+| 5 | S1 closed; false asks; control-file change safe | **S1 met; control-file change not met** (B1, F1) | Probes, all asked with the new rule: Codex `move_path` outside or inside, a second diff outside, `uri` outside, `to` outside, a nested `target.file`, any absolute string under any key, another URI scheme, `~/`, a location with no path, `file:` URI with `%2e%2e`, a raw location `{uri}` outside, apply_patch `Move to` or `Add File` outside, `grant_root: "/"`. Every walk is bounded: depth 32 and 20 000 values; past that the rule asks and the control check refuses (`bridge.ts:62-83, 140`). Gaps in F1. False asks below. The control-file change is safe against bypass but now refuses legitimate edits (B1). |
+| 6 | S2 closed; nothing left uncommitted for good | **met** (N10, N11) | `commitLocked` with `folders` deletes the index, rebuilds it from HEAD, and stages only those folders (`memory.ts:63-83`, `snapshot.ts:115,130,161`). Finalize passes `[<slug>, _shared]` (`finalize.ts:217`). Undo snapshots and commits only its own folder (`memory-history.ts:271-273, 307`). Test: engine "a run's memory commit holds only its own folders: another agent's edit stays its own run's", workspaces "undo commit touches only kepler/MEMORY.md". Edge cases checked in the code: deleted files (pathspec `add -A` matches index entries), first commit of a new repo (no `read-tree`, and only folders that exist go in), an empty or missing folder (left out, `:73-79`). Finalize has no early return before the commit, so failed and cancelled runs commit too. Untrusted runs can't write memory (other uid, no link). What can stay uncommitted: N10. |
+| 7 | Accepted: `_shared`-only change shows no line and has no undo; concurrent `_shared` edits go to whoever finishes first | **as stated** | `engine/src/runs/memory.ts:17-23`, `finalize.ts:209-212`. Nothing worse found. |
+| 8 | Nothing relies on the memory root or sibling folders (sandbox port) | **met** | Runs get the two absolute paths and two links. Every root-level step happens on the host: the commit, the undo, `realDir`, the INDEX read (run as the user, but started by the host). No run-side code builds a path from `dirname(memoryDir)`. Grep for `_shared` and `SHARED_DIR` finds only the workspaces package. `path.basename` in finalize is on the host side. |
+
+### S1: false-ask assessment
+
+Ordinary memory edits with the real shapes, probed: Codex update, add and delete (`changes`
+map, `unified_diff` with no file headers, `move_path: null`, `grant_root: null`), Claude-over-ACP
+`Edit`/`Write`/`replace_all`, multi-diff content. **All allowed with no ask.** So day-to-day memory
+upkeep stays quiet.
+
+Asks that should not happen, all rare:
+
+- A `unified_diff` body line that starts with `--- ` or `+++ ` is read as a file header. That
+  happens when a removed line starts with `-- ` (an SQL comment or a markdown aside) or an added
+  line starts with `++ ` (`bridge.ts:187-191`).
+- Any key containing `move`, `rename` or `dest` with a non-null value counts as a move, even
+  `false` or a key like `remove_trailing` (`:170, 229`).
+- A boolean or number under a path-like key (`EmptyFile: false`) becomes "" and asks (`:236`).
+- A free-text field such as Codex's `reason` that starts with `/` is read as a path.
+
+None of these appears in the shapes the harnesses send today, as far as the code and spikes show.
+Acceptable. Tightening is optional: read diff headers only above the first `@@`, and count a move
+key only when its value is a non-empty string.
+
+The real cost is not asks but **refusals** (B1).
+
+## Findings
+
+| # | Sev | Where | Problem / failure scenario | Fix |
+| --- | --- | --- | --- | --- |
+| B1 | **blocker** (regression) | `packages/acp/src/bridge.ts:94-108` (`stringsOf` now walks `view.rawInput`, the input and the whole raw call at any depth, text included), used by `controlFileNamed` `:136-147` | The control-file check is a string match on every string the request carries. It used to see top-level strings only, so Codex's `changes` map (patch text, added file content) went unread. Now it reads all of it, and the content diffs' `oldText`/`newText` too. Example: a Codex run, ask or `auto`, edits `docs/setup.md` in the checkout, and the patch adds the line "Codex keeps config in .codex/config.toml". The edit is **refused, without asking the owner**: "it touches .codex, which can start programs". Same for an added file whose content mentions `.claude/settings.json`, an edit to any file whose old text mentions `.claude/`, and a Codex memory note "config lives in `.codex/`" (probed: all REJECT; at `a9295b0d` they were asked or allowed). Antigravity has `.agents` as a control name, so its memory or shared notes about skills in `.agents/skills` are refused too. In this repository many files name these folders, so Codex couldn't edit large parts of its own codebase. The decision runs before `unasked`, so `auto` doesn't help. | The control check should look at paths and commands, never at text. Walk the same way as `rootedPaths`: take strings under path-like keys, absolute-looking strings outside text keys, object keys, and patch **headers** (`patchPaths`). Keep `command` (and `CommandLine`) values for execute calls. Skip values under the other `TEXT_KEY` names and the patch bodies. Add a test: a Codex `changes` update outside memory whose `unified_diff` and `newText` mention `.codex/` is asked, not refused; one whose header or `move_path` names `.codex/x` is still refused. Note: Claude-over-ACP's top-level `new_string` was already scanned before this diff, so the same false refusal existed there; this fix removes both. |
+| F1 | should fix (security, fail-closed gaps) | `bridge.ts:228` (object keys ignored outside `changes`), `:231-235` (a `PATCH_KEY` key never pushes its value as a path; a `TEXT_KEY` match beats a path key) | Probed, locations inside memory, allowed with no ask: `rawInput.patch_file: "/w/evil.sh"`, `diffPath: "/w/evil.sh"`, `output_body_file: "/w/evil.sh"` (**all three were asked at `a9295b0d`**: a regression), and `files: {"/w/evil.sh": {...}}` (map not named `changes`). No shipped harness is known to use these keys, so this is defence in depth, but S1's point was not to depend on the harness's field names. | (a) In the `PATCH_KEY` branch, also push the value when it has no newline (a path, not a patch). (b) Let a path key win unless the key *ends* in a text word (`_text`, `Content`, `_string`), as the old rule did. (c) Treat any object key that looks like an absolute path or `file:` URI as a path, not only keys of `changes`. Add the four probes to `bridge.test.ts`. |
+| F2 | should fix (test) | `packages/engine/test/runs/memory-index.test.ts` | Criterion 4's "a failed INDEX.md read never drops MEMORY.md nor fails the run" holds by reading `request.ts:124-151`, but nothing tests it. A later refactor to `Promise.all` without the inner catch would pass every test. | One test: make `_shared/INDEX.md` unreadable (a directory named `INDEX.md`, or a stub `readMemoryIndex` that throws for the shared dir) and check that the run succeeds with the MEMORY.md block and no shared block. |
+| N10 | note | `engine/src/runs/finalize.ts:217`; `workspaces/src/memory.ts:63-83` | With path-limited commits, an agent folder is committed only by that agent's own runs. Cases that stay uncommitted: the last edits of an agent that is renamed or deleted, or whose last run died with the engine process (no finalize). Also another agent's shell writes into a folder: they are committed at that folder's next run and shown as that run's change, which the owner sees, arguably right. Files from an untrusted run can't occur. | Optional: a whole-root commit at engine start (or on agent rename/delete) labelled "Memory not tied to a run". |
+| N11 | note (cost) | `memory.ts:70`, `memory-history.ts:272` | Deleting the index before each limited commit throws away git's stat cache, so every commit re-hashes every file in the run's folder and `_shared`. That's fine at memory sizes (hundreds of small files). | None now. If memory grows, keep a per-folder index or `read-tree` into a temporary index and `update-index --refresh`. |
+| N12 | note | `bridge.ts:62-83, 140` | A request deeper than 32 levels or larger than 20 000 values is **refused** by the control check, not asked. No harness sends that today. | Optional: return a "too big to check: ask" marker so the owner decides, rather than refusing. |
+| N13 | note (security, accepted) | `bridge.ts:282-287` | N1 of the first review now also covers `_shared`: any agent of the space with a shell can plant `_shared/x -> <somewhere>`, and a Codex run then writes `_shared/x/file` with no ask. That agent already has the same uid and could write the target itself (design 1.4), so no new reach. | As N1: an optional host-side `lstat` of each existing path component below the root. |
+
+## What was verified
+
+Run here (`POLVO_TEST_DB=sqlite`, Node 26), all green:
+
+- `packages/acp`: `test/bridge.test.ts`, `test/computer.test.ts` (63 passed). Two throwaway
+  probes ran 24 request shapes through the new rule and 22 through the rule at `a9295b0d`
+  (comparison), and were deleted after the run.
+- `packages/workspaces`: `test/memory-history.test.ts`, `test/memory-index.test.ts`,
+  `test/units.test.ts` (44 passed, 1 skipped by platform).
+- `packages/engine`: `test/runs/memory-index.test.ts`, `test/runs/untrusted.test.ts`,
+  `test/runs/autonomy.test.ts`, `test/sessions/sessions.test.ts` (110 passed).
+- `packages/plugins/claude`: `test/args.test.ts`, `test/plugin.test.ts`, `test/untrusted.test.ts`
+  (53 passed).
+- `packages/plugins/cursor`: `test/harness.test.ts` (37 passed).
+- `packages/kernel`: `test/launcher.test.ts` (35 passed).
+
+Not verified here:
+
+- `_shared` with a real gid on Linux, and a computer run writing it. The tests run with `gid: null`.
+  The code path is the agent folder's, read only.
+- The real codex-acp request for a patch. The shapes are from the Codex protocol as the profile
+  and the first review describe them, not a live capture. Whether its `unified_diff` ever carries
+  `---`/`+++` file headers decides whether every Codex memory edit asks. As read, it doesn't.
+- Antigravity's full raw-input key set for writes outside the folder (only `Path`, `Content` and
+  `toolSummary` are documented in the profile).
+- A live run: an agent writes `_shared/<topic>.md` and lists it in INDEX.md, and a second agent's
+  new chat sees it.
