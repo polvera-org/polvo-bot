@@ -25,13 +25,16 @@ import { createRateLimiter } from "../../http/rate-limit.js";
 
 /** The largest request body read: a whole call's transcript fits many times over. */
 export const VOICE_BODY_LIMIT = 1024 * 1024;
-/** Requests per client address per minute. A call makes a few per turn. */
+/**
+ * Requests per minute in each bucket: refused keys per client address, accepted ones per key. A
+ * call makes a few per turn.
+ */
 export const VOICE_RATE_LIMIT = 300;
 
 const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 export interface VoiceRouteContext extends Pick<RouteContext, "deps"> {
-  /** Requests per client address per minute. Default {@link VOICE_RATE_LIMIT}. */
+  /** Requests per minute in each bucket. Default {@link VOICE_RATE_LIMIT}. */
   rateLimit?: number;
 }
 
@@ -52,7 +55,11 @@ function conversationIdOf(req: FastifyRequest): string | null {
 
 export function voiceRoutes(app: ZApp, ctx: VoiceRouteContext): void {
   const { deps } = ctx;
-  const limiter = createRateLimiter({ limit: ctx.rateLimit ?? VOICE_RATE_LIMIT, windowMs: 60_000 });
+  // Two buckets, so strangers sending bad keys fill only their own. Behind Tailscale Funnel on a
+  // desktop every caller, ElevenLabs included, arrives from 127.0.0.1: one shared bucket would let
+  // anyone lock the real key out (review SF-1).
+  const refused = createRateLimiter({ limit: ctx.rateLimit ?? VOICE_RATE_LIMIT, windowMs: 60_000 });
+  const accepted = createRateLimiter({ limit: ctx.rateLimit ?? VOICE_RATE_LIMIT, windowMs: 60_000 });
 
   app.post(
     "/v1/responses",
@@ -61,16 +68,18 @@ export function voiceRoutes(app: ZApp, ctx: VoiceRouteContext): void {
       bodyLimit: VOICE_BODY_LIMIT,
       // Before the body is read: a request without a good key costs a header, not a megabyte.
       async onRequest(req, reply) {
-        const hit = limiter.hit(req.ip);
-        if (!hit.ok) {
-          void reply.header("retry-after", String(hit.retryAfterS));
-          throw new ApiError("rate_limited", "Too many requests from this address. Wait a minute and try again.");
-        }
         // Voice is off until a plugin keeps the keys and the calls.
         const keys = deps.kernel.services.maybe(VoiceKeys);
         if (!keys || !deps.kernel.services.maybe(VoiceControl)) throw notFound();
+        // The key before the limit: one map read and one SHA-256. Refused keys count per client
+        // address, accepted ones per key, so a flood of bad keys never slows the good one.
         const presented = bearerOf(req.headers.authorization);
         const check = presented ? await checkVoiceKey(keys, presented) : ({ ok: false, reason: "missing" } as const);
+        const hit = check.ok ? accepted.hit(check.keyId) : refused.hit(req.ip);
+        if (!hit.ok) {
+          void reply.header("retry-after", String(hit.retryAfterS));
+          throw new ApiError("rate_limited", "Too many requests. Wait a minute and try again.");
+        }
         if (!check.ok) {
           req.log.info({ reason: check.reason }, "voice request refused: no valid key");
           throw new ApiError("unauthenticated", "A valid voice key is required.");

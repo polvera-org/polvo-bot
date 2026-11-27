@@ -265,24 +265,31 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
     }
   });
 
-  it("limits requests per client address with the API's rate limiter", async () => {
+  it("limits refused keys per client address and accepted ones per key: bad keys never lock out the good one", async () => {
     // A voice app of its own over the same packages, with a small limit, so the shared listener
-    // above is not slowed for the rest of this file.
+    // above is not slowed for the rest of this file. Every injected request comes from one
+    // address, as every caller does behind Tailscale Funnel on a desktop.
     const app = createVoiceApp(stack.composed.deps, { rateLimit: 3 });
+    control.open(space.id, CONVERSATION);
     try {
-      const inject = () =>
+      const inject = (bearer: string) =>
         app.inject({
           method: "POST",
           url: "/v1/responses",
-          headers: { authorization: `Bearer ${createVoiceKey().key}`, "content-type": "application/json" },
-          payload: "{}",
+          headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json", "x-conversation-id": CONVERSATION },
+          payload: JSON.stringify(RESPONSES_BODY),
         });
-      for (let i = 0; i < 3; i++) expect((await inject()).statusCode).toBe(401);
-      const limited = await inject();
+      for (let i = 0; i < 3; i++) expect((await inject(createVoiceKey().key)).statusCode).toBe(401);
+      const limited = await inject(createVoiceKey().key);
       expect(limited.statusCode).toBe(429);
       expect(limited.json<{ error: { code: string } }>().error.code).toBe("rate_limited");
       expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+
+      // The real key still gets through from the same address, up to its own limit.
+      for (let i = 0; i < 3; i++) expect((await inject(key)).statusCode).toBe(200);
+      expect((await inject(key)).statusCode).toBe(429);
     } finally {
+      control.end(space.id, CONVERSATION);
       await app.close();
     }
   });

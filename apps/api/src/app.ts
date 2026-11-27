@@ -226,7 +226,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
 }
 
 export interface CreateVoiceAppOptions {
-  /** Requests per client address per minute (tests: a small number). */
+  /** Requests per minute in each bucket: refused keys per address, accepted per key (tests: a small number). */
   rateLimit?: number;
 }
 
