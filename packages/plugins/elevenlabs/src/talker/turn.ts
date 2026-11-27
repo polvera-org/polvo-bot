@@ -2,7 +2,7 @@
 // request; the answer is a Responses event stream that starts at once and fills as the model talks.
 //
 //   - The prompt is built for the call (`prompt.ts`), the input converted (`convert.ts`) and cut
-//     to its newest {@link MAX_INPUT_CHARS} characters, and a note added for finished work, and
+//     to its newest `MAX_INPUT_CHARS` characters, and a note added for finished work, and
 //     approvals the work waits on, not yet reported.
 //   - A retry of a turn (same key) cancels the attempt in flight; `ask_agent` runs once per key.
 //   - If the model says nothing for `SLOW_MODEL_MS`, the talker says a fixed line and ends the turn.
@@ -23,7 +23,7 @@ import {
   turnKeyOf,
   type CallState,
 } from "./call.js";
-import { MAX_INPUT_CHARS, capMessages, inputOf, lastUserText, toMessages } from "./convert.js";
+import { capMessages, inputOf, lastUserText, toMessages } from "./convert.js";
 import { SLOW_MODEL_LINE, SLOW_MODEL_MS, startSlowGuard } from "./guard.js";
 import { LOST_LINE, lineFor } from "./lines.js";
 import { modelSettings, type ModelSettings } from "./model.js";

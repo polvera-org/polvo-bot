@@ -57,7 +57,7 @@ describe("toMessages", () => {
     );
     expect(m).toEqual({
       role: "user",
-      content: "(no words from the owner: work you handed off just came back)",
+      content: "(no words from the owner: news about work you handed off just came in)",
     });
   });
 });
