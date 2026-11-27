@@ -101,7 +101,7 @@ with code 3, "polvo could not start".
 | Variable | Type and default | Bad value |
 | --- | --- | --- |
 | `POLVO_ISOLATION` | `users` (default), `sandcrab` or `none`. `sandcrab` is `users` with each harness run in a Sandcrab sandbox (`src/sandcrab.ts`) | any other value: problem. `none` without `POLVO_UNSAFE_NO_ISOLATION=1`, or inside the workspace container: problem |
-| `POLVO_SANDCRAB_SOCKET`, `POLVO_SANDCRAB_TEMPLATE`, `POLVO_SANDCRAB_OWNER` | with `sandcrab` only: the server's socket (default `/run/sandcrab-server/server.sock`), the template (`polvo`), the owner label of this install's sandboxes (`polvo`) | not an absolute path, or not a plain name: problem. Set with another mode: warning, ignored |
+| `POLVO_SANDCRAB_SOCKET`, `POLVO_SANDCRAB_TEMPLATE`, `POLVO_SANDCRAB_OWNER` | with `sandcrab` only: the server's socket (default `/run/sandcrab-server/server.sock`), the template (`polvo`), the owner label of this install's sandboxes (`polvo`; required to differ for each stack that shares one Sandcrab server, since a start or stop destroys every sandbox with its label) | not an absolute path, or not a plain name: problem. Set with another mode: warning, ignored |
 | `POLVO_UNSAFE_NO_ISOLATION` | `1` or `0` | problem |
 | `POLVO_WORKSPACE` | `container`, set by the workspace entrypoint once the firewall loaded. Never set it by hand | |
 | `POLVO_AGENT_POOL` | uid range `first-last`, spaces allowed, `1 ≤ first ≤ last`. Required with `users` and `sandcrab` | problem, including a range that starts at 0 |

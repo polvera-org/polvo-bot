@@ -14,7 +14,9 @@ export interface SandcrabSettings {
   template: string;
   /**
    * `POLVO_SANDCRAB_OWNER`: the `polvo.owner` label on every sandbox this install makes; recovery
-   * at start destroys every sandbox with it. Two installs on one server need two owners.
+   * at start and the stop destroy every sandbox with it. Two stacks on one server must set two
+   * owners: the default is the same for every install, since no per-install id reaches the API
+   * (the data folder's path is the same in every container).
    */
   owner: string;
 }
