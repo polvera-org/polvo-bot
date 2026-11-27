@@ -105,6 +105,15 @@ describe("the call card in the chat", () => {
     );
   });
 
+  it("the work started in a call is not a top-level session, like the API", async () => {
+    const { app, callId } = await callAndHangUp({ lines: [["owner", "Check the invoices"]], task: true });
+    await screen.findByTestId("call-card");
+    const res = await app.server.fetch("/api/sessions", { headers: { "x-space-id": SPACE.caci } });
+    const { items } = (await res.json()) as { items: { parentSessionId: string | null }[] };
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.some((s) => s.parentSessionId === callId)).toBe(false);
+  });
+
   it("a call nobody spoke in leaves nothing in the chat", async () => {
     await callAndHangUp();
     await screen.findByTestId("composer");

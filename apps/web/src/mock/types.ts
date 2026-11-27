@@ -120,6 +120,8 @@ export const T = {
   marketInstalls: "marketInstalls",
   playback: "playback",
   budgets: "budgets",
+  /** Ended voice calls (`domains/calls.ts`); the work started in one is a session under it. */
+  calls: "calls",
   /** One row, `id: "install"`: whether setup ran and who is signed in. */
   install: "install",
 } as const;
