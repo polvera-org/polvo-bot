@@ -121,7 +121,7 @@ steps:
     title: "Ticket 8: calls routes (start, events, tool-result, end), the call screen in `apps/web/src/routes/call`, the Call button in the chat header; first call end to end against the fake ElevenLabs"
     depends_on: ["talker", "call-sessions", "character-contract", "voice-picker"]
     artifacts: ["apps/api/src/modules/calls/calls.routes.ts", "apps/api/test/contract/calls.test.ts", "apps/web/src/routes/call/**", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts", "packages/shared/src/calls.ts"]
-    status: doing
+    status: done
 
   - id: review-core
     phase: verify
@@ -129,7 +129,7 @@ steps:
     title: "Security review of what faces the internet: the listener, the key, the live-call lock, the talker's fixed limits, dictation's key handling"
     depends_on: ["calls-screen"]
     artifacts: ["docs/plans/voice.review.md"]
-    status: todo
+    status: doing
 
   - id: first-call
     phase: verify
