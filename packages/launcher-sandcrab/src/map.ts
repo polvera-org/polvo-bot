@@ -153,16 +153,28 @@ export function sandboxSpecOf(
 /**
  * The argv with the umask set first. The SDK has no umask option and a sandbox starts with 022, so
  * a shell sets it and `exec`s the program in its place: the same process, files with the modes the
- * local launcher gives them. A missing program then exits 127 instead of a `spawnError`.
+ * local launcher gives them. A missing program then exits 127 instead of a `spawnError`. The shell
+ * exports a `PWD` of its own; it is unset again unless the spec's env has one (`env`), so the
+ * program sees exactly the env it was given. A `PWD` in the env that does not name the cwd is
+ * corrected to the cwd by the shell.
  */
-export function withUmask(argv: readonly string[], umask: string | null): readonly string[] {
+export function withUmask(
+  argv: readonly string[],
+  umask: string | null,
+  env: Readonly<Record<string, string>> = {},
+): readonly string[] {
   if (umask === null) return argv;
-  return ["/bin/sh", "-c", `umask ${umask} && exec "$@"`, "polvo-umask", ...argv];
+  const pwd = "PWD" in env ? "" : "unset PWD && ";
+  return ["/bin/sh", "-c", `umask ${umask} && ${pwd}exec "$@"`, "polvo-umask", ...argv];
 }
 
 /** What every process gets, spawn or exec. */
 export function processOf(spec: LaunchSpec | ExecSpec, shape: SandboxShape): SpawnOptions {
-  const out: SpawnOptions = { argv: withUmask(spec.argv, shape.umask), env: spec.env, cwd: spec.cwd };
+  const out: SpawnOptions = {
+    argv: withUmask(spec.argv, shape.umask, spec.env),
+    env: spec.env,
+    cwd: spec.cwd,
+  };
   const l = spec.limits;
   if (l) {
     if (l.dataBytes < MIN_DATA_BYTES)
@@ -235,3 +247,4 @@ export function exitOf(e: ProcessExit, chars: number): LaunchExit {
     };
   return { code: e.code, signal: e.signal, stderrTail: tail, spawnError: null, unavailable: false };
 }
+

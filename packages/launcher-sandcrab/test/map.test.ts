@@ -207,7 +207,7 @@ describe("the umask", () => {
     expect(withUmask(["/opt/cli", "-p", "a b"], "0007")).toEqual([
       "/bin/sh",
       "-c",
-      'umask 0007 && exec "$@"',
+      'umask 0007 && unset PWD && exec "$@"',
       "polvo-umask",
       "/opt/cli",
       "-p",
@@ -216,9 +216,21 @@ describe("the umask", () => {
     expect(withUmask(["/opt/cli"], null)).toEqual(["/opt/cli"]);
   });
 
+  it("unsets the PWD the shell adds, and keeps one the spec's env has", () => {
+    expect(withUmask(["/opt/cli"], "0007", { HOME: "/h" })[2]).toBe(
+      'umask 0007 && unset PWD && exec "$@"',
+    );
+    expect(withUmask(["/opt/cli"], "0007", { PWD: "/w" })[2]).toBe('umask 0007 && exec "$@"');
+  });
+
   it("every process of the launcher gets it; cwd and env as the spec says", () => {
     const p = processOf(specOf(0), shape);
-    expect(p.argv.slice(0, 4)).toEqual(["/bin/sh", "-c", 'umask 0007 && exec "$@"', "polvo-umask"]);
+    expect(p.argv.slice(0, 4)).toEqual([
+      "/bin/sh",
+      "-c",
+      'umask 0007 && unset PWD && exec "$@"',
+      "polvo-umask",
+    ]);
     expect(p.argv.slice(4)).toEqual(prepared.argv);
     expect(p.cwd).toBe(`${DATA}/checkouts/${HEX}/s1`);
     expect(p.env.HOME).toBe(ENV.HOME);
