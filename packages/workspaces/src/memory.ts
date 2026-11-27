@@ -1,9 +1,10 @@
 // Agent memory (architecture 6.4): a space's memory repository and its commits. Split from workspaces.ts.
 
-import { chmod, chown, lstat, mkdir, rm } from "node:fs/promises";
+import { constants as fsc } from "node:fs";
+import { chmod, chown, lstat, mkdir, open, rm } from "node:fs/promises";
 import path from "node:path";
 
-import { exists } from "@polvo/base/node";
+import { exists, isErrno } from "@polvo/base/node";
 
 import type { WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
@@ -17,14 +18,72 @@ import {
   type MemoryChangesInput,
   type UndoMemoryInput,
 } from "./memory-history.js";
-import { readMemoryIndex, SHARED_DIR, type ReadIndexInput } from "./memory-index.js";
+import {
+  MEMORY_INDEX_FILE,
+  readMemoryIndex,
+  SHARED_DIR,
+  type ReadIndexInput,
+} from "./memory-index.js";
 import { assertSlug, isInside, literal, realDir } from "./paths.js";
-import { git, type RunAs } from "./proc.js";
+import { git, util, type RunAs } from "./proc.js";
 import type { SnapshotOps } from "./snapshot.js";
 import type { SkippedFile } from "./types.js";
 
+/** git with a snapshot's own index (`snapshotWith`). */
+type Git = Awaited<ReturnType<SnapshotOps["snapshotWith"]>>["G"];
+
+/**
+ * Takes out of the staged snapshot every empty `<agent>/MEMORY.md` the last commit does not have:
+ * the file `ensureMemory` seeds, which is no change of the run's, so a run that wrote nothing
+ * makes no commit and records no memory change. Once the agent writes in it, it is committed.
+ */
+async function dropSeeds(G: Git, parent: string | null): Promise<void> {
+  const staged = (await G(["ls-files", "-s", "-z", "--", `:(glob)*/${MEMORY_INDEX_FILE}`])).stdout
+    .split("\0")
+    .filter(Boolean);
+  if (!staged.length) return;
+  const empty = (await G(["hash-object", "-t", "blob", "--stdin"], { input: "" })).stdout.trim();
+  for (const entry of staged) {
+    // `<mode> <sha> <stage>\t<path>`
+    const tab = entry.indexOf("\t");
+    const sha = entry.slice(0, tab).split(" ")[1];
+    const rel = entry.slice(tab + 1);
+    if (sha !== empty || rel.startsWith(`${SHARED_DIR}/`)) continue;
+    const known =
+      parent !== null &&
+      (await G(["cat-file", "-e", `${parent}:${rel}`], { ok: [0, 1, 128] })).code === 0;
+    if (!known) await G(["rm", "--cached", "-q", "--", literal(rel)]);
+  }
+}
+
+/**
+ * An empty `MEMORY.md` in an agent's folder when it has none, so the file every run is shown is
+ * always there to write in. Made as the run user, like every file the agent writes there (the
+ * snapshot skips a file of another owner); an entry already there, a link included, is left as it
+ * is. Never committed on its own (`dropSeeds`). Throws on a failed write; `ensureMemory` logs it
+ * and goes on. The caller holds the root's memory lock.
+ */
+async function seedIndex(dir: string, runAs: RunAs | null, launcher: WsCore["launcher"]): Promise<void> {
+  const file = path.join(dir, MEMORY_INDEX_FILE);
+  // lstat looks at the entry only, never at what a link points to.
+  const st = await lstat(file).catch((err: unknown) => {
+    if (isErrno(err, "ENOENT")) return null;
+    throw err;
+  });
+  if (st) return;
+  // `tee -a` of nothing: creates the file, and appends nothing to one made since the lstat.
+  if (runAs) await util("/usr/bin/tee", ["-a", "--", file], { runAs, input: "", launcher });
+  else {
+    try {
+      await (await open(file, fsc.O_CREAT | fsc.O_EXCL | fsc.O_WRONLY | fsc.O_NOFOLLOW, 0o666)).close();
+    } catch (err) {
+      if (!isErrno(err, "EEXIST")) throw err;
+    }
+  }
+}
+
 export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
-  const { memoryLocks, dataDir, hostGit } = core;
+  const { memoryLocks, dataDir, hostGit, launcher, log } = core;
   const { snapshotWith } = snap;
   /** The memory root's `.git`, refused unless it is the host's own directory. */
   async function hostGitDir(real: string): Promise<string> {
@@ -80,6 +139,7 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
       if (include.length === 0) return { sha: null, files: [], skipped: [] };
     }
     const { G, skipped } = await snapshotWith(gitDir, real, index, parent, runAs, [], include);
+    await dropSeeds(G, parent);
     const tree = (await G(["write-tree"])).stdout.trim();
     const files = parent
       ? (
@@ -135,12 +195,16 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
     /**
      * The memory repository of a space (`root`, whose `.git` only the host can read), one agent's
      * directory in it and the space's shared knowledge directory (`_shared`, agent memory design
-     * 3.1), both of which the harness group can write.
+     * 3.1), both of which the harness group can write. The agent's directory always holds a
+     * `MEMORY.md`: an empty one is seeded when it has none (`seedIndex`); `_shared` gets no
+     * `INDEX.md`.
      */
     async ensureMemory(o: {
       root: string;
       agentSlug: string;
       gid: number | null;
+      /** The space's run user, who owns the seeded `MEMORY.md`; null or absent without isolation. */
+      runAs?: RunAs | null;
     }): Promise<{ dir: string; knowledgeDir: string }> {
       assertSlug(o.agentSlug, "agent slug");
       const root = await dataDir();
@@ -159,6 +223,11 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
         }
         await chmod(gitDir, 0o700);
         const dir = await groupDir(real, o.agentSlug, o.gid, "agent memory path");
+        // A seed that fails (a read-only root, a full disk) never fails the run: its context then
+        // shows empty contents for MEMORY.md, as for an empty file.
+        await seedIndex(dir, o.runAs ?? null, launcher).catch((err: unknown) =>
+          log.warn({ err, dir }, "could not seed MEMORY.md; the run goes on"),
+        );
         const knowledgeDir = await groupDir(real, SHARED_DIR, o.gid, "shared memory path");
         return { dir, knowledgeDir };
       });

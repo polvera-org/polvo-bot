@@ -10,6 +10,7 @@ import { getAgent, lastRunCompacted, listAgentSkills } from "@polvo/db";
 import type { Agent, Session } from "@polvo/db";
 import {
   attachmentPromptLine,
+  MEMORY_INDEX_FILE,
   SHARED_INDEX_FILE,
   SHARED_INDEX_MAX_BYTES,
   SHARED_INDEX_MAX_LINES,
@@ -25,8 +26,14 @@ import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.
 import { decideComputer } from "./computer.js";
 import type { Active, BuiltRequest, RequestInput, RunCtx, RunOps } from "./ctx.js";
 import { ensureHarnessState } from "./harness-state.js";
-import { nowLine, runContext, runInstructions, untrustedInstructions } from "./instructions.js";
-import type { IndexSnapshot } from "./instructions.js";
+import {
+  MEMORY_FILES_LISTED,
+  nowLine,
+  runContext,
+  runInstructions,
+  untrustedInstructions,
+} from "./instructions.js";
+import type { FolderSnapshot, IndexHead } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
@@ -89,12 +96,13 @@ export function createRequestOps(
   }
 
   /**
-   * The index files a harness conversation starts with (agent memory design 2.3, 2.4, 3.1): the
-   * agent's `MEMORY.md` and the space's shared `_shared/INDEX.md`, each read as the run user and
-   * redacted. Read for the first run of a conversation, and for the first after the harness
-   * compacted it by itself (the snapshot may be summarised away, and the compaction rewrote the
-   * cached prefix anyway). Never for an untrusted run (no memory folder) or a short ask. A read
-   * that fails is logged and carries nothing: it never fails the run, nor drops the other index.
+   * The memory a harness conversation starts with (agent memory design 2.3, 2.4, 3.1): the agent's
+   * folder and the space's shared `_shared/`, each listed (`listMemory`) and with the head of its
+   * index file (`MEMORY.md`, `INDEX.md`), read as the run user and redacted. Read for the first run
+   * of a conversation, and for the first after the harness compacted it by itself (the snapshot may
+   * be summarised away, and the compaction rewrote the cached prefix anyway). Never for an
+   * untrusted run (no memory folder) or a short ask. A read or a listing that fails is logged and
+   * leaves only its own part out: it never fails the run.
    */
   async function indexesOf(p: {
     space: SpaceRef;
@@ -106,7 +114,7 @@ export function createRequestOps(
     knowledgeDir: string | null;
     conversationId: string | null;
     summary: boolean;
-  }): Promise<{ memory: IndexSnapshot | null; knowledge: IndexSnapshot | null }> {
+  }): Promise<{ memory: FolderSnapshot | null; knowledge: FolderSnapshot | null }> {
     const none = { memory: null, knowledge: null };
     if (!p.memoryDir || p.summary) return none;
     if (p.conversationId !== null) {
@@ -121,24 +129,56 @@ export function createRequestOps(
       );
       if (!compacted) return none;
     }
+    const warn = (err: unknown, msg: string) =>
+      log.warn({ runId: p.runId, agentId: p.agent.id, err }, msg);
+    /** The index's head, empty when missing or empty; null when the read failed. */
     const read = async (
       dir: string,
       caps: { file: string; maxLines: number; maxBytes: number } | null,
       failed: string,
-    ): Promise<IndexSnapshot | null> => {
+    ): Promise<IndexHead | null> => {
       try {
         const got = await workspaces.readMemoryIndex({ dir, runAs: p.runAs, ...caps });
-        return got ? { ...got, dir, text: redactor.redact(got.text) } : null;
+        return got
+          ? { ...got, text: redactor.redact(got.text) }
+          : { text: "", truncated: false, totalLines: 0, totalBytes: 0 };
       } catch (err) {
-        log.warn({ runId: p.runId, agentId: p.agent.id, err }, failed);
+        warn(err, failed);
         return null;
       }
     };
-    const [memory, knowledge] = await Promise.all([
-      read(p.memoryDir, null, "could not read the agent's MEMORY.md; the run starts without it"),
-      p.knowledgeDir
+    /**
+     * The folder's files, listed as the run user (`listMemory`: links never followed): the index
+     * file first, then the most recently changed, chosen from all the walk found, the first
+     * `MEMORY_FILES_LISTED` names redacted. Null when the listing failed.
+     */
+    const list = async (dir: string, first: string, failed: string) => {
+      try {
+        const got = await workspaces.listMemory({
+          dir,
+          runAs: p.runAs,
+          maxFiles: MEMORY_FILES_LISTED,
+          order: "newest",
+          first,
+        });
+        return {
+          files: got.files.map((f) => ({ path: redactor.redact(f.path), bytes: f.bytes, modifiedAt: f.modifiedAt })),
+          more: Math.max(0, got.totalFiles - got.files.length),
+          partial: got.partial,
+        };
+      } catch (err) {
+        warn(err, failed);
+        return { files: null, more: 0, partial: false };
+      }
+    };
+    const memoryDir = p.memoryDir;
+    const knowledgeDir = p.knowledgeDir;
+    const [index, files, sharedIndex, sharedFiles] = await Promise.all([
+      read(memoryDir, null, "could not read the agent's MEMORY.md; the run starts without it"),
+      list(memoryDir, MEMORY_INDEX_FILE, "could not list the agent's memory folder; the run starts without the list"),
+      knowledgeDir
         ? read(
-            p.knowledgeDir,
+            knowledgeDir,
             {
               file: SHARED_INDEX_FILE,
               maxLines: SHARED_INDEX_MAX_LINES,
@@ -147,8 +187,14 @@ export function createRequestOps(
             "could not read the space's shared INDEX.md; the run starts without it",
           )
         : null,
+      knowledgeDir
+        ? list(knowledgeDir, SHARED_INDEX_FILE, "could not list the space's shared folder; the run starts without the list")
+        : null,
     ]);
-    return { memory, knowledge };
+    return {
+      memory: { dir: memoryDir, index, ...files },
+      knowledge: knowledgeDir && sharedFiles ? { dir: knowledgeDir, index: sharedIndex, ...sharedFiles } : null,
+    };
   }
 
   // --- executing ----------------------------------------------------------------------------

@@ -6,9 +6,18 @@
 
 - **`MEMORY.md` reaches the agent.** The agent keeps one hub file in its memory folder; polvo
   gives it to the agent at the start of each conversation and again after Claude Code compacts
-  one, as data in the run's context, not as instructions. Cut at 500 lines or 70 KB; nothing when
-  the file is missing or empty. The other files in the folder are the agent's own.
+  one, as data in the run's context, not as instructions. Cut at 500 lines or 70 KB. The other
+  files in the folder are the agent's own.
   [docs/memory-and-sandbox.md](docs/memory-and-sandbox.md)
+- **One memory block, always the same shape**: the folder's path, its files (`MEMORY.md` first,
+  then the most recently changed, at most 50, with size and date) and the contents of `MEMORY.md`.
+  An agent's folder always has a `MEMORY.md`: an empty one is created when there is none, and is
+  not recorded as a run's memory change. The shared folder gets the same block, with `INDEX.md`,
+  when it holds files.
+- **System instructions for every agent** live in one markdown file,
+  `packages/engine/instructions/system.md`, appended to every agent's system prompt after its own
+  instructions. It says the memory is the agent's own to keep. A new section there is a new
+  instruction for every agent.
 - **A shared folder per space**, `_shared/`, beside the agents' folders, linked in at
   `.polvo/memory/_shared/`. Every trusted run of the space reads and writes it; its `INDEX.md` is
   given with `MEMORY.md`, cut at 200 lines or 20 KB. Untrusted runs get neither.

@@ -95,6 +95,14 @@ export interface ListMemoryInput {
   runAs: RunAs | null;
   /** Default `MEMORY_LIST_MAX_FILES`. */
   maxFiles?: number;
+  /**
+   * Which files are listed, and in what order. "path" (the default): the first `maxFiles` by path.
+   * "newest": the file at `first` (relative to the folder) when there is one, then the most
+   * recently changed (ties by path), chosen from every file the walk found.
+   */
+  order?: "path" | "newest";
+  /** With "newest": the file listed first, such as `MEMORY.md`. */
+  first?: string;
 }
 
 export interface MemoryFolderFile {
@@ -105,13 +113,18 @@ export interface MemoryFolderFile {
 }
 
 export interface MemoryFolder {
-  /** Regular files only, sorted by path; links and anything else are left out, never followed. */
+  /** Regular files only, in the input's `order`; links and anything else are left out, unfollowed. */
   files: MemoryFolderFile[];
   /** Over every regular file seen, listed or not. */
   totalFiles: number;
   totalBytes: number;
   /** Not every file is listed, or the walk stopped early (then the totals are partial). */
   truncated: boolean;
+  /**
+   * The walk stopped early (its entry or output bound, or a folder it could not read): the totals
+   * count only what it saw.
+   */
+  partial: boolean;
 }
 
 function checkInput(o: MemoryChangesInput): void {
@@ -374,12 +387,22 @@ export async function listMemory(h: HistoryDeps, o: ListMemoryInput): Promise<Me
   if (!Number.isInteger(max) || max < 1) throw new WorkspaceError("config", "maxFiles must be a positive integer");
   const dir = await realDir(o.dir, await h.core.dataDir(), "agent memory folder");
   const found = o.runAs ? await findAs(h.core, dir, o.runAs) : await walk(dir);
-  found.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const byPath = (a: MemoryFolderFile, b: MemoryFolderFile) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const first = o.first;
+  found.files.sort(
+    o.order === "newest"
+      ? (a, b) =>
+          Number(b.path === first) - Number(a.path === first) ||
+          b.modifiedAt.getTime() - a.modifiedAt.getTime() ||
+          byPath(a, b)
+      : byPath,
+  );
   return {
     files: found.files.slice(0, max),
     totalFiles: found.files.length,
     totalBytes: found.files.reduce((n, f) => n + f.bytes, 0),
     truncated: found.partial || found.files.length > max,
+    partial: found.partial,
   };
 }
 
