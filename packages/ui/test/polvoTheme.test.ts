@@ -24,6 +24,8 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TIERS = Object.keys(POLVO_TIERS) as PolvoTier[];
 const EXPRESSIONS = Object.keys(POLVO_EXPRESSIONS) as PolvoExpression[];
+/* `listening` is ours, added for voice calls: the prototype has no such state to compare with */
+const PROTOTYPE_EXPRESSIONS = EXPRESSIONS.filter((e) => e !== "listening");
 
 /** Every path string of a frame, in paint order. */
 function paths(frame: PolvoFrame): string[] {
@@ -132,7 +134,7 @@ describe.skipIf(!existsSync(PROTOTYPE))("parity with the moodboard A prototype",
     const ours = generatePolvoTeam("team-001");
     for (let i = 0; i < ours.length; i++) {
       for (const tier of TIERS) {
-        for (const expression of EXPRESSIONS) {
+        for (const expression of PROTOTYPE_EXPRESSIONS) {
           for (const quiet of [false, true]) {
             const expected = drawn(
               proto.inner(theirs[i]!, { detail: tier, expr: expression, quiet }),

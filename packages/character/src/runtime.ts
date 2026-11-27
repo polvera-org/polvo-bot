@@ -33,6 +33,9 @@ const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
 /** How long a hop lasts, and how high it goes (drawing units). */
 const HOP_SECONDS = 0.42;
 const HOP_HEIGHT = 4.2;
+/** How fast the mouth follows a voice's loudness (seconds): it opens quickly and closes more slowly. */
+const LEVEL_OPEN = 0.05;
+const LEVEL_CLOSE = 0.12;
 const AHEAD: PolvoGaze = [0, 0];
 const noReach = (): [PolvoReach, PolvoReach] => [
   { amount: 0, angle: 0 },
@@ -68,6 +71,11 @@ export interface PolvoState {
   talkLine: PolvoSpeech | null;
   talkT: number;
   talkWord: number;
+  /**
+   * The loudness of a voice driving the mouth, 0..1, or null when nothing drives it. While a line
+   * of text is spoken (`talkLine`), the text drives the mouth instead.
+   */
+  level: number | null;
   onWord: ((index: number) => void) | null;
   onEnd: (() => void) | null;
   /** The pose right now: it chases the expression's target, so states blend. */
@@ -114,6 +122,7 @@ export function createPolvoState(
     talkLine: null,
     talkT: 0,
     talkWord: -1,
+    level: null,
     onWord: null,
     onEnd: null,
     v: polvoTarget(spec, tier, expression),
@@ -137,6 +146,8 @@ export function settlePolvo(state: PolvoState): void {
   state.glanceUntil = 0;
   state.reach = noReach();
   state.hopT = -1;
+  state.level = null;
+  if (!state.talkLine) state.talk = -1;
   if (state.emoteUntil > 0 && !state.talkLine) state.expr = state.base;
   state.emoteUntil = 0;
 }
@@ -205,6 +216,15 @@ export function startPolvoSpeech(state: PolvoState, text: string, o: PolvoSayOpt
   state.onWord = o.onWord ?? null;
   state.onEnd = o.onEnd ?? null;
   state.expr = o.wave ? "hello" : "talking";
+}
+
+/**
+ * Drive the mouth from a voice's loudness: 0 is silent, 1 as loud as it gets. Values outside are
+ * clamped and anything that is not a number is 0. null hands the mouth back (it closes).
+ */
+export function levelPolvo(state: PolvoState, level: number | null): void {
+  state.level =
+    level === null ? null : Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
 }
 
 /** Move a character `dt` seconds on: blend the pose, sway, breathe, blink, speak. */
@@ -287,6 +307,14 @@ export function advancePolvo(state: PolvoState, dt: number): void {
     const openness = polvoSpeechAt(line, state.talkT);
     state.talk = state.talk < 0 ? openness : lerp(state.talk, openness, 1 - Math.exp(-dt / 0.035));
     if (state.talkT >= line.total) finishPolvoSpeech(state);
+  } else if (state.talk >= 0 || (state.level ?? 0) > 0) {
+    /* a voice: the mouth opens with its loudness and, once it is silent, closes and hands the
+       mouth back to the expression */
+    const want = state.level ?? 0;
+    const now = Math.max(0, state.talk);
+    const k = 1 - Math.exp(-dt / (want > now ? LEVEL_OPEN : LEVEL_CLOSE));
+    const next = lerp(now, want, k);
+    state.talk = want === 0 && next < 0.02 ? -1 : next;
   }
 }
 
@@ -329,8 +357,8 @@ const RESTING: ReadonlySet<PolvoExpression> = new Set<PolvoExpression>(["idle", 
 
 /**
  * How much drawing a character needs right now:
- * - `busy`: something is happening (a working state, a line, an emote, a hop, a pointer, a
- *   glance), so every frame, and it counts as activity that keeps it awake;
+ * - `busy`: something is happening (a working state, a line or a voice, an emote, a hop, a
+ *   pointer, a glance), so every frame, and it counts as activity that keeps it awake;
  * - `quick`: a short transition that must be smooth (a blink, a blend to a new pose, a glyph
  *   popping in), so every frame, but it does not keep it awake;
  * - `breathing`: only breathing, so `POLVO_IDLE_FPS`;
@@ -346,6 +374,8 @@ export function polvoPace(
   const busy =
     !RESTING.has(state.expr) ||
     state.talkLine !== null ||
+    state.talk >= 0 ||
+    (state.level ?? 0) > 0 ||
     state.emoteUntil > 0 ||
     state.hopT >= 0 ||
     state.pointer !== null ||
@@ -492,6 +522,11 @@ export interface PolvoLive {
   setAnimated(on: boolean): void;
   say(text: string, options?: PolvoSayOptions): void;
   /**
+   * The loudness of a voice, 0..1 (clamped), for the mouth: it opens with it and closes when it
+   * falls to 0. null hands the mouth back. A still character ignores it.
+   */
+  setLevel(level: number | null): void;
+  /**
    * Something to attend to, in the drawing's 100 x 100 space (it may lie outside): the eyes
    * follow it, and the nearer hand turns toward it when it is close. null = nothing.
    */
@@ -502,7 +537,7 @@ export interface PolvoLive {
   emote(expression: PolvoExpression, seconds: number): void;
   hop(): void;
   blink(): void;
-  /** True while it is speaking, playing an emote or in the air. */
+  /** True while it is speaking (a line or a voice), playing an emote or in the air. */
   readonly busy: boolean;
   /** True while it is really being drawn: animated, on screen, in a visible tab. */
   readonly active: boolean;
@@ -591,11 +626,14 @@ export function createPolvoLive(
     hop() {
       play(() => hopPolvo(state));
     },
+    setLevel(level) {
+      play(() => levelPolvo(state, level));
+    },
     blink() {
       play(() => blinkPolvo(state));
     },
     get busy() {
-      return state.talkLine !== null || state.emoteUntil > 0 || state.hopT >= 0;
+      return state.talkLine !== null || state.talk >= 0 || state.emoteUntil > 0 || state.hopT >= 0;
     },
     get active() {
       return entry.animated && entry.visible && !tabHidden();
