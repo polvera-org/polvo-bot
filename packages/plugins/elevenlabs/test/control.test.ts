@@ -1,20 +1,17 @@
 // `ElevenLabsControl` beyond the agents: the conversation token, voices, speech-to-text, live calls
 // and the voice route's side (`reached`, `respond`).
 import { VoiceControl, type VoiceReply } from "@polvo/kernel";
+import { FAKE_FAST_MODEL_REPLY, createFakeFastModel } from "@polvo/kernel/testing";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { PLACEHOLDER_LINE, STT_MODEL, VOICE_PAGES, isElevenLabsError } from "../src/index.js";
+import { STT_MODEL, VOICE_PAGES, isElevenLabsError } from "../src/index.js";
+import { bodyText } from "../src/testing/index.js";
 import { setup, type Env } from "./support.js";
 
 let env: Env;
 afterEach(() => env.close());
 
-const textOf = async (reply: VoiceReply) => {
-  if (typeof reply.body === "string") return reply.body;
-  let out = "";
-  for await (const part of reply.body) out += typeof part === "string" ? part : Buffer.from(part).toString("utf8");
-  return out;
-};
+const textOf = (reply: VoiceReply) => bodyText(reply.body);
 
 describe("ElevenLabsControl", () => {
   it("is the kernel's VoiceControl too", async () => {
@@ -58,8 +55,8 @@ describe("ElevenLabsControl", () => {
     });
   });
 
-  it("answers only for a live call in the same space, with one fixed line until the talker comes", async () => {
-    env = await setup();
+  it("answers only for a live call in the same space, by its conversation id", async () => {
+    env = await setup({ over: { fastModel: createFakeFastModel() } });
     const other = await env.host.openSpace();
     const signal = new AbortController().signal;
     const ask = (space = env.host.space, conversationId = "conv_1") =>
@@ -67,11 +64,13 @@ describe("ElevenLabsControl", () => {
 
     expect(await ask()).toBeNull();
     const live = env.control.registerCall(env.host.space, { conversationId: "conv_1", agentId: "agent-1" });
+    expect(live).toMatchObject({ conversationId: "conv_1", agentId: "agent-1", chatSummary: "" });
     expect(env.control.liveCall(env.host.space, "conv_1")).toEqual(live);
     const reply = (await ask())!;
     expect(reply.contentType).toBe("text/event-stream");
     const text = await textOf(reply);
-    expect(text).toContain(`"delta":${JSON.stringify(PLACEHOLDER_LINE)}`);
+    expect(text).toContain(`"delta":"Sure, "`);
+    expect(text).toContain(JSON.stringify(FAKE_FAST_MODEL_REPLY));
     expect(text).toContain("event: response.completed");
     expect(text.endsWith("data: [DONE]\n\n")).toBe(true);
 

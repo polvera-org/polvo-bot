@@ -1,9 +1,10 @@
 // What every action, health check and control call needs: the space's scope (its context, while
 // the plugin is on there), the process-wide state the services share, and `withApi`, the one way
 // to reach ElevenLabs. The API key is only ever touched inside `withApi`.
-import type { SpaceContext, SpaceRef } from "@polvo/kernel";
+import { FastModel, type FastModelService, type SpaceContext, type SpaceRef } from "@polvo/kernel";
 
 import { createElevenLabsApi, type ElevenLabsApi } from "./client.js";
+import type { CallState } from "./talker/call.js";
 import type { ElevenLabsEnv } from "./env.js";
 import { ElevenLabsError, offError } from "./errors.js";
 
@@ -16,23 +17,43 @@ export interface VoiceAgent {
   name: string;
   /** `agents.voice_id`. Null: the plugin's default voice. */
   voiceId: string | null;
+  /** The agent's own instructions, for the talker's prompt. Absent: none. */
+  instructions?: string;
 }
 
 /** The agent, or null when it does not exist or was deleted. */
 export type AgentLookup = (space: SpaceRef, agentId: string) => Promise<VoiceAgent | null>;
 
+/** A call the talker hands work from: the space, the conversation and the agent called. */
+export interface CallRef {
+  space: SpaceRef;
+  conversationId: string;
+  agentId: string;
+}
+
+/** What the model asked for with `ask_agent`, and the turn it asked in. */
+export interface HandOffRequest {
+  title: string;
+  brief: string;
+  /** The turn's key (see `turnKeyOf`): a retried turn has the same one. */
+  turnKey: string;
+}
+
 /**
- * Whether the host can find a fast-model key for this space (voice calls plan §5). The `FastModel`
- * service arrives with another ticket; until then the answer is `not_checked`.
+ * Hands work from a call to the agent (`ask_agent`, voice calls plan §7). Answers what the model
+ * hears back, in a sentence. Called at most once per turn key. Never throws: a failure is a
+ * sentence too.
  */
-export type FastModelCheck = (space: SpaceRef) => Promise<"found" | "missing" | "not_checked">;
+export type HandOff = (call: CallRef, req: HandOffRequest) => Promise<string>;
 
 export interface PluginDeps {
   env: () => ElevenLabsEnv;
   now: () => Date;
   fetch?: typeof fetch;
   agentOf: AgentLookup;
-  fastModel: FastModelCheck;
+  /** Replaces the host's `FastModel` (tests). Default: the service the host provides. */
+  fastModel?: FastModelService;
+  handOff: HandOff;
 }
 
 export interface Scope {
@@ -46,6 +67,8 @@ export interface LiveCall {
   conversationId: string;
   agentId: string;
   startedAt: Date;
+  /** A summary of the chat the call was started from, for the talker's prompt. Empty: none. */
+  chatSummary: string;
 }
 
 /** Process-wide: shared by the services provided in `load` and every space's scope. */
@@ -56,8 +79,8 @@ export interface PluginState {
   keyIndex: Map<string, string>;
   /** When ElevenLabs last reached the voice route, by space id; and when that was last stored. */
   reached: Map<string, { at: Date; storedAt: number }>;
-  /** Live calls by space id, then ElevenLabs conversation id. */
-  calls: Map<string, Map<string, LiveCall>>;
+  /** Live calls by space id, then ElevenLabs conversation id, with what the talker keeps on each. */
+  calls: Map<string, Map<string, CallState>>;
   /** `ensureAgent` work in flight, by space id and agent id, so two calls make one agent. */
   inflight: Map<string, Promise<unknown>>;
 }
@@ -106,4 +129,19 @@ export function voiceOf(s: Scope, agent: VoiceAgent): string | null {
   if (own) return own;
   const fallback = typeof s.ctx.config.defaultVoice === "string" ? s.ctx.config.defaultVoice.trim() : "";
   return fallback || null;
+}
+
+/** The fast model a call talks with: the test's, else the host's. Null: none is provided. */
+export const fastModelOf = (s: Scope): FastModelService | null => s.deps.fastModel ?? s.ctx.services.maybe(FastModel) ?? null;
+
+/** Whether a fast-model key is found for this space (health, Check). No service: not checked. */
+export async function fastModelStatus(s: Scope): Promise<"found" | "missing" | "not_checked"> {
+  const fm = fastModelOf(s);
+  if (!fm) return "not_checked";
+  try {
+    return (await fm.ready(s.space, {})).ok ? "found" : "missing";
+  } catch (err) {
+    s.ctx.log.warn({ err }, "elevenlabs: the fast model could not say whether a key is found");
+    return "not_checked";
+  }
 }

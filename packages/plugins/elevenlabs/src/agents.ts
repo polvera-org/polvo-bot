@@ -2,6 +2,8 @@
 // voice (and its name, for the ElevenLabs dashboard): Polvo's voice route as its custom LLM, the
 // conversation id in a header, sign-in required, no backup model, no spoken filler, no overrides
 // (§4, §6). The real prompt is built by the talker for each call; ElevenLabs holds one fixed line.
+// The screen tools are set on it as client tools: the talker hands them back to ElevenLabs, which
+// runs them in the page (`src/talker/tools.ts`).
 //
 // `ensureAgent` creates the agent the first time and sends it again only when what it would send
 // changed (its fingerprint): a new voice, a new voice address, a new secret. The map from Polvo
@@ -12,6 +14,7 @@ import type { AgentBody } from "./client.js";
 import { ElevenLabsError, upstreamStatus } from "./errors.js";
 import { voiceOf, withApi, type PluginState, type Scope } from "./scope.js";
 import { readAgents, readSecret, writeAgent } from "./store.js";
+import { screenClientTools } from "./talker/tools.js";
 
 /** The prompt ElevenLabs holds. Never used: Polvo's route answers every turn with its own. */
 export const AGENT_PROMPT = "You are a voice for an agent in Polvo. Polvo writes every reply.";
@@ -39,6 +42,7 @@ export function agentBody(o: { name: string; voiceUrl: string; secretId: string;
           },
           backup_llm_config: { preference: "disabled" },
           cascade_timeout_seconds: CASCADE_TIMEOUT_SECONDS,
+          tools: screenClientTools(),
         },
       },
       tts: { voice_id: o.voiceId },

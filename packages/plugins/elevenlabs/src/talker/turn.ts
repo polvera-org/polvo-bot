@@ -1,0 +1,201 @@
+// One turn of a call (voice calls plan §6; the spike's `respond`). The route hands over ElevenLabs'
+// request; the answer is a Responses event stream that starts at once and fills as the model talks.
+//
+//   - The prompt is built for the call (`prompt.ts`), the input converted (`convert.ts`), and a
+//     note added for finished work not yet reported.
+//   - A retry of a turn (same key) cancels the attempt in flight; `ask_agent` runs once per key.
+//   - If the model says nothing for `SLOW_MODEL_MS`, the talker says a fixed line and ends the turn.
+//   - A model that cannot answer (no key, budget, failure) gets a plain spoken line, not a broken
+//     stream. A request ElevenLabs drops gets nothing more.
+//   - A finished result is marked reported only when a reply that carried it completes.
+import { randomBytes } from "node:crypto";
+
+import { Redact, type FastModelMessage, type VoiceReply } from "@polvo/kernel";
+
+import { fastModelOf, type HandOff, type Scope, type VoiceAgent } from "../scope.js";
+import {
+  beginAttempt,
+  emit,
+  endAttempt,
+  markDelivered,
+  pendingWork,
+  turnKeyOf,
+  type CallState,
+} from "./call.js";
+import { inputOf, lastUserText, toMessages } from "./convert.js";
+import { SLOW_MODEL_LINE, SLOW_MODEL_MS, startSlowGuard } from "./guard.js";
+import { LOST_LINE, lineFor } from "./lines.js";
+import { modelSettings, type ModelSettings } from "./model.js";
+import { systemPrompt, turnNote } from "./prompt.js";
+import { converse, type RoundsOutcome } from "./rounds.js";
+import { createResponsesWriter, type ResponsesWriter } from "./stream.js";
+
+/** How the prompt names an agent that cannot be read. */
+const UNKNOWN_AGENT = "the agent the owner called";
+
+export interface TurnInput {
+  s: Scope;
+  call: CallState;
+  handOff: HandOff;
+  /** The request body as ElevenLabs sent it. */
+  body: unknown;
+  /** Aborts when ElevenLabs drops the request. */
+  signal: AbortSignal;
+  /** Default {@link SLOW_MODEL_MS}. */
+  slowMs?: number;
+}
+
+/** The agent, read once per call. A failed read is logged and the call goes on without it. */
+function agentOf(i: TurnInput): Promise<VoiceAgent | null> {
+  i.call.agent ??= i.s.deps.agentOf(i.s.space, i.call.live.agentId).catch((err: unknown) => {
+    i.s.ctx.log.warn(
+      { err, agentId: i.call.live.agentId },
+      "elevenlabs: the called agent could not be read; talking without its instructions",
+    );
+    return null;
+  });
+  return i.call.agent;
+}
+
+async function messagesFor(
+  i: TurnInput,
+  items: Record<string, unknown>[],
+): Promise<FastModelMessage[]> {
+  const agent = await agentOf(i);
+  const prompt = systemPrompt({
+    agentName: agent?.name ?? UNKNOWN_AGENT,
+    instructions: agent?.instructions ?? "",
+    chatSummary: i.call.live.chatSummary,
+  });
+  // Instructions and summaries are the owner's text: a secret pasted there is masked all the same.
+  const redactor = i.s.ctx.services.maybe(Redact);
+  return [
+    { role: "system", content: redactor ? redactor.redact(prompt) : prompt },
+    ...toMessages(items),
+  ];
+}
+
+interface TurnRun {
+  turnKey: string;
+  /** ElevenLabs gone, or a retry took over. */
+  stop: AbortSignal;
+  writer: ResponsesWriter;
+  settings: ModelSettings;
+  started: number;
+}
+
+async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): Promise<void> {
+  const fastModel = fastModelOf(i.s);
+  const messages = await messagesFor(i, items);
+  const pending = pendingWork(i.call);
+  const note = turnNote({
+    done: i.call.done,
+    finished: pending.work,
+    lastUser: lastUserText(messages),
+  });
+  if (note) messages.push(note);
+
+  let ttftMs: number | null = null;
+  const say = (delta: string) => {
+    ttftMs ??= Date.now() - t.started;
+    t.writer.say(delta);
+  };
+  const cut = new AbortController();
+  const guard = startSlowGuard(() => {
+    say(SLOW_MODEL_LINE);
+    cut.abort();
+  }, i.slowMs ?? SLOW_MODEL_MS);
+  const onText = (delta: string) => {
+    if (guard.fired || t.stop.aborted) return;
+    guard.spoke();
+    say(delta);
+  };
+
+  const outcome: RoundsOutcome = fastModel
+    ? await converse({
+        s: i.s,
+        call: i.call,
+        fastModel,
+        handOff: i.handOff,
+        settings: t.settings,
+        messages,
+        turnKey: t.turnKey,
+        writer: t.writer,
+        signal: AbortSignal.any([t.stop, cut.signal]),
+        onText,
+      })
+    : {
+        rounds: 0,
+        tools: [],
+        usage: { inputTokens: 0, outputTokens: 0 },
+        failure: "no_service",
+        detail: "no fast model",
+      };
+  guard.stop();
+  if (t.stop.aborted) {
+    t.writer.stop();
+    return;
+  }
+
+  const failed = outcome.failure !== null && !guard.fired;
+  if (failed) {
+    i.s.ctx.log.warn(
+      { conversationId: i.call.live.conversationId, code: outcome.failure, detail: outcome.detail },
+      "elevenlabs: the fast model did not answer a call's turn",
+    );
+    if (!t.writer.text) say(lineFor(outcome.failure!));
+  }
+  t.writer.complete(outcome.usage);
+  if (!failed && !guard.fired) markDelivered(i.call, pending.ids);
+  const totalMs = Date.now() - t.started;
+  emit(i.call, { type: "timing", ttftMs, totalMs });
+  i.s.ctx.log.debug(
+    {
+      conversationId: i.call.live.conversationId,
+      turnKey: t.turnKey,
+      ttftMs,
+      totalMs,
+      rounds: outcome.rounds,
+      tools: outcome.tools,
+      slow: guard.fired,
+    },
+    "elevenlabs: call turn answered",
+  );
+}
+
+/** Answers one request of a live call. The stream starts at once; the turn runs behind it. */
+export function answerTurn(i: TurnInput): VoiceReply {
+  const started = Date.now();
+  const items = inputOf(i.body);
+  const turnKey = turnKeyOf(i.call.live.conversationId, items);
+  const attempt = beginAttempt(i.call, turnKey);
+  const stop = AbortSignal.any([i.signal, attempt.abort.signal]);
+  const settings = modelSettings(i.s.ctx.config);
+  const tag = `${started.toString(36)}${randomBytes(4).toString("hex")}`;
+  const writer = createResponsesWriter({
+    id: `resp_${tag}`,
+    model: settings.model,
+    createdAt: Math.floor(started / 1000),
+    messageId: `msg_${tag}`,
+  });
+  // The page shows the agent thinking from now, not from its first word.
+  emit(i.call, { type: "thinking" });
+  const onStop = () => writer.stop();
+  stop.addEventListener("abort", onStop, { once: true });
+  if (stop.aborted) writer.stop();
+  void run(i, { turnKey, stop, writer, settings, started }, items)
+    .catch((err: unknown) => {
+      i.s.ctx.log.error(
+        { err, conversationId: i.call.live.conversationId },
+        "elevenlabs: a call's turn failed",
+      );
+      // Still a whole answer, so ElevenLabs does not retry it into a dropped call.
+      if (!writer.text) writer.say(LOST_LINE);
+      writer.complete({ inputTokens: 0, outputTokens: 0 });
+    })
+    .finally(() => {
+      stop.removeEventListener("abort", onStop);
+      endAttempt(i.call, attempt);
+    });
+  return { contentType: "text/event-stream", body: writer.frames };
+}

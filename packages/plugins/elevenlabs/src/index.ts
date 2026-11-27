@@ -1,5 +1,5 @@
-// @polvo/plugin-elevenlabs: voice calls with ElevenLabs. Settings, the voice key, Check, and one
-// ElevenLabs agent per Polvo agent; `ElevenLabsControl` for the API's calls routes.
+// @polvo/plugin-elevenlabs: voice calls with ElevenLabs. Settings, the voice key, Check, one
+// ElevenLabs agent per Polvo agent, the talker; `ElevenLabsControl` for the API's calls routes.
 export {
   createElevenLabsPlugin,
   elevenLabsPlugin,
@@ -10,10 +10,8 @@ export {
 } from "./plugin.js";
 export {
   ElevenLabsControl,
-  PLACEHOLDER_LINE,
   VOICE_PAGES,
   createControl,
-  placeholderReply,
   type ElevenLabsControlService,
   type VoiceStatus,
 } from "./control.js";
@@ -38,5 +36,31 @@ export {
 export { DEFAULT_API_BASE, elevenLabsEnv, type ElevenLabsEnv } from "./env.js";
 export { ElevenLabsError, isElevenLabsError, type ElevenLabsErrorCode } from "./errors.js";
 export { secretNameOf } from "./keys.js";
-export { API_KEY_SLOT, type AgentLookup, type FastModelCheck, type LiveCall, type VoiceAgent } from "./scope.js";
+export {
+  API_KEY_SLOT,
+  type AgentLookup,
+  type CallRef,
+  type HandOff,
+  type HandOffRequest,
+  type LiveCall,
+  type VoiceAgent,
+} from "./scope.js";
 export { DATA } from "./store.js";
+export {
+  ASK_AGENT,
+  BUDGET_LINE,
+  HAND_OFF_NOT_AVAILABLE,
+  LOST_LINE,
+  MAX_ROUNDS,
+  NO_KEY_LINE,
+  NO_MODEL_LINE,
+  POLVO_DONE,
+  SCREEN_TOOLS,
+  SLOW_MODEL_LINE,
+  SLOW_MODEL_MS,
+  TALKER_TOOLS,
+  VOICE_RULES,
+  screenClientTools,
+  systemPrompt,
+  turnKeyOf,
+} from "./talker/index.js";

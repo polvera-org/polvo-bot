@@ -1,0 +1,114 @@
+// What the talker may do, fixed in code rather than in the prompt (voice calls plan §5): speak, call
+// the screen tools, and hand work to the agent with `ask_agent`. Nothing else is offered to the
+// model, whatever ElevenLabs sends in the request's `tools`.
+//
+// The screen tools are the spike's (`voice/tools.json`, its client tools). They run in the page:
+// the talker hands each call back to ElevenLabs as a Responses function call, ElevenLabs runs it as
+// a client tool in the page and calls the route again with the output. So every ElevenLabs agent is
+// sent them as client tools (`agentBody`). `ask_agent` is the talker's own and never leaves Polvo.
+import { isRecord } from "@polvo/base";
+import type { FastModelTool } from "@polvo/kernel";
+
+export const ASK_AGENT = "ask_agent";
+
+const obj = (required: string[], properties: Record<string, unknown>) => ({
+  type: "object",
+  required,
+  properties,
+});
+
+/** The screen tools, as the model and ElevenLabs are told about them. */
+export const SCREEN_TOOLS: readonly FastModelTool[] = [
+  {
+    name: "show_page",
+    description:
+      "Put a written page on the owner's screen as a card: a summary, a plan, a draft, a comparison, or a brief. Use it when something is easier to read than to hear. Say one short sentence about it out loud and do not read the page aloud.",
+    parameters: obj(["title", "markdown"], {
+      title: { type: "string", description: "A short title for the card, two to five words." },
+      markdown: {
+        type: "string",
+        description:
+          "The page in Markdown. Headings, short paragraphs, lists, bold and links are supported. No tables or images.",
+      },
+    }),
+  },
+  {
+    name: "show_sources",
+    description:
+      "Put a list of web links on the owner's screen as a card. Only use addresses the owner gave you or that a tool returned. Never invent an address.",
+    parameters: obj(["title", "sources"], {
+      title: { type: "string", description: "A short title for the card." },
+      sources: {
+        type: "array",
+        description: "The links, most useful first. At most six.",
+        items: obj(["title", "url"], {
+          title: { type: "string", description: "The page's title." },
+          url: { type: "string", description: "The full web address, starting with https://." },
+          note: { type: "string", description: "One sentence on why this link matters." },
+        }),
+      },
+    }),
+  },
+  {
+    name: "close_card",
+    description:
+      "Close what is on the owner's screen when they ask, or when it is no longer needed.",
+    parameters: obj(["which"], {
+      which: {
+        type: "string",
+        enum: ["front", "all"],
+        description: "front closes the card in front. all clears the screen.",
+      },
+    }),
+  },
+];
+
+/** The hand-off tool. It returns at once; the result comes back later as a note. */
+export const ASK_AGENT_TOOL: FastModelTool = {
+  name: ASK_AGENT,
+  description:
+    "Hand real work to yourself on your full setup, where it runs in the background: research across sources, writing something long, code, anything that changes files or reaches outside. Returns at once; you are told when it is done.",
+  parameters: obj(["title", "brief"], {
+    title: { type: "string", description: "Two to five words naming the work." },
+    brief: {
+      type: "string",
+      description: "What to produce, and anything the owner said that matters.",
+    },
+  }),
+};
+
+/** Every tool the model is offered on a call. */
+export const TALKER_TOOLS: readonly FastModelTool[] = [...SCREEN_TOOLS, ASK_AGENT_TOOL];
+
+const SCREEN_NAMES = new Set(SCREEN_TOOLS.map((t) => t.name));
+
+/** Who runs a tool call: the page (through ElevenLabs), the talker (`ask_agent`), or nobody. */
+export function routeOf(name: string): "screen" | "agent" | "unknown" {
+  if (name === ASK_AGENT) return "agent";
+  return SCREEN_NAMES.has(name) ? "screen" : "unknown";
+}
+
+/** How long ElevenLabs waits for the page to answer a screen tool, as in the spike. */
+export const SCREEN_TOOL_TIMEOUT_SECONDS = 5;
+
+/** The screen tools as ElevenLabs client tools, for every ElevenLabs agent. */
+export const screenClientTools = () =>
+  SCREEN_TOOLS.map((t) => ({
+    type: "client",
+    name: t.name,
+    description: t.description,
+    expects_response: true,
+    response_timeout_secs: SCREEN_TOOL_TIMEOUT_SECONDS,
+    parameters: t.parameters,
+  }));
+
+/** The arguments the model wrote, as an object. Unreadable: empty. */
+export function argsOf(text: string): Record<string, unknown> {
+  try {
+    const v: unknown = JSON.parse(text || "{}");
+    return isRecord(v) ? v : {};
+  } catch {
+    // ignore: the model wrote JSON that does not parse; it is treated as no arguments
+    return {};
+  }
+}
