@@ -1,7 +1,7 @@
 // Tool provider contract (architecture 3.2). A plugin defines tools with `defineTool` and
 // registers them in `enable`. Tools reach every harness through the MCP proxy and every
 // automation through `Tools.invoke`; nothing else runs a tool.
-import type { z } from "zod";
+import { z } from "zod";
 
 import type { Services, SpaceRef } from "../kernel.js";
 import type { Origin } from "../services.js";
@@ -141,6 +141,25 @@ export function agentToolGrants(
       seen.add(t.name);
     }
   return out;
+}
+
+/**
+ * A tool's input as a JSON Schema object, the way a model is told about it: zod's conversion of the
+ * input side, without `$schema`. A schema that does not convert, or is not an object, is offered
+ * as an empty object.
+ */
+export function toolParameters(tool: Pick<ToolDef, "input">): Record<string, unknown> {
+  try {
+    const out = z.toJSONSchema(tool.input, { io: "input", unrepresentable: "any" }) as Record<
+      string,
+      unknown
+    >;
+    delete out.$schema;
+    return out.type === "object" ? out : { type: "object", properties: {} };
+  } catch {
+    // ignore: a schema zod cannot convert is offered as a plain object
+    return { type: "object", properties: {} };
+  }
 }
 
 export interface ConfirmRequest {

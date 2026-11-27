@@ -158,6 +158,32 @@ export interface Grants {
 export interface ToolInvoker {
   /** The only way a tool runs (architecture 7.2). Never throws for a tool failure. */
   invoke(space: SpaceRef, call: ToolCall): Promise<ToolOutcome>;
+  /**
+   * The tools a voice call's talker may be offered (voice calls plan §5): those the agent's own
+   * run would be granted, on the agent surface, with effect `read`, in grant order. Read only.
+   */
+  readToolsFor(space: SpaceRef, agentId: string): Promise<FastModelTool[]>;
+  /**
+   * One tool call from a voice call's talker, through the same pipeline as any other. Only a tool
+   * whose registered effect is `read` runs; the grants are the agent's own, resolved by the host,
+   * never the caller's. The origin is the owner on the call. A call cannot ask for approval: a
+   * call that would need one is refused. Never throws for a tool failure.
+   */
+  invokeForCall(space: SpaceRef, call: CallToolCall): Promise<ToolOutcome>;
+}
+
+/** A voice call's tool call (`ToolInvoker.invokeForCall`). It names who and where, not what is allowed. */
+export interface CallToolCall {
+  tool: string;
+  input: unknown;
+  /** The owner on the call: the invocation's origin is `{ kind: "owner", userId }`. */
+  userId: string;
+  /** The agent called. Its grants decide what may run. */
+  agentId: string;
+  /** The call session (`kind = 'call'`, not ended, the same agent's), for the audit trail. */
+  callSessionId: string;
+  /** A repeat with the same key returns the first successful result without running again. */
+  idempotencyKey?: string;
 }
 
 export interface ToolCall {
@@ -276,7 +302,7 @@ export interface BudgetService {
   record(
     space: SpaceRef,
     entry: {
-      /** `voice`: a voice call's fast model. */
+      /** `voice`: a voice call's fast model, and the read tools it runs. */
       kind: "router" | "assist" | "node" | "voice";
       microusd: number;
       estimated: boolean;

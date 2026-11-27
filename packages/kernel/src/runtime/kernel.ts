@@ -384,6 +384,7 @@ export function createKernel(deps: KernelDeps): Kernel {
               declared: manifest?.uses?.services,
               strict,
               log: scopeLog,
+              toolEffect: (name) => registryFor(state).tool(name)?.value.effect,
             }),
         events: spaceEvents(events, space.id, {
           pluginId,
