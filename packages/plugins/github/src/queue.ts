@@ -63,8 +63,9 @@ export interface GithubQueueItem {
   /** `ready`, `fix`, `fix_failed`: the last checks, null when none ran. */
   checks?: { command: string; install: boolean; passed: boolean }[] | null;
   /**
-   * `ready`: GitHub CI on the head as the CI watch last read it (`gh_prs.ci_state`, null when it has
-   * not read this head), and the sources it could not read.
+   * `ready`, `loop`: GitHub CI on the head as the CI watch last read it (`gh_prs.ci_state`, null when
+   * it has not read this head), and the sources it could not read. On a `loop` it tells a head held
+   * for a permission (`unknown`, the workflow runs refused) from one whose CI still runs.
    */
   ci?: { state: string | null; unread: CiUnread[] };
   /** `fix_failed`: a draft fix PR is open (else nothing was pushed). */
@@ -188,7 +189,7 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
     out.push({ ...base(f, sync, sync.finishedAt ?? sync.createdAt), kind: "conflict", id: sync.id, url: f.pr.url, message: sync.message });
   if (!out.length) {
     const newest = f.runs[0]!;
-    out.push({ ...base(f, newest, newest.createdAt), kind: "loop", id: newest.id, url: f.pr.url, loop: loopOf(f.pr, f.runs, f.questions) });
+    out.push({ ...base(f, newest, newest.createdAt), kind: "loop", id: newest.id, url: f.pr.url, loop: loopOf(f.pr, f.runs, f.questions), ci: ciOfPr(f.pr) });
   }
   return out;
 }

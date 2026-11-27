@@ -39,14 +39,14 @@ export interface GithubQueueItem {
   fixed?: number;
   decisions?: number;
   checks?: { command: string; install: boolean; passed: boolean }[] | null;
-  /** `ready`: GitHub CI on the head as the plugin last read it, and the sources it could not read. */
+  /** `ready`, `loop`: GitHub CI on the head as the plugin last read it, and the sources it could not read. */
   ci?: GithubCi;
   draft?: boolean;
   loop?: GithubLoop;
 }
 
 /**
- * GitHub CI on a ready head (the plugin's `gh_prs.ci_state` and `ci_unread`). `state` null: not
+ * GitHub CI on a ready head, or on the head of a loop in progress (the plugin's `gh_prs.ci_state` and `ci_unread`). `state` null: not
  * read on this head. `unread`: a source the token could not read; `denied` when GitHub refused it.
  */
 export interface GithubCi {
@@ -204,6 +204,16 @@ function readyChecksWords(checks: GithubQueueItem["checks"], ci: GithubCi | unde
 
 const detail = (label: string, value: string | null | undefined) => (value ? [{ label, value }] : []);
 
+/**
+ * A loop held because GitHub refused the head's workflow runs (the plugin's CI state `unknown`,
+ * issue #57): the loop calls nothing ready and starts no fix until the token has Actions: Read.
+ */
+export const LOOP_NEEDS_ACTIONS_WORDS =
+  "Polvo is waiting: it cannot see whether CI ran on this pull request until the GitHub token has Actions: Read. Give the token that permission on GitHub, then check the connection again in Settings.";
+
+const heldForActions = (i: GithubQueueItem): boolean =>
+  i.loop?.waitingOn === "ci" && i.ci?.state === "unknown" && i.ci.unread.some((u) => u.source === "workflow runs" && u.denied);
+
 /** What each kind is called, says and shows. */
 function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details" | "problem"> {
   const pr = [{ label: "Pull request", value: i.prUrl }];
@@ -275,7 +285,11 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
       const stopped = i.loop?.waitingOn === "owner";
       return {
         title: stopped ? `Stopped: ${i.prTitle}` : `In the loop: ${i.prTitle}`,
-        asks: stopped ? stopWords(i.loop?.lastStop?.reason ?? null, i.loop?.ci ?? null) : "Polvo is still working on this pull request. Nothing to do yet.",
+        asks: stopped
+          ? stopWords(i.loop?.lastStop?.reason ?? null, i.loop?.ci ?? null)
+          : heldForActions(i)
+            ? LOOP_NEEDS_ACTIONS_WORDS
+            : "Polvo is still working on this pull request. Nothing to do yet.",
         details: [...loopDetails(i.loop), repo, ...pr],
         problem: null,
       };

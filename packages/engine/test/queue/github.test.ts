@@ -161,6 +161,28 @@ describe("github entries", () => {
     expect(waitsOnOwner(stopped)).toBe(true);
   });
 
+  it("a loop held because the token cannot read workflow runs names the permission; other waits on CI do not", () => {
+    const loop = { waitingOn: "ci" as const, round: { used: 0, of: null }, tries: null, ci: "The review loop waits until the token has Actions: Read.", lastStop: null };
+    const held = githubEntry(item({ kind: "loop", loop, ci: { state: "unknown", unread: [{ source: "workflow runs", denied: true }] } }), null);
+    expect(held.title).toBe("In the loop: Add chat tabs");
+    expect(held.asks).toBe(
+      "Polvo is waiting: it cannot see whether CI ran on this pull request until the GitHub token has Actions: Read. Give the token that permission on GitHub, then check the connection again in Settings.",
+    );
+    expect(held.details).toContainEqual({ label: "Waiting on", value: "GitHub CI" });
+    expect(held.details).toContainEqual({ label: "CI", value: loop.ci });
+    expect(held.actions).toEqual(["open"]);
+    const working = "Polvo is still working on this pull request. Nothing to do yet.";
+    const asks = (ci: GithubQueueItem["ci"], over: Partial<typeof loop> = {}) => githubEntry(item({ kind: "loop", loop: { ...loop, ...over }, ...(ci ? { ci } : {}) }), null).asks;
+    // CI still runs, with a source the token cannot be given (check runs).
+    expect(asks({ state: "pending", unread: [{ source: "check runs", denied: true }] }, { ci: "pending" })).toBe(working);
+    // Unknown for another reason: the runs were not refused, so no permission is named.
+    expect(asks({ state: "unknown", unread: [{ source: "workflow runs", denied: false }] })).toBe(working);
+    expect(asks({ state: "unknown", unread: [{ source: "commit statuses", denied: true }] })).toBe(working);
+    // CI not kept for this head, or an item without it.
+    expect(asks({ state: null, unread: [] })).toBe(working);
+    expect(asks(undefined)).toBe(working);
+  });
+
   it("a loop stopped by a skip waits on the owner, says why and what to do, never in progress", () => {
     const stop = (reason: string, message: string) =>
       githubEntry(

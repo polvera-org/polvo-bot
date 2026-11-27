@@ -213,6 +213,14 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await all()).toEqual([
       expect.objectContaining({ kind: "loop", loop: expect.objectContaining({ waitingOn: "idle", round: { used: 1, of: 3 }, tries: null }) }),
     ]);
+    // A head held because GitHub refused its workflow runs: the loop entry carries what was not read.
+    const before = (await getGhPr(w.space, REPO, 1))!;
+    const refused = [{ source: "workflow runs", denied: true }];
+    await setGhPrCi(w.space, REPO, 1, head, { ciSha: head, ciState: "unknown", ciUnread: refused });
+    expect(await all()).toEqual([
+      expect.objectContaining({ kind: "loop", loop: expect.objectContaining({ waitingOn: "ci" }), ci: { state: "unknown", unread: refused } }),
+    ]);
+    await setGhPrCi(w.space, REPO, 1, head, { ciSha: before.ciSha, ciState: before.ciState, ciUnread: null });
 
     const verifying = await review(head, v2([]));
     expect(verifying).toMatchObject({ state: "posted", headSha: head });
