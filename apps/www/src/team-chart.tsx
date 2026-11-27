@@ -20,7 +20,7 @@ import { OFFICE } from "./content";
 import { curve, px } from "./lib/geometry";
 import { useBox } from "./lib/hooks";
 import { Icon } from "./lib/icons";
-import { Face } from "./mocks";
+import { Face } from "./screen/parts";
 import type { OfficeState, OfficeView } from "./lib/script";
 import { agentSentence, agentWord, chartLayout } from "./team-model";
 

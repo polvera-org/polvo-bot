@@ -53,7 +53,7 @@ import {
   PausedMock,
   ReceiptMock,
   RoutineMock,
-} from "./mocks";
+} from "./scenes/stills";
 import { ThemeToggle, prefersReducedMotion, usePageTheme, type PageTheme } from "./lib/theme";
 
 /** The class the landing's own base rules hang on (www.css). Also set in index.html. */
