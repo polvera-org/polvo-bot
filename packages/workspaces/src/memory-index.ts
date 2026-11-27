@@ -15,6 +15,15 @@ import { exec, SAFE_PATH, type RunAs } from "./proc.js";
 export const MEMORY_INDEX_FILE = "MEMORY.md";
 export const MEMORY_INDEX_MAX_LINES = 500;
 export const MEMORY_INDEX_MAX_BYTES = 70 * 1024;
+/**
+ * The shared knowledge folder of a space (agent memory design 3.1): beside the agents' folders in
+ * the memory root. Never an agent slug: slugs match `SLUG_RE`, which has no `_`.
+ */
+export const SHARED_DIR = "_shared";
+/** The hub of the shared folder, injected beside `MEMORY.md` (design 3.1, decision 7). */
+export const SHARED_INDEX_FILE = "INDEX.md";
+export const SHARED_INDEX_MAX_LINES = 200;
+export const SHARED_INDEX_MAX_BYTES = 20 * 1024;
 /** Read past the byte cap up to here, only to count the file's lines; a bigger file reports bytes. */
 const COUNT_BYTES = 256 * 1024;
 const READ_TIMEOUT_MS = 10_000;
@@ -30,7 +39,7 @@ export interface MemoryIndex {
 }
 
 export interface ReadIndexInput {
-  /** The agent's memory folder (from `ensureMemory`). */
+  /** The agent's memory folder, or the space's shared one (both from `ensureMemory`). */
   dir: string;
   /** The space's run user; null without isolation (development). */
   runAs: RunAs | null;

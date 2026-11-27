@@ -17,7 +17,7 @@ import {
   type MemoryChangesInput,
   type UndoMemoryInput,
 } from "./memory-history.js";
-import { readMemoryIndex, type ReadIndexInput } from "./memory-index.js";
+import { readMemoryIndex, SHARED_DIR, type ReadIndexInput } from "./memory-index.js";
 import { assertSlug, isInside, realDir } from "./paths.js";
 import { git, type RunAs } from "./proc.js";
 import type { SnapshotOps } from "./snapshot.js";
@@ -88,18 +88,38 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
     return { sha, files, skipped };
   }
 
+  /**
+   * A directory of the memory root the harness group writes (`02770`), made if missing. A link or
+   * anything but a directory in its place is refused. The caller holds the root's memory lock.
+   */
+  async function groupDir(real: string, name: string, gid: number | null, what: string) {
+    const dir = path.join(real, name);
+    // ignore: not there yet, so it is made below (any other failure fails that mkdir)
+    const st = await lstat(dir).catch(() => null);
+    if (st && (st.isSymbolicLink() || !st.isDirectory())) {
+      throw new WorkspaceError("confinement", `${what} is not a directory`);
+    }
+    if (!st) await mkdir(dir);
+    if (gid !== null) {
+      await chown(dir, process.getuid?.() ?? -1, gid);
+      await chmod(dir, 0o2770);
+    }
+    return dir;
+  }
+
   const history: HistoryDeps = { core, snap, hostGitDir, commitLocked };
 
   return {
     /**
-     * The memory repository of a space (`root`, whose `.git` only the host can read) and one agent's
-     * directory in it, which the harness group can write.
+     * The memory repository of a space (`root`, whose `.git` only the host can read), one agent's
+     * directory in it and the space's shared knowledge directory (`_shared`, agent memory design
+     * 3.1), both of which the harness group can write.
      */
     async ensureMemory(o: {
       root: string;
       agentSlug: string;
       gid: number | null;
-    }): Promise<{ dir: string }> {
+    }): Promise<{ dir: string; knowledgeDir: string }> {
       assertSlug(o.agentSlug, "agent slug");
       const root = await dataDir();
       const abs = path.resolve(o.root);
@@ -116,18 +136,9 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
           await git(["init", "-q", "-b", "main", "--template=", real], { safeDirs: [real] });
         }
         await chmod(gitDir, 0o700);
-        const dir = path.join(real, o.agentSlug);
-        // ignore: not there yet, so it is made below (any other failure fails that mkdir)
-        const st = await lstat(dir).catch(() => null);
-        if (st && (st.isSymbolicLink() || !st.isDirectory())) {
-          throw new WorkspaceError("confinement", "agent memory path is not a directory");
-        }
-        if (!st) await mkdir(dir);
-        if (o.gid !== null) {
-          await chown(dir, process.getuid?.() ?? -1, o.gid);
-          await chmod(dir, 0o2770);
-        }
-        return { dir };
+        const dir = await groupDir(real, o.agentSlug, o.gid, "agent memory path");
+        const knowledgeDir = await groupDir(real, SHARED_DIR, o.gid, "shared memory path");
+        return { dir, knowledgeDir };
       });
     },
 
