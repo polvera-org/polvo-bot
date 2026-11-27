@@ -146,7 +146,7 @@ steps:
     title: "Ticket 9: `ask_agent` starts a real child run, keyed by conversation and turn; report-back when it finishes; approval cards on the call screen; review-core's findings fixed"
     depends_on: ["review-core"]
     artifacts: ["packages/plugins/elevenlabs/src/**", "apps/web/src/routes/call/**"]
-    status: doing
+    status: done
 
   - id: core-fixes
     phase: implement
@@ -170,7 +170,7 @@ steps:
     title: "Ticket 10: hang-up writes the transcript, posts the `call` card in the agent's chat, the engine carries the transcript to the agent's next turn once; the Calls list"
     depends_on: ["ask-agent"]
     artifacts: ["packages/shared/src/run-events.ts", "packages/engine/src/runs/request.ts", "packages/plugins/elevenlabs/src/**", "apps/web/src/routes/chat/**", "apps/web/src/routes/call/**"]
-    status: todo
+    status: doing
 
   - id: read-tools
     phase: implement
@@ -178,7 +178,7 @@ steps:
     title: "Ticket 11: the scoped `tools.invoke` lets a call's request through only for tools with effect `read`; the talker gets the agent's read tools, `search_web` among them"
     depends_on: ["ask-agent"]
     artifacts: ["packages/kernel/src/runtime/scoped-services.ts", "packages/plugins/elevenlabs/src/talker/**"]
-    status: todo
+    status: doing
 
   # ---- gate ----
   - id: review
