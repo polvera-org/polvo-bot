@@ -102,6 +102,8 @@ export interface ComposeOptions {
   slackPlugin?: Plugin;
   /** Replaces the research plugin (tests: one over the plugin's fake clients). */
   researchPlugin?: Plugin;
+  /** Replaces the Voice calls plugin (tests: one over its fake ElevenLabs). Null leaves it out. */
+  voicePlugin?: Plugin | null;
   /** The fetch behind `search_web` and `ask_web` (tests: a fake; never the real APIs). */
   webFetch?: FetchLike;
   /** Loaded after the others. */
@@ -445,6 +447,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       ...(opts.harnessPlugins ? { harnesses: opts.harnessPlugins } : {}),
       ...(opts.slackPlugin ? { slack: opts.slackPlugin } : {}),
       ...(opts.researchPlugin ? { research: opts.researchPlugin } : {}),
+      ...(opts.voicePlugin !== undefined ? { voice: opts.voicePlugin } : {}),
     }),
     ...(opts.extraPlugins ?? []),
   ]);

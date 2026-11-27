@@ -132,6 +132,7 @@ with code 3, "polvo could not start".
 | `POLVO_SANDBOX_DOMAINS` | passed to the plugins as written (the Claude plugin parses it) | |
 | `POLVO_PLUGIN_STRICT` | `1`: a plugin's undeclared service use is refused, not only audited | not `1`/`0`: warning, off |
 | `POLVO_SLACK_API_BASE` | the Slack plugin's API base (tests: its fake). Unset: slack.com | |
+| `POLVO_ELEVENLABS_API_BASE` | the Voice calls plugin's ElevenLabs API base (dev and tests: its fake). Unset: api.elevenlabs.io. The plugin is also handed `POLVO_VOICE_URL` | |
 | `POLVO_GITHUB_API_BASE`, `POLVO_GITHUB_GIT_BASE` | `http(s)://` URL, trailing `/` removed. Dev and test setups only (a fake GitHub); never set them on an install. Plain http to the git base is allowed only to a loopback address outside production | not an `http(s)://` URL: problem |
 | `HOME`, `USER`, `PATH` | the process's own, handed to plugins as set | |
 

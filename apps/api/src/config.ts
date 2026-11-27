@@ -199,6 +199,8 @@ export interface ApiConfig {
   };
   /** `POLVO_SLACK_API_BASE`: the Slack plugin's API base (tests: its fake). Null: slack.com. */
   slackApiBase: string | null;
+  /** `POLVO_ELEVENLABS_API_BASE`: the Voice calls plugin's API base (dev and tests: its fake). Null: api.elevenlabs.io. */
+  elevenlabsApiBase: string | null;
   /** `POLVO_PLUGIN_STRICT=1`: a plugin's undeclared service use is refused, not only audited. */
   pluginStrict: boolean;
   /** `HOME`, `USER`, `PATH` of this process, as set (untrimmed). Null: unset. */
@@ -386,6 +388,7 @@ export function loadConfig(env: Env): ApiConfig {
       sandboxDomains: str("POLVO_SANDBOX_DOMAINS"),
     },
     slackApiBase: str("POLVO_SLACK_API_BASE"),
+    elevenlabsApiBase: str("POLVO_ELEVENLABS_API_BASE"),
     pluginStrict,
     hostEnv: { home: env.HOME ?? null, user: env.USER ?? null, path: env.PATH ?? null },
     warnings,

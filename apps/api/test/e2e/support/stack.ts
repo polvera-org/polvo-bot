@@ -172,6 +172,8 @@ export async function startStack(o: {
   dataDir: string;
   pagesPort?: number;
   slackPlugin?: Plugin;
+  /** Replaces the Voice calls plugin; null leaves it out (a test that provides the voice services itself). */
+  voicePlugin?: Plugin | null;
   clock?: { offsetMs: number };
   /** More plugins, loaded after the others (a test tool). */
   extraPlugins?: Plugin[];
@@ -205,6 +207,7 @@ async function startStackOn(o: Parameters<typeof startStack>[0], pagesPort: numb
     env,
     harnessPlugins: [fakeHarnessPlugin(fake)],
     ...(o.slackPlugin ? { slackPlugin: o.slackPlugin } : {}),
+    ...(o.voicePlugin !== undefined ? { voicePlugin: o.voicePlugin } : {}),
     ...(o.extraPlugins ? { extraPlugins: o.extraPlugins } : {}),
     ...(o.logDestination ? { logDestination: o.logDestination } : {}),
     ...(o.orchestration ? { orchestration: o.orchestration } : {}),

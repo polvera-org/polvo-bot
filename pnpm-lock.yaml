@@ -83,6 +83,9 @@ importers:
       '@polvo/plugin-cursor':
         specifier: workspace:*
         version: link:../../packages/plugins/cursor
+      '@polvo/plugin-elevenlabs':
+        specifier: workspace:*
+        version: link:../../packages/plugins/elevenlabs
       '@polvo/plugin-github':
         specifier: workspace:*
         version: link:../../packages/plugins/github

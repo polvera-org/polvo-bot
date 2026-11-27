@@ -40,6 +40,8 @@ describe("pluginHostEnv", () => {
       POLVO_CURSOR_BIN: "/x/cursor",
       POLVO_SANDBOX_DOMAINS: "a.com b.com",
       POLVO_SLACK_API_BASE: "http://127.0.0.1:9/api",
+      POLVO_ELEVENLABS_API_BASE: "http://127.0.0.1:9",
+      POLVO_VOICE_URL: "https://voice.example.com/",
       POLVO_GITHUB_API_BASE: "http://127.0.0.1:5480/api/",
       POLVO_GITHUB_GIT_BASE: "http://127.0.0.1:5480/git/",
       CREDENTIALS_MASTER_KEY: masterKey,
@@ -51,6 +53,8 @@ describe("pluginHostEnv", () => {
       POLVO_CURSOR_BIN: "/x/cursor",
       POLVO_SANDBOX_DOMAINS: "a.com b.com",
       POLVO_SLACK_API_BASE: "http://127.0.0.1:9/api",
+      POLVO_ELEVENLABS_API_BASE: "http://127.0.0.1:9",
+      POLVO_VOICE_URL: "https://voice.example.com",
       POLVO_GITHUB_API_BASE: "http://127.0.0.1:5480/api",
       POLVO_GITHUB_GIT_BASE: "http://127.0.0.1:5480/git",
     });
