@@ -18,6 +18,7 @@
   max-width: 420px;
   min-width: 0;
 }
+/* the frame both screens share with the stills: the hero's app (.demo__app) and the phone */
 .mock,
 .demo__app,
 .phone {
@@ -143,6 +144,7 @@
   flex-wrap: wrap;
   margin-top: 8px;
 }
+/* .handoffs and .handoff*: drawn only by demo/AppDemo.tsx; they stay here to keep rule order */
 /* a hand-off is tied to the message above it by one rule on the left: no box */
 .handoffs {
   display: grid;
@@ -329,6 +331,7 @@
 }
 
 /* Chat list */
+/* .inbox: drawn by scenes/stills.tsx and demo/shell.tsx, so it is shared and belongs here */
 .inbox {
   padding: 6px;
 }
