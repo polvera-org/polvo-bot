@@ -125,6 +125,25 @@ describe.skipIf(!reachable)("calls: sessions of kind call", () => {
     expect(older.map((s) => s.id)).toEqual([a1.id]);
   });
 
+  it("lists each call with its first line said and its task count, in the one query", async () => {
+    const c = await call(ada.id);
+    const quiet = await call(ada.id);
+    await child(c);
+    await child(c);
+    await withSpaceDb(S, async (db) => {
+      await appendMessage(db, { sessionId: c.id, author: { kind: "system" }, text: "not a line" });
+      await appendMessage(db, { sessionId: c.id, author: { kind: "owner", ref: "u" }, text: "First words", idempotencyKey: `call:${c.id}:line:1` });
+      await appendMessage(db, { sessionId: c.id, author: { kind: "agent", ref: ada.id }, text: "Second", idempotencyKey: `call:${c.id}:line:2` });
+    });
+    // A call with only the hang-up's transcript has no line.
+    await withSpaceDb(S, (db) =>
+      appendMessage(db, { sessionId: quiet.id, author: { kind: "agent", ref: ada.id }, text: "the transcript", idempotencyKey: `call:${quiet.id}:transcript` }),
+    );
+    const rows = await withSpaceDb(S, (db) => listCallSessions(db, { agentId: ada.id }));
+    expect(rows.find((r) => r.id === c.id)).toMatchObject({ firstLine: "First words", taskCount: 2 });
+    expect(rows.find((r) => r.id === quiet.id)).toMatchObject({ firstLine: null, taskCount: 0 });
+  });
+
   it("ends a call once: a second end changes nothing", async () => {
     const c = await call(ada.id);
     const ended = await withSpaceDb(S, (db) => endSession(db, c.id));

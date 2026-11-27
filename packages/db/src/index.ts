@@ -278,6 +278,7 @@ export const {
   moveSessionWorkspaces,
 } = spaceFns(sessions);
 export type {
+  CallSessionRow,
   SessionCreate,
   SessionPatch,
   SessionWorkspacePatch,

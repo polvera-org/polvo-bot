@@ -41,7 +41,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
 import { callOriginOf, writeUpCall } from "../../call-write-up.js";
-import { callDetailDto, callSummaryDto } from "../../dto/calls.js";
+import { callDetailDto, callRowDto } from "../../dto/calls.js";
 import { spaceOf, userOf } from "../../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../../http/errors.js";
 import { streamEvents } from "../../http/sse.js";
@@ -360,11 +360,7 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
       ...(before ? { before } : {}),
     });
     const page = rows.slice(0, q.limit);
-    const items: CallSummary[] = [];
-    for (const row of page) {
-      const d = await deps.engine.sessions.getCall(space, row.id);
-      if (d) items.push(callSummaryDto(d, { live: live.get(row.id) !== null }));
-    }
+    const items: CallSummary[] = page.map((row) => callRowDto(row, { live: live.get(row.id) !== null }));
     const last = page.at(-1);
     return { items, nextCursor: rows.length > q.limit && last ? last.createdAt.toISOString() : null };
   });

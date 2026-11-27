@@ -1,7 +1,7 @@
 // A voice call as the wire carries it (voice calls plan §8): the Calls list's rows, one call's
 // transcript and the work handed off in it, and the `call` card of the message the hang-up posts in
 // the agent's chat (`call-write-up.ts` writes it; `load.ts` draws it as a thread item).
-import type { CallDetail, Message } from "@polvo/db";
+import type { CallDetail, CallSessionRow, Message, Session } from "@polvo/db";
 import type { CallCard, CallDetailDto, CallLineDto, CallSummary, CallTaskDto, CallTaskState } from "@polvo/shared";
 
 /** The idempotency key of the transcript the hang-up posts as the call session's last message. */
@@ -53,20 +53,32 @@ export function callTasksOf(d: CallDetail): (CallTaskDto & { result: string })[]
 export const callDurationMs = (d: CallDetail, now: Date): number =>
   Math.max(0, (d.session.endedAt ?? now).getTime() - d.session.createdAt.getTime());
 
-/** A row of the Calls list. `live`: the calls routes still hold it. */
-export function callSummaryDto(d: CallDetail, o: { live: boolean }): CallSummary {
-  const first = callLinesOf(d)[0]?.text.replace(/\s+/g, " ").trim() ?? "";
+/** A row of the Calls list from the session, its first line and its task count. */
+function summaryOf(
+  session: Session,
+  o: { live: boolean; firstLine: string; taskCount: number },
+): CallSummary {
+  const first = o.firstLine.replace(/\s+/g, " ").trim();
+  const endedAt = session.endedAt;
   return {
-    id: d.session.id,
-    agentId: d.session.agentId ?? "",
-    startedAt: d.session.createdAt.toISOString(),
-    endedAt: d.session.endedAt ? d.session.endedAt.toISOString() : null,
-    durationMs: d.session.endedAt ? callDurationMs(d, d.session.endedAt) : null,
+    id: session.id,
+    agentId: session.agentId ?? "",
+    startedAt: session.createdAt.toISOString(),
+    endedAt: endedAt ? endedAt.toISOString() : null,
+    durationMs: endedAt ? Math.max(0, endedAt.getTime() - session.createdAt.getTime()) : null,
     live: o.live,
     firstWords: first.length > FIRST_WORDS_CHARS ? `${first.slice(0, FIRST_WORDS_CHARS - 1)}…` : first,
-    taskCount: d.children.length,
+    taskCount: o.taskCount,
   };
 }
+
+/** A row of the Calls list, as `listCalls` reads it (no messages loaded). `live`: the calls routes still hold it. */
+export const callRowDto = (row: CallSessionRow, o: { live: boolean }): CallSummary =>
+  summaryOf(row, { live: o.live, firstLine: row.firstLine ?? "", taskCount: row.taskCount });
+
+/** A row of the Calls list from a call read whole. `live`: the calls routes still hold it. */
+const callSummaryDto = (d: CallDetail, o: { live: boolean }): CallSummary =>
+  summaryOf(d.session, { live: o.live, firstLine: callLinesOf(d)[0]?.text ?? "", taskCount: d.children.length });
 
 /** One call: its row, every line and its tasks. */
 export function callDetailDto(d: CallDetail, o: { live: boolean }): CallDetailDto {

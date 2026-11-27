@@ -13,7 +13,7 @@ import {
   listCallSessionsWithout,
   readCallSession,
 } from "@polvo/db";
-import type { CallDetail, Session } from "@polvo/db";
+import type { CallDetail, CallSessionRow, Session } from "@polvo/db";
 
 import { EngineError, pausedError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
@@ -31,8 +31,8 @@ export interface CallListQuery {
 
 /** Voice calls as the API's calls routes read and delete them (voice design 7). */
 export interface EngineCalls {
-  /** The space's call sessions, newest first. */
-  listCalls(space: SpaceRef, q?: CallListQuery): Promise<Session[]>;
+  /** The space's call sessions, newest first, each with its first line and task count. */
+  listCalls(space: SpaceRef, q?: CallListQuery): Promise<CallSessionRow[]>;
   /** One call with its transcript and the sessions handed off from it, each with its latest run. Null: no such call. */
   getCall(space: SpaceRef, sessionId: string): Promise<CallDetail | null>;
   /** `EngineThreads.deleteCall`: the call and the sessions under it. Throws `not_found`, `busy`. */

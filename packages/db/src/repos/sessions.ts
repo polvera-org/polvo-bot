@@ -181,21 +181,42 @@ export async function listThreadSegments(db: Db, threadId: string): Promise<Sess
   return rows.map((r) => sessionRow(r, db.kind));
 }
 
+/** A row of the Calls list: the call session, its first line and how much work it handed off. */
+export interface CallSessionRow extends Session {
+  /** The first line said in the call (the owner's or the agent's), or null. */
+  firstLine: string | null;
+  /** Sessions handed off from the call. */
+  taskCount: number;
+}
+
 /**
  * A space's voice calls (sessions of kind `call`), newest first; one agent's with `agentId`.
- * `before` pages: only calls that began before it.
+ * `before` pages: only calls that began before it. One query for the page: each row's first line
+ * is one probe of `messages_session_seq_idx` (the hang-up's transcript, key
+ * `call:<id>:transcript`, is not a line), its task count one of `sessions_parent_idx`.
  */
 export async function listCallSessions(
   db: Db,
   opts: { agentId?: string; before?: Date; limit?: number } = {},
-): Promise<Session[]> {
-  const where = [sql`kind = 'call'`];
-  if (opts.agentId) where.push(sql`agent_id = ${opts.agentId}`);
-  if (opts.before) where.push(sql`created_at < ${ts.enc(opts.before, db.kind)}`);
+): Promise<CallSessionRow[]> {
+  const where = [sql`s.kind = 'call'`];
+  if (opts.agentId) where.push(sql`s.agent_id = ${opts.agentId}`);
+  if (opts.before) where.push(sql`s.created_at < ${ts.enc(opts.before, db.kind)}`);
   const rows = await db.all(sql`
-    SELECT * FROM sessions WHERE ${sql.join(where, sql` AND `)}
-    ORDER BY created_at DESC, id DESC LIMIT ${opts.limit ?? 50}`);
-  return rows.map((r) => sessionRow(r, db.kind));
+    SELECT s.*,
+      (SELECT m.text FROM messages m
+        WHERE m.session_id = s.id AND m.author_kind IN ('owner', 'agent')
+          AND (m.idempotency_key IS NULL
+            OR m.idempotency_key <> 'call:' || CAST(s.id AS TEXT) || ':transcript')
+        ORDER BY m.seq LIMIT 1) AS first_line,
+      (SELECT count(*) FROM sessions c WHERE c.parent_session_id = s.id) AS task_count
+    FROM sessions s WHERE ${sql.join(where, sql` AND `)}
+    ORDER BY s.created_at DESC, s.id DESC LIMIT ${opts.limit ?? 50}`);
+  return rows.map((r) => ({
+    ...sessionRow(r, db.kind),
+    firstLine: typeof r.first_line === "string" ? r.first_line : null,
+    taskCount: Number(r.task_count ?? 0),
+  }));
 }
 
 /**
