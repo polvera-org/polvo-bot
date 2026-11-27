@@ -136,6 +136,8 @@ export interface FolderSnapshot {
   files: readonly { path: string; bytes: number; modifiedAt: Date }[] | null;
   /** Files past `files`. */
   more: number;
+  /** The listing stopped early: there are more files than `more` counts. */
+  partial: boolean;
 }
 
 /**
@@ -179,7 +181,7 @@ export function knowledgeBlock(m: FolderSnapshot, o: { nonce?: string } = {}): s
 function folderBlock(p: { head: string; name: string; tag: string; snap: FolderSnapshot; nonce?: string }): string {
   const nonce = p.nonce ? { nonce: p.nonce } : {};
   const top = [p.head];
-  const { files, more, index } = p.snap;
+  const { files, more, partial, index } = p.snap;
   if (files) {
     top.push(
       dataBlock({
@@ -189,7 +191,8 @@ function folderBlock(p: { head: string; name: string; tag: string; snap: FolderS
         ...nonce,
       }),
     );
-    if (more > 0) top.push(`And ${more} more ${more === 1 ? "file" : "files"} not listed here.`);
+    if (partial) top.push("And more files not listed here.");
+    else if (more > 0) top.push(`And ${more} more ${more === 1 ? "file" : "files"} not listed here.`);
   }
   const parts = [top.join("\n")];
   if (index) {

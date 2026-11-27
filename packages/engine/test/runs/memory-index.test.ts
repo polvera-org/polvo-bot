@@ -42,6 +42,7 @@ const folder = (
   index: { text, truncated: false, totalLines: text.split("\n").length - 1, totalBytes: text.length, ...o },
   files,
   more,
+  partial: false,
 });
 
 /** The block with its tags' nonces taken out, to compare it whole. */
@@ -205,6 +206,9 @@ describe("the memory block in runContext", () => {
     expect(lines(5)[5]).toBe("And 5 more files not listed here.");
     expect(lines(1)[5]).toBe("And 1 more file not listed here.");
     expect(lines(0).join("\n")).not.toContain("more file");
+    // A listing that stopped early cannot count the rest.
+    const partial = nonceless(memoryBlock({ ...folder("", [file("MEMORY.md", 1)], 3), partial: true })).split("\n");
+    expect(partial[5]).toBe("And more files not listed here.");
   });
 
   it("defuses tags inside the notes and the names, so neither can close its block", () => {
@@ -307,6 +311,7 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
   let lists = 0;
   const listed: string[] = [];
   let failLists = false;
+  let partialLists = false;
 
   beforeAll(async () => {
     db = await openTestDb();
@@ -332,7 +337,8 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
           lists += 1;
           listed.push(o.dir);
           if (failLists) throw new Error("EIO: find said no");
-          return w.listMemory(o);
+          const got = await w.listMemory(o);
+          return partialLists ? { ...got, truncated: true, partial: true } : got;
         },
       }),
     });
@@ -345,6 +351,7 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     failReads = false;
     failSharedReads = false;
     failLists = false;
+    partialLists = false;
   });
 
   function keep(agent: Pick<Agent, "slug">, files: Record<string, string>): string {
@@ -566,6 +573,17 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     // 56 files: the seeded MEMORY.md and the 55 notes.
     expect(block).toContain("</memory-files-");
     expect(block).toMatch(/<\/memory-files-[0-9a-f]{16}>\nAnd 6 more files not listed here\.\n\nContents of MEMORY\.md/);
+  });
+
+  it("says the rest is not counted when the listing stopped early", async () => {
+    const agent = await t.agent({ name: "Huge folder" });
+    keep(agent, { "MEMORY.md": "# Memory\n", "notes.md": "x\n" });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    partialLists = true;
+    const { req } = await say(resuming, ref.threadId, "hello", fakeScripts.reply("hi"));
+    expect(req.context!.split("\n\n---\n\n")[1]).toMatch(
+      /<\/memory-files-[0-9a-f]{16}>\nAnd more files not listed here\.\n\nContents of MEMORY\.md/,
+    );
   });
 
   it("defuses tag-like text in file names", async () => {

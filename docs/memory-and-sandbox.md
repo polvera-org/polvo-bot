@@ -61,8 +61,9 @@ Contents of MEMORY.md, as of the start of this conversation:
 ```
 
 The list puts `MEMORY.md` first, then the most recently changed files; paths are relative to the
-folder, with the size and the modified date (UTC). At most 50 files are listed; the rest are
-counted. A missing or empty `MEMORY.md` gives the same block with an empty contents block. The
+folder, with the size and the modified date (UTC). At most 50 files are listed, chosen from every
+file in the folder; the rest are counted, or, when the listing stopped at its bound, the line says
+only that there are more. A missing or empty `MEMORY.md` gives the same block with an empty contents block. The
 block is sent only:
 
 - on the first run of a harness conversation: a new chat, `/clear`, `/compact`, a change of folder,

@@ -128,7 +128,7 @@ export function createRunMemory(d: {
       try {
         return await workspaces.listMemory({ dir, runAs: rt.runAs });
       } catch (err) {
-        if (isWorkspaceError(err, "notfound")) return { files: [], totalFiles: 0, totalBytes: 0, truncated: false };
+        if (isWorkspaceError(err, "notfound")) return { files: [], totalFiles: 0, totalBytes: 0, truncated: false, partial: false };
         throw asEngineError(err, redactor);
       }
     },

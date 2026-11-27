@@ -149,26 +149,26 @@ export function createRequestOps(
     };
     /**
      * The folder's files, listed as the run user (`listMemory`: links never followed): the index
-     * file first, then the most recently changed, the first `MEMORY_FILES_LISTED` names redacted.
-     * Null when the listing failed.
+     * file first, then the most recently changed, chosen from all the walk found, the first
+     * `MEMORY_FILES_LISTED` names redacted. Null when the listing failed.
      */
     const list = async (dir: string, first: string, failed: string) => {
       try {
-        const got = await workspaces.listMemory({ dir, runAs: p.runAs });
-        const files = [...got.files].sort(
-          (a, b) =>
-            Number(b.path === first) - Number(a.path === first) ||
-            b.modifiedAt.getTime() - a.modifiedAt.getTime() ||
-            (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
-        );
-        const shown = files.slice(0, MEMORY_FILES_LISTED);
+        const got = await workspaces.listMemory({
+          dir,
+          runAs: p.runAs,
+          maxFiles: MEMORY_FILES_LISTED,
+          order: "newest",
+          first,
+        });
         return {
-          files: shown.map((f) => ({ path: redactor.redact(f.path), bytes: f.bytes, modifiedAt: f.modifiedAt })),
-          more: Math.max(0, got.totalFiles - shown.length),
+          files: got.files.map((f) => ({ path: redactor.redact(f.path), bytes: f.bytes, modifiedAt: f.modifiedAt })),
+          more: Math.max(0, got.totalFiles - got.files.length),
+          partial: got.partial,
         };
       } catch (err) {
         warn(err, failed);
-        return { files: null, more: 0 };
+        return { files: null, more: 0, partial: false };
       }
     };
     const memoryDir = p.memoryDir;

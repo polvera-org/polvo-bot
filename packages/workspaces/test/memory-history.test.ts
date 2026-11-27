@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -207,6 +208,29 @@ describe("memory history", () => {
     await commit("settle after");
   });
 
+  test("listing newest first: the first file, then the most recent, chosen from every file found", async () => {
+    const dir = (await f.ws.ensureMemory({ root, agentSlug: "newest", gid: null })).dir;
+    const at = (name: string, iso: string) => {
+      writeFileSync(path.join(dir, name), "x");
+      utimesSync(path.join(dir, name), new Date(iso), new Date(iso));
+    };
+    // By path these come first; by time, last. MEMORY.md is the oldest of all.
+    at("0-old.md", "2026-10-02T00:00:00Z");
+    at("1-old.md", "2026-10-03T00:00:00Z");
+    at("2-old.md", "2026-10-04T00:00:00Z");
+    at("z-new.md", "2026-11-25T00:00:00Z");
+    at("y-mid.md", "2026-11-10T00:00:00Z");
+    at("MEMORY.md", "2026-10-01T00:00:00Z");
+    const byPath = await f.ws.listMemory({ dir, runAs: null, maxFiles: 2 });
+    expect(byPath.files.map((x) => x.path)).toEqual(["0-old.md", "1-old.md"]);
+    const newest = await f.ws.listMemory({ dir, runAs: null, maxFiles: 3, order: "newest", first: "MEMORY.md" });
+    expect(newest.files.map((x) => x.path)).toEqual(["MEMORY.md", "z-new.md", "y-mid.md"]);
+    expect(newest).toMatchObject({ totalFiles: 6, truncated: true, partial: false });
+    // Without that file there, just the most recent.
+    const other = await f.ws.listMemory({ dir, runAs: null, maxFiles: 2, order: "newest", first: "INDEX.md" });
+    expect(other.files.map((x) => x.path)).toEqual(["z-new.md", "y-mid.md"]);
+  });
+
   test("listing: regular files with sizes and times, no links, no other agent", async () => {
     const dir = (await f.ws.ensureMemory({ root, agentSlug: "lister", gid: null })).dir;
     writeFileSync(path.join(dir, "MEMORY.md"), "12345");
@@ -223,7 +247,7 @@ describe("memory history", () => {
       ["topics/a.md", 3],
     ]);
     expect(r.files[0]!.modifiedAt).toBeInstanceOf(Date);
-    expect(r).toMatchObject({ totalFiles: 2, totalBytes: 8, truncated: false });
+    expect(r).toMatchObject({ totalFiles: 2, totalBytes: 8, truncated: false, partial: false });
     expect(JSON.stringify(r)).not.toContain("kepler");
     const capped = await f.ws.listMemory({ dir, runAs: null, maxFiles: 1 });
     expect(capped).toMatchObject({ totalFiles: 2, totalBytes: 8, truncated: true });
