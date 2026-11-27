@@ -16,12 +16,26 @@ What is here now:
   exchange.
 
 The calls routes and the call screen (ticket 8) are in `apps/api/src/modules/calls/` and
-`apps/web/src/routes/call/`. Not here yet: real hand-offs (ticket 9: `ask_agent` answers "not
-available yet" until then).
+`apps/web/src/routes/call/`. Hand-offs (`ask_agent`) start real runs (see "Hand-offs" below).
 
 The plugin is off until the owner switches it on (`defaultEnabled: false`). It registers no tool,
 channel, step or harness, and it has no HTTP routes: the API's `apps/api/src/modules/calls/` reach
 it through the services below.
+
+## What a call costs
+
+A call spends money in two places, and Polvo records only one of them.
+
+- **The fast model, through OpenRouter.** Every turn of a call is answered by the `model` setting
+  (and `fallbackModel` when it fails) through the host's `FastModel`, with the owner's OpenRouter
+  key (a key granted to the agent, then a space-wide one, then `POLVO_OPENROUTER_API_KEY`). What
+  OpenRouter reports a turn cost is recorded as spend of kind `voice` against the agent you called
+  (a cancelled turn with no reported cost is recorded as a small estimate). It counts toward the
+  agent's week and the space's week, so their limits stop calls too, and it shows in the agent's
+  "Spending this week" on its profile.
+- **ElevenLabs' own minutes.** ElevenLabs bills the conversation itself (speech in and out, per
+  minute) to the ElevenLabs account of the `apiKey`. Polvo does not record that cost anywhere and
+  no Polvo limit applies to it: see it on the ElevenLabs dashboard.
 
 ## Settings
 
