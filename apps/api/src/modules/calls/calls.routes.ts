@@ -2,15 +2,20 @@
 // reach the Voice calls plugin (`elevenlabs`). The plugin keeps the ElevenLabs API key; nothing
 // here sees it.
 //
-//   GET  /api/calls/voices      the account's voices, for the agent editor's picker
-//   POST /api/calls             starts a call: a conversation token, the call session, the live call
-//   GET  /api/calls/:id/events  the call screen's event stream (SSE of `CallEvent`, ends after `ended`)
-//   POST /api/calls/:id/end     hang-up; a second one changes nothing
+//   GET    /api/calls/voices      the account's voices, for the agent editor's picker
+//   GET    /api/calls             the Calls list: the space's calls, newest first (`agentId`), paged
+//   POST   /api/calls             starts a call: a conversation token, the call session, the live call
+//   GET    /api/calls/:id         one call: its transcript and the work handed off in it, with states
+//   DELETE /api/calls/:id         deletes an ended call with its transcript and work
+//   GET    /api/calls/:id/events  the call screen's event stream (SSE of `CallEvent`, ends after `ended`)
+//   POST   /api/calls/:id/end     hang-up; a second one changes nothing
 //
 // A call is followed and ended only by the owner who placed it; anyone else gets the same 404 as
 // for a call that does not exist. The transcript is written by the plugin's talker as the call
 // runs (it hears both sides), not sent by the page. A call the page lost (a closed tab) is ended
-// by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls.
+// by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls. However a
+// call ends, `endLive` writes it up once (`hang-up.ts`): the transcript in the call session and in
+// the agent's chat, or nothing at all for a call nobody spoke in (its session is deleted).
 //
 // Dictation is `dictation.routes.ts`; ElevenLabs' own route is `voice.routes.ts`, on the voice
 // listener.
@@ -18,12 +23,16 @@ import { getAgent, getCurrentSegment, getPluginState, getSession, getThread } fr
 import { Audit, type Author, type SpaceRef } from "@polvo/kernel";
 import {
   MAX_LIVE_CALLS,
+  callDetailSchema,
+  callListQuery,
+  callListSchema,
   callStartInput,
   callStartSchema,
   callVoicesSchema,
   type CallEvent,
   type CallRefusal,
   type CallStarted,
+  type CallSummary,
   type CallVoice,
   type CallVoices,
 } from "@polvo/shared";
@@ -31,10 +40,12 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
+import { callDetailDto, callSummaryDto } from "../../dto/calls.js";
 import { spaceOf, userOf } from "../../http/context.js";
-import { ApiError, conflict, notFound } from "../../http/errors.js";
+import { ApiError, conflict, invalid, notFound } from "../../http/errors.js";
 import { streamEvents } from "../../http/sse.js";
 import { ELEVENLABS_PLUGIN_ID, isElevenLabsError, type ElevenLabsControlService } from "../../plugins/registry.js";
+import { writeUpCall } from "./hang-up.js";
 import { CALL_REAPER, createLiveCalls, type LiveCallEntry, type ReapReason } from "./live-calls.js";
 import { availabilityOf, controlOf, pluginErrorOf, refusal, type PluginWords } from "./voice-plugin.js";
 
@@ -56,6 +67,16 @@ const CALL_WORDS: PluginWords = {
 
 const NO_CALL = "That call was not found.";
 const idParam = z.object({ id: z.uuid() });
+
+/** Calls nobody spoke in whose session the hang-up deleted, remembered so a repeat hang-up is still fine. */
+const EMPTIED_KEPT = 200;
+
+/** `nextCursor` of the Calls list: the start time of the last call on the page. */
+function parseCallCursor(raw: string): Date {
+  const at = new Date(raw);
+  if (Number.isNaN(at.getTime())) throw invalid("That page cursor is not valid.");
+  return at;
+}
 
 const callRefusal = (reason: CallRefusal, message: string): ApiError => conflict(message, { reason });
 
@@ -140,11 +161,32 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
   const audit = (space: SpaceRef, row: { actor: Author; action: string; target: string; detail: Record<string, unknown> }) =>
     deps.kernel.services.maybe(Audit)?.write(space, row) ?? Promise.resolve();
 
-  /** Ends a live call everywhere: the plugin (its streams hear `ended`), the session, the audit row. */
+  // Calls nobody spoke in, deleted at their hang-up: call id -> the owner who placed it.
+  const emptied = new Map<string, string>();
+
+  /**
+   * Ends a live call everywhere, once: the plugin (its streams hear `ended`, and it settles the
+   * transcript), the write-up (`hang-up.ts`: the transcript in the call session and the agent's
+   * chat, then the session ends; or the session is deleted when nobody spoke), the audit row.
+   */
   async function endLive(e: LiveCallEntry, actor: Author, by: "owner" | ReapReason | "shutdown"): Promise<void> {
     if (!live.remove(e.callId)) return;
-    controlOf(deps)?.endCall(e.space, e.conversationId);
-    await deps.engine.sessions.endCall(e.space, e.callId);
+    try {
+      await controlOf(deps)?.hangUp(e.space, e.conversationId);
+    } catch (err) {
+      // The lines stored so far are written up all the same.
+      deps.log.warn({ err, callId: e.callId }, "calls: the plugin could not settle a call's transcript");
+    }
+    try {
+      const done = await writeUpCall(deps, e, new Date());
+      if (done.kind === "empty") {
+        emptied.set(e.callId, e.userId);
+        if (emptied.size > EMPTIED_KEPT) emptied.delete(emptied.keys().next().value!);
+      }
+    } catch (err) {
+      deps.log.warn({ err, callId: e.callId }, "calls: could not write up a call's transcript");
+      await deps.engine.sessions.endCall(e.space, e.callId);
+    }
     await audit(e.space, {
       actor,
       action: "call.ended",
@@ -231,7 +273,15 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
         ...(chatSummary ? { chatSummary } : {}),
       });
       conversationId = token.conversationId;
-      live.add({ space, callId: sessionId, conversationId, agentId: agent.id, userId: user.id, startedAt: Date.now() });
+      live.add({
+        space,
+        callId: sessionId,
+        conversationId,
+        agentId: agent.id,
+        userId: user.id,
+        threadId: req.body.threadId ?? null,
+        startedAt: Date.now(),
+      });
       await audit(space, {
         actor: { kind: "owner", userId: user.id },
         action: "call.started",
@@ -295,10 +345,47 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
       return reply.code(204).send();
     }
     // Not live (ended already, or this process restarted): the same answer for its owner, and the
-    // session is made sure to be ended.
+    // session is made sure to be ended. A call nobody spoke in has no session left.
     const session = await getSession(space, req.params.id);
+    if (!session && emptied.get(req.params.id) === user.id) return reply.code(204).send();
     if (session?.kind !== "call" || placedBy(session.originRef) !== user.id) throw new ApiError("not_found", NO_CALL);
     if (!session.endedAt) await deps.engine.sessions.endCall(space, session.id);
+    return reply.code(204).send();
+  });
+
+  app.get("/api/calls", { schema: { querystring: callListQuery, response: { 200: callListSchema } } }, async (req) => {
+    const space = spaceOf(req);
+    const q = req.query;
+    const before = q.before !== undefined ? parseCallCursor(q.before) : undefined;
+    const rows = await deps.engine.sessions.listCalls(space, {
+      limit: q.limit + 1,
+      ...(q.agentId ? { agentId: q.agentId } : {}),
+      ...(before ? { before } : {}),
+    });
+    const page = rows.slice(0, q.limit);
+    const items: CallSummary[] = [];
+    for (const row of page) {
+      const d = await deps.engine.sessions.getCall(space, row.id);
+      if (d) items.push(callSummaryDto(d, { live: live.get(row.id) !== null }));
+    }
+    const last = page.at(-1);
+    return { items, nextCursor: rows.length > q.limit && last ? last.createdAt.toISOString() : null };
+  });
+
+  app.get("/api/calls/:id", { schema: { params: idParam, response: { 200: callDetailSchema } } }, async (req) => {
+    const d = await deps.engine.sessions.getCall(spaceOf(req), req.params.id);
+    if (!d) throw new ApiError("not_found", NO_CALL);
+    return callDetailDto(d, { live: live.get(d.session.id) !== null });
+  });
+
+  app.delete("/api/calls/:id", { schema: { params: idParam } }, async (req, reply) => {
+    const space = spaceOf(req);
+    const d = await deps.engine.sessions.getCall(space, req.params.id);
+    if (!d) throw new ApiError("not_found", NO_CALL);
+    if (live.get(d.session.id) || !d.session.endedAt)
+      throw conflict("This call is still going. Hang up first, then delete it.", { reason: "live" });
+    // `busy` (work handed off from the call still going) is a 409 through the error handler.
+    await deps.engine.sessions.deleteCall(space, d.session.id, { by: { userId: userOf(req).id } });
     return reply.code(204).send();
   });
 }

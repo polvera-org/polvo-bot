@@ -13,7 +13,7 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addMember, getSpace, listAudit } from "@polvo/db";
+import { addMember, getSpace, listAudit, listSessionMessages } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
 import { Audit, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
@@ -28,7 +28,9 @@ import {
 import {
   MAX_LIVE_CALLS,
   agentSchema,
+  callDetailSchema,
   callEventSchema,
+  callListSchema,
   callRefusalSchema,
   callStartSchema,
   callVoicesSchema,
@@ -244,6 +246,9 @@ interface CallClient {
   startCall(input: CallStartInput): Promise<unknown>;
   endCall(callId: string, o?: { keepalive?: boolean }): Promise<void>;
   callRefusalOf(err: unknown): string | null;
+  listCalls(q?: { agentId?: string; before?: string; limit?: number }): Promise<unknown>;
+  getCall(callId: string): Promise<unknown>;
+  deleteCall(callId: string): Promise<void>;
 }
 interface ProfileClient {
   setAgentPaused(id: string, body: { paused: boolean }): Promise<unknown>;
@@ -571,6 +576,18 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
 
     await web.endCall(call.callId);
     await stream.closed;
+    // The write-up lists the work with its result, and the card names it with its child session.
+    const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+    const written = d.messages.at(-1)!.text.split("\n");
+    expect(written.slice(-2)).toEqual(["Work started in the call:", "- Open invoices: done. There are 4 open invoices."]);
+    const main = await m.composed.engine.sessions.agentThread(space, agentId);
+    const card = (await listSessionMessages(space, main.sessionId)).find(
+      (msg) => (msg.card as { kind?: string } | null)?.kind === "call",
+    )!.card;
+    expect(card).toMatchObject({ tasks: [{ title: "Open invoices", state: "done", sessionId: child.session.id }] });
+    const read = callDetailSchema.parse(await web.getCall(call.callId));
+    expect(read.tasks).toEqual([{ sessionId: child.session.id, title: "Open invoices", state: "done" }]);
+    expect(read.taskCount).toBe(1);
   });
 });
 
@@ -580,6 +597,7 @@ describe.skipIf(!reachable)("calls contract: the reaper ends a call the page lef
   let web: CallClient;
   let space: SpaceRef;
   let agentId = "";
+  let voiceKey = "";
 
   beforeAll(async () => {
     fake = await createFakeElevenLabs();
@@ -589,7 +607,7 @@ describe.skipIf(!reachable)("calls contract: the reaper ends a call the page lef
     const agents = await m.web<AgentsClient>("api/agents.ts");
     space = spaceRefOf((await getSpace(m.spaceId))!);
     agentId = agentSchema.parse(await agents.createAgent({ name: "Caller", job: "Answers the phone" })).id;
-    await callsReady({ fake, plugins, apiKey: fake.addKey() });
+    voiceKey = await callsReady({ fake, plugins, apiKey: fake.addKey() });
   });
   afterAll(async () => {
     await m?.stop();
@@ -606,7 +624,8 @@ describe.skipIf(!reachable)("calls contract: the reaper ends a call the page lef
     stream.close();
     await vi.waitFor(() => expect(control.liveCall(space, call.conversationId)).toBeNull(), { timeout: 5000 });
     await vi.waitFor(async () => {
-      expect((await m.composed.engine.sessions.getCall(space, call.callId))!.session.endedAt).not.toBeNull();
+      // Nobody spoke: the hang-up leaves nothing behind.
+      expect(await m.composed.engine.sessions.getCall(space, call.callId)).toBeNull();
       expect((await listAudit(space, { action: "call.ended", limit: 10 })).at(-1)).toMatchObject({
         target: call.callId,
         actorKind: "system",
@@ -621,5 +640,197 @@ describe.skipIf(!reachable)("calls contract: the reaper ends a call the page lef
     const call = callStartSchema.parse(await web.startCall({ agentId }));
     const control = m.composed.kernel.services.get(ElevenLabsControl);
     await vi.waitFor(() => expect(control.liveCall(space, call.conversationId)).toBeNull(), { timeout: 5000 });
+  });
+
+  it("a call the reaper ends is written up once: the transcript in the call and in the agent's main chat", async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    const talk = createFakeConversation({ send: overHttp({ url: m.voice!, key: voiceKey, conversationId: call.conversationId }) });
+    await talk.say("Remind me about the dentist");
+    await vi.waitFor(async () => expect(await m.composed.engine.sessions.getCall(space, call.callId)).toBeTruthy());
+    await vi.waitFor(async () => {
+      const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+      expect(d.session.endedAt).not.toBeNull();
+      expect(d.messages.at(-1)!.idempotencyKey).toBe(`call:${call.callId}:transcript`);
+    }, { timeout: 5000 });
+    const main = await m.composed.engine.sessions.agentThread(space, agentId);
+    const cards = (await listSessionMessages(space, main.sessionId)).filter(
+      (msg) => (msg.card as { kind?: string } | null)?.kind === "call",
+    );
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.text).toMatch(/^Call transcript: Voice call with Caller, /);
+    expect(cards[0]!.text).toContain("Owner: Remind me about the dentist");
+    // A hang-up afterwards writes nothing again.
+    await web.endCall(call.callId);
+    const again = (await listSessionMessages(space, main.sessionId)).filter(
+      (msg) => (msg.card as { kind?: string } | null)?.kind === "call",
+    );
+    expect(again).toHaveLength(1);
+  });
+});
+
+describe.skipIf(!reachable)("calls contract: the hang-up's write-up and the Calls list", () => {
+  let fake: FakeElevenLabs;
+  const fastModel = createFakeFastModel();
+  let m: Manage;
+  let web: CallClient;
+  let agents: AgentsClient;
+  let plugins: PluginsClient;
+  let space: SpaceRef;
+  let agentId = "";
+  let voiceKey = "";
+
+  beforeAll(async () => {
+    fake = await createFakeElevenLabs();
+    // The reaper looks often but ends only calls the plugin no longer has (switched off, agent deleted).
+    m = await startCallStack({ fake, fastModel, callReaper: { graceMs: 600_000, quietMs: 600_000, everyMs: 50 } });
+    web = await m.web<CallClient>("api/calls.ts");
+    plugins = await m.web<PluginsClient>("api/plugins.ts");
+    agents = await m.web<AgentsClient>("api/agents.ts");
+    space = spaceRefOf((await getSpace(m.spaceId))!);
+    agentId = agentSchema.parse(await agents.createAgent({ name: "Caller", job: "Answers the phone" })).id;
+    voiceKey = await callsReady({ fake, plugins, apiKey: fake.addKey() });
+  });
+  afterAll(async () => {
+    await m?.stop();
+    await fake?.close();
+  });
+
+  const say = async (conversationId: string, words: string, reply: string) => {
+    fastModel.push({ text: reply });
+    const talk = createFakeConversation({ send: overHttp({ url: m.voice!, key: voiceKey, conversationId }) });
+    await talk.say(words);
+  };
+  const cardsIn = async (sessionId: string) =>
+    (await listSessionMessages(space, sessionId)).filter((msg) => (msg.card as { kind?: string } | null)?.kind === "call");
+  const transcriptOf = async (threadId: string) =>
+    z.object({ items: z.array(z.looseObject({ kind: z.string() })) }).parse(
+      (await m.c.call("GET", `/api/threads/${threadId}/messages`, undefined, { "x-space-id": m.spaceId })).json,
+    ).items;
+
+  it("posts the transcript in the chat the call came from, once, with a call card; the call session ends with it", async () => {
+    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Trip" });
+    const call = callStartSchema.parse(await web.startCall({ agentId, threadId: chat.threadId }));
+    await say(call.conversationId, "Book the train to Porto", "On it.");
+    await vi.waitFor(async () => expect((await m.composed.engine.sessions.getCall(space, call.callId))!.messages).toHaveLength(2));
+    await web.endCall(call.callId);
+
+    const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+    expect(d.session.endedAt).not.toBeNull();
+    const last = d.messages.at(-1)!;
+    expect(last).toMatchObject({ authorKind: "agent", authorRef: agentId, idempotencyKey: `call:${call.callId}:transcript` });
+    const lines = last.text.split("\n");
+    expect(lines[0]).toMatch(/^Voice call with Caller, .+, \d+ s\.$/);
+    expect(lines[1]).toMatch(/^\[0:\d{2}\] Owner: Book the train to Porto$/);
+    expect(lines[2]).toMatch(/^\[0:\d{2}\] Caller: On it\.$/);
+    expect(lines).toHaveLength(3);
+
+    const cards = await cardsIn(chat.sessionId);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ authorKind: "agent", authorRef: agentId, text: `Call transcript: ${last.text}` });
+    expect(cards[0]!.card).toEqual({
+      kind: "call",
+      callSessionId: call.callId,
+      startedAt: d.session.createdAt.toISOString(),
+      durationMs: expect.any(Number) as unknown,
+      tasks: [],
+      carried: false,
+    });
+    // Not in the agent's main chat.
+    const main = await m.composed.engine.sessions.agentThread(space, agentId);
+    expect(await cardsIn(main.sessionId)).toHaveLength(0);
+    // The chat draws it as a call item.
+    const item = (await transcriptOf(chat.threadId)).find((i) => i.kind === "call");
+    expect(item).toMatchObject({ kind: "call", agentId, gone: false, card: { callSessionId: call.callId } });
+
+    // A second hang-up writes nothing twice.
+    await web.endCall(call.callId);
+    expect(await cardsIn(chat.sessionId)).toHaveLength(1);
+    expect((await m.composed.engine.sessions.getCall(space, call.callId))!.messages).toHaveLength(3);
+  });
+
+  it("a call nobody spoke in leaves nothing: its session is deleted, nothing is posted, and hanging up again is fine", async () => {
+    const main = await m.composed.engine.sessions.agentThread(space, agentId);
+    const before = (await cardsIn(main.sessionId)).length;
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    await web.endCall(call.callId);
+    expect(await m.composed.engine.sessions.getCall(space, call.callId)).toBeNull();
+    expect(await cardsIn(main.sessionId)).toHaveLength(before);
+    await web.endCall(call.callId);
+  });
+
+  it("lists calls newest first, one agent's, a page at a time; reads one; deletes an ended one but not a live one", async () => {
+    const a = callStartSchema.parse(await web.startCall({ agentId }));
+    await say(a.conversationId, "First call", "Hello once.");
+    await vi.waitFor(async () => expect((await m.composed.engine.sessions.getCall(space, a.callId))!.messages).toHaveLength(2));
+    await web.endCall(a.callId);
+    const b = callStartSchema.parse(await web.startCall({ agentId }));
+    await say(b.conversationId, "Second call, still going", "Hello twice.");
+    await vi.waitFor(async () => expect((await m.composed.engine.sessions.getCall(space, b.callId))!.messages).toHaveLength(2));
+
+    const page1 = callListSchema.parse(await web.listCalls({ agentId, limit: 1 }));
+    expect(page1.items.map((c) => c.id)).toEqual([b.callId]);
+    expect(page1.items[0]).toMatchObject({ agentId, live: true, endedAt: null, durationMs: null, firstWords: "Second call, still going", taskCount: 0 });
+    expect(page1.nextCursor).not.toBeNull();
+    const page2 = callListSchema.parse(await web.listCalls({ agentId, limit: 1, before: page1.nextCursor! }));
+    expect(page2.items.map((c) => c.id)).toEqual([a.callId]);
+    expect(page2.items[0]).toMatchObject({ live: false, firstWords: "First call" });
+    expect(page2.items[0]!.durationMs).toBeGreaterThanOrEqual(0);
+    const all = callListSchema.parse(await web.listCalls({ agentId }));
+    expect(all.items.map((c) => c.id).slice(0, 2)).toEqual([b.callId, a.callId]);
+    const other = agentSchema.parse(await agents.createAgent({ name: "Other", job: "Nobody calls" }));
+    expect(callListSchema.parse(await web.listCalls({ agentId: other.id })).items).toEqual([]);
+    expect((await refusal(web.listCalls({ before: "not a date" }))).status).toBe(400);
+
+    const one = callDetailSchema.parse(await web.getCall(a.callId));
+    expect(one.lines.map((l) => [l.speaker, l.text])).toEqual([
+      ["owner", "First call"],
+      ["agent", "Hello once."],
+    ]);
+    expect(one.tasks).toEqual([]);
+
+    const live = await refusal(web.deleteCall(b.callId));
+    expect(live.status).toBe(409);
+    expect(live.details).toEqual({ reason: "live" });
+
+    await web.deleteCall(a.callId);
+    expect((await refusal(web.getCall(a.callId))).status).toBe(404);
+    expect((await refusal(web.deleteCall(a.callId))).status).toBe(404);
+    // Its card stays in the chat, marked as gone.
+    const main = await m.composed.engine.sessions.agentThread(space, agentId);
+    const item = (await transcriptOf(main.threadId)).find(
+      (i) => i.kind === "call" && (i.card as { callSessionId?: string }).callSessionId === a.callId,
+    );
+    expect(item).toMatchObject({ gone: true });
+    await web.endCall(b.callId);
+  });
+
+  it("the agent deleted mid-call: the transcript is still written into the call, and nothing goes to a chat", async () => {
+    const gone = agentSchema.parse(await agents.createAgent({ name: "Leaver", job: "Leaves" }));
+    const call = callStartSchema.parse(await web.startCall({ agentId: gone.id }));
+    await say(call.conversationId, "Before you go", "Bye.");
+    await vi.waitFor(async () => expect((await m.composed.engine.sessions.getCall(space, call.callId))!.messages).toHaveLength(2));
+    expect((await m.c.call("DELETE", `/api/agents/${gone.id}`, undefined, { "x-space-id": m.spaceId })).status).toBeLessThan(300);
+    await vi.waitFor(async () => {
+      const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+      expect(d.session.endedAt).not.toBeNull();
+      expect(d.messages.at(-1)!.idempotencyKey).toBe(`call:${call.callId}:transcript`);
+    }, { timeout: 5000 });
+    expect((await listAudit(space, { action: "call.ended", limit: 10 })).at(-1)).toMatchObject({
+      target: call.callId,
+      detail: expect.objectContaining({ by: "gone" }) as unknown,
+    });
+  });
+
+  it("the plugin switched off mid-call: the reaper writes it up once in the agent's main chat", async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    await say(call.conversationId, "Switching off soon", "Fine.");
+    await vi.waitFor(async () => expect((await m.composed.engine.sessions.getCall(space, call.callId))!.messages).toHaveLength(2));
+    const main = await m.composed.engine.sessions.agentThread(space, agentId);
+    const before = (await cardsIn(main.sessionId)).length;
+    await plugins.updatePlugin("elevenlabs", { enabled: false });
+    await vi.waitFor(async () => expect(await cardsIn(main.sessionId)).toHaveLength(before + 1), { timeout: 5000 });
+    const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+    expect(d.session.endedAt).not.toBeNull();
+    expect(d.messages.filter((msg) => msg.idempotencyKey === `call:${call.callId}:transcript`)).toHaveLength(1);
   });
 });
