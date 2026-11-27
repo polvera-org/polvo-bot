@@ -1,5 +1,6 @@
 export * from "./route.js";
 export * from "./assist.js";
+export * from "./stream.js";
 export { DEFAULT_BASE_URL, DEFAULT_FALLBACK, DEFAULT_PRIMARY, parseFirstJsonObject, usdToMicrousd } from "./client.js";
 export type { Attempt, FetchLike } from "./client.js";
 
