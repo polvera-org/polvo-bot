@@ -184,8 +184,11 @@ describe("removeAgent", () => {
     await ready();
     const made = await env.control.ensureAgent(env.host.space, "agent-1");
     env.host.kernel.events.emit("agent.deleted", { spaceId: env.host.space.id, agentId: "agent-1" });
-    await vi.waitFor(() => expect(env.fake.agents.has(made.elevenAgentId)).toBe(false));
-    expect(Object.keys(env.data().agents as object)).toEqual([]);
+    // The record is forgotten after ElevenLabs answers the delete: wait for both.
+    await vi.waitFor(() => {
+      expect(env.fake.agents.has(made.elevenAgentId)).toBe(false);
+      expect(Object.keys((env.data().agents ?? {}) as object)).toEqual([]);
+    });
 
     const other = await env.host.openSpace();
     await env.host.kernel.disable(other.id, "elevenlabs");
