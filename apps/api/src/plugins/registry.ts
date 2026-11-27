@@ -67,6 +67,7 @@ export {
  */
 export {
   ElevenLabsControl,
+  PLUGIN_ID as ELEVENLABS_PLUGIN_ID,
   isElevenLabsError,
   type ElevenLabsControlService,
   type ElevenLabsErrorCode,

@@ -32,6 +32,7 @@ import { agentMemoryRoutes } from "./modules/agents/agent-memory.routes.js";
 import { agentProfileRoutes } from "./modules/agents/agent-profile.routes.js";
 import { agentRoutes } from "./modules/agents/agents.routes.js";
 import { automationRoutes } from "./modules/automations/automations.routes.js";
+import { callsRoutes } from "./modules/calls/calls.routes.js";
 import { dictationRoutes } from "./modules/calls/dictation.routes.js";
 import { voiceRoutes } from "./modules/calls/voice.routes.js";
 import { childrenRoutes } from "./modules/children/children.routes.js";
@@ -187,6 +188,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   githubRoutes(z, ctx);
   pushRoutes(z, ctx);
   dictationRoutes(z, ctx);
+  callsRoutes(z, ctx);
   pagesOpenRoutes(z, ctx);
 
   // Pages: the package's own routes, with its own error handler, under the guard.

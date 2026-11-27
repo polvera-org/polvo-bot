@@ -7,7 +7,8 @@ import { z } from "zod";
  * speech-to-text with its own API key, which never leaves the server. Routes: `GET` and
  * `POST /api/dictation`, in the active space.
  *
- * Calls (the call screen and its routes) will add their shapes to this file.
+ * Calls: `GET /api/calls/voices`, the account's voices for the agent editor's picker. The call
+ * screen's routes will add their shapes to this file.
  */
 
 /**
@@ -61,3 +62,30 @@ export const mediaTypeOf = (contentType: string | null | undefined): string =>
 /** Whether a content type is one {@link DICTATION_MEDIA_TYPES} takes. */
 export const isDictationType = (contentType: string | null | undefined): boolean =>
   (DICTATION_MEDIA_TYPES as readonly string[]).includes(mediaTypeOf(contentType));
+
+/**
+ * One ElevenLabs voice, for the agent editor's picker. `previewUrl`: a short public sample on
+ * ElevenLabs' CDN (HTTPS only; null when ElevenLabs gives none), played by the browser directly.
+ */
+export const callVoiceSchema = z.object({
+  voiceId: z.string(),
+  name: z.string(),
+  /** ElevenLabs' kind of voice: `premade`, `cloned`, `generated`, `professional`. */
+  category: z.string().nullable(),
+  previewUrl: z.string().nullable(),
+});
+export type CallVoice = z.infer<typeof callVoiceSchema>;
+
+/**
+ * `GET /api/calls/voices`: the account's voices, in ElevenLabs' order. `truncated`: the account has
+ * more than the plugin reads (500). `defaultVoiceId`: the plugin's Default voice setting, which an
+ * agent with no voice of its own speaks with; null when it is not set. Refused with the 409
+ * `conflict` of dictation (`details` as {@link dictationRefusalSchema}) when the plugin is off or
+ * has no key.
+ */
+export const callVoicesSchema = z.object({
+  items: z.array(callVoiceSchema),
+  truncated: z.boolean(),
+  defaultVoiceId: z.string().nullable(),
+});
+export type CallVoices = z.infer<typeof callVoicesSchema>;
