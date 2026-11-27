@@ -133,3 +133,53 @@ What the live service showed that the launcher adapter must handle:
   host, in `group_add`. The owner chose `socket_group = "60999"` instead (2026-11-27): polvo's gid
   is already the container's main group, so no extra group exists and the uid check is unchanged.
   After the change the self-test passed 15 of 15 from a client with no added socket group.
+
+## Phase 2: the same path (2026-11-27)
+
+The files: [compose.sandcrab.yaml](../../deploy/workspace/compose.sandcrab.yaml) for polvo's
+stack, the move and the way back in
+[deploy/workspace/README.md](../../deploy/workspace/README.md#same-path-for-sandcrab), and the
+phase 2 form of [server.toml](../../deploy/sandcrab/server.toml) and
+[polvo.conf](../../deploy/sandcrab/polvo.conf). Why an overlay, not a change to `compose.yaml`:
+an install without Sandcrab (a Mac, Podman, a second stack on the same host) keeps its volumes,
+and the switch is one line of `.env` (`COMPOSE_FILE`) that a plain `docker compose`, `bin/polvo`
+and `install.sh` all read. The paths are fixed in the file, not settings: another host path would
+break the rule the layout exists for.
+
+Tried on the check host (bare metal, Ubuntu 26.04, Docker 29.10, Compose 5.8), not on the live
+server: a throwaway stack (own project, ports, subnet and volumes) from the product image built at
+`4a572fb8`, run through `bin/polvo` as an install would, on SQLite. Everything it made was removed
+afterwards.
+
+| # | Check | Result |
+| --- | --- | --- |
+| 1 | `docker compose config` with the overlay | The service's two volumes are replaced by the binds (Compose merges by target); the unused external volumes drop out of the project, so a missing old volume does not block a start. `POLVO_ISOLATION` is `users` unset, `sandcrab` from the environment |
+| 2 | Healthy on named volumes, with test data written | Files of uids 60999, 61001, 61002 and 62001; a setgid `2770` folder; a hard link across `repos/` and `checkouts/`; a symlink; a 64 MB sparse file; a `user.` xattr and a POSIX ACL; a file in the harness volume |
+| 3 | `polvo backup` on volumes | ok; `data_volume=sptest_data` |
+| 4 | `cp -a` of both volume folders after `polvo stop` | A `find -printf '%U %G %m %n %y %s %T@ %p'` listing of each volume and its copy: identical (38 and 3 entries). xattrs and the ACL identical; the hard link one inode with 2 links; the sparse file still 0 blocks; `polvo.db` the same sha256. After a clean stop `db/` held `polvo.db` and its lock, no `-wal` file |
+| 5 | Healthy on the binds | `bind /var/lib/polvo`, `bind /opt/polvo-harness`, `bind /run/sandcrab-server` (read-only), no volume. `polvo doctor`: the folders, health ok, isolation self-test passed. Owners and modes inside the container as on the host |
+| 6 | `/run/sandcrab-server` under the `/run` tmpfs | Mounted after `/run` and beside `/run/polvo-tmp`; read-only (`touch` gives "Read-only file system") |
+| 7 | A socket in that folder (a stand-in server, `0660 root:60999`) | polvo's uid connects from the container. After the stand-in is stopped, its socket removed and a new one made in the same folder, the same container connects to the new one: a server restart is survived |
+| 8 | `polvo backup` on the binds | ok; `data_volume=/var/lib/polvo`, numeric owners in the archive |
+| 9 | A missing folder | `polvo start` refuses with the folder's name; a plain `docker compose up` fails with "bind source path does not exist". No empty folder is made |
+| 10 | `/run/sandcrab-server` missing at a container start (as after a reboot, before the server) | A plain `docker start` made it (`root 0755`) and started |
+| 11 | Back to the volumes as they were | Healthy; the data as at the move |
+| 12 | Folders copied back into a new volume (`cp -a /var/lib/polvo/. <volume>/`) | Listing and xattrs identical, top folder included; healthy on it |
+| 13 | systemd `ReadWritePaths=` naming a missing path | The unit fails with `226/NAMESPACE`: install the phase 2 drop-in only once the folders exist |
+
+### Not verified
+
+- **`polvo restore` of a SQLite backup.** It failed on the binds, and the same way on volumes, so
+  it is not the layout: restore.sh stages the database copy in `/var/lib/polvo/tmp/` and then
+  runs `polvo db-restore` in a one-off container, whose entrypoint removes `/var/lib/polvo/tmp`
+  at start ("An earlier image kept it in the data volume"). db-restore then finds no
+  `manifest.json` and stops; the database and data are left as they were. Until that is fixed,
+  the way back from a failed move is the untouched volumes, not a restore.
+- The move on the live server, and its length for about 5 GB: the check host's data was a few
+  MB, so its copy time says nothing.
+- A host reboot with the overlay and the Sandcrab server (the order Docker, server, polvo).
+- The Sandcrab server with the phase 2 roots: whether it starts with a root missing, and the
+  self-test with them.
+- Postgres installs with the overlay (only SQLite was run), and `install.sh` on a same-path
+  install. `install.sh` does not ship `compose.sandcrab.yaml` yet: that needs its file list, the
+  release files and the installer's tests changed together.
