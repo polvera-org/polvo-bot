@@ -206,3 +206,9 @@ docker ps -a --filter name=sandcrab-    # expect nothing
 ```
 
 The image `polvo-isolation:base` is not the service's and stays.
+
+## More than one Polvo on one server
+
+Each Polvo stack that uses the same Sandcrab server must set its own `POLVO_SANDCRAB_OWNER`. At
+start Polvo removes the sandboxes left under its owner label, so two stacks with the same label
+would remove each other's.
