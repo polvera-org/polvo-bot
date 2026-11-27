@@ -1,7 +1,8 @@
 # The workspace image
 
 One image runs polvo: the API, the web app, the engine and its proxies, and every agent run as a
-child process dropped to a pool user. The design is
+child process dropped to a pool user. With `POLVO_ISOLATION=sandcrab` the harness runs start in
+Sandcrab sandboxes beside the container instead ([Same path for Sandcrab](#same-path-for-sandcrab)). The design is
 [docs/plans/workspace-container.design.md](../../docs/plans/workspace-container.design.md)
 (sections 3, 4, 5 and the amendments in 14). `compose.yaml` runs it with its database; see
 [Run the stack](#run-the-stack). `install.sh` sets all of it up on a Mac or a Linux machine; see
@@ -288,7 +289,11 @@ passed." means runs may get the computer; "FAILED. No run gets the computer." me
 With the switch off the group is one line: `Agent's computer: off (POLVO_COMPUTER is not on).`
 Settings › Security in the app shows the same lines.
 
-Exit 0: every line passed. 1: a line failed, or the test does not apply. 2: the API did not
+With `POLVO_ISOLATION=sandcrab` it also prints a `Sandcrab:` line: the server reachable and its
+template's self-test passed, or what is wrong.
+
+Exit 0: every line passed (and the Sandcrab server is fine, when there is one). 1: a line failed,
+or the test does not apply. 2: the API did not
 answer. It asks the running API over its ops socket (`/var/lib/polvo/ops/api.sock`, the `polvo`
 user's alone), so it must run as `polvo`.
 
@@ -638,12 +643,15 @@ it nothing changes: the named volumes, `POLVO_ISOLATION=users`.
 
 Limits: Linux with rootful Docker. One stack per host can use it, since the paths are fixed; a
 development or test stack on the same host stays on volumes. `install.sh` does not ship this file
-yet: copy it into the install's folder by hand, and again after an upgrade when it changed.
+yet: copy it into the install's folder by hand, and again after an upgrade when it changed. Not
+tested: Postgres with the overlay (only SQLite has run on it), `install.sh` on a same-path install,
+and a host reboot (the order Docker, the Sandcrab server, polvo).
 
 #### The move, once
 
 A maintenance window: polvo is stopped while the volumes are copied. How long depends on the
-disk and the number of files, which step 1 prints; it has not been measured on a live install.
+disk and the number of files, which step 1 prints. Done on a live server (2026-11-27, SQLite):
+the copy kept owners, modes, hard links and extended attributes.
 The volumes are copied, never moved or changed: they stay as the way back. As root on the host,
 in the stack's folder (the one that holds `compose.yaml`, `.env` and `polvo.env`). On an install
 made by `install.sh`, the same, with `polvo stop` and `polvo start` (as the install's owner) for
@@ -751,9 +759,32 @@ again. The folders are left in place either way; remove them once you are sure
 #### Turning Sandcrab on
 
 With the overlay in place, `POLVO_ISOLATION=sandcrab` in `.env` and `docker compose up -d`; back
-with `POLVO_ISOLATION=users` (or no line). The Sandcrab server must run with polvo's folders as
-mount roots first ([deploy/sandcrab](../sandcrab/README.md#phase-2-polvos-data-folders-as-mount-roots)):
-under `sandcrab` the API does not start without it.
+with `POLVO_ISOLATION=users` (or no line) and the same command. Both ways were tried on a live
+server. The Sandcrab server must run with polvo's folders as mount roots first
+([deploy/sandcrab](../sandcrab/README.md#phase-2-polvos-data-folders-as-mount-roots)).
+
+```sh
+echo 'POLVO_ISOLATION=sandcrab' >> .env     # or change the line that is there
+docker compose up -d --wait
+docker compose logs workspace | grep 'sandcrab: harness runs start in Sandcrab sandboxes'
+docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
+#    ... Sandcrab: reachable, self-test passed (...)
+```
+
+Then each harness run starts in a sandbox of its own, and Settings › About says so. What a
+sandbox holds and what it does not wall off: [docs/security.md](../../docs/security.md#sandcrab-sandboxes-one-per-harness-run).
+
+- **No fallback.** Under `sandcrab` the API does not start when the server cannot be reached,
+  refuses polvo, is incompatible or has no passed self-test for the template; the log says what to
+  check. Switch back to `users` to run without it.
+- **Its settings** go in `polvo.env`, all optional: `POLVO_SANDCRAB_SOCKET`,
+  `POLVO_SANDCRAB_TEMPLATE`, `POLVO_SANDCRAB_OWNER` ([apps/api](../../apps/api/README.md#configuration)).
+  A second stack that uses the same Sandcrab server must set its own `POLVO_SANDCRAB_OWNER`: at
+  start and stop polvo destroys every sandbox with its owner label.
+- **A Sandcrab restart** ends the runs in flight, each with one error ("… was lost: its sandbox
+  went away …"); the next run works. Stop polvo's runs first, or pick a time with none.
+- **A polvo restart** destroys its own sandboxes; the chat shows "The app restarted while this
+  run was active".
 
 ### Settings Compose reads
 
