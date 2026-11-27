@@ -5,7 +5,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { getSpace, schemaNameForSpace } from "@polvo/db";
+import { getSpace } from "@polvo/db";
 import { runEventSchema } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
@@ -570,8 +570,9 @@ describe.skipIf(!reachable)("contract: chat", () => {
     const { agentId, threadId } = await agentWithThread("Talker");
     const { sent } = await say(threadId, "Hello", fakeScripts.reply("Hi."));
     const engine = stack.composed.engine;
-    const space = { id: spaceId, schemaName: schemaNameForSpace(spaceId) };
-    const ownerId = (await getSpace(spaceId))!.ownerUserId;
+    const row = (await getSpace(spaceId))!;
+    const space = { id: row.id, schemaName: row.schemaName, slug: row.slug, timezone: row.timezone };
+    const ownerId = row.ownerUserId;
     const { sessionId: callId } = await engine.sessions.createCall(space, { agentId, userId: ownerId });
     stack.fake.script(fakeScripts.reply("Looked into it."));
     const task = await engine.runs.start(space, { agentId, prompt: "Look into it", origin: { kind: "owner", userId: ownerId }, parentSessionId: callId });
