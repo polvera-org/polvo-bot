@@ -80,6 +80,8 @@ with code 3, "polvo could not start".
 | `DATABASE_URL` | `postgres://…`, Postgres (installs from before SQLite was the default) | see `POLVO_DB` |
 | `POLVO_PUBLIC_URL` | URL, required. Its origin is the one sign-in and CSRF check | missing or not a URL: problem |
 | `POLVO_PAGES_URL` | URL. Unset: pages are local-only | not a URL: problem |
+| `POLVO_VOICE_URL` | http(s) URL: the public address of the voice listener (ElevenLabs' `POST /v1/responses` only). Unset: the voice listener does not start | not an http(s) URL: problem |
+| `POLVO_VOICE_PORT` | whole number 0–65535 (0 picks a free port), default `4440`. Read only with `POLVO_VOICE_URL` set | problem |
 | `POLVO_ALLOWED_HOSTS` | host names, comma-separated. The hosts of the two URLs above and loopback names are always allowed | not a host name (a scheme, port or path): problem |
 | `POLVO_HOST` | default `127.0.0.1` | |
 | `POLVO_PORT` | whole number 0–65535, default `4420` | problem |
