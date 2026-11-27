@@ -88,7 +88,7 @@ steps:
     title: "Ticket 7: the `CharacterStyle` contract, `listening` and `setLevel` on the `polvo` style, the conformance test every style must pass"
     depends_on: ["character-move"]
     artifacts: ["packages/character/**"]
-    status: doing
+    status: done
 
   - id: dictation
     phase: implement
