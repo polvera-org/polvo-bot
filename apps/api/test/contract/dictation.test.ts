@@ -10,7 +10,7 @@ import {
   MAX_DICTATION_BYTES,
   dictationRefusalSchema,
   dictationResultSchema,
-  dictationStatusSchema,
+  voiceAvailabilitySchema,
 } from "@polvo/shared";
 import type { PluginPatchInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -34,7 +34,7 @@ interface PluginsClient {
 }
 
 const errorBody = z.object({ error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }) });
-const status = (v: unknown) => dictationStatusSchema.parse(v);
+const status = (v: unknown) => voiceAvailabilitySchema.parse(v);
 const recording = (type = "audio/webm;codecs=opus", bytes = 2048) => new Blob([new Uint8Array(bytes).fill(7)], { type });
 
 describe.skipIf(!reachable)("dictation contract (web client against the composed server, fake ElevenLabs)", () => {
@@ -82,7 +82,7 @@ describe.skipIf(!reachable)("dictation contract (web client against the composed
   });
 
   it("GET: off while the Voice calls plugin is off, and a recording is refused before it is read", async () => {
-    expect(status(await web.getDictationStatus())).toEqual({ available: false, reason: "off" });
+    expect(status(await web.getDictationStatus())).toEqual({ available: false, reason: "off", calls: false });
     const err = await refusal(web.transcribeRecording(recording()));
     expect(err.status).toBe(409);
     expect(err.code).toBe("conflict");
@@ -94,7 +94,7 @@ describe.skipIf(!reachable)("dictation contract (web client against the composed
 
   it("on without a key: no_api_key, said the same way at upload", async () => {
     await plugins.updatePlugin("elevenlabs", { enabled: true });
-    expect(status(await web.getDictationStatus())).toEqual({ available: false, reason: "no_api_key" });
+    expect(status(await web.getDictationStatus())).toEqual({ available: false, reason: "no_api_key", calls: false });
     const err = await refusal(web.transcribeRecording(recording()));
     expect(err.status).toBe(409);
     expect(web.dictationRefusalOf(err)).toBe("no_api_key");
@@ -104,7 +104,7 @@ describe.skipIf(!reachable)("dictation contract (web client against the composed
 
   it("with a key: available, and a recording comes back as its words, trimmed", async () => {
     await plugins.updatePlugin("elevenlabs", { secrets: { apiKey } });
-    expect(status(await web.getDictationStatus())).toEqual({ available: true });
+    expect(status(await web.getDictationStatus())).toEqual({ available: true, calls: false });
     fake.transcript = "  Book the room for Friday.  ";
     const audio = recording("audio/webm;codecs=opus", 4096);
     expect(await web.transcribeRecording(audio)).toBe("Book the room for Friday.");
@@ -197,7 +197,7 @@ describe.skipIf(!reachable)("dictation contract (web client against the composed
 
   it("off again: refused with the reason, and nothing more is sent to ElevenLabs", async () => {
     await plugins.updatePlugin("elevenlabs", { enabled: false });
-    expect(status(await web.getDictationStatus())).toEqual({ available: false, reason: "off" });
+    expect(status(await web.getDictationStatus())).toEqual({ available: false, reason: "off", calls: false });
     const before = fake.calls("POST", "/v1/speech-to-text").length;
     const off = await post(recording(), { "content-type": "audio/webm" });
     expect(off.status).toBe(409);
