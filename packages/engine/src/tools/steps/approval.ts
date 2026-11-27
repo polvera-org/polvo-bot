@@ -1,11 +1,13 @@
 // 5. Approval: always for an outward tool, and for any call estimated above the per-call cap.
 // Without an approval id the call asks for one; with one, the approval must be for this action,
-// decided yes, and unused. It is consumed here: an approval authorises one execution.
+// decided yes, and unused. It is consumed here: an approval authorises one execution. A voice
+// call's tool call cannot ask: what would need an approval is refused, never queued.
 import type { Approval, Origin } from "@polvo/kernel";
 import { PluginTimeout, guard } from "@polvo/kernel";
 import { getSpaceSettings } from "@polvo/db";
 
 import { formatMicrousd } from "../../budget/index.js";
+import { CALL_CANNOT_ASK } from "./call.js";
 import { failuresOf } from "./failures.js";
 import type { LiveCall, StepResult } from "./types.js";
 import { AUTOMATION_APPROVAL_TTL_MS, CONTINUE, refused } from "./types.js";
@@ -14,6 +16,7 @@ export async function settleApproval(s: LiveCall): Promise<StepResult> {
   const { deps, space, estimate } = s;
   const overCap = estimate > 0 && (await deps.budget.needsCallApproval(space, estimate));
   if (s.tool.effect !== "outward" && !overCap) return CONTINUE;
+  if (s.via) return refused("budget", CALL_CANNOT_ASK);
   return s.call.approvalId ? useApproval(s, s.call.approvalId) : askApproval(s);
 }
 

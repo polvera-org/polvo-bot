@@ -271,12 +271,23 @@ async function callsReady(o: { fake: FakeElevenLabs; plugins: PluginsClient; api
 }
 
 /** Calls the plugin up with the real plugin on the fake ElevenLabs and the fake fast model. */
-async function startCallStack(o: { fake: FakeElevenLabs; fastModel: FakeFastModel; callReaper?: Partial<CallReaperTimings> }) {
+async function startCallStack(o: {
+  fake: FakeElevenLabs;
+  fastModel: FakeFastModel;
+  callReaper?: Partial<CallReaperTimings>;
+  /** A fake web for `search_web`, with a fake Tavily key in the env. */
+  webFetch?: (url: string | URL, init?: RequestInit) => Promise<Response>;
+}) {
   return startManage({
     mode: "fake",
-    env: { POLVO_VOICE_URL: FAKE_VOICE_URL, POLVO_VOICE_PORT: "0" },
+    env: {
+      POLVO_VOICE_URL: FAKE_VOICE_URL,
+      POLVO_VOICE_PORT: "0",
+      ...(o.webFetch ? { POLVO_TAVILY_API_KEY: "tvly-fake-contract-key" } : {}),
+    },
     voicePlugin: createElevenLabsPlugin({ apiBase: o.fake.apiBase, fastModel: o.fastModel }),
     ...(o.callReaper ? { callReaper: o.callReaper } : {}),
+    ...(o.webFetch ? { webFetch: o.webFetch } : {}),
   });
 }
 
@@ -568,6 +579,72 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
     // Told once: the turn after does not repeat it.
     const [after] = await talk.say("Thanks.");
     expect(after!.text).toBe("Still with you.");
+
+    await web.endCall(call.callId);
+    await stream.closed;
+  });
+});
+
+describe.skipIf(!reachable)("calls contract: a read tool on a call (fake ElevenLabs, fake fast model, fake web)", () => {
+  let fake: FakeElevenLabs;
+  const searched: string[] = [];
+  const webFetch = (url: string | URL) => {
+    searched.push(String(url));
+    const body = { results: [{ title: "Espresso guide", url: "https://example.com/espresso", content: "Grind fine." }], usage: { credits: 1 } };
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+  };
+  // After the search, the fake fast model says the first title the tool returned.
+  const fastModel = createFakeFastModel({
+    reply(req) {
+      const last = req.messages.at(-1);
+      const title = last?.role === "tool" ? /"title":"([^"]+)"/.exec(last.content)?.[1] : undefined;
+      return { text: title ? `I found ${title}.` : "Still with you." };
+    },
+  });
+  let m: Manage;
+  let web: CallClient;
+  let space: SpaceRef;
+  let agentId = "";
+  let voiceKey = "";
+
+  beforeAll(async () => {
+    fake = await createFakeElevenLabs();
+    m = await startCallStack({ fake, fastModel, webFetch });
+    web = await m.web<CallClient>("api/calls.ts");
+    const plugins = await m.web<PluginsClient>("api/plugins.ts");
+    const agents = await m.web<AgentsClient>("api/agents.ts");
+    space = spaceRefOf((await getSpace(m.spaceId))!);
+    agentId = agentSchema.parse(await agents.createAgent({ name: "Caller", job: "Answers the phone" })).id;
+    voiceKey = await callsReady({ fake, plugins, apiKey: fake.addKey() });
+  });
+  afterAll(async () => {
+    await m?.stop();
+    await fake?.close();
+  });
+
+  it("a turn searches the web through the tool pipeline and says what it found, in the same turn", async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    const stream = await follow(m.api, m.spaceId, call.callId, m.c.cookie);
+    const talk = createFakeConversation({ send: overHttp({ url: m.voice!, key: voiceKey, conversationId: call.conversationId }) });
+
+    fastModel.push({ toolCalls: [{ id: "call_web", name: "search_web", arguments: { query: "espresso guide" } }] });
+    const [turn] = await talk.say("Find me an espresso guide");
+    expect(turn).toMatchObject({ text: "Let me look that up. I found Espresso guide.", done: true, functionCalls: [] });
+    // Offered beside the talker's own tools, and run by Polvo, not handed back to ElevenLabs.
+    expect(fastModel.calls.at(-2)!.tools!.map((t) => t.name)).toContain("search_web");
+    expect(searched).toHaveLength(1);
+    expect(searched[0]).toContain("tavily");
+    expect(stream.events).toContainEqual({ type: "tool", callId: "call_web", name: "search_web" });
+
+    // Audited as the agent's, from this call, for the owner on it.
+    const rows = await listAudit(space, { action: "tool.search_web", limit: 10 });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      actorKind: "agent",
+      actorRef: agentId,
+      target: call.callId,
+      detail: { ok: true, via: "call", callSessionId: call.callId },
+    });
 
     await web.endCall(call.callId);
     await stream.closed;

@@ -75,7 +75,7 @@ What `enable` gets (`SpaceContext`):
 | `space` | `{ id, schemaName, slug, timezone }` |
 | `config` | The plugin's non-secret settings for this space, defaults applied, frozen. A settings save disposes the scope and calls `enable` again; there is no change callback |
 | `secrets` | `has(slot)` and `use(slot, fn)`. The slot is the settings key of a `secret` field. The value exists only inside `fn` |
-| `services` | Services by key: `ctx.services.get(Intake)`. The engine provides the keys in [Service keys](#service-keys). Scoped: bound to this space (another space's `SpaceRef` throws `foreign_space`), no `provide`, no `approvals.decide`, no `plugin_slots` grants on `tools.invoke`. A key missing from `manifest.uses.services` is audited as `plugin.undeclared_service`, or refused with `POLVO_PLUGIN_STRICT=1` |
+| `services` | Services by key: `ctx.services.get(Intake)`. The engine provides the keys in [Service keys](#service-keys). Scoped: bound to this space (another space's `SpaceRef` throws `foreign_space`), no `provide`, no `approvals.decide`, no `plugin_slots` grants on `tools.invoke`, and `tools.invokeForCall` only for a tool whose registered effect is `read` (else `effect_refused`). A key missing from `manifest.uses.services` is audited as `plugin.undeclared_service`, or refused with `POLVO_PLUGIN_STRICT=1` |
 | `events` | The event bus, filtered to this space. A subscription ends with the scope. `emit` takes only the keys in `manifest.uses.emits` |
 | `register` | `harness`, `tool`, `channel`, `node`. Each returns a disposer; the scope disposes it too |
 | `jobs` | Kernel-owned background work: `poller(spec)` and `run(key, fn, { timeoutMs })`. Single-flight, backed off, aware of a machine that slept, stopped with the scope (`runtime/jobs.ts`) |
@@ -515,7 +515,7 @@ The seams between packages. The engine provides them; everyone else consumes the
 | Key | Interface | Used for |
 | --- | --- | --- |
 | `Runs` | `RunService` | `start`, `wait` (null = still running), `cancel` |
-| `Tools` | `ToolInvoker` | `invoke`: the only way a tool runs |
+| `Tools` | `ToolInvoker` | `invoke`: the only way a tool runs. For a voice call's talker: `readToolsFor(space, agentId)` (the agent's granted `read` tools, as model tools) and `invokeForCall(space, { tool, input, userId, agentId, callSessionId, idempotencyKey? })` (the agent's own grants, `read` only, origin the owner, no approval: what would need one is refused; an audit row and spend `voice` per call) |
 | `Approvals` | `ApprovalService` | `request`, `get`, `decide` (first decision wins), `wait` |
 | `Sessions` | `SessionService` | `post`, `routineThread`, `agentThread`, `startSegment` |
 | `Budget` | `BudgetService` | `check`, `record` (an entry may name the `agentId` whose week it counts toward) |
@@ -665,7 +665,7 @@ Options: `enable: "all" | "defaults" | string[]` (default all), `host` (contribu
 | Fake | Behaviour | Test hooks |
 | --- | --- | --- |
 | `runs` | Idempotency by key; `threadId` resolves to the thread's current segment; every run succeeds at once with summary `ok` | `started`, `cancelled`, `respond(fn)` (return null to leave a run running), `finish(runId, outcome)`, `outcome(runId)` |
-| `tools` | `add(tool)` runs a real `ToolDef` through grants, input validation, budget, approval with `confirm` and the binding, consume-once, execute, output validation and redaction. `handle(name, fn)` scripts an outcome instead | `calls`, `emitted`, `perCallCapMicrousd` |
+| `tools` | `add(tool)` runs a real `ToolDef` through grants, input validation, budget, approval with `confirm` and the binding, consume-once, execute, output validation and redaction. `handle(name, fn)` scripts an outcome instead. `readToolsFor` and `invokeForCall` use the added tools an agent lists (`agentTools`) plus every added `everyAgent` one | `calls`, `callCalls`, `emitted`, `perCallCapMicrousd`, `agentTools(agentId, names)` |
 | `approvals` | Compare-and-set decision; waiters wake | `all()`, `pending()`, `settle(id, "expired" \| "cancelled")`, `consume(id)` |
 | `sessions` | One thread per agent and per routine; `startSegment` increments the index; `post` is idempotent by key | `messages`, `segments`, `current(threadId)` |
 | `budget` | Allows everything | `refuse(cap, resetsAt?)`, `allow()`, `checks`, `recorded` |

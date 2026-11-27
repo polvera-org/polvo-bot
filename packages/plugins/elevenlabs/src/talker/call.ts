@@ -13,7 +13,7 @@
 //     completes: an interrupted reply does not drop it (the spike marked it told as it was sent).
 //     An approval the work waits on is pending the same way, until a reply that said so completes.
 import { sha256Hex } from "@polvo/base/node";
-import type { SpaceRef } from "@polvo/kernel";
+import type { FastModelTool, SpaceRef } from "@polvo/kernel";
 import type { CallEvent, CallTaskState } from "@polvo/shared";
 
 import type { LiveCall, VoiceAgent } from "../scope.js";
@@ -68,6 +68,10 @@ export interface CallState {
   done: string[];
   /** `ask_agent` answers by turn key and position. */
   answers: Map<string, Promise<string>>;
+  /** The agent's read tools offered on this call (`read-tools.ts`), resolved once when it starts. */
+  readTools: Promise<FastModelTool[]> | null;
+  /** Read tool calls run on this call, and their answers by turn key, tool and arguments. */
+  reads: { count: number; answers: Map<string, Promise<string>> };
   /** The turn being answered now. */
   attempt: CallAttempt | null;
   lastTurnKey: string | null;
@@ -86,6 +90,8 @@ export function createCallState(space: SpaceRef, live: LiveCall): CallState {
     handOffs: { counted: 0, starting: 0 },
     done: [],
     answers: new Map(),
+    readTools: null,
+    reads: { count: 0, answers: new Map() },
     attempt: null,
     lastTurnKey: null,
     listeners: new Set(),

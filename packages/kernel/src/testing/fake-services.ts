@@ -12,7 +12,7 @@ import type { EndReason } from "../points/harness.js";
 import { AUTOMATION_APPROVAL_TTL_MS } from "../points/node.js";
 import type { SegmentReason } from "../points/run-events.js";
 import type { PluginSecrets } from "../points/secrets.js";
-import type { ToolCallContext, ToolDef, ToolEmit } from "../points/tool.js";
+import { toolParameters, type ToolCallContext, type ToolDef, type ToolEmit } from "../points/tool.js";
 import { createServices } from "../runtime/services.js";
 import {
   Approvals,
@@ -28,7 +28,9 @@ import {
   type BudgetCap,
   type BudgetService,
   type CallStart,
+  type CallToolCall,
   type ChannelIntake,
+  type FastModelTool,
   type PostMessage,
   type Redactor,
   type RunOutcome,
@@ -529,6 +531,13 @@ export interface FakeTools extends ToolInvoker {
   ): void;
   /** An estimate above this needs approval even for a tool that is not outward. Default: no cap. */
   perCallCapMicrousd: number;
+  /**
+   * The tools an agent lists (`agents.allowed_tools`), for `readToolsFor` and `invokeForCall`.
+   * Every added `everyAgent` tool is granted besides, as for a real run.
+   */
+  agentTools(agentId: string, names: string[]): void;
+  /** Every `invokeForCall` with its outcome, in order (also in `calls`, as the call it became). */
+  callCalls: { space: SpaceRef; call: CallToolCall; outcome: ToolOutcome }[];
 }
 
 function createFakeTools(deps: {
@@ -540,9 +549,27 @@ function createFakeTools(deps: {
   const added = new Map<string, { tool: ToolDef; secrets: PluginSecrets }>();
   const handlers = new Map<string, Parameters<FakeTools["handle"]>[1]>();
   const done = new Map<string, ToolOutcome>();
+  const listed = new Map<string, string[]>();
   const log = createMemoryLogger();
 
-  async function run(self: FakeTools, space: SpaceRef, call: ToolCall): Promise<ToolOutcome> {
+  /** What the agent's run would be granted, of the tools added: its list, then `everyAgent` ones. */
+  function agentGrants(agentId: string): string[] {
+    const onAgent = (t: ToolDef) => !t.surface || t.surface.includes("agent");
+    const out = (listed.get(agentId) ?? []).filter((n) => {
+      const t = added.get(n)?.tool;
+      return !!t && onAgent(t);
+    });
+    for (const { tool } of added.values())
+      if (tool.everyAgent && onAgent(tool) && !out.includes(tool.name)) out.push(tool.name);
+    return out;
+  }
+
+  async function run(
+    self: FakeTools,
+    space: SpaceRef,
+    call: ToolCall,
+    forCall = false,
+  ): Promise<ToolOutcome> {
     const handler = handlers.get(call.tool);
     if (handler) return handler(call, space);
     const entry = added.get(call.tool);
@@ -592,6 +619,13 @@ function createFakeTools(deps: {
 
     let execInput: unknown = input;
     if (tool.effect === "outward" || estimate > self.perCallCapMicrousd) {
+      // A voice call cannot ask the owner: refused, never queued.
+      if (forCall)
+        return {
+          status: "refused",
+          reason: "budget",
+          message: "This would need the owner's OK, which cannot be asked on a call.",
+        };
       if (!call.approvalId) {
         const asked = (await tool.confirm?.(input, ctx)) ?? {
           action: tool.title,
@@ -671,8 +705,43 @@ function createFakeTools(deps: {
 
   const self: FakeTools = {
     calls: [],
+    callCalls: [],
     emitted: [],
     perCallCapMicrousd: Number.POSITIVE_INFINITY,
+    agentTools(agentId, names) {
+      listed.set(agentId, [...names]);
+    },
+    readToolsFor(_space, agentId) {
+      const out: FastModelTool[] = [];
+      for (const name of agentGrants(agentId)) {
+        const tool = added.get(name)!.tool;
+        if (tool.effect === "read")
+          out.push({ name, description: tool.description, parameters: toolParameters(tool) });
+      }
+      return Promise.resolve(out);
+    },
+    async invokeForCall(space, c) {
+      const tool = added.get(c.tool)?.tool;
+      const grants = agentGrants(c.agentId);
+      const call: ToolCall = {
+        tool: c.tool,
+        input: c.input,
+        origin: { kind: "owner", userId: c.userId },
+        grants: { tools: grants, credentials: [] },
+        ...(c.idempotencyKey ? { idempotencyKey: c.idempotencyKey } : {}),
+      };
+      let outcome: ToolOutcome;
+      if (!tool)
+        outcome = { status: "refused", reason: "unavailable", message: `There is no tool "${c.tool}" in this space.` };
+      else if (tool.effect !== "read")
+        outcome = { status: "refused", reason: "grant", message: `A call may use read tools only; "${c.tool}" is not one.` };
+      else if (!grants.includes(tool.name))
+        outcome = { status: "refused", reason: "grant", message: `The tool "${tool.name}" is not granted.` };
+      else outcome = await run(self, space, call, true);
+      self.calls.push({ space, call, outcome });
+      self.callCalls.push({ space, call: c, outcome });
+      return outcome;
+    },
     add(tool, opts) {
       added.set(tool.name, { tool, secrets: opts?.secrets ?? createFakeSecrets() });
     },

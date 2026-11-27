@@ -1,6 +1,7 @@
 // What the talker may do, fixed in code rather than in the prompt (voice calls plan §5): speak, call
-// the screen tools, and hand work to the agent with `ask_agent`. Nothing else is offered to the
-// model, whatever ElevenLabs sends in the request's `tools`.
+// the screen tools, hand work to the agent with `ask_agent`, and use the agent's own `read` tools
+// (`read-tools.ts`, resolved per call). Nothing else is offered to the model, whatever ElevenLabs
+// sends in the request's `tools`.
 //
 // The screen tools are the spike's (`voice/tools.json`, its client tools). They run in the page:
 // the talker hands each call back to ElevenLabs as a Responses function call, ElevenLabs runs it as
@@ -77,15 +78,25 @@ export const ASK_AGENT_TOOL: FastModelTool = {
   }),
 };
 
-/** Every tool the model is offered on a call. */
+/** The tools every call is offered; the agent's read tools come after them. */
 export const TALKER_TOOLS: readonly FastModelTool[] = [...SCREEN_TOOLS, ASK_AGENT_TOOL];
+
+/** Names the talker's own tools take: never offered again as a read tool. */
+export const TALKER_NAMES: ReadonlySet<string> = new Set(TALKER_TOOLS.map((t) => t.name));
 
 const SCREEN_NAMES = new Set(SCREEN_TOOLS.map((t) => t.name));
 
-/** Who runs a tool call: the page (through ElevenLabs), the talker (`ask_agent`), or nobody. */
-export function routeOf(name: string): "screen" | "agent" | "unknown" {
+/**
+ * Who runs a tool call: the page (through ElevenLabs), the talker (`ask_agent`), the kernel (one of
+ * the call's read tools, `read`), or nobody. A name not offered on this call is nobody's.
+ */
+export function routeOf(
+  name: string,
+  read: ReadonlySet<string> = new Set(),
+): "screen" | "agent" | "read" | "unknown" {
   if (name === ASK_AGENT) return "agent";
-  return SCREEN_NAMES.has(name) ? "screen" : "unknown";
+  if (SCREEN_NAMES.has(name)) return "screen";
+  return read.has(name) ? "read" : "unknown";
 }
 
 /** How long ElevenLabs waits for the page to answer a screen tool, as in the spike. */

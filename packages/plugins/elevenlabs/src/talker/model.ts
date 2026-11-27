@@ -6,11 +6,10 @@ import type {
   FastModelErrorCode,
   FastModelMessage,
   FastModelService,
+  FastModelTool,
   FastModelToolCall,
   SpaceRef,
 } from "@polvo/kernel";
-
-import { TALKER_TOOLS } from "./tools.js";
 
 /** The fast model a call talks with (OpenRouter id), until the owner picks another. */
 export const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017";
@@ -46,6 +45,8 @@ export async function modelRound(o: {
   agentId: string;
   settings: ModelSettings;
   messages: FastModelMessage[];
+  /** What the model is offered this round. */
+  tools: readonly FastModelTool[];
   signal: AbortSignal;
   ref: string;
   onText: (delta: string) => void;
@@ -63,7 +64,7 @@ export async function modelRound(o: {
     ...(o.settings.fallbackModel ? { fallbackModel: o.settings.fallbackModel } : {}),
     reasoning: o.settings.reasoning,
     messages: o.messages,
-    tools: [...TALKER_TOOLS],
+    tools: [...o.tools],
     signal: o.signal,
     ref: o.ref,
   });
