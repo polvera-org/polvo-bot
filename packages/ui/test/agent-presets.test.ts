@@ -26,7 +26,7 @@ describe("bundled agent presets", () => {
   it("has a preset for every bundled agent's avatar seed, and draws it", () => {
     for (const { file, seed } of seeds) {
       const preset = avatarPresetOf(seed!);
-      expect(preset, `${file}: avatarSeed "${seed}" has no preset in AgentAvatar/traits.ts`).toBeDefined();
+      expect(preset, `${file}: avatarSeed "${seed}" has no preset in packages/character/src/looks.ts`).toBeDefined();
       expect(agentAvatarSpec(seed!)).toMatchObject(POLVO_PRESETS[preset!]);
     }
   });
