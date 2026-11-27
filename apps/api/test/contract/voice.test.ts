@@ -331,10 +331,11 @@ describe.skipIf(!reachable)("contract: voice listener with the Voice calls plugi
       voicePlugin: createElevenLabsPlugin({ apiBase: elevenLabs.apiBase, fastModel }),
     });
     const c = new Client(stack.urls.api);
-    const { spaceId } = await setupOwner(c);
-    space = spaceRefOf((await getSpace(spaceId))!);
+    // A bundled first agent, so the talker reads a real agent row (its name and instructions).
+    const owner = await setupOwner(c, "core/pixel");
+    space = spaceRefOf((await getSpace(owner.spaceId))!);
+    agentId = owner.agentId!;
     expect((await c.call("PATCH", "/api/plugins/elevenlabs", { enabled: true })).status).toBe(200);
-    agentId = (await c.get<{ items: { id: string }[] }>("/api/agents")).json.items[0]!.id;
     await rotateVoiceKey({
       store: stack.composed.kernel.services.get(VoiceKeys),
       space,
@@ -364,6 +365,8 @@ describe.skipIf(!reachable)("contract: voice listener with the Voice calls plugi
     const asked = fastModel.calls.at(-1)!;
     expect(asked).toMatchObject({ spaceId: space.id, agentId });
     expect(asked.messages.at(-1)).toEqual({ role: "user", content: "Hi there" });
+    expect(asked.messages[0]).toMatchObject({ role: "system", content: expect.stringContaining("# How you speak on a call") as unknown });
+    expect(String(asked.messages[0]!.content)).not.toContain(key);
 
     await expect(talkTo("conv_not_live").say("Hi")).rejects.toThrow(/404/);
     control.endCall(space, CALL);
