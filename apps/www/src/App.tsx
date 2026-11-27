@@ -40,11 +40,12 @@ import {
   YOURS,
   type DemoStepId,
 } from "./content";
-import { AppDemo, PhoneDemo } from "./demos";
+import { AppDemo } from "./demo/AppDemo";
 import { LoopDiagram, OrgDiagram } from "./diagrams";
 import { useSeen } from "./lib/hooks";
 import { Icon } from "./lib/icons";
 import { Market } from "./market";
+import { PhoneDemo } from "./scenes/PhoneDemo";
 import {
   ApprovalMock,
   BudgetMock,

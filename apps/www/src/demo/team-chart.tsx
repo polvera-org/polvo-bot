@@ -15,14 +15,15 @@
 import { StatusPill, usePolvoMotion, type PolvoExpression } from "@polvo/ui";
 import { useState } from "react";
 
-import type { CastId } from "./cast";
-import { OFFICE } from "./content";
-import { curve, px } from "./lib/geometry";
-import { useBox } from "./lib/hooks";
-import { Icon } from "./lib/icons";
-import { Face } from "./screen/parts";
-import type { OfficeState, OfficeView } from "./lib/script";
+import type { CastId } from "../cast";
+import { OFFICE } from "../content";
+import { curve, px } from "../lib/geometry";
+import { useBox } from "../lib/hooks";
+import { Icon } from "../lib/icons";
+import { Face } from "../screen/parts";
+
 import { agentSentence, agentWord, chartLayout } from "./team-model";
+import type { OfficeState, OfficeView } from "./view";
 
 /** jsdom has no layout, and the first paint has not measured yet. */
 const FALLBACK_BOX = { width: 680, height: 536 };

@@ -3,9 +3,9 @@
  * pane of a given size, and each agent as one sentence. Pure, so it can be tested without a
  * browser, and so the chart and its list say the same.
  */
-import type { CastId } from "./cast";
-import { OFFICE, type FolderId, type ReachId } from "./content";
-import { officeTiers, type OfficeAgentView, type OfficeView } from "./lib/script";
+import type { CastId } from "../cast";
+import { OFFICE, type FolderId, type ReachId } from "../content";
+import { officeTiers, type OfficeAgentView, type OfficeView } from "./view";
 
 /* ------------------------------------------------------------------ */
 /* Layout: where everything is, from the pane's width and height       */

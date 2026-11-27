@@ -19,7 +19,7 @@ import {
 } from "@polvo/ui";
 import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { CastId } from "./cast";
+import type { CastId } from "../cast";
 import {
   DEMO,
   MOCK,
@@ -34,12 +34,13 @@ import {
   USAGE,
   type PlaceId,
   type Talk,
-} from "./content";
-import { Icon } from "./lib/icons";
-import { Composer, Face, MockHead, Thread } from "./screen/parts";
-import type { OfficeView } from "./lib/script";
+} from "../content";
+import { Icon } from "../lib/icons";
+import { Composer, Face, MockHead, Thread } from "../screen/parts";
+
 import { TeamChart } from "./team-chart";
 import { folderSentence, officeCount, reachSentence } from "./team-model";
+import type { OfficeView } from "./view";
 
 /** One row of the chat list: who, what is going on, and how it reads. */
 export interface SideRow {

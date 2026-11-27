@@ -4,8 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { DEMO_STEPS, OFFICE } from "../src/content";
-import { demoPlace, demoView, officeTiers, officeView, type OfficeView } from "../src/lib/script";
-import { TeamChart } from "../src/team-chart";
+import { TeamChart } from "../src/demo/team-chart";
 import {
   CHART_MIN,
   CHART_WIDE,
@@ -17,7 +16,8 @@ import {
   officeCount,
   reachSentence,
   type ChartSpot,
-} from "../src/team-model";
+} from "../src/demo/team-model";
+import { demoPlace, demoView, officeTiers, officeView, type OfficeView } from "../src/demo/view";
 
 const state = (view: OfficeView, who: string) => view.agents.find((a) => a.who === who)!.state;
 

@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import { DEMO, DEMO_STEPS, LOOP, ORG_STEPS, PHONE_STEPS, TEAM } from "../src/content";
+import { demoView } from "../src/demo/view";
 import { loopLayout, orgLayout } from "../src/diagrams";
 import { curve } from "../src/lib/geometry";
 import {
   ORG_ROUNDS,
   SCRIPT_START,
   beatAt,
-  demoView,
   orgView,
-  phoneView,
   reached,
   scriptNext,
   scriptSeconds,
 } from "../src/lib/script";
+import { phoneView } from "../src/scenes/phone-view";
 
 describe("a script", () => {
   it("goes step by step and starts over, counting the rounds", () => {
