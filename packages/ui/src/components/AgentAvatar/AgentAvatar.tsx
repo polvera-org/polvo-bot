@@ -3,6 +3,7 @@ import { forwardRef, useMemo, type CSSProperties, type HTMLAttributes } from "re
 
 import { cx } from "../../internal/cx.js";
 import { PolvoCharacter } from "../PolvoCharacter/PolvoCharacter.js";
+import { useCharacterStyle, useStyleLook } from "./useCharacterStyle.js";
 import {
   agentAvatarDetail,
   agentAvatarExpression,
@@ -42,6 +43,14 @@ export interface AgentAvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, 
   detail?: AgentAvatarDetail;
   /** Override what the seed draws: a preset (`"polvo"` for the main agent) or parts of a spec. */
   look?: PolvoPresetId | Partial<PolvoSpec>;
+  /**
+   * The agent's character style (`agent.characterStyle`). Null, absent or `polvo`: the octopus,
+   * as always. Another style draws its still picture (`avatar()`): no state, mood or motion. A
+   * style that loads on first use shows the octopus until it has loaded, and if it cannot.
+   */
+  characterStyle?: string | null;
+  /** That style's stored look (`agent.characterLook`); null or another style's: from the seed. */
+  characterLook?: Record<string, unknown> | null;
 }
 
 const SIZE_PX: Record<AgentAvatarSize, number> = {
@@ -70,6 +79,8 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
     mood,
     detail,
     look,
+    characterStyle,
+    characterLook,
     className,
     style,
     ...rest
@@ -91,6 +102,13 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
   const still = useMemo(
     () => (moving ? null : polvoStillFrame(spec, tier, expression)),
     [moving, spec, tier, expression],
+  );
+
+  const styled = useCharacterStyle(characterStyle);
+  const styledLook = useStyleLook(styled, characterLook, seed);
+  const picture = useMemo(
+    () => (styled && styledLook ? styled.avatar(styledLook, px) : null),
+    [styled, styledLook, px],
   );
 
   const box: CSSProperties | undefined =
@@ -116,8 +134,26 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
       data-state={state}
       data-expression={expression}
       data-mood={mood}
+      data-style={picture ? styled?.id : undefined}
     >
-      {still ? (
+      {picture ? (
+        picture.kind === "image" ? (
+          <img
+            className="polvo-agent-avatar__picture"
+            src={picture.url}
+            width={px}
+            height={px}
+            alt=""
+            draggable={false}
+          />
+        ) : (
+          // The style builds this markup from numbers and token names only.
+          <span
+            className="polvo-agent-avatar__picture"
+            dangerouslySetInnerHTML={{ __html: picture.markup }}
+          />
+        )
+      ) : still ? (
         <svg
           className="polvo-character"
           viewBox="0 0 100 100"

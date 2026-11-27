@@ -1,15 +1,19 @@
 /*
  * The character in a call, for review in a browser: `pnpm --filter @polvo/ui preview:avatars`, then
- * http://localhost:4405/voice.html (`?theme=dark` for dark). The live characters are mounted with
- * the `polvo` style's `mount`, not with React; a fake voice feeds `setLevel`.
+ * http://localhost:4405/voice.html (`?theme=dark` for dark, `?style=dither` for the portrait). The
+ * live characters are mounted with the chosen style's `mount`, not with React; a fake voice feeds
+ * `setLevel`. `dither` loads through the registry, as the app loads it (its chunk, then its mesh).
  */
 import {
   CHARACTER_STATES,
   EMOTIONS,
+  getStyle,
+  listStyles,
   polvoSpecOfLook,
   polvoStyle,
   type CharacterHandle,
   type CharacterState,
+  type CharacterStyle,
   type Emotion,
 } from "@polvo/character";
 import { StrictMode, useEffect, useRef, useState } from "react";
@@ -23,8 +27,8 @@ const LIVE_SIZES = [200, 96, 48] as const;
 const SEEDS = ["polvo", "Planner", "Scout", "quill-writer"] as const;
 const STILL_STATES = ["idle", "listening", "thinking", "talking"] as const;
 
-document.documentElement.dataset.theme =
-  new URLSearchParams(window.location.search).get("theme") === "dark" ? "dark" : "light";
+const params = new URLSearchParams(window.location.search);
+document.documentElement.dataset.theme = params.get("theme") === "dark" ? "dark" : "light";
 
 /** A made-up voice: syllables about five a second, louder and softer words, a pause now and then. */
 function fakeLevel(t: number): number {
@@ -36,6 +40,7 @@ function fakeLevel(t: number): number {
 }
 
 function Live({
+  style,
   seed,
   size,
   state,
@@ -43,6 +48,7 @@ function Live({
   voice,
   onLevel,
 }: {
+  style: CharacterStyle;
   seed: string;
   size: number;
   state: CharacterState;
@@ -54,24 +60,24 @@ function Live({
   const handle = useRef<CharacterHandle | null>(null);
 
   useEffect(() => {
-    const h = polvoStyle.mount(box.current!, polvoStyle.defaultLook(seed));
+    const h = style.mount(box.current!, style.defaultLook(seed));
     handle.current = h;
     return () => {
       h.dispose();
       handle.current = null;
     };
-  }, [seed]);
+  }, [style, seed]);
 
   useEffect(() => {
     handle.current?.setState(state);
-  }, [seed, state]);
+  }, [style, seed, state]);
 
   useEffect(() => {
     const h = handle.current;
     if (!h) return;
     if (emotion === "none") EMOTIONS.forEach((e) => h.express(e, 0));
     else h.express(emotion, 1);
-  }, [seed, emotion]);
+  }, [style, seed, emotion]);
 
   useEffect(() => {
     if (!voice) {
@@ -89,13 +95,13 @@ function Live({
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [seed, voice, onLevel]);
+  }, [style, seed, voice, onLevel]);
 
   return <div ref={box} className="voice-live" style={{ width: size, height: size }} />;
 }
 
-function Avatar({ seed, size }: { seed: string; size: number }) {
-  const source = polvoStyle.avatar(polvoStyle.defaultLook(seed), size);
+function Avatar({ style, seed, size }: { style: CharacterStyle; seed: string; size: number }) {
+  const source = style.avatar(style.defaultLook(seed), size);
   if (source.kind !== "svg") return <img src={source.url} width={size} height={size} alt="" />;
   // The markup is built by the style from numbers and token names only.
   return <span className="voice-avatar" dangerouslySetInnerHTML={{ __html: source.markup }} />;
@@ -103,6 +109,14 @@ function Avatar({ seed, size }: { seed: string; size: number }) {
 
 function App() {
   const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
+  const [styleId, setStyleId] = useState(params.get("style") ?? "polvo");
+  // The last style to land (or fail), by id: a stale one shows as loading until the new one lands.
+  const [loaded, setLoaded] = useState<{ id: string; style?: CharacterStyle; error?: string }>({
+    id: polvoStyle.id,
+    style: polvoStyle,
+  });
+  const style = loaded.id === styleId ? (loaded.style ?? null) : null;
+  const failed = loaded.id === styleId ? (loaded.error ?? null) : null;
   const [seed, setSeed] = useState<string>("polvo");
   const [state, setState] = useState<CharacterState>("listening");
   const [emotion, setEmotion] = useState<Emotion | "none">("none");
@@ -112,6 +126,21 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    let live = true;
+    getStyle(styleId).then(
+      (s) => {
+        if (live) setLoaded({ id: styleId, style: s });
+      },
+      (err: unknown) => {
+        if (live) setLoaded({ id: styleId, error: String(err) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [styleId]);
 
   return (
     <main>
@@ -126,6 +155,13 @@ function App() {
             { value: "light", label: "Light" },
             { value: "dark", label: "Dark" },
           ]}
+        />
+        <SegmentedControl
+          aria-label="Style"
+          size="sm"
+          value={styleId}
+          onValueChange={setStyleId}
+          options={listStyles().map((s) => ({ value: s.id, label: s.name }))}
         />
         <SegmentedControl
           aria-label="Agent"
@@ -156,8 +192,40 @@ function App() {
         </p>
       </header>
 
+      {style ? null : <p className="note">{failed ?? `Loading the ${styleId} style...`}</p>}
+      {style ? (
+        <StyleWalls
+          style={style}
+          seed={seed}
+          state={state}
+          emotion={emotion}
+          voice={voice}
+          onLevel={setLevel}
+        />
+      ) : null}
+    </main>
+  );
+}
+
+function StyleWalls({
+  style,
+  seed,
+  state,
+  emotion,
+  voice,
+  onLevel,
+}: {
+  style: CharacterStyle;
+  seed: string;
+  state: CharacterState;
+  emotion: Emotion | "none";
+  voice: boolean;
+  onLevel: (level: number) => void;
+}) {
+  return (
+    <>
       <section className="wall-block">
-        <h3>Live: polvoStyle.mount, no React in the character</h3>
+        <h3>Live: {style.id} style's mount, no React in the character</h3>
         <p className="note">
           Talking with the fake voice on: the mouth follows the level and closes in the pauses.
           Listening: attentive eyes, the body nearly still. Motion stops under reduce motion.
@@ -166,38 +234,48 @@ function App() {
           {LIVE_SIZES.map((size, i) => (
             <Live
               key={size}
+              style={style}
               seed={seed}
               size={size}
               state={state}
               emotion={emotion}
               voice={voice}
-              onLevel={i === 0 ? setLevel : undefined}
+              onLevel={i === 0 ? onLevel : undefined}
             />
           ))}
         </div>
       </section>
 
-      <section className="wall-block">
-        <h3>The four states as still frames (PolvoCharacter, animated off)</h3>
-        <div className="wall wall--baseline voice-row">
-          {STILL_STATES.map((s) => (
-            <figure key={s} className="voice-figure">
-              <PolvoCharacter animated={false} expression={s} spec={polvoSpecOf(seed)} size={96} />
-              <figcaption className="note">{s}</figcaption>
-            </figure>
-          ))}
-        </div>
-      </section>
+      {style.id === polvoStyle.id ? (
+        <section className="wall-block">
+          <h3>The four states as still frames (PolvoCharacter, animated off)</h3>
+          <div className="wall wall--baseline voice-row">
+            {STILL_STATES.map((s) => (
+              <figure key={s} className="voice-figure">
+                <PolvoCharacter
+                  animated={false}
+                  expression={s}
+                  spec={polvoSpecOf(seed)}
+                  size={96}
+                />
+                <figcaption className="note">{s}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <section className="wall-block">
         <h3>avatar(look, size): the still picture, no animation loop</h3>
         <div className="wall wall--baseline voice-row">
           {SEEDS.flatMap((s) =>
-            [24, 32, 48].map((size) => <Avatar key={`${s}-${size}`} seed={s} size={size} />),
+            [24, 32, 48, 64].map((size) => (
+              <Avatar key={`${s}-${size}`} style={style} seed={s} size={size} />
+            )),
           )}
         </div>
       </section>
-    </main>
+    </>
   );
 }
 

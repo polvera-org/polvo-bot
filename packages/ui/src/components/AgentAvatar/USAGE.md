@@ -24,6 +24,8 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 | `mood`     | `"neutral" \| "calm" \| "happy" \| "sleepy" \| "surprised" \| "playful"`                             | -         | while `idle` only: `happy` and `playful` smile, `sleepy` sleeps; any other state wins   |
 | `detail`   | `"tiny" \| "small" \| "mid" \| "full"`                                                               | from size | override the tier when CSS, not `size`, decides the rendered size                       |
 | `look`     | `PolvoPresetId \| Partial<PolvoSpec>`                                                                | -         | override what the seed draws: `"polvo"` for the main agent, or parts of a spec          |
+| `characterStyle` | `string \| null`                                                                              | -         | `agent.characterStyle`. Null / `polvo`: the octopus. Another style: its still `avatar()` picture (no state, mood or motion); the octopus while it loads or if it cannot |
+| `characterLook`  | `Record<string, unknown> \| null`                                                             | -         | `agent.characterLook`; null or another style's: drawn from the seed                    |
 | `...rest`  | native `<span>` attributes                                                                           | -         | `ref` forwarded; `className` merged last                                                |
 
 `state` also accepts the old names `waiting` (= `needs-you`) and `error` (= `failed`). The root keeps `data-state` as you passed it and adds `data-expression`.
@@ -98,3 +100,10 @@ const options = agents.map((a) => ({
 ```
 
 For a hero where the character is the centre of attention (it follows the pointer, it speaks), use `PolvoCharacter` with `spec={agentAvatarSpec(seed)}`.
+
+## Character styles
+
+Pass `characterStyle` (and `characterLook`) to draw an agent in the style it chose in the editor.
+Only the agent editor's preview does so today: lists, chats and cards still pass neither, so every
+agent shows as the octopus there. A lazy style (`dither`) starts loading on first use and swaps in
+when it lands.

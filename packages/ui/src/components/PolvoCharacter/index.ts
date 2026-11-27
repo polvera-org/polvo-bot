@@ -11,6 +11,26 @@ export {
   type PolvoIconProps,
   type PolvoWordmarkProps,
 } from "./PolvoLogo.js";
+// Character styles: the contract every style implements and the registry an app picks from
+// (`polvo`, and `dither`, loaded the first time it is asked for).
+export {
+  CHARACTER_STATES,
+  DEFAULT_STYLE_ID,
+  EMOTIONS,
+  getStyle,
+  isCharacterState,
+  isEmotion,
+  listStyles,
+  loadedStyle,
+  registerStyle,
+  type AvatarSource,
+  type CharacterHandle,
+  type CharacterState,
+  type CharacterStyle,
+  type Emotion,
+  type LazyCharacterStyle,
+  type Look as CharacterLook,
+} from "@polvo/character";
 export {
   PolvoMotion,
   usePolvoMotion,

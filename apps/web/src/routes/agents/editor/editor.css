@@ -230,3 +230,20 @@
 .agent-editor__sample audio {
   display: none;
 }
+
+/* Its look: the preview at avatar size beside the style picker. */
+.agent-editor__look {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--polvo-space-4);
+}
+.agent-editor__look-preview {
+  flex: none;
+}
+.agent-editor__look-pick {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: var(--polvo-space-2);
+  justify-items: start;
+}
