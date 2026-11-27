@@ -11,28 +11,15 @@
 // and curl.
 import type { Agent, Session, Workspace } from "@polvo/db";
 import { MCP_SERVER_NAME } from "@polvo/kernel";
-import { MEMORY_INDEX_MAX_LINES, SHARED_INDEX_MAX_LINES } from "@polvo/workspaces";
+import { SHARED_INDEX_MAX_LINES } from "@polvo/workspaces";
 
 import { dataBlock, handOverBlock, recordBlock } from "./record.js";
-
-/**
- * What the agent is told about its memory (agent memory design 2.2), after the folder's path.
- * Static: the index itself goes in the context of a segment's first run (`runContext`), never
- * here, so the instructions stay the same bytes across the session's runs.
- */
-export const MEMORY_LINE = [
-  "This folder is your persistent memory.",
-  "MEMORY.md in it is loaded into every new conversation, and it is the only file that is: anything you need in a later conversation must be in MEMORY.md, or in a file of the folder that a line of MEMORY.md points to.",
-  "MEMORY.md is yours. You write it, reorganise it, correct it and prune it as you learn, without asking; nobody else keeps it for you.",
-  "When the owner asks you to remember something, or you learn something a later conversation will need, put it in MEMORY.md in the same turn, or in another file of the folder with a line in MEMORY.md that points to it.",
-  "Keep MEMORY.md useful: what you need every time (who you work for and how they like things done, what you are in the middle of, rules you have tested), and one line per other file saying what is in it and when to open it.",
-  `Change a note when it stops being true, delete what you no longer need, and keep MEMORY.md under ${MEMORY_INDEX_MAX_LINES} lines.`,
-  "Write down what you worked out and could not read off the files again; do not copy what the repository already says.",
-].join(" ");
+import { SYSTEM_INSTRUCTIONS } from "./system-instructions.js";
 
 /**
  * What the agent is told about the space's shared folder (agent memory design 3.1), after its
- * path. Static like `MEMORY_LINE`: `INDEX.md` itself goes in the context (`runContext`).
+ * path. Static: `INDEX.md` itself goes in the context (`runContext`). What the agent is told about
+ * its own memory is in `instructions/system.md` (`system-instructions.ts`).
  */
 export const SHARED_LINE = [
   "Every agent of this space reads and writes it.",
@@ -91,7 +78,7 @@ export function runInstructions(p: {
   const memory = p.memoryDir
     ? `Your memory is the folder ${p.memoryDir}/ (linked into your current directory as .polvo/memory/${p.agent.slug}/; use the full path with your file tools).`
     : `Your memory is the folder .polvo/memory/${p.agent.slug}/ in your current directory.`;
-  lines.push(`${memory} ${MEMORY_LINE}`);
+  lines.push(memory);
   if (p.knowledgeDir)
     lines.push(
       `The shared folder of this space is ${p.knowledgeDir}/ (linked into your current directory as .polvo/memory/_shared/; use the full path with your file tools). ${SHARED_LINE}`,
@@ -113,7 +100,10 @@ export function runInstructions(p: {
     const web = p.computer ? null : webToolsLine(p.tools ?? []);
     if (web) lines.push(web);
   }
-  return [p.agent.instructions.trim(), lines.join("\n")].filter(Boolean).join("\n\n---\n\n");
+  // Last, and whatever the agent's own instructions say: the system instructions file.
+  return [p.agent.instructions.trim(), lines.join("\n"), SYSTEM_INSTRUCTIONS]
+    .filter(Boolean)
+    .join("\n\n---\n\n");
 }
 
 /**

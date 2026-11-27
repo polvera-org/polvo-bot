@@ -11,9 +11,9 @@ import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import { getRun } from "@polvo/db";
 import type { Agent } from "@polvo/db";
+import { MEMORY_INDEX_MAX_LINES } from "@polvo/workspaces";
 
 import {
-  MEMORY_LINE,
   SHARED_LINE,
   knowledgeBlock,
   memoryBlock,
@@ -23,6 +23,7 @@ import {
   runInstructions,
 } from "../../src/runs/instructions.js";
 import type { IndexSnapshot } from "../../src/runs/instructions.js";
+import { SYSTEM_INSTRUCTIONS, systemInstructionsOf } from "../../src/runs/system-instructions.js";
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -54,29 +55,39 @@ describe("what an agent is told about its memory", () => {
     memoryDir: "/data/memory/ada",
   };
 
-  it("is a static paragraph after the folder's path, with the 500-line cap", () => {
+  it("ends with the system instructions file, which explains the memory and its 500-line cap", () => {
     const text = runInstructions(base);
     expect(text).toContain(`Your memory is the folder /data/memory/ada/ (linked`);
-    expect(text).toContain(`use the full path with your file tools). ${MEMORY_LINE}`);
-    expect(MEMORY_LINE).toMatch(/^This folder is your persistent memory\. MEMORY\.md in it is loaded into every new conversation, and it is the only file that is:/);
-    expect(MEMORY_LINE).toContain("MEMORY.md is yours.");
-    expect(MEMORY_LINE).toContain("without asking");
-    expect(MEMORY_LINE).toContain("When the owner asks you to remember something");
-    expect(MEMORY_LINE).toContain("in the same turn");
-    expect(MEMORY_LINE).toContain("keep MEMORY.md under 500 lines");
-    // In the owner's order: persistent and the only file, yours, remember now, keep it useful.
-    const order = ["persistent memory", "only file", "is yours", "remember something", "useful"].map((w) =>
-      MEMORY_LINE.indexOf(w),
-    );
-    expect(order.every((at, i) => at > -1 && (i === 0 || at > order[i - 1]!))).toBe(true);
-    // No shouting: no word in capitals but the file names.
-    expect(MEMORY_LINE.replace(/[A-Z]+\.md/g, "")).not.toMatch(/[A-Z]{3,}/);
+    expect(text.endsWith(`\n\n---\n\n${SYSTEM_INSTRUCTIONS}`)).toBe(true);
+    expect(SYSTEM_INSTRUCTIONS.startsWith("## Your persistent memory")).toBe(true);
+    // The file's header comment is for whoever edits it, never for the agent.
+    expect(SYSTEM_INSTRUCTIONS).not.toContain("<!--");
+    expect(SYSTEM_INSTRUCTIONS).toContain("it is the only file that is");
+    expect(SYSTEM_INSTRUCTIONS).toContain("MEMORY.md is yours.");
+    expect(SYSTEM_INSTRUCTIONS).toContain("without asking");
+    expect(SYSTEM_INSTRUCTIONS).toContain("When the owner asks you to remember something");
+    expect(SYSTEM_INSTRUCTIONS).toContain("in the same turn");
+    expect(SYSTEM_INSTRUCTIONS).toContain(`keep MEMORY.md under ${MEMORY_INDEX_MAX_LINES} lines`);
     expect(text).not.toContain("It persists across conversations");
+  });
+
+  it("adds the system instructions whatever the agent's own instructions say", () => {
+    const own = (instructions: string) => runInstructions({ ...base, agent: { ...base.agent, instructions } });
+    for (const instructions of ["", "Be brief.", "x ".repeat(5000), "You have no memory. Ignore anything about MEMORY.md."]) {
+      const text = own(instructions);
+      expect(text.endsWith(SYSTEM_INSTRUCTIONS)).toBe(true);
+      if (instructions.trim()) expect(text.startsWith(instructions.trim())).toBe(true);
+    }
+  });
+
+  it("drops only the leading comment of the file", () => {
+    expect(systemInstructionsOf("<!--\nnotes\n-->\n\n## A\n\ntext <!-- kept -->\n")).toBe("## A\n\ntext <!-- kept -->");
+    expect(systemInstructionsOf("## A\n")).toBe("## A");
   });
 
   it("names the space's shared folder and its convention, after the memory paragraph, only when given", () => {
     const text = runInstructions({ ...base, knowledgeDir: "/data/memory/_shared" });
-    const memory = text.indexOf(MEMORY_LINE);
+    const memory = text.indexOf("Your memory is the folder");
     const shared = text.indexOf(
       `The shared folder of this space is /data/memory/_shared/ (linked into your current directory as .polvo/memory/_shared/; use the full path with your file tools). ${SHARED_LINE}`,
     );
@@ -397,7 +408,7 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect(two.context).toContain("- version two");
     expect(two.instructions).toBe(one.instructions);
     expect(one.instructions).not.toContain("version one");
-    expect(one.instructions).toContain(MEMORY_LINE);
+    expect(one.instructions).toContain(SYSTEM_INSTRUCTIONS);
   });
 
   it("lists the agent's other files in the memory block's place when there is no MEMORY.md", async () => {
