@@ -103,6 +103,9 @@ export function migrateSqlite(db: DatabaseSync, folder: string): number {
     for (const m of pending) {
       db.exec("BEGIN IMMEDIATE");
       try {
+        // A file that sets `PRAGMA legacy_alter_table = ON` and then fails leaves it on for this
+        // connection. Harmless: the adapter's `openFile` closes the connection on any migration
+        // error.
         db.exec(readFileSync(resolve(folder, m.file), "utf8"));
         const broken = violationsOf(db);
         if (broken.length) throw new Error(`it leaves ${describeViolations(broken)}`);
