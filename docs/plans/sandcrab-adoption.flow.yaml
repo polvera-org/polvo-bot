@@ -61,7 +61,7 @@ steps:
     title: "Move the pilot adapter out of the kernel into its own package; only it imports the SDK (lint rule); the kernel's conformance suite stays and the new package runs it; pilot design header and flow statuses corrected"
     depends_on: ["plan-approval"]
     artifacts: ["packages/launcher-sandcrab/", "packages/kernel/src/harness/", "eslint.config.js"]
-    status: doing
+    status: done
 
   - id: server-survey
     phase: implement
@@ -69,7 +69,7 @@ steps:
     title: "Server, read-only: is there a Sandcrab binary with the server command; what can be freed (merged worktrees, caches, leftover containers, images, volumes from earlier builds); a list for the owner with sizes"
     depends_on: ["plan-approval"]
     artifacts: ["docs/private/"]
-    status: doing
+    status: done
 
   - id: server-go
     phase: implement
@@ -77,7 +77,7 @@ steps:
     title: "Owner approves the clean-up list and the Sandcrab install on the server (human)"
     depends_on: ["server-survey"]
     artifacts: []
-    status: todo
+    status: done
 
   - id: service
     phase: implement
@@ -85,7 +85,7 @@ steps:
     title: "Phase 1: Sandcrab on the server as a root service, no change to polvo: binary (found or built there after the clean-up), unit, config with polvo's uid, the pool uid and gid ranges, mount roots by name; the polvo template from the base stage, pinned, 2 vCPU and 2048 MB. Self-test 15 of 15 called as polvo's uid from inside polvo's container; a sandbox as a pool uid; idle cost measured"
     depends_on: ["server-go"]
     artifacts: ["deploy/sandcrab/", "docs/research/sandcrab-service.md"]
-    status: todo
+    status: doing
 
   - id: mounts-and-forwards
     phase: implement
@@ -93,7 +93,7 @@ steps:
     title: "Adapter: mounts from launchSpecOf (the agent's memory folder and _shared as two mounts, never the memory root), each extra folder as its writable checkout plus its git mirror read-only, and a fifth refused, the harness root read-only, forwards to the tool, egress and model proxies and the test database, the space's uid and gid, labels for recovery"
     depends_on: ["adapter-package"]
     artifacts: ["packages/launcher-sandcrab/", "packages/kernel/src/harness/launch-spec.ts"]
-    status: todo
+    status: doing
 
   - id: mode-switch
     phase: implement
