@@ -178,7 +178,7 @@ steps:
     title: "Ticket 11: the scoped `tools.invoke` lets a call's request through only for tools with effect `read`; the talker gets the agent's read tools, `search_web` among them"
     depends_on: ["ask-agent"]
     artifacts: ["packages/kernel/src/runtime/scoped-services.ts", "packages/plugins/elevenlabs/src/talker/**"]
-    status: doing
+    status: done
 
   # ---- gate ----
   - id: review
