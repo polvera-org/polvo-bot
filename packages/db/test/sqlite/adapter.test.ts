@@ -99,6 +99,66 @@ describe("migrations", () => {
     db.close();
   });
 
+  it("refuse a database that already breaks a foreign key, before any pending file runs", () => {
+    const folder = join(dir, "fk-precheck");
+    mkdirSync(folder);
+    writeFileSync(
+      join(folder, "0000_base.sql"),
+      "CREATE TABLE parents (id TEXT PRIMARY KEY); CREATE TABLE kids (id TEXT, parent_id TEXT REFERENCES parents (id));",
+    );
+    const path = join(dir, "fk-precheck.db");
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA foreign_keys = ON");
+    migrateSqlite(db, folder);
+    // Edited by hand with foreign keys off: two rows point at parents that do not exist.
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("INSERT INTO kids (id, parent_id) VALUES ('k1', 'nobody'), ('k2', 'nobody')");
+    db.exec("PRAGMA foreign_keys = ON");
+    writeFileSync(join(folder, "0001_more.sql"), "CREATE TABLE later (id TEXT);");
+
+    let message = "";
+    try {
+      migrateSqlite(db, folder);
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    }
+    expect(message).toMatch(/already has 2 row\(s\) that break a foreign key \(first: kids rowid 1 → parents\)/);
+    expect(message).toContain("no migration was run");
+    // The file as SQLite names it (a temp folder may sit behind a symlink).
+    const file = (db.prepare("PRAGMA database_list").get() as { file: string }).file;
+    expect(file).toMatch(/fk-precheck\.db$/);
+    expect(message).toContain(`Back up ${file}`);
+    expect(message).toContain(`sqlite3 ${file} 'PRAGMA foreign_key_check'`);
+    // Nothing ran: still at version 1, no new table, foreign keys back on.
+    expect(schemaVersion(db)).toBe(1);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'later'").all()).toEqual([]);
+    expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+
+    // Once the rows are fixed, the pending file runs.
+    db.exec("DELETE FROM kids");
+    expect(migrateSqlite(db, folder)).toBe(1);
+    db.close();
+  });
+
+  it("roll back a file that leaves a broken foreign key, and name the row", () => {
+    const folder = join(dir, "fk-after");
+    mkdirSync(folder);
+    writeFileSync(
+      join(folder, "0000_base.sql"),
+      "CREATE TABLE parents (id TEXT PRIMARY KEY); CREATE TABLE kids (id TEXT, parent_id TEXT REFERENCES parents (id));",
+    );
+    writeFileSync(join(folder, "0001_bad.sql"), "INSERT INTO kids (id, parent_id) VALUES ('k1', 'nobody');");
+    const db = new DatabaseSync(":memory:");
+    db.exec("PRAGMA foreign_keys = ON");
+    expect(() => migrateSqlite(db, folder)).toThrow(
+      /sqlite migration 0001_bad\.sql failed: it leaves 1 row\(s\) that break a foreign key \(first: kids rowid 1 → parents\)/,
+    );
+    expect(schemaVersion(db)).toBe(1);
+    expect(db.prepare("SELECT count(*) AS n FROM kids").get()).toEqual({ n: 0 });
+    expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    db.close();
+  });
+
   it("space 0006 rebuilds `sessions` for kind `call` and keeps every row that references it", () => {
     // A space at 0005 with a chat, its helper and their transcript, then migrated to 0006.
     const folder = join(dir, "upto-0005");
