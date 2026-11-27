@@ -1,6 +1,6 @@
 /*
- * The landing page: its providers and the list of its sections, top to bottom. The sections are
- * in page/sections.tsx. Every word is in content.ts.
+ * The landing page: its providers and the list of its sections, top to bottom. The first fold is
+ * page/Hero.tsx; the other sections are in page/sections.tsx. Every word is in content.ts.
  */
 import { PolvoMotion, ThemeProvider } from "@polvo/ui";
 import { useEffect, useState } from "react";
@@ -8,11 +8,11 @@ import { useEffect, useState } from "react";
 import { CONTROLS } from "./content";
 import { prefersReducedMotion, usePageTheme } from "./lib/theme";
 import { Footer } from "./page/Footer";
+import { Hero } from "./page/Hero";
 import {
   Bill,
   Closing,
   Connections,
-  Hero,
   Limits,
   Loop,
   Ok,
