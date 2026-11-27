@@ -1,6 +1,6 @@
 // One ElevenLabs agent per Polvo agent (voice calls plan §10): created once, sent again only when
 // what it would be sent changed, deleted with the agent. And the exact config ElevenLabs gets.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { isElevenLabsError, screenClientTools } from "../src/index.js";
 import { FAKE_VOICE_URL } from "../src/testing/index.js";
@@ -178,5 +178,20 @@ describe("removeAgent", () => {
     env.fake.failNext("DELETE", "/v1/convai/agents", 500);
     expect(await codeOf(env.control.removeAgent(env.host.space, "agent-2"))).toBe("upstream");
     expect(Object.keys(env.data().agents as object)).toEqual(["agent-2"]);
+  });
+
+  it("runs when the host says a Polvo agent was deleted, and only where the plugin is on", async () => {
+    await ready();
+    const made = await env.control.ensureAgent(env.host.space, "agent-1");
+    env.host.kernel.events.emit("agent.deleted", { spaceId: env.host.space.id, agentId: "agent-1" });
+    await vi.waitFor(() => expect(env.fake.agents.has(made.elevenAgentId)).toBe(false));
+    expect(Object.keys(env.data().agents as object)).toEqual([]);
+
+    const other = await env.host.openSpace();
+    await env.host.kernel.disable(other.id, "elevenlabs");
+    const before = env.fake.calls("DELETE", "/v1/convai/agents").length;
+    env.host.kernel.events.emit("agent.deleted", { spaceId: other.id, agentId: "agent-2" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(env.fake.calls("DELETE", "/v1/convai/agents")).toHaveLength(before);
   });
 });
