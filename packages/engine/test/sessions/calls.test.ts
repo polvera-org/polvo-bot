@@ -92,6 +92,19 @@ describe.skipIf(!reachable)("calls as sessions", () => {
     });
   });
 
+  it("keeps the chat a call was placed from in the session's origin, not as its thread", async () => {
+    const agent = await t.agent();
+    const chat = await t.engine.threads.create(t.space, agent.id, { title: "Trip" });
+    const { sessionId } = await t.engine.sessions.createCall(t.space, {
+      agentId: agent.id,
+      userId: t.ownerId,
+      threadId: chat.threadId,
+    });
+    const s = await getSession(t.space, sessionId);
+    expect(s?.threadId).toBeNull();
+    expect(s?.originRef).toEqual({ kind: "owner", userId: t.ownerId, threadId: chat.threadId });
+  });
+
   it("refuses a call with an agent that is gone or paused", async () => {
     const gone = await t.agent();
     await deleteAgent(t.space, gone.id);

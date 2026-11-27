@@ -64,6 +64,7 @@ import { createApp, createVoiceApp } from "./app.js";
 import type { App, CreateAppOptions } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
+import { writeUpLeftCalls } from "./call-write-up.js";
 import { harnessBuildPath } from "./compose/build-path.js";
 import { autoInstallHarnesses, createHarnessProbe, createHarnessServices } from "./compose/harness.js";
 import { dbPluginStore } from "./compose/plugin-store.js";
@@ -501,11 +502,12 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // Every active space, recovered, then the scheduler. One space that cannot open is kept degraded.
   const active = (await listSpaces()).map(spaceRefOf);
   await spaces.openAll(active);
-  // No voice call outlives the process: a call session still open was cut off by the restart.
+  // No voice call outlives the process: a call session still open was cut off by the restart, and
+  // any call the last process did not write up is written up now (`call-write-up.ts`).
   for (const space of active)
-    await engine.sessions
-      .endOpenCalls(space)
-      .catch((err: unknown) => log.warn({ err, spaceId: space.id }, "could not end the calls a restart cut off"));
+    await writeUpLeftCalls(deps, space).catch((err: unknown) =>
+      log.warn({ err, spaceId: space.id }, "could not end or write up the calls a restart cut off"),
+    );
   await pages.reconcile(active);
   automations.start();
 

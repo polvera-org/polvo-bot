@@ -14,7 +14,7 @@
 // for a call that does not exist. The transcript is written by the plugin's talker as the call
 // runs (it hears both sides), not sent by the page. A call the page lost (a closed tab) is ended
 // by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls. However a
-// call ends, `endLive` writes it up once (`hang-up.ts`): the transcript in the call session and in
+// call ends, `endLive` writes it up once (`call-write-up.ts`): the transcript in the call session and in
 // the agent's chat, or nothing at all for a call nobody spoke in (its session is deleted).
 //
 // Dictation is `dictation.routes.ts`; ElevenLabs' own route is `voice.routes.ts`, on the voice
@@ -40,12 +40,12 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
+import { callOriginOf, writeUpCall } from "../../call-write-up.js";
 import { callDetailDto, callSummaryDto } from "../../dto/calls.js";
 import { spaceOf, userOf } from "../../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../../http/errors.js";
 import { streamEvents } from "../../http/sse.js";
 import { ELEVENLABS_PLUGIN_ID, isElevenLabsError, type ElevenLabsControlService } from "../../plugins/registry.js";
-import { writeUpCall } from "./hang-up.js";
 import { CALL_REAPER, createLiveCalls, type LiveCallEntry, type ReapReason } from "./live-calls.js";
 import { availabilityOf, controlOf, pluginErrorOf, refusal, type PluginWords } from "./voice-plugin.js";
 
@@ -150,12 +150,6 @@ function startErrorOf(err: unknown): unknown {
   return pluginErrorOf(err, CALL_WORDS) ?? err;
 }
 
-/** The owner a call session was placed by, from its origin. */
-function placedBy(originRef: unknown): string | null {
-  const parsed = z.object({ userId: z.string() }).safeParse(originRef);
-  return parsed.success ? parsed.data.userId : null;
-}
-
 export function callsRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps } = ctx;
   const audit = (space: SpaceRef, row: { actor: Author; action: string; target: string; detail: Record<string, unknown> }) =>
@@ -166,7 +160,7 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
 
   /**
    * Ends a live call everywhere, once: the plugin (its streams hear `ended`, and it settles the
-   * transcript), the write-up (`hang-up.ts`: the transcript in the call session and the agent's
+   * transcript), the write-up (`call-write-up.ts`: the transcript in the call session and the agent's
    * chat, then the session ends; or the session is deleted when nobody spoke), the audit row.
    */
   async function endLive(e: LiveCallEntry, actor: Author, by: "owner" | ReapReason | "shutdown"): Promise<void> {
@@ -264,7 +258,10 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
       } catch (err) {
         throw startErrorOf(err);
       }
-      sessionId = (await deps.engine.sessions.createCall(space, { agentId: agent.id, userId: user.id })).sessionId;
+      // The chat goes into the session's origin too: the write-up finds it there after a restart.
+      sessionId = (
+        await deps.engine.sessions.createCall(space, { agentId: agent.id, userId: user.id, threadId: req.body.threadId ?? null })
+      ).sessionId;
       control.registerCall(space, {
         conversationId: token.conversationId,
         agentId: agent.id,
@@ -348,7 +345,7 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
     // session is made sure to be ended. A call nobody spoke in has no session left.
     const session = await getSession(space, req.params.id);
     if (!session && emptied.get(req.params.id) === user.id) return reply.code(204).send();
-    if (session?.kind !== "call" || placedBy(session.originRef) !== user.id) throw new ApiError("not_found", NO_CALL);
+    if (session?.kind !== "call" || callOriginOf(session)?.userId !== user.id) throw new ApiError("not_found", NO_CALL);
     if (!session.endedAt) await deps.engine.sessions.endCall(space, session.id);
     return reply.code(204).send();
   });

@@ -13,7 +13,7 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addMember, getSpace, listAudit, listSessionMessages } from "@polvo/db";
+import { addMember, getSession, getSpace, listAudit, listSessionMessages } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
 import { Audit, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
@@ -787,6 +787,8 @@ describe.skipIf(!reachable)("calls contract: the hang-up's write-up and the Call
   it("posts the transcript in the chat the call came from, once, with a call card; the call session ends with it", async () => {
     const chat = await m.composed.engine.threads.create(space, agentId, { title: "Trip" });
     const call = callStartSchema.parse(await web.startCall({ agentId, threadId: chat.threadId }));
+    // The chat it came from is kept in the call session's origin: a restart's write-up reads it there.
+    expect((await getSession(space, call.callId))!.originRef).toMatchObject({ userId: expect.any(String) as unknown, threadId: chat.threadId });
     await say(call.conversationId, "Book the train to Porto", "On it.");
     await vi.waitFor(async () => expect((await m.composed.engine.sessions.getCall(space, call.callId))!.messages).toHaveLength(2));
     await web.endCall(call.callId);

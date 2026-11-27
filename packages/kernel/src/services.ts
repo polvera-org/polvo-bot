@@ -262,6 +262,11 @@ export interface CallStart {
   agentId: string;
   /** The signed-in owner who placed the call: the session's origin. */
   userId: string;
+  /**
+   * The chat the call was placed from, kept in the session's origin with the owner, so the
+   * hang-up's write-up finds it after a restart too. Absent or null: the agent's main chat.
+   */
+  threadId?: string | null;
 }
 
 export interface SessionService {
