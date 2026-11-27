@@ -20,6 +20,7 @@ export {
   type HostEndpoint,
   type LaunchExit,
   type LaunchFolder,
+  type LaunchFolderRole,
   type LaunchHandle,
   type LaunchIdentity,
   type LaunchNetwork,

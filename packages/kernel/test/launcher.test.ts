@@ -506,6 +506,28 @@ describe("launchSpecOf", () => {
     for (const f of launchSpecOf(req, prepared(["/opt/cli"]), { stdin: "end" }).folders!) expect(f.mode).toBe("rw");
   });
 
+  it("says what each folder is, and declares the checkouts' mirrors read-only", () => {
+    const req = request({
+      extraDirs: ["/srv/checkouts/s1--w2"],
+      memoryDir: "/srv/memory/ada",
+      knowledgeDir: "/srv/memory/_shared",
+      stateDir: "/srv/harness-state",
+      mirrorDirs: ["/srv/repos/w1.git", "/srv/repos/w2.git"],
+    });
+    const folders = launchSpecOf(req, prepared(["/opt/cli"]), { stdin: "end" }).folders!;
+    expect(folders).toEqual([
+      { path: req.workdir, mode: "rw", role: "workdir" },
+      { path: "/srv/checkouts/s1--w2", mode: "rw", role: "extra" },
+      { path: "/srv/memory/ada", mode: "rw", role: "memory" },
+      { path: "/srv/memory/_shared", mode: "rw", role: "shared" },
+      { path: req.home, mode: "rw", role: "home" },
+      { path: req.runDir, mode: "rw", role: "run" },
+      { path: "/srv/harness-state", mode: "rw", role: "state" },
+      { path: "/srv/repos/w1.git", mode: "ro", role: "mirror" },
+      { path: "/srv/repos/w2.git", mode: "ro", role: "mirror" },
+    ]);
+  });
+
   it("declares exactly the loopback ports it was told to use; open in development, with no proxy", () => {
     const req = request({
       mcp: { name: "polvo", url: "http://127.0.0.1:4421/mcp", token: "t", tools: [] },
@@ -519,6 +541,29 @@ describe("launchSpecOf", () => {
     expect(launchSpecOf(req, prepared(["/opt/cli"], {}), { stdin: "end" }).network).toEqual({ kind: "open" });
     // A host that is not loopback is never an endpoint.
     expect(launchNetworkOf(env, ["https://api.example.com/v1"])).toEqual({ kind: "endpoints", endpoints: [{ port: 4422 }] });
+  });
+
+  it("declares the test database's port; a Postgres URL without one means 5432", () => {
+    const env = { HTTPS_PROXY: "http://127.0.0.1:4422", POLVO_TEST_DATABASE_URL: "postgres://r:p@127.0.0.1:5442/run_1" };
+    expect(launchSpecOf(request(), prepared(["/opt/cli"], env), { stdin: "end" }).network).toEqual({
+      kind: "endpoints",
+      endpoints: [{ port: 4422 }, { port: 5442 }],
+    });
+    const bare = { ...env, POLVO_TEST_DATABASE_URL: "postgresql://r:p@localhost/run_1" };
+    expect(launchSpecOf(request(), prepared(["/opt/cli"], bare), { stdin: "end" }).network).toEqual({
+      kind: "endpoints",
+      endpoints: [{ port: 4422 }, { port: 5432 }],
+    });
+  });
+
+  it("never declares an open network for a run user: no proxy means its loopback URLs only", () => {
+    const runAs = { uid: 61001, gid: 61001 };
+    const mcp = { name: "polvo" as const, url: "http://127.0.0.1:4421/mcp", token: "t", tools: [] };
+    expect(launchSpecOf(request({ runAs, mcp }), prepared(["/opt/cli"], {}), { stdin: "end" }).network).toEqual({
+      kind: "endpoints",
+      endpoints: [{ port: 4421 }],
+    });
+    expect(launchSpecOf(request({ runAs }), prepared(["/opt/cli"], {}), { stdin: "end" }).network).toEqual({ kind: "none" });
   });
 });
 

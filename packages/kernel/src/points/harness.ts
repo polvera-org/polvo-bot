@@ -246,6 +246,12 @@ export interface RunRequest {
    * a harness with `capabilities.extraDirs`; an adapter allows each exactly like `workdir`.
    */
   extraDirs?: string[];
+  /**
+   * The git mirrors of `workdir` and of each extra folder (absolute, real paths, under the space's
+   * repos root), whose objects those checkouts borrow (`git clone --shared`). Read-only for the run.
+   * An adapter has nothing to do with them; a sandbox launcher mounts them so git works inside.
+   */
+  mirrorDirs?: string[];
   /** Private per-run directory for config files. Whatever `prepare` writes there is removed by `cleanup`. */
   runDir: string;
   /**

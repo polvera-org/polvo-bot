@@ -38,10 +38,23 @@ export function groupOf(as: LaunchIdentity): string | null {
   return as.group ?? (as.runAs ? `uid:${as.runAs.uid}` : null);
 }
 
+/** What a folder of a harness run is (`launchSpecOf`). For a sandbox launcher's limits and messages. */
+export type LaunchFolderRole =
+  | "workdir"
+  | "extra"
+  | "mirror"
+  | "memory"
+  | "shared"
+  | "home"
+  | "run"
+  | "state";
+
 /** A host folder the process may use, seen at the same absolute path. Folders do not nest. */
 export interface LaunchFolder {
   path: string;
   mode: "ro" | "rw";
+  /** Set by `launchSpecOf` only. The local launcher ignores it. */
+  role?: LaunchFolderRole;
 }
 
 /** A service of the host the process may reach at `127.0.0.1:<port>`. */

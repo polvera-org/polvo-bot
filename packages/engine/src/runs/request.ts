@@ -307,6 +307,10 @@ export function createRequestOps(
     const memoryDir = untrusted ? null : x.workdir.memoryDir;
     // The space's shared folder: with the agent's own, never without it.
     const knowledgeDir = untrusted || !memoryDir ? null : x.workdir.knowledgeDir;
+    // The mirrors the checkouts borrow their objects from: read-only, for a sandbox launcher.
+    const mirrorDirs = [x.workdir.checkout, ...extras.map((e) => e.checkout)]
+      .filter((c) => c !== null)
+      .map((c) => c.mirrorPath);
     const conversationId =
       !untrusted && x.harness.capabilities.resume ? a.session.conversationId : null;
     // A fresh harness conversation in a session with earlier turns: they come along as a record.
@@ -341,6 +345,7 @@ export function createRequestOps(
       memoryDir,
       knowledgeDir,
       ...(extras.length > 0 ? { extraDirs: extras.map((e) => e.path) } : {}),
+      ...(mirrorDirs.length > 0 ? { mirrorDirs } : {}),
       runDir,
       ...(stateDir ? { stateDir } : {}),
       conversationId,
