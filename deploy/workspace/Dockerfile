@@ -212,7 +212,7 @@ ENV NODE_ENV=production \
     POLVO_DATA_DIR=/var/lib/polvo \
     POLVO_WEB_DIST=/opt/polvo/current/apps/web/dist
 WORKDIR /opt/polvo/current/apps/api
-EXPOSE 4420 4430
+EXPOSE 4420 4430 4440
 
 # Runs as root on purpose: the entrypoint loads nftables (NET_ADMIN), then drops to polvo with
 # five capabilities before anything of the app runs. There is no USER line for that reason.
