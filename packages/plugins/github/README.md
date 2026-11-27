@@ -21,9 +21,24 @@ Folders, not a setting here
   has no Checks permission, so on a private repository the check runs are refused (403); a classic
   token needs the `repo` scope for them. A source that cannot be read is left out
   (`CiState.unread`), kept on the PR with the state (`gh_prs.ci_unread`), and named in the ready
-  comment (`ciReadyLine`) and on the Review page's ready entry. Only no source at all is `unknown`,
-  which holds "ready" back. A refusal is logged at `warn` once a day per repository and source
+  comment (`ciReadyLine`) and on the Review page's ready entry. That holds for check runs and
+  statuses only: workflow runs that cannot be read (403, 401 or 404) make the head `unknown`
+  whatever the other two say (`foldCi`). An `unknown` head is never called ready, gets no
+  `ci_failed` and no re-run, and is read again every 15 minutes (`CI_UNREADABLE_RETRY_MS` in
+  `src/loop.ts`). Its words are in `src/loop.ts`: `CI_UNREADABLE`, which names Actions: Read,
+  only when the 403's `x-accepted-github-permissions` named Actions (`needs: "actions"` on the
+  unread entry, `runsNeedActions`), else `CI_UNREAD`. On the Review page its loop entry waits on
+  the owner (`packages/engine/src/queue/github.ts`). A refusal is logged at `warn` once a day per repository and source
   (`REFUSAL_LOG_MS` in `src/reads.ts`), at `debug` in between.
+- **Fixes wait for CI** (`src/ci-pause.ts`): where GitHub CI checks what lands (`ciGated` in
+  `src/deliver.ts`), a fix or base sync of a head that is `not_run` or `unknown` is skipped with
+  the reason `ci_not_run` before anything is spent (`ciPaused`; the row's message says which of
+  the two), with one PR comment per head (`sayCiPaused`). The CI watch starts it again once CI on
+  the head ran and could be read (`ci_resumed`). A CI read that throws does not hold a fix.
+- **Token permissions** (`src/connection.ts`): `LOOP_NEEDS` (Actions read) is what the review loop
+  needs; its known lack is the connection DTO's `loopMissing`, shown on `/settings/github` and in
+  the plugin health detail `review loop`, and does not change the connection's `status`. `WANTED`
+  (Commit statuses read) and `WANTED_WRITE` (Actions write, for the one re-run) are optional.
 - **Trigger** `github.pull_request`: polls a repo's open PRs on the kernel poller with ETags, waits
   for pushes to settle, fires once per head commit (`<repo>#<n>@<sha>`, `overlap: "allow"`), at
   most `catchUp` PRs per tick. A head whose review was skipped for a reason that passes by itself

@@ -66,10 +66,11 @@ The plugin's own screen, for a non-engineer (contract: `docs/plans/health-github
 Top to bottom: the connection, the repositories, recent activity, "Pause everything".
 
 - **Connection.** Before a token: four numbered steps printed on the page (bot account, add it to
-  the repos, a fine-grained token with the four permissions listed and a link to GitHub's page,
+  the repos, a fine-grained token with the permissions listed and a link to GitHub's page,
   paste it). After: the bot's login and avatar, the token's state as a `StatusPill` (done,
   lime for expiring or a missing permission, flame for expired or not accepted) with GitHub's
-  message and the fix, Check again, a "Paste a new token" disclosure (open by itself when the
+  message and the fix (between them, in the warning colour, the line that the review loop waits
+  while the token is known to lack Actions: Read, `loopMissing`), Check again, a "Paste a new token" disclosure (open by itself when the
   token no longer works) and Disconnect (a plain ink confirm: nothing is deleted). The paste
   field, the disconnect and the reset dialogs are consent surfaces: no face anywhere on them.
 - **Repositories.** One row each, printed on the group: the Reviewer's face shows the last run's
