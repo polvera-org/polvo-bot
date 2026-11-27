@@ -289,11 +289,17 @@ export function createExecuteOps(
     // Review N1: never started next to a run working without asking; its harness never ran.
     if (built.refused)
       return c.ops.end(a, { state: "failed", endReason: "error", error: built.refused });
-    // Carried once: the cards say so from now, whatever becomes of this run.
-    if (carried)
-      await markCarried(space, carried).catch((err: unknown) =>
+    // Carried once: the cards say so once the harness accepted the request (`play`), whatever
+    // becomes of the run after; a run refused or that fails to start leaves them for the next one.
+    let toMark = carried;
+    const onStarted = async () => {
+      if (!toMark) return;
+      const marking = toMark;
+      toMark = null;
+      await markCarried(space, marking).catch((err: unknown) =>
         log.warn({ err, runId: run.id }, "could not mark the chat's voice calls carried"),
       );
+    };
     // Before the harness starts: an autonomous run is never served the `permission` tool, and a
     // run whose agent asks another way is not offered it (review M2).
     scope.autonomous = autonomy.on;
@@ -342,7 +348,7 @@ export function createExecuteOps(
     a.checkpoint.unref();
 
     a.resumed = req.conversationId !== null;
-    let played = await play(a, harness, req);
+    let played = await play(a, harness, req, onStarted);
     if (freshRetryAllowed(a)) {
       // The chat could not be continued and nothing was said or done yet: once, a fresh
       // conversation that carries the record of the turns (A1's path) instead.
@@ -411,7 +417,7 @@ export function createExecuteOps(
       a.handle = null;
       a.resumed = false;
       const ended = a.ending;
-      if (!ended) played = await play(a, harness, req);
+      if (!ended) played = await play(a, harness, req, onStarted);
       a.holdConversation = false;
       if (!a.log.hasOutput && a.resultOk !== true)
         a.session = { ...a.session, conversationId: earlier };
@@ -448,6 +454,8 @@ export function createExecuteOps(
     a: Active,
     harness: Harness,
     req: RunRequest,
+    /** Called once the harness accepted the request. */
+    onStarted: () => Promise<void>,
   ): Promise<{ exit: Awaited<RunHandle["exit"]> } | { thrown: unknown }> {
     let handle: RunHandle;
     try {
@@ -456,6 +464,7 @@ export function createExecuteOps(
       return { thrown: err };
     }
     a.handle = handle;
+    await onStarted();
     // Recorded so that recovery can stop this process group if the host dies before it does.
     if (handle.pid !== undefined) {
       const proc = { pid: handle.pid, command: handle.command ?? null };

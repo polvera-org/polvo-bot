@@ -3,7 +3,7 @@
 // of its prompt, once, and the card says it was carried. The owner's message is stored as typed.
 // Only the host's card for a call of the chat's own agent is carried, and its text is the call's
 // own transcript message, never the chat message's text (a forged card carries nothing).
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Sessions, type Origin } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
@@ -165,6 +165,24 @@ describe.skipIf(!reachable)("voice calls carried to the agent's next turn", () =
     const run = await say(c.threadId, "fresh start");
     expect(run.prompt).toContain("before the clear");
     expect((await say(c.threadId, "again")).prompt).toBe("again");
+    expect(await carriedOf(call.messageId)).toBe(true);
+  });
+
+  it("a run whose harness does not start leaves the call for the next run", async () => {
+    const c = await chat();
+    const call = await postCall(c, "carry me later");
+    const start = vi.spyOn(fake, "start").mockRejectedValueOnce(new Error("the program is not installed"));
+    try {
+      const sent = await t.engine.threads.send(t.space, c.threadId, { text: "first", origin: owner(t.ownerId) });
+      if (sent.kind !== "started") throw new Error(`"first" was ${sent.kind}`);
+      await t.done(sent.runId);
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+      start.mockRestore();
+    }
+    expect(await carriedOf(call.messageId)).toBe(false);
+    const run = await say(c.threadId, "second");
+    expect(run.prompt).toContain("carry me later");
     expect(await carriedOf(call.messageId)).toBe(true);
   });
 
