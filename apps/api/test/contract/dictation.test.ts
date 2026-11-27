@@ -48,7 +48,7 @@ describe.skipIf(!reachable)("dictation contract (web client against the composed
   const answers: string[] = [];
 
   /** `POST /api/dictation` through the browser's fetch (the owner's cookie), as it is answered. */
-  const post = async (body: BodyInit | null, headers: Record<string, string>) => {
+  const post = async (body: Blob | Uint8Array | null, headers: Record<string, string>) => {
     const res = await fetch("/api/dictation", {
       method: "POST",
       headers: { "x-space-id": m.spaceId, ...headers },

@@ -83,8 +83,7 @@ type Fetch = Awaited<ReturnType<typeof open>>["real"];
 /** Requests made with this method to a path containing `part`. */
 const sent = (requests: Requests, method: string, part: string) =>
   requests.mock.calls.filter(
-    ([url, init]) =>
-      String(url).includes(part) && ((init as RequestInit | undefined)?.method ?? "GET") === method,
+    ([url, init]) => String(url).includes(part) && (init?.method ?? "GET") === method,
   );
 
 const noMessageSent = (requests: Requests) => {
@@ -172,7 +171,8 @@ describe("the composer's microphone", () => {
     await u.click(screen.getByRole("button", { name: "Add to message" }));
 
     await waitFor(() => expect(input).toHaveValue(`first ${MOCK_TRANSCRIPT} last`));
-    expect(input.selectionStart).toBe(`first ${MOCK_TRANSCRIPT} `.length);
+    // The caret was before the space: the words go in front of it, and the caret right after them.
+    expect(input.selectionStart).toBe(`first ${MOCK_TRANSCRIPT}`.length);
     noMessageSent(requests);
   });
 
