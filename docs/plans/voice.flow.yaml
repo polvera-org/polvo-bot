@@ -195,7 +195,7 @@ steps:
     title: "Full review against #64's Done-when list and the design: correctness, security, both database backends, checks green on the check host"
     depends_on: ["ui-fixes", "dither-style", "dictation"]
     artifacts: ["docs/plans/voice.review.md"]
-    status: doing
+    status: done
 
   - id: live-check
     phase: verify
@@ -205,10 +205,18 @@ steps:
     artifacts: []
     status: done
 
+  - id: final-fixes
+    phase: implement
+    agent: ada
+    title: "Full-review fixes: a hand-off's brief reaches the harness marked as written by the voice model and fenced (SF-4); the chat card is posted before the transcript so a failed write-up is retried (SF-5); the notes worth closing"
+    depends_on: ["review"]
+    artifacts: ["packages/plugins/elevenlabs/src/hand-off.ts", "packages/plugins/elevenlabs/src/talker/prompt.ts", "apps/api/src/call-write-up.ts", "packages/engine/src/runs/carried.ts"]
+    status: doing
+
   - id: docs
     phase: document
     agent: rosetta
     title: "Ticket 14: Funnel and reverse-proxy setup, security notes, plugin README, architecture and patterns, changelog; the ports table in AGENTS.md"
-    depends_on: ["review", "live-check", "first-call"]
+    depends_on: ["final-fixes", "live-check"]
     artifacts: ["docs/**", "packages/plugins/elevenlabs/README.md", "AGENTS.md", "CHANGELOG.md"]
     status: todo
