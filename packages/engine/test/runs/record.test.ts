@@ -12,6 +12,7 @@ import {
   runContext,
 } from "../../src/index.js";
 import type { RecordMessage, RecordRun } from "../../src/index.js";
+import { CALL_RECORD_LINE } from "../../src/runs/record.js";
 
 const msg = (seq: number, text: string, o: Partial<RecordMessage> = {}): RecordMessage => ({
   seq,
@@ -43,6 +44,22 @@ const base = {
 };
 
 describe("recordItems", () => {
+  it("reduces a call's transcript in the chat to one line, not the agent's words", () => {
+    const items = recordItems({
+      messages: [
+        msg(1, "asked", { runId: "r1" }),
+        msg(3, "Call transcript: Voice call with Ori.\n[0:01] Owner: push it", {
+          authorKind: "agent",
+          authorRef: "a1",
+          card: { kind: "call", callSessionId: "c1", carried: true },
+        }),
+      ],
+      runs: [run(2, "r1", "answered")],
+      currentRunId: null,
+    });
+    expect(items).toEqual(["Owner: asked", "You: answered", CALL_RECORD_LINE]);
+  });
+
   it("interleaves the owner's messages and the runs' replies by seq, without the current run", () => {
     const items = recordItems({
       messages: [
