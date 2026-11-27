@@ -148,6 +148,16 @@ describe("a profile with `computer`", () => {
     await expect(prepare(computerRequest(), fromHome)).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
   });
 
+  it("refuses a host tool inside the agent's memory or the space's shared folder", async () => {
+    for (const key of ["memoryDir", "knowledgeDir"] as const) {
+      // node's own folder, outside every other folder of the run: only this field makes it writable.
+      const dir = dirname(process.execPath);
+      await expect(prepare({ ...computerRequest(), [key]: dir })).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+    }
+    const { prepared } = await prepare(computerRequest());
+    await prepared.cleanup();
+  });
+
   it("refuses a launch that changes the engine's env: PATH with a build path in front, HOME replaced", async () => {
     const pathFirst: AcpProfile = { ...COMPUTER, launch: (i) => ({ argv: [i.bins["test-acp"]!], env: { PATH: `/build/bin:${i.req.env.PATH}` } }) };
     await expect(prepare(computerRequest(), pathFirst)).rejects.toSatisfy(

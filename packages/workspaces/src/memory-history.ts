@@ -3,7 +3,7 @@
 // commit, and a read-only listing of the folder. Split from memory.ts; `createMemoryOps` exposes
 // them as `memoryChanges`, `undoMemory` and `listMemory`.
 import { randomBytes } from "node:crypto";
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { isErrno } from "@polvo/base/node";
@@ -48,6 +48,7 @@ export interface HistoryDeps {
     real: string,
     message: string | undefined,
     runAs: RunAs | null,
+    folders?: string[],
   ): Promise<{ sha: string | null; files: string[]; skipped: SkippedFile[] }>;
 }
 
@@ -248,8 +249,9 @@ async function changesBetween(git: G, from: string, to: string, folder: string):
  * does), so later edits elsewhere in the same files stay. Other agents' folders are left as they
  * are, whatever the commit changed there. Files are written back as the run user, never as the
  * host, through a new file renamed over the old one; a folder swapped for a link is refused. On a
- * conflict nothing is written and the history does not move. The commit snapshots the whole root,
- * as `commitMemory` does.
+ * conflict nothing is written and the history does not move. The snapshot and the commit take
+ * this folder only, as `commitMemory` does after a run (review S2): other folders stay as their
+ * last commit has them.
  */
 export async function undoMemory(h: HistoryDeps, o: UndoMemoryInput): Promise<UndoMemoryResult> {
   checkInput(o);
@@ -266,7 +268,9 @@ export async function undoMemory(h: HistoryDeps, o: UndoMemoryInput): Promise<Un
     const agentDir = await realDir(path.join(real, o.dir), real, "agent memory folder");
     // The folder as it is now, as a tree: the snapshot `commitMemory` takes after a run (the
     // engine gives it no run user, so neither does this, nor the commit below).
-    const { G: S } = await snap.snapshotWith(gitDir, real, path.join(gitDir, "index"), head.stdout.trim(), null, []);
+    const index = path.join(gitDir, "index");
+    await rm(index, { force: true });
+    const { G: S } = await snap.snapshotWith(gitDir, real, index, head.stdout.trim(), null, [], [literal(o.dir)]);
     const current = (await S(["write-tree"])).stdout.trim();
     // A revert as a merge: base = the commit, ours = now, theirs = the commit with this folder as
     // it was before. Made of loose commits no ref names; git 2.38 has no `--merge-base` here.
@@ -300,7 +304,7 @@ export async function undoMemory(h: HistoryDeps, o: UndoMemoryInput): Promise<Un
     // What goes first: a file can then take the place of a folder that went.
     for (const x of changes.filter((y) => !y.after)) await put(x, path.join(real, x.rel));
     for (const x of changes.filter((y) => y.after)) await put(x, path.join(real, x.rel));
-    const done = await h.commitLocked(real, o.message ?? `Undo memory commit ${sha}`, null);
+    const done = await h.commitLocked(real, o.message ?? `Undo memory commit ${sha}`, null, [o.dir]);
     if (!done.sha) return { ok: false, reason: "nothing", files: [] };
     return { ok: true, sha: done.sha, files: changes.map((x) => strip(x.rel)) };
   });

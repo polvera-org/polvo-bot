@@ -89,7 +89,7 @@ export async function mirrorOf(f: Fixture): Promise<string> {
 
 export async function newCheckout(
   f: Fixture,
-  extra: { memory?: { agentSlug: string; dir: string } } = {},
+  extra: { memory?: { agentSlug: string; dir: string; knowledgeDir?: string } } = {},
 ): Promise<CheckoutRef> {
   const mirrorPath = await mirrorOf(f);
   const slug = `task-${++n}`;

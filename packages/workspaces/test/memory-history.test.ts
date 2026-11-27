@@ -175,6 +175,38 @@ describe("memory history", () => {
     await commit("settle link");
   });
 
+  test("a run's commit holds only its folders; another agent's edit waits for its own run and undoes alone", async () => {
+    const shared = (await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null })).knowledgeDir;
+    await f.ws.commitMemory({ root, message: "settle before" });
+    // Kepler's run writes first, then Ada's run (which also writes the shared folder) ends first.
+    writeFileSync(path.join(kepler, "MEMORY.md"), "kepler, concurrent\n");
+    writeFileSync(path.join(ada, "MEMORY.md"), "ada, concurrent\n");
+    writeFileSync(path.join(shared, "INDEX.md"), "- ops.md\n");
+    const a = await f.ws.commitMemory({ root, message: "Memory after run A", folders: ["ada", "_shared"] });
+    expect(a.files.sort()).toEqual(["_shared/INDEX.md", "ada/MEMORY.md"]);
+    expect(sh(root, "show", "--name-only", "--format=", a.sha!).split("\n").sort()).toEqual([
+      "_shared/INDEX.md",
+      "ada/MEMORY.md",
+    ]);
+    // Kepler's run ends: its commit records its own file.
+    const k = await f.ws.commitMemory({ root, message: "Memory after run K", folders: ["kepler", "_shared"] });
+    expect(k.files).toEqual(["kepler/MEMORY.md"]);
+    expect(sh(root, "rev-parse", `${k.sha}^`)).toBe(a.sha);
+    // An edit of Ada's after her run is not in Kepler's undo.
+    writeFileSync(path.join(ada, "MEMORY.md"), "ada, later\n");
+    const u = await f.ws.undoMemory({ root, dir: "kepler", sha: k.sha!, runAs: null });
+    expect(u.ok).toBe(true);
+    if (!u.ok) return;
+    expect(sh(root, "show", "--name-only", "--format=", u.sha).split("\n")).toEqual(["kepler/MEMORY.md"]);
+    expect(readFileSync(path.join(kepler, "MEMORY.md"), "utf8")).toBe("kepler's run\n");
+    // Ada's later edit stays uncommitted, for her next run's commit.
+    expect(sh(root, "status", "--porcelain").trim()).toBe("M ada/MEMORY.md");
+    // A folder neither on disk nor in history is left out, not an error.
+    expect(await f.ws.commitMemory({ root, folders: ["nobody"] })).toMatchObject({ sha: null, files: [] });
+    await expect(f.ws.commitMemory({ root, folders: ["../x"] })).rejects.toMatchObject({ code: "config" });
+    await commit("settle after");
+  });
+
   test("listing: regular files with sizes and times, no links, no other agent", async () => {
     const dir = (await f.ws.ensureMemory({ root, agentSlug: "lister", gid: null })).dir;
     writeFileSync(path.join(dir, "MEMORY.md"), "12345");

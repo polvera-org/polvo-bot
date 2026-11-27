@@ -220,12 +220,28 @@ export function computerRun(req: Pick<RunRequest, "computer" | "profile" | "purp
   return req.computer?.box === true && req.profile !== "untrusted" && req.purpose !== "summary";
 }
 
+/** `dir` resolved, when it lies outside the workdir (else the workdir rules cover it). */
+function outsideWorkdir(workdir: string, dir: string | null | undefined): string | null {
+  if (!dir) return null;
+  const d = resolve(dir);
+  const wd = resolve(workdir);
+  return d === wd || d.startsWith(wd + sep) ? null : d;
+}
+
 /** The run's memory folder, resolved, when it lies outside the workdir (else the workdir rules cover it). */
 export function memoryDirOf(req: Pick<RunRequest, "workdir" | "memoryDir">): string | null {
-  if (!req.memoryDir) return null;
-  const mem = resolve(req.memoryDir);
-  const wd = resolve(req.workdir);
-  return mem === wd || mem.startsWith(wd + sep) ? null : mem;
+  return outsideWorkdir(req.workdir, req.memoryDir);
+}
+
+/**
+ * The run's memory folders, resolved, each outside the workdir: the agent's own and the space's
+ * shared one (`knowledgeDir`, agent memory design 3.1). Each gets the agent folder's rules; never
+ * the memory root, whose `.git` is polvo's.
+ */
+export function memoryDirsOf(req: Pick<RunRequest, "workdir" | "memoryDir" | "knowledgeDir">): string[] {
+  return unique(
+    [memoryDirOf(req), outsideWorkdir(req.workdir, req.knowledgeDir)].filter((d): d is string => !!d),
+  );
 }
 
 /**
@@ -286,16 +302,17 @@ export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
   const wd = resolve(req.workdir);
   // The agent's memory sits outside the checkout, linked in at `.polvo/memory/<agent>`: the CLI
   // checks the link's target, so the real folder gets the same rules as the checkout.
-  const mem = untrusted ? null : memoryDirOf(req);
+  // The space's shared folder (`knowledgeDir`) is linked in the same way and gets the same rules.
+  const mems = untrusted ? [] : memoryDirsOf(req);
   // The agent's other folders: each its own checkout, with exactly the checkout's rules.
   const extra = extraDirsOf(req);
   const allow = unique([
     `Read(/${wd}/**)`,
     ...extra.map((d) => `Read(/${d}/**)`),
-    ...(mem ? [`Read(/${mem}/**)`] : []),
+    ...mems.map((m) => `Read(/${m}/**)`),
     ...(edit ? [`Edit(/${wd}/**)`] : []),
     ...(edit ? extra.map((d) => `Edit(/${d}/**)`) : []),
-    ...(edit && mem ? [`Edit(/${mem}/**)`] : []),
+    ...(edit ? mems.map((m) => `Edit(/${m}/**)`) : []),
     ...tools.filter((t) => !SCOPED_TOOLS.includes(t)),
     ...(edit && !untrusted ? DEFAULT_BASH_ALLOW : []),
     ...appTools,
@@ -306,7 +323,7 @@ export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
     ...DENIED_ALWAYS,
     ...(web ? [] : WEB_TOOLS),
     ...(untrusted ? UNTRUSTED_DENIED : []),
-    ...outsideDenies(req.workdir, [...extra, ...(mem ? [mem] : [])]),
+    ...outsideDenies(req.workdir, [...extra, ...mems]),
     ...runDirDenies(req.runDir),
   ]);
   // Every Write deny has its Edit twin, or the run is not started (spike S8).

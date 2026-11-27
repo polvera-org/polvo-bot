@@ -493,9 +493,14 @@ describe("launchSpecOf", () => {
   it("declares the run's folders, read-write, with a folder inside another dropped", () => {
     const req = request();
     req.extraDirs = [`${req.workdir}/sub`, "/srv/other"];
-    req.memoryDir = "/srv/memory";
+    req.memoryDir = "/srv/memory/ada";
+    req.knowledgeDir = "/srv/memory/_shared";
     const paths = launchSpecOf(req, prepared(["/opt/cli"]), { stdin: "end" }).folders!.map((f) => f.path);
-    expect(paths).toEqual(expect.arrayContaining([req.workdir, "/srv/other", "/srv/memory", req.home, req.runDir]));
+    expect(paths).toEqual(
+      expect.arrayContaining([req.workdir, "/srv/other", "/srv/memory/ada", "/srv/memory/_shared", req.home, req.runDir]),
+    );
+    // Only the two folders, never the memory root with its `.git`.
+    expect(paths).not.toContain("/srv/memory");
     expect(paths).not.toContain(`${req.workdir}/sub`);
     expect(new Set(paths).size).toBe(paths.length);
     for (const f of launchSpecOf(req, prepared(["/opt/cli"]), { stdin: "end" }).folders!) expect(f.mode).toBe("rw");

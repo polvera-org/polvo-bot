@@ -234,6 +234,13 @@ export interface RunRequest {
    */
   memoryDir?: string | null;
   /**
+   * The space's shared knowledge folder (absolute, real path; `<memory root>/_shared`, agent
+   * memory design 3.1), which every trusted run of the space reads and writes. Like `memoryDir` it
+   * lives outside `workdir`, linked in at `.polvo/memory/_shared`: an adapter allows it exactly
+   * like `memoryDir`. Null for an untrusted run.
+   */
+  knowledgeDir?: string | null;
+  /**
    * More folders the run may read and change besides `workdir`: the session's checkouts of the
    * agent's extra folders (absolute, real paths, all under the space's checkouts root). Set only for
    * a harness with `capabilities.extraDirs`; an adapter allows each exactly like `workdir`.

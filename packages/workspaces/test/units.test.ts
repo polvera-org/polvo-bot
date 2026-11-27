@@ -7,6 +7,7 @@ import {
   readlinkSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -333,6 +334,40 @@ describe("memory and attachments", () => {
     expect(existsSync(kepler.dir)).toBe(true);
     await expect(f.ws.ensureMemory({ root, agentSlug: "../x", gid: null })).rejects.toMatchObject({
       code: "config",
+    });
+  });
+
+  test("the space's shared folder sits beside the agents', is linked in, and is committed", async () => {
+    const root = path.join(f.data, "memory", "space2");
+    const { dir, knowledgeDir } = await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    expect(knowledgeDir).toBe(path.join(root, "_shared"));
+    expect(statSync(knowledgeDir).isDirectory()).toBe(true);
+    // a second agent of the space gets the same shared folder
+    expect((await f.ws.ensureMemory({ root, agentSlug: "kepler", gid: null })).knowledgeDir).toBe(
+      knowledgeDir,
+    );
+    const c = await newCheckout(f, { memory: { agentSlug: "ada", dir, knowledgeDir } });
+    const link = path.join(c.checkoutPath, ".polvo", "memory", "_shared");
+    expect(readlinkSync(link)).toBe(knowledgeDir);
+    writeFileSync(path.join(link, "INDEX.md"), "- deploy.md: how the box is deployed\n");
+    writeFileSync(path.join(dir, "MEMORY.md"), "# Memory\n");
+    const one = await f.ws.commitMemory({ root, message: "run 1" });
+    expect(one.files.sort()).toEqual(["_shared/INDEX.md", "ada/MEMORY.md"]);
+    // without a shared folder given, none is linked
+    const scratch = path.join(f.data, "scratch", "space2", "chat1");
+    await f.ws.createScratch({ path: scratch, gid: null, memory: { agentSlug: "ada", dir } });
+    expect(existsSync(path.join(scratch, ".polvo", "memory", "_shared"))).toBe(false);
+    await f.ws.linkMemory({ path: scratch, agentSlug: "ada", memoryDir: dir, knowledgeDir, runAs: null });
+    expect(readlinkSync(path.join(scratch, ".polvo", "memory", "_shared"))).toBe(knowledgeDir);
+  });
+
+  test("a link in place of the shared folder is refused", async () => {
+    const root = path.join(f.data, "memory", "space3");
+    await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    rmSync(path.join(root, "_shared"), { recursive: true });
+    symlinkSync(f.data, path.join(root, "_shared"));
+    await expect(f.ws.ensureMemory({ root, agentSlug: "ada", gid: null })).rejects.toMatchObject({
+      code: "confinement",
     });
   });
 

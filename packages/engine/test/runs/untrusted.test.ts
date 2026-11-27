@@ -83,12 +83,15 @@ describe.skipIf(!reachable)("untrusted runs", () => {
     // An index the agent keeps: nothing of it is carried into an untrusted run.
     mkdirSync(t.memoryDir(agent), { recursive: true });
     writeFileSync(path.join(t.memoryDir(agent), "MEMORY.md"), "# Memory\n- private note\n");
-    let seen: { claude: boolean; dotClaude: boolean; diff: boolean } | null = null;
+    mkdirSync(t.knowledgeDir(), { recursive: true });
+    writeFileSync(path.join(t.knowledgeDir(), "INDEX.md"), "- shared note\n");
+    let seen: { claude: boolean; dotClaude: boolean; diff: boolean; shared: boolean } | null = null;
     safe.script((req) => {
       seen = {
         claude: existsSync(path.join(req.workdir, "CLAUDE.md")),
         dotClaude: existsSync(path.join(req.workdir, ".claude")),
         diff: existsSync(path.join(req.workdir, ".polvo", "pr", "diff.patch")),
+        shared: existsSync(path.join(req.workdir, ".polvo", "memory", "_shared")),
       };
       return fakeScripts.reply("looks fine");
     });
@@ -102,16 +105,19 @@ describe.skipIf(!reachable)("untrusted runs", () => {
       mcp: null,
       skills: [],
       memoryDir: null,
+      knowledgeDir: null,
       network: false,
       conversationId: null,
     });
     // No harness state (a kept chat store) for an untrusted run.
     expect(req.stateDir).toBeUndefined();
     expect(req.context).not.toContain("private note");
+    expect(req.context).not.toContain("shared note");
+    expect(req.instructions).not.toContain("_shared");
     expect(req.instructions).not.toContain("private note");
     expect(req.instructions).toMatch(/nobody has vetted/);
     expect(req.instructions).toMatch(/CLAUDE\.md/);
-    expect(seen).toEqual({ claude: false, dotClaude: false, diff: true });
+    expect(seen).toEqual({ claude: false, dotClaude: false, diff: true, shared: false });
     expect(existsSync(req.workdir)).toBe(false);
     const session = await getSession(t.space, started.sessionId);
     expect(session?.endedAt).not.toBeNull();

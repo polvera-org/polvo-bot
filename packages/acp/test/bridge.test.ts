@@ -283,6 +283,114 @@ describe("the agent's own memory folder", () => {
     expect(inside.asked).toEqual([]);
   });
 
+  it("the space's shared folder is a second root: an edit inside it is allowed, outside asked", async () => {
+    const SHARED = "/mem/_shared";
+    for (const toolCall of [edit([`${SHARED}/INDEX.md`]), edit([`${MEM}/MEMORY.md`, `${SHARED}/deploy.md`])]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM, knowledgeDir: SHARED } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+    for (const [toolCall, request] of [
+      [edit([`${SHARED}/a.md`, "/w/a.ts"]), { memoryDir: MEM, knowledgeDir: SHARED }],
+      [edit(["/mem/b.md"]), { memoryDir: MEM, knowledgeDir: SHARED }],
+      [edit([SHARED]), { memoryDir: MEM, knowledgeDir: SHARED }],
+      [edit([`${SHARED}/a.md`]), { memoryDir: null, knowledgeDir: null }],
+    ] as const) {
+      const { permissions } = await ask({ toolCall, request });
+      expect(permissions!.asked).toHaveLength(1);
+    }
+  });
+
+  // Review S1: the rule fails closed. Every path the request names, at any depth, must be inside.
+  const failClosed: [string, Record<string, unknown>][] = [
+    [
+      "locations inside, a patch's move_path outside",
+      edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", unified_diff: "", move_path: "/w/evil.sh" } } } }),
+    ],
+    [
+      "a move_path inside it (a move, never unasked)",
+      edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", move_path: `${MEM}/b.md` } } } }),
+    ],
+    [
+      "a second diff outside",
+      {
+        toolCallId: "s2",
+        kind: "edit",
+        title: "Edit",
+        content: [
+          { type: "diff", path: `${MEM}/a.md`, newText: "x" },
+          { type: "diff", path: "/w/evil.sh", newText: "y" },
+        ],
+      },
+    ],
+    ["a `uri` outside", edit([`${MEM}/a.md`], { rawInput: { uri: "file:///w/evil.sh" } })],
+    ["a `to` outside", edit([`${MEM}/a.md`], { rawInput: { to: "/w/evil.sh" } })],
+    ["a nested path outside", edit([`${MEM}/a.md`], { rawInput: { edits: [{ target: { file: "/w/evil.sh" } }] } })],
+    ["an absolute path under any key", edit([`${MEM}/a.md`], { rawInput: { extra: "/w/evil.sh" } })],
+    ["a URI of another scheme", edit([`${MEM}/a.md`], { rawInput: { uri: "vscode-remote://host/w/x" } })],
+    ["a home-relative path", edit([`${MEM}/a.md`], { rawInput: { path: "~/.bashrc" } })],
+    ["a location with no path", { toolCallId: "s3", kind: "edit", title: "Edit", locations: [{ path: `${MEM}/a.md` }, { line: 3 }] }],
+    ["a patch moving a file", edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Update File: ${MEM}/a.md\n*** Move to: /w/evil.sh\n*** End Patch\n` } })],
+    ["a patch naming a file outside", edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Add File: /w/evil.sh\n+x\n*** End Patch\n` } })],
+  ];
+  for (const [name, toolCall] of failClosed)
+    it(`${name} is asked`, async () => {
+      const { permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(permissions!.asked).toHaveLength(1);
+    });
+
+  it("a patch whose every path, at any depth, is inside is still allowed", async () => {
+    for (const toolCall of [
+      edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: { type: "update", unified_diff: "@@ -1 +1 @@", move_path: null }, [`${MEM}/b/c.md`]: { type: "add", content: "x" } } } }),
+      edit([`${MEM}/a.md`], { rawInput: { uri: `file://${MEM}/a.md` } }),
+      edit([`${MEM}/a.md`], { rawInput: { patch: `*** Begin Patch\n*** Update File: ${MEM}/a.md\n-x\n+/w/not-a-path-only-text\n*** End Patch\n` } }),
+      {
+        toolCallId: "s4",
+        kind: "edit",
+        title: "Edit",
+        content: [
+          { type: "diff", path: `${MEM}/a.md`, newText: "see /w/x" },
+          { type: "diff", path: `${MEM}/b.md`, newText: "y" },
+        ],
+      },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  it("the same rule holds for the shared folder root", async () => {
+    const SHARED = "/mem/_shared";
+    const request = { memoryDir: MEM, knowledgeDir: SHARED };
+    const out = await ask({
+      toolCall: edit([`${SHARED}/a.md`], { rawInput: { changes: { [`${SHARED}/a.md`]: { move_path: "/w/evil.sh" } } } }),
+      request,
+    });
+    expect(out.permissions!.asked).toHaveLength(1);
+    const ok = await ask({ toolCall: edit([`${SHARED}/a.md`], { rawInput: { changes: { [`${SHARED}/a.md`]: { type: "update" } } } }), request });
+    expect(ok.permissions!.asked).toEqual([]);
+  });
+
+  it("a control file named deep in the input, or in a second diff, is refused", async () => {
+    for (const toolCall of [
+      edit([`${MEM}/a.md`], { rawInput: { changes: { [`${MEM}/a.md`]: { move_path: "/w/.claude/settings.json" } } } }),
+      {
+        toolCallId: "s5",
+        kind: "edit",
+        title: "Edit",
+        content: [
+          { type: "diff", path: `${MEM}/a.md`, newText: "x" },
+          { type: "diff", path: "/w/.claude/settings.json", newText: "y" },
+        ],
+      },
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
+      expect(answer).toEqual(REJECT);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
   it("a read run still refuses an edit inside it", async () => {
     const { answer, permissions } = await ask({ toolCall: edit([`${MEM}/a.md`]), request: { memoryDir: MEM, permission: "read" } });
     expect(answer).toEqual(REJECT);

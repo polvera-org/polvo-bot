@@ -296,7 +296,7 @@ describe("the gate on a built request (decideRunAutonomy)", () => {
     );
     expect((await decide(built({ permission: "read" }))).on).toBe(false);
     expect((await decide(built({ runAs: null }))).on).toBe(false);
-    for (const out of [{ memoryDir: outside }, { stateDir: outside }, { extraDirs: [outside] }])
+    for (const out of [{ memoryDir: outside }, { knowledgeDir: outside }, { stateDir: outside }, { extraDirs: [outside] }])
       expect((await decide(built(out))).reason).toBe(
         "A folder of this run is outside polvo's data, so it asks as usual.",
       );

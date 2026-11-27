@@ -221,6 +221,18 @@ describe("permissions", () => {
     expect(deny).toContain("Read(/etc/*)");
   });
 
+  it("the root that holds the space's shared folder is not denied either", () => {
+    const { deny } = cursorPermissions({
+      req: req({ workdir: "/home/polvo/work/s1", knowledgeDir: "/srv/polvo/memory/abcd/_shared" }),
+      skillsDir: null,
+      configDir: "/home/polvo/run/cursor",
+      home: null,
+    });
+    expect(deny).not.toContain("Read(/srv/*)");
+    expect(deny).not.toContain("Write(/srv/*)");
+    expect(deny).toContain("Read(/etc/*)");
+  });
+
   it("no run reads or writes the space's stored chats, its own or another session's", () => {
     const home = "/srv/polvo/homes/sp";
     const { deny } = cursorPermissions({

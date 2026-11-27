@@ -37,6 +37,7 @@ function writable(req: RunRequest): string[] {
     req.runDir,
     ...(req.extraDirs ?? []),
     ...(req.memoryDir ? [req.memoryDir] : []),
+    ...(req.knowledgeDir ? [req.knowledgeDir] : []),
     ...(req.stateDir ? [req.stateDir] : []),
     ...(req.env.TMPDIR ? [req.env.TMPDIR] : []),
   ];
