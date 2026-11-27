@@ -2,7 +2,17 @@
 // Responses requests through the host's `FastModel`, hands screen tools back to ElevenLabs for the
 // page, hands real work to the agent through a seam (`HandOff`), and tells the call screen what it
 // is doing (`CallEvent`s). Ported from the spike's `apps/brain`.
-export { answerTurn, type TurnInput } from "./turn.js";
+export { answerTurn, readToolsOf, type TurnInput } from "./turn.js";
+export {
+  LOOKUP_LINE,
+  MAX_READ_CALLS_PER_CALL,
+  MAX_READ_TOOLS,
+  MAX_TOOL_RESULT_CHARS,
+  PREFERRED_READ_TOOL,
+  READ_TOOL_TIMEOUT_MS,
+  SLOW_TOOL_LINE,
+  TOO_MANY_READS_LINE,
+} from "./read-tools.js";
 export {
   createCallState,
   endCallState,
@@ -33,13 +43,14 @@ export {
 } from "./lines.js";
 export { DEFAULT_MODEL, modelSettings, type ModelSettings } from "./model.js";
 export { VOICE_RULES, systemPrompt, type PromptParts } from "./prompt.js";
-export { MAX_ROUNDS } from "./rounds.js";
+export { LAST_TOOL_ROUND_NOTE, MAX_ROUNDS, MAX_TOOL_ROUNDS, TOOL_ROUNDS_LINE } from "./rounds.js";
 export { createResponsesWriter, type ResponsesWriter } from "./stream.js";
 export { MAX_LINE_CHARS, lineKey } from "./transcript.js";
 export {
   ASK_AGENT,
   ASK_AGENT_TOOL,
   SCREEN_TOOLS,
+  TALKER_NAMES,
   TALKER_TOOLS,
   routeOf,
   screenClientTools,

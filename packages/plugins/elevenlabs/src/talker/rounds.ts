@@ -1,18 +1,45 @@
 // The model's rounds within one turn (ported from the spike's talker loop). Up to four model calls:
-// a round that ends in `ask_agent` (or a tool that does not exist) is answered here and the model
-// goes on; a round that calls a screen tool ends the turn with that call handed back to ElevenLabs,
-// which runs it in the page and calls the route again with the output. Tool calls asked for in the
-// last round are dropped.
-import type { FastModelMessage, FastModelService, FastModelToolCall } from "@polvo/kernel";
+// a round that ends in `ask_agent`, one of the call's read tools (or a tool that does not exist) is
+// answered here and the model goes on; a round that calls a screen tool ends the turn with that
+// call handed back to ElevenLabs, which runs it in the page and calls the route again with the
+// output (read tools asked for in that round are not run). Tool calls asked for in the last round
+// are dropped.
+//
+// Read tools (`read-tools.ts`) run here, in the turn, and their results go back to the model:
+//   - At most MAX_TOOL_ROUNDS rounds of a turn run them. The last one tells the model so, and the
+//     next round is not offered them; one asked for anyway is answered with TOOL_ROUNDS_LINE.
+//   - Text first. ElevenLabs' clock stops only for text (`guard.ts`), so when the model calls a read
+//     tool before saying anything this turn, the talker says LOOKUP_LINE first: a fixed line.
+//   - A round's read tools that take longer than READ_TOOL_TIMEOUT_MS end the turn with
+//     SLOW_TOOL_LINE; their late results are dropped.
+import type {
+  FastModelMessage,
+  FastModelService,
+  FastModelTool,
+  FastModelToolCall,
+} from "@polvo/kernel";
 
 import type { HandOff, Scope } from "../scope.js";
 import { emit, handOffOnce, type CallState } from "./call.js";
 import type { TurnFailure } from "./lines.js";
 import { modelRound, type ModelSettings } from "./model.js";
+import {
+  LOOKUP_LINE,
+  READ_TOOL_TIMEOUT_MS,
+  SLOW_TOOL_LINE,
+  runReadTool,
+  type ReadAnswer,
+} from "./read-tools.js";
 import type { ResponsesUsage, ResponsesWriter } from "./stream.js";
-import { argsOf, routeOf } from "./tools.js";
+import { TALKER_TOOLS, argsOf, routeOf } from "./tools.js";
 
 export const MAX_ROUNDS = 4;
+/** The most rounds of one turn that run read tools. */
+export const MAX_TOOL_ROUNDS = 3;
+/** Added to the last read tool result a turn may have. */
+export const LAST_TOOL_ROUND_NOTE =
+  "That was your last tool use for this turn: answer the owner now with what you have.";
+export const TOOL_ROUNDS_LINE = `This did not run: a turn may use tools in at most ${MAX_TOOL_ROUNDS} rounds. Answer the owner now with what you have.`;
 
 export interface RoundsInput {
   s: Scope;
@@ -21,6 +48,10 @@ export interface RoundsInput {
   handOff: HandOff;
   settings: ModelSettings;
   messages: FastModelMessage[];
+  /** The agent's read tools offered on this call; fixed for the call. */
+  readTools: readonly FastModelTool[];
+  /** Default {@link READ_TOOL_TIMEOUT_MS}. */
+  readTimeoutMs?: number;
   turnKey: string;
   writer: ResponsesWriter;
   /** Stops the model: ElevenLabs gone, a retry, or the slow guard. */
@@ -79,7 +110,48 @@ async function runOwn(i: RoundsInput, calls: FastModelToolCall[]): Promise<FastM
   }));
 }
 
+/** The answers, or null when they took longer than `ms` or the turn stopped first. */
+async function withinTime<T>(p: Promise<T>, ms: number, signal: AbortSignal): Promise<T | null> {
+  if (signal.aborted) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+    onAbort = () => resolve(null);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([p, late]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort!);
+  }
+}
+
+/** The answers to a round's read tool calls, in order; null when they were too slow. */
+async function runReads(
+  i: RoundsInput,
+  calls: FastModelToolCall[],
+  last: boolean,
+): Promise<FastModelMessage[] | null> {
+  for (const c of calls) emit(i.call, { type: "tool", callId: c.id, name: c.name });
+  const answers = await withinTime<ReadAnswer[]>(
+    Promise.all(calls.map((c) => runReadTool(i.s, i.call, i.turnKey, c))),
+    i.readTimeoutMs ?? READ_TOOL_TIMEOUT_MS,
+    i.signal,
+  );
+  if (!answers) return null;
+  return calls.map((c, n): FastModelMessage => ({
+    role: "tool",
+    toolCallId: c.id,
+    content: last && n === calls.length - 1 ? `${answers[n]!}\n\n${LAST_TOOL_ROUND_NOTE}` : answers[n]!,
+  }));
+}
+
 export async function converse(i: RoundsInput): Promise<RoundsOutcome> {
+  const readNames = new Set(i.readTools.map((t) => t.name));
+  const withReads = [...TALKER_TOOLS, ...i.readTools];
+  let toolRounds = 0;
   const out: RoundsOutcome = {
     rounds: 0,
     tools: [],
@@ -97,6 +169,7 @@ export async function converse(i: RoundsInput): Promise<RoundsOutcome> {
       agentId: i.call.live.agentId,
       settings: i.settings,
       messages: i.messages,
+      tools: toolRounds < MAX_TOOL_ROUNDS ? withReads : TALKER_TOOLS,
       signal: i.signal,
       ref: `call:${i.call.live.conversationId}:${i.turnKey}`,
       onText: i.onText,
@@ -106,8 +179,10 @@ export async function converse(i: RoundsInput): Promise<RoundsOutcome> {
     if (r.error) return { ...out, failure: r.error.code, detail: r.error.detail };
     if (!r.toolCalls.length || out.rounds === MAX_ROUNDS) return out;
 
-    const screen = r.toolCalls.filter((c) => routeOf(c.name) === "screen");
-    const own = r.toolCalls.filter((c) => routeOf(c.name) !== "screen");
+    const route = (c: FastModelToolCall) => routeOf(c.name, readNames);
+    const screen = r.toolCalls.filter((c) => route(c) === "screen");
+    const reads = r.toolCalls.filter((c) => route(c) === "read");
+    const own = r.toolCalls.filter((c) => route(c) === "agent" || route(c) === "unknown");
     out.tools.push(...own.map((c) => c.name));
     const results = await runOwn(i, own);
     if (screen.length) {
@@ -119,7 +194,30 @@ export async function converse(i: RoundsInput): Promise<RoundsOutcome> {
       }
       return out;
     }
-    i.messages.push({ role: "assistant", content: r.text || null, toolCalls: own }, ...results);
+
+    let said = r.text;
+    let readResults: FastModelMessage[] = [];
+    if (reads.length && toolRounds >= MAX_TOOL_ROUNDS) {
+      readResults = reads.map((c): FastModelMessage => ({ role: "tool", toolCallId: c.id, content: TOOL_ROUNDS_LINE }));
+    } else if (reads.length) {
+      toolRounds++;
+      if (!i.writer.text) {
+        i.onText(LOOKUP_LINE);
+        said ||= LOOKUP_LINE;
+      }
+      out.tools.push(...reads.map((c) => c.name));
+      const answered = await runReads(i, reads, toolRounds === MAX_TOOL_ROUNDS);
+      if (!answered) {
+        if (!i.signal.aborted) i.onText(/\s$/.test(i.writer.text) ? SLOW_TOOL_LINE : ` ${SLOW_TOOL_LINE}`);
+        return out;
+      }
+      readResults = answered;
+    }
+    i.messages.push(
+      { role: "assistant", content: said || null, toolCalls: [...own, ...reads] },
+      ...results,
+      ...readResults,
+    );
   }
   return out;
 }

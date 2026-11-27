@@ -16,7 +16,7 @@ import { callsLock, callsOn, reachedLine } from "./check.js";
 import type { ElevenLabsVoice } from "./client.js";
 import { fastModelStatus, hasApiKey, scopeOf, withApi, type LiveCall, type PluginState } from "./scope.js";
 import { DATA, readCheck, readKey, readReachedAt, readSecret } from "./store.js";
-import { answerTurn, createCallState, endCallState, listen, reportTask, type CallState } from "./talker/index.js";
+import { answerTurn, createCallState, endCallState, listen, readToolsOf, reportTask, type CallState } from "./talker/index.js";
 
 /** At most this many pages of voices (100 each) for the picker. */
 export const VOICE_PAGES = 5;
@@ -173,7 +173,7 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
       };
     },
     registerCall(space, call) {
-      scopeOf(state, space);
+      const s = scopeOf(state, space);
       const live: LiveCall = {
         conversationId: call.conversationId,
         agentId: call.agentId,
@@ -186,7 +186,10 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
       const calls = callsIn(space.id);
       const before = calls.get(call.conversationId);
       if (before) endCallState(before);
-      calls.set(call.conversationId, createCallState(space, live));
+      const created = createCallState(space, live);
+      calls.set(call.conversationId, created);
+      // The agent's read tools are fixed for the call: resolved now, before the first turn needs them.
+      void readToolsOf(s, created);
       return { ...live };
     },
     endCall(space, conversationId) {

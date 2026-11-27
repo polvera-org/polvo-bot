@@ -1,6 +1,8 @@
 // One turn of a call (voice calls plan §6; the spike's `respond`). The route hands over ElevenLabs'
 // request; the answer is a Responses event stream that starts at once and fills as the model talks.
 //
+//   - The tools are the screen tools, `ask_agent` and the agent's read tools, the last resolved
+//     once per call (`read-tools.ts`).
 //   - The prompt is built for the call (`prompt.ts`), the input converted (`convert.ts`) and cut
 //     to its newest `MAX_INPUT_CHARS` characters, and a note added for finished work, and
 //     approvals the work waits on, not yet reported.
@@ -11,7 +13,7 @@
 //   - A finished result is marked reported only when a reply that carried it completes.
 import { randomBytes } from "node:crypto";
 
-import { Redact, type FastModelMessage, type VoiceReply } from "@polvo/kernel";
+import { Redact, type FastModelMessage, type FastModelTool, type VoiceReply } from "@polvo/kernel";
 
 import { fastModelOf, type HandOff, type Scope, type VoiceAgent } from "../scope.js";
 import {
@@ -28,8 +30,10 @@ import { SLOW_MODEL_LINE, SLOW_MODEL_MS, startSlowGuard } from "./guard.js";
 import { LOST_LINE, lineFor } from "./lines.js";
 import { modelSettings, type ModelSettings } from "./model.js";
 import { systemPrompt, turnNote } from "./prompt.js";
+import { resolveReadTools } from "./read-tools.js";
 import { converse, type RoundsOutcome } from "./rounds.js";
 import { createResponsesWriter, type ResponsesWriter } from "./stream.js";
+import { TALKER_NAMES } from "./tools.js";
 import { writeAgentLine, writeOwnerLines } from "./transcript.js";
 
 /** How the prompt names an agent that cannot be read. */
@@ -57,6 +61,12 @@ function agentOf(i: TurnInput): Promise<VoiceAgent | null> {
     return null;
   });
   return i.call.agent;
+}
+
+/** The call's read tools: resolved when the call started (`registerCall`), else on its first turn. */
+export function readToolsOf(s: Scope, call: CallState): Promise<FastModelTool[]> {
+  call.readTools ??= resolveReadTools(s, call, TALKER_NAMES);
+  return call.readTools;
 }
 
 async function messagesFor(
@@ -88,7 +98,7 @@ interface TurnRun {
 
 async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): Promise<void> {
   const fastModel = fastModelOf(i.s);
-  const messages = await messagesFor(i, items);
+  const [messages, readTools] = await Promise.all([messagesFor(i, items), readToolsOf(i.s, i.call)]);
   const pending = pendingWork(i.call);
   const note = turnNote({
     done: i.call.done,
@@ -122,6 +132,7 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
         handOff: i.handOff,
         settings: t.settings,
         messages,
+        readTools,
         turnKey: t.turnKey,
         writer: t.writer,
         signal: AbortSignal.any([t.stop, cut.signal]),
