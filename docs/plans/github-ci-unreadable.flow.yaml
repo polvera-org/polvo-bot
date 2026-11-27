@@ -1,0 +1,70 @@
+# ministack execution flow: github-ci-unreadable (issue #57). The review loop never calls a head
+# green, without CI or red when the token cannot read the head's workflow runs.
+
+slug: github-ci-unreadable
+name: "Review loop: CI the token cannot read is unknown, never 'none'"
+summary: >-
+  "CI did not run" is seen in the Actions jobs (no runner, no steps), which needs Actions: Read.
+  A token with Commit statuses but without Actions reads no workflow runs, so a head on GitHub
+  Actions folds to "none" and may be called ready with its CI unseen. This flow makes Actions: Read
+  a requirement of the review loop: a head whose workflow runs GitHub refused is "unknown", the
+  loop waits for the owner, and Settings says which permission to grant.
+created: "2026-11-27"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Read the CI fold and the permission probe, write the flow"
+    depends_on: []
+    artifacts: ["docs/plans/github-ci-unreadable.flow.yaml", "docs/plans/github-ci-unreadable.plan.mdx"]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the plan in the browser (human)"
+    depends_on: ["plan"]
+    artifacts: []
+    status: doing
+
+  - id: fold
+    phase: implement
+    agent: ada
+    title: "ci.ts: refused workflow runs make the head unknown; ready line and log say Actions: Read"
+    depends_on: ["plan-approval"]
+    artifacts: ["packages/plugins/github/src/ci.ts", "packages/plugins/github/src/trigger.ts", "packages/plugins/github/test/ci.test.ts", "packages/plugins/github/test/ready.test.ts", "packages/plugins/github/test/trigger.test.ts"]
+    status: todo
+
+  - id: settings
+    phase: implement
+    agent: ada
+    title: "Connection: Actions: Read is needed by the review loop; Settings and the Review entry say so"
+    depends_on: ["plan-approval"]
+    artifacts: ["packages/plugins/github/src/connection.ts", "packages/shared/src/**", "apps/web/src/routes/settings/GithubConnection.tsx", "apps/web/src/routes/review/**"]
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "Review against the acceptance criteria; a red or not-run head with readable runs behaves as before"
+    depends_on: ["fold", "settings"]
+    artifacts: []
+    status: todo
+
+  - id: live-check
+    phase: verify
+    agent: nova
+    title: "agent-browser: Settings names the missing permission, light and dark; loop behaviour by the plugin's tests on the check host"
+    depends_on: ["fold", "settings"]
+    artifacts: []
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "The token's permissions and what the loop does without Actions: Read; changelog"
+    depends_on: ["review", "live-check"]
+    artifacts: ["docs/**", "packages/plugins/github/README.md", "CHANGELOG.md"]
+    status: todo
