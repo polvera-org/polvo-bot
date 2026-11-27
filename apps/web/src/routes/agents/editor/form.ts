@@ -31,6 +31,8 @@ export interface EditorForm {
   canLead: boolean;
   /** Work without asking: its harness skips its own permission prompts (Claude Code only). */
   autonomy: boolean;
+  /** ElevenLabs voice id for calls; "" = the Voice calls plugin's default voice. */
+  voiceId: string;
 }
 
 /** What a new agent may use unless the owner says otherwise: look and search, nothing that writes. */
@@ -55,6 +57,7 @@ export const blankForm = (): EditorForm => ({
   canLead: false,
   // On by default (owner's decision, 2026-11-23); the API keeps it off where it cannot be on.
   autonomy: true,
+  voiceId: "",
 });
 
 const usd = (n: number | null | undefined) => (n == null ? "" : String(n));
@@ -77,6 +80,7 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   directChat: a.directChat,
   canLead: a.canLead ?? false,
   autonomy: a.autonomy ?? false,
+  voiceId: a.voiceId ?? "",
 });
 
 /** The seed the avatar is drawn from, and the one saved. */
@@ -104,7 +108,8 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
     sameList(a.credentialIds, b.credentialIds) &&
     a.directChat === b.directChat &&
     a.canLead === b.canLead &&
-    a.autonomy === b.autonomy
+    a.autonomy === b.autonomy &&
+    a.voiceId === b.voiceId
   );
 }
 
@@ -190,6 +195,7 @@ function fields(f: EditorForm) {
     credentialIds: f.credentialIds,
     perRunLimitUsd: parseUsd(f.perRunLimit) ?? null,
     weeklyLimitUsd: parseUsd(f.weeklyLimit) ?? null,
+    voiceId: f.voiceId || null,
   };
 }
 
@@ -238,6 +244,8 @@ export interface Lookups {
   harness: (id: string) => string;
   tool: (id: string) => string;
   login: (id: string) => string;
+  /** A voice's name; absent where the voices are not read (the plugin is off). */
+  voice?: (id: string) => string;
 }
 
 export interface Change {
@@ -320,6 +328,10 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
     base.canLead ? "Yes, starts helpers and merges their work" : "No",
     f.canLead ? "Yes, starts helpers and merges their work" : "No",
   );
+  if (base.voiceId !== f.voiceId) {
+    const voice = (id: string) => (id ? (l.voice?.(id) ?? id) : "Default voice");
+    add("voice", "Voice", voice(base.voiceId), voice(f.voiceId));
+  }
   add(
     "autonomy",
     "Works without asking",

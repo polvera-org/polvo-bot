@@ -19,9 +19,11 @@ import {
   openAgentChat,
   useAgentEditorOptions,
   useAgents,
+  useCallVoices,
   useCreateAgent,
   useCredentials,
   useDeleteAgent,
+  useDictationStatus,
   useHarnesses,
   useSkills,
   useUpdateAgent,
@@ -54,6 +56,7 @@ import { InstructionsSection } from "./InstructionsSection";
 import { SkillsSection } from "./SkillsSection";
 import { ensureTraits, syncTraits, traitLines } from "./traits";
 import { TraitsSection } from "./TraitsSection";
+import { VoiceSection } from "./VoiceSection";
 
 import "./editor.css";
 
@@ -61,7 +64,8 @@ type Focus = "name" | "instructions" | "skills" | "advanced";
 
 /**
  * The agent editor, for both `/agents/new` and `/agents/:id/edit`. One column: meet the agent
- * (look, name, job), its style, its instructions with writing help, its skills, and Advanced.
+ * (look, name, job), its style, its voice (with the Voice calls plugin), its instructions with
+ * writing help, its skills, and Advanced.
  * The form is kept as a draft on this device as the owner works.
  */
 export function EditorForm({ agent }: { agent?: Agent }) {
@@ -80,6 +84,9 @@ export function EditorForm({ agent }: { agent?: Agent }) {
   const harnesses = useHarnesses();
   const credentials = useCredentials();
   const options = useAgentEditorOptions();
+  // The voice picker shows only while the Voice calls plugin can reach ElevenLabs.
+  const voiceOn = useDictationStatus().data?.available === true;
+  const voices = useCallVoices(voiceOn);
   const createAgent = useCreateAgent();
   const updateAgent = useUpdateAgent();
   const deleteAgent = useDeleteAgent();
@@ -328,6 +335,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
     harness: (id: string) => harnesses.data?.find((h) => h.id === id)?.name ?? id,
     tool: (id: string) => options.data?.tools.find((t) => t.id === id)?.label ?? id,
     login: (id: string) => credentials.data?.find((c) => c.id === id)?.name ?? "a login",
+    voice: (id: string) => voices.data?.items.find((v) => v.voiceId === id)?.name ?? id,
   };
   const changes = editing ? changeList(base, form, lookups) : [];
 
@@ -430,6 +438,14 @@ export function EditorForm({ agent }: { agent?: Agent }) {
         />
 
         <TraitsSection traits={form.traits} onChange={setTraits} />
+
+        {voiceOn ? (
+          <VoiceSection
+            voices={voices}
+            voiceId={form.voiceId}
+            onChange={(voiceId) => patch({ voiceId })}
+          />
+        ) : null}
 
         <InstructionsSection
           form={form}
