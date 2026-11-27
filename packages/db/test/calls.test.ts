@@ -125,6 +125,21 @@ describe.skipIf(!reachable)("calls: sessions of kind call", () => {
     expect(older.map((s) => s.id)).toEqual([a1.id]);
   });
 
+  it("pages by start time and id, so calls begun in the same millisecond are not lost at a page edge", async () => {
+    const x = await call(ada.id);
+    const y = await call(ada.id);
+    const same = new Date(Date.now() + 60_000);
+    await withSpaceDb(S, (db) =>
+      db.run(sql`UPDATE sessions SET created_at = ${ts.enc(same, db.kind)} WHERE id IN (${x.id}, ${y.id})`),
+    );
+    const [first] = await withSpaceDb(S, (db) => listCallSessions(db, { agentId: ada.id, limit: 1 }));
+    expect([x.id, y.id]).toContain(first!.id);
+    const next = await withSpaceDb(S, (db) =>
+      listCallSessions(db, { agentId: ada.id, before: first!.createdAt, beforeId: first!.id, limit: 1 }),
+    );
+    expect(next.map((r) => r.id)).toEqual([first!.id === x.id ? y.id : x.id]);
+  });
+
   it("lists each call with its first line said and its task count, in the one query", async () => {
     const c = await call(ada.id);
     const quiet = await call(ada.id);

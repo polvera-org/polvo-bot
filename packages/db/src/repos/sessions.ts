@@ -191,17 +191,26 @@ export interface CallSessionRow extends Session {
 
 /**
  * A space's voice calls (sessions of kind `call`), newest first; one agent's with `agentId`.
- * `before` pages: only calls that began before it. One query for the page: each row's first line
+ * `before` (and `beforeId`, the last row's id) pages: only calls that come after that row. One query for the page: each row's first line
  * is one probe of `messages_session_seq_idx` (the hang-up's transcript, key
  * `call:<id>:transcript`, is not a line), its task count one of `sessions_parent_idx`.
  */
 export async function listCallSessions(
   db: Db,
-  opts: { agentId?: string; before?: Date; limit?: number } = {},
+  opts: { agentId?: string; before?: Date; beforeId?: string; limit?: number } = {},
 ): Promise<CallSessionRow[]> {
   const where = [sql`s.kind = 'call'`];
   if (opts.agentId) where.push(sql`s.agent_id = ${opts.agentId}`);
-  if (opts.before) where.push(sql`s.created_at < ${ts.enc(opts.before, db.kind)}`);
+  if (opts.before) {
+    const at = ts.enc(opts.before, db.kind);
+    // With `beforeId`, a call begun in the same millisecond as the page's last one is kept apart by
+    // its id (the list's second sort key), so none is lost at a page edge.
+    where.push(
+      opts.beforeId
+        ? sql`(s.created_at < ${at} OR (s.created_at = ${at} AND s.id < ${opts.beforeId}))`
+        : sql`s.created_at < ${at}`,
+    );
+  }
   const rows = await db.all(sql`
     SELECT s.*,
       (SELECT m.text FROM messages m

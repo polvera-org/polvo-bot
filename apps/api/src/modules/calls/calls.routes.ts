@@ -73,10 +73,15 @@ const idParam = z.object({ id: z.uuid() });
 const EMPTIED_KEPT = 200;
 
 /** `nextCursor` of the Calls list: the start time of the last call on the page. */
-function parseCallCursor(raw: string): Date {
-  const at = new Date(raw);
-  if (Number.isNaN(at.getTime())) throw invalid("That page cursor is not valid.");
-  return at;
+/** A page cursor: the last call's start and id (`<iso>_<id>`); a bare time is read too. */
+const callCursorOf = (row: { createdAt: Date; id: string }) => `${row.createdAt.toISOString()}_${row.id}`;
+
+function parseCallCursor(raw: string): { before: Date; beforeId?: string } {
+  const [time = "", id] = raw.split("_");
+  const at = new Date(time);
+  if (Number.isNaN(at.getTime()) || (id !== undefined && !z.uuid().safeParse(id).success))
+    throw invalid("That page cursor is not valid.");
+  return id ? { before: at, beforeId: id } : { before: at };
 }
 
 const callRefusal = (reason: CallRefusal, message: string): ApiError => conflict(message, { reason });
@@ -354,16 +359,16 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/api/calls", { schema: { querystring: callListQuery, response: { 200: callListSchema } } }, async (req) => {
     const space = spaceOf(req);
     const q = req.query;
-    const before = q.before !== undefined ? parseCallCursor(q.before) : undefined;
+    const cursor = q.before !== undefined ? parseCallCursor(q.before) : undefined;
     const rows = await deps.engine.sessions.listCalls(space, {
       limit: q.limit + 1,
       ...(q.agentId ? { agentId: q.agentId } : {}),
-      ...(before ? { before } : {}),
+      ...cursor,
     });
     const page = rows.slice(0, q.limit);
     const items: CallSummary[] = page.map((row) => callRowDto(row, { live: live.get(row.id) !== null }));
     const last = page.at(-1);
-    return { items, nextCursor: rows.length > q.limit && last ? last.createdAt.toISOString() : null };
+    return { items, nextCursor: rows.length > q.limit && last ? callCursorOf(last) : null };
   });
 
   app.get("/api/calls/:id", { schema: { params: idParam, response: { 200: callDetailSchema } } }, async (req) => {

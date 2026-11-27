@@ -25,6 +25,8 @@ export interface CallListQuery {
   agentId?: string;
   /** Only calls that began before this. */
   before?: Date;
+  /** With `before`: the previous page's last call, so one begun in the same millisecond is not lost. */
+  beforeId?: string;
   /** Default 50. */
   limit?: number;
 }

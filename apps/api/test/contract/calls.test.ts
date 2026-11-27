@@ -862,6 +862,8 @@ describe.skipIf(!reachable)("calls contract: the hang-up's write-up and the Call
     const other = agentSchema.parse(await agents.createAgent({ name: "Other", job: "Nobody calls" }));
     expect(callListSchema.parse(await web.listCalls({ agentId: other.id })).items).toEqual([]);
     expect((await refusal(web.listCalls({ before: "not a date" }))).status).toBe(400);
+    expect((await refusal(web.listCalls({ before: `${new Date().toISOString()}_not-an-id` }))).status).toBe(400);
+    expect(page1.nextCursor).toBe(`${page1.items[0]!.startedAt}_${b.callId}`);
 
     const one = callDetailSchema.parse(await web.getCall(a.callId));
     expect(one.lines.map((l) => [l.speaker, l.text])).toEqual([
