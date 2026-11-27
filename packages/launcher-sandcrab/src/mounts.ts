@@ -76,8 +76,10 @@ export interface MountShape {
 /**
  * The spec's folders plus the program folders, read-only. Throws `invalid_spec`, naming the
  * folder, for: more than four extra folders, a path that is not absolute and normal, two mounts
- * that are equal or nest, a folder outside every mount root or above its root's mode, more mounts
- * than the cap. Pure: `checkRealPaths` looks at the disk.
+ * that are equal or nest, a folder outside every mount root or above its root's mode, a declared
+ * folder that is its mount root (every space's folders of that kind in one run), more mounts than
+ * the cap. A program folder may be its root: the harness root is mounted whole, read-only. Pure:
+ * `checkRealPaths` looks at the disk.
  */
 export function mountsOf(folders: readonly LaunchFolder[] | undefined, shape: MountShape): Mount[] {
   const declared: Named[] = [...(folders ?? [])];
@@ -104,6 +106,8 @@ export function mountsOf(folders: readonly LaunchFolder[] | undefined, shape: Mo
       throw invalid(
         `${named(f)} is outside the Sandcrab server's mount roots (${rootList(shape.mountRoots)})`,
       );
+    if (!f.program && f.path === root.path)
+      throw invalid(`${named(f)} is a whole mount root; a run gets a folder inside it`);
     if (f.mode === "rw" && root.mode === "ro")
       throw invalid(`${named(f)} is read-write, and its mount root ${root.path} is read-only`);
   }

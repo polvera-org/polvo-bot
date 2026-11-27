@@ -83,7 +83,7 @@ const launcherOf = (client: SandcrabClient) =>
     local: createLocalLauncher(),
     template: "polvo",
     owner: "test",
-    mountRoots: [{ path: root, mode: "rw" }],
+    mountRoots: [{ path: path.dirname(root), mode: "rw" }], // the run's folder is inside a root, never one
     sandboxUser: "runAs",
   });
 

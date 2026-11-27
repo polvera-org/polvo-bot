@@ -55,6 +55,20 @@ describe("mountsOf", () => {
     expect(mountsOf([{ path: "/data/repos/w1.git", mode: "ro" }], shape)).toHaveLength(2);
   });
 
+  it("refuses a declared folder that is a whole mount root; the harness root is mounted whole", () => {
+    expect(() => mountsOf([rw("/data/memory", "memory")], shape)).toThrow(
+      "the agent's memory folder /data/memory is a whole mount root; a run gets a folder inside it",
+    );
+    expect(() => mountsOf([rw("/data/checkouts", "workdir")], shape)).toThrow(LauncherError);
+    expect(() => mountsOf([{ path: "/data/repos", mode: "ro", role: "mirror" }], shape)).toThrow(/is a whole mount root/);
+    // Declared, the harness root is refused too; as the program folder it is the one whole root.
+    expect(() => mountsOf([{ path: "/opt/polvo-harness", mode: "ro" }], { ...shape, programDirs: [] })).toThrow(/is a whole mount root/);
+    expect(mountsOf([rw("/data/memory/h/ada", "memory")], shape)).toEqual([
+      { path: "/data/memory/h/ada", mode: "rw" },
+      { path: "/opt/polvo-harness", mode: "ro" },
+    ]);
+  });
+
   it("refuses a path that is not plain", () => {
     for (const p of ["/data/checkouts/s1/", "/data/checkouts/../memory", "/data//checkouts/s1"])
       expect(() => mountsOf([rw(p)], shape)).toThrow(/is not a plain absolute path/);
@@ -130,6 +144,10 @@ describe("the launcher", () => {
     expect(() => launcher.spawn({ ...spec, folders: [rw("/data/checkouts/s1", "workdir")] })).toThrow(
       "mount /data/checkouts/s1 does not exist",
     );
+    // A whole mount root as a run's folder, spawn and exec alike.
+    const whole = { ...spec, folders: [rw("/data/checkouts/s1", "workdir"), rw("/data/memory", "memory")] };
+    expect(() => launcher.spawn(whole)).toThrow(/\/data\/memory is a whole mount root/);
+    await expect(launcher.exec({ ...whole, timeoutMs: 1000 })).rejects.toThrow(/is a whole mount root/);
     expect(creates).toEqual([]);
   });
 });

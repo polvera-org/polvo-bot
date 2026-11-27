@@ -47,7 +47,8 @@ A run's spec comes from `launchSpecOf` (`@polvo/kernel/harness`); the adapter re
 
 Refused with `LauncherError("invalid_spec")` before any sandbox is made, with a sentence that
 names the folder: more than four extra folders (`MAX_EXTRA_FOLDERS`); two mounts that are equal or
-nest; a folder outside every mount root, or read-write under a read-only root; a path with `.`,
+nest; a folder outside every mount root, or read-write under a read-only root; a spec's folder
+that is a whole mount root (a program folder may be one: the harness root); a path with `.`,
 `..` or a trailing slash; more mounts than the server's cap (16 on Docker); more than 16 forwards;
 with `sandboxUser: "runAs"`, a run identity with no run user. A mount path that does not exist or
 has a symlink in it is refused the same way; that check reads the disk (`realpath`), at `spawn` and
