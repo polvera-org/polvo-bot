@@ -7,6 +7,7 @@ import { memo, useState } from "react";
 import { relativeDay } from "../../lib/dates";
 import { chatBreaks } from "../../lib/plainText";
 import { TurnFoot } from "./Activity";
+import { CallCard } from "./CallCard";
 import { ChildNoteView, ChildPartCard } from "./ChildCards";
 import {
   ApprovalCard,
@@ -360,6 +361,10 @@ export function Conversation({
             return <ChildNoteView key={row.id} note={row.note} />;
           case "routine":
             return <RoutineRunCard key={row.id} run={row.run} summary={row.summary} />;
+          case "call":
+            return (
+              <CallCard key={row.id} agentId={row.agentId} card={row.card} text={row.text} gone={row.gone} />
+            );
           case "turn":
             return (
               <Turn key={row.id} row={row} newest={row === lastTurn} actionable={row === changes} />

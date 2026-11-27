@@ -1,10 +1,18 @@
 import {
+  callListQuery,
   callStartInput,
   isDictationType,
   MAX_DICTATION_BYTES,
   MAX_LIVE_CALLS,
+  type CallCard,
+  type CallDetailDto,
   type CallEvent,
+  type CallLineDto,
+  type CallList,
   type CallStarted,
+  type CallSummary,
+  type CallTaskDto,
+  type CallTaskState,
   type CallVoice,
   type CallVoices,
   type DictationUnavailable,
@@ -20,8 +28,9 @@ import {
 import type { RunEventSource } from "../../api/transport";
 import { HttpError, parse, route, type MockContext } from "../http";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow } from "../player";
-import { T, type AgentRow, type PluginStateRow } from "../types";
+import { T, type AgentRow, type MessageRow, type PluginStateRow, type ThreadRow } from "../types";
 import { isPaused } from "./agentProfile";
+import { newSession, type Svc } from "./chat";
 import { getInSpace, inSpace } from "./util";
 
 /**
@@ -201,6 +210,12 @@ export const routes = [
         callId,
         spaceId,
         conversationId,
+        agentId: agent.id,
+        threadId: input.threadId ?? null,
+        startedAt: ctx.now(),
+        lines: [],
+        tasks: new Map(),
+        svc: ctx,
         listeners: new Set(),
         ended: false,
         approvals: approvalsFor(ctx, spaceId),
@@ -224,6 +239,39 @@ export const routes = [
   route("POST", "/calls/:id/end", (ctx) => {
     ctx.space();
     endMockCall(ctx.params.id ?? "");
+    return undefined;
+  }),
+
+  route("GET", "/calls", (ctx): CallList => {
+    const spaceId = ctx.space();
+    const q = parse(callListQuery, Object.fromEntries(ctx.query));
+    const all = ctx.db
+      .table<MockCallRow>(CALLS)
+      .where((c) => c.spaceId === spaceId && (!q.agentId || c.agentId === q.agentId))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+      .filter((c) => !q.before || c.startedAt < q.before);
+    const page = all.slice(0, q.limit);
+    return {
+      items: page.map(summaryOf),
+      nextCursor: all.length > q.limit ? (page.at(-1)?.startedAt ?? null) : null,
+    };
+  }),
+
+  route("GET", "/calls/:id", (ctx): CallDetailDto => {
+    const row = getInSpace<MockCallRow>(ctx, CALLS, ctx.params.id ?? "", "That call");
+    return { ...summaryOf(row), lines: row.lines, tasks: row.tasks };
+  }),
+
+  route("DELETE", "/calls/:id", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const call = live.get(id);
+    if (call && !call.ended)
+      throw new HttpError("conflict", "This call is still going. Hang up first, then delete it.", {
+        reason: "live",
+      });
+    const row = getInSpace<MockCallRow>(ctx, CALLS, id, "That call");
+    for (const t of row.tasks) ctx.db.table(T.sessions).remove(t.sessionId);
+    ctx.db.table<MockCallRow>(CALLS).remove(row.id);
     return undefined;
   }),
 
@@ -314,9 +362,182 @@ interface MockLiveCall {
   callId: string;
   spaceId: string;
   conversationId: string;
+  agentId: string;
+  /** The chat it was placed from; the hang-up posts its card there (else the main chat). */
+  threadId: string | null;
+  startedAt: string;
+  /** What was said, as the voice reported it (the server's talker writes these for real). */
+  lines: { speaker: "owner" | "agent"; text: string; at: string }[];
+  /** Work started in the call, by task id, as its events said. */
+  tasks: Map<string, { title: string; state: CallTaskState }>;
+  /** The services of the request that started it, for the hang-up's write-up. */
+  svc: Svc;
   listeners: Set<(e: CallEvent) => void>;
   ended: boolean;
   approvals: MockCallApprovals;
+}
+
+/* ---- the hang-up's write-up and the Calls list (voice calls plan §7, §8) ----
+ *
+ * Hanging up a call where something was said keeps it for the Calls list (`GET /calls`,
+ * `GET /calls/:id`, `DELETE /calls/:id`) and posts its card in the chat it was placed from (the
+ * agent's main chat otherwise), as the server does: a child session per piece of work, a
+ * transcript, and the `call` card. A call nobody spoke in leaves nothing. The owner's next message
+ * in that chat marks the card carried (`carryMockCalls`), as the engine's next run does.
+ */
+
+/** A finished call, kept for the Calls list. */
+export interface MockCallRow {
+  id: string;
+  spaceId: string;
+  agentId: string;
+  startedAt: string;
+  endedAt: string;
+  lines: CallLineDto[];
+  tasks: CallTaskDto[];
+}
+
+/** The card a hang-up posted in a chat: drawn as a `call` item of that chat. */
+export interface MockCallCardRow {
+  id: string;
+  spaceId: string;
+  threadId: string;
+  segmentIndex: number;
+  at: string;
+  agentId: string;
+  text: string;
+  card: CallCard;
+}
+
+const CALLS = "calls";
+const CALL_CARDS = "callCards";
+
+function summaryOf(row: MockCallRow): CallSummary {
+  const first = row.lines[0]?.text ?? "";
+  return {
+    id: row.id,
+    agentId: row.agentId,
+    startedAt: row.startedAt,
+    endedAt: row.endedAt,
+    durationMs: Date.parse(row.endedAt) - Date.parse(row.startedAt),
+    live: false,
+    firstWords: first.length > 120 ? `${first.slice(0, 119)}…` : first,
+    taskCount: row.tasks.length,
+  };
+}
+
+/** `[m:ss]` from the start of the call. */
+const elapsed = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `[${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}]`;
+};
+
+/** The chat to post in: the one it was placed from, else the agent's main chat. */
+function chatOf(svc: Svc, call: MockLiveCall): ThreadRow | undefined {
+  const threads = svc.db.table<ThreadRow>(T.threads);
+  const from = call.threadId ? threads.get(call.threadId) : undefined;
+  if (from && from.agentId === call.agentId && from.archived !== true) return from;
+  return threads.find(
+    (t) => t.agentId === call.agentId && t.kind === "agent" && t.isDefault !== false,
+  );
+}
+
+function writeUp(call: MockLiveCall): void {
+  const { svc } = call;
+  if (call.lines.length === 0) return;
+  const agent = svc.db.table<AgentRow>(T.agents).get(call.agentId);
+  if (!agent) return;
+  const endedAt = svc.now();
+  const start = Date.parse(call.startedAt);
+  const tasks: CallTaskDto[] = [...call.tasks.values()].map((t) => {
+    const session = newSession(svc, {
+      agent,
+      workspaceId: null,
+      title: t.title,
+      parentSessionId: call.callId,
+    });
+    if (t.state === "done")
+      svc.db.table<MessageRow>(T.messages).insert({
+        id: svc.uuid(),
+        spaceId: call.spaceId,
+        sessionId: session.id,
+        author: "agent",
+        status: "sent",
+        runId: null,
+        text: "Two invoices are overdue: 1042 (12 days) and 1057 (3 days).",
+        attachments: [],
+        createdAt: endedAt,
+      });
+    return { sessionId: session.id, title: t.title, state: t.state };
+  });
+  const lines: CallLineDto[] = call.lines.map((l) => ({
+    id: svc.uuid(),
+    speaker: l.speaker,
+    at: l.at,
+    text: l.text,
+  }));
+  svc.db.table<MockCallRow>(CALLS).insert({
+    id: call.callId,
+    spaceId: call.spaceId,
+    agentId: call.agentId,
+    startedAt: call.startedAt,
+    endedAt,
+    lines,
+    tasks,
+  });
+  const chat = chatOf(svc, call);
+  if (!chat) return;
+  const durationMs = Date.parse(endedAt) - start;
+  const text = [
+    `Call transcript: Voice call with ${agent.name}.`,
+    ...call.lines.map(
+      (l) =>
+        `${elapsed(Date.parse(l.at) - start)} ${l.speaker === "owner" ? "Owner" : agent.name}: ${l.text}`,
+    ),
+    ...(tasks.length > 0
+      ? [
+          "Work started in the call:",
+          ...tasks.map((t) => `- ${t.title}: ${t.state === "running" ? "still running" : t.state}.`),
+        ]
+      : []),
+  ].join("\n");
+  svc.db.table<MockCallCardRow>(CALL_CARDS).insert({
+    id: svc.uuid(),
+    spaceId: call.spaceId,
+    threadId: chat.id,
+    segmentIndex: chat.segmentIndex,
+    at: endedAt,
+    agentId: call.agentId,
+    text,
+    card: {
+      kind: "call",
+      callSessionId: call.callId,
+      startedAt: call.startedAt,
+      durationMs,
+      tasks: tasks.map(({ title, state, sessionId }) => ({ title, state, sessionId })),
+      carried: false,
+    },
+  });
+}
+
+/** The `call` items of a chat (`threads.ts` puts them in its scroll). */
+export function callItemsOf(
+  svc: Pick<MockContext, "db">,
+  threadId: string,
+): (MockCallCardRow & { gone: boolean })[] {
+  const calls = svc.db.table<MockCallRow>(CALLS);
+  return svc.db
+    .table<MockCallCardRow>(CALL_CARDS)
+    .where((c) => c.threadId === threadId)
+    .map((c) => ({ ...c, gone: !calls.get(c.card.callSessionId) }));
+}
+
+/** The owner's message in a chat: its call cards are carried to the agent's turn. */
+export function carryMockCalls(svc: Pick<MockContext, "db">, threadId: string): void {
+  const cards = svc.db.table<MockCallCardRow>(CALL_CARDS);
+  const calls = svc.db.table<MockCallRow>(CALLS);
+  for (const c of cards.where((x) => x.threadId === threadId && !x.card.carried))
+    if (calls.get(c.card.callSessionId)) cards.update(c.id, { card: { ...c.card, carried: true } });
 }
 
 /**
@@ -380,7 +601,15 @@ const live = new Map<string, MockLiveCall>();
 export function emitCall(callId: string, e: CallEvent): void {
   const call = live.get(callId);
   if (!call || call.ended) return;
+  if (e.type === "task") call.tasks.set(e.id, { title: e.title, state: e.state });
   for (const l of call.listeners) l(e);
+}
+
+/** A line said on a live mock call (the voice reports it; the server's talker hears it for real). */
+export function recordMockCallLine(callId: string, speaker: "owner" | "agent", text: string): void {
+  const call = live.get(callId);
+  if (!call || call.ended || !text.trim()) return;
+  call.lines.push({ speaker, text, at: call.svc.now() });
 }
 
 /**
@@ -403,6 +632,7 @@ export function endMockCall(callId: string): void {
   call.ended = true;
   call.listeners.clear();
   call.approvals.settle();
+  writeUp(call);
 }
 
 /**
@@ -552,7 +782,18 @@ export const setMockCallVoice = (starter: CallVoiceStarter | null): void => {
 };
 
 /** The scripted call: what `mockCallVoice` in the transport switch hands the call screen. */
-export const startMockCallVoice: CallVoiceStarter = (start) => {
+export const startMockCallVoice: CallVoiceStarter = (given) => {
+  // Every line the voice reports is kept for the hang-up's write-up, whoever plays the voice.
+  const start: CallVoiceStart = {
+    ...given,
+    events: {
+      ...given.events,
+      onLine(role, text) {
+        recordMockCallLine(given.callId, role, text);
+        given.events.onLine(role, text);
+      },
+    },
+  };
   if (voiceOverride) return voiceOverride(start);
   const mode = callsNow();
   if (mode === "mic_denied")

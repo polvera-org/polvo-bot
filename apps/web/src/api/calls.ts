@@ -2,6 +2,9 @@ import {
   callRefusalSchema,
   dictationRefusalSchema,
   type CallAgent,
+  type CallDetailDto,
+  type CallList,
+  type CallSummary,
   type CallEvent,
   type CallRefusal,
   type CallStarted,
@@ -14,8 +17,12 @@ import {
   type VoiceAvailability,
 } from "@polvo/shared";
 
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { useActiveSpaceId } from "../state/activeSpace";
 import { ApiError, request } from "./client";
 import { useSpaceQuery } from "./hooks";
+import { spaceKey } from "./queryClient";
 
 export type { CallVoice, CallVoices, DictationStatus, DictationUnavailable };
 
@@ -141,4 +148,59 @@ export class CallVoiceError extends Error {
     this.name = "CallVoiceError";
     this.code = code;
   }
+}
+
+/* ---- the Calls list (voice calls plan §8) ---- */
+
+export type { CallDetailDto, CallList, CallSummary };
+
+/** Calls per page of the Calls list. */
+export const CALLS_PAGE = 20;
+
+/** One page of the space's calls, newest first; one agent's with `agentId`. */
+export const listCalls = (q: { agentId?: string; before?: string; limit?: number } = {}) =>
+  request<CallList>("/calls", { query: { agentId: q.agentId, before: q.before, limit: q.limit } });
+
+/** One call: every line, and the work handed off in it with its state now. 404 once deleted. */
+export const getCall = (callId: string) => request<CallDetailDto>(`/calls/${encodeURIComponent(callId)}`);
+
+/**
+ * Deletes an ended call: its transcript and the work handed off in it. Refused (409) while it is
+ * live or its work is still going. The card in the chat stays, marked as deleted.
+ */
+export const deleteCall = (callId: string) =>
+  request<void>(`/calls/${encodeURIComponent(callId)}`, { method: "DELETE" });
+
+/** An agent's calls, a page at a time ("Show more" calls `fetchNextPage`). */
+export function useCalls(agentId: string) {
+  const spaceId = useActiveSpaceId();
+  return useInfiniteQuery({
+    queryKey: spaceKey(spaceId, "calls", "list", agentId),
+    queryFn: ({ pageParam }) =>
+      listCalls({ agentId, limit: CALLS_PAGE, ...(pageParam ? { before: pageParam } : {}) }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: spaceId !== null && agentId !== "",
+  });
+}
+
+/**
+ * One call, read when `enabled` (a card in the chat reads it once, when it is drawn with work
+ * still running or its transcript opened; no polling).
+ */
+export const useCall = (callId: string, enabled = true) =>
+  useSpaceQuery(["calls", "one", callId], () => getCall(callId), enabled && callId !== "");
+
+export function useDeleteCall() {
+  const qc = useQueryClient();
+  const spaceId = useActiveSpaceId();
+  return useMutation({
+    mutationFn: (callId: string) => deleteCall(callId),
+    onSuccess: (_v, callId) => {
+      qc.removeQueries({ queryKey: spaceKey(spaceId, "calls", "one", callId) });
+      void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "calls", "list") });
+      // The card in the chat says the call is gone.
+      void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "threads") });
+    },
+  });
 }

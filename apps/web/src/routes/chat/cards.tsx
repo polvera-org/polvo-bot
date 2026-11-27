@@ -5,6 +5,7 @@ import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
@@ -383,6 +384,16 @@ export function OtherCard({ part }: { part: CardPart }) {
           <span className="chat-link__words">{card.title}</span>
           <Icon icon={ArrowUpRightIcon} size={14} />
         </a>
+      );
+    case "call":
+      // Posted by the host at a hang-up, as its own item in the chat (`CallCard`); a run never
+      // sends one. Should one come this way, it opens the call.
+      return (
+        <Link className="chat-link" to={`/calls/${card.callSessionId}`}>
+          <Icon icon={PhoneIcon} size={14} />
+          <span className="chat-link__words">See the voice call</span>
+          <Icon icon={ArrowUpRightIcon} size={14} />
+        </Link>
       );
     case "automation_run":
       return (
