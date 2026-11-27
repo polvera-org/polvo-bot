@@ -59,7 +59,7 @@ steps:
     title: "Review fixes: tests split by subject, TeamChart.tsx, Hero.tsx, screen/types.ts, notes on shared CSS"
     depends_on: ["review"]
     artifacts: ["apps/www/src/**", "apps/www/test/**"]
-    status: doing
+    status: done
 
   - id: live-check
     phase: verify
@@ -75,4 +75,4 @@ steps:
     title: "apps/www/README layout table, and any doc that names a moved file"
     depends_on: ["review-fixes", "live-check"]
     artifacts: ["apps/www/README.md", "docs/coding-standards.md", "docs/architecture.md"]
-    status: todo
+    status: doing
