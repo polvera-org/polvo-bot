@@ -1075,9 +1075,15 @@ fetch_files() {
 # ── 4b. Ownership: never adopt what this install did not create ─────────────────────────────
 INSTALL_ID=""
 LEGACY=0
-# The volumes this install creates: data and harness, and the database's on Postgres.
+# The same-path layout (compose.sandcrab.yaml in .env's COMPOSE_FILE; README.md "Same path for
+# Sandcrab"): data and harness are host folders, set up by hand, and their volumes are not used.
+same_path() { case ":$(kv_get "$DIR/.env" COMPOSE_FILE):" in *:compose.sandcrab.yaml:*) return 0 ;; esac; return 1; }
+# The volumes this install creates: data and harness (not in the same-path layout), and the
+# database's on Postgres.
 run_volume_names() {
-  if [ "$DATABASE" = postgres ]; then volume_names; else volume_names | sed '3d'; fi
+  if same_path; then
+    if [ "$DATABASE" = postgres ]; then volume_names | sed -n '3p'; fi
+  elif [ "$DATABASE" = postgres ]; then volume_names; else volume_names | sed '3d'; fi
 }
 
 # The three volume names: as .env records them, else <project>_data, _harness, _pgdata. All three
@@ -1436,8 +1442,12 @@ write_settings() {
   if [ "$DATABASE" = postgres ]; then
     [ -n "$(kv_get "$env" POLVO_PG_VOLUME)" ] || kv_set "$env" POLVO_PG_VOLUME "${PROJECT}_pgdata"
     # bin/polvo adds compose.postgres.yaml itself; a plain `docker compose` in this folder names the
-    # same two files.
-    kv_set "$env" COMPOSE_FILE "compose.yaml:compose.postgres.yaml"
+    # same two files (three in the same-path layout, which is kept).
+    if same_path; then
+      kv_set "$env" COMPOSE_FILE "compose.yaml:compose.postgres.yaml:compose.sandcrab.yaml"
+    else
+      kv_set "$env" COMPOSE_FILE "compose.yaml:compose.postgres.yaml"
+    fi
   fi
   # How the polvo command reaches the runtime: for its own processes only.
   kv_set "$env" POLVO_RUNTIME "$RT_KIND"

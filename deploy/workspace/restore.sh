@@ -7,10 +7,12 @@
 # Requirements: the same POLVO_AGENT_POOL as when the backup was taken (the archive stores numeric
 # uids). Never prints secrets.
 #
-# Volume mode (--volume), for an install whose data is a named volume. Runs as you, on macOS (bash
-# 3.2) or Linux, with the settings `polvo restore` passes (POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR,
-# POLVO_DATA_VOLUME, POLVO_PG_IMAGE, POLVO_DOCKER_BIN, POLVO_COMPOSE_BIN, POLVO_BACKUP_DIR,
-# POLVO_HEALTH_URL, POLVO_COMPOSE_PROJECT) and the runtime from DOCKER_CONTEXT/DOCKER_HOST. In order:
+# Volume mode (--volume), for an install whose data is a named volume, or a host folder bound at
+# the same path (compose.sandcrab.yaml; POLVO_DATA_VOLUME is then that folder, /var/lib/polvo).
+# Runs as you, on macOS (bash 3.2) or Linux, with the settings `polvo restore` passes
+# (POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR, POLVO_DATA_VOLUME, POLVO_PG_IMAGE, POLVO_DOCKER_BIN,
+# POLVO_COMPOSE_BIN, POLVO_BACKUP_DIR, POLVO_HEALTH_URL, POLVO_COMPOSE_PROJECT) and the runtime from
+# DOCKER_CONTEXT/DOCKER_HOST. In order:
 #   1. reads the archive as untrusted input: only its known members (manifest, data.tar.gz, the
 #      database as db.dump or sqlite.tar, secrets.env), each once and each a plain file (no link,
 #      folder or device); refuses a backup of a newer polvo than this one, and one of the other
@@ -69,6 +71,16 @@ SQL
   log "database restored"
 }
 
+# data_mount <volume name or absolute folder>: the `docker run` arguments, one per line, that mount
+# the data at /var/lib/polvo. A folder (the same-path layout) is mounted with --mount, which fails
+# when it is missing instead of making an empty one.
+data_mount() {
+  case $1 in
+    /*) printf '%s\n' --mount "type=bind,source=$1,target=/var/lib/polvo" ;;
+    *) printf '%s\n' -v "$1:/var/lib/polvo" ;;
+  esac
+}
+
 sha256_stdin() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 
 # The archive is untrusted input: someone may hand you a file. These print only what is safe.
@@ -97,8 +109,9 @@ volume_restore() {
   local work m names listing accounts count_out rc fp_archive fp_here key_line has_secrets=0 ts
   local old_db safety="" answer ok i made made_by ignored="" k has_dump=0 has_sqlite=0
   local database=sqlite db_member=sqlite.tar backup_db stage restored previous=""
-  local -a vcompose
+  local -a vcompose mnt=()
   read -r -a vcompose <<<"${POLVO_COMPOSE_BIN:-docker compose}"
+  while IFS= read -r m; do mnt+=("$m"); done < <(data_mount "$vol")
   [[ -r $compose_file ]] || die "POLVO_COMPOSE_FILE must name the install's compose.yaml (run it as: polvo restore)"
   [[ -r $conf/polvo.env ]] || die "POLVO_CONFIG_DIR must hold polvo.env (run it as: polvo restore)"
   [[ -f $file && -r $file ]] || die "cannot read $file"
@@ -110,6 +123,12 @@ volume_restore() {
     database=postgres
     db_member=db.dump
     [[ -f $(dirname "$compose_file")/compose.postgres.yaml ]] && cfiles+=(-f "$(dirname "$compose_file")/compose.postgres.yaml")
+  fi
+  # A folder, not a volume: the same-path layout, whose binds are in compose.sandcrab.yaml (the
+  # one-off `compose run` of db-restore must see the same data as the stack).
+  if [[ $vol == /* ]]; then
+    [[ -f $(dirname "$compose_file")/compose.sandcrab.yaml ]] || die "POLVO_DATA_VOLUME is the folder $vol, but compose.sandcrab.yaml is not beside $compose_file"
+    cfiles+=(-f "$(dirname "$compose_file")/compose.sandcrab.yaml")
   fi
   compose() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" "${cfiles[@]}" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
   psql_admin() { compose exec -T db psql -U polvo -d postgres -v ON_ERROR_STOP=1 -q; }
@@ -303,7 +322,7 @@ volume_restore() {
     # (the owner of the volume's top folder), 0700.
     stage=/var/lib/polvo/tmp/db-restore.$ts.$$
     log "loading the SQLite copy"
-    "$docker" run --rm -i --network none --entrypoint sh -v "$vol:/var/lib/polvo" "$img" -c \
+    "$docker" run --rm -i --network none --entrypoint sh "${mnt[@]}" "$img" -c \
       'set -e; d=$1; o=$(stat -c %u:%g /var/lib/polvo); mkdir -p /var/lib/polvo/tmp "$d"; tar --extract --file - --no-same-owner --no-same-permissions -C "$d"; chown "$o" /var/lib/polvo/tmp; chown -R "$o" "$d"; chmod 0700 /var/lib/polvo/tmp "$d"' \
       sh "$stage" <"$work/sqlite.tar" || die "putting the database copy into the volume failed; the database and the data volume are as they were. Start again with: polvo start"
     restored=$(workspace_cli db-restore "$stage" 2>&1) || {
@@ -317,7 +336,7 @@ volume_restore() {
   log "replacing the contents of the volume $vol"
   # db/ is the database (restored above, or none on Postgres) and db.before-restore-*/ earlier ones:
   # kept, and never taken from the archive.
-  "$docker" run --rm -i --network none --entrypoint sh -v "$vol:/var/lib/polvo" "$img" -c \
+  "$docker" run --rm -i --network none --entrypoint sh "${mnt[@]}" "$img" -c \
     'set -e; find /var/lib/polvo -mindepth 1 -maxdepth 1 ! -name db ! -name "db.before-restore-*" -exec rm -rf -- {} +; tar --extract --gzip --file - --numeric-owner --same-permissions --acls --xattrs --exclude=./db --exclude="./db.before-restore-*" -C /var/lib/polvo' \
     <"$work/data.tar.gz" || die "unpacking the data failed; the volume may be partly restored. ${safety:+The install as it was: $safety. }The database is restored; polvo is stopped."
   log "data volume restored"

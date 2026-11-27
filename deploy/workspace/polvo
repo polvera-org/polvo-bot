@@ -97,7 +97,16 @@ load_cfg() {
   [ -n "$VERSION" ] || die "POLVO_VERSION is not set in $ENV_FILE (run install.sh to repair)"
   URL=http://localhost:$PORT
   HEALTH_URL=http://127.0.0.1:$PORT/health
+  # Data and harness in host folders at the same path (compose.sandcrab.yaml, README.md "Same path
+  # for Sandcrab"): on when .env's COMPOSE_FILE names that file, which a plain `docker compose` in
+  # this folder reads too. The volumes are then not used (kept as the way back).
+  SAME_PATH=0
+  case ":$(kv_get "$ENV_FILE" COMPOSE_FILE):" in *:compose.sandcrab.yaml:*) SAME_PATH=1 ;; esac
+  DATA_WHERE="the volume $DATA_VOLUME"
+  [ "$SAME_PATH" -eq 0 ] || DATA_WHERE="the folder $SAME_PATH_DATA"
 }
+SAME_PATH_DATA=/var/lib/polvo
+SAME_PATH_HARNESS=/opt/polvo-harness
 
 # Runs a command addressed at the recorded runtime, with none of the stack's settings taken from
 # the calling shell. The endpoint is passed to this one process only.
@@ -120,20 +129,24 @@ rt() { run_rt "$RT_CLI" "$@"; }
 compose_cmd() {
   if [ "$RT_COMPOSE" = standalone ]; then echo docker-compose; else echo "$RT_CLI compose"; fi
 }
-# The compose files of this install: compose.yaml, and compose.postgres.yaml on Postgres. An install
-# is on Postgres when postgres.env is in its folder (every install made before SQLite became the
-# default, and `install.sh --postgres`); then polvo.env names it in DATABASE_URL.
+# The compose files of this install: compose.yaml, compose.postgres.yaml on Postgres, and
+# compose.sandcrab.yaml in the same-path layout. An install is on Postgres when postgres.env is in
+# its folder (every install made before SQLite became the default, and `install.sh --postgres`);
+# then polvo.env names it in DATABASE_URL.
 on_postgres() { [ -f "$DIR/postgres.env" ]; }
 compose_files() {
   printf '%s\n' -f "$DIR/compose.yaml"
   if on_postgres; then printf '%s\n' -f "$DIR/compose.postgres.yaml"; fi
+  if [ "$SAME_PATH" -eq 1 ]; then printf '%s\n' -f "$DIR/compose.sandcrab.yaml"; fi
 }
 # RUN_VOLUMES: the volumes this install runs on, in this order; the database's only on Postgres
-# (SQLite is in the data volume).
+# (SQLite is in the data volume), data and harness only when they are not host folders. May be
+# empty.
 run_volumes() {
-  RUN_VOLUMES=("$DATA_VOLUME")
+  RUN_VOLUMES=()
+  if [ "$SAME_PATH" -eq 0 ]; then RUN_VOLUMES+=("$DATA_VOLUME"); fi
   if on_postgres; then RUN_VOLUMES+=("$PG_VOLUME"); fi
-  RUN_VOLUMES+=("$HARNESS_VOLUME")
+  if [ "$SAME_PATH" -eq 0 ]; then RUN_VOLUMES+=("$HARNESS_VOLUME"); fi
 }
 dc() {
   local f=() line
@@ -266,8 +279,14 @@ start_hint() {
 
 require_volumes() {
   local v l
+  if [ "$SAME_PATH" -eq 1 ]; then
+    [ -f "$DIR/compose.sandcrab.yaml" ] || die ".env names compose.sandcrab.yaml in COMPOSE_FILE, but it is not in $DIR"
+    for v in "$SAME_PATH_DATA" "$SAME_PATH_HARNESS"; do
+      [ -d "$v" ] || die "the folder $v is missing (compose.sandcrab.yaml binds it); nothing was started. README.md, \"Same path for Sandcrab\""
+    done
+  fi
   run_volumes
-  for v in "${RUN_VOLUMES[@]}"; do
+  for v in ${RUN_VOLUMES[@]+"${RUN_VOLUMES[@]}"}; do
     l=$(volume_label "$v") || die "volume $v is missing: run $DIR/install.sh to repair (it creates missing volumes, never deletes one)"
     is_ours "$l" 1 || die "volume $v was not created by this install (its label is ${l:-missing}); not using it"
   done
@@ -405,12 +424,17 @@ cmd_doctor() {
   if on_postgres; then
     say "database:  Postgres (postgres.env), volume $PG_VOLUME"
   else
-    say "database:  SQLite, in the volume $DATA_VOLUME (db/)"
+    say "database:  SQLite, in $DATA_WHERE (db/)"
   fi
   run_volumes
-  for v in "${RUN_VOLUMES[@]}"; do
+  for v in ${RUN_VOLUMES[@]+"${RUN_VOLUMES[@]}"}; do
     if rt volume inspect "$v" >/dev/null 2>&1; then say "volume:    $v"; else say "volume:    $v MISSING"; fi
   done
+  if [ "$SAME_PATH" -eq 1 ]; then
+    for v in "$SAME_PATH_DATA" "$SAME_PATH_HARNESS"; do
+      if [ -d "$v" ]; then say "folder:    $v (same path, compose.sandcrab.yaml)"; else say "folder:    $v MISSING"; fi
+    done
+  fi
   free=$(df -Pk "$DIR" 2>/dev/null | awk 'NR==2 {printf "%.1f GB free", $4/1048576}')
   say "disk:      ${free:-unknown} on the install's disk (a Mac runtime's VM disk is separate: docker system df)"
   for f in polvo.env postgres.env test-postgres.env; do
@@ -440,7 +464,7 @@ run_backup_script() {
   shift
   run_rt POLVO_COMPOSE_FILE="$DIR/compose.yaml" POLVO_CONFIG_DIR="$DIR" \
     POLVO_COMPOSE_BIN="$(compose_cmd)" POLVO_DOCKER_BIN="$RT_CLI" \
-    POLVO_DATA_VOLUME="$DATA_VOLUME" POLVO_PG_IMAGE="$PG_IMAGE" POLVO_BACKUP_DIR="$DIR/backups" \
+    POLVO_DATA_VOLUME="$([ "$SAME_PATH" -eq 1 ] && echo "$SAME_PATH_DATA" || echo "$DATA_VOLUME")" POLVO_PG_IMAGE="$PG_IMAGE" POLVO_BACKUP_DIR="$DIR/backups" \
     POLVO_HEALTH_URL="$HEALTH_URL" POLVO_VERSION_LABEL="$VERSION" POLVO_COMPOSE_PROJECT="$PROJECT" \
     bash "$DIR/$script" "$@"
 }
@@ -476,7 +500,7 @@ cmd_restore() {
 
 # The files an upgrade replaces, kept so a failed one can be undone. polvo.env too: the installer
 # may change its addresses. It holds secrets; rollback/ is inside the 0700 install dir, 0600.
-SNAPSHOT_FILES=".env polvo.env compose.yaml compose.postgres.yaml seccomp.json env.example postgres.env.example test-postgres.env.example install.sh backup.sh restore.sh bin/polvo"
+SNAPSHOT_FILES=".env polvo.env compose.yaml compose.postgres.yaml compose.sandcrab.yaml seccomp.json env.example postgres.env.example test-postgres.env.example install.sh backup.sh restore.sh bin/polvo"
 
 take_snapshot() {
   local f
@@ -738,11 +762,13 @@ EOF
       fi
     done
     [ -z "$kept" ] || warn "if you are sure that$kept belong to this polvo and to nothing else, delete them yourself: $RT_CLI volume rm$kept"
+    [ "$SAME_PATH" -eq 0 ] || warn "the data is in the host folders $SAME_PATH_DATA and $SAME_PATH_HARNESS, which polvo never deletes. Delete them yourself (cannot be undone): sudo rm -rf $SAME_PATH_DATA $SAME_PATH_HARNESS"
   else
     run_volumes
-    say "kept the volumes ${RUN_VOLUMES[*]}"
+    [ "$SAME_PATH" -eq 0 ] || say "kept the host folders $SAME_PATH_DATA and $SAME_PATH_HARNESS"
+    say "kept the volumes ${RUN_VOLUMES[*]-}"
     say "to delete the data later (cannot be undone): $DIR/bin/polvo uninstall --delete-data"
-    say "if you remove $DIR without that, the volumes stay, and only you can delete them: their install id goes with the folder, so no polvo command takes them as its own (a new install with project $PROJECT stops at them). Then: install.sh --project $PROJECT --delete-orphan-volumes, or $RT_CLI volume rm ${RUN_VOLUMES[*]}"
+    say "if you remove $DIR without that, the volumes stay, and only you can delete them: their install id goes with the folder, so no polvo command takes them as its own (a new install with project $PROJECT stops at them). Then: install.sh --project $PROJECT --delete-orphan-volumes, or $RT_CLI volume rm ${RUN_VOLUMES[*]-}"
   fi
   say "the settings and secrets stay in $DIR. CREDENTIALS_MASTER_KEY in $DIR/polvo.env is the only key to the saved logins in any backup made without --include-secrets; keep a copy before you remove the folder: rm -rf $DIR"
   case $RT_OWNED in

@@ -1,0 +1,43 @@
+# Same path, for Sandcrab: on top of compose.yaml (and compose.postgres.yaml on Postgres). Opt-in;
+# an install without it keeps its named volumes. README.md, "Same path for Sandcrab", moves an
+# install onto it and back.
+#
+#   COMPOSE_FILE=compose.yaml:compose.sandcrab.yaml                          in .env (SQLite)
+#   COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.sandcrab.yaml    in .env (Postgres)
+#
+# - Sandcrab runs on the host and mounts a folder by its host path, and polvo hands it the paths it
+#   sees. So polvo's data and its harness CLIs are host folders bound at the path the container
+#   sees: /var/lib/polvo and /opt/polvo-harness, on the host and inside. Fixed, never a setting:
+#   another host path would break that rule. They replace the volumes of compose.yaml (Compose
+#   merges a service's volumes by their target). The volumes themselves are not touched.
+# - The two folders must exist: a missing one is an error at start, never an empty folder polvo
+#   would take for a new install (create_host_path: false).
+# - The Sandcrab server's socket DIRECTORY (deploy/sandcrab), never the socket file: the server
+#   makes a new socket at every start, and the directory outlives it (RuntimeDirectoryPreserve).
+#   Read-only: connecting to a socket needs no write on the mount. Created by Docker when missing
+#   (after a reboot polvo may start before sandcrab-server; the server then uses that directory).
+#   Mounted on top of the /run tmpfs of compose.yaml, like /run/polvo-tmp. No extra group: the
+#   socket's group is polvo's own gid.
+# - POLVO_ISOLATION from .env: `users` (the default) or `sandcrab` (harness runs in Sandcrab
+#   sandboxes, apps/api/src/config/sandcrab.ts). The API refuses `none` inside the container.
+services:
+  workspace:
+    environment:
+      POLVO_ISOLATION: ${POLVO_ISOLATION:-users}
+    volumes:
+      - type: bind
+        source: /var/lib/polvo
+        target: /var/lib/polvo
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /opt/polvo-harness
+        target: /opt/polvo-harness
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/sandcrab-server
+        target: /run/sandcrab-server
+        read_only: true
+        bind:
+          create_host_path: true
