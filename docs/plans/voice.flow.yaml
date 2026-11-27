@@ -96,7 +96,7 @@ steps:
     title: "Issue part 2: the composer's microphone records and transcribes through a signed-in route (ElevenLabs speech-to-text, the plugin's key); with the plugin off it says so and links to its settings"
     depends_on: ["plugin-skeleton"]
     artifacts: ["apps/api/src/modules/calls/dictation.routes.ts", "packages/shared/src/calls.ts", "apps/web/src/routes/chat/Composer.tsx", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts", "apps/web/src/routes/chat/DESIGN.md"]
-    status: doing
+    status: done
 
   - id: talker
     phase: implement
@@ -112,7 +112,7 @@ steps:
     title: "Ticket 12 (UI half): `GET /api/calls/voices` and the voice picker in the agent editor; a voice change updates that agent's ElevenLabs agent"
     depends_on: ["dictation"]
     artifacts: ["apps/api/src/modules/calls/calls.routes.ts", "apps/web/src/routes/agents/editor/**", "apps/web/src/api/calls.ts"]
-    status: todo
+    status: doing
 
   # ---- wave 3: the first real call ----
   - id: calls-screen
