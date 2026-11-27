@@ -235,6 +235,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         settings: config.sandcrab,
         dataDir,
         local: launcher,
+        agentPool: config.agentPool,
         log: log.child({ area: "sandcrab" }),
         startedAt,
         ...(opts.sandcrabOpen ? { open: opts.sandcrabOpen } : {}),
@@ -244,7 +245,13 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       unbindLauncher();
       throw err;
     }
-    unbindRunLauncher = bindRunLauncher(sandcrab.launcher);
+    // A sweep of a space's run user (the engine's guard, purge) also destroys its sandboxes.
+    const unbindRuns = bindRunLauncher(sandcrab.launcher);
+    const unbindSweeps = bindLauncher(sandcrab.local);
+    unbindRunLauncher = () => {
+      unbindSweeps();
+      unbindRuns();
+    };
   }
   let egress: EgressProxy | null = null;
   let egressPort: number | null = null;
@@ -388,7 +395,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     budget,
     workspaces,
     egress,
-    launcher,
+    launcher: sandcrab?.local ?? launcher,
     router: routerHook(createRouter({ ...routerCfg, redact })),
   };
   const engine = createEngine(engineOptions);
