@@ -29,7 +29,7 @@ import { z } from "zod";
 
 import type { ApiDeps } from "./deps.js";
 import {
-  CALL_TRANSCRIPT_KEY_LIKE,
+  CALL_TRANSCRIPT_KEY,
   callCardKey,
   callDurationMs,
   callLinesOf,
@@ -39,6 +39,12 @@ import {
 
 /** What the write-up uses of the API's dependencies. */
 type WriteUpDeps = Pick<ApiDeps, "engine" | "log">;
+
+/**
+ * How far back start-up looks for calls never written up. A write-up fails only with the process
+ * or the database; a call older than this is left as it is.
+ */
+export const LEFT_CALLS_DAYS = 7;
 
 /** The longest result of one piece of work in the transcript; the rest is cut. */
 export const MAX_TASK_RESULT_CHARS = 600;
@@ -204,14 +210,16 @@ export function callOriginOf(session: Pick<Session, "originRef">): { userId: str
  * off; it ends at its last line. Then every call without its transcript message (open until now,
  * or ended while its write-up failed at any point, since that message is written last) is written
  * up as a hang-up would: the card in the chat it came from (else the agent's main chat) and the
- * transcript in the call, or the session deleted when nobody spoke. The keys make it safe to run
+ * transcript in the call, or the session deleted when nobody spoke. Only calls active in the last
+ * LEFT_CALLS_DAYS days are looked at, so each start stays cheap. The keys make it safe to run
  * again. Answers how many it wrote up or deleted.
  */
 export async function writeUpLeftCalls(deps: WriteUpDeps, space: SpaceRef): Promise<number> {
   const { sessions } = deps.engine;
   await sessions.endOpenCalls(space);
   let done = 0;
-  for (const s of await sessions.callsWithout(space, CALL_TRANSCRIPT_KEY_LIKE)) {
+  const activeSince = new Date(Date.now() - LEFT_CALLS_DAYS * 24 * 60 * 60 * 1000);
+  for (const s of await sessions.callsWithout(space, { ...CALL_TRANSCRIPT_KEY, activeSince })) {
     const origin = callOriginOf(s);
     if (!s.agentId || !origin) {
       deps.log.warn({ spaceId: space.id, callId: s.id }, "calls: a call left from before the restart names no agent or owner; left as it is");

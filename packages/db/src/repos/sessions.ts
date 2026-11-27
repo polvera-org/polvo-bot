@@ -235,15 +235,26 @@ export async function endOpenCallSessions(db: Db): Promise<Session[]> {
 }
 
 /**
- * Call sessions none of whose messages has an idempotency key `LIKE` `keyLike`, oldest first: the
- * calls the API's hang-up never wrote up (its transcript key is `call:<id>:transcript`).
+ * Call sessions active since `activeSince` that have no message keyed `<keyPrefix><id><keySuffix>`,
+ * oldest first: the calls the API's hang-up never wrote up (its transcript key is
+ * `call:<id>:transcript`). Cheap at every start-up on both backends: the calls are read by range
+ * on `sessions_activity_idx` (a call has no parent, and a call that ended has its last activity at
+ * or just before its end), and each is checked by one equality probe of the messages' unique
+ * idempotency-key index (`NOT EXISTS`), never by a scan of every message.
  */
-export async function listCallSessionsWithout(db: Db, keyLike: string): Promise<Session[]> {
+export async function listCallSessionsWithout(
+  db: Db,
+  o: { keyPrefix: string; keySuffix: string; activeSince: Date },
+): Promise<Session[]> {
   const rows = await db.all(sql`
-    SELECT * FROM sessions
-    WHERE kind = 'call'
-      AND id NOT IN (SELECT session_id FROM messages WHERE idempotency_key LIKE ${keyLike})
-    ORDER BY created_at, id`);
+    SELECT * FROM sessions s
+    WHERE s.parent_session_id IS NULL
+      AND s.last_activity_at >= ${ts.enc(o.activeSince, db.kind)}
+      AND s.kind = 'call'
+      AND NOT EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.idempotency_key = ${o.keyPrefix} || CAST(s.id AS TEXT) || ${o.keySuffix})
+    ORDER BY s.created_at, s.id`);
   return rows.map((r) => sessionRow(r, db.kind));
 }
 

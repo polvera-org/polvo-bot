@@ -44,10 +44,13 @@ export interface EngineCalls {
    */
   endOpenCalls(space: SpaceRef): Promise<string[]>;
   /**
-   * Call sessions none of whose messages has an idempotency key like `keyLike` (SQL `LIKE`),
+   * Call sessions active since `activeSince` with no message keyed `<keyPrefix><id><keySuffix>`,
    * oldest first. The API finds the calls its hang-up never wrote up with it.
    */
-  callsWithout(space: SpaceRef, keyLike: string): Promise<Session[]>;
+  callsWithout(
+    space: SpaceRef,
+    o: { keyPrefix: string; keySuffix: string; activeSince: Date },
+  ): Promise<Session[]>;
 }
 
 export type EngineSessions = SessionService &
@@ -150,7 +153,7 @@ export function createSessions(d: {
         d.events.emit("session.changed", { spaceId: space.id, sessionId: s.id, threadId: null });
       return ended.map((s) => s.id);
     },
-    callsWithout: (space, keyLike) => listCallSessionsWithout(space, keyLike),
+    callsWithout: (space, o) => listCallSessionsWithout(space, o),
     listCalls: (space, q = {}) => listCallSessions(space, q),
     getCall: (space, sessionId) => readCallSession(space, sessionId),
     deleteCall: (space, sessionId, o) => threads.deleteCall(space, sessionId, o),

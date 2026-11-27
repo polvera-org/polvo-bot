@@ -7,8 +7,8 @@ import type { CallCard, CallDetailDto, CallLineDto, CallSummary, CallTaskDto, Ca
 /** The idempotency key of the transcript the hang-up posts as the call session's last message. */
 export const callTranscriptKey = (callId: string) => `call:${callId}:transcript`;
 
-/** Every call's transcript key, as SQL `LIKE` matches it (finds the calls never written up). */
-export const CALL_TRANSCRIPT_KEY_LIKE = "call:%:transcript";
+/** A call's transcript key around its id (finds the calls never written up). */
+export const CALL_TRANSCRIPT_KEY = { keyPrefix: "call:", keySuffix: ":transcript" } as const;
 
 /** The idempotency key of the message the hang-up posts in the agent's chat. */
 export const callCardKey = (callId: string) => `call:${callId}:card`;

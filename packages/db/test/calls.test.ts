@@ -30,6 +30,7 @@ import {
 } from "../src/repos/sessions.js";
 import { createThread, ensureCurrentSegment } from "../src/repos/threads.js";
 import { createWorkspace } from "../src/repos/workspaces.js";
+import { ts } from "../src/codec.js";
 import { sql } from "../src/sql.js";
 
 const reachable = await postgresReachable();
@@ -164,21 +165,37 @@ describe.skipIf(!reachable)("calls: sessions of kind call", () => {
     expect(s.endedAt!.getTime()).toBeGreaterThan(spoke.createdAt.getTime());
   });
 
-  it("finds the calls that have no message with a key like the one given, oldest first", async () => {
+  it("finds the calls active since a time that have no message with the key given, oldest first", async () => {
+    const since = new Date(Date.now() - 60_000);
     const without = await call(bob.id);
     const withKey = await call(bob.id);
-    await withSpaceDb(S, (db) =>
-      appendMessage(db, {
+    const old = await call(bob.id);
+    await withSpaceDb(S, async (db) => {
+      await appendMessage(db, {
         sessionId: withKey.id,
         author: { kind: "agent", ref: bob.id },
         text: "the transcript",
         idempotencyKey: `call:${withKey.id}:transcript`,
-      }),
+      });
+      // Another call's key, or a line's, is not this call's transcript.
+      await appendMessage(db, {
+        sessionId: without.id,
+        author: { kind: "owner", ref: "u" },
+        text: "a line",
+        idempotencyKey: `call:${without.id}:line:1`,
+      });
+    });
+    const longAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    await withSpaceDb(S, (db) =>
+      db.run(sql`UPDATE sessions SET last_activity_at = ${ts.enc(longAgo, db.kind)} WHERE id = ${old.id}`),
     );
-    const found = await withSpaceDb(S, (db) => listCallSessionsWithout(db, "call:%:transcript"));
+    const found = await withSpaceDb(S, (db) =>
+      listCallSessionsWithout(db, { keyPrefix: "call:", keySuffix: ":transcript", activeSince: since }),
+    );
     const ids = found.map((x) => x.id);
     expect(ids).toContain(without.id);
     expect(ids).not.toContain(withKey.id);
+    expect(ids).not.toContain(old.id);
     expect(found.every((x) => x.kind === "call")).toBe(true);
     const times = found.map((x) => x.createdAt.getTime());
     expect([...times].sort((a, b) => a - b)).toEqual(times);
