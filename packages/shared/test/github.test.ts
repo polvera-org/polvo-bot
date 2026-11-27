@@ -5,6 +5,7 @@ import {
   applyGithubRepoPatch,
   githubAutomationParams,
   githubConnectInput,
+  githubConnectionSchema,
   githubEscalateNodeConfig,
   githubFindingsSchema,
   githubFixBranch,
@@ -421,5 +422,36 @@ describe("a github queue entry to review again", () => {
     expect(queueEntrySchema.parse({ ...plain, actions: ["open"] }).retry).toBeUndefined();
     expect(queueEntrySchema.safeParse({ ...entry, retry: { owner: "acme", repo: "app", number: 0 } }).success).toBe(false);
     expect(queueEntrySchema.safeParse({ ...entry, retry: { owner: "", repo: "app", number: 4 } }).success).toBe(false);
+  });
+});
+
+describe("github connection: what the review loop lacks", () => {
+  const dto = {
+    status: "ok",
+    message: "Connected as polvo-bot. The token never expires.",
+    login: "polvo-bot",
+    userId: 42,
+    avatarUrl: null,
+    tokenKind: "fine_grained",
+    scopes: [{ permission: "actions", access: "none" }],
+    missing: [],
+    loopMissing: [{ permission: "actions", access: "read" }],
+    expiresAt: null,
+    tokenPageUrl: "https://github.com/settings/personal-access-tokens/new",
+    checkedAt: null,
+  };
+
+  it("is carried beside a working status, apart from what automations miss", () => {
+    const parsed = githubConnectionSchema.parse(dto);
+    expect(parsed.status).toBe("ok");
+    expect(parsed.missing).toEqual([]);
+    expect(parsed.loopMissing).toEqual([{ permission: "actions", access: "read" }]);
+    expect(githubConnectionSchema.parse({ ...dto, loopMissing: [] }).loopMissing).toEqual([]);
+  });
+
+  it("is always sent, and names only permissions the plugin knows", () => {
+    const { loopMissing: _gone, ...without } = dto;
+    expect(githubConnectionSchema.safeParse(without).success).toBe(false);
+    expect(githubConnectionSchema.safeParse({ ...dto, loopMissing: [{ permission: "checks", access: "read" }] }).success).toBe(false);
   });
 });

@@ -2,6 +2,8 @@
 // nothing stored but `gh_runs.attempts_max` / `rounds_max`. Pure, so the precedence is testable.
 import type { GhPr, GhQuestion, GhRun } from "@polvo/db/github";
 
+import { PERMISSION_NAMES } from "./connection.js";
+
 /** What the loop waits on, first match wins (see `loopOf`). */
 export type LoopWait = "sync" | "review" | "fix" | "answer" | "ci" | "ready" | "owner" | "idle";
 
@@ -14,12 +16,42 @@ export interface LoopState {
   ci: string | null;
   /** The newest run that stopped short: escalated, failed, or a review skip the owner must act on. */
   lastStop: { reason: string | null; message: string | null; at: Date } | null;
-  /** A fix or base sync of the head waits for GitHub CI, which GitHub did not start (`ci_not_run`). */
+  /** A fix or base sync of the head waits for GitHub CI, which GitHub did not start or polvo could not read (`ci_not_run`). */
   fixesPaused: boolean;
 }
 
-/** The loop entry's CI line when no CI source could be read. */
-export const CI_UNREADABLE = "CI unreadable — token lacks Actions: Read";
+/**
+ * How long the CI watch waits before reading again a head whose CI the token could not read, or
+ * whose CI GitHub did not start (`not_run`). Here, not in `ci.ts`, for the sentence that names it.
+ */
+export const CI_UNREADABLE_RETRY_MS = 15 * 60_000;
+
+/**
+ * The loop entry's CI line when GitHub refused the head's workflow runs and named the permission
+ * it wants (`unknown` in `ci.ts`; a 403 whose `x-accepted-github-permissions` names Actions): what
+ * the loop waits for, and the permission to grant.
+ */
+export const CI_UNREADABLE = `The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has ${PERMISSION_NAMES.actions}: Read.`;
+
+/**
+ * The same line when nothing proves which permission is missing: a 403 without that header (SSO,
+ * an IP allow list), a 401, a 404 (the token may not reach the repository at all).
+ */
+export const CI_UNREAD = `polvo could not read this commit's workflow runs. Check the bot token's access to this repository and its ${PERMISSION_NAMES.actions} permission. polvo reads again in ${CI_UNREADABLE_RETRY_MS / 60_000} minutes.`;
+
+/**
+ * Whether GitHub itself said the workflow runs need Actions (`CiUnread.needs`), in what a read
+ * left unread: `CiUnread[]`, or `gh_prs.ci_unread` as stored (a row kept before `needs` has none).
+ */
+export const runsNeedActions = (unread: unknown): boolean =>
+  Array.isArray(unread) &&
+  unread.some((u: unknown) => {
+    const o = (u ?? {}) as { source?: unknown; needs?: unknown };
+    return o.source === "workflow runs" && o.needs === "actions";
+  });
+
+/** CI in words on a head whose workflow runs could not be read: `CI_UNREADABLE` when GitHub named the permission, else `CI_UNREAD`. */
+export const ciUnreadableWords = (unread: unknown): string => (runsNeedActions(unread) ? CI_UNREADABLE : CI_UNREAD);
 
 /** CI in words when GitHub started none of the head's failed jobs (`not_run` in `ci.ts`). */
 export const CI_NOT_RUN =
@@ -34,7 +66,8 @@ const live = (r: GhRun) => r.state === "queued" || r.state === "running";
  * is raised elsewhere), `paused` (the owner's own switch), `stale_head` (a newer head comes),
  * `duplicate` (the head's earlier outcome stands), `own_commit` (polvo's own head), `draft` (the
  * PR's author marks it ready, and that fires a review). A fix or sync skipped `ci_not_run` is no
- * review skip: it waits for CI, and the entry waits on the owner through CI itself (`ciStuck`).
+ * review skip: it waits for CI, and the entry waits on the owner through CI itself (`ciStuck`, or
+ * CI that could not be read).
  */
 export const OWNER_SKIPS: ReadonlySet<string> = new Set(["too_large", "pr_cap"]);
 
@@ -55,9 +88,12 @@ const notRun = (pr: GhPr) => pr.ciState === "not_run" && pr.ciSha === pr.headSha
  */
 const ciStuck = (pr: GhPr) => notRun(pr) || (pr.ciState === "red" && pr.ciFiredSha === pr.headSha);
 
-/** The head's newest fix or sync waits for CI that GitHub did not start on it (`ci-pause.ts`). */
+/** The head's workflow runs could not be read (`unknown`): read on this very head, as `notRun`. */
+const unreadHead = (pr: GhPr) => pr.ciState === "unknown" && pr.ciSha === pr.headSha;
+
+/** The head's newest fix or sync waits for CI that GitHub did not start on it, or that could not be read (`ci-pause.ts`). */
 const paused = (pr: GhPr, runs: GhRun[]) =>
-  notRun(pr) && runs.find((r) => (r.kind === "fix" || r.kind === "sync") && r.headSha === pr.headSha)?.reason === "ci_not_run";
+  (notRun(pr) || unreadHead(pr)) && runs.find((r) => (r.kind === "fix" || r.kind === "sync") && r.headSha === pr.headSha)?.reason === "ci_not_run";
 
 /**
  * `runs` newest first. Precedence: running sync → sync; running review → review; running fix →
@@ -97,7 +133,7 @@ export function loopOf(pr: GhPr, runs: GhRun[], questions: GhQuestion[]): LoopSt
     waitingOn,
     round: { used: pr.fixPrs, of: runs.find((r) => r.kind === "fix" && r.roundsMax !== null)?.roundsMax ?? null },
     tries: trying ? { k: Math.max(1, trying.attempts), of: trying.attemptsMax } : null,
-    ci: pr.ciState === "unknown" ? CI_UNREADABLE : pr.ciState === "not_run" ? (notRun(pr) ? CI_NOT_RUN : null) : pr.ciState,
+    ci: pr.ciState === "unknown" ? ciUnreadableWords(pr.ciUnread) : pr.ciState === "not_run" ? (notRun(pr) ? CI_NOT_RUN : null) : pr.ciState,
     lastStop: stop ? { reason: stop.reason, message: stop.message, at: stop.finishedAt ?? stop.createdAt } : null,
     fixesPaused: paused(pr, runs),
   };

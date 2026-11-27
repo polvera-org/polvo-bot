@@ -148,6 +148,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
     if (ctx.config.paused === true) detail.paused = "every repository";
     if (!row) return { status: "ok", message: "Token saved; not checked yet.", detail };
     const dto = connectionDto(factsOf(row), { now: deps.now(), needs: [], devMode: env.isolation === "none" });
+    if (dto.loopMissing.length) detail["review loop"] = "waiting: the token lacks Actions: Read";
     if (dto.status === "invalid" || dto.status === "expired") return { status: "unavailable", message: dto.message, detail };
     if (dto.status === "expiring") return { status: "degraded", message: dto.message, detail };
     return { status: "ok", message: dto.message, detail };

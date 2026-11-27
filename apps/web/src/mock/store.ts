@@ -9,7 +9,11 @@ export interface Row {
 
 export type Seed = Record<string, Row[]>;
 
-const STORAGE_VERSION = 1;
+/**
+ * Bumped when a stored row's shape changes, so state saved before it is dropped for the seed.
+ * 2: the GitHub connection has `loopMissing` (issue #57); a saved one without it broke Settings.
+ */
+const STORAGE_VERSION = 2;
 
 export interface MockDbOptions {
   /** Where to persist; null keeps everything in memory (tests). */

@@ -39,19 +39,20 @@ export interface GithubQueueItem {
   fixed?: number;
   decisions?: number;
   checks?: { command: string; install: boolean; passed: boolean }[] | null;
-  /** `ready`: GitHub CI on the head as the plugin last read it, and the sources it could not read. */
+  /** `ready`, `loop`: GitHub CI on the head as the plugin last read it, and the sources it could not read. */
   ci?: GithubCi;
   draft?: boolean;
   loop?: GithubLoop;
 }
 
 /**
- * GitHub CI on a ready head (the plugin's `gh_prs.ci_state` and `ci_unread`). `state` null: not
- * read on this head. `unread`: a source the token could not read; `denied` when GitHub refused it.
+ * GitHub CI on a ready head, or on the head of a loop in progress (the plugin's `gh_prs.ci_state` and `ci_unread`). `state` null: not
+ * read on this head. `unread`: a source the token could not read; `denied` when GitHub refused it,
+ * `needs` when GitHub named the permission the workflow runs want (`actions`).
  */
 export interface GithubCi {
   state: string | null;
-  unread: { source: string; denied: boolean }[];
+  unread: { source: string; denied: boolean; needs?: string | undefined }[];
 }
 
 /** Where a PR's loop stands (the plugin's `LoopState`). */
@@ -61,12 +62,14 @@ export interface GithubLoop {
   tries: { k: number; of: number | null } | null;
   ci: string | null;
   lastStop: { reason: string | null; message: string | null; at: Date } | null;
-  /** A fix or base sync of the head waits for GitHub CI, which GitHub did not start. */
+  /** A fix or base sync of the head waits for GitHub CI, which GitHub did not start or the plugin could not read. */
   fixesPaused?: boolean;
 }
 
 /** A fix or sync that waits for GitHub CI to run (the plugin's `CI_PAUSED`). */
 export const FIXES_PAUSED_WORDS = "Fixes are paused until CI runs.";
+/** The same on a head whose workflow runs could not be read (the plugin's `CI_PAUSED_UNREAD`). */
+export const FIXES_PAUSED_UNREAD_WORDS = "Fixes are paused until CI on this commit can be read.";
 
 const WAIT_WORDS: Record<GithubLoop["waitingOn"], string> = {
   sync: "Merging its base",
@@ -85,18 +88,22 @@ const plainReason = (reason: string | null): string => {
   return words ? words[0]!.toUpperCase() + words.slice(1) : "";
 };
 
-function loopDetails(l: GithubLoop | undefined): { label: string; value: string }[] {
+/** What a loop held on CI it cannot read waits on: the owner, who alone can let the token read it. */
+const WAIT_UNREAD_WORDS = "You: Polvo cannot read GitHub CI";
+
+/** `unread`: CI on the head could not be read (the plugin's `unknown`). */
+function loopDetails(l: GithubLoop | undefined, unread = false): { label: string; value: string }[] {
   if (!l) return [];
   const of = (n: number | null) => (n === null ? "" : ` of ${n}`);
   // The stop's own sentence. Its reason is a code for the ledger, shown (in plain words) only
   // when the run left no sentence.
   const stop = l.lastStop ? (l.lastStop.message ?? plainReason(l.lastStop.reason)) : "";
   return [
-    { label: "Waiting on", value: WAIT_WORDS[l.waitingOn] },
+    { label: "Waiting on", value: unread && l.waitingOn === "ci" ? WAIT_UNREAD_WORDS : WAIT_WORDS[l.waitingOn] },
     { label: "Round", value: `${l.round.used}${of(l.round.of)}` },
     ...(l.tries ? [{ label: "Try", value: `${l.tries.k}${of(l.tries.of)}` }] : []),
     ...detail("CI", l.ci),
-    ...(l.fixesPaused ? [{ label: "Fixes", value: FIXES_PAUSED_WORDS }] : []),
+    ...(l.fixesPaused ? [{ label: "Fixes", value: unread ? FIXES_PAUSED_UNREAD_WORDS : FIXES_PAUSED_WORDS }] : []),
     ...detail("Last stop", stop),
   ];
 }
@@ -166,8 +173,10 @@ function unreadWords(unread: GithubCi["unread"]): string {
   const denied = names(true);
   const failed = names(false);
   const the = (xs: string[]) => andList(xs.map((x) => `the ${x}`));
+  // Actions: Read is asked for only when GitHub named it.
+  const named = unread.some((u) => u.source === "workflow runs" && u.needs === "actions");
   return [
-    ...(denied.length ? [`Could not read ${the(denied)}: the GitHub token has no access to them.`, ...denied.flatMap((d) => GRANT[d] ?? [])] : []),
+    ...(denied.length ? [`Could not read ${the(denied)}: the GitHub token has no access to them.`, ...denied.flatMap((d) => (d === "workflow runs" && !named ? [] : (GRANT[d] ?? [])))] : []),
     ...(failed.length ? [`Could not read ${the(failed)}.`] : []),
   ].join(" ");
 }
@@ -203,6 +212,32 @@ function readyChecksWords(checks: GithubQueueItem["checks"], ci: GithubCi | unde
 }
 
 const detail = (label: string, value: string | null | undefined) => (value ? [{ label, value }] : []);
+
+/**
+ * A loop held because GitHub refused the head's workflow runs and named Actions as what they need
+ * (the plugin's CI state `unknown`, issue #57): until the token has Actions: Read the loop calls
+ * nothing ready, starts no CI fix, and, where GitHub CI checks the fixes, holds the fixes and base
+ * syncs (elsewhere they run on the repository's own checks in the sandbox).
+ */
+export const LOOP_NEEDS_ACTIONS_WORDS =
+  "Polvo is waiting: it cannot see whether CI ran on this pull request until the GitHub token has Actions: Read. Give the token that permission on GitHub, then check the connection again in Settings.";
+
+/**
+ * A loop held because the head's workflow runs could not be read and nothing proves which
+ * permission is missing (a 403 that names none, a 401, a 404; the plugin's `CI_UNREAD`).
+ */
+export const LOOP_CI_UNREAD_WORDS =
+  "Polvo is waiting: it could not read this pull request's workflow runs, so it cannot see whether CI ran. Check the bot token's access to this repository and its Actions permission. Polvo reads again by itself.";
+
+/**
+ * The loop waits on a head whose workflow runs could not be read (the plugin's CI state `unknown`).
+ * Only the owner can change that (the token's permission or its access), so the entry waits on the
+ * owner and counts in the badge, as a stopped loop does.
+ */
+const heldUnread = (i: GithubQueueItem): boolean => i.loop?.waitingOn === "ci" && i.ci?.state === "unknown";
+/** GitHub named Actions as what the runs need (`needs`): only then is the permission named. */
+const heldForActions = (i: GithubQueueItem): boolean =>
+  heldUnread(i) && !!i.ci?.unread.some((u) => u.source === "workflow runs" && u.needs === "actions");
 
 /** What each kind is called, says and shows. */
 function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details" | "problem"> {
@@ -274,9 +309,15 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
     case "loop": {
       const stopped = i.loop?.waitingOn === "owner";
       return {
-        title: stopped ? `Stopped: ${i.prTitle}` : `In the loop: ${i.prTitle}`,
-        asks: stopped ? stopWords(i.loop?.lastStop?.reason ?? null, i.loop?.ci ?? null) : "Polvo is still working on this pull request. Nothing to do yet.",
-        details: [...loopDetails(i.loop), repo, ...pr],
+        title: stopped ? `Stopped: ${i.prTitle}` : heldUnread(i) ? `Waiting on you: ${i.prTitle}` : `In the loop: ${i.prTitle}`,
+        asks: stopped
+          ? stopWords(i.loop?.lastStop?.reason ?? null, i.loop?.ci ?? null)
+          : heldForActions(i)
+            ? LOOP_NEEDS_ACTIONS_WORDS
+            : heldUnread(i)
+              ? LOOP_CI_UNREAD_WORDS
+              : "Polvo is still working on this pull request. Nothing to do yet.",
+        details: [...loopDetails(i.loop, i.ci?.state === "unknown"), repo, ...pr],
         problem: null,
       };
     }
@@ -306,7 +347,8 @@ export function githubEntry(i: GithubQueueItem, automationName: string | null): 
     blocking: false,
     since: i.since,
     expiresAt: null,
-    state: i.kind === "loop" && i.loop?.waitingOn !== "owner" ? "in_progress" : "waiting",
+    // A loop held on CI it cannot read is not under way: only the owner can let the token read it.
+    state: i.kind === "loop" && i.loop?.waitingOn !== "owner" && !heldUnread(i) ? "in_progress" : "waiting",
   };
 }
 

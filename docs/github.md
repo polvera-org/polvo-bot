@@ -66,12 +66,19 @@ It takes about five minutes.
      | Pull requests | Read and write | Open, comment on, review and edit pull requests |
      | Issues | Read and write | Issues, labels and comments, such as `needs-human` |
      | Commit statuses | Read-only | Whether checks pass. Wanted, not required |
-     | Actions | Read and write | Read: why CI failed. Write: re-run a failed CI job once. Wanted, not required |
+     | Actions | Read and write | Read: whether CI ran, and why it failed. The review loop needs it. Write: re-run a failed CI job once. Wanted, not required |
 
-     Without the last two the token still works, but the review loop is blind to CI: the
-     Connection section says Polvo can't read CI results, and the loop's entry on the Review page
-     says "CI unreadable — token lacks Actions: Read". With Actions read-only, a red CI is taken as
-     real at once, with no re-run. Actions write also lets the token cancel or re-run any
+     Without the last two the token still works: chats and Work do not need them. Without
+     **Actions: Read** the review loop waits. It cannot see whether CI ran, so it calls no pull
+     request ready, starts no CI fix and re-runs nothing
+     ([CI Polvo cannot read](#the-review-loop-review-and-fix-issues), step 4). Once Polvo has
+     learned from GitHub that the permission is missing, the Connection section says, under the
+     "Connected" pill, "The review loop is waiting: polvo can't see whether CI ran until the token
+     has Actions: Read." and "On GitHub, give the token Actions: Read, then check again." Give the
+     permission on GitHub, then press **Check again**: the line goes when the check can read the
+     workflow runs. Without Commit statuses: Read the Connection section says Polvo can't read CI
+     results; the loop goes on with what Actions says. With Actions read-only, a red CI is taken
+     as real at once, with no re-run. Actions write also lets the token cancel or re-run any
      workflow.
 
      **Check runs** are the third CI source Polvo reads. A fine-grained token cannot read them on
@@ -337,6 +344,30 @@ needs you. Each step is a run you can see on the GitHub screen.
    from the Actions jobs alone: GitHub's own message about the payment is in the check runs'
    annotations, which a fine-grained token cannot read.
 
+   **CI Polvo cannot read.** Polvo reads CI on a commit from three sources: the Actions workflow
+   runs (Actions: Read), the check runs and the commit statuses. When the workflow runs cannot be
+   read (GitHub answers 403, 401 or 404), CI on that commit is "unknown", whatever the check runs
+   and statuses say: only the workflow runs tell a job GitHub never started from a failed one, and
+   an empty list of statuses does not prove a commit has no CI. Polvo then does not call the pull
+   request ready, starts no CI fix and re-runs nothing, and reads CI on that commit again every 15
+   minutes. On the Review page the loop's entry is titled "Waiting on you:" with the pull
+   request's title, and counts in your waiting badge. Its details show **Waiting on** as "You:
+   Polvo cannot read GitHub CI" and **CI** as one of two sentences:
+
+   - When GitHub's refusal itself named the Actions permission: "The GitHub token cannot read this
+     commit's workflow runs. The review loop waits until the token has Actions: Read."
+   - Otherwise (a 403 that names no permission, a 401, a 404): "polvo could not read this commit's
+     workflow runs. Check the bot token's access to this repository and its Actions permission.
+     polvo reads again in 15 minutes."
+
+   Give the token what it lacks ([the permissions](#2-connect-a-bot-account)). The loop goes on
+   by itself at its next read of the commit, up to 15 minutes later; **Check again** on the GitHub
+   screen clears the line there but does not bring that read forward. Three limits: a commit
+   Polvo called ready before it had this rule is not judged again; when the CI read
+   itself fails (GitHub's rate limit, GitHub down) nothing here applies and the read is tried
+   again as before; and check runs or commit statuses that cannot be read, with the workflow
+   runs read, do not hold anything (step 5).
+
    **Fixes wait for CI.** Where GitHub CI checks the fixes (**Checks before landing** on "GitHub
    CI", below), a fix on a commit whose CI GitHub did not start would land with no check at all.
    So the review still runs and posts, but Bram's fix and the base sync wait: they are skipped
@@ -357,6 +388,17 @@ needs you. Each step is a run you can see on the GitHub screen.
    what the review found, now CI runs", which "Review and fix issues" has from version 5: an
    automation installed earlier shows an update in Automations; until it is taken, its fix waits
    for the next commit. In Polvo's sandbox mode nothing waits: the sandbox checks the fix.
+
+   The same wait holds on a commit whose CI Polvo cannot read (above): a fix would land with
+   nobody seeing what CI says of it. The reason in the ledger is the same `ci_not_run`; the words
+   tell the two apart. The comment starts "Fixes are paused until CI on this commit can be read."
+   and goes on with the CI sentence above, and the entry's **Fixes** says the same first
+   sentence. When CI on that commit can be read, it goes on as above: green or no CI starts the
+   waiting fix or sync, red goes to the CI fix. This applies only where GitHub CI checks the
+   fixes. On a repository where Polvo has never read CI on any pull request (a token that never
+   had Actions: Read, for example), and in sandbox mode, fixes still run and are checked in the
+   sandbox.
+
 5. **Ready.** A clean review, no open question and CI green on that exact commit: one "Ready to
    merge" comment, for example:
 
@@ -373,9 +415,9 @@ needs you. Each step is a run you can see on the GitHub screen.
    found on this head.". The Review page entry's **Checks** says "GitHub CI passed." (or "No GitHub
    CI found on this commit.") and then "Could not read the check runs: the GitHub token has no
    access to them.", with what applies to the token. "None ran on this pull request" means Polvo
-   ran no checks of its own and GitHub CI on the commit had none, every source read. When no source
-   can be read at all, CI is "unknown" and the pull request is not called ready. CI that GitHub did
-   not start (step 4) is not ready either.
+   ran no checks of its own and GitHub CI on the commit had none, every source read. When the
+   workflow runs cannot be read, CI is "unknown" whatever the other two say, and the pull request
+   is not called ready (step 4). CI that GitHub did not start (step 4) is not ready either.
 
 **Checks before landing.** A select on the repository's row, under "Everything it can"
 (`checksMode`):
@@ -399,6 +441,7 @@ needs you. Each step is a run you can see on the GitHub screen.
 | Base syncs per pull request | 3, at most 10 | `syncsPerPr` |
 | CI re-run, and CI fix fired | once per commit | fixed |
 | A fix or sync that waited for CI, started again | once per wait, when CI ran green | fixed |
+| CI GitHub did not start, or Polvo cannot read, read again | every 15 minutes | fixed |
 | A red CI waits for the pull request's first review | 3 hours | fixed |
 
 **One change at a time on a head.** A fix and a base sync never run on the same head of a pull
@@ -652,7 +695,8 @@ above still hold, because Wren starts no program. The full picture is in
 
 A GitHub read the plugin can do without (CI state, failed jobs, a job's log, comments, review
 threads) does not stop the loop: the plugin treats it as unreadable and goes on, for
-example with CI "unknown". Each such read logs one `warn` line with the same message, so one
+example with CI "unknown", which holds that pull request until it can be read
+([the review loop](#the-review-loop-review-and-fix-issues), step 4). Each such read logs one `warn` line with the same message, so one
 search finds them all:
 
 ```sh
@@ -662,6 +706,10 @@ docker compose logs workspace | grep 'github read failed: treated as unreadable'
 The line's fields say which read it was: `source` (`workflow runs`, `failed jobs`, `check runs`,
 `statuses`, `job log`, `comments` or `review threads`), `repo`, `pr`, `sha`, `jobId` for a job
 log, GitHub's HTTP `status` when there was one, and `err`. No URL or token is logged.
+
+A commit held because its workflow runs could not be read logs one more `warn` line at each read:
+`github: CI unreadable, the review loop waits for this head: its workflow runs could not be read;
+read again later`, with `repo`, `pr`, `sha` and what was not read.
 
 A refusal (HTTP 403: the token has no access) stays GitHub's answer until the token changes, so it
 is a `warn` once a day per space, repository and `source`, and a `debug` line on the reads in

@@ -23,7 +23,7 @@ import {
 import { Disclosure } from "../../components/Disclosure";
 import { Section } from "../../components/Section";
 import { safeHref } from "../../lib/links";
-import { needsNewToken, tokenState } from "./githubWords";
+import { loopWaits, needsNewToken, tokenState } from "./githubWords";
 
 /**
  * What to tick on GitHub's token page, and why. Repository permissions only. The same token serves
@@ -43,7 +43,7 @@ export const TOKEN_PERMISSIONS = [
   },
   { name: "Issues", access: "Read and write", why: "For issues, labels and comments." },
   { name: "Commit statuses", access: "Read-only", why: "To show whether checks pass." },
-  { name: "Actions", access: "Read-only", why: "So an agent can read why CI failed." },
+  { name: "Actions", access: "Read-only", why: "The review loop needs it to see whether CI ran." },
 ] as const;
 
 /** What the token must never have, said once under the list. */
@@ -185,6 +185,7 @@ function Connected({ connection: c }: { connection: GithubConnection }) {
   const [leaving, setLeaving] = useState(false);
   const state = tokenState(c);
   const broken = needsNewToken(c);
+  const waits = loopWaits(c);
   const name = c.login ?? "The bot account";
 
   return (
@@ -205,6 +206,7 @@ function Connected({ connection: c }: { connection: GithubConnection }) {
             <StatusPill tone={state.tone}>{state.label}</StatusPill>
           </span>
           <span className="set-row__line">{c.message}</span>
+          {waits ? <span className="set-row__line set-row__line--warn">{waits}</span> : null}
           {c.fix ? (
             <span className={`set-row__line ${broken ? "set-row__line--bad" : ""}`}>{c.fix}</span>
           ) : null}

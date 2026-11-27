@@ -58,8 +58,8 @@ export const GITHUB_PR_HEAD_EVENTS = ["opened", "new_commit", "ready_for_review"
  * once per head, keyed `<repo>#<n>@<sha>:ci`. `base_sync` (github-loop design §4.2): a new head
  * is behind its base where branch protection wants it up to date, or conflicts with it; fired
  * instead of the review, keyed `<repo>#<n>@<sha>:base:<base sha>`. `ci_resumed`: the head's fix
- * waited for GitHub CI, which GitHub had not started (skip reason `ci_not_run`), and CI there has
- * now run green (or the head has none); fired once per waiting fix, keyed
+ * waited for GitHub CI, which GitHub had not started or polvo could not read (skip reason
+ * `ci_not_run`), and CI there has now run green (or the head has none); fired once per waiting fix, keyed
  * `<repo>#<n>@<sha>:resume:<the refused fix's ledger id>`, so the review's findings get their fix.
  */
 export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered", "ci_failed", "base_sync", "ci_resumed"] as const;

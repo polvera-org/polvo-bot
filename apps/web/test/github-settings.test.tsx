@@ -27,6 +27,8 @@ import {
   filterRepos,
   findingsText,
   fixModesBlocked,
+  LOOP_WAITS,
+  loopWaits,
   parseChecks,
   parseLogins,
   runFace,
@@ -68,6 +70,7 @@ const connection = (over: Partial<GithubConnectionDto>): GithubConnectionDto => 
   tokenKind: "fine_grained",
   scopes: [],
   missing: [],
+  loopMissing: [],
   expiresAt: null,
   tokenPageUrl: "https://github.com/settings/personal-access-tokens/new",
   checkedAt: null,
@@ -110,6 +113,18 @@ describe("github settings: the rules and the words", () => {
     expect(tokenState(connection({ status: "missing" })).tone).toBe("quiet");
     expect(tokenWorks(connection({ status: "expiring" }))).toBe(true);
     expect(tokenWorks(connection({ status: "expired" }))).toBe(false);
+  });
+
+  it("says the review loop waits only while Actions: Read is known to be missing; the token still counts as connected", () => {
+    const held = connection({ loopMissing: [{ permission: "actions", access: "read" }] });
+    expect(loopWaits(held)).toBe(
+      "The review loop is waiting: polvo can't see whether CI ran until the token has Actions: Read.",
+    );
+    expect(tokenState(held)).toEqual({ tone: "done", label: "Connected" });
+    expect(tokenWorks(held)).toBe(true);
+    // Never probed, or there: nothing is said.
+    expect(loopWaits(connection({}))).toBeNull();
+    expect(loopWaits(connection({ scopes: [{ permission: "actions", access: "unknown" }] }))).toBeNull();
   });
 
   it("keeps Auto fix off until Auto review is on and the bot can push", () => {
@@ -434,6 +449,24 @@ describe("github settings: the screen", () => {
     // With no working token the repos go, and the paste field is there at once.
     await waitFor(() => expect(screen.queryByRole("group", { name: BOT })).toBeNull());
     expect(screen.getByLabelText("Bot account token")).toBeInTheDocument();
+  });
+
+  it("says the review loop waits for Actions: Read, on a token that is still connected, with no face", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    await screen.findByText("polvo-bot");
+    // A token with the permission says nothing about the loop.
+    expect(screen.queryByText(LOOP_WAITS)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Demo states" }));
+    await user.click(screen.getByRole("button", { name: "Review loop waits for Actions: Read" }));
+    const line = await screen.findByText(LOOP_WAITS);
+    const row = line.closest(".gh-conn") as HTMLElement;
+    expect(within(row).getByText("Connected")).toBeInTheDocument();
+    expect(within(row).queryByText("Missing a permission")).toBeNull();
+    expect(within(row).getByText("On GitHub, give the token Actions: Read, then check again.")).toBeInTheDocument();
+    expect(faces(row)).toHaveLength(0);
+    // The token works: the repositories stay.
+    expect(await repoGroup(BOT)).toBeInTheDocument();
   });
 
   it("disconnects after asking, with no face on the question", async () => {

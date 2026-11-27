@@ -27,6 +27,7 @@ export const GITHUB_DEMO_STATES = [
   { id: "escalated", label: "A run needs you" },
   { id: "expiring", label: "Token expires soon" },
   { id: "scopes_missing", label: "Token misses a permission" },
+  { id: "actions_missing", label: "Review loop waits for Actions: Read" },
   { id: "expired", label: "Token expired" },
   { id: "invalid", label: "Token not accepted" },
   { id: "daily_limit", label: "Daily limit reached" },
