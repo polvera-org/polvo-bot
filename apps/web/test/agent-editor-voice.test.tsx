@@ -58,7 +58,9 @@ describe("agent editor: voice picker", () => {
           reason,
         }),
       );
-      expect(screen.queryByRole("heading", { name: "Its voice" })).toBeNull();
+      // the look row stays; only the voice row goes
+      expect(screen.getByRole("heading", { name: "Its look" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Its voice and look" })).toBeNull();
       expect(screen.queryByRole("combobox", { name: /^Voice/ })).toBeNull();
       expect(queryClient.getQueryData(spaceKey(SPACE.polvera, "calls", "voices"))).toBeUndefined();
     },
@@ -67,7 +69,7 @@ describe("agent editor: voice picker", () => {
   it("shows the default voice first, then the voices by name with their kind", async () => {
     const user = userEvent.setup();
     renderApp(EDIT, polvera);
-    expect(await screen.findByRole("heading", { name: "Its voice" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Its voice and look" })).toBeInTheDocument();
     const picker = await voicePicker();
     expect(picker).toHaveTextContent("Default voice (Rachel)");
     expect(document.querySelector("select")).toBeNull();
@@ -126,7 +128,9 @@ describe("agent editor: voice picker", () => {
     // The default voice's sample, from its own address.
     await user.click(await screen.findByRole("button", { name: "Play a sample of Rachel" }));
     expect(play).toHaveBeenCalledTimes(1);
-    expect(document.querySelector("audio")?.getAttribute("src")).toMatch(/^data:audio\/wav;base64,/);
+    expect(document.querySelector("audio")?.getAttribute("src")).toMatch(
+      /^data:audio\/wav;base64,/,
+    );
     await user.click(screen.getByRole("button", { name: "Stop the sample of Rachel" }));
     expect(pause).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Play a sample of Rachel" })).toBeInTheDocument();
@@ -135,7 +139,9 @@ describe("agent editor: voice picker", () => {
     await user.click(screen.getByRole("button", { name: "Play a sample of Rachel" }));
     await choose(user, "josh", "Josh");
     expect(pause).toHaveBeenCalledTimes(2);
-    expect(await screen.findByRole("button", { name: "Play a sample of Josh" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Play a sample of Josh" }),
+    ).toBeInTheDocument();
     expect(document.querySelectorAll("audio")).toHaveLength(1);
 
     // Playing, then the screen goes.
@@ -160,7 +166,9 @@ describe("agent editor: voice picker", () => {
     setVoicesMock("error");
     renderApp(EDIT, polvera);
     expect(await screen.findByText("Couldn't load the voices.")).toBeInTheDocument();
-    expect(screen.getByText("ElevenLabs could not list the voices. Try again.")).toBeInTheDocument();
+    expect(
+      screen.getByText("ElevenLabs could not list the voices. Try again."),
+    ).toBeInTheDocument();
     setVoicesMock("ok");
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await voicePicker()).toHaveTextContent("Default voice (Rachel)");
@@ -189,9 +197,9 @@ describe("agent editor: voice picker", () => {
     await user.click(screen.getByRole("button", { name: "Create Caller" }));
     await waitFor(async () => {
       const res = await server.fetch("/api/agents", { headers: { "x-space-id": SPACE.polvera } });
-      const made = ((await res.json()) as { items: { name: string; voiceId?: string | null }[] }).items.find(
-        (a) => a.name === "Caller",
-      );
+      const made = (
+        (await res.json()) as { items: { name: string; voiceId?: string | null }[] }
+      ).items.find((a) => a.name === "Caller");
       expect(made?.voiceId).toBe("mock_voice_matilda");
     });
   });

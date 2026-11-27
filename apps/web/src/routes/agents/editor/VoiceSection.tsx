@@ -1,10 +1,11 @@
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
 import { Banner, Button, Icon, Select, SkeletonList, type SelectOption } from "@polvo/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { CallVoice, CallVoices } from "../../../api";
 import { Section } from "../../../components/Section";
+import { StyleRow } from "./StyleRow";
 
 /** ElevenLabs' kind of voice ("premade") as the list's second line ("Premade"). */
 const kindOf = (category: string | null) =>
@@ -32,77 +33,99 @@ export function voiceOptions(voices: CallVoices, chosen: string): SelectOption[]
   return [first, ...lost, ...rest];
 }
 
+export interface VoicesQuery {
+  data: CallVoices | undefined;
+  isPending: boolean;
+  isError: boolean;
+  error: Error | null;
+  refetch: () => unknown;
+}
+
 /**
- * Its voice on a call: one of the ElevenLabs account's voices, or the Voice calls plugin's default.
- * Shown only while the plugin can reach ElevenLabs (the editor decides). A character style picker
- * can join this section later, as a second row.
+ * Its look, and its voice on a call. The look (a character style) is always here. The voice row
+ * (one of the ElevenLabs account's voices, or the Voice calls plugin's default) is shown only
+ * while the plugin can reach ElevenLabs: the editor passes `voice` then, and null otherwise.
  */
-export function VoiceSection({
+export function LookAndVoiceSection({
+  look,
+  voice,
+}: {
+  look: { style: string; seed: string; name: string; onChange: (style: string) => void };
+  voice: { voices: VoicesQuery; voiceId: string; onChange: (voiceId: string) => void } | null;
+}) {
+  return (
+    <Section
+      id="agent-voice"
+      title={voice ? "Its voice and look" : "Its look"}
+      description={
+        voice ? "How it sounds when you call it, and how it is drawn." : "How it is drawn."
+      }
+    >
+      <div className="agent-editor__traits">
+        <StyleRow value={look.style} seed={look.seed} name={look.name} onChange={look.onChange} />
+        {voice ? <VoiceRow {...voice} /> : null}
+      </div>
+    </Section>
+  );
+}
+
+/** The voice row: the picker, then its sample. */
+function VoiceRow({
   voices,
   voiceId,
   onChange,
 }: {
-  voices: {
-    data: CallVoices | undefined;
-    isPending: boolean;
-    isError: boolean;
-    error: Error | null;
-    refetch: () => unknown;
-  };
+  voices: VoicesQuery;
   /** "" = the default voice. */
   voiceId: string;
   onChange: (voiceId: string) => void;
-}) {
+}): ReactNode {
   const data = voices.data;
   const playing = data
     ? data.items.find((v) => v.voiceId === (voiceId || data.defaultVoiceId))
     : undefined;
 
-  return (
-    <Section id="agent-voice" title="Its voice" description="How it sounds when you call it.">
-      {voices.isPending ? (
-        <SkeletonList rows={1} label="Loading voices" />
-      ) : voices.isError || !data ? (
-        <Banner
-          tone="warning"
-          title="Couldn't load the voices."
-          action={
-            <Button size="sm" onClick={() => void voices.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {voices.error?.message || "Try again in a moment."}
-        </Banner>
-      ) : data.items.length === 0 ? (
-        <Banner
-          tone="info"
-          title="No voices in this ElevenLabs account."
-          action={
-            <Button size="sm" onClick={() => void voices.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          Add a voice on ElevenLabs, then try again. Until then it speaks with the default voice.
-        </Banner>
-      ) : (
-        <div className="agent-editor__voice">
-          <Select
-            label="Voice"
-            searchable
-            searchLabel="Search voices"
-            searchPlaceholder="Search by name or kind"
-            noMatches="No voice matches."
-            options={voiceOptions(data, voiceId)}
-            value={voiceId}
-            onChange={onChange}
-            hint={hintOf(data, voiceId)}
-          />
-          <VoiceSample key={playing?.voiceId ?? "none"} voice={playing} />
-        </div>
-      )}
-    </Section>
+  return voices.isPending ? (
+    <SkeletonList rows={1} label="Loading voices" />
+  ) : voices.isError || !data ? (
+    <Banner
+      tone="warning"
+      title="Couldn't load the voices."
+      action={
+        <Button size="sm" onClick={() => void voices.refetch()}>
+          Try again
+        </Button>
+      }
+    >
+      {voices.error?.message || "Try again in a moment."}
+    </Banner>
+  ) : data.items.length === 0 ? (
+    <Banner
+      tone="info"
+      title="No voices in this ElevenLabs account."
+      action={
+        <Button size="sm" onClick={() => void voices.refetch()}>
+          Try again
+        </Button>
+      }
+    >
+      Add a voice on ElevenLabs, then try again. Until then it speaks with the default voice.
+    </Banner>
+  ) : (
+    <div className="agent-editor__voice">
+      <Select
+        label="Voice"
+        searchable
+        searchLabel="Search voices"
+        searchPlaceholder="Search by name or kind"
+        noMatches="No voice matches."
+        options={voiceOptions(data, voiceId)}
+        value={voiceId}
+        onChange={onChange}
+        hint={hintOf(data, voiceId)}
+      />
+      <VoiceSample key={playing?.voiceId ?? "none"} voice={playing} />
+    </div>
   );
 }
 
