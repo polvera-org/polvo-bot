@@ -95,7 +95,7 @@ export function OnScreen({
     );
   return (
     <section className="call-screen__deck" aria-label="On screen">
-      <Tabs value={front} onValueChange={onFront}>
+      <Tabs className="call-deck__tabs" value={front} onValueChange={onFront}>
         <div className="call-deck__bar">
           <TabList aria-label="On screen">
             {deck.cards.map((c) => (
@@ -109,7 +109,7 @@ export function OnScreen({
           </Button>
         </div>
         {deck.cards.map((c) => (
-          <TabPanel key={c.id} value={c.id}>
+          <TabPanel key={c.id} value={c.id} className="call-deck__panel">
             <OneCard card={c} onClose={onClose} />
           </TabPanel>
         ))}
