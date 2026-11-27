@@ -297,5 +297,6 @@ Ordered by area. Each note says what fails and the smallest fix.
   0000/0001 with `diff`. Traced the trust-proxy behaviour, scope disposal (`closeSpace`) and
   connection closing on a failed migration.
 - Step check on the check host: run `20261127-210226-2257601` (HEAD `a08fade7`, base `origin/dev`).
-  The result is in the reply that hands this review over. I did not exercise the live app or real
+  GREEN in 4m36s (build, lint, typecheck, the changed packages' tests on SQLite; not a full check).
+  I did not exercise the live app or real
   ElevenLabs or OpenRouter.
