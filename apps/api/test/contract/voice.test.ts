@@ -16,7 +16,7 @@ import type { FakeVoiceControl, MemoryVoiceKeys } from "@polvo/kernel/testing";
 import { ElevenLabsControl, createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
 import { createFakeConversation, createFakeElevenLabs, overHttp } from "@polvo/plugin-elevenlabs/testing";
 import type { FakeElevenLabs } from "@polvo/plugin-elevenlabs/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { createVoiceApp } from "../../src/app.js";
@@ -215,6 +215,44 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ actorKind: "system", target: keyId });
     expect(JSON.stringify(rows)).not.toContain(key);
+  });
+
+  it("aborts the turn when ElevenLabs drops the request before the plugin answers", async () => {
+    const original = control.reached.bind(control);
+    let entered!: () => void;
+    const inReached = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    control.reached = async (s, at) => {
+      entered();
+      await held;
+      return original(s, at);
+    };
+    let signal = null as AbortSignal | null;
+    control.open(space.id, "conv_dropped", (req) => {
+      signal = req.signal;
+      return { contentType: "application/json", body: "{}" };
+    });
+    try {
+      const gone = new AbortController();
+      const sent = fetch(new URL("/v1/responses", stack.urls.voice!), {
+        method: "POST",
+        signal: gone.signal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}`, "x-conversation-id": "conv_dropped" },
+        body: JSON.stringify(RESPONSES_BODY),
+      }).catch(() => null);
+      await inReached;
+      gone.abort();
+      await sent;
+      // The server sees the socket close a moment after the client gives up.
+      await new Promise((r) => setTimeout(r, 200));
+      release();
+      await vi.waitFor(() => expect(signal).not.toBeNull());
+      expect(signal!.aborted).toBe(true);
+    } finally {
+      control.reached = original;
+      control.end(space.id, "conv_dropped");
+    }
   });
 
   it("answers 401, not 500, when the audit row cannot be written (the key's space is gone)", async () => {

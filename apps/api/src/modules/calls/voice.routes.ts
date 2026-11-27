@@ -101,6 +101,13 @@ export function voiceRoutes(app: ZApp, ctx: VoiceRouteContext): void {
       },
     },
     async (req, reply) => {
+      // First, before any await: ElevenLabs may drop the request while `reached` runs (or already
+      // did, during the audit write), and a turn nobody waits for must not run to its end.
+      const abort = new AbortController();
+      reply.raw.on("close", () => {
+        if (!reply.raw.writableFinished) abort.abort();
+      });
+      if (req.raw.socket.destroyed) abort.abort();
       const space = spaceOf(req);
       const control = deps.kernel.services.maybe(VoiceControl);
       if (!control) throw notFound();
@@ -112,10 +119,6 @@ export function voiceRoutes(app: ZApp, ctx: VoiceRouteContext): void {
       const conversationId = conversationIdOf(req);
       if (!conversationId) throw notFound();
 
-      const abort = new AbortController();
-      reply.raw.on("close", () => {
-        if (!reply.raw.writableFinished) abort.abort();
-      });
       const answer = await control.respond({ space, conversationId, body: req.body, signal: abort.signal });
       if (!answer) throw notFound();
       void reply
