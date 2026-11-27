@@ -213,8 +213,26 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   For 600 ms after a send the button ignores being pressed as Stop (`STOP_GUARD_MS`), so a double
   press on Send sends once and stops nothing; it looks like Stop throughout, and `/stop` and the
   "+" menu do not wait.
-- **The microphone** is a placeholder. It shows the toast "Voice input is coming soon." and does
-  nothing else: no permission is asked and nothing is recorded.
+- **The microphone** is dictation: speak, and the words land in the box as if typed. It never
+  sends: the owner still presses Send. Pressed, it asks the browser for the microphone and records
+  (`MediaRecorder`; WebM/Opus where the browser has it, else Ogg or MP4, at 64 kbit/s). While it
+  records it is the kit's sky button with the filled glyph and `aria-pressed`, and one line under
+  the field says "Listening", the time so far (`m:ss`, in mono) and two buttons: "Add to message"
+  and "Cancel". Sky because recording is work in motion, as Send is; not flame (nothing failed, and
+  Cancel takes it back) and not lime (nothing waits on a decision). The dot before "Listening"
+  pulses, and stops under "reduce motion". Pressing the microphone again is "Add to message": the
+  recording is sent once (`POST /api/dictation`) and the microphone shows the kit's spinner while
+  the line says "Writing out what you said. You can keep typing." The box stays editable. The words
+  go where the caret is (over a selection), with a space on each side where the text there has
+  none; the caret goes after them, focus returns to the box, and the draft is saved as for typed
+  words. "Cancel" drops the recording, uploads nothing and gives the microphone back. A recording
+  stops by itself at five minutes (`MAX_DICTATION_MS`). Leaving the chat drops one in progress.
+  Whether it can work is read when the chat opens (`GET /api/dictation`). With the Voice calls
+  plugin off or without its ElevenLabs key, pressing it asks for no microphone and shows a toast
+  ("Voice input needs the Voice calls plugin." or "... an ElevenLabs API key.") with "Open
+  settings", which goes to `/plugins/elevenlabs`. The same toast comes when the upload finds it
+  off, and the chat asks again. A refused or missing microphone, a failed upload and a recording
+  with no words ("Nothing was heard. ...") are toasts in plain words; the box keeps what it had.
 - **Lines of help** ("Polvo is working. What you send now waits its turn.", why sending is
   locked, what replaced `/new`) stand under the field and above the status line, so they never
   change the field's shape.

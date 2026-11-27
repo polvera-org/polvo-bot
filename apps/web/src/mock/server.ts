@@ -116,7 +116,9 @@ export function createMockServer(opts: MockServerOptions = {}): MockServer {
       return json(405, errorBody("validation_error", `${method} not allowed on ${path}`));
 
     let body: unknown = undefined;
-    if (typeof init.body === "string" && init.body !== "") {
+    // A recording arrives as it is: the route reads its type and size.
+    if (typeof Blob !== "undefined" && init.body instanceof Blob) body = init.body;
+    else if (typeof init.body === "string" && init.body !== "") {
       try {
         body = JSON.parse(init.body);
       } catch {

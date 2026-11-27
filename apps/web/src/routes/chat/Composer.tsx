@@ -1,4 +1,5 @@
-import type { AttachmentDto } from "@polvo/shared";
+import type { AttachmentDto, DictationStatus } from "@polvo/shared";
+import { MAX_DICTATION_MS } from "@polvo/shared";
 import { ImageSquareIcon } from "@phosphor-icons/react/dist/csr/ImageSquare";
 import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRight";
@@ -6,6 +7,7 @@ import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
+  Button,
   FilePicker,
   Icon,
   IconButton,
@@ -26,6 +28,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { dictationRefusalOf, errorMessage, type DictationUnavailable } from "../../api";
 import { holdReload } from "../../lib/reloadGuard";
 import { useIsPhone } from "../../lib/viewport";
 import {
@@ -39,13 +42,49 @@ import {
   type CommandContext,
   type CommandId,
 } from "./commands";
+import {
+  elapsedLabel,
+  insertWords,
+  MicError,
+  MIC_PROBLEMS,
+  startRecording,
+  type Recording,
+} from "./dictation";
 import { readDraft, writeDraft } from "./drafts";
 
 /** At most this many pictures per message (the contract's limit). */
 export const MAX_PICTURES = 4;
 
-/** What the microphone says until there is a plugin that listens. */
-export const VOICE_SOON = "Voice input is coming soon.";
+/** What the microphone says when the space cannot write out a recording, by why. */
+export const VOICE_UNAVAILABLE: Record<
+  DictationUnavailable,
+  { title: string; description: string }
+> = {
+  off: {
+    title: "Voice input needs the Voice calls plugin.",
+    description: "Switch it on in its settings, then try again.",
+  },
+  no_api_key: {
+    title: "Voice input needs an ElevenLabs API key.",
+    description: "Add it in the Voice calls plugin's settings, then try again.",
+  },
+};
+
+/** What the composer says when a recording held no words. */
+export const NOTHING_HEARD = "Nothing was heard. Try again, a little closer to the microphone.";
+
+/** The microphone's states: asking for it, recording, writing the recording out. */
+type Mic = "idle" | "starting" | "recording" | "writing";
+
+/** The microphone's side of the composer: what the space allows and the round trip to the server. */
+export interface VoiceInput {
+  /** Whether a recording can be written out here. Null while not known: a press tries anyway. */
+  status: DictationStatus | null;
+  /** The words of one recording; empty when nothing was heard. */
+  transcribe: (audio: Blob) => Promise<string>;
+  /** Opens the Voice calls plugin's settings. */
+  openSettings: () => void;
+}
 
 /**
  * For this long after a send, the button that the send turned into Stop ignores being pressed, so
@@ -91,6 +130,8 @@ export interface ComposerProps {
   upload: (file: File) => Promise<AttachmentDto>;
   /** Called with the reason a picture could not be attached. */
   onUploadError: (message: string) => void;
+  /** The microphone: record, then the words land in the box. Nothing is sent by it. */
+  voice: VoiceInput;
   /** Text to put in the box from outside (a suggested first message). */
   seed?: { text: string; nonce: number } | null;
   autoFocus?: boolean;
@@ -113,6 +154,10 @@ export interface ComposerProps {
  * "/" opens the commands; the "+" button holds the same commands for people who never type one.
  * On a phone the keyboard's Enter makes a new line and the button sends; with a real keyboard
  * Enter sends and Shift+Enter makes a new line.
+ *
+ * The microphone records until it is pressed again ("Add to message") or the recording is
+ * cancelled, then sends the recording once and puts the words at the caret. It never sends a
+ * message: the words wait in the box like typed ones.
  */
 export function Composer({
   threadId,
@@ -125,6 +170,7 @@ export function Composer({
   onStop,
   upload,
   onUploadError,
+  voice,
   seed,
   autoFocus,
 }: ComposerProps) {
@@ -153,6 +199,133 @@ export function Composer({
     writeDraft(threadId, next);
   };
 
+  // ---- the microphone ----
+  const [mic, setMic] = useState<Mic>("idle");
+  const [elapsed, setElapsed] = useState(0);
+  const recording = useRef<Recording | null>(null);
+  const recordingSince = useRef(0);
+  /** Where the caret goes once words from a recording are in the box. */
+  const caretAfter = useRef<number | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // Leaving the chat drops a recording in progress and lets the microphone go.
+      recording.current?.cancel();
+      recording.current = null;
+    };
+  }, []);
+
+  const unavailable = (reason: DictationUnavailable) =>
+    toast({
+      id: "voice-input",
+      ...VOICE_UNAVAILABLE[reason],
+      action: { label: "Open settings", onClick: voice.openSettings },
+    });
+
+  /** The words go where the caret is (over a selection), spaced from what is there. */
+  const insert = (words: string) => {
+    const el = box.current;
+    const now = el ? el.value : text;
+    const start = el ? el.selectionStart : now.length;
+    const end = el ? el.selectionEnd : now.length;
+    const next = insertWords(now, start, end, words);
+    caretAfter.current = next.caret;
+    change(next.text);
+  };
+
+  const startMic = async () => {
+    if (voice.status && !voice.status.available) {
+      unavailable(voice.status.reason ?? "off");
+      return;
+    }
+    setMic("starting");
+    try {
+      const r = await startRecording();
+      if (!mounted.current) {
+        r.cancel();
+        return;
+      }
+      recording.current = r;
+      recordingSince.current = clock();
+      setElapsed(0);
+      setMic("recording");
+    } catch (err) {
+      if (!mounted.current) return;
+      setMic("idle");
+      const message = err instanceof MicError ? err.message : MIC_PROBLEMS.failed;
+      toast({ id: "voice-input", title: message, variant: "danger" });
+    }
+  };
+
+  /** Stop, send the recording once, and put the words in the box. */
+  const finishMic = async () => {
+    const r = recording.current;
+    if (!r) return;
+    recording.current = null;
+    setMic("writing");
+    try {
+      const audio = await r.stop();
+      const words = audio.size > 0 ? (await voice.transcribe(audio)).trim() : "";
+      if (!mounted.current) return;
+      if (words === "") toast({ id: "voice-input", title: NOTHING_HEARD });
+      else insert(words);
+    } catch (err) {
+      if (!mounted.current) return;
+      const reason = dictationRefusalOf(err);
+      if (reason) unavailable(reason);
+      else
+        toast({
+          id: "voice-input",
+          title: errorMessage(err, "The recording could not be written out. Try again."),
+          variant: "danger",
+        });
+    } finally {
+      if (mounted.current) {
+        setMic("idle");
+        box.current?.focus();
+      }
+    }
+  };
+
+  const cancelMic = () => {
+    recording.current?.cancel();
+    recording.current = null;
+    setMic("idle");
+    box.current?.focus();
+  };
+
+  const pressMic = () => {
+    if (mic === "idle") void startMic();
+    else if (mic === "recording") void finishMic();
+  };
+
+  // The time recorded so far, and a stop of its own at the longest a recording may be.
+  const latestFinish = useRef(finishMic);
+  useLayoutEffect(() => {
+    latestFinish.current = finishMic;
+  });
+  useEffect(() => {
+    if (mic !== "recording") return;
+    const tick = setInterval(() => {
+      const ms = clock() - recordingSince.current;
+      setElapsed(ms);
+      if (ms >= MAX_DICTATION_MS) void latestFinish.current();
+    }, 250);
+    return () => clearInterval(tick);
+  }, [mic]);
+
+  // Words from a recording: the caret goes after them, in the box.
+  useLayoutEffect(() => {
+    const at = caretAfter.current;
+    const el = box.current;
+    if (at === null || !el) return;
+    caretAfter.current = null;
+    el.focus();
+    el.setSelectionRange(at, at);
+  }, [text]);
+
   // A suggestion picked outside lands in the box, ready to send or change.
   const [seeded, setSeeded] = useState<number | null>(null);
   if (seed && seed.nonce !== seeded) {
@@ -176,8 +349,9 @@ export function Composer({
   // Nothing to send and a run going: the last button stops it. Blank space is nothing to send.
   const stops = running && text.trim() === "" && pictures.length === 0;
 
-  // Unsent words or pictures: a new build waits for them instead of reloading over them.
-  const unsent = text.trim() !== "" || pictures.length > 0 || sending;
+  // Unsent words or pictures, or a recording: a new build waits for them instead of reloading
+  // over them.
+  const unsent = text.trim() !== "" || pictures.length > 0 || sending || mic !== "idle";
   useEffect(() => (unsent ? holdReload() : undefined), [unsent]);
 
   // Pick the form and the height for what the box holds. The question is always the same one,
@@ -438,12 +612,17 @@ export function Composer({
           onPaste={onPaste}
         />
         <div className="composer__actions">
+          {/* Sky while it records: work in motion, as Send is. Not flame (nothing failed, and
+              Cancel takes it back) and not lime (it is not waiting on the owner to decide). */}
           <IconButton
             type="button"
             className="composer__control composer__mic"
-            icon={<Icon icon={MicrophoneIcon} />}
+            variant={mic === "recording" ? "sky" : "ghost"}
+            icon={<Icon icon={MicrophoneIcon} weight={mic === "recording" ? "fill" : undefined} />}
             aria-label="Voice input"
-            onClick={() => toast({ id: "voice-input", title: VOICE_SOON })}
+            aria-pressed={mic === "recording"}
+            loading={mic === "starting" || mic === "writing"}
+            onClick={pressMic}
           />
           {/* One button in the last place. Send is sky: it starts a conversation, it does not
               give consent. With a run going and nothing to send it is Stop: flame, an outline of
@@ -474,6 +653,32 @@ export function Composer({
           )}
         </div>
       </div>
+      <span className="chat-sr" role="status">
+        {mic === "recording"
+          ? "Recording. Press Voice input again to add the words to your message."
+          : mic === "writing"
+            ? "Writing out the recording."
+            : ""}
+      </span>
+      {mic === "recording" ? (
+        <div className="composer__recording" data-testid="recording">
+          <span className="composer__recording-dot" aria-hidden="true" />
+          <span className="composer__recording-label">Listening</span>
+          <span className="composer__recording-time" aria-hidden="true">
+            {elapsedLabel(elapsed)}
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => void finishMic()}>
+            Add to message
+          </Button>
+          <Button size="sm" variant="ghost" onClick={cancelMic}>
+            Cancel
+          </Button>
+        </div>
+      ) : mic === "writing" ? (
+        <p className="composer__hint" data-testid="writing-out">
+          Writing out what you said. You can keep typing.
+        </p>
+      ) : null}
       {locked ? (
         <p className="composer__hint" role="status">
           {locked}

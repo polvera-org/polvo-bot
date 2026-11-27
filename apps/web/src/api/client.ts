@@ -100,6 +100,7 @@ export function browserTimeZone(): { timeZone?: string } {
 
 export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+  /** Sent as JSON; a `Blob` is sent as it is, with its own type (a recording). */
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined>;
   /** Send `x-space-id` (default true). Host-level routes ignore it. */
@@ -110,7 +111,9 @@ export interface RequestOptions {
 /** The only place in the app that issues HTTP requests (through the transport switch). */
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
-  if (opts.body !== undefined) headers["content-type"] = "application/json";
+  const raw = typeof Blob !== "undefined" && opts.body instanceof Blob ? opts.body : null;
+  if (opts.body !== undefined)
+    headers["content-type"] = raw ? raw.type || "application/octet-stream" : "application/json";
   if (opts.space !== false) {
     const space = getActiveSpaceId();
     if (space) headers["x-space-id"] = space;
@@ -125,7 +128,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       method: opts.method ?? "GET",
       credentials: "include",
       headers,
-      ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+      ...(opts.body !== undefined ? { body: raw ?? JSON.stringify(opts.body) } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
     });
   } catch (cause) {

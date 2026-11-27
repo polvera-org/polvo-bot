@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { APPROVALS } from "../src/mock/player";
 import { T } from "../src/mock/types";
-import { Composer, STOP_GUARD_MS, VOICE_SOON, wraps } from "../src/routes/chat/Composer";
+import { Composer, STOP_GUARD_MS, wraps } from "../src/routes/chat/Composer";
 import {
   box,
   composer,
@@ -154,19 +154,6 @@ describe("the composer", () => {
     await waitFor(() => expect(phone).toHaveValue(""));
   });
 
-  it("the microphone only says that voice input is coming", async () => {
-    const u = user();
-    shop();
-    const input = await box();
-    await u.type(input, "half");
-    await u.click((await composer()).getByRole("button", { name: "Voice input" }));
-    expect(await screen.findByText(VOICE_SOON)).toBeInTheDocument();
-    expect(VOICE_SOON).toBe("Voice input is coming soon.");
-    // Nothing else happened: the words are still there and nothing was sent.
-    expect(input).toHaveValue("half");
-    expect(screen.queryAllByTestId("message").some((m) => /half/.test(m.textContent))).toBe(false);
-  });
-
   it("the round controls are one kind: plus, then the words, then microphone and Send", async () => {
     shop();
     const input = await box();
@@ -268,6 +255,11 @@ describe("the composer", () => {
             onStop={onStop}
             upload={() => Promise.reject(new Error("not in this test"))}
             onUploadError={vi.fn()}
+            voice={{
+              status: null,
+              transcribe: () => Promise.reject(new Error("not in this test")),
+              openSettings: vi.fn(),
+            }}
           />
         </ToastProvider>,
       );
