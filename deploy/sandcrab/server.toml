@@ -46,50 +46,52 @@ max_ttl_secs = 86400
 max_disk_mb = 32768
 
 # Host directories a sandbox may mount, at the same absolute path. The first read-write root is
-# where the self-test makes its scratch directory. Every read-write root also goes into the
-# unit's drop-in (polvo.conf, ReadWritePaths=).
+# where the self-test makes its scratch directory. Every read-write root also goes into the unit's
+# drop-in (polvo.conf, ReadWritePaths=), in the same order.
 #
-# Phase 1: one scratch root, owned by polvo's uid so polvo can make folders in it.
+# This is the phase 2 form (decision Q4): the scratch root, then polvo's data folders by name,
+# never the data directory itself (it holds the database and the keys), and the harness root
+# read-only. polvo's folders exist only once its data is in host folders at the same path
+# (deploy/workspace/compose.sandcrab.yaml) and polvo has started on them once: install this file
+# after that move (README.md, "Phase 2"). Phase 1, before the move, had the scratch root alone.
+
+# Owned by polvo's uid, so polvo can make folders in it; the self-test writes here.
 [[mount_roots]]
 path = "/srv/sandcrab-scratch"
 mode = "rw"
 
-# Phase 2 target (decision Q4): the data folders by name, never the data directory itself, and
-# the harness root read-only. They exist only after polvo's volumes become host folders at the
-# same path. Uncomment them then, and add the read-write ones to polvo.conf.
-#
-# [[mount_roots]]
-# path = "/var/lib/polvo/repos"
-# mode = "rw"
-#
-# [[mount_roots]]
-# path = "/var/lib/polvo/checkouts"
-# mode = "rw"
-#
-# [[mount_roots]]
-# path = "/var/lib/polvo/scratch"
-# mode = "rw"
-#
-# [[mount_roots]]
-# path = "/var/lib/polvo/memory"
-# mode = "rw"
-#
-# [[mount_roots]]
-# path = "/var/lib/polvo/agent-home"
-# mode = "rw"
-#
-# [[mount_roots]]
-# path = "/var/lib/polvo/harness-state"
-# mode = "rw"
-#
-# [[mount_roots]]
-# path = "/var/lib/polvo/runs"
-# mode = "rw"
-#
-# [[mount_roots]]
-# path = "/var/lib/polvo/untrusted"
-# mode = "rw"
-#
-# [[mount_roots]]
-# path = "/opt/polvo-harness"
-# mode = "ro"
+[[mount_roots]]
+path = "/var/lib/polvo/repos"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/checkouts"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/scratch"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/memory"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/agent-home"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/harness-state"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/runs"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/untrusted"
+mode = "rw"
+
+[[mount_roots]]
+path = "/opt/polvo-harness"
+mode = "ro"

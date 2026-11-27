@@ -1,10 +1,13 @@
 # Sandcrab service for polvo (Linux, Docker)
 
 The files to run [Sandcrab](https://github.com/polvera-org/sandcrab)'s `sandcrab server` as a root
-systemd service next to polvo's container. This is phase 1 of
-[the Sandcrab adoption plan](../../docs/plans/sandcrab-adoption.design.md#7-the-port-in-phases):
-the service runs, polvo does not use it yet. Nothing here changes polvo's container, its compose
-file or its data. What was measured on a live server is in
+systemd service next to polvo's container, in phases 1 and 2 of
+[the Sandcrab adoption plan](../../docs/plans/sandcrab-adoption.design.md#7-the-port-in-phases).
+Phase 1: the service runs with one scratch mount root, and polvo does not use it. Phase 2: polvo's
+data is in host folders at the same path
+([deploy/workspace, "Same path for Sandcrab"](../workspace/README.md#same-path-for-sandcrab)), and
+the server may mount polvo's data folders. `server.toml` and `polvo.conf` here are the phase 2
+form. What was measured on a live server is in
 [docs/research/sandcrab-service.md](../../docs/research/sandcrab-service.md).
 
 | File | Installed as | What it is |
@@ -23,7 +26,9 @@ What goes where on the server:
 | `/etc/sandcrab/` | root, 0755 | `server.toml` and `templates/polvo/sandcrab.toml` |
 | `/var/lib/sandcrab/` | root, 0700 | State: template pins, run directories |
 | `/run/sandcrab-server/` | root, 0755 (systemd) | The socket `server.sock`, `0660 root:60999` (polvo's gid); kept across restarts |
-| `/srv/sandcrab-scratch/` | 60999:60999, 0711 | The one phase 1 mount root; polvo's uid makes folders in it |
+| `/srv/sandcrab-scratch/` | 60999:60999, 0711 | The first mount root, where the self-test writes; polvo's uid makes folders in it |
+| `/var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,harness-state,runs,untrusted}` | polvo's (60999), made by polvo's entrypoint | Phase 2: read-write mount roots. Never `/var/lib/polvo` itself: it holds the database and the keys |
+| `/opt/polvo-harness/` | polvo's | Phase 2: read-only mount root, the harness CLIs |
 
 ## Before you start
 
@@ -46,6 +51,13 @@ What goes where on the server:
   builds it. The template names it by digest, so the install reads the digest from the server.
 
 ## Install
+
+`server.toml` and `polvo.conf` are the phase 2 form: the unit does not start while a path of
+`ReadWritePaths=` is missing (status `226/NAMESPACE`), and polvo's folders exist only once polvo
+runs on host folders at the same path. On a server where polvo still runs on volumes, install the
+phase 1 form: in `server.toml` keep only the first `[[mount_roots]]` (`/srv/sandcrab-scratch`),
+and in `polvo.conf` only the first path of `ReadWritePaths=`. Then [Phase 2](#phase-2-polvos-data-folders-as-mount-roots)
+after the move.
 
 As root on the server, in a folder that holds the two binaries and the files of this folder:
 
@@ -112,25 +124,46 @@ where the script calls `connect({ socketPath: "/run/sandcrab-server/server.sock"
   in [deploy/workspace/Dockerfile](../workspace/Dockerfile)). Root, and any uid or gid outside the
   ranges, is refused with `POLICY_UNENFORCEABLE`.
 - **Mounts:** only below a `[[mount_roots]]` entry, at the same absolute path. Phase 1 has one,
-  `/srv/sandcrab-scratch`. A sandbox can leave a setuid file in a read-write mount, which the host
+  `/srv/sandcrab-scratch`; phase 2 adds polvo's data folders by name and the harness root
+  read-only. A sandbox can leave a setuid file in a read-write mount, which the host
   would honour as that pool uid: those uids own nothing outside polvo's data.
 
-## polvo's container as the client (not done yet)
+## polvo's container as the client
 
-polvo's container does not see the socket today. To call the server from inside it, its compose
-service needs, when phase 2 changes the compose file anyway:
+[`deploy/workspace/compose.sandcrab.yaml`](../workspace/compose.sandcrab.yaml) gives polvo's
+container what it needs to call the server:
 
-- the socket's **directory** bound at the same path: `/run/sandcrab-server:/run/sandcrab-server`
-  (not the socket file: the server replaces it at every start);
+- the socket's **directory** bound at the same path, read-only: `/run/sandcrab-server` (not the
+  socket file: the server replaces it at every start; the unit keeps the directory with
+  `RuntimeDirectoryPreserve=yes`). Docker makes the directory when polvo starts first;
 - no extra group: the socket's group is polvo's own gid (60999), the main group of the container;
-- every folder it passes as a mount bound at the same host path (phase 2).
+- polvo's data and harness folders at the same host path (`/var/lib/polvo`, `/opt/polvo-harness`);
+- `POLVO_ISOLATION` from the stack's `.env`: `users` until the switch, then `sandcrab`.
+
+Removing `/run/sandcrab-server` (the uninstall below) while polvo runs leaves polvo's container
+holding the removed directory: recreate it (`docker compose up -d --force-recreate`) after the
+server is back.
 
 ## Phase 2: polvo's data folders as mount roots
 
-Once polvo's volumes are host folders at `/var/lib/polvo` and `/opt/polvo-harness`, uncomment the
-roots at the end of `server.toml` (the data folders by name, never `/var/lib/polvo` itself; the
-harness root read-only), switch `polvo.conf` to the phase 2 `ReadWritePaths=` line, check with the
-doctor and restart. A restart ends every sandbox.
+Once polvo runs on host folders at `/var/lib/polvo` and `/opt/polvo-harness` and has started once
+on them (its entrypoint makes the data folders), install this folder's `server.toml` and
+`polvo.conf`. A restart ends every sandbox; under `users` polvo has none.
+
+```sh
+ls -d /var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,harness-state,runs,untrusted} /opt/polvo-harness
+install -m 0644 server.toml /etc/sandcrab/server.toml
+install -m 0644 polvo.conf /etc/systemd/system/sandcrab-server.service.d/polvo.conf
+SANDCRAB_HOME=/var/lib/sandcrab SANDCRAB_CRABD=/usr/local/lib/sandcrab/crabd \
+  sandcrab doctor --server-config /etc/sandcrab/server.toml
+systemctl daemon-reload
+systemctl restart sandcrab-server
+systemctl status sandcrab-server
+```
+
+When polvo goes back to volumes, put the phase 1 form back too (see [Install](#install)),
+`daemon-reload`, restart: the folders stay on the host, but they are no longer polvo's live data,
+and a missing one would stop the unit from starting.
 
 ## Upgrade
 
@@ -155,8 +188,10 @@ is removed from Docker.
 
 ## Uninstall (the way back)
 
-Nothing of polvo depends on the service in phase 1, so removing it is safe at any time. A stop
-destroys every sandbox it made.
+Nothing of polvo depends on the service in phases 1 and 2, so removing it is safe at any time;
+under `POLVO_ISOLATION=sandcrab` switch polvo back to `users` first (its API does not start
+without the server). A stop destroys every sandbox it made. With `compose.sandcrab.yaml`, polvo's
+container holds `/run/sandcrab-server` (above).
 
 ```sh
 systemctl disable --now sandcrab-server
