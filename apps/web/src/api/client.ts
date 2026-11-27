@@ -106,6 +106,8 @@ export interface RequestOptions {
   /** Send `x-space-id` (default true). Host-level routes ignore it. */
   space?: boolean;
   signal?: AbortSignal;
+  /** Outlives the page: a request sent while the tab closes (hang up a call) is still delivered. */
+  keepalive?: boolean;
 }
 
 /** The only place in the app that issues HTTP requests (through the transport switch). */
@@ -130,6 +132,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       headers,
       ...(opts.body !== undefined ? { body: raw ?? JSON.stringify(opts.body) } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.keepalive ? { keepalive: true } : {}),
     });
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;

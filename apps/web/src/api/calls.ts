@@ -1,10 +1,17 @@
 import {
+  callRefusalSchema,
   dictationRefusalSchema,
+  type CallAgent,
+  type CallEvent,
+  type CallRefusal,
+  type CallStarted,
+  type CallStartInput,
   type CallVoice,
   type CallVoices,
   type DictationResult,
   type DictationStatus,
   type DictationUnavailable,
+  type VoiceAvailability,
 } from "@polvo/shared";
 
 import { ApiError, request } from "./client";
@@ -14,10 +21,11 @@ export type { CallVoice, CallVoices, DictationStatus, DictationUnavailable };
 
 /**
  * Voice (issue #64). Dictation: whether the composer's microphone records in this space, and the
- * words of one recording. Calls: the account's voices for the agent editor. The call screen will
- * add its routes here.
+ * words of one recording; the same answer says whether calls are on. Calls: the account's voices
+ * for the agent editor, and the call itself (start, hang up; its events are `subscribeCallEvents`
+ * in `sse.ts`).
  */
-export const getDictationStatus = () => request<DictationStatus>("/dictation");
+export const getDictationStatus = () => request<VoiceAvailability>("/dictation");
 
 /**
  * The words of one recording (`MediaRecorder`'s blob, sent as it is with its own type). Empty
@@ -35,7 +43,8 @@ export const transcribeRecording = async (audio: Blob, signal?: AbortSignal) =>
 
 /**
  * Whether the Voice calls plugin can reach ElevenLabs here (on, with a key): the microphone
- * records, and the agent editor shows its voice picker. Read when a chat or the editor opens.
+ * records, and the agent editor shows its voice picker. `calls`: the chat shows its Call button.
+ * Read when a chat or the editor opens.
  */
 export const useDictationStatus = () => useSpaceQuery(["dictation"], getDictationStatus);
 
@@ -51,4 +60,85 @@ export function dictationRefusalOf(err: unknown): DictationUnavailable | null {
   if (!(err instanceof ApiError) || err.code !== "conflict") return null;
   const parsed = dictationRefusalSchema.safeParse(err.details);
   return parsed.success ? parsed.data.reason : null;
+}
+
+/* ---- the call itself (voice calls plan §8) ---- */
+
+export type { CallAgent, CallEvent, CallRefusal, CallStarted, VoiceAvailability };
+
+/**
+ * Starts a call with an agent: the server makes the call session and asks ElevenLabs for a
+ * conversation token. `threadId`: the chat it is placed from (its summary goes to the prompt).
+ * Rejects with a 409 whose `callRefusalOf` says why when calls are off, the agent cannot be called
+ * or the space has its calls going.
+ */
+export const startCall = (input: CallStartInput) =>
+  request<CallStarted>("/calls", { method: "POST", body: input });
+
+/**
+ * Hangs up. A second one is fine. `keepalive`: sent while the tab closes (the page's `pagehide`),
+ * so it still arrives; a `sendBeacon` could not carry the space header.
+ */
+export const endCall = (callId: string, o: { keepalive?: boolean } = {}) =>
+  request<void>(`/calls/${encodeURIComponent(callId)}/end`, {
+    method: "POST",
+    ...(o.keepalive ? { keepalive: true } : {}),
+  });
+
+/** Why a call could not start, or null for any other failure. */
+export function callRefusalOf(err: unknown): CallRefusal | null {
+  if (!(err instanceof ApiError) || err.code !== "conflict") return null;
+  const parsed = callRefusalSchema.safeParse(err.details);
+  return parsed.success ? parsed.data.reason : null;
+}
+
+/** Whether the Call button shows: the Voice calls plugin's Calls on, from the dictation answer. */
+export const useCallsOn = () => useDictationStatus().data?.calls === true;
+
+/**
+ * The call's voice, whoever provides it: the ElevenLabs browser SDK (`routes/call/voice.ts`), the
+ * mock's scripted call (`mock/domains/calls.ts`), or a test's fake. The call screen knows only this.
+ */
+export interface CallVoiceEvents {
+  /** Connected. The conversation id as the voice service reports it (the server's is what counts). */
+  onConnect(conversationId: string): void;
+  /** The agent started talking (`speaking`) or stopped (`listening`). */
+  onMode(mode: "speaking" | "listening"): void;
+  /** A finished line: the owner's as speech-to-text heard it, or the agent's. */
+  onLine(role: "owner" | "agent", text: string): void;
+  /** The other side ended the call (`agent`), or the connection dropped (`error`). */
+  onDisconnect(why: "agent" | "error", message?: string): void;
+}
+
+/** The screen tools, by name, as ElevenLabs runs them: arguments in, a short sentence back. */
+export type CallClientTools = Record<string, (args: Record<string, unknown>) => string>;
+
+export interface CallVoiceStart {
+  callId: string;
+  conversationId: string;
+  token: string;
+  clientTools: CallClientTools;
+  events: CallVoiceEvents;
+}
+
+export interface CallVoiceLink {
+  setMuted(muted: boolean): void;
+  /** How loud the agent is right now, 0 to 1. */
+  level(): number;
+  /** Work handed off came back: let the agent say so (the talker reads it as nobody speaking). */
+  nudge(): void;
+  /** Leaves the conversation. Calling it twice is fine. */
+  end(): void;
+}
+
+export type CallVoiceStarter = (start: CallVoiceStart) => Promise<CallVoiceLink>;
+
+/** Why the voice could not start: the browser refused the microphone, or nothing connected. */
+export class CallVoiceError extends Error {
+  readonly code: "mic_denied" | "connect_failed";
+  constructor(code: "mic_denied" | "connect_failed", message: string) {
+    super(message);
+    this.name = "CallVoiceError";
+    this.code = code;
+  }
 }
