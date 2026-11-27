@@ -35,12 +35,17 @@ export interface FakeVoiceControl extends VoiceControlService {
   lastReached: Map<string, Date>;
 }
 
+/** `parts` as a stream, one at a time. */
+async function* streamOf(parts: string[]): AsyncIterable<string> {
+  for (const part of parts) yield await Promise.resolve(part);
+}
+
 const DEFAULT_REPLY = (): VoiceReply => ({
   contentType: "text/event-stream",
-  body: (async function* () {
-    yield 'data: {"type":"response.output_text.delta","delta":"hello"}\n\n';
-    yield 'data: {"type":"response.completed"}\n\n';
-  })(),
+  body: streamOf([
+    'data: {"type":"response.output_text.delta","delta":"hello"}\n\n',
+    'data: {"type":"response.completed"}\n\n',
+  ]),
 });
 
 export function createFakeVoiceControl(): FakeVoiceControl {
