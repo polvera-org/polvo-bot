@@ -33,7 +33,7 @@ and re-exports the engine, so `apps/web` and `apps/www` keep importing everythin
   `--polvo-char-*` tokens in `@polvo/ui`'s `src/theme/tokens.css`. `test/polvoEngine.test.ts`
   checks the engine files; `@polvo/ui`'s `test/polvoTheme.test.ts` checks the tokens' contrast
   and that the engine still draws exactly what the moodboard prototype draws.
-- **No workspace imports.** React is the only dependency, and a peer.
+- **No workspace imports.** `scripts/package-edges.mjs` fails when this package lists one.
 
 ## Commands
 

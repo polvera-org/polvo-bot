@@ -102,8 +102,9 @@ refuses `@polvo/*/src` and `@polvo/*/dist/*`. Package edges are the `dependencie
 `package.json`; a new edge is a change there.
 
 A package's edges are the workspace packages in its `package.json`. `scripts/package-edges.mjs`
-(part of `pnpm lint:root`) checks three of them: only `apps/api` depends on `engine` or on a
-plugin, and `kernel` depends on `base` only. The other lines above are kept by review.
+(part of `pnpm lint:root`) checks four of them: only `apps/api` depends on `engine` or on a
+plugin, `kernel` depends on `base` only, and `character` on no workspace package. The other lines
+above are kept by review.
 
 ## Ports and processes
 

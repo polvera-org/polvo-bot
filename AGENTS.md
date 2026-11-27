@@ -94,7 +94,7 @@ One home for each kind of file. The check named in brackets fails when the rule 
 - **A new package needs a second consumer**, or a dependency rule a folder cannot enforce. Try a
   folder with a check first.
 - **Who may import whom** is written in three places and nowhere else: each `package.json`'s
-  `dependencies` (three fixed rules checked by `scripts/package-edges.mjs`), the module test above,
+  `dependencies` (four fixed rules checked by `scripts/package-edges.mjs`), the module test above,
   and the `polvo/engine-areas` rule for the engine's areas (`ENGINE_AREAS` in `eslint.config.js`).
   A new edge is a change to one of them, named in the commit message.
 - **An exception** is an entry with a one-line reason in the list beside the check (`ALLOWED` in
