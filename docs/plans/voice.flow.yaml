@@ -154,7 +154,7 @@ steps:
     title: "review-core fixes off the hand-off path: the voice route checks the key before counting (SF-1), audit write cannot 500, http voice address refused, regenerate failure states, open call sessions closed at start-up, an actionable foreign-key error, the dev stack publishes the voice port"
     depends_on: ["review-core"]
     artifacts: ["apps/api/src/modules/calls/voice.routes.ts", "apps/api/src/config/voice.ts", "packages/plugins/elevenlabs/src/keys.ts", "packages/db/src/sqlite/migrate.ts", "scripts/dev-stack.mjs", "deploy/**"]
-    status: doing
+    status: done
 
   - id: dither-style
     phase: implement
