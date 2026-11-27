@@ -18,7 +18,10 @@ const bundled = new Map(
     .filter((f) => f.endsWith(".md"))
     .map((f) => {
       const text = readFileSync(agentsDir + f, "utf8");
-      return [/^name:\s*(.+)$/m.exec(text)![1]!.trim(), /^avatarSeed:\s*(\S+)$/m.exec(text)![1]!] as const;
+      return [
+        /^name:\s*(.+)$/m.exec(text)![1]!.trim(),
+        /^avatarSeed:\s*(\S+)$/m.exec(text)![1]!,
+      ] as const;
     }),
 );
 
