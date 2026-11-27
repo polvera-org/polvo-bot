@@ -20,6 +20,7 @@ import { appendMessage } from "../src/repos/messages.js";
 import { checkpointRunUsage, createRun, finishRun, getRun } from "../src/repos/runs.js";
 import {
   createSession,
+  endOpenCallSessions,
   endSession,
   getSession,
   listCallSessions,
@@ -128,6 +129,20 @@ describe.skipIf(!reachable)("calls: sessions of kind call", () => {
     expect(ended?.endedAt).toBeInstanceOf(Date);
     expect(await withSpaceDb(S, (db) => endSession(db, c.id))).toBeNull();
     expect((await withSpaceDb(S, (db) => getSession(db, c.id)))?.endedAt).toEqual(ended?.endedAt);
+  });
+
+  it("ends every open call at once, and leaves ended calls and other sessions as they were", async () => {
+    const open = await call(ada.id);
+    const ended = await call(bob.id);
+    const was = await withSpaceDb(S, (db) => endSession(db, ended.id));
+    const task = await child(open);
+    const closed = await withSpaceDb(S, (db) => endOpenCallSessions(db));
+    expect(closed.map((s) => s.id)).toContain(open.id);
+    expect(closed.map((s) => s.id)).not.toContain(ended.id);
+    expect(closed.every((s) => s.kind === "call" && s.endedAt instanceof Date)).toBe(true);
+    expect((await withSpaceDb(S, (db) => getSession(db, ended.id)))?.endedAt).toEqual(was?.endedAt);
+    expect((await withSpaceDb(S, (db) => getSession(db, task.id)))?.endedAt).toBeNull();
+    expect(await withSpaceDb(S, (db) => endOpenCallSessions(db))).toEqual([]);
   });
 
   it("reads a call with its transcript and its tasks with their latest run", async () => {

@@ -1,0 +1,20 @@
+# The voice listener's port for the workspace stack, on top of compose.yaml (voice calls plan §4):
+#
+#   docker compose -f compose.yaml -f compose.voice.yaml up -d
+#
+# Only when polvo.env sets POLVO_VOICE_URL: bin/polvo and `pnpm dev:stack` add this file then, and
+# leave it out otherwise, so a host where port 4440 is taken is unaffected while voice is off. A
+# plain `docker compose` in this folder names it through COMPOSE_FILE in `.env`
+# (`compose.yaml:compose.voice.yaml`, with compose.postgres.yaml in between on Postgres).
+#
+# - Published on the host's loopback only, like the app and pages ports: a Tailscale Funnel
+#   (`tailscale funnel --bg 4440`) or the reverse proxy in front forwards ElevenLabs to it. Never
+#   0.0.0.0: the listener serves one route, but the public address is the proxy's.
+# - Inside the container the listener binds POLVO_HOST (0.0.0.0, compose.yaml) on POLVO_VOICE_PORT,
+#   which compose.yaml fixes to 4440, so the published port always reaches it.
+# - The host side is POLVO_HOST_VOICE_PORT (default 4440), read by Compose from the shell or `.env`.
+# - Run users cannot reach it: polvo.nft lets pool uids out only to the ports it lists.
+services:
+  workspace:
+    ports:
+      - "127.0.0.1:${POLVO_HOST_VOICE_PORT:-4440}:4440"

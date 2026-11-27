@@ -57,6 +57,11 @@ root (a fake in dev and tests; unset: `https://api.elevenlabs.io`).
 Both key buttons write the audit rows `voice.key_created` or `voice.key_regenerated`, with actor
 `system`: a settings button does not say who pressed it.
 
+Only Regenerate key revokes a key. Switching the plugin off in a space stops its key at once (the
+space's scope is gone, so the key id finds nothing), but switching it on again brings the same key
+back: the stored hash is kept. To stop a key for good, press Regenerate key. Both key buttons say so
+in their answer.
+
 ## Health and the lock
 
 `health` makes no network call. It reports the API key (not saved, not checked yet, works, or

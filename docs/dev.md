@@ -73,13 +73,14 @@ a deployed polvo: it is `POLVO_SETUP_TOKEN` in `~/.polvo-dev-stack/polvo.env`.
 | 4420 | API (container, published on `127.0.0.1`) | no, the app talks to it |
 | 4421 | tool proxy for agents (MCP), inside the container only | no |
 | 4430 | published pages (container, published on `127.0.0.1`) | links from the app |
+| 4440 | the voice listener, ElevenLabs only (container, published on `127.0.0.1` only while `POLVO_VOICE_URL` is set) | no, a Tailscale Funnel forwards to it ("A first real call") |
 | 5440 | the stack's Postgres (`db`), user and password `polvo` | for tools and tests |
 
 Use `localhost`, not `127.0.0.1`, in the browser: the sign-in cookie belongs to a host name, and
 `localhost` is what lets the same cookie reach the pages on 4430.
 
-An installed polvo (`deploy/workspace`, project `polvo`) uses 4420 and 4430 too: the two cannot
-run at the same time.
+An installed polvo (`deploy/workspace`, project `polvo`) uses 4420 and 4430 too (and 4440 with
+voice on): the two cannot run at the same time.
 
 ## The loop
 
@@ -224,6 +225,45 @@ page should then say it is installed and signed in, and **Send a test prompt** s
 Checked on the development stack (Docker Desktop, arm64, 2026-11-19): both CLIs installed from
 their pages, run as pool uid 61001 and could not be changed by it. No login and no agent run were
 tried.
+
+## A first real call
+
+A call needs ElevenLabs to reach the voice listener over public https. On the development stack
+that is a Tailscale Funnel to port 4440, which the stack publishes on `127.0.0.1` only while
+`POLVO_VOICE_URL` is set (`deploy/workspace/compose.voice.yaml`; unset, 4440 is left alone).
+
+1. Open the Funnel on the Mac (Funnel must be allowed for this machine in your tailnet's policy;
+   the command says how when it is not). It prints the public address,
+   `https://<machine>.<tailnet>.ts.net`; `tailscale funnel status` shows it again later, and
+   `tailscale funnel reset` closes it (with any other serve or funnel entry):
+
+   ```sh
+   tailscale funnel --bg 4440
+   ```
+
+2. Add one line to `~/.polvo-dev-stack/polvo.env`, with that address:
+
+   ```sh
+   POLVO_VOICE_URL=https://<machine>.<tailnet>.ts.net
+   ```
+
+   It must be `https://`: the API refuses `http://` there, except for `localhost` and `127.0.0.1`.
+3. Restart the stack, so the container is made again with the new setting and the port:
+
+   ```sh
+   pnpm dev:stack:stop && pnpm dev:stack
+   ```
+
+   The start prints a `voice` line, and `pnpm dev:stack:status` shows `127.0.0.1:4440->4440/tcp`.
+4. In the app, on the Voice calls plugin's page (http://localhost:4410/plugins/elevenlabs): switch
+   it on, save the **ElevenLabs API key**, press **Set up**, then **Check**, then switch on
+   **Calls on**. The talker's fast model needs an OpenRouter key (Keys & logins, or
+   `POLVO_OPENROUTER_API_KEY` in `polvo.env`).
+5. Open a chat with an agent and press the Call button in its header.
+
+The voice listener checks no Host header (it has no cookies, CORS or host routing), so
+`POLVO_ALLOWED_HOSTS` needs no entry for the Funnel name. Not tried end to end yet: the steps are
+written from the code, and no real ElevenLabs call has been made from the development stack.
 
 ## Without the container (unsafe)
 

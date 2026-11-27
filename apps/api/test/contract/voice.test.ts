@@ -5,9 +5,10 @@
 // plugin is left out of this stack). A second stack runs the real Voice calls plugin with the
 // kernel's fake fast model: a registered call's turn goes through the talker end to end. A third
 // stack without POLVO_VOICE_URL shows the listener does not start and the app is as before.
+import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 
-import { getSpace, listAudit } from "@polvo/db";
+import { getSpace, listAudit, schemaNameForSpace } from "@polvo/db";
 import { VoiceControl, VoiceKeys, createVoiceKey, rotateVoiceKey } from "@polvo/kernel";
 import type { Disposable, SpaceRef, VoiceReply } from "@polvo/kernel";
 import { createFakeFastModel, createFakeVoiceControl, createMemoryVoiceKeys } from "@polvo/kernel/testing";
@@ -15,7 +16,7 @@ import type { FakeVoiceControl, MemoryVoiceKeys } from "@polvo/kernel/testing";
 import { ElevenLabsControl, createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
 import { createFakeConversation, createFakeElevenLabs, overHttp } from "@polvo/plugin-elevenlabs/testing";
 import type { FakeElevenLabs } from "@polvo/plugin-elevenlabs/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { createVoiceApp } from "../../src/app.js";
@@ -204,8 +205,9 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
     control.end(space.id, CONVERSATION);
   });
 
-  it("writes an audit row for every request whose key passed, and none for a refused key", async () => {
+  it("writes one audit row per conversation per minute for a key that passed, and none for a refused key", async () => {
     const before = (await listAudit(space, { action: "voice.key_used", limit: 1000 })).length;
+    await call({ conversationId: "conv_audit" });
     await call({ conversationId: "conv_audit" });
     await call({ key: createVoiceKey().key, conversationId: "conv_audit" });
     const rows = await listAudit(space, { action: "voice.key_used", limit: 1000 });
@@ -214,6 +216,66 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ actorKind: "system", target: keyId });
     expect(JSON.stringify(rows)).not.toContain(key);
+    // Another conversation is its own row.
+    await call({ conversationId: "conv_audit_2" });
+    expect((await listAudit(space, { action: "voice.key_used", limit: 1000 })).length).toBe(before + 2);
+  });
+
+  it("aborts the turn when ElevenLabs drops the request before the plugin answers", async () => {
+    const original = control.reached.bind(control);
+    let entered!: () => void;
+    const inReached = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    control.reached = async (s, at) => {
+      entered();
+      await held;
+      return original(s, at);
+    };
+    let signal = null as AbortSignal | null;
+    control.open(space.id, "conv_dropped", (req) => {
+      signal = req.signal;
+      return { contentType: "application/json", body: "{}" };
+    });
+    try {
+      const gone = new AbortController();
+      const sent = fetch(new URL("/v1/responses", stack.urls.voice!), {
+        method: "POST",
+        signal: gone.signal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}`, "x-conversation-id": "conv_dropped" },
+        body: JSON.stringify(RESPONSES_BODY),
+      }).catch(() => null);
+      await inReached;
+      gone.abort();
+      await sent;
+      // The server sees the socket close a moment after the client gives up.
+      await new Promise((r) => setTimeout(r, 200));
+      release();
+      await vi.waitFor(() => expect(signal).not.toBeNull());
+      expect(signal!.aborted).toBe(true);
+    } finally {
+      control.reached = original;
+      control.end(space.id, "conv_dropped");
+    }
+  });
+
+  it("answers 401, not 500, when the audit row cannot be written (the key's space is gone)", async () => {
+    const id = randomUUID();
+    const gone: SpaceRef = { ...space, id, schemaName: schemaNameForSpace(id), slug: "gone" };
+    const made = createVoiceKey();
+    await keys.put(gone, made.entry);
+    const lines = logLines.length;
+    try {
+      control.open(id, CONVERSATION);
+      await expectError(await call({ key: made.key }), 401, "unauthenticated");
+      expect(control.requests.some((r) => r.space.id === id)).toBe(false);
+      const logged = logLines.slice(lines).join("");
+      expect(logged).toContain("the audit row could not be written");
+      expect(logged).not.toContain(made.key.slice(-43));
+    } finally {
+      control.end(id, CONVERSATION);
+      keys.entries.delete(id);
+    }
   });
 
   it("refuses a body over 1 MiB with 413, and reads none without a good key", async () => {
@@ -265,24 +327,31 @@ describe.skipIf(!reachable)("contract: voice listener", () => {
     }
   });
 
-  it("limits requests per client address with the API's rate limiter", async () => {
+  it("limits refused keys per client address and accepted ones per key: bad keys never lock out the good one", async () => {
     // A voice app of its own over the same packages, with a small limit, so the shared listener
-    // above is not slowed for the rest of this file.
+    // above is not slowed for the rest of this file. Every injected request comes from one
+    // address, as every caller does behind Tailscale Funnel on a desktop.
     const app = createVoiceApp(stack.composed.deps, { rateLimit: 3 });
+    control.open(space.id, CONVERSATION);
     try {
-      const inject = () =>
+      const inject = (bearer: string) =>
         app.inject({
           method: "POST",
           url: "/v1/responses",
-          headers: { authorization: `Bearer ${createVoiceKey().key}`, "content-type": "application/json" },
-          payload: "{}",
+          headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json", "x-conversation-id": CONVERSATION },
+          payload: JSON.stringify(RESPONSES_BODY),
         });
-      for (let i = 0; i < 3; i++) expect((await inject()).statusCode).toBe(401);
-      const limited = await inject();
+      for (let i = 0; i < 3; i++) expect((await inject(createVoiceKey().key)).statusCode).toBe(401);
+      const limited = await inject(createVoiceKey().key);
       expect(limited.statusCode).toBe(429);
       expect(limited.json<{ error: { code: string } }>().error.code).toBe("rate_limited");
       expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+
+      // The real key still gets through from the same address, up to its own limit.
+      for (let i = 0; i < 3; i++) expect((await inject(key)).statusCode).toBe(200);
+      expect((await inject(key)).statusCode).toBe(429);
     } finally {
+      control.end(space.id, CONVERSATION);
       await app.close();
     }
   });

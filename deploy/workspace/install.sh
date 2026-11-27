@@ -80,7 +80,7 @@ INSTALL_LABEL=org.polvera.polvo.install
 # gone (--delete-orphan-volumes).
 DIR_LABEL=org.polvera.polvo.dir
 # What an install dir holds, and where each comes from in a clone.
-SHIPPED_FILES="compose.yaml compose.postgres.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
+SHIPPED_FILES="compose.yaml compose.postgres.yaml compose.voice.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
 
 # ── Output ──────────────────────────────────────────────────────────────────────────────────
 JSON=0

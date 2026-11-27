@@ -4,7 +4,7 @@
 //   safety (redactor, credentials, budget, workspaces, egress) → kernel → engine (+ delegation)
 //   → engine.provide() (+ Budget, Redact) → kernel.load(plugins) → engine.start()
 //   → per space: kernel.openSpace → delegation.recoverSpace → engine.openSpace → automations.openSpace
-//   → pages.reconcile → automations.start()
+//   → per space: the call sessions a restart cut off are ended → pages.reconcile → automations.start()
 //
 // Nothing here is a fake. Tests inject fakes through `ComposeOptions` (a harness plugin in place of
 // Claude and Cursor, the Slack plugin pointed at its fake, a clock for the scheduler).
@@ -501,6 +501,11 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // Every active space, recovered, then the scheduler. One space that cannot open is kept degraded.
   const active = (await listSpaces()).map(spaceRefOf);
   await spaces.openAll(active);
+  // No voice call outlives the process: a call session still open was cut off by the restart.
+  for (const space of active)
+    await engine.sessions
+      .endOpenCalls(space)
+      .catch((err: unknown) => log.warn({ err, spaceId: space.id }, "could not end the calls a restart cut off"));
   await pages.reconcile(active);
   automations.start();
 

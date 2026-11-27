@@ -5,6 +5,7 @@ import type { Author, EventBus, SessionService, SpaceRef } from "@polvo/kernel";
 import {
   appendMessage,
   createSession,
+  endOpenCallSessions,
   endSession,
   getAgent,
   getSession,
@@ -35,6 +36,11 @@ export interface EngineCalls {
   getCall(space: SpaceRef, sessionId: string): Promise<CallDetail | null>;
   /** `EngineThreads.deleteCall`: the call and the sessions under it. Throws `not_found`, `busy`. */
   deleteCall(space: SpaceRef, sessionId: string, o: { by: { userId: string } }): Promise<void>;
+  /**
+   * Ends every call session still open. For start-up only: a restart has no live call, so one
+   * left open was cut off by the restart. Answers the ids it ended.
+   */
+  endOpenCalls(space: SpaceRef): Promise<string[]>;
 }
 
 export type EngineSessions = SessionService &
@@ -125,6 +131,12 @@ export function createSessions(d: {
       // Null: it had ended already, and a second hang-up changes nothing.
       if (await endSession(space, sessionId))
         d.events.emit("session.changed", { spaceId: space.id, sessionId, threadId: null });
+    },
+    async endOpenCalls(space) {
+      const ended = await endOpenCallSessions(space);
+      for (const s of ended)
+        d.events.emit("session.changed", { spaceId: space.id, sessionId: s.id, threadId: null });
+      return ended.map((s) => s.id);
     },
     listCalls: (space, q = {}) => listCallSessions(space, q),
     getCall: (space, sessionId) => readCallSession(space, sessionId),

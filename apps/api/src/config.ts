@@ -263,7 +263,7 @@ export function loadConfig(env: Env): ApiConfig {
       problems.push(`POLVO_PAGES_URL is not a URL (got "${pagesUrl}").`);
     }
   }
-  const voice = voiceFrom(r);
+  const voice = voiceFrom(r, problems);
   const host = str("POLVO_HOST") ?? "127.0.0.1";
   const port = r.int("POLVO_PORT", 4420, 0, 65535);
   const production = env.NODE_ENV === "production";
