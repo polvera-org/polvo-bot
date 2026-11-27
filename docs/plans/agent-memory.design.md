@@ -180,10 +180,6 @@ task needs it.
 <the file, cut at 500 lines or 70 KB>
 ```
 
-**Changed** (issue #71): the block is now the folder's path, its files (`MEMORY.md` first, then
-the most recently changed, at most 50) and the file's contents, each list and contents in its own
-data block; the guidance moved to `packages/engine/instructions/system.md`.
-
 ### 2.4 When a change takes effect
 
 | Who | When they see an edit to `MEMORY.md` |
@@ -203,7 +199,7 @@ data block; the guidance moved to `packages/engine/instructions/system.md`.
   is higher. The cost is paid once per segment and at cached price after that.
 - **Spokes:** no cap from polvo beyond the existing 25 MB per file in the commit. The app shows the
   folder's size (section 7, phase 2).
-- **Empty or missing file:** no block. Nothing is seeded. **Changed:** see decision 3.
+- **Empty or missing file:** no block. Nothing is seeded.
 
 ### 2.6 What each harness allows
 
@@ -481,10 +477,7 @@ recommendation unless marked **changed**.
    resent per turn, not in the system prompt.
 2. **Cap for `MEMORY.md`: 500 lines or 70 KB. Changed** from 200 lines or 25 KB: real hubs reach
    that size. The app shows the size.
-3. **An empty `MEMORY.md` is seeded. Changed** from no seed and no block for a missing file: the
-   memory block always has one shape (the folder, its files, the contents of `MEMORY.md`), empty
-   contents for an empty file. The seed is never committed on its own. `INDEX.md` is not seeded;
-   an empty shared folder gets no block (issue #71).
+3. **No seeded `MEMORY.md`.** Nothing is injected when the file is missing.
 4. **A running chat is not told that another chat changed `MEMORY.md`**, in the first phases.
    Later: one line in the run's context when the file's git blob differs from the one injected.
    That needs the injected blob id stored per session: a migration on both backends.
