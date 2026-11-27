@@ -1,7 +1,10 @@
 # Sandcrab launcher: adapter design
 
-Status: draft, awaiting owner sign-off. Nothing here is built. Written at `420f3d18`
-(`refactor/structure`); line numbers are those of that commit.
+Status: the pilot is finished (`sandcrab-launcher.pilot.md`, 2026-11-26) and the port continues in
+[`sandcrab-adoption.design.md`](sandcrab-adoption.design.md), whose section 8 records the owner's
+decisions. This page stays the reference for the adapter; its order, its deployment status and its
+"not built" lines are replaced by that page. Written at `420f3d18` (`refactor/structure`); line
+numbers are those of that commit.
 
 Polvo's process launch and sandbox machinery moves behind a second `Launcher`: one that runs every
 `run` identity in a Sandcrab sandbox. This page is the design of that adapter and of the changes

@@ -6,6 +6,14 @@
 # They are not edges of this file: the orchestrator checks them by hand.
 #
 # Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/sandcrab-launcher.flow.yaml
+#
+# Closed. The pilot (docs/plans/sandcrab-launcher.pilot.md) finished on 2026-11-26, and this flow is
+# continued by docs/plans/sandcrab-adoption.flow.yaml, whose design replaces the order below
+# (sandcrab-adoption.design.md, section 8, Q13). `done` marks what was finished here. The pilot also
+# built parts of group-key (the group on the run identity, `runIdentity`, `groupOf`), suite (the
+# `program` option, pid lookups only with `orphan`, the sweep by group), adapter (one sandbox per
+# call, no pool, no fake) and sdk (the vendored tarball); those steps stay `todo` because their
+# rest was not built. No step of this flow is worked on any more.
 
 slug: sandcrab-launcher
 name: Sandcrab launcher
@@ -32,7 +40,7 @@ steps:
     agent: nova
     title: "Owner sign-off on the design and its open points O1 to O10 (where the adapter lives, probes as a run identity, mirrors per checkout, Podman, mount roots)"
     depends_on: [design]
-    status: todo
+    status: done
     notes: "Waits for the refactor: step `docs` of docs/plans/project-structure.flow.yaml done and refactor/structure merged. This flow's branches are cut from the merged result."
 
   # --- On the local launcher: nothing changes for an install -----------------------------------
@@ -152,7 +160,7 @@ steps:
     agent: nova
     title: "Walking skeleton: the conformance suite through the Sandcrab launcher against a real server on Docker, on the check host. No folders, no forwards"
     depends_on: [sdk]
-    status: todo
+    status: done
     notes: "Sandcrab: ts-contract (which needs server-streams). The suite's specs have no folders, so this runs before mounts and forwards exist. Uses a stock Sandcrab template that has node."
 
   # --- The mode ----------------------------------------------------------------------------------
