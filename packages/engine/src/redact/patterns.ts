@@ -27,6 +27,8 @@ export const SHAPES: readonly RegExp[] = [
   /\bAIza[0-9A-Za-z_-]{35}/dg,
   /\bhf_[A-Za-z0-9]{30,}/dg,
   /\bnpm_[A-Za-z0-9]{36}/dg,
+  // Polvo's own voice-route keys (`@polvo/kernel`'s `createVoiceKey`).
+  /\bpvk_[0-9a-f]{16}_[A-Za-z0-9_-]{43}/dg,
   // JWTs.
   /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/dg,
 ];

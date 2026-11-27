@@ -58,6 +58,7 @@ describe("createSecretRedactor", () => {
       fake("glpat-", 24),
       "AKIA" + "FAKE".repeat(4),
       `eyJ${fake("", 10)}.${fake("", 10)}.${fake("", 10)}`,
+      `pvk_${"0123456789abcdef"}_${"A1b2-C3_d".repeat(4)}${"x".repeat(7)}`,
     ];
     for (const c of cases) expect(r.redact(`before ${c} after`)).toBe(`before ${REDACTED} after`);
   });
@@ -108,9 +109,15 @@ describe("createSecretRedactor", () => {
 
   it("does not mask the app's own addresses (a page's link in an approval)", () => {
     const r = createSecretRedactor({
-      hostEnv: { POLVO_PAGES_URL: "http://localhost:4430", POLVO_PUBLIC_URL: "http://localhost:4410", POLVO_HOST: "127.0.0.1" },
+      hostEnv: {
+        POLVO_PAGES_URL: "http://localhost:4430",
+        POLVO_PUBLIC_URL: "http://localhost:4410",
+        POLVO_VOICE_URL: "https://voice.example.test",
+        POLVO_HOST: "127.0.0.1",
+      },
     });
     expect(r.redact("goes live at http://localhost:4430/home/hello/")).toBe("goes live at http://localhost:4430/home/hello/");
+    expect(r.redact("voice at https://voice.example.test/v1")).toBe("voice at https://voice.example.test/v1");
   });
 
   it("refreshes .env values of a checkout and forgets them", async () => {

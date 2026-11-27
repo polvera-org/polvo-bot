@@ -89,6 +89,21 @@ const ROWS: Row[] = [
     empty: value(null),
     invalid: ["nope", problem("POLVO_PAGES_URL is not a URL")],
   },
+  {
+    name: "POLVO_VOICE_URL",
+    pick: (c) => c.voice,
+    valid: ["https://voice.example.com/", { url: "https://voice.example.com", port: 4440 }],
+    empty: value(null),
+    invalid: ["voice.example.com", problem("POLVO_VOICE_URL must be a http:// or https:// URL")],
+  },
+  {
+    name: "POLVO_VOICE_PORT",
+    pick: (c) => c.voice?.port,
+    with: { POLVO_VOICE_URL: "https://voice.example.com" },
+    valid: ["4441", 4441],
+    empty: value(4440),
+    invalid: ["x", problem("POLVO_VOICE_PORT must be")],
+  },
   { name: "POLVO_HOST", pick: (c) => c.host, valid: ["0.0.0.0", "0.0.0.0"], empty: value("127.0.0.1") },
   {
     name: "POLVO_PORT",

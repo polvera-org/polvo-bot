@@ -36,6 +36,12 @@ export {
   type FakeManagedWorkspaces,
 } from "./fake-managed-workspaces.js";
 export { createFakePluginFailures, type FakePluginFailures } from "./fake-plugin-failures.js";
+export {
+  createFakeVoiceControl,
+  createMemoryVoiceKeys,
+  type FakeVoiceControl,
+  type MemoryVoiceKeys,
+} from "./fake-voice.js";
 export { createFakeJobClock, type FakeJobClock } from "./fake-job-clock.js";
 export {
   FAKE_ACP_PATH,

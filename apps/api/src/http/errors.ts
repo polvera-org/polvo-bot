@@ -48,6 +48,8 @@ export class ApiError extends CodedError<ErrorCode, unknown> {
 }
 
 export const notFound = (what = "That"): ApiError => new ApiError("not_found", `${what} was not found.`);
+/** A 404 that names nothing: the voice listener answers it for every path and refused call alike. */
+export const PLAIN_NOT_FOUND = "Not found.";
 export const conflict = (message: string, details?: unknown): ApiError =>
   new ApiError("conflict", message, details);
 export const invalid = (message: string, details?: unknown): ApiError =>

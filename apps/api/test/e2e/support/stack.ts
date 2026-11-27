@@ -180,6 +180,8 @@ export async function startStack(o: {
   logLevel?: string;
   /** Orchestration's configuration (e.g. `timer: manualTimer().timer`). */
   orchestration?: ComposeOptions["orchestration"];
+  /** More environment, over `stackEnv`'s (e.g. `POLVO_VOICE_URL`). */
+  env?: Record<string, string>;
 }): Promise<Stack> {
   // A port the caller chose is kept (and fails as it would); a picked one is picked again on a clash.
   return o.pagesPort !== undefined ? startStackOn(o, o.pagesPort) : retryOnPortClash(async () => startStackOn(o, await freePort()));
@@ -189,6 +191,7 @@ async function startStackOn(o: Parameters<typeof startStack>[0], pagesPort: numb
   const env = {
     ...stackEnv({ dbUrl: o.dbUrl, dataDir: o.dataDir, pagesPort }),
     ...(o.logLevel ? { POLVO_LOG_LEVEL: o.logLevel } : {}),
+    ...o.env,
   };
   const fake = createFakeHarness({
     id: "claude",
