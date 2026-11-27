@@ -11,7 +11,8 @@
 //   POST   /api/calls/:id/end     hang-up; a second one changes nothing
 //
 // A call is followed and ended only by the owner who placed it; anyone else gets the same 404 as
-// for a call that does not exist. The transcript is written by the plugin's talker as the call
+// for a call that does not exist. Listing, reading and deleting a call are open to any member of
+// the space, as for chats (any member reads and deletes any chat). The transcript is written by the plugin's talker as the call
 // runs (it hears both sides), not sent by the page. A call the page lost (a closed tab) is ended
 // by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls. However a
 // call ends, `endLive` writes it up once (`call-write-up.ts`): the transcript in the call session and in
