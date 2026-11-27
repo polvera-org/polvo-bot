@@ -98,6 +98,7 @@ describe("the launcher", () => {
         return Promise.reject(new Error("not in this test"));
       },
       capabilitiesSnapshot: () => ({ isolation: { ok: false, reason: "test" } }),
+      on: () => client,
     } as unknown as SandcrabClient;
     return { client, creates };
   }

@@ -4,7 +4,7 @@
 import type { ProcessHandle, Sandbox, SpawnOptions } from "@sandcrab/sdk";
 
 import type { LaunchExit, LaunchHandle } from "@polvo/kernel/harness";
-import { DEFAULT_STDERR_CHARS, exitOf, exitOfError } from "./map.js";
+import { DEFAULT_STDERR_CHARS, afterServerStop, exitOf, exitOfError } from "./map.js";
 
 /** What a process a sweep or a cancel stopped before it started exits with. */
 const STOPPED: LaunchExit = {
@@ -15,11 +15,16 @@ const STOPPED: LaunchExit = {
   unavailable: false,
 };
 
+/**
+ * `serverStopped`: true once the server announced a stop (`shutdown`) after this spawn began; a
+ * process it ended with a signal then exits as lost (`afterServerStop`).
+ */
 export function spawnInSandbox(
   proc: SpawnOptions,
   ttlMs: number,
   create: () => Promise<Sandbox | null>,
   destroy: (sb: Sandbox) => Promise<void>,
+  serverStopped: () => boolean = () => false,
 ): LaunchHandle {
   let handle: ProcessHandle | null = null;
   let cancelled = false;
@@ -41,7 +46,8 @@ export function spawnInSandbox(
       handle = h;
       for (const op of pending.splice(0)) op(h);
       resolveHandle(h);
-      return exitOf(await h.exit, DEFAULT_STDERR_CHARS);
+      const e = exitOf(await h.exit, DEFAULT_STDERR_CHARS);
+      return serverStopped() ? afterServerStop(e) : e;
     } finally {
       stop();
       await destroy(sb);

@@ -61,6 +61,10 @@ before `before`, when given), destroys each, and returns `{ found, destroyed, re
 `runs` being the `polvo.run` labels it found. It rejects only when the list cannot be had. Nothing
 calls it yet.
 
+A spawn whose process the server's stop ended (the client got `shutdown`, then a signal) exits as
+lost too: no code, no signal, and a line in the stderr tail that says the server stopped. The
+kernel's run error then reads "was lost: its sandbox went away", not a plain SIGTERM.
+
 ## Files
 
 | File | What |
@@ -79,8 +83,9 @@ holds its SHA-256 and source commit. Sandcrab does not publish the SDK yet.
 
 ## Tests
 
-`test/map.test.ts`, `test/mounts.test.ts` and `test/recover.test.ts` cover the mapping, the
-refusals and recovery with no Sandcrab server; they run in every check.
+`test/map.test.ts`, `test/mounts.test.ts`, `test/recover.test.ts` and `test/spawn.test.ts` cover
+the mapping, the refusals, recovery and a server stop under a run with no Sandcrab server; they run
+in every check.
 
 `test/launcher.test.ts` runs the kernel's launcher conformance suite (`launcherConformance` from
 `@polvo/kernel/testing`) through the adapter against a real `sandcrab server`, plus folders,

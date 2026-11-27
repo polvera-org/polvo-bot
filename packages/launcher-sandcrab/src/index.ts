@@ -111,6 +111,11 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
   if (umask !== null && !/^0?[0-7]{3}$/.test(umask))
     throw new LauncherError("invalid_spec", `umask ${umask} is not an octal mask`);
   let caps: Capabilities | null = null;
+  /** Stops the server announced (`shutdown`): a spawn that saw one end its process exits as lost. */
+  let serverStops = 0;
+  client.on("shutdown", () => {
+    serverStops += 1;
+  });
   let notReady: string | null = "The Sandcrab launcher has not read the server's capabilities yet.";
   /** Sandbox creates in flight, by group: `sweep` waits for them and stops what they start. */
   const creating = new Map<string, Set<{ swept: boolean; settled: Promise<unknown> }>>();
@@ -170,7 +175,14 @@ export function createSandcrabLauncher(o: SandcrabLauncherOptions): SandcrabLaun
       stdin: spec.stdin ?? "end",
       ...(spec.input !== undefined ? { input: spec.input } : {}),
     };
-    return spawnInSandbox(proc, s.ttlMs, () => create(sbSpec, group), destroy);
+    const stops = serverStops;
+    return spawnInSandbox(
+      proc,
+      s.ttlMs,
+      () => create(sbSpec, group),
+      destroy,
+      () => serverStops !== stops,
+    );
   }
 
   async function exec(spec: ExecSpec): Promise<ExecOutcome> {

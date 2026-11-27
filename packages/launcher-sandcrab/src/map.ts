@@ -40,6 +40,8 @@ export const LOST_LINE =
   "polvo: the sandbox server went away while this ran; how it ended is not known";
 export const GONE_LINE =
   "polvo: the sandbox was gone (a restart of the Sandcrab server ends every sandbox); how the run ended is not known";
+export const RESTART_LINE =
+  "polvo: the Sandcrab server stopped (a restart or an upgrade) and ended this run; how it would have ended is not known";
 /** The umask of a process the local launcher starts (inherited from polvo's own, 0007). */
 export const DEFAULT_UMASK = "0007";
 
@@ -248,3 +250,18 @@ export function exitOf(e: ProcessExit, chars: number): LaunchExit {
   return { code: e.code, signal: e.signal, stderrTail: tail, spawnError: null, unavailable: false };
 }
 
+/**
+ * The exit of a process the server's stop ended: a signal it did not ask for. Lost, as a sandbox
+ * gone is: no code, no signal, a line in the stderr tail, so the run fails with a message that
+ * says what happened instead of a plain SIGTERM. Any other exit is handed back as it is.
+ */
+export function afterServerStop(e: LaunchExit): LaunchExit {
+  if (e.signal === null || e.spawnError || e.unavailable) return e;
+  return {
+    code: null,
+    signal: null,
+    stderrTail: e.stderrTail ? `${e.stderrTail}\n${RESTART_LINE}` : RESTART_LINE,
+    spawnError: null,
+    unavailable: false,
+  };
+}
