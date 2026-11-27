@@ -47,7 +47,7 @@ steps:
     title: "Ticket 1: new package `@polvo/character`, today's engine moved in as style `polvo`; `@polvo/ui` imports it; no behaviour change"
     depends_on: ["plan-approval"]
     artifacts: ["packages/character/**", "packages/ui/src/components/PolvoCharacter/**", "packages/ui/package.json", "docs/architecture.md", "docs/coding-standards.md"]
-    status: doing
+    status: done
 
   - id: voice-listener
     phase: implement
@@ -88,7 +88,7 @@ steps:
     title: "Ticket 7: the `CharacterStyle` contract, `listening` and `setLevel` on the `polvo` style, the conformance test every style must pass"
     depends_on: ["character-move"]
     artifacts: ["packages/character/**"]
-    status: todo
+    status: doing
 
   - id: dictation
     phase: implement
