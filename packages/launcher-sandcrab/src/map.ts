@@ -251,12 +251,15 @@ export function exitOf(e: ProcessExit, chars: number): LaunchExit {
 }
 
 /**
- * The exit of a process the server's stop ended: a signal it did not ask for. Lost, as a sandbox
- * gone is: no code, no signal, a line in the stderr tail, so the run fails with a message that
- * says what happened instead of a plain SIGTERM. Any other exit is handed back as it is.
+ * The exit of a process the server's stop ended: a signal it did not ask for, or a cancel by the
+ * server (`serverCancelled`) that the program answered with an exit code of its own (a CLI that
+ * exits 0 on SIGTERM). Lost, as a sandbox gone is: no code, no signal, a line in the stderr tail,
+ * so the run fails with a message that says what happened instead of a plain SIGTERM or code 0.
+ * Any other exit (one that came before the stop) is handed back as it is.
  */
-export function afterServerStop(e: LaunchExit): LaunchExit {
-  if (e.signal === null || e.spawnError || e.unavailable) return e;
+export function afterServerStop(e: LaunchExit, serverCancelled: boolean): LaunchExit {
+  if (e.spawnError || e.unavailable) return e;
+  if (e.signal === null && !serverCancelled) return e;
   return {
     code: null,
     signal: null,

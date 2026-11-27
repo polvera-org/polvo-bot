@@ -17,7 +17,8 @@ const STOPPED: LaunchExit = {
 
 /**
  * `serverStopped`: true once the server announced a stop (`shutdown`) after this spawn began; a
- * process it ended with a signal then exits as lost (`afterServerStop`).
+ * process it ended (a signal, or its cancel answered with an exit code) then exits as lost
+ * (`afterServerStop`).
  */
 export function spawnInSandbox(
   proc: SpawnOptions,
@@ -46,8 +47,10 @@ export function spawnInSandbox(
       handle = h;
       for (const op of pending.splice(0)) op(h);
       resolveHandle(h);
-      const e = exitOf(await h.exit, DEFAULT_STDERR_CHARS);
-      return serverStopped() ? afterServerStop(e) : e;
+      const raw = await h.exit;
+      const e = exitOf(raw, DEFAULT_STDERR_CHARS);
+      // `raw.cancelled` with no cancel of ours: the server stopped the program (its shutdown).
+      return serverStopped() ? afterServerStop(e, raw.cancelled && !cancelled) : e;
     } finally {
       stop();
       await destroy(sb);

@@ -575,6 +575,29 @@ describe("a harness run whose launcher could not run it", () => {
   it("a code or a signal keeps the message it always had", async () => {
     expect(await fatalOf({ code: 3 })).toMatchObject({ message: "cli exited without a result (code 3, signal none)" });
   });
+
+  it("duplex: a lost sandbox is the same one fatal error, after a drive that read until the peer went", async () => {
+    const events = await eventsOf(
+      runHarnessDuplex({
+        req: request(),
+        prepared: prepared(["/opt/cli"]),
+        name: "cli",
+        drive: async (t) => {
+          for await (const line of t.lines) void line;
+        },
+        settleMs: 0,
+        launcher: endingLauncher({ code: null, signal: null, stderrTail: "polvo: gone" }),
+      }),
+    );
+    expect(events).toEqual([
+      {
+        kind: "error",
+        message:
+          "cli was lost: its sandbox went away (the sandbox service restarted, or the sandbox was stopped), so how it ended is not known. Start it again.",
+        fatal: true,
+      },
+    ]);
+  });
 });
 
 describe("launchSpecOf", () => {

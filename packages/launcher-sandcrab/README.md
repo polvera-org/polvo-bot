@@ -64,9 +64,12 @@ before `before`, when given), destroys each, and returns `{ found, destroyed, re
 `runs` being the `polvo.run` labels it found. It rejects only when the list cannot be had.
 `apps/api` calls it once at start, with this install's owner label.
 
-A spawn whose process the server's stop ended (the client got `shutdown`, then a signal) exits as
-lost too: no code, no signal, and a line in the stderr tail that says the server stopped. The
-kernel's run error then reads "was lost: its sandbox went away", not a plain SIGTERM.
+A spawn whose process the server's stop ended (the client got `shutdown`, then a signal, or an
+exit code from a program that answered the server's cancel by exiting, as some CLIs exit 0 on
+SIGTERM) exits as lost too: no code, no signal, and a line in the stderr tail that says the server
+stopped. The kernel's run error then reads "was lost: its sandbox went away", not a plain SIGTERM
+or "exited without a result (code 0)", on the plain and the duplex (ACP) path alike. A cancel of
+polvo's own keeps the exit it got.
 
 `openSandcrab({ socketPath, template })` connects and checks the server can run polvo's runs: it
 answers, the template's self-test passed (`selftest_on_start`), it mounts folders and forwards
