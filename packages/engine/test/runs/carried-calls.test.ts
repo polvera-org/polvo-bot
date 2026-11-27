@@ -73,7 +73,7 @@ describe.skipIf(!reachable)("voice calls carried to the agent's next turn", () =
   /** The call's transcript, the card's message in the chat: as the hang-up posts them. */
   async function writeUp(c: { agent: { id: string }; sessionId: string }, callId: string, text: string) {
     const author = { kind: "agent" as const, agentId: c.agent.id };
-    const card = { kind: "call", callSessionId: callId, startedAt: new Date().toISOString(), durationMs: 120_000, tasks: [], carried: false };
+    const card = { kind: "call" as const, callSessionId: callId, startedAt: new Date().toISOString(), durationMs: 120_000, tasks: [], carried: false };
     const { messageId } = await t.kernel.services.get(Sessions).post(t.space, c.sessionId, {
       author,
       text: `Call transcript: ${text}`,
@@ -224,7 +224,7 @@ describe.skipIf(!reachable)("voice calls carried to the agent's next turn", () =
   it("carries nothing for a forged card, and the call's own transcript, not the chat message's text", async () => {
     const c = await chat();
     const other = await chat();
-    const card = (callSessionId: string) => ({ kind: "call", callSessionId, startedAt: new Date().toISOString(), durationMs: 1, tasks: [], carried: false });
+    const card = (callSessionId: string) => ({ kind: "call" as const, callSessionId, startedAt: new Date().toISOString(), durationMs: 1, tasks: [], carried: false });
     const plugin = t.kernel.services.get(Sessions);
     // A real call of this agent, posted by the host: its chat message's text was tampered with.
     const real = await postCall(c, "the real words");
