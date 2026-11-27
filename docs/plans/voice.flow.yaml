@@ -112,7 +112,7 @@ steps:
     title: "Ticket 12 (UI half): `GET /api/calls/voices` and the voice picker in the agent editor; a voice change updates that agent's ElevenLabs agent"
     depends_on: ["dictation"]
     artifacts: ["apps/api/src/modules/calls/calls.routes.ts", "apps/web/src/routes/agents/editor/**", "apps/web/src/api/calls.ts"]
-    status: doing
+    status: done
 
   # ---- wave 3: the first real call ----
   - id: calls-screen
@@ -121,7 +121,7 @@ steps:
     title: "Ticket 8: calls routes (start, events, tool-result, end), the call screen in `apps/web/src/routes/call`, the Call button in the chat header; first call end to end against the fake ElevenLabs"
     depends_on: ["talker", "call-sessions", "character-contract", "voice-picker"]
     artifacts: ["apps/api/src/modules/calls/calls.routes.ts", "apps/api/test/contract/calls.test.ts", "apps/web/src/routes/call/**", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts", "packages/shared/src/calls.ts"]
-    status: todo
+    status: doing
 
   - id: review-core
     phase: verify
@@ -154,7 +154,7 @@ steps:
     title: "Ticket 13: the 3D `dither` style ported from the spike, loaded only when used; the style picker in the agent editor; 3D assets in `docs/licensing.md`"
     depends_on: ["character-contract", "voice-picker"]
     artifacts: ["packages/character/**", "apps/web/src/routes/agents/editor/**", "docs/licensing.md"]
-    status: todo
+    status: doing
 
   - id: hang-up
     phase: implement
