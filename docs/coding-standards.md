@@ -311,6 +311,12 @@ line from the core or safety. `pnpm lint` runs them (`lint:root`).
   `Launcher` (`@polvo/kernel/harness`): `execCapture`, `launcher.exec`, `launcher.spawn`. Only
   the local launcher (`packages/kernel/src/harness/local/`) imports `node:child_process`; the
   local rule `polvo/no-spawn` fails the build anywhere else. Tests and scripts are exempt.
+  The Sandcrab launcher (`@polvo/launcher-sandcrab`) is the other way in: it starts harness runs
+  in sandboxes through the Sandcrab SDK, and it is the only package that may import it.
+  `@typescript-eslint/no-restricted-imports` refuses `@sandcrab/*` everywhere else
+  (`sandcrabBoundary` in `eslint.config.js`, tested in `eslint-rules/index.test.mjs`). A later
+  config block that sets that rule replaces its patterns, so such a block restates them, as the
+  web views' block does.
   The privilege drop and the spawn that `@polvo/kernel/testing` exports are for tests: ESLint
   refuses that entry in production sources. [patterns.md](patterns.md#run-a-command) has the
   recipe.
