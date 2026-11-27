@@ -125,6 +125,8 @@ describe.skipIf(!reachable)("voice calls carried to the agent's next turn", () =
     fake.script([{ sleepMs: 400 }, ...fakeScripts.reply("slow")]);
     const first = await t.engine.threads.send(t.space, c.threadId, { text: "start", origin: owner(t.ownerId) });
     if (first.kind !== "started") throw new Error("not started");
+    // The busy run's request is built (it reads the calls then); the call lands while it works.
+    await until(() => fake.runs.find((r) => r.runId === first.runId), "the first run to reach the harness");
     const call = await postCall(c, "while you work");
     fake.script(fakeScripts.reply("next"));
     const waiting = await t.engine.threads.send(t.space, c.threadId, { text: "after", origin: owner(t.ownerId) });

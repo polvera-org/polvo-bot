@@ -55,7 +55,7 @@ export function callSummaryDto(d: CallDetail, o: { live: boolean }): CallSummary
   const first = callLinesOf(d)[0]?.text.replace(/\s+/g, " ").trim() ?? "";
   return {
     id: d.session.id,
-    agentId: d.session.agentId,
+    agentId: d.session.agentId ?? "",
     startedAt: d.session.createdAt.toISOString(),
     endedAt: d.session.endedAt ? d.session.endedAt.toISOString() : null,
     durationMs: d.session.endedAt ? callDurationMs(d, d.session.endedAt) : null,
