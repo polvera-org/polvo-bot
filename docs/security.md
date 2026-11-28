@@ -762,7 +762,8 @@ The real bound on what a call can cause is the called agent's own **Work without
 
 A call's lookups leave the machine as a run's do: `search_web` sends a query the model chose to
 Tavily, on the space's key and budget. Neither path has `ask_web`'s risky-link check. On a call the
-search key is the space's or the server's, never a key granted only to that agent.
+search key is found as for the agent's runs: a key granted to that agent, else the space's, else the
+server's ([web-tools.md](web-tools.md#keys)).
 
 ### The transcript carried to the agent
 
