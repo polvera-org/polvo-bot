@@ -716,7 +716,8 @@ The talker is the one place Polvo runs a model turn itself (`apps/api/src/fast-m
 - Speak, and use three screen tools (`show_page`, `show_sources`, `close_card`). These run in the
   call page as ElevenLabs client tools; pages are drawn through the app's Markdown component and
   sources must be `http(s)` links.
-- `ask_agent` (below).
+- `ask_agent` (below), and `stop_work`, which cancels one of the call's own hand-offs (and what it
+  delegated to) through `Runs.cancel`. It cannot reach any other run.
 - The agent's own `read` tools, through `Tools.invokeForCall`
   (`packages/engine/src/tools/steps/call.ts`). The host resolves the agent's grants from the
   database, never from the caller. Only a tool whose registered effect is `read` runs, checked in
@@ -749,6 +750,9 @@ result, a chat summary. A page can tell it what to hand off. What is done about 
   `ask_agent`.
 - At most 8 hand-offs running and 30 per call. Each shows as a task on the call screen and on the
   call card.
+- A hand-off does not outlive its call: whichever way the call ends, its hand-offs still running are
+  cancelled, with what they delegated to (the hang-up waits at most 5 s for that; a failed cancel is
+  logged). So a page read during the call cannot leave work going after you hang up.
 
 A fence lowers the odds that a model obeys injected text; it does not stop it. So, plainly:
 

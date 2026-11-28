@@ -22,7 +22,15 @@
   own row for each hand-off, steps aside while an agent it handed the work on to is working, and that
   agent's row right after it, which opens to its whole run. A finished row leaves after a minute on
   screen; a delegate's stays in the transcript.
-  That stays on the owner's screen and never reaches the voice model. Hang-up posts the
+  That stays on the owner's screen and never reaches the voice model.
+- **Stopping work from a call.** The talker has `stop_work`: when you say stop, cancel or never
+  mind, or correct what you asked, it stops the hand-off (by its short id, its title, or the only
+  one running) through the same cancel as the app's Stop, with whatever it handed on to other
+  agents, and hands it off again if you corrected it. Stopped work shows "Stopped before it
+  finished." and is never announced as finished or failed. **Ending a call stops its hand-offs
+  still running** (every way a call ends; finished work untouched; the hang-up waits at most 5 s);
+  the write-up and what the agent reads after say "stopped when the call ended, not finished". A
+  call's task, and its card, can now be `stopped`; a cancelled hand-off used to read as failed. Hang-up posts the
   transcript in the chat as a call card ("The summary", below). A **Calls with <agent>** list in
   the chat's menu; deleting a call. `/api/calls` routes.
   This is the one place Polvo runs a model turn itself.

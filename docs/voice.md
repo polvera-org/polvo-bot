@@ -168,6 +168,13 @@ instructions.
 - **Hand work off** with `ask_agent`: the agent's own harness starts a run with a short brief,
   in the background, and the call goes on. The screen shows the work as a row for the agent with
   its last step, then done or failed, and the agent tells you the result when it comes back.
+- **Stop work it handed off** with `stop_work`, when you say stop, cancel or never mind, or
+  correct what you asked (then it hands the work off again with the right brief). It names the
+  work by the short id it was given when the work started (`w1`, `w2`, ...) or by its title, or
+  by nothing when only one piece is running. The run stops the way the app's Stop button stops a
+  run, and so does any work it handed on to other agents. The agent says in a few words that it
+  stopped it, only once the tool said so; the row shows "Stopped before it finished.", and the
+  agent does not bring it up again.
 
 It cannot approve anything, run a command itself, or write files. Real work goes through a
 hand-off, which runs as the agent does in a chat, with its own approval setting.
@@ -181,7 +188,8 @@ edge: its avatar, its name and one line of status, cut to fit. Each hand-off is 
 you called: while it works the line is the last thing it did (else what it was asked to do); after,
 the work's title, or that it didn't work. That row has nothing to open. When a hand-off hands its
 work on to another agent, that agent's row follows it, and the hand-off's own row steps aside while
-the other agent works, so one piece of work shows one working row. A delegate's line is the last
+the other agent works, so one piece of work shows one working row. Work the agent stopped says
+"Stopped before it finished." A delegate's line is the last
 thing it did; after, how it ended (done, didn't work, or stopped). The arrow opens its whole run
 under the row, read-only, starting with what it was asked, with an **Open** link to its own screen
 when you called from a chat; open, its line shows whole. A finished row stays for one minute of you
@@ -216,6 +224,11 @@ have not seen. Approvals are answered on the call screen, not in the bar.
 Besides Hang up: reloading or closing the tab, switching space, signing out, the connection
 dropping, Calls on being switched off, or the agent ending it. Off the call screen a toast says why
 the call stopped. A call is not resumed after a reload.
+
+However the call ends, work it handed off that is still running stops with it, with any work that
+work handed on to other agents; work that already finished is not touched. The server also does
+this for a call it ends itself (the reaper below, the plugin switched off, the agent deleted, a
+shutdown).
 
 #### Dictation during a call
 
@@ -299,12 +312,15 @@ When the call ends, Polvo writes it up once.
   summarised. When a summary cannot be written (no OpenRouter key, the budget used up, a model
   error, or no answer within 20 seconds) the write-up goes on without one.
 - **The card.** The transcript, each line with its time and speaker, and the work started with its
-  result (or "still running"), is posted in the chat the call came from as a **Voice call** card,
+  result (or "stopped when the call ended, not finished" for work the hang-up stopped, "stopped
+  before it finished" for work stopped during the call), is posted in the chat the call came from as
+  a **Voice call** card,
   with the summary above **Show transcript**. Each piece of work opens its own page. Because the
   summary comes first, the card can take 20 seconds or a little more to appear after the hang-up.
 - **What the agent reads.** The card says "<agent> will read this summary with your next message"
   ("will read this" when there is no summary). The next message you send in that chat carries the
-  call to the agent, once: the summary, with the call's date, length and work, and a note that only
+  call to the agent, once: the summary, with the call's date, length and work (stopped work says so,
+  so the agent does not take it for done), and a note that only
   what the summary attributes to your own lines is a request, and that it should confirm anything
   else with you first. A call with no summary carries the end of its transcript instead (up to 4,000 characters,
   the oldest lines dropped first). The full transcript stays for you: on the card and in the Calls
@@ -316,7 +332,9 @@ When the call ends, Polvo writes it up once.
   The hold is kept by the tab that ran the call. A call ended by a reload has no hold in the
   reloaded tab, so a message sent straight after can reach the agent before the card exists; the
   call is then carried with the next message.
-- Work still running at the hang-up keeps running.
+- Work still running at the hang-up is stopped (above). The hang-up waits for that at most
+  5 seconds; work still ending then is written up as stopped all the same, and a stop that fails is
+  logged without holding up the write-up.
 - A call where nobody spoke leaves nothing behind.
 
 Signing out during a call hangs up first and waits at most 2 seconds for the answer; Polvo finishes
@@ -367,6 +385,8 @@ Hand-offs are ordinary runs of the agent and are recorded as runs are.
 | Live calls per space | 2 | `MAX_LIVE_CALLS`, `packages/shared/src/calls.ts` |
 | Hand-offs running at once, per call | 8 | `MAX_RUNNING_HAND_OFFS`, `packages/plugins/elevenlabs/src/hand-off.ts` |
 | Hand-offs per call | 30 | `MAX_HAND_OFFS_PER_CALL`, same file |
+| The hang-up waits for the call's running work to stop | 5 s | `STOP_AT_END_MS`, same file |
+| `stop_work` waits for the engine before it answers | 1.5 s | `STOP_WORK_WAIT_MS`, same file |
 | Model calls per turn | 4 | `MAX_ROUNDS`, `src/talker/rounds.ts` |
 | Rounds of lookups per turn | 3 | `MAX_TOOL_ROUNDS`, same file |
 | Lookups per call | 40 | `MAX_READ_CALLS_PER_CALL`, `src/talker/read-tools.ts` |
@@ -512,7 +532,8 @@ These ran against a fake ElevenLabs only, and round 2's screens in a browser in 
 13. **The rest of round 2 on a real call**: the call bar and moving around the app, muting the
     voice from the bar, what the agent knows of the screen, the summary and the wait after a
     hang-up, the "not granted" refusal, web search with a key granted to the called agent only,
-    and the rows for agents a hand-off handed work on to.
+    the rows for agents a hand-off handed work on to, and stopping work (`stop_work`, and at the
+    hang-up).
 14. **The API key's permissions.** The key check (`GET /v1/convai/agents?page_size=1`) and the
     secret and agent calls were written from ElevenLabs' SDK and an earlier prototype. Which
     permissions the key needs at the least is not confirmed.

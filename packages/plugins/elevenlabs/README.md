@@ -102,7 +102,8 @@ lock is not final.
   plus what the calls routes need. Every method that takes a space throws
   `ElevenLabsError("off")` when the plugin is off there. The interface is
   `ElevenLabsControlService` in [src/control.ts](src/control.ts): `ensureAgent`, `removeAgent`,
-  `conversationToken`, `voices`, `transcribe`, `status`, `registerCall`, `endCall`, `hangUp`,
+  `conversationToken`, `voices`, `transcribe`, `status`, `registerCall`, `endCall`, `hangUp` (null
+  when the call is unknown or settled, else `{ stopped }`),
   `liveCall`, `events`, `reportTask`, `setScreen`. `conversationToken` refuses first, with
   `ElevenLabsError("no_fast_model_key")` and the fast model's own words, when no OpenRouter key
   this agent may use is found; the calls route answers 409 `no_key`.
@@ -166,11 +167,12 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
 (what it says itself), `silence` (turns of silence).
 
 - **What it may do is fixed in code**: speak, call the screen tools (`show_page`, `show_sources`,
-  `close_card`) and `ask_agent({ title, brief })`. The request's own `tools` are not offered. A
-  screen tool is handed back to ElevenLabs as a function call; ElevenLabs runs it in the page
-  (every ElevenLabs agent is sent them as client tools) and calls the route again with the output.
-  `ask_agent` goes to the `handOff` seam (plugin option; tests replace it), by default
-  `src/hand-off.ts` (below).
+  `close_card`), `ask_agent({ title, brief })` and `stop_work({ work? })`. The request's own `tools`
+  are not offered. A screen tool is handed back to ElevenLabs as a function call; ElevenLabs runs it
+  in the page (every ElevenLabs agent is sent them as client tools) and calls the route again with
+  the output. `ask_agent` goes to the `handOff` seam (plugin option; tests replace it), by default
+  `src/hand-off.ts` (below); `stop_work` to `stopWork`, `src/hand-off.ts` too. Neither is sent to
+  ElevenLabs.
 - **The prompt** is built once per call, on its first turn, and sent unchanged on every turn after
   it, so the provider's prompt cache matches all of it: fixed voice rules, the agent's name and
   instructions, then, each only when given: the head of the agent's `MEMORY.md`
@@ -195,7 +197,8 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   so before a report there is no block.
 - **Turns of silence** (`silence.ts`): a request whose last user item is exactly `...` (or `…`)
   is ElevenLabs asking after `turn_timeout` seconds of silence, not the owner speaking. No model
-  call: with news waiting (a finished hand-off or an approval not yet told) it is handled as the
+  call: with news waiting (a hand-off done or failed, or an approval not yet told; a stopped one is
+  never news) it is handled as the
   `[[polvo-done]]` nudge; otherwise `skip_turn` is handed back as a function call (reason
   `nothing new to say`) when the request's `tools` offer it, else the response is empty
   (`response.created`, `response.in_progress`, `response.completed` with no output). A request
@@ -239,15 +242,36 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   unavailable, the call ending) is a sentence for the model, not an error.
 - `run.finished` for one of these runs reads `Runs.wait` and reports the task `done` or `failed`
   with the run's summary (already redacted; cut at `MAX_RESULT_CHARS`). The talker's note fences it
-  as a result to relay, not instructions.
+  as a result to relay, not instructions. A run that was cancelled, or asked to stop, is `stopped`,
+  marked told: never news.
+- The model hears each hand-off's short id when it starts (`startedLine`: `work id w1`), and each
+  turn's note lists the work still running by it (`- w1: "<title>"`).
+- `stop_work({ work? })`: `work` is the short id or the title (whole, else a part naming one hand-off);
+  left out, the one running. It reads `Runs.wait` with no wait (finished already: says so), then
+  `Runs.cancel(space, runId, "user")`, the cancel the app's Stop uses. The engine stops what the run
+  delegated to first (reason `parent`) and cancels the approvals it waited on, so their
+  `approval.resolved` clears the card. It waits for the engine at most `STOP_WORK_WAIT_MS` (1.5 s)
+  before it answers, long enough to hear a refusal. What the model hears, in a few words:
+  `stoppedLine` (stopped, with what it passed on), `alreadyLine` (finished or stopped already),
+  `NOTHING_RUNNING_LINE`, `whichLine` (several running and none named: nothing stopped, ask which),
+  `notFoundLine` (no such work: what runs now), `notStoppedLine` (the engine refused: still
+  running). A stopped task is `stopped` on the page at once, and `stopped "<title>" with stop_work`
+  goes into the note's list of what the agent did.
 - `approval.requested` from one of these runs, or from a run an agent delegated to from one (the
   approval's `rootRunId` is the hand-off's run), becomes an `approval` event (`waiting: true`) for
   the page, which shows the app's approval card, and a note for the talker; `approval.resolved`
   sends `waiting: false`. When another agent than the call's asks, the event carries its name
   (`agent`) and the note says `<agent> (working on '<hand-off title>') needs the owner's OK for:
   "<action>".` The talker has no tool that answers an approval.
-- A run still going at the hang-up keeps going. The call's tasks (`CallState.tasks`: run id,
-  title, state, result, child `sessionId`) are what the hang-up reads.
+- However a call ends (`retireCall`: `endCall`, `hangUp`, the plugin switched off in the space, the
+  agent deleted), its hand-offs still running are cancelled with reason `parent` (`stopCallWork`),
+  through the `Runs` service of the scope that started each (it still answers once the plugin is
+  off). A run that was starting as the call ended is cancelled once its start returns. `hangUp`
+  waits for the stops at most `STOP_AT_END_MS` (5 s) and answers `{ stopped }`: the child sessions
+  of the work it asked to stop, which the write-up says "stopped when the call ended, not finished"
+  even while their runs are ending. A stop the engine refuses is logged and left out. Finished work
+  is not touched. The call's tasks (`CallState.tasks`: run id, short id, title, state, result,
+  child `sessionId`) stay for the hang-up.
 - `agent.deleted` ends that agent's live calls.
 
 ## What `ctx.data` holds
@@ -305,7 +329,8 @@ pnpm --filter @polvo/plugin-elevenlabs test
 ```
 
 `pluginConformance` with every button pressed against the fake; the talker's turns (plain, screen
-tool, `ask_agent`, the slow model with fake timers, a retried turn, an interrupted reply, no key and
+tool, `ask_agent`, `stop_work` (one running, several, by id or title, unknown, finished, refused,
+a correction), the call's end stopping running work on every path in the plugin, the slow model with fake timers, a retried turn, an interrupted reply, no key and
 budget, the prompt, the Responses stream's shape, the owner's screen block, turns of silence with
 and without `skip_turn` offered); the transcript lines, their keys and order; Set up and Regenerate
 key (the old key refused, an ElevenLabs failure keeps it); key lookup across two spaces;
