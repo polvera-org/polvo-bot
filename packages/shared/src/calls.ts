@@ -158,7 +158,7 @@ export const MAX_LIVE_CALLS = 2;
 export const voiceAvailabilitySchema = dictationStatusSchema.extend({ calls: z.boolean() });
 export type VoiceAvailability = z.infer<typeof voiceAvailabilitySchema>;
 
-/** `POST /api/calls`: the agent to call, and the chat the call is placed from (its summary goes to the prompt). */
+/** `POST /api/calls`: the agent to call, and the chat the call is placed from (its card lands there after the hang-up). */
 export const callStartInput = z.object({
   agentId: z.uuid(),
   threadId: z.uuid().optional(),

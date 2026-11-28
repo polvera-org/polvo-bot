@@ -15,8 +15,8 @@
 // A call is followed, ended and told about the screen only by the owner who placed it; anyone else
 // gets the same 404 as for a call that does not exist. The screen report goes to the plugin and
 // stays in the live call's memory: never stored, never logged, gone at the hang-up. So does what a
-// call starts with for the talker's prompt (`call-context.ts`): the agent's memory, its team and the
-// chat's last messages. Listing, reading and deleting a call are open to any member of
+// call starts with for the talker's prompt (`call-context.ts`): the agent's memory and its team,
+// never the chat's messages or summary. Listing, reading and deleting a call are open to any member of
 // the space, as for chats (any member reads and deletes any chat). The transcript is written by the plugin's talker as the call
 // runs (it hears both sides), not sent by the page. A call the page lost (a closed tab) is ended
 // by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls. However a
@@ -25,7 +25,7 @@
 //
 // Dictation is `dictation.routes.ts`; ElevenLabs' own route is `voice.routes.ts`, on the voice
 // listener.
-import { getAgent, getCurrentSegment, getPluginState, getSession, getThread } from "@polvo/db";
+import { getAgent, getPluginState, getSession, getThread } from "@polvo/db";
 import { Audit, type Author, type SpaceRef } from "@polvo/kernel";
 import {
   CALL_SCREEN_REPORTS_PER_MINUTE,
@@ -258,11 +258,9 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
     if (!agent.directChat)
       throw callRefusal("no_direct_chat", `${agent.name} only takes work from other agents, so it cannot be called.`);
     if (agent.pausedAt) throw callRefusal("paused", `${agent.name} is paused. Resume it on its page, then call again.`);
-    let chatSummary: string | undefined;
     if (req.body.threadId) {
       const thread = await getThread(space, req.body.threadId);
       if (!thread || thread.agentId !== agent.id) throw notFound("That chat");
-      chatSummary = (await getCurrentSegment(space, thread.id))?.summary?.trim() || undefined;
     }
 
     const held = starting.get(space.id) ?? 0;
@@ -275,9 +273,9 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
     let sessionId: string | null = null;
     let conversationId: string | null = null;
     try {
-      // The agent's memory, its team and the chat's last messages, for the talker's prompt: read
-      // only once the start has its place, so a refused start reads nothing.
-      const context = await callContextOf(deps, space, agent.id, req.body.threadId ?? null);
+      // The agent's memory and its team, for the talker's prompt: read only once the start has its
+      // place, so a refused start reads nothing.
+      const context = await callContextOf(deps, space, agent.id);
       let token: { token: string; conversationId: string };
       try {
         token = await control.conversationToken(space, agent.id);
@@ -293,7 +291,6 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
         agentId: agent.id,
         sessionId,
         userId: user.id,
-        ...(chatSummary ? { chatSummary } : {}),
         ...context,
       });
       conversationId = token.conversationId;

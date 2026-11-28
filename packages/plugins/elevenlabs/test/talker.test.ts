@@ -57,7 +57,6 @@ async function live(
   o: {
     fake?: FakeFastModel;
     handOff?: (c: CallRef, r: HandOffRequest) => Promise<string>;
-    chatSummary?: string;
     context?: CallContext;
     config?: Record<string, unknown>;
   } = {},
@@ -71,7 +70,6 @@ async function live(
   env.control.registerCall(env.host.space, {
     conversationId: CONV,
     agentId: "agent-1",
-    ...(o.chatSummary ? { chatSummary: o.chatSummary } : {}),
     ...o.context,
   });
   return { fake, signals: rec.signals };
@@ -472,8 +470,8 @@ describe("finished work", () => {
 });
 
 describe("the prompt", () => {
-  it("is the voice rules, the agent's name and instructions and the chat summary, and never a secret", async () => {
-    const { fake } = await live({ chatSummary: "We were planning the launch." });
+  it("is the voice rules, the agent's name and instructions, and never a secret", async () => {
+    const { fake } = await live();
     const secret = "sk-test-not-a-real-secret-0123456789";
     env.host.fakes.redact.addSecret(secret);
     env.agents.set("agent-1", {
@@ -490,7 +488,7 @@ describe("the prompt", () => {
     expect(prompt).toContain("# How you speak on a call");
     expect(prompt).toContain("You are Ori, an agent in Polvo");
     expect(prompt).toContain("Always mention the tides.");
-    expect(prompt).toContain("We were planning the launch.");
+    expect(prompt).not.toContain("# The chat this call was started from");
     expect(prompt).not.toContain(secret);
     expect(prompt).not.toContain(env.apiKey);
     expect(prompt).not.toContain("oh-REE");
@@ -498,17 +496,12 @@ describe("the prompt", () => {
     expect(JSON.stringify(fake.calls)).not.toContain(env.apiKey);
   });
 
-  it("carries the memory, the team and the chat's last messages given at registerCall, masked and fenced", async () => {
+  it("carries the memory and the team given at registerCall, masked and fenced", async () => {
     const secret = "sk-test-not-a-real-secret-9876543210";
     const { fake } = await live({
-      chatSummary: "We were planning the launch.",
       context: {
         memory: { text: `# Memory\n- the owner drinks tea\n- token ${secret}\n`, cut: false },
         team: [{ name: "Scout", description: "Finds things on the web" }],
-        recentChat: [
-          { from: "owner", text: "Can you book Porto?" },
-          { from: "agent", text: `Booked, ref ${secret}.` },
-        ],
       },
     });
     env.host.fakes.redact.addSecret(secret);
@@ -518,24 +511,19 @@ describe("the prompt", () => {
     const prompt = String(fake.calls[0]!.messages[0]!.content);
     expect(prompt).toContain("- the owner drinks tea");
     expect(prompt).toContain("- Scout: Finds things on the web");
-    expect(prompt).toContain("Owner: Can you book Porto?");
-    expect(prompt).toMatch(/Ori: Booked, ref .+\./);
     expect(prompt).not.toContain(secret);
     // In this order, after the rules and who the agent is.
     const at = (s: string) => prompt.indexOf(s);
     expect(at("# Who you are")).toBeLessThan(at("# Your memory"));
     expect(at("# Your memory")).toBeLessThan(at("# Your team"));
-    expect(at("# Your team")).toBeLessThan(at("We were planning the launch."));
-    expect(at("We were planning the launch.")).toBeLessThan(at("Owner: Can you book Porto?"));
   });
 
   it("is the same string on every turn of a call, for the provider's prompt cache; another call has its own fences", async () => {
     const context: CallContext = {
       memory: { text: "- the owner drinks tea", cut: false },
       team: [{ name: "Scout", description: "Finds things on the web" }],
-      recentChat: [{ from: "owner", text: "Can you book Porto?" }],
     };
-    const { fake } = await live({ chatSummary: "We were planning the launch.", context });
+    const { fake } = await live({ context });
     env.agents.set("agent-1", { id: "agent-1", name: "Ori", voiceId: null, instructions: "Be brief." });
     fake.push({ text: "Hi." }, { text: "Sure." }, { text: "Hello." });
     const c = conversation(env, CONV);
@@ -550,13 +538,12 @@ describe("the prompt", () => {
     env.control.registerCall(env.host.space, {
       conversationId: "conv_other",
       agentId: "agent-1",
-      chatSummary: "We were planning the launch.",
       ...context,
     });
     await conversation(env, "conv_other").say("Hi");
     const other = String(fake.calls[2]!.messages[0]!.content);
-    const tags = (p: string) => p.match(/<(?:memory|team|chat-messages)-[0-9a-f]{16}>/g) ?? [];
-    expect(tags(first)).toHaveLength(3);
+    const tags = (p: string) => p.match(/<(?:memory|team)-[0-9a-f]{16}>/g) ?? [];
+    expect(tags(first)).toHaveLength(2);
     for (const tag of tags(first)) expect(other).not.toContain(tag);
   });
 });
@@ -728,10 +715,8 @@ describe("the owner's screen", () => {
         conversationId: CONV,
         agentId: "agent-1",
         startedAt: new Date(),
-        chatSummary: "",
         memory: null,
         team: [],
-        recentChat: [],
         sessionId: null,
         userId: null,
         lastTurnAt: null,

@@ -81,17 +81,15 @@ export function readToolsOf(s: Scope, call: CallState): Promise<FastModelTool[]>
  */
 function promptOf(i: TurnInput): Promise<string> {
   i.call.prompt ??= agentOf(i).then((agent) => {
-    // Instructions, summaries, memory and messages are the owner's or an agent's text: a secret
-    // pasted there is masked all the same, piece by piece, before memory, team and messages are fenced.
+    // Instructions, memory and the team are the owner's or an agent's text: a secret pasted there
+    // is masked all the same, piece by piece, before memory and team are fenced.
     const redactor = i.s.ctx.services.maybe(Redact);
     const live = i.call.live;
     return systemPrompt({
       agentName: agent?.name ?? UNKNOWN_AGENT,
       instructions: agent?.instructions ?? "",
-      chatSummary: live.chatSummary,
       memory: live.memory,
       team: live.team,
-      recentChat: live.recentChat,
       ...(redactor ? { redact: (t: string) => redactor.redact(t) } : {}),
     });
   });

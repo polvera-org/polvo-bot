@@ -75,7 +75,8 @@ describe("ElevenLabsControl", () => {
 
     expect(await ask()).toBeNull();
     const live = env.control.registerCall(env.host.space, { conversationId: "conv_1", agentId: "agent-1" });
-    expect(live).toMatchObject({ conversationId: "conv_1", agentId: "agent-1", chatSummary: "" });
+    expect(live).toMatchObject({ conversationId: "conv_1", agentId: "agent-1", memory: null, team: [] });
+    expect(live).not.toHaveProperty("chatSummary");
     expect(env.control.liveCall(env.host.space, "conv_1")).toEqual(live);
     const reply = (await ask())!;
     expect(reply.contentType).toBe("text/event-stream");
