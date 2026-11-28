@@ -268,7 +268,7 @@ steps:
     title: "Web search on a call uses a search key granted to that agent, as a run does"
     depends_on: ["key-check"]
     artifacts: ["packages/web-tools/src/**", "packages/engine/src/tools/**", "apps/api/src/web-keys.ts"]
-    status: doing
+    status: done
 
   - id: review-2
     phase: verify
