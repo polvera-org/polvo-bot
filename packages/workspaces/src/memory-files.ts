@@ -333,32 +333,43 @@ async function maskedLines(
 /**
  * A place's raw hits as answered, at most `room`: only regular files the walk listed (grep's output
  * names nothing the walk did not see) and may show; with `mask`, each line taken from its file's
- * masked text (a key's body line is masked with its BEGIN line); then cut. `more`: some were left.
+ * masked text (a key's body line is masked with its BEGIN line), and a hit whose masked line no
+ * longer holds `q` left out, so repeated searches cannot spell out what a mask hides; then cut.
+ * `more`: some were left.
  */
 async function answerHits(
   core: WsCore,
   place: Place,
   raw: readonly RawHit[],
+  q: string,
   room: number,
   runAs: RunAs | null,
   mask: ((text: string) => string) | undefined,
 ): Promise<{ hits: MemoryFilesHit[]; more: boolean }> {
   const listed = new Set(place.seen.filter((s) => s.type === "f").map((s) => s.rel));
   const ok = raw.filter((h) => listed.has(h.rel) && shown(core, h.rel));
-  const taken = ok.slice(0, room);
   const masked = new Map<string, string[] | null>();
-  if (mask)
-    for (const rel of new Set(taken.map((h) => h.rel)))
-      masked.set(rel, await maskedLines(path.join(place.dir, rel), runAs, core, mask));
-  const lineOf = (h: RawHit) => {
+  const needle = q.toLowerCase();
+  const lineOf = async (h: RawHit) => {
     if (!mask) return h.text;
+    if (!masked.has(h.rel)) masked.set(h.rel, await maskedLines(path.join(place.dir, h.rel), runAs, core, mask));
     const lines = masked.get(h.rel);
     return lines && h.line <= lines.length ? lines[h.line - 1]!.replace(/\r$/, "") : mask(h.text);
   };
-  return {
-    hits: taken.map((h) => ({ path: `${place.name}/${h.rel}`, line: h.line, text: clipLine(lineOf(h)) })),
-    more: ok.length > taken.length,
-  };
+  const hits: MemoryFilesHit[] = [];
+  let hidden = false;
+  let i = 0;
+  for (; i < ok.length && hits.length < room; i++) {
+    const h = ok[i]!;
+    const text = await lineOf(h);
+    // Matched as the search matches (plain text, any case): what is left after the mask.
+    if (mask && !text.toLowerCase().includes(needle)) {
+      hidden = true;
+      continue;
+    }
+    hits.push({ path: `${place.name}/${h.rel}`, line: h.line, text: clipLine(text) });
+  }
+  return { hits, more: hidden || i < ok.length };
 }
 
 export function createMemoryFiles(core: WsCore) {
@@ -464,7 +475,8 @@ export function createMemoryFiles(core: WsCore) {
     /**
      * Lines that contain `query` (plain text, any case) in the text files under `rawPath` (empty:
      * every root), each with its path and line number; at most `maxHits` (MEMORY_SEARCH_MAX_HITS).
-     * With `mask`, each hit's line is taken from its file's masked text, then cut.
+     * With `mask`, each hit's line is taken from its file's masked text, then cut; a hit whose
+     * masked line no longer holds the query is left out and counted in `truncated`.
      */
     async searchMemoryFiles(
       o: MemoryFilesInput,
@@ -486,7 +498,7 @@ export function createMemoryFiles(core: WsCore) {
         const found = o.runAs
           ? await grepAs(core, place, q, cap - hits.length + 1, o.runAs)
           : await grepDirect(core, place, q, cap - hits.length + 1);
-        const got = await answerHits(core, place, found.hits, cap - hits.length, o.runAs, opts.mask);
+        const got = await answerHits(core, place, found.hits, q, cap - hits.length, o.runAs, opts.mask);
         hits.push(...got.hits);
         truncated ||= found.partial || got.more;
         if (hits.length >= cap) break;

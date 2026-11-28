@@ -218,18 +218,34 @@ describe("memory files, as the host", () => {
         .replace(/<<open[\s\S]*?close>>/g, (m) => `[masked]${"\n".repeat(m.split("\n").length - 1)}`)
         .replace(/TOKEN-[0-9a-f]+/g, "[masked]");
     const r = await f.ws.searchMemoryFiles(o, "body", "memory/masked", undefined, { mask });
+    // Lines 3 and 4 match only inside the masked span: left out, and counted as more.
     expect(r).toEqual({
       ok: true,
-      truncated: false,
-      hits: [
-        { path: "memory/masked/block.md", line: 3, text: "" },
-        { path: "memory/masked/block.md", line: 4, text: "" },
-        { path: "memory/masked/block.md", line: 6, text: "after body" },
-      ],
+      truncated: true,
+      hits: [{ path: "memory/masked/block.md", line: 6, text: "after body" }],
     });
     const long = await f.ws.searchMemoryFiles(o, "zzz", "memory/masked", undefined, { mask });
     expect(long.ok && long.hits[0]!.text).toMatch(/^z{290} \[masked/);
     expect(JSON.stringify(long)).not.toContain("TOKEN");
+  });
+
+  test("search with a mask: text found only inside a masked secret gives no hit", async () => {
+    const hid = path.join(dir, "hid");
+    mkdirSync(hid);
+    // Obviously fake key material, made here.
+    const fake = `FAKEKEY-${"ab12".repeat(6)}`;
+    writeFileSync(path.join(hid, "notes.md"), `plain line\napi key ${fake} for the demo\n${fake}\n`);
+    const mask = (t: string) => t.replace(/FAKEKEY-[0-9a-z]+/g, "[masked]");
+    // A prefix of the secret: neither line that holds it answers, and nothing says which.
+    const inside = await f.ws.searchMemoryFiles(o, "fakekey-ab12ab", "memory/hid", undefined, { mask });
+    expect(inside).toEqual({ ok: true, hits: [], truncated: true });
+    // Ordinary text on a line that also holds the secret: the hit stays, masked.
+    const beside = await f.ws.searchMemoryFiles(o, "API KEY", "memory/hid", undefined, { mask });
+    expect(beside).toEqual({
+      ok: true,
+      truncated: false,
+      hits: [{ path: "memory/hid/notes.md", line: 2, text: "api key [masked] for the demo" }],
+    });
   });
 
   test("a root that does not exist yet: not found, and left out of the roots", async () => {

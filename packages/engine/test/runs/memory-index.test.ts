@@ -926,15 +926,12 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect(first.text.split("\n")[189]).toBe("[redacted]");
     expect(rest.text.split("\n").slice(-5)).toEqual(["after 216", "after 217", "after 218", "after 219", "after 220"]);
 
-    // A search that hits a body line, with or without the BEGIN line in the file.
+    // A search for text inside a body line, with or without the BEGIN line in the file: the line
+    // comes back masked, so it no longer holds the query and the hit is left out (counted as more).
     for (const b of [body[10]!, body[1]!]) {
       const found = await files.search(t.space, agent.id, b.slice(20, 32));
-      if (!found.ok) throw new Error(found.reason);
-      expect(found.hits.length).toBeGreaterThan(0);
-      expect(leaks(JSON.stringify(found))).toBe(false);
+      expect(found).toEqual({ ok: true, hits: [], truncated: true });
     }
-    const half = await files.search(t.space, agent.id, body[1]!.slice(20, 32));
-    expect(half.ok && half.hits).toContainEqual({ path: "memory/notes/half.md", line: 2, text: "[redacted]" });
     // Cut after it was masked: no head of the token is left.
     const cut = await files.search(t.space, agent.id, "yyyy");
     expect(cut.ok && cut.hits.map((h) => h.path)).toEqual(["memory/notes/long.md"]);
