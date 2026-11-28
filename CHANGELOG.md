@@ -19,6 +19,14 @@
   transcript in the chat as a call card, and the agent reads it with your next message there.
   A **Calls with <agent>** list in the chat's menu; deleting a call. `/api/calls` routes.
   This is the one place Polvo runs a model turn itself.
+- **The agent knows what is on your screen**: whether the call screen is in front or you are
+  elsewhere in the app (the page's name only, never its contents), the call screen's card titles
+  and the one in front. `PUT /api/calls/:id/screen`, 30 a minute per call, kept in the live call's
+  memory only. The app's side that sends it comes in a later change.
+- **The agent can stay quiet.** Ask for quiet and it stops: ElevenLabs' turn after 30 seconds of
+  silence (`turn_timeout: 30` on the ElevenLabs agent, its most) is answered with its `skip_turn`
+  tool or an empty reply, without a model call and without a `...` line in the transcript, unless
+  handed-off work has news. Existing ElevenLabs agents are updated at their next call.
 - **Setup:** API key, **Set up** (a voice key Polvo makes and stores on ElevenLabs as a workspace
   secret; Polvo keeps only its hash), **Check**, then **Calls on**. **Regenerate key** revokes the
   old key; switching the plugin off only pauses it.

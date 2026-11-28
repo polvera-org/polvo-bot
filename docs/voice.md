@@ -164,6 +164,28 @@ instructions.
 It cannot approve anything, run a command itself, or write files. Real work goes through a
 hand-off, which runs as the agent does in a chat, with its own approval setting.
 
+### What the agent knows about your screen
+
+The app tells the agent what you see while the call is live, each time it changes: whether the
+call screen is in front or you went elsewhere in the app, the name of that page as the top bar
+shows it ("Chat with Scout", "Settings"), the titles and kinds of the cards on the call screen in
+order, and which card is in front. Never what a page holds: only its name. So the agent does not
+show again what is already up, refers to cards by title, and takes "this one" to mean the card in
+front. When you are on another page it knows you cannot see the call screen, and says aloud what
+matters.
+
+These names stay in the live call's memory: they are not stored, not logged, and gone at the
+hang-up. They go to OpenRouter with each turn, after redaction. The app's side that sends them is
+not built yet: until it is, the agent knows only what it said.
+
+### Quiet on a call
+
+Ask the agent to be quiet, or say you need a moment, and it says a word and stops. After 30
+seconds of silence ElevenLabs asks Polvo for a turn anyway (it always does; 30 is its longest
+wait). Polvo answers that turn with silence, without asking the model, unless work the agent
+handed off has news: then the agent tells you. So a quiet call checks in at most every 30 seconds,
+and only when there is something to say. These silences leave no line in the transcript.
+
 ### Approvals during a call
 
 When a hand-off's run asks for your OK, the approval card appears on the call screen and you
@@ -301,7 +323,11 @@ Everything here ran against a fake ElevenLabs. Expect trouble with these on a fi
 11. **Regenerate key during a call** costing at most one turn.
 12. **Dictation with real audio**: WebM/Opus from Chrome, MP4 from Safari, and the language you
     get back.
-13. **The API key's permissions.** The key check (`GET /v1/convai/agents?page_size=1`) and the
+13. **Staying quiet.** Polvo answers ElevenLabs' turn after a silence (its `...`) with a call to
+    its `skip_turn` system tool, or with an empty completed response when the request does not
+    offer that tool. Neither reply, nor the `skip_turn` tool and `turn_timeout: 30` on the
+    ElevenLabs agent, has been run against the real service.
+14. **The API key's permissions.** The key check (`GET /v1/convai/agents?page_size=1`) and the
     secret and agent calls were written from ElevenLabs' SDK and an earlier prototype, not run by
     this code.
 
@@ -321,4 +347,5 @@ The plugin's README has the exact ElevenLabs calls and where each was confirmed:
 What is stored, what leaves the machine, and what bounds a hand-off:
 [security.md, Voice calls](security.md#voice-calls). In short: Polvo stores the text transcript,
 never audio; ElevenLabs gets the audio and the agent's name; OpenRouter gets the conversation
-text and the agent's instructions, after redaction.
+text, the agent's instructions and the names of what is on your screen (card titles and the page's
+name), after redaction.
