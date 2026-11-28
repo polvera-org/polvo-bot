@@ -1210,3 +1210,97 @@ Read the merge diff and the code it touches (`sse.ts`, `transport.ts`, `run.ts` 
 handling, `controller.ts` phases, `cards.tsx` read-only path, AGENTS.md layout rules). Did not run
 tests or a browser on the Mac (constraint); relied on step check 20261128-054158-1078426 (green,
 pre-merge).
+
+## Talker context review
+
+Commits dd868f30, dd561e09, 8cb331b1, f999a4f3 (memory, team and recent chat in the talker's
+prompt, issue #64).
+
+### Verdict: PASS
+
+No blockers. One should-fix (prompt caching), the rest are nits.
+
+### Should-fix
+
+1. **New fence nonces every turn defeat prompt caching** (`talker/turn.ts:83`,
+   `talker/prompt.ts:144,170,206`, `talker/fence.ts:12`). `systemPrompt` runs on every turn and
+   `dataFence` draws a fresh `randomBytes(8)` each time. Before this change the system prompt was
+   the same on every turn of a call, so the provider's automatic prefix cache (OpenAI, Gemini,
+   DeepSeek through OpenRouter) could match all of it. Now the prefix stops matching at the first
+   `<memory-…>` tag, and up to about 16,000 characters (about 4k tokens) are new input on every
+   turn. Example: a 30-turn call pays for those 4k tokens 30 times uncached, and each turn's
+   time to first word grows, against the 15 s cascade clock and `SLOW_MODEL_MS`. Fix: build the
+   memory, team and chat blocks once per call (at `registerCall`, kept on `LiveCall`), or keep one
+   nonce per call. Only the per-turn note needs fresh fences. Add a test that two turns of the same
+   call send the same system prompt.
+
+### Nits
+
+2. **Context is read before the call cap check** (`calls.routes.ts:266` comes before `:269`). A
+   start refused with `too_many_calls` still runs `head` as the run user and two database reads.
+   `headAs` has a 10 s timeout, so a stuck read can hold the start for up to 10 s before the token
+   request. Fix: move `callContextOf` after the cap check (inside the `try`, where `starting` is
+   already held).
+3. **Run answers are not checked against the agent** (`call-context.ts:31-35`). Messages check
+   `authorRef === agentId` but runs do not check `item.run.agentId`. This is safe today because
+   threads have one agent, runs copy `thread_id` from their session, and child runs get their own
+   thread. Adding `item.run.agentId === agentId` keeps the two branches the same if that ever
+   changes.
+4. **The chat summary is not cleaned or fenced** (`prompt.ts:197`). It is redacted but not
+   stripped of control characters and not fenced. It is LLM-written from chat text, so a
+   `# Heading` line in it sits next to our sections. This was already true before the change;
+   fencing it with the messages would close the gap.
+5. **Test gaps** (`apps/api/test/contract/calls.test.ts`). The filter is tested only for a
+   teammate's message. There is no case for `queued`/`cancelled`, a call card, a cleared range, a
+   failed run, a succeeded run's summary, or `automation`/`system` messages. The code handles all of
+   them (`call-context.ts:33,37-40`; `pageThread` applies `clearedBefore`), but nothing guards them.
+
+### Checked and fine
+
+- **Scope.** The thread is loaded in the request's space and refused with a 404 unless
+  `thread.agentId === agent.id` (`calls.routes.ts:261`). That check runs before `callContextOf`,
+  so a thread of agent A with a call to agent B fails. Every read takes the space's `Db`.
+  `listDelegates` follows only `from_agent_id = agentId` and skips deleted agents. Memory goes
+  through `agentDir` (the agent row's slug under the space's `memoryRoot`).
+- **Piece-by-piece redaction covers everything the old whole-prompt redact did.** Agent name
+  (`:100`, `nameLine` in the chat), instructions, summary, memory (engine and plugin), team names
+  and descriptions, and messages are all redacted. `VOICE_RULES` is fixed text. The turn note and
+  the screen block were already redacted on their own. Multi-line text is redacted before it is
+  flattened (`oneLine`, `cleanText`), so a secret that spans lines still matches. Names are
+  flattened first, but they are capped at one line of 80 characters anyway.
+- **Fence.** Order is redact, then cap, then fence. `TAG_LIKE` defuses every `<x` and `</x`, and
+  the nonce is random, so the text cannot close the fence. Headings inside the memory fence stay
+  inside the tags. Chat messages are one line each. The memory cap cuts on a line when there is a
+  newline in the second half of the window; otherwise it cuts hard after redaction, which can only
+  split a mask token.
+- **memory.index.** Reuses `readMemoryIndex`: `realDir` checks the path against the data dir,
+  `lstat` refuses links and non-files, the read runs as the run user via `head -c` (or
+  `O_NOFOLLOW` without isolation), at most `max(maxBytes+1, 256 KB)` is read, and a 10 s timeout
+  covers a FIFO swapped in. A missing file or folder gives null. Errors go through
+  `asEngineError(redactor)`.
+- **Recent chat.** `status === "sent"` drops queued and cancelled messages. Call cards are
+  dropped, and call transcripts live in thread-less call sessions. Only `owner`/`channel` messages
+  (intake treats both as the owner) and this agent's own messages are kept. Runs count only when
+  `succeeded`, using the redacted summary. Tool output and `system` messages are left out.
+  `pageThread` returns items oldest first, and `.slice(-8)` keeps the newest, so the newest is
+  last.
+- **Failure.** Each part has its own rejection handler that logs and returns null. The log line
+  holds ids, the part and `err`, never content. `err` from memory is already redacted. The call
+  starts either way, and the contract test covers a memory read that fails.
+- **Layout.** `call-context.ts` imports only `@polvo/db`, kernel types, `deps` and
+  `plugins/registry.js`. The plugin reaches the host only through kernel types. No module imports
+  another module.
+- **Size.** Worst case is about 4k (rules) + instructions + about 6.3k (memory) + about 5.8k
+  (team) + about 4.3k (chat) + summary, plus up to 48k of conversation input (`MAX_INPUT_CHARS`):
+  about 70k characters, about 18k tokens. That is well inside any current fast model's context.
+  There is no hard limit, only the latency and cost in item 1.
+- **Tests.** The prompt tests are meaningful: order, caps, cut line, fence escape, redaction
+  before fencing across two lines, tags never redacted, team overflow, chat char budget. The engine
+  test covers null, redaction, `maxBytes` cut on a line, unknown agent and a failed read.
+
+### What I verified
+
+Read the four commits and the code they rely on: `readMemoryIndex`, `pageThread`,
+`listDelegates`, the message and author enums, run report building in `finalize.ts`, `dataFence`,
+`capMessages`, and the route's thread check. I did not build or run tests on the Mac (constraint).
+I relied on full check 20261128-061047-1804058 (green, pre-merge).
