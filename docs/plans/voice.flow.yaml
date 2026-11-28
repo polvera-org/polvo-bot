@@ -301,3 +301,11 @@ steps:
     depends_on: ["fixes-2", "live-check-2"]
     artifacts: ["docs/voice.md", "docs/security.md", "CHANGELOG.md"]
     status: doing
+
+  - id: delegate-approvals
+    phase: implement
+    agent: ada
+    title: "An approval raised by a run the hand-off delegated to (Polvo hands to Pixel) shows on the call screen and the call bar, and counts as news"
+    depends_on: ["fixes-2"]
+    artifacts: ["packages/plugins/elevenlabs/src/hand-off.ts", "packages/plugins/elevenlabs/src/control.ts"]
+    status: doing
