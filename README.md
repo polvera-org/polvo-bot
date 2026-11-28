@@ -20,7 +20,8 @@ Anything that publishes, sends, or needs a permission waits for your OK.
 Polvo does not contain an AI model, and it does not run the agent loop itself. It wraps a coding
 agent you already have, **Claude Code**, **Codex**, **Antigravity** or **Cursor**, signed in with
 your own login. What the
-agents spend comes out of your own plan.
+agents spend comes out of your own plan. The one exception is a voice call: there a small fast model
+on your OpenRouter key speaks for the agent, and hands real work to the agent's own harness.
 
 It runs on your computer. There is no account with us, and your chats do not pass through a server
 of ours.
@@ -38,6 +39,8 @@ A hosted version is coming. Join the waitlist at [polvo.work](https://polvo.work
   review, commit, discard, or turn the result into a pull request.
 - **Pages.** Agents build small websites. You get a private preview first. Publishing needs your OK.
 - **Automations.** Routines that run on a schedule or when you start them.
+- **Voice** (optional, with your ElevenLabs account). Dictate into the message box, or call an
+  agent and talk with it. [docs/voice.md](docs/voice.md)
 - **Budgets.** A spending limit for each agent and for the space. Agents stop at the limit.
 - **Web tools.** `search_web` and `ask_web`, when you add the keys for them.
 - **Plugins.** Slack and a research pipeline are optional. You can write your own.
@@ -125,6 +128,7 @@ Use `localhost`, not `127.0.0.1`, in the browser. The sign-in cookie belongs to 
 | 4420 | API |
 | 4421 | Tool proxy for agents |
 | 4430 | Published pages and previews |
+| 4440 | Voice listener for ElevenLabs, only while `POLVO_VOICE_URL` is set |
 
 [docs/dev.md](docs/dev.md) covers logs, resetting by hand, and running without the container.
 
@@ -139,7 +143,8 @@ Polvo ships with no keys and no model. You connect your own.
 | Antigravity | Sign in with Google from the Antigravity plugin's page, or save a Gemini API key in its settings. Off until you switch it on under Settings › Plugins | One of the four |
 | Cursor | Sign in to `cursor-agent`, or save an API key in the Cursor plugin's settings. Off until you switch it on under Settings › Plugins | One of the four |
 | Tavily | A key for `search_web` | Optional |
-| OpenRouter | A key for `ask_web`, the model router and the writing helpers | Optional |
+| OpenRouter | A key for `ask_web`, the model router, the writing helpers and the voice calls' fast model | Optional |
+| ElevenLabs | An API key in the Voice calls plugin's settings, for dictation and calls. Calls also need a public HTTPS address for the voice port ([docs/voice.md](docs/voice.md)). Off until you switch it on under Settings › Plugins | Optional |
 
 Save the Tavily and OpenRouter keys in the app under **Settings › Keys & logins**, or set
 `POLVO_TAVILY_API_KEY` and `POLVO_OPENROUTER_API_KEY` in the server settings (below). Without them those
@@ -154,7 +159,9 @@ comment. Never commit or paste that file.
 ## Security and privacy
 
 - **It runs on your computer.** In the development setup every port listens on `127.0.0.1` only.
-  Nothing is reachable from your network.
+  Nothing is reachable from your network. The one exception you can add is voice calls: a Tailscale
+  Funnel or proxy makes the voice listener, one route behind a key, public
+  ([docs/security.md](docs/security.md#voice-calls)).
 - **Your keys are stored encrypted.** Saved keys and logins are encrypted with AES-256-GCM, under a
   key derived for each space. Agents never see a stored key.
 - **Secrets stay out of logs.** Known secrets are redacted before an event is stored or logged.
