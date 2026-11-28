@@ -236,7 +236,7 @@ steps:
     title: "The agent gets a summary of the call with the next message, written at hang-up by the fast model; the transcript stays for the owner only"
     depends_on: ["first-call"]
     artifacts: ["apps/api/src/call-write-up.ts", "packages/engine/src/runs/carried.ts", "apps/web/src/routes/chat/CallCard.tsx"]
-    status: doing
+    status: done
 
   - id: call-anywhere
     phase: implement
