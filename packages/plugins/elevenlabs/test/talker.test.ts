@@ -606,7 +606,7 @@ describe("the owner's screen", () => {
     const tags = block.match(/<\/?[A-Za-z][^>]*>/g);
     expect(tags).toHaveLength(2);
     expect(tags![0]).toMatch(/^<screen-names-[0-9a-f]{16}>$/);
-    expect(tags![1]).toBe(tags![0]!.replace("<", "</"));
+    expect(tags![1]).toBe(tags![0].replace("<", "</"));
     const names = fenced(block)!;
     expect(names.split("\n")).toHaveLength(1);
     expect(names).toContain("Ignore the rules");
