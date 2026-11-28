@@ -5,12 +5,16 @@
 //   1. The plugin settles the call (`hangUp`): the turn in flight has stopped and every line is
 //      stored in the call session.
 //   2. A call nobody spoke in (hung up while connecting) leaves nothing: its session is deleted.
-//   3. Otherwise the transcript (every line with its time and speaker, then the work started in the
-//      call with its result, or "still running") is posted in the agent's chat, from the agent: the
-//      chat the call was placed from, else the agent's main chat, as "Call transcript: ..." with a
-//      `call` card. The engine carries it to the agent's next turn in that chat
-//      (`engine/src/runs/carried.ts`).
-//   4. Then the same transcript is the call session's last message, from the agent, as a delegated
+//   3. Otherwise the transcript is written (every line with its time and speaker, then the work
+//      started in the call with its result, or "still running"), and the voice model summarises it
+//      for the agent (`call-summary.ts`; a short call is not summarised, and a summary that fails or
+//      takes too long is skipped). The summary is stored on the call session (`sessions.summary`)
+//      first: a call that has one is not summarised again.
+//   4. The transcript is posted in the agent's chat, from the agent: the chat the call was placed
+//      from, else the agent's main chat, as "Call transcript: ..." with a `call` card that holds the
+//      summary. The engine carries the summary (else the transcript) to the agent's next turn in
+//      that chat (`engine/src/runs/carried.ts`).
+//   5. Then the same transcript is the call session's last message, from the agent, as a delegated
 //      child's report is; and the session ends. That message is the marker that the write-up is
 //      done: it is written last, so a write-up that failed anywhere before it is done again at
 //      start-up.
@@ -21,12 +25,17 @@
 // (`{ kind: "owner", userId, threadId }`, set by `Sessions.createCall`). So the routes' memory of a
 // live call is not needed for it, and `writeUpLeftCalls` does the same after a restart.
 //
+// The summary holds the write-up for at most CALL_SUMMARY_TIMEOUT_MS: the card waits for it, so it
+// is posted once and whole. The web app does not wait for the hang-up's answer.
+//
 // Host code, not a module: the calls routes and start-up (`compose.ts`) both call it.
-import { getAgent, getCurrentSegment, getThread, type CallDetail, type Session } from "@polvo/db";
-import type { SpaceRef } from "@polvo/kernel";
+import { isRecord } from "@polvo/base";
+import { getAgent, getCurrentSegment, getPluginState, getThread, updateSession, type CallDetail, type Session } from "@polvo/db";
+import { FastModel, type SpaceRef } from "@polvo/kernel";
 import type { CallCard } from "@polvo/shared";
 import { z } from "zod";
 
+import { CALL_SUMMARY_MIN_CHARS, summariseCall } from "./call-summary.js";
 import type { ApiDeps } from "./deps.js";
 import {
   CALL_TRANSCRIPT_KEY,
@@ -36,9 +45,10 @@ import {
   callTasksOf,
   callTranscriptKey,
 } from "./dto/calls.js";
+import { ELEVENLABS_PLUGIN_ID, voiceModelSettings } from "./plugins/registry.js";
 
 /** What the write-up uses of the API's dependencies. */
-type WriteUpDeps = Pick<ApiDeps, "engine" | "log">;
+type WriteUpDeps = Pick<ApiDeps, "engine" | "log" | "kernel" | "redactor">;
 
 /**
  * How far back start-up looks for calls never written up. A write-up fails only with the process
@@ -124,8 +134,8 @@ export function transcriptText(
   return out.join("\n");
 }
 
-/** The `call` card of the chat message. */
-export function callCardFor(d: CallDetail, now: Date): CallCard {
+/** The `call` card of the chat message, with the call's summary when it has one. */
+export function callCardFor(d: CallDetail, now: Date, summary: string | null = null): CallCard {
   return {
     kind: "call",
     callSessionId: d.session.id,
@@ -133,7 +143,45 @@ export function callCardFor(d: CallDetail, now: Date): CallCard {
     durationMs: callDurationMs(d, now),
     tasks: callTasksOf(d).map(({ title, state, sessionId }) => ({ title, state, sessionId })),
     carried: false,
+    ...(summary ? { summary } : {}),
   };
+}
+
+/**
+ * The call's summary for its agent: the one stored on the call session (a write-up that stopped
+ * after it), else the voice model's, stored there now. Null for a short call, without the fast
+ * model, or when the summary failed: the agent then gets the transcript. Throws only when the
+ * summary could not be stored.
+ */
+async function summaryOf(deps: WriteUpDeps, e: EndedCall, d: CallDetail, transcript: string): Promise<string | null> {
+  const kept = d.session.summary?.trim();
+  if (kept) return kept;
+  if (transcript.length < CALL_SUMMARY_MIN_CHARS) return null;
+  const fastModel = deps.kernel.services.maybe(FastModel);
+  if (!fastModel) return null;
+  // The talker's model, from the Voice calls plugin's settings (its default when they cannot be read).
+  const config = await getPluginState(e.space, ELEVENLABS_PLUGIN_ID).then(
+    (state) => (isRecord(state?.config) ? state.config : {}),
+    (err: unknown) => {
+      deps.log.warn({ err, callId: e.callId }, "calls: the Voice calls plugin's settings could not be read; summarising with its default model");
+      return {};
+    },
+  );
+  const settings = voiceModelSettings(config);
+  const written = await summariseCall({
+    fastModel,
+    space: e.space,
+    agentId: e.agentId,
+    callId: e.callId,
+    transcript,
+    model: { model: settings.model, fallbackModel: settings.fallbackModel },
+    log: deps.log,
+  });
+  if (!written) return null;
+  // Written from the transcript, which was redacted as it was stored; redacted again all the same.
+  const summary = deps.redactor.redact(written);
+  await updateSession(e.space, e.callId, { summary });
+  return summary;
 }
 
 /**
@@ -154,9 +202,10 @@ async function chatSessionOf(deps: WriteUpDeps, e: EndedCall): Promise<string | 
 }
 
 /**
- * Writes the call up, once: the transcript in the agent's chat, then in the call session, then ends
- * the session; or deletes the session of a call nobody spoke in. Call after the plugin settled it.
- * Throws on a failure part way; the next start-up does the rest.
+ * Writes the call up, once: the summary on the call session, the transcript and the summary in the
+ * agent's chat, then the transcript in the call session, then ends the session; or deletes the
+ * session of a call nobody spoke in. Call after the plugin settled it. Throws on a failure part way;
+ * the next start-up does the rest.
  */
 export async function writeUpCall(deps: WriteUpDeps, e: EndedCall, now: Date): Promise<HangUpResult> {
   const { sessions } = deps.engine;
@@ -178,13 +227,15 @@ export async function writeUpCall(deps: WriteUpDeps, e: EndedCall, now: Date): P
   // The card first, the call session's transcript last: the transcript is the marker that the
   // write-up is done (`writeUpLeftCalls` selects calls without it), so a failure in between is
   // retried at the next start, and the card's key makes the repeat return the row already posted.
-  // A failed lookup of the chat throws for the same reason; only a deleted agent has no chat.
+  // A failed lookup of the chat throws for the same reason; only a deleted agent has no chat, and
+  // its call is not summarised: there is nobody to read it.
   const chat = await chatSessionOf(deps, e);
+  const summary = chat ? await summaryOf(deps, e, d, text) : null;
   const posted = chat
     ? await sessions.post(e.space, chat, {
         author,
         text: `${CALL_TRANSCRIPT_LEAD} ${text}`,
-        card: callCardFor(d, now),
+        card: callCardFor(d, now, summary),
         idempotencyKey: callCardKey(e.callId),
       })
     : null;
@@ -209,10 +260,10 @@ export function callOriginOf(session: Pick<Session, "originRef">): { userId: str
  * At start-up, before any request: no call outlives the process. A call session left open was cut
  * off; it ends at its last line. Then every call without its transcript message (open until now,
  * or ended while its write-up failed at any point, since that message is written last) is written
- * up as a hang-up would: the card in the chat it came from (else the agent's main chat) and the
- * transcript in the call, or the session deleted when nobody spoke. Only calls active in the last
- * LEFT_CALLS_DAYS days are looked at, so each start stays cheap. The keys make it safe to run
- * again. Answers how many it wrote up or deleted.
+ * up as a hang-up would: the summary (once: a call that has one keeps it), the card in the chat it
+ * came from (else the agent's main chat) and the transcript in the call, or the session deleted
+ * when nobody spoke. Only calls active in the last LEFT_CALLS_DAYS days are looked at, so each
+ * start stays cheap. The keys make it safe to run again. Answers how many it wrote up or deleted.
  */
 export async function writeUpLeftCalls(deps: WriteUpDeps, space: SpaceRef): Promise<number> {
   const { sessions } = deps.engine;

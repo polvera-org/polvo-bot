@@ -88,8 +88,10 @@ export {
   VOICE_RULES,
   capMessages,
   lineKey,
+  modelSettings,
   ownerWordsOf,
   screenClientTools,
   systemPrompt,
   turnKeyOf,
+  type ModelSettings,
 } from "./talker/index.js";

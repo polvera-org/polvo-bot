@@ -13,11 +13,11 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addMember, getSession, getSpace, listAudit, listSessionMessages } from "@polvo/db";
+import { addMember, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
-import { Audit, type SpaceRef } from "@polvo/kernel";
+import { Audit, FastModel, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
-import { createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
+import { DEFAULT_MODEL, createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
 import {
   FAKE_VOICE_URL,
   createFakeConversation,
@@ -40,6 +40,8 @@ import type { AgentCreateInput, AgentPatch, CallEvent, CallStartInput, PluginAct
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { CALL_SUMMARY_PROMPT } from "../../src/call-summary.js";
+import { writeUpLeftCalls } from "../../src/call-write-up.js";
 import type { CallReaperTimings } from "../../src/modules/calls/live-calls.js";
 import { ElevenLabsControl } from "../../src/plugins/registry.js";
 import { spaceRefOf } from "../../src/spaces.js";
@@ -838,6 +840,117 @@ describe.skipIf(!reachable)("calls contract: the hang-up's write-up and the Call
     expect(await m.composed.engine.sessions.getCall(space, call.callId)).toBeNull();
     expect(await cardsIn(main.sessionId)).toHaveLength(before);
     await web.endCall(call.callId);
+  });
+
+  /** Lines of a call long enough to be summarised, written into its session as the talker does. */
+  const sayLong = async (callId: string, n = 30) => {
+    const userId = (await getSpace(m.spaceId))!.ownerUserId;
+    for (let i = 0; i < n; i++)
+      await m.composed.engine.sessions.post(space, callId, {
+        author: i % 2 === 0 ? { kind: "owner", userId } : { kind: "agent", agentId },
+        text: `Line ${i}: the train to Porto, the hotel near the river, and the invoices for March.`,
+        idempotencyKey: `call:${callId}:test-line:${i}`,
+      });
+  };
+  /** The host's FastModel replaced by `fm` (the summary's), until the returned undo. */
+  const summariesBy = (fm: FakeFastModel) => {
+    const services = m.composed.kernel.services;
+    const real = services.maybe.bind(services);
+    const spy = vi
+      .spyOn(services, "maybe")
+      .mockImplementation(((key: Parameters<typeof real>[0]) => (key === FastModel ? fm : real(key))) as typeof real);
+    return () => spy.mockRestore();
+  };
+
+  it("summarises a long call for its agent: on the call session and the card, asked once, as the agent", async () => {
+    const summaries = createFakeFastModel({ turns: [{ text: "The owner asked to book the train to Porto and a hotel." }] });
+    const undo = summariesBy(summaries);
+    try {
+      const chat = await m.composed.engine.threads.create(space, agentId, { title: "Porto" });
+      const call = callStartSchema.parse(await web.startCall({ agentId, threadId: chat.threadId }));
+      await sayLong(call.callId);
+      await web.endCall(call.callId);
+
+      expect(summaries.calls).toHaveLength(1);
+      expect(summaries.calls[0]).toMatchObject({ agentId, model: DEFAULT_MODEL, reasoning: false, ref: `call:${call.callId}:summary` });
+      expect(summaries.calls[0]!.messages[0]).toEqual({ role: "system", content: CALL_SUMMARY_PROMPT });
+      expect((await getSession(space, call.callId))!.summary).toBe("The owner asked to book the train to Porto and a hotel.");
+      const cards = await cardsIn(chat.sessionId);
+      expect(cards).toHaveLength(1);
+      expect(cards[0]!.card).toMatchObject({ kind: "call", callSessionId: call.callId, summary: "The owner asked to book the train to Porto and a hotel." });
+      // The transcript is still stored whole: the chat message and the call session's last message.
+      expect(cards[0]!.text).toContain("Line 29: the train to Porto");
+      const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+      expect(d.messages.at(-1)!.text).toContain("Line 0: the train to Porto");
+      // The chat draws it with its summary.
+      const item = (await transcriptOf(chat.threadId)).find((i) => i.kind === "call");
+      expect(item).toMatchObject({ card: { summary: "The owner asked to book the train to Porto and a hotel." } });
+
+      await web.endCall(call.callId);
+      expect(summaries.calls).toHaveLength(1);
+    } finally {
+      undo();
+    }
+  });
+
+  it("no key for the fast model: the long call is written up all the same, without a summary", async () => {
+    // The host's own FastModel: the stack has no OpenRouter key, so nothing is asked.
+    const chat = await m.composed.engine.threads.create(space, agentId, { title: "No key" });
+    const call = callStartSchema.parse(await web.startCall({ agentId, threadId: chat.threadId }));
+    await sayLong(call.callId);
+    await web.endCall(call.callId);
+    expect((await getSession(space, call.callId))!.summary).toBeNull();
+    const cards = await cardsIn(chat.sessionId);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.card).not.toHaveProperty("summary");
+    expect((await m.composed.engine.sessions.getCall(space, call.callId))!.messages.at(-1)!.idempotencyKey).toBe(`call:${call.callId}:transcript`);
+  });
+
+  it("a short call is not summarised: the model is not asked", async () => {
+    const summaries = createFakeFastModel();
+    const undo = summariesBy(summaries);
+    try {
+      const call = callStartSchema.parse(await web.startCall({ agentId }));
+      await say(call.conversationId, "Remember the dentist", "Will do.");
+      await vi.waitFor(async () => expect((await m.composed.engine.sessions.getCall(space, call.callId))!.messages).toHaveLength(2));
+      await web.endCall(call.callId);
+      expect(summaries.calls).toHaveLength(0);
+      expect((await getSession(space, call.callId))!.summary).toBeNull();
+    } finally {
+      undo();
+    }
+  });
+
+  it("the start-up write-up summarises a call left without one, and keeps a summary already stored", async () => {
+    const summaries = createFakeFastModel({ turns: [{ text: "Left behind: the owner wants the hotel." }] });
+    const undo = summariesBy(summaries);
+    try {
+      const sessions = m.composed.engine.sessions;
+      const userId = (await getSpace(m.spaceId))!.ownerUserId;
+      // Cut off by a crash: lines said, never written up (the routes never held it).
+      const left = (await sessions.createCall(space, { agentId, userId })).sessionId;
+      await sayLong(left);
+      // A write-up that stored its summary, then stopped before the card.
+      const halfway = (await sessions.createCall(space, { agentId, userId })).sessionId;
+      await sayLong(halfway);
+      await updateSession(space, halfway, { summary: "Stored before the stop." });
+
+      expect(await writeUpLeftCalls(m.composed.deps, space)).toBeGreaterThanOrEqual(2);
+      expect(summaries.calls.map((c) => c.ref)).toEqual([`call:${left}:summary`]);
+      expect((await getSession(space, left))!.summary).toBe("Left behind: the owner wants the hotel.");
+      const main = await sessions.agentThread(space, agentId);
+      const cardOf = async (callId: string) =>
+        (await cardsIn(main.sessionId)).find((msg) => (msg.card as { callSessionId?: string }).callSessionId === callId)?.card;
+      expect(await cardOf(left)).toMatchObject({ summary: "Left behind: the owner wants the hotel." });
+      expect(await cardOf(halfway)).toMatchObject({ summary: "Stored before the stop." });
+
+      // Again: nothing is written or asked twice.
+      await writeUpLeftCalls(m.composed.deps, space);
+      expect(summaries.calls).toHaveLength(1);
+      expect((await cardsIn(main.sessionId)).filter((msg) => (msg.card as { callSessionId?: string }).callSessionId === left)).toHaveLength(1);
+    } finally {
+      undo();
+    }
   });
 
   it("lists calls newest first, one agent's, a page at a time; reads one; deletes an ended one but not a live one", async () => {
