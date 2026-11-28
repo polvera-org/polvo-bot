@@ -142,6 +142,9 @@ describe("the call bar", () => {
     expect(within(b).getByTestId("call-bar-status")).toHaveTextContent("Speaking");
 
     const link = within(b).getByTestId("call-bar-link");
+    // Its name stays put: the clock and the notices are not read as part of it.
+    expect(within(b).getByRole("link", { name: "On a call with Shop Assistant: back to the call" })).toBe(link);
+    expect(within(b).getByTestId("call-bar-time")).toHaveAttribute("aria-hidden", "true");
     expect(link.getAttribute("href")).toBe(CALL_PATH);
     await user().click(link);
     await waitFor(() => expect(path(app)).toBe(`/call/${AGENT.caciShop}`));
@@ -160,7 +163,7 @@ describe("the call bar", () => {
     ]);
     await user().click(controls.getByRole("button", { name: "Mute your microphone" }));
     expect(voice.muted).toEqual([true]);
-    expect(controls.getByRole("button", { name: "Unmute your microphone" })).toHaveAttribute(
+    expect(controls.getByRole("button", { name: "Mute your microphone" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -170,11 +173,11 @@ describe("the call bar", () => {
 
     // The screen shows the same: both pressed.
     await go(app, CALL_PATH);
-    expect(screen.getByRole("button", { name: "Unmute your microphone" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Mute your microphone" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(screen.getByRole("button", { name: "Unmute Shop Assistant's voice" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Mute Shop Assistant's voice" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -288,10 +291,12 @@ describe("the microphone is let go on every way out", () => {
     expect(bar()).toBeNull();
   });
 
-  it("hang-up from the bar", async () => {
+  it("hang-up from the bar; focus lands on the main region, not the page's body", async () => {
     const { voice } = await callThenLeave();
     await user().click(within(screen.getByTestId("call-bar")).getByRole("button", { name: "Hang up" }));
     expect(voice.ended).toBe(1);
+    await waitFor(() => expect(bar()).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("main"));
   });
 
   it("switching space: the call ends first, its hang-up still in its own space", async () => {
