@@ -4,7 +4,9 @@
 
 The owner, mid-chat, who would rather talk than type: hands busy, walking, or thinking out loud.
 They pressed the phone in the chat's header. They want to hear the agent, see that it heard them,
-and see what it puts on screen. Then they hang up and are back in the chat, where the transcript is.
+and see what it puts on screen. They may wander off to another chat or Settings mid-call and keep
+talking. Then they hang up and are back in the chat, where the call's card holds its summary and
+transcript.
 
 **One primary action: Hang up.** The two mute switches (the owner's microphone, the agent's voice)
 are the only other controls. Nothing else on the screen asks for a decision.

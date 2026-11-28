@@ -228,13 +228,19 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   words. "Cancel" drops the recording, uploads nothing and gives the microphone back. A recording
   stops by itself at five minutes (`MAX_DICTATION_MS`). Leaving the chat, or switching to another
   chat or tab, drops one in progress and lets the microphone go; words still being written out
-  land nowhere.
+  land nowhere. While a voice call is going the microphone waits (`aria-disabled`) and, pressed,
+  says "Your call is using the microphone. Voice input works again once you hang up."; a recording
+  already going when a call starts is dropped the same way.
   Whether it can work is read when the chat opens (`GET /api/dictation`). With the Voice calls
   plugin off or without its ElevenLabs key, pressing it asks for no microphone and shows a toast
   ("Voice input needs the Voice calls plugin." or "... an ElevenLabs API key.") with "Open
   settings", which goes to `/plugins/elevenlabs`. The same toast comes when the upload finds it
   off, and the chat asks again. A refused or missing microphone, a failed upload and a recording
   with no words ("Nothing was heard. ...") are toasts in plain words; the box keeps what it had.
+- **Right after a call from this chat is hung up**, Polvo is still writing it up (the summary, then
+  the card). A message sent then is held, shown under the field with "Writing up the call…", and
+  goes once the hang-up is answered or after 25 s (`WRITE_UP_WAIT_MS`), so the agent reads the call
+  with it.
 - **Lines of help** ("Polvo is working. What you send now waits its turn.", why sending is
   locked, what replaced `/new`) stand under the field and above the status line, so they never
   change the field's shape.

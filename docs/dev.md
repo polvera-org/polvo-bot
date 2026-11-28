@@ -266,8 +266,9 @@ that is a Tailscale Funnel to port 4440, which the stack publishes on `127.0.0.1
 5. Open a chat with an agent and press the Call button in its header.
 
 The voice listener checks no Host header (it has no cookies, CORS or host routing), so
-`POLVO_ALLOWED_HOSTS` needs no entry for the Funnel name. Not tried end to end yet: the steps are
-written from the code, and no real ElevenLabs call has been made from the development stack.
+`POLVO_ALLOWED_HOSTS` needs no entry for the Funnel name. The steps are written from the code. The
+owner has made real calls since (2026-11-27 and 28); what they proved, and what is still untested,
+is in [voice.md](voice.md#proven-on-a-real-call).
 
 ## Without the container (unsafe)
 
