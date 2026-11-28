@@ -941,3 +941,107 @@ In order. Each item says what to look for.
   and `docs/security.md` against the constants. Scanned the new CSS for raw colours.
 - Full check `20261128-025133-3117665`: GREEN, as above. I did not exercise the running app, a
   browser, ElevenLabs, OpenRouter or Tavily.
+
+## Round 2 fixes re-check
+
+Scope: `git diff 5591d5c6..532a4df6 -- . ':!docs/plans'` (12 commits, fixes-2). I read the code and
+did not run anything on this Mac. The branch's checks were already green: step
+`20261128-032041-3306896` and full `20261128-032605-3439417` (both databases). I read both results.
+I did not exercise the running app.
+
+**Verdict: PASS.** No blockers and no should-fixes. Five notes and two test gaps follow; none of
+them blocks docs-2.
+
+### Items
+
+| Item | Status | Where | Does a test prove it? |
+| --- | --- | --- | --- |
+| SF-6 | Closed | `call-summary.ts:31` (in the prompt once). `carried.ts:130-134`: in the intro once, and only when at least one carried call is a summary. | Yes. `call-summary.test.ts` checks both prompt sentences. `carried-calls.test.ts` checks the intro line with a summary, checks it is missing for a transcript only, and checks the fence still holds. |
+| SF-7a | Closed | `LiveCall.tsx:163-167` (`useCallWriteUp`), `:276-283` (`noteWriteUp`, deduped by session id, cleared when `done` settles). `Composer.tsx:494-511` (the held send). `ThreadScreen.tsx:243,980`. | Yes. A test holds the hang-up, checks the send waits and typing goes on, and checks the message is posted after `/end`. Another test checks the cap: nothing sent at 24,999 ms, sent at 25,000 ms. |
+| SF-7b | Closed | `auth.ts:99-111`: a race against 2 s, and the timer is cleared. | Yes. "signing out waits at most 2 s": the hang-up gets no answer, sign-out still happens, and `/end` goes before `/auth/sign-out`. |
+| N1 | Closed | `call-write-up.ts:275-317` (`callsLeft` / `writeUpCalls`). `compose.ts:510-518` lists the calls before listen. `compose.ts:591-594` writes them up in the background after listen, with a rejection handler. `calls.routes.ts:191` and `call-write-up.ts:240`: shutdown writes up without a summary. | Partly. The e2e restart test awaits `whenLeftCallsWrittenUp` and passes. No test covers a call started after boot being left alone, or shutdown writing up without a summary (see T2). |
+| N2 | Closed | `prompt.ts:89-93`: each name is masked, then clipped, then fenced. `turn.ts:105-107`: the whole block is no longer masked. Only `nameLine` takes text from the app. `whereLine` uses the area enum. | Yes. A card titled "Router password:" leaves both fence tags whole. |
+| N7 | Closed | `Composer.tsx:265-278`: a recording going is cancelled and the mic goes back to idle. `:311-315`: a recording still starting is cancelled once it resolves. | Yes. `chat-dictation.test.tsx` "a call that starts while it records drops the recording". |
+| N8 | Closed | `MuteButtons.tsx:36,46` (one label each, plus `aria-pressed`). `CallBar.tsx:79` (the link has its own name) and `:97` (the clock is `aria-hidden`). `CallBar.tsx:34-36,119` and `Shell.tsx:133` (focus goes to main). | Yes. `call.test.tsx` checks it is the same button with `aria-pressed=true`. `call-anywhere` checks `activeElement` is `main` after Hang up in the bar. No test, e2e or source string still looks for "Unmute". |
+| N10 | Closed | `state.ts:8-18` (`START_CALL`, `asksToStartCall`). `CallButton.tsx:36-40`. `CallScreen.tsx:429,440-444`: the press is read once and the entry replaced with `state: null`. `CallScreen.tsx:383-413,458` (`NoCall`). | Partly. Tests cover a visit by address and Back after a hang-up from the bar. No test clicks the real Call button (see T1). |
+
+### Regression hunt
+
+**SF-7a: the held send.**
+- **Sent twice?** No. `settledWithin` resolves once and `onSend` is called once. A second send
+  while one is held is refused because `canSend` requires `!sending` (`Composer.tsx:418`). Text
+  typed meanwhile stays in the box.
+- **Sent to the wrong chat?** No. `ThreadFrame` is keyed by `threadId` (`ThreadScreen.tsx:204`), so
+  a chat switch unmounts the composer. The held `onSend` is bound to the old thread's mutation and
+  still posts there after the unmount.
+- **The hold applies to:**
+  - the thread the call was placed from;
+  - when the call was placed from no chat, any chat of that agent. That is broader than needed but
+    harmless.
+- **Leaked pending state?** No.
+  - `whenOver` (`controller.ts:163,185`) always resolves: `ended` swallows errors, and every way to
+    "over" (`finish`, `hangUp`) calls `stop`.
+  - A call that never started resolves at once.
+  - So `writeUp` always clears, and a normal send with no recent call does not wait
+    (`writingUp` is null).
+- **Attachments:** `ready` is captured before `setPictures([])`. They go with the held message.
+
+**N10: the one-shot start.**
+- Back, forward and reload all land on the entry already replaced with `state: null`, so no call
+  starts. The Back test proves the replace.
+- "Go to the call" (`CallScreen.tsx:348`) and the call bar link (`LiveCall.tsx:175`) navigate
+  without the state. They still show the live call because `mine` is set.
+- "Call again" and the `OtherCall` Call button call `start` directly.
+- A grep finds no other links to `/call/`.
+- A double effect (StrictMode) cannot start twice: `start` checks `sessionRef`.
+
+**N1: the boot split.**
+- `callsLeft` runs `endOpenCalls` and builds its list before `listen`, so a call placed after boot
+  is never in the list.
+- Failures are caught per call, plus an outer handler, so there is no unhandled rejection.
+- A call written up at shutdown has its transcript message, so the next boot skips it. It is never
+  summarised later; the agent gets the transcript carry instead. The comment says so at
+  `calls.routes.ts:189-190` and `call-write-up.ts:209-210`.
+
+**N2 and N8.**
+- **N2:** nothing passes the fence tags or nonce through the redactor any more.
+- **N8:** `outline: none` targets `.shell__stage:focus` only. Main is focused from code
+  (`tabIndex=-1`) and is not a skip-link target; no skip link exists. No descendant loses its
+  focus ring.
+
+### Notes
+
+- **RN1. A held message is lost if the tab closes or reloads during the hold.**
+  - **Where:** `Composer.tsx:498`. `change("")` clears the stored draft before the wait.
+  - **Failure:** before this change the message was on the wire within milliseconds. Now it sits
+    only in memory for up to 25 s while "Writing up the call…" shows. Closing or reloading the tab
+    in that window drops it.
+  - **Smallest fix:** while `held !== null`, add a `beforeunload` listener that calls
+    `preventDefault()`. Rewriting the draft does not work, because typing during the hold
+    overwrites it.
+- **RN2. Signing out during a hold:** the held send goes after the session is gone, gets a 401, and
+  the catch puts the text back into the draft. Nothing is lost. Acceptable.
+- **RN3. A one-frame flash of "No call going" on a press of Call.**
+  - **Where:** `CallScreen.tsx:458`.
+  - **Cause:** the first render has `asked` true and no `mine` yet. The start runs in an effect
+    after paint, so `NoCall` paints once.
+  - **Smallest fix:** `if (!mine && asked) return null;` before the `NoCall` return.
+- **RN4. `stop()` does not wait for or cancel the background write-up** (`compose.ts:591,599`).
+  - **Failure:** a stop during it makes a write-up fail part way. It is logged and finished at the
+    next start; the keys make that safe.
+  - The e2e restart awaits it, so the tests stay deterministic. Fine as is.
+- **RN5. For docs-2:** `docs/voice.md:223` should say two things:
+  - a call ended by a shutdown is written up without a summary, so the agent gets the transcript;
+  - the write-up of calls a crash cut off now runs after the server is up, not before.
+
+### Test gaps
+
+- **T1.** Every N10 start test injects `START_CALL` through `renderApp(..., { state })`. None
+  clicks the chat's real `call-button`. If `CallButton` dropped the state, every call test would
+  still pass and production calls would never start. Add one test: render the chat, click
+  `call-button`, expect `voice.joins === 1`.
+- **T2.** N1 has no test for the shutdown path. Add a contract test that stops the stack with a
+  live call that has spoken lines and asserts:
+  - a card with no summary;
+  - the fake fast model never called;
+  - no second card after restart.
