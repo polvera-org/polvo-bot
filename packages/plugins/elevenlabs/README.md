@@ -70,7 +70,9 @@ root (a fake in dev and tests; unset: `https://api.elevenlabs.io`).
   working. If ElevenLabs no longer has the secret, a new one is made; agents pick it up on their
   next `ensureAgent`, since the secret id is part of what they are sent.
 - **Check** asks ElevenLabs one cheap question with the key (`GET /v1/convai/agents?page_size=1`),
-  and checks that set up is done and the voice address is set. The result is kept.
+  and checks that set up is done, the voice address is set and a fast-model key is found
+  (`FastModel.ready` with no agent). A key granted to some agents only passes, and the answer says
+  "found for some agents only". The result is kept.
 
 Both key buttons write the audit rows `voice.key_created` or `voice.key_regenerated`, with actor
 `system`: a settings button does not say who pressed it.
@@ -83,8 +85,8 @@ in their answer.
 ## Health and the lock
 
 `health` makes no network call. It reports the API key (not saved, not checked yet, works, or
-failed at the last check), the fast-model key (`FastModel.ready`: found or not found; "not checked
-yet" where the host provides no `FastModel`), the voice address, set up, and "ElevenLabs last reached Polvo at <time>"
+failed at the last check), the fast-model key (`FastModel.ready`: found, found for some agents
+only, or not found; "not checked yet" where the host provides no `FastModel`), the voice address, set up, and "ElevenLabs last reached Polvo at <time>"
 or "ElevenLabs has not reached Polvo yet". ElevenLabs cannot be asked whether it reaches a custom
 LLM, so that line is what the voice route saw (`VoiceControl.reached`), not a probe.
 
@@ -100,8 +102,10 @@ lock is not final.
   plus what the calls routes need. Every method that takes a space throws
   `ElevenLabsError("off")` when the plugin is off there. The interface is
   `ElevenLabsControlService` in [src/control.ts](src/control.ts): `ensureAgent`, `removeAgent`,
-  `conversationToken`, `voices`, `transcribe`, `status`, `registerCall`, `endCall`, `liveCall`,
-  `events`, `reportTask`.
+  `conversationToken`, `voices`, `transcribe`, `status`, `registerCall`, `endCall`, `hangUp`,
+  `liveCall`, `events`, `reportTask`, `setScreen`. `conversationToken` refuses first, with
+  `ElevenLabsError("no_fast_model_key")` and the fast model's own words, when no OpenRouter key
+  this agent may use is found; the calls route answers 409 `no_key`.
 
 The API reaches them through `apps/api/src/plugins/registry.ts`, the only file there that imports
 this package.
@@ -248,8 +252,11 @@ a voice key before they become a message.
 
 ## ElevenLabs calls: what was confirmed where
 
-Nothing in this package has been run against the real ElevenLabs. Everything ran against the fake
-only. What the plan's section 12 tested on the real service (with the spike's scripts, not this
+The owner's real calls (2026-11-27 and 28) went through this code: creating the agent, the token,
+the custom LLM requests, a hand-off, `show_page` and speech to text worked by the owner's report
+([docs/voice.md](../../../docs/voice.md#proven-on-a-real-call)). The tests ran against the fake
+only. The round-2 agent fields (`turn_timeout`, `built_in_tools.skip_turn`) were added after those
+calls and are not confirmed against the real service. What the plan's section 12 tested on the real service (with the spike's scripts, not this
 code): the conversation id arrives in a custom LLM header with the variable
 `system__conversation_id`; with the backup model disabled an ElevenLabs model never answers; a slow
 reply is dropped and retried at `cascade_timeout_seconds`; requests come from the published
@@ -266,11 +273,13 @@ addresses; secrets can be updated in place.
 | Client tools | `prompt.tools`: `{ type: "client", name, description, expects_response, response_timeout_secs, parameters }` | The spike's `voice/tools.json`, sent to its agents by `sync.mjs` and `brain-agent.mjs` |
 | `request_headers` with `{ variable_name }` | | Tested by the plan (§4) on the spike agent; the field shape is in the SDK |
 | `platform_settings.auth.enable_auth` | | SDK only |
-| Override flags all `false` | `conversation_config_override.agent.{first_message, language, prompt.{prompt, llm}}`, `tts.voice_id`, `conversation.text_only`, `custom_llm_extra_body`, `enable_conversation_initiation_client_data_from_webhook` | SDK only. Not confirmed that the real API accepts every one on create |
+| `turn.turn_timeout: 30` | 1 to 30, default 7 | ElevenLabs' docs. Not confirmed on the real API |
+| `prompt.built_in_tools.skip_turn` | `{ type: "system", name: "skip_turn", description: "", params: { system_tool_type: "skip_turn" } }` | ElevenLabs' docs. Not confirmed on the real API. Whether the custom-LLM request lists it in `tools`, and accepts the `skip_turn` function call or an empty response as silence, is unconfirmed |
+| Override flags all `false` | `conversation_config_override.agent.{first_message, language, prompt.{prompt, llm}}`, `tts.voice_id`, `conversation.text_only`, `custom_llm_extra_body`, `enable_conversation_initiation_client_data_from_webhook` | SDK. The owner's calls connected with them set |
 | Voices | `GET /v2/voices?page_size=100&next_page_token=` -> `{ voices: [{ voice_id, name, category, preview_url }], next_page_token }` | SDK only |
-| Conversation token | `GET /v1/convai/conversation/token?agent_id=` -> `{ token, conversation_id }` | SDK only. That this `conversation_id` matches the header is untested (plan §12) |
-| Speech-to-text | `POST /v1/speech-to-text`, multipart `model_id=scribe_v2`, `file` -> `{ text }` | SDK only |
-| Key check | `GET /v1/convai/agents?page_size=1` | Assumed cheap and harmless; not run |
+| Conversation token | `GET /v1/convai/conversation/token?agent_id=` -> `{ token, conversation_id }` | SDK. The owner's calls were answered, so the header matched this `conversation_id` |
+| Speech-to-text | `POST /v1/speech-to-text`, multipart `model_id=scribe_v2`, `file` -> `{ text }` | SDK. The owner's dictation worked |
+| Key check | `GET /v1/convai/agents?page_size=1` | SDK. It passed for the owner (Calls on needs a passed check) |
 
 "SDK" means ElevenLabs' generated JavaScript SDK (`elevenlabs-js`, `main`, read on 2026-11-27).
 Auth is the `xi-api-key` header throughout, as in the spike.
@@ -283,8 +292,10 @@ pnpm --filter @polvo/plugin-elevenlabs test
 
 `pluginConformance` with every button pressed against the fake; the talker's turns (plain, screen
 tool, `ask_agent`, the slow model with fake timers, a retried turn, an interrupted reply, no key and
-budget, the prompt, the Responses stream's shape); the transcript lines, their keys and order; Set up and Regenerate key (the old key refused,
-an ElevenLabs failure keeps it); key lookup across two spaces; `ensureAgent` create,
-update, unchanged, re-create and delete (also on `agent.deleted`), and the exact config sent; the token, voices, speech to
-text and live calls; health wording and the lock; and that the API key and the voice key reach no
-log, error, answer or stored value. No test calls ElevenLabs.
+budget, the prompt, the Responses stream's shape, the owner's screen block, turns of silence with
+and without `skip_turn` offered); the transcript lines, their keys and order; Set up and Regenerate
+key (the old key refused, an ElevenLabs failure keeps it); key lookup across two spaces;
+`ensureAgent` create, update, unchanged, re-create and delete (also on `agent.deleted`), and the
+exact config sent; the token (and its refusal without a fast-model key), voices, speech to text and
+live calls; health wording and the lock; and that the API key and the voice key reach no log,
+error, answer or stored value. No test calls ElevenLabs.

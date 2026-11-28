@@ -640,7 +640,9 @@ the API run the call.
   host's own card message (`call:<id>:card`) for a call of that chat's agent counts, and what is
   carried is read from the call session, never the chat message. A call without its transcript
   message (`call:<id>:transcript`, written last) waits. The cards are marked carried once the
-  harness accepted the run. In the conversation record a message with a `call` card is one line,
+  harness accepted the run. The block's intro says only what a summary attributes to the owner's
+  own lines is a request, to be confirmed with the owner otherwise, and that a transcript's owner
+  lines are speech to text. In the conversation record a message with a `call` card is one line,
   not the agent's words.
 
 ### Tools (`src/tools/`): the `Tools` key, the MCP proxy, held calls
