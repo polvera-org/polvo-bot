@@ -1,12 +1,15 @@
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { PhoneDisconnectIcon } from "@phosphor-icons/react/dist/csr/PhoneDisconnect";
 import { PhoneXIcon } from "@phosphor-icons/react/dist/csr/PhoneX";
 import {
+  AgentAvatar,
   Button,
   EmptyState,
   Icon,
+  IconButton,
   ScrollArea,
   StatusPill,
   type StatusTone,
@@ -17,6 +20,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from "react-rout
 import { useAgents, useApproval } from "../../api";
 import { ApprovalCard } from "../../components/ApprovalCard";
 import { PageScaffold } from "../../components/PageScaffold";
+import { agentSeed } from "../../lib/agents";
 import {
   chatOfCall,
   screenOfCall,
@@ -30,6 +34,7 @@ import { MuteButtons } from "./MuteButtons";
 import { OnScreen } from "./OnScreen";
 import { asksToStartCall, canCallAgain, characterStateOf, problemWords, statusOf } from "./state";
 import { Transcript } from "./Transcript";
+import { useCallDelegates, type CallDelegate } from "./useDelegates";
 
 import "./call.css";
 
@@ -54,6 +59,66 @@ function Tasks({ tasks }: { tasks: CallTask[] }) {
           <StatusPill tone={TASK_TONE[t.state]}>{TASK_WORD[t.state]}</StatusPill>
           <span className="call-task__title">{t.title}</span>
         </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The start of a delegation message: its first line that has words. */
+const firstLine = (text: string) => text.split("\n").find((l) => l.trim())?.trim() ?? "";
+
+/**
+ * One agent a hand-off handed work on to, while it works: its avatar, its name and the start of
+ * what it was asked, which opens in full (plain text, scrolling past a height) and closes again.
+ */
+function Delegate({ delegate }: { delegate: CallDelegate }) {
+  const [open, setOpen] = useState(false);
+  const agent = useAgents().data?.find((a) => a.id === delegate.agentId);
+  const name = agent?.name ?? "Another agent";
+  const id = `call-delegate-${delegate.id}`;
+  return (
+    <li className="call-delegate" data-testid="call-delegate" data-open={open || undefined}>
+      <div className="call-delegate__line">
+        <AgentAvatar
+          className="call-delegate__avatar"
+          seed={agentSeed(agent ?? { name, avatarSeed: null })}
+          size={20}
+          characterStyle={agent?.characterStyle ?? null}
+          characterLook={agent?.characterLook ?? null}
+        />
+        <span className="call-delegate__name">{name}</span>
+        <span className="call-delegate__start">{firstLine(delegate.task)}</span>
+        <IconButton
+          size="sm"
+          icon={<Icon icon={open ? CaretDownIcon : CaretRightIcon} />}
+          aria-label={open ? `Hide what ${name} was asked` : `Show what ${name} was asked`}
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((o) => !o)}
+        />
+      </div>
+      {open ? (
+        <ScrollArea
+          id={id}
+          className="call-delegate__task"
+          role="region"
+          aria-label={`What ${name} was asked`}
+          tabIndex={0}
+        >
+          {delegate.task}
+        </ScrollArea>
+      ) : null}
+    </li>
+  );
+}
+
+/** Who the call's running work was handed on to: one plain row each, nothing when none. */
+function Delegates({ delegates }: { delegates: CallDelegate[] }) {
+  if (!delegates.length) return null;
+  return (
+    <ul className="call-delegates" role="list" aria-label="Handed on to">
+      {delegates.map((d) => (
+        <Delegate key={d.id} delegate={d} />
       ))}
     </ul>
   );
@@ -134,12 +199,14 @@ function MoreApprovals({
  */
 function Notes({ view, agentName }: { view: CallView; agentName: string }) {
   const [shown, setShown] = useState<string | null>(null);
+  const delegates = useCallDelegates(view.tasks);
   if (!view.tasks.length && !view.approvals.length) return null;
   const waiting = view.approvals.filter((a) => a.waiting);
   const front = waiting.find((a) => a.id === shown) ?? waiting[0];
   return (
     <ScrollArea className="call-notes" data-testid="call-notes">
       <Tasks tasks={view.tasks} />
+      <Delegates delegates={delegates} />
       {view.approvals
         .filter((a) => !a.waiting)
         .map((a) => (
