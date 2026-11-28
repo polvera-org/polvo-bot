@@ -1,8 +1,8 @@
 // The composer's microphone (issue #64, dictation), on the mock with a fake `MediaRecorder` and a
 // fake `getUserMedia`: record, stop, the words land at the caret; cancel drops the recording; the
 // plugin off or without a key points to its settings; a refused microphone, a failed upload and a
-// silent recording say so; switching chat drops a recording. Nothing is ever sent as a message by
-// the microphone.
+// silent recording say so; switching chat, or a call starting, drops a recording. Nothing is ever
+// sent as a message by the microphone.
 import { MAX_DICTATION_MS } from "@polvo/shared";
 import { ToastProvider } from "@polvo/ui";
 import { act, render, screen, waitFor } from "@testing-library/react";
@@ -12,7 +12,7 @@ import { spaceKey } from "../src/api/queryClient";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { MOCK_TRANSCRIPT, setDictationMock } from "../src/mock/domains/calls";
 import { Composer, NOTHING_HEARD, VOICE_UNAVAILABLE } from "../src/routes/chat/Composer";
-import { MIC_PROBLEMS, VOICE_PLUGIN_PATH } from "../src/routes/chat/dictation";
+import { MIC_ON_CALL, MIC_PROBLEMS, VOICE_PLUGIN_PATH } from "../src/routes/chat/dictation";
 import { readDraft } from "../src/routes/chat/drafts";
 import { box, composer, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
@@ -362,7 +362,7 @@ describe("the composer's microphone", () => {
 
 describe("the composer's microphone when its chat changes under it", () => {
   /** The box alone, as a chat would draw it, with `transcribe` in the test's hands. */
-  function box1(threadId: string, transcribe: (audio: Blob) => Promise<string>) {
+  function box1(threadId: string, transcribe: (audio: Blob) => Promise<string>, busy: string | null = null) {
     return (
       <ToastProvider>
         <Composer
@@ -382,11 +382,28 @@ describe("the composer's microphone when its chat changes under it", () => {
           onStop={vi.fn()}
           upload={() => Promise.reject(new Error("not in this test"))}
           onUploadError={vi.fn()}
-          voice={{ status: null, transcribe, openSettings: vi.fn() }}
+          voice={{ status: null, transcribe, openSettings: vi.fn(), busy }}
         />
       </ToastProvider>
     );
   }
+
+  it("a call that starts while it records drops the recording and lets the microphone go", async () => {
+    const transcribe = vi.fn(() => Promise.resolve(MOCK_TRANSCRIPT));
+    const view = render(box1("thread-dictation-a", transcribe));
+    const input = (await box()) as HTMLTextAreaElement;
+    await user().click(await mic());
+    await screen.findByTestId("recording");
+
+    view.rerender(box1("thread-dictation-a", transcribe, MIC_ON_CALL));
+    await waitFor(() => expect(screen.queryByTestId("recording")).toBeNull());
+    expect(track.stop).toHaveBeenCalled();
+    expect(FakeRecorder.made[0]!.state).toBe("inactive");
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(input).toHaveValue("");
+    expect(await mic()).toHaveAttribute("aria-pressed", "false");
+    expect(await mic()).toHaveAttribute("aria-disabled", "true");
+  });
 
   it("a new thread id without a remount drops the recording and the words still coming", async () => {
     const u = user();

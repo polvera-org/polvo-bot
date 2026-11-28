@@ -260,6 +260,22 @@ export function Composer({
   }
   /** Still mounted, and still in the chat `from` was. */
   const stillIn = (from: string) => mounted.current && chat.current === from;
+  // A voice call that starts takes the microphone: a recording going (or about to) is dropped the
+  // same way, with nothing written out.
+  const busyNow = useRef(voice.busy);
+  useLayoutEffect(() => {
+    busyNow.current = voice.busy;
+  });
+  useEffect(() => {
+    if (!voice.busy) return;
+    recording.current?.cancel();
+    recording.current = null;
+  }, [voice.busy]);
+  const [busyShown, setBusyShown] = useState(!!voice.busy);
+  if (busyShown !== !!voice.busy) {
+    setBusyShown(!!voice.busy);
+    if (voice.busy && (mic === "recording" || mic === "starting")) setMic("idle");
+  }
 
   const unavailable = (reason: DictationUnavailable) =>
     toast({
@@ -290,6 +306,11 @@ export function Composer({
       const r = await startRecording();
       if (!stillIn(from)) {
         r.cancel();
+        return;
+      }
+      if (busyNow.current) {
+        r.cancel();
+        setMic("idle");
         return;
       }
       recording.current = r;
