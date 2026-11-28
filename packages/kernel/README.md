@@ -505,12 +505,15 @@ type Card =
   | { kind: "approval"; approvalId: string }
   | { kind: "automation_run"; automationId: string; automationRunId: string }
   | { kind: "call"; callSessionId: string; startedAt: string; durationMs: number;
-      tasks: { title; state: "running" | "done" | "failed"; sessionId }[]; carried: boolean };
+      tasks: { title; state: "running" | "done" | "failed"; sessionId }[]; carried: boolean;
+      summary?: string };
 ```
 
-`call` is the voice call card the host posts in the agent's chat at hang-up. The schema accepts it
-from anyone, but the engine carries a call's transcript to the agent only for the host's own card
-message (`call:<id>:card`) of a call of that chat's agent (`packages/engine/src/runs/carried.ts`).
+`call` is the voice call card the host posts in the agent's chat at hang-up; `summary` is the fast
+model's summary of the call, absent when none was written and on older cards. The schema accepts
+it from anyone, but the engine carries a call to the agent (its summary from the call session, else
+its transcript) only for the host's own card message (`call:<id>:card`) of a call of that chat's
+agent (`packages/engine/src/runs/carried.ts`).
 
 ---
 

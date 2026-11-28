@@ -109,5 +109,6 @@ export function callCardOf(card: unknown): CallCard | null {
           }))
       : [],
     carried: c.carried === true,
+    ...(typeof c.summary === "string" && c.summary.trim() ? { summary: c.summary } : {}),
   };
 }
