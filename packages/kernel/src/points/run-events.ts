@@ -54,7 +54,7 @@ export const cardSchema = z.discriminatedUnion("kind", [
     tasks: z.array(
       z.strictObject({
         title: z.string(),
-        state: z.enum(["running", "done", "failed"]),
+        state: z.enum(["running", "done", "failed", "stopped"]),
         sessionId: z.string(),
       }),
     ),

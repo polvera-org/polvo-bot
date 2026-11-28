@@ -94,7 +94,9 @@ The notes list the agents at work on the call as one flat list (`call-rows`), ev
 helper row (`HelperRow`) at the transcript's left edge: no strip, no nesting, no indent (the chat
 sets its rows in under the answer; the call does not). Each hand-off is a row for the agent on the
 call: its line is its run's last action (`useHelperRun`, in the words below), else the hand-off's
-title; done, the title; failed, "Couldn't finish." It is a still row, with no caret: the call's
+title; done, the title; failed, "Couldn't finish."; stopped (the agent's `stop_work`, or its Stop
+in the app), "Stopped before it finished.", in the quiet tone, and no nudge to the agent. It is a
+still row, with no caret: the call's
 task does not carry the session its run is in, so there is no run to open and no **Open**.
 
 A hand-off can hand its work on to another agent (`delegation.started` on the hand-off's run). Its

@@ -13,12 +13,13 @@
 //   - Pending results. A finished hand-off's result stays pending until a reply that carries it
 //     completes: an interrupted reply does not drop it (the spike marked it told as it was sent).
 //     An approval the work waits on is pending the same way, until a reply that said so completes.
+//     Work stopped before it finished is never pending: the owner asked for it, or the call ended.
 import { sha256Hex } from "@polvo/base/node";
 import type { FastModelTool, SpaceRef } from "@polvo/kernel";
 import type { CallEvent, CallScreen, CallTaskState } from "@polvo/shared";
 
 import type { LiveCall, VoiceAgent } from "../scope.js";
-import type { FinishedWork, WaitingApproval } from "./prompt.js";
+import type { FinishedWork, RunningWork, WaitingApproval } from "./prompt.js";
 import { createQueue, type Queue } from "./queue.js";
 import { createTranscript, type TranscriptState } from "./transcript.js";
 
@@ -31,6 +32,8 @@ const HAND_OFFS_KEPT = 32;
  */
 export interface CallTask {
   id: string;
+  /** The short id the talker names it by (`w1`, `w2`, ... in the order the call started them). */
+  ref: string;
   title: string;
   state: CallTaskState;
   /** The result in words, once done or failed. */
@@ -198,18 +201,29 @@ export function listen(call: CallState): AsyncIterable<CallEvent> {
   return q.read();
 }
 
-/** A hand-off started, finished or failed. A result stays pending until a reply carries it. */
+/**
+ * A hand-off started, finished, failed or was stopped. A result stays pending until a reply carries
+ * it; `delivered`: nothing to tell (work stopped is never news).
+ */
 export function reportTask(
   call: CallState,
-  t: { id: string; title: string; state: CallTaskState; result?: string; sessionId?: string },
+  t: {
+    id: string;
+    title: string;
+    state: CallTaskState;
+    result?: string;
+    sessionId?: string;
+    delivered?: boolean;
+  },
 ): void {
   const prev = call.tasks.get(t.id);
   call.tasks.set(t.id, {
     id: t.id,
+    ref: prev?.ref ?? `w${call.tasks.size + 1}`,
     title: t.title,
     state: t.state,
     result: t.result ?? prev?.result ?? "",
-    delivered: prev?.delivered ?? false,
+    delivered: t.delivered ?? prev?.delivered ?? false,
     sessionId: t.sessionId ?? prev?.sessionId ?? null,
   });
   emit(call, { type: "task", id: t.id, state: t.state, title: t.title });
@@ -247,7 +261,9 @@ export interface Pending {
 }
 
 export function pendingWork(call: CallState): Pending {
-  const ready = [...call.tasks.values()].filter((t) => t.state !== "running" && !t.delivered);
+  const ready = [...call.tasks.values()].filter(
+    (t) => (t.state === "done" || t.state === "failed") && !t.delivered,
+  );
   const untold = [...call.approvals.values()].filter((a) => !a.told);
   return {
     ids: ready.map((t) => t.id),
@@ -259,6 +275,13 @@ export function pendingWork(call: CallState): Pending {
     approvalIds: untold.map((a) => a.id),
     waiting: untold.map((a) => ({ title: a.title, ...(a.by ? { by: a.by } : {}) })),
   };
+}
+
+/** Work handed off that is still running, oldest first, by the short id the talker names it by. */
+export function runningWork(call: CallState): RunningWork[] {
+  return [...call.tasks.values()]
+    .filter((t) => t.state === "running")
+    .map((t) => ({ ref: t.ref, title: t.title }));
 }
 
 /** A reply that carried these results and approvals completed. */

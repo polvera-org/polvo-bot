@@ -16,10 +16,11 @@ export const callCardKey = (callId: string) => `call:${callId}:card`;
 /** The longest `firstWords` of a row of the Calls list. */
 const FIRST_WORDS_CHARS = 120;
 
-/** A run's state as the call's task list says it: not finished yet, done, or failed. */
+/** A run's state as the call's task list says it: not finished yet, done, stopped, or failed. */
 export function callTaskStateOf(status: string | null | undefined): CallTaskState {
   if (!status || status === "queued" || status === "running") return "running";
-  return status === "succeeded" ? "done" : "failed";
+  if (status === "succeeded") return "done";
+  return status === "cancelled" ? "stopped" : "failed";
 }
 
 /** The lines said in the call, in order: the owner's and the agent's, not the hang-up's transcript. */
@@ -36,8 +37,11 @@ export function callLinesOf(d: CallDetail): (CallLineDto & { createdAt: Date })[
     }));
 }
 
-/** The work handed off in the call, oldest first, each with its latest run's state now. */
-export function callTasksOf(d: CallDetail): (CallTaskDto & { result: string })[] {
+/**
+ * The work handed off in the call, oldest first, each with its latest run's state now, and why it
+ * ended (`parent`: stopped because the call ended).
+ */
+export function callTasksOf(d: CallDetail): (CallTaskDto & { result: string; endReason: string | null })[] {
   return d.children.map(({ session, run }) => {
     const report = run?.report && typeof run.report === "object" ? (run.report as { summary?: unknown }) : null;
     return {
@@ -45,6 +49,7 @@ export function callTasksOf(d: CallDetail): (CallTaskDto & { result: string })[]
       title: session.title || "Work from the call",
       state: callTaskStateOf(run?.status),
       result: typeof report?.summary === "string" ? report.summary.trim() : "",
+      endReason: run?.endReason ?? null,
     };
   });
 }
@@ -104,7 +109,7 @@ export function callCardOf(card: unknown): CallCard | null {
           .filter((t) => t && typeof t.title === "string" && typeof t.sessionId === "string")
           .map((t) => ({
             title: t.title,
-            state: t.state === "done" || t.state === "failed" ? t.state : ("running" as const),
+            state: t.state === "done" || t.state === "failed" || t.state === "stopped" ? t.state : ("running" as const),
             sessionId: t.sessionId,
           }))
       : [],

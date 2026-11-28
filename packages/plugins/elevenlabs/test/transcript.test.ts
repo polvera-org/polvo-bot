@@ -131,7 +131,7 @@ describe("the hang-up's wait (hangUp)", () => {
     await vi.waitFor(() => expect(fake.calls).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 100));
 
-    expect(await env.control.hangUp(env.host.space, CONV)).toBe(true);
+    expect(await env.control.hangUp(env.host.space, CONV)).toEqual({ stopped: [] });
     // No extra tick: every line there will be is stored when the hang-up's wait is over.
     const written = env.host.fakes.sessions.messages.map((m) => [m.msg.author.kind, m.msg.text]);
     expect(written[0]).toEqual(["owner", "Hi there"]);
@@ -139,7 +139,7 @@ describe("the hang-up's wait (hangUp)", () => {
     expect(written[1]![1]!.length).toBeGreaterThan(0);
     expect(reply.startsWith(written[1]![1]!)).toBe(true);
     expect(written).toHaveLength(2);
-    expect(await env.control.hangUp(env.host.space, CONV)).toBe(false);
+    expect(await env.control.hangUp(env.host.space, CONV)).toBeNull();
     await said;
     expect(env.host.fakes.sessions.messages).toHaveLength(2);
   });

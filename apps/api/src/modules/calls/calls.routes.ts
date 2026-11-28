@@ -176,14 +176,16 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
   const emptied = new Map<string, string>();
 
   /**
-   * Ends a live call everywhere, once: the plugin (its streams hear `ended`, and it settles the
-   * transcript), the write-up (`call-write-up.ts`: the transcript in the call session and the agent's
-   * chat, then the session ends; or the session is deleted when nobody spoke), the audit row.
+   * Ends a live call everywhere, once: the plugin (its streams hear `ended`, the work it handed off
+   * that is still running stops, and it settles the transcript), the write-up (`call-write-up.ts`:
+   * the transcript in the call session and the agent's chat, then the session ends; or the session
+   * is deleted when nobody spoke), the audit row.
    */
   async function endLive(e: LiveCallEntry, actor: Author, by: "owner" | ReapReason | "shutdown"): Promise<void> {
     if (!live.remove(e.callId)) return;
+    let stopped: string[] = [];
     try {
-      await controlOf(deps)?.hangUp(e.space, e.conversationId);
+      stopped = (await controlOf(deps)?.hangUp(e.space, e.conversationId))?.stopped ?? [];
     } catch (err) {
       // The lines stored so far are written up all the same.
       deps.log.warn({ err, callId: e.callId }, "calls: the plugin could not settle a call's transcript");
@@ -191,7 +193,7 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
     try {
       // Shutting down: no summary is waited for (the stop has a grace period); the agent gets the
       // transcript. The next start finds the call written up and adds nothing.
-      const done = await writeUpCall(deps, e, new Date(), { summarise: by !== "shutdown" });
+      const done = await writeUpCall(deps, e, new Date(), { summarise: by !== "shutdown", stopped });
       if (done.kind === "empty") {
         emptied.set(e.callId, e.userId);
         if (emptied.size > EMPTIED_KEPT) emptied.delete(emptied.keys().next().value!);

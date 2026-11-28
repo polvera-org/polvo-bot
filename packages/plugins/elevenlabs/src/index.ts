@@ -13,6 +13,7 @@ export {
   VOICE_PAGES,
   createControl,
   type ElevenLabsControlService,
+  type HungUp,
   type VoiceStatus,
 } from "./control.js";
 export {
@@ -42,11 +43,21 @@ export {
   MAX_HAND_OFFS_PER_CALL,
   MAX_RESULT_CHARS,
   MAX_RUNNING_HAND_OFFS,
+  NOTHING_RUNNING_LINE,
+  STOPPED_RESULT,
+  STOP_AT_END_MS,
+  STOP_WORK_WAIT_MS,
   TOO_MANY_LINE,
   TOO_MANY_RUNNING_LINE,
+  alreadyLine,
   createHandOff,
+  createStopWork,
   handOffPrompt,
+  notFoundLine,
+  notStoppedLine,
   startedLine,
+  stoppedLine,
+  whichLine,
 } from "./hand-off.js";
 export { secretNameOf } from "./keys.js";
 export {
@@ -57,6 +68,7 @@ export {
   type HandOff,
   type HandOffRequest,
   type LiveCall,
+  type StopWork,
   type VoiceAgent,
 } from "./scope.js";
 export { DATA } from "./store.js";
@@ -97,6 +109,8 @@ export {
   SCREEN_TOOLS,
   SKIP_TURN,
   SKIP_TURN_REASON,
+  STOP_WORK,
+  STOP_WORK_TOOL,
   SLOW_MODEL_LINE,
   SLOW_MODEL_MS,
   TALKER_TOOLS,

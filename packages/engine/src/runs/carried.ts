@@ -86,9 +86,18 @@ function durationLabel(ms: number): string {
   return `${s} s`;
 }
 
-/** A hand-off's latest run as the call's task list says it. */
-const taskState = (status: string | null | undefined) =>
-  !status || status === "queued" || status === "running" ? "still running" : status === "succeeded" ? "done" : "failed";
+/**
+ * A hand-off's latest run as the call's task list says it. A run cancelled with reason `parent` was
+ * stopped because the call (its parent session) ended.
+ */
+function taskState(run: { status: string; endReason: string | null } | null): string {
+  const status = run?.status;
+  if (!status || status === "queued" || status === "running") return "still running";
+  if (status === "succeeded") return "done";
+  if (status === "cancelled")
+    return run?.endReason === "parent" ? "stopped when the call ended, not finished" : "stopped before it finished";
+  return "failed";
+}
 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -102,7 +111,7 @@ export function summaryText(d: CallDetail, summary: string, o: { timezone: strin
     d.session.createdAt,
   );
   const took = durationLabel((d.session.endedAt ?? d.session.lastActivityAt).getTime() - d.session.createdAt.getTime());
-  const work = d.children.map((c) => `${flat(c.session.title) || "Work from the call"} (${taskState(c.run?.status)})`);
+  const work = d.children.map((c) => `${flat(c.session.title) || "Work from the call"} (${taskState(c.run)})`);
   return [
     `Summary, written by the voice model, of a voice call you took with the owner on ${when}, lasting ${took}. The full transcript is in the app for the owner.`,
     work.length > 0 ? `Work handed off in the call: ${work.join("; ")}.` : "No work was handed off in the call.",

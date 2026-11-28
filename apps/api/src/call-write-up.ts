@@ -6,7 +6,8 @@
 //      stored in the call session.
 //   2. A call nobody spoke in (hung up while connecting) leaves nothing: its session is deleted.
 //   3. Otherwise the transcript is written (every line with its time and speaker, then the work
-//      started in the call with its result, or "still running"), and the voice model summarises it
+//      started in the call with its result, or "still running", or "stopped when the call ended,
+//      not finished" for work the call's end stopped), and the voice model summarises it
 //      for the agent (`call-summary.ts`; a short call is not summarised, and a summary that fails or
 //      takes too long is skipped). The summary is stored on the call session (`sessions.summary`)
 //      first: a call that has one is not summarised again.
@@ -98,14 +99,25 @@ export function durationLabel(ms: number): string {
 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
+/** What the transcript says of a piece of work stopped because the call ended. */
+export const STOPPED_AT_END = "stopped when the call ended, not finished.";
+
+/**
+ * Whether the call's end stopped this work: its run was cancelled with reason `parent` (the call
+ * session is its parent), or the hang-up asked it to stop (`stopped`) and it was still ending.
+ */
+const stoppedAtEnd = (t: { state: string; endReason: string | null; sessionId: string }, stopped: ReadonlySet<string>) =>
+  (t.state === "stopped" && t.endReason === "parent") || (t.state === "running" && stopped.has(t.sessionId));
+
 /**
  * The transcript as text: a heading line, one line per thing said (`[m:ss] Who: words`), then the
- * work started in the call, one line each with its result or "still running". Null when nobody
- * said anything.
+ * work started in the call, one line each with its result, "still running", or that the call's end
+ * stopped it. `stopped`: the child sessions the hang-up asked to stop. Null when nobody said
+ * anything.
  */
 export function transcriptText(
   d: CallDetail,
-  o: { agentName: string; timezone: string; now: Date },
+  o: { agentName: string; timezone: string; now: Date; stopped?: ReadonlySet<string> },
 ): string | null {
   const lines = callLinesOf(d);
   if (lines.length === 0) return null;
@@ -121,28 +133,49 @@ export function transcriptText(
       `${elapsedLabel(l.createdAt.getTime() - start)} ${l.speaker === "owner" ? "Owner" : o.agentName}: ${flat(l.text)}`,
     );
   const tasks = callTasksOf(d);
+  const stopped = o.stopped ?? new Set<string>();
   if (tasks.length > 0) {
     out.push("Work started in the call:");
     for (const t of tasks) {
       const result = flat(t.result);
       const clipped =
         result.length > MAX_TASK_RESULT_CHARS ? `${result.slice(0, MAX_TASK_RESULT_CHARS - 1)}…` : result;
-      const said =
-        t.state === "running" ? "still running." : t.state === "done" ? "done." : "failed.";
+      const atEnd = stoppedAtEnd(t, stopped);
+      const said = atEnd
+        ? STOPPED_AT_END
+        : t.state === "running"
+          ? "still running."
+          : t.state === "done"
+            ? "done."
+            : t.state === "stopped"
+              ? "stopped before it finished."
+              : "failed.";
       out.push(`- ${flat(t.title)}: ${said}${clipped && t.state !== "running" ? ` ${clipped}` : ""}`);
     }
   }
   return out.join("\n");
 }
 
-/** The `call` card of the chat message, with the call's summary when it has one. */
-export function callCardFor(d: CallDetail, now: Date, summary: string | null = null): CallCard {
+/**
+ * The `call` card of the chat message, with the call's summary when it has one. Work the hang-up
+ * asked to stop (`stopped`) and still ending is on it as stopped.
+ */
+export function callCardFor(
+  d: CallDetail,
+  now: Date,
+  summary: string | null = null,
+  stopped: ReadonlySet<string> = new Set(),
+): CallCard {
   return {
     kind: "call",
     callSessionId: d.session.id,
     startedAt: d.session.createdAt.toISOString(),
     durationMs: callDurationMs(d, now),
-    tasks: callTasksOf(d).map(({ title, state, sessionId }) => ({ title, state, sessionId })),
+    tasks: callTasksOf(d).map(({ title, state, sessionId }) => ({
+      title,
+      state: state === "running" && stopped.has(sessionId) ? "stopped" : state,
+      sessionId,
+    })),
     carried: false,
     ...(summary ? { summary } : {}),
   };
@@ -207,19 +240,21 @@ async function chatSessionOf(deps: WriteUpDeps, e: EndedCall): Promise<string | 
  * agent's chat, then the transcript in the call session, then ends the session; or deletes the
  * session of a call nobody spoke in. Call after the plugin settled it. Throws on a failure part way;
  * the next start-up does the rest. `summarise: false` (shutting down) writes it up without asking
- * for a summary; the agent then gets the transcript.
+ * for a summary; the agent then gets the transcript. `stopped`: the child sessions of the work the
+ * call's end asked to stop (the plugin's `hangUp`), said as stopped even while their runs end.
  */
 export async function writeUpCall(
   deps: WriteUpDeps,
   e: EndedCall,
   now: Date,
-  o: { summarise?: boolean } = {},
+  o: { summarise?: boolean; stopped?: readonly string[] } = {},
 ): Promise<HangUpResult> {
   const { sessions } = deps.engine;
   const d = await sessions.getCall(e.space, e.callId);
   if (!d) return { kind: "empty" };
   const agentName = (await getAgent(e.space, e.agentId))?.name ?? "The agent";
-  const text = transcriptText(d, { agentName, timezone: e.space.timezone, now });
+  const stopped = new Set(o.stopped ?? []);
+  const text = transcriptText(d, { agentName, timezone: e.space.timezone, now, stopped });
   if (text === null) {
     try {
       await sessions.deleteCall(e.space, e.callId, { by: { userId: e.userId } });
@@ -242,7 +277,7 @@ export async function writeUpCall(
     ? await sessions.post(e.space, chat, {
         author,
         text: `${CALL_TRANSCRIPT_LEAD} ${text}`,
-        card: callCardFor(d, now, summary),
+        card: callCardFor(d, now, summary, stopped),
         idempotencyKey: callCardKey(e.callId),
       })
     : null;

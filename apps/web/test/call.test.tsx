@@ -26,6 +26,7 @@ import {
   setDictationMock,
   setMockCallVoice,
   startMockCallTask,
+  stopMockCallTask,
 } from "../src/mock/domains/calls";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { CallCharacter } from "../src/routes/call/CallCharacter";
@@ -277,6 +278,24 @@ describe("during a call", () => {
     await waitFor(() => expect(screen.getByTestId("call-handoff").dataset.state).toBe("done"));
     expect(screen.getByTestId("call-handoff")).toHaveTextContent("Shop AssistantCheck invoices");
     expect(voice.nudges).toBe(1);
+  });
+
+  it("work the agent stopped shows as stopped on its row, and is not news for a quiet agent", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    const callId = voice.start!.callId;
+    let run = "";
+    act(() => {
+      run = startMockCallTask(callId, "Draft the newsletter")!;
+    });
+    await waitFor(() => expect(screen.getByTestId("call-handoff").dataset.state).toBe("working"));
+    act(() => stopMockCallTask(callId, run, "Draft the newsletter"));
+    await waitFor(() => expect(screen.getByTestId("call-handoff").dataset.state).toBe("stopped"));
+    const row = screen.getByTestId("call-handoff");
+    expect(row).toHaveTextContent("Shop AssistantStopped before it finished.");
+    expect(within(row).getByRole("group")).toHaveAccessibleName("Shop Assistant, Stopped: Stopped before it finished.");
+    expect(voice.nudges).toBe(0);
   });
 
   it("the screen tools open cards, tabs between them, and close them", async () => {

@@ -475,12 +475,15 @@ sequenceDiagram
 - **The talker** (`src/talker/`) builds the prompt per call, streams each turn through `FastModel`
   (`apps/api/src/fast-model.ts`: the host finds the OpenRouter key, checks the agent's budget and
   records spend `voice`), and may use a fixed set of tools: the screen tools, handed back to
-  ElevenLabs as client tools that run in the page; `ask_agent`; and the agent's granted `read`
-  tools, run host-side through `Tools.invokeForCall`.
+  ElevenLabs as client tools that run in the page; `ask_agent` and `stop_work` (`Runs.cancel` of one
+  of the call's hand-offs); and the agent's granted `read` tools, run host-side through
+  `Tools.invokeForCall`.
 - **A call is a session** of kind `call` with harness label `polvo-voice`, outside any thread. No
   run starts in it. A hand-off is `Runs.start({ parentSessionId })`: a child session under the
   call, on the agent's own harness, with owner origin.
-- **Hang-up** (`apps/api/src/call-write-up.ts`) has the fast model summarise the call
+- **Hang-up**: however the call ends, the plugin cancels its hand-offs still running
+  (`Runs.cancel`, reason `parent`; the engine stops what they delegated to), waiting at most 5 s.
+  The write-up (`apps/api/src/call-write-up.ts`) has the fast model summarise the call
   (`call-summary.ts`, up to 20 s, stored on the call session), posts the transcript in the chat the
   call came from with a `call` card holding the summary, then in the call session, then ends it.
   The engine carries the summary (the end of the transcript when there is none) into that chat's

@@ -1,5 +1,5 @@
 // The model's rounds within one turn (ported from the spike's talker loop). Up to four model calls:
-// a round that ends in `ask_agent`, one of the call's read tools (or a tool that does not exist) is
+// a round that ends in `ask_agent`, `stop_work`, one of the call's read tools (or a tool that does not exist) is
 // answered here and the model goes on; a round that calls a screen tool ends the turn with that
 // call handed back to ElevenLabs, which runs it in the page and calls the route again with the
 // output (read tools asked for in that round are not run). Tool calls asked for in the last round
@@ -20,7 +20,7 @@ import type {
   FastModelToolCall,
 } from "@polvo/kernel";
 
-import type { HandOff, Scope } from "../scope.js";
+import type { HandOff, Scope, StopWork } from "../scope.js";
 import { emit, handOffOnce, type CallState } from "./call.js";
 import { POLVO_DONE_SAID } from "./convert.js";
 import type { TurnFailure } from "./lines.js";
@@ -67,6 +67,7 @@ export interface RoundsInput {
   call: CallState;
   fastModel: FastModelService;
   handOff: HandOff;
+  stopWork: StopWork;
   settings: ModelSettings;
   messages: FastModelMessage[];
   /** The agent's read tools offered on this call; fixed for the call. */
@@ -114,15 +115,33 @@ function askAgent(i: RoundsInput, call: FastModelToolCall, nth: number): Promise
   });
 }
 
+/** `stop_work`: stops the work named, or the only one running. */
+async function stopWork(i: RoundsInput, call: FastModelToolCall): Promise<string> {
+  const args = argsOf(call.arguments);
+  const work = typeof args.work === "string" ? args.work : "";
+  const ref = {
+    space: i.call.space,
+    conversationId: i.call.live.conversationId,
+    agentId: i.call.live.agentId,
+  };
+  try {
+    return await i.stopWork(ref, { work });
+  } catch (err) {
+    i.s.ctx.log.warn({ err, agentId: ref.agentId }, "elevenlabs: stopping work from a call failed");
+    return "The work could not be stopped and may still be running. Tell the owner plainly.";
+  }
+}
+
 /** Runs the tools that are the talker's own; their results, as tool messages. */
 async function runOwn(i: RoundsInput, calls: FastModelToolCall[]): Promise<FastModelMessage[]> {
   let asks = 0;
   const answers = await Promise.all(
-    calls.map((c) =>
-      routeOf(c.name) === "agent"
-        ? askAgent(i, c, asks++)
-        : Promise.resolve(`There is no tool called ${c.name} on a call.`),
-    ),
+    calls.map((c) => {
+      const route = routeOf(c.name);
+      if (route === "agent") return askAgent(i, c, asks++);
+      if (route === "stop") return stopWork(i, c);
+      return Promise.resolve(`There is no tool called ${c.name} on a call.`);
+    }),
   );
   return calls.map((c, n): FastModelMessage => ({
     role: "tool",
@@ -203,7 +222,7 @@ export async function converse(i: RoundsInput): Promise<RoundsOutcome> {
     const route = (c: FastModelToolCall) => routeOf(c.name, readNames);
     const screen = r.toolCalls.filter((c) => route(c) === "screen");
     const reads = r.toolCalls.filter((c) => route(c) === "read");
-    const own = r.toolCalls.filter((c) => route(c) === "agent" || route(c) === "unknown");
+    const own = r.toolCalls.filter((c) => route(c) === "agent" || route(c) === "stop" || route(c) === "unknown");
     out.tools.push(...own.map((c) => c.name));
     const results = await runOwn(i, own);
     if (screen.length) {

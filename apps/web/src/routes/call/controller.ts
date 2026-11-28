@@ -210,7 +210,8 @@ export function createCallController(o: {
           : [...view.tasks, { id: e.id, title: e.title, state: e.state }];
         set({ tasks });
         // Back while the agent is quiet: let it say so now rather than at the owner's next turn.
-        if (e.state !== "running" && !view.now.speaking) link?.nudge();
+        // Done or failed is news the agent tells; stopped is not (it was asked for, and said).
+        if ((e.state === "done" || e.state === "failed") && !view.now.speaking) link?.nudge();
         return;
       }
       case "approval": {

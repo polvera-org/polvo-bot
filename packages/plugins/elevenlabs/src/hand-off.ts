@@ -24,13 +24,36 @@
 //     page (the approval card) and to the talker (a pending note; a delegate's names it and the
 //     hand-off it works on). The talker has no way to answer it; the owner answers on screen
 //     through the app's approval routes.
-//   - A run still going at the hang-up keeps going: nothing here cancels it. Its task stays
-//     `running` in the call's state for the hang-up's transcript.
+//   - Stopping (`stop_work`). The talker names the work by its short id (`w1`, told when it
+//     started and in each turn's note while it runs) or its title; with one piece running it need
+//     not name it. The run is cancelled through the host's `Runs.cancel`, as the app's Stop does,
+//     with reason `user`; the engine stops whatever the run delegated to first (the delegation
+//     extension's `onRunEnding`, reason `parent`) and cancels the approvals it waited on. Work
+//     stopped is "stopped" on the call screen and never news: the talker said so already.
+//   - The call's end stops what is still running (`stopCallWork`, from `retireCall`), whichever
+//     way the call ended, with reason `parent`: the call session is the run's parent. The hang-up
+//     waits for that at most STOP_AT_END_MS, and a stop that fails is logged; finished work is not
+//     touched. A run's result after the hang-up would reach nobody: the agent only reads the call's
+//     write-up, which says the work was stopped.
 import { isCodedError } from "@polvo/base";
-import { Approvals, Runs, isTerminalRunState, type RunOutcome, type SpaceRef } from "@polvo/kernel";
+import {
+  Approvals,
+  Runs,
+  isTerminalRunState,
+  type EndReason,
+  type RunOutcome,
+  type SpaceRef,
+} from "@polvo/kernel";
 
-import type { HandOff, PluginState, Scope } from "./scope.js";
-import { HAND_OFF_NOT_AVAILABLE, dataFence, reportApproval, reportTask, type CallState } from "./talker/index.js";
+import type { HandOff, HandOffRun, PluginState, Scope, StopWork } from "./scope.js";
+import {
+  HAND_OFF_NOT_AVAILABLE,
+  dataFence,
+  reportApproval,
+  reportTask,
+  type CallState,
+  type CallTask,
+} from "./talker/index.js";
 
 /** Hand-offs of one call running at once. */
 export const MAX_RUNNING_HAND_OFFS = 8;
@@ -40,14 +63,48 @@ export const MAX_HAND_OFFS_PER_CALL = 30;
 export const MAX_RESULT_CHARS = 6000;
 /** How long `run.finished` waits for the outcome to be readable. */
 const OUTCOME_WAIT_MS = 10_000;
+/**
+ * How long `stop_work` waits on the engine before it answers: long enough to hear a refusal, short
+ * enough for a spoken turn. The engine has begun ending the run once it was asked.
+ */
+export const STOP_WORK_WAIT_MS = 1_500;
+/** How long the hang-up waits for the call's running work to stop before it writes the call up. */
+export const STOP_AT_END_MS = 5_000;
+/** A stopped hand-off's result, as the call keeps it. */
+export const STOPPED_RESULT = "Stopped before it finished.";
 
 export const TOO_MANY_RUNNING_LINE = `This did not start: ${MAX_RUNNING_HAND_OFFS} pieces of work from this call are already going, the most at once. Tell the owner that plainly, and offer to start it once one of them finishes.`;
 export const TOO_MANY_LINE = `This did not start: ${MAX_HAND_OFFS_PER_CALL} pieces of work have been started on this call, the most for one call. Tell the owner that plainly; they can ask for it in the chat after the call.`;
 export const CALL_OVER_LINE = "This did not start: the call is ending. Say nothing more about it.";
 
-/** What the model hears when the work started. */
-export const startedLine = (title: string) =>
-  `Started "${title}" in the background on your full setup. Say in one short sentence that you are on it, and keep talking. You will be told when it is done.`;
+/** What the model hears when the work started; `ref` is the short id `stop_work` takes. */
+export const startedLine = (title: string, ref: string) =>
+  `Started "${title}" (work id ${ref}) in the background on your full setup. Say in one short sentence that you are on it, and keep talking. You will be told when it is done.`;
+
+/** Text as one line: titles and the model's words in `stop_work`'s answers. */
+const oneLine = (text: string, max = 80) => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+const listOf = (tasks: readonly CallTask[]) => tasks.map((t) => `${t.ref} "${oneLine(t.title)}"`).join(", ");
+
+/** What the model hears back from `stop_work`. */
+export const stoppedLine = (title: string) =>
+  `Stopped "${oneLine(title)}", with any work it had passed on. Say in a few words that it is stopped.`;
+export const NOTHING_RUNNING_LINE =
+  "Nothing you handed off is running, so nothing was stopped. Say so in a few words.";
+export const alreadyLine = (t: Pick<CallTask, "title" | "state">) =>
+  t.state === "stopped"
+    ? `"${oneLine(t.title)}" was already stopped. Say so in a few words.`
+    : `"${oneLine(t.title)}" had already finished, so nothing was stopped. Say so in a few words.`;
+export const whichLine = (running: readonly CallTask[]) =>
+  `Several pieces of work are running: ${listOf(running)}. Nothing was stopped. Ask the owner which one, then call stop_work with its id.`;
+export const notFoundLine = (asked: string, running: readonly CallTask[]) =>
+  `No work "${oneLine(asked)}" was found, so nothing was stopped. ${
+    running.length ? `Running now: ${listOf(running)}.` : "Nothing you handed off is running."
+  } Ask the owner which one they mean if it is not clear.`;
+export const notStoppedLine = (title: string) =>
+  `"${oneLine(title)}" could not be stopped and is still running. Tell the owner plainly.`;
 
 /** What the model hears when the engine refused the start, by its error code. */
 function refusedLine(err: unknown): string {
@@ -89,7 +146,6 @@ export function handOffPrompt(brief: string, ownerWords: string): string {
 function failureOf(o: RunOutcome): string {
   if (o.endReason === "budget" || o.state === "capped") return "It stopped at its spending limit.";
   if (o.endReason === "timeout" || o.state === "timed_out") return "It ran out of time.";
-  if (o.state === "cancelled") return "It was stopped before it finished.";
   return "It failed before it finished.";
 }
 
@@ -128,11 +184,14 @@ export function createHandOff(state: PluginState): HandOff {
         ...(agent.model ? { model: agent.model } : {}),
         idempotencyKey: `call:${ref.conversationId}:ask:${req.turnKey}:${req.nth}`,
       });
-      state.runs.set(started.runId, { call, title: req.title });
+      const entry: HandOffRun = { call, title: req.title, runs, log: s.ctx.log, stopping: false };
+      state.runs.set(started.runId, entry);
       reportTask(call, { id: started.runId, title: req.title, state: "running", sessionId: started.sessionId });
+      // The call ended while the run was starting: the hang-up did not see it, so it stops now.
+      if (call.ended) void askToStop(entry, started.runId, "parent", 0);
       // A run that finished before this listened (or a repeat of a finished one) settles now.
       void settle(state, s, started.runId, 0);
-      return startedLine(req.title);
+      return startedLine(req.title, call.tasks.get(started.runId)?.ref ?? "");
     } catch (err) {
       call.handOffs.counted--;
       s.ctx.log.warn({ err, agentId: ref.agentId }, "elevenlabs: a hand-off from a call did not start");
@@ -159,6 +218,11 @@ async function settle(state: PluginState, s: Scope, runId: string, timeoutMs: nu
   state.runs.delete(runId);
   // Hung up already: the task stays as the hang-up saw it; the Calls list reads the run itself.
   if (entry.call.ended) return;
+  // Stopped (asked for, or cancelled from elsewhere, such as its Stop in the app): never news.
+  if (entry.stopping || o.state === "cancelled") {
+    reportTask(entry.call, { id: runId, title: entry.title, state: "stopped", result: STOPPED_RESULT, delivered: true });
+    return;
+  }
   const ok = o.state === "succeeded";
   const said = o.summary.trim();
   reportTask(entry.call, {
@@ -167,6 +231,97 @@ async function settle(state: PluginState, s: Scope, runId: string, timeoutMs: nu
     state: ok ? "done" : "failed",
     result: clipResult(said || (ok ? "" : failureOf(o))),
   });
+}
+
+/**
+ * Asks the engine to stop a hand-off's run (`Runs.cancel`, which stops what it delegated to first).
+ * True once asked, when no refusal came within `waitMs` (the engine is ending the run, which can
+ * take longer); false when the engine refused in that time. A refusal is logged, never thrown.
+ */
+function askToStop(entry: HandOffRun, runId: string, reason: EndReason, waitMs: number): Promise<boolean> {
+  entry.stopping = true;
+  const asked = Promise.resolve()
+    .then(() => entry.runs.cancel(entry.call.space, runId, reason))
+    .then(
+      () => true,
+      (err: unknown) => {
+        entry.stopping = false;
+        entry.log.warn({ err, runId }, "elevenlabs: a hand-off from a call could not be stopped");
+        return false;
+      },
+    );
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(true), waitMs);
+    timer.unref?.();
+    void asked.then((ok) => {
+      clearTimeout(timer);
+      resolve(ok);
+    });
+  });
+}
+
+/** The task the model named: its short id, else its title (whole, then a part of it naming one). */
+function taskNamed(tasks: readonly CallTask[], asked: string): CallTask | undefined {
+  const a = oneLine(asked, 200).toLowerCase().replace(/^["'“”«]+|["'“”».]+$/g, "");
+  const byRef = tasks.find((t) => t.ref === a);
+  if (byRef) return byRef;
+  const title = (t: CallTask) => oneLine(t.title, 200).toLowerCase();
+  const whole = tasks.filter((t) => title(t) === a);
+  if (whole.length) return whole.find((t) => t.state === "running") ?? whole.at(-1);
+  const part = a ? tasks.filter((t) => title(t).includes(a)) : [];
+  const running = part.filter((t) => t.state === "running");
+  if (running.length === 1) return running[0];
+  return part.length === 1 ? part[0] : undefined;
+}
+
+/** `stop_work`: stops one hand-off of the call, the one named or the only one running. */
+export function createStopWork(state: PluginState): StopWork {
+  return async (ref, req) => {
+    const call = state.calls.get(ref.space.id)?.get(ref.conversationId);
+    if (!call || call.ended) return CALL_OVER_LINE;
+    const tasks = [...call.tasks.values()];
+    const running = tasks.filter((t) => t.state === "running");
+    let task: CallTask | undefined;
+    if (!req.work.trim()) {
+      if (!running.length) return NOTHING_RUNNING_LINE;
+      if (running.length > 1) return whichLine(running);
+      task = running[0];
+    } else task = taskNamed(tasks, req.work);
+    if (!task) return notFoundLine(req.work, running);
+    if (task.state !== "running") return alreadyLine(task);
+    const entry = state.runs.get(task.id);
+    // Not one of this plugin's runs (reported from outside), or settled a moment ago.
+    if (!entry) return notStoppedLine(task.title);
+    try {
+      const done = await entry.runs.wait(call.space, task.id, { timeoutMs: 0 });
+      if (done && isTerminalRunState(done.state)) return alreadyLine({ title: task.title, state: "done" });
+    } catch (err) {
+      // ignore: whether it ended is read again from the cancel itself
+      entry.log.debug({ err, runId: task.id }, "elevenlabs: a hand-off's state could not be read before stopping it");
+    }
+    if (!(await askToStop(entry, task.id, "user", STOP_WORK_WAIT_MS))) return notStoppedLine(task.title);
+    call.done.push(`stopped "${oneLine(task.title)}" with stop_work`);
+    reportTask(call, { id: task.id, title: task.title, state: "stopped", result: STOPPED_RESULT, delivered: true });
+    return stoppedLine(task.title);
+  };
+}
+
+/**
+ * The call ended: each hand-off of it still running is asked to stop (reason `parent`, with what it
+ * delegated to). Resolves with the child sessions of the work asked to stop, once each stop is done
+ * or `waitMs` passed. A stop that fails is logged and left out; finished work is not touched.
+ */
+export async function stopCallWork(state: PluginState, call: CallState, waitMs = STOP_AT_END_MS): Promise<string[]> {
+  const going = [...state.runs].filter(([, r]) => r.call === call && !r.stopping);
+  const asked = await Promise.all(
+    going.map(async ([runId, r]) => {
+      if (!(await askToStop(r, runId, "parent", waitMs))) return null;
+      const task = call.tasks.get(runId);
+      if (task) reportTask(call, { id: runId, title: task.title, state: "stopped", result: STOPPED_RESULT, delivered: true });
+      return task?.sessionId ?? null;
+    }),
+  );
+  return asked.filter((id): id is string => id !== null);
 }
 
 /** `run.finished`: a hand-off of a live call finished. */

@@ -3,7 +3,7 @@
 // summary (a short call, no key), is still a call card, with no `summary` at all.
 import { describe, expect, it } from "vitest";
 
-import { callCardOf } from "../src/dto/calls.js";
+import { callCardOf, callTaskStateOf } from "../src/dto/calls.js";
 
 const stored = {
   kind: "call",
@@ -28,8 +28,25 @@ describe("callCardOf", () => {
     expect(card).not.toHaveProperty("summary");
   });
 
+  it("keeps a stopped piece of work stopped; a state it does not know reads as running", () => {
+    const tasks = [
+      { title: "Draft the reply", state: "stopped", sessionId: "s3" },
+      { title: "Odd", state: "paused", sessionId: "s4" },
+    ];
+    expect(callCardOf({ ...stored, tasks })!.tasks.map((t) => t.state)).toEqual(["stopped", "running"]);
+  });
+
   it("drops a summary that is not text, or is blank", () => {
     expect(callCardOf({ ...stored, summary: 42 })).not.toHaveProperty("summary");
     expect(callCardOf({ ...stored, summary: "  " })).not.toHaveProperty("summary");
+  });
+});
+
+describe("callTaskStateOf", () => {
+  it("a cancelled run is stopped; one that failed, ran out of time or hit a cap failed", () => {
+    expect(callTaskStateOf("cancelled")).toBe("stopped");
+    expect(["failed", "timed_out", "capped"].map(callTaskStateOf)).toEqual(["failed", "failed", "failed"]);
+    expect([null, "queued", "running"].map(callTaskStateOf)).toEqual(["running", "running", "running"]);
+    expect(callTaskStateOf("succeeded")).toBe("done");
   });
 });

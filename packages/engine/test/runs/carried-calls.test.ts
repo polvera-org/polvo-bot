@@ -103,6 +103,22 @@ describe("the carried transcript's cap and block", () => {
     expect(lines[2]!.length).toBe(MAX_CALL_SUMMARY_CHARS);
     expect(summaryText({ ...d, children: [] }, "Short.", { timezone: "UTC" }).split("\n")[1]).toBe("No work was handed off in the call.");
   });
+
+  it("work the call's end stopped says so, apart from work stopped during the call", () => {
+    const child = (title: string, endReason: string) => ({
+      session: { title } as Session,
+      run: { status: "cancelled", endReason } as Run,
+    });
+    const at = new Date("2026-11-27T14:02:00.000Z");
+    const d = {
+      session: { createdAt: at, endedAt: at, lastActivityAt: at } as Session,
+      messages: [],
+      children: [child("Draft the reply", "parent"), child("Book it", "user")],
+    } satisfies CallDetail;
+    expect(summaryText(d, "Short.", { timezone: "UTC" }).split("\n")[1]).toBe(
+      "Work handed off in the call: Draft the reply (stopped when the call ended, not finished); Book it (stopped before it finished).",
+    );
+  });
 });
 
 describe.skipIf(!reachable)("voice calls carried to the agent's next turn", () => {

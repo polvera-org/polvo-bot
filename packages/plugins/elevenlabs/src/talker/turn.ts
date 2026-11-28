@@ -1,12 +1,13 @@
 // One turn of a call (voice calls plan §6; the spike's `respond`). The route hands over ElevenLabs'
 // request; the answer is a Responses event stream that starts at once and fills as the model talks.
 //
-//   - The tools are the screen tools, `ask_agent` and the agent's read tools, the last resolved
-//     once per call (`read-tools.ts`).
+//   - The tools are the screen tools, `ask_agent`, `stop_work` and the agent's read tools, the
+//     last resolved once per call (`read-tools.ts`).
 //   - The prompt is built once per call, on its first turn, and sent the same on every turn
 //     (`prompt.ts`); the input converted (`convert.ts`) and cut to its newest `MAX_INPUT_CHARS`
 //     characters, and a note added for what is on the owner's screen (when the app reported it),
-//     finished work, and approvals the work waits on, not yet reported.
+//     work still running (by the id `stop_work` takes), finished work, and approvals the work waits
+//     on, not yet reported.
 //   - A retry of a turn (same key) cancels the attempt in flight; `ask_agent` runs once per key.
 //   - If the model says nothing for `SLOW_MODEL_MS`, the talker says a fixed line and ends the turn.
 //   - A model that cannot answer (no key, budget, failure) gets a plain spoken line, not a broken
@@ -16,13 +17,14 @@ import { randomBytes } from "node:crypto";
 
 import { Redact, type FastModelMessage, type FastModelTool, type VoiceReply } from "@polvo/kernel";
 
-import { fastModelOf, type HandOff, type Scope, type VoiceAgent } from "../scope.js";
+import { fastModelOf, type HandOff, type Scope, type StopWork, type VoiceAgent } from "../scope.js";
 import {
   beginAttempt,
   emit,
   endAttempt,
   markDelivered,
   pendingWork,
+  runningWork,
   turnKeyOf,
   type CallState,
 } from "./call.js";
@@ -45,6 +47,7 @@ export interface TurnInput {
   s: Scope;
   call: CallState;
   handOff: HandOff;
+  stopWork: StopWork;
   /** The request body as ElevenLabs sent it. */
   body: unknown;
   /** Aborts when ElevenLabs drops the request. */
@@ -123,6 +126,7 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
   const note = turnNote({
     screen,
     done: i.call.done,
+    running: runningWork(i.call),
     finished: pending.work,
     waiting: pending.waiting,
     lastUser: lastUserText(messages),
@@ -152,6 +156,7 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
         call: i.call,
         fastModel,
         handOff: i.handOff,
+        stopWork: i.stopWork,
         settings: t.settings,
         messages,
         readTools,

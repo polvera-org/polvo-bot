@@ -104,30 +104,30 @@ describe("ElevenLabsControl", () => {
     env = await setup();
     const other = await env.host.openSpace();
     env.control.registerCall(env.host.space, { conversationId: "conv_1", agentId: "agent-1" });
-    expect(await env.control.hangUp(env.host.space, "conv_1")).toBe(true);
+    expect(await env.control.hangUp(env.host.space, "conv_1")).toEqual({ stopped: [] });
     expect(env.control.liveCall(env.host.space, "conv_1")).toBeNull();
-    expect(await env.control.hangUp(env.host.space, "conv_1")).toBe(false);
-    expect(await env.control.hangUp(env.host.space, "conv_unknown")).toBe(false);
+    expect(await env.control.hangUp(env.host.space, "conv_1")).toBeNull();
+    expect(await env.control.hangUp(env.host.space, "conv_unknown")).toBeNull();
 
     // Ended by `endCall` (the page's hang-up before the write-up): still settled once.
     env.control.registerCall(env.host.space, { conversationId: "conv_2", agentId: "agent-1" });
     expect(env.control.endCall(env.host.space, "conv_2")).toBe(true);
-    expect(await env.control.hangUp(env.host.space, "conv_2")).toBe(true);
-    expect(await env.control.hangUp(env.host.space, "conv_2")).toBe(false);
+    expect(await env.control.hangUp(env.host.space, "conv_2")).toEqual({ stopped: [] });
+    expect(await env.control.hangUp(env.host.space, "conv_2")).toBeNull();
 
     // Switched off in the space: the call ends with it and waits for the hang-up there.
     env.control.registerCall(other, { conversationId: "conv_off", agentId: "agent-1" });
     await env.host.kernel.disable(other.id, "elevenlabs");
     expect(env.control.liveCall(other, "conv_off")).toBeNull();
-    expect(await env.control.hangUp(other, "conv_off")).toBe(true);
-    expect(await env.control.hangUp(other, "conv_off")).toBe(false);
+    expect(await env.control.hangUp(other, "conv_off")).toEqual({ stopped: [] });
+    expect(await env.control.hangUp(other, "conv_off")).toBeNull();
 
     // The agent deleted: the same.
     env.control.registerCall(env.host.space, { conversationId: "conv_gone", agentId: "agent-2" });
     env.host.kernel.events.emit("agent.deleted", { spaceId: env.host.space.id, agentId: "agent-2" });
     await vi.waitFor(() => expect(env.control.liveCall(env.host.space, "conv_gone")).toBeNull());
-    expect(await env.control.hangUp(env.host.space, "conv_gone")).toBe(true);
-    expect(await env.control.hangUp(env.host.space, "conv_gone")).toBe(false);
+    expect(await env.control.hangUp(env.host.space, "conv_gone")).toEqual({ stopped: [] });
+    expect(await env.control.hangUp(env.host.space, "conv_gone")).toBeNull();
   });
 
   it("keeps the screen a live call reports, in memory, and forgets it when the call ends", async () => {
