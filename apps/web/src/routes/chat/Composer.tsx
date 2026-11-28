@@ -97,6 +97,21 @@ export interface VoiceInput {
  */
 export const STOP_GUARD_MS = 600;
 
+/**
+ * The longest a send waits for a call's write-up (`ComposerProps.writingUp`) before it goes
+ * anyway: Polvo gives the summary 20 s, and the hang-up a little more.
+ */
+export const WRITE_UP_WAIT_MS = 25_000;
+
+/** Settles when `p` does, or after `ms`, whichever comes first. */
+function settledWithin(p: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 /** The time, read only when something is pressed or sent, never while drawing. */
 const clock = () => Date.now();
 
@@ -140,6 +155,11 @@ export interface ComposerProps {
   /** Text to put in the box from outside (a suggested first message). */
   seed?: { text: string; nonce: number } | null;
   autoFocus?: boolean;
+  /**
+   * A call from this chat was just hung up and Polvo is still writing it up: a message sent now
+   * waits for that (at most WRITE_UP_WAIT_MS), so the agent reads the call's card first.
+   */
+  writingUp?: Promise<void> | null;
 }
 
 /**
@@ -178,11 +198,14 @@ export function Composer({
   voice,
   seed,
   autoFocus,
+  writingUp = null,
 }: ComposerProps) {
   const phone = useIsPhone();
   const [text, setText] = useState(() => readDraft(threadId));
   const [pictures, setPictures] = useState<Pending[]>([]);
   const [sending, setSending] = useState(false);
+  /** A sent message held until the call's write-up is done. */
+  const [held, setHeld] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -447,12 +470,21 @@ export function Composer({
     if (!canSend) return;
     const sent = text;
     const kept = pictures;
+    const wait = writingUp;
     sentAt.current = clock();
     setSending(true);
     // Cleared at once so the next thought can be typed; put back if sending fails.
     change("");
     setPictures([]);
     try {
+      if (wait) {
+        setHeld(sent.trim());
+        try {
+          await settledWithin(wait, WRITE_UP_WAIT_MS);
+        } finally {
+          setHeld(null);
+        }
+      }
       await onSend(
         sent.trim(),
         ready.map((p) => p.id!),
@@ -709,7 +741,12 @@ export function Composer({
           Writing out what you said. You can keep typing.
         </p>
       ) : null}
-      {locked ? (
+      {held !== null ? (
+        <p className="composer__hint composer__held" role="status" data-testid="writing-up">
+          {held ? <span className="composer__held-text">{held}</span> : null}
+          <span>Writing up the call…</span>
+        </p>
+      ) : locked ? (
         <p className="composer__hint" role="status">
           {locked}
         </p>

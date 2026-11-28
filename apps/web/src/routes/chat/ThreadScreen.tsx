@@ -67,7 +67,7 @@ import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentP
 import { PageScaffold } from "../../components/PageScaffold";
 import { BarContext } from "../../layout/barSlot";
 import { CallButton } from "../call/CallButton";
-import { useIsOnCall } from "../../layout/LiveCall";
+import { useCallWriteUp, useIsOnCall } from "../../layout/LiveCall";
 import { OpenChatsButton } from "../../layout/OpenChatsMenu";
 import { RoutineMark } from "../../components/RoutineMark";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
@@ -240,6 +240,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const dictation = useDictationStatus();
   // A voice call has the microphone: two recorders at once would hear each other.
   const onCall = useIsOnCall();
+  const writingUp = useCallWriteUp(threadId, tail.data?.thread?.agentId ?? null);
   const voice: VoiceInput = {
     busy: onCall ? MIC_ON_CALL : null,
     status: dictation.data ?? null,
@@ -976,6 +977,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 upload={(file) => uploadAttachment(threadId, file)}
                 onUploadError={(message) => toast({ title: message, variant: "danger" })}
                 voice={voice}
+                writingUp={writingUp}
               />
             </>
           )}

@@ -55,6 +55,20 @@ interface LiveCallValue {
   setOnCallScreen: (on: boolean) => void;
   /** Card ids the owner has seen on the call screen (the bar's "New on the call screen"). */
   seenCards: ReadonlySet<string>;
+  /** The call just hung up while Polvo still writes it up, or null. */
+  writeUp: WriteUp | null;
+}
+
+/**
+ * A call that is over while Polvo still writes it up (the summary, then the card in its chat):
+ * `done` settles once the hang-up got its answer. A message sent in that chat meanwhile would
+ * reach the agent before the card, so the composer holds it until then (`useCallWriteUp`).
+ */
+export interface WriteUp {
+  agentId: string;
+  /** The chat it was placed from; null: the agent's main chat gets the card. */
+  threadId: string | null;
+  done: Promise<void>;
 }
 
 const LiveCallContext = createContext<LiveCallValue | null>(null);
@@ -142,6 +156,16 @@ export function useIsOnCall(): boolean {
   );
 }
 
+/**
+ * The write-up a send in this chat waits for: the call's own chat, or any chat of its agent when
+ * it was placed from none (the agent's main chat gets the card then). Null when nothing waits.
+ */
+export function useCallWriteUp(threadId: string, agentId: string | null): Promise<void> | null {
+  const w = useContext(LiveCallContext)?.writeUp ?? null;
+  if (!w) return null;
+  return w.threadId === threadId || (w.threadId === null && w.agentId === agentId) ? w.done : null;
+}
+
 /** The chat a call goes back to. */
 export const chatOfCall = (s: Pick<LiveSession, "agentId" | "threadId">): string =>
   s.threadId ? `/chat/${s.threadId}` : `/chats/${s.agentId}`;
@@ -209,6 +233,8 @@ export function LiveCallProvider({ children }: { children: ReactNode }) {
   const spaceId = useActiveSpaceId();
   const view = useSessionView(session);
   const seenCards = useSeenCards(view, onCallScreen, session?.id ?? null);
+  const [writeUp, setWriteUp] = useState<WriteUp | null>(null);
+  const writeUpOf = useRef<number | null>(null);
 
   useEndOnLeave(sessionRef);
 
@@ -246,16 +272,26 @@ export function LiveCallProvider({ children }: { children: ReactNode }) {
     [toast, navigate, qc, put],
   );
 
+  /** The call is over: its chat's sends wait until Polvo has written it up. */
+  const noteWriteUp = useCallback((s: LiveSession) => {
+    if (writeUpOf.current === s.id) return;
+    writeUpOf.current = s.id;
+    const w: WriteUp = { agentId: s.agentId, threadId: s.threadId, done: s.call.whenEnded() };
+    setWriteUp(w);
+    void w.done.then(() => setWriteUp((now) => (now === w ? null : now)));
+  }, []);
+
   // The call ends: on its screen the screen shows how (and forgets it when the owner leaves);
   // anywhere else it is forgotten now.
   useEffect(() => {
     if (!session) return;
     return session.call.subscribe(() => {
       if (session.call.view().phase !== "over") return;
+      noteWriteUp(session);
       if (screensRef.current > 0) endSeen.current.add(session.id);
       else forget(session);
     });
-  }, [session, forget]);
+  }, [session, forget, noteWriteUp]);
 
   const start = useCallback<LiveCallValue["start"]>(
     (agentId, threadId, o = {}) => {
@@ -298,8 +334,8 @@ export function LiveCallProvider({ children }: { children: ReactNode }) {
   }, [spaceId]);
 
   const value = useMemo<LiveCallValue>(
-    () => ({ session, start, onCallScreen, setOnCallScreen, seenCards }),
-    [session, start, onCallScreen, setOnCallScreen, seenCards],
+    () => ({ session, start, onCallScreen, setOnCallScreen, seenCards, writeUp }),
+    [session, start, onCallScreen, setOnCallScreen, seenCards, writeUp],
   );
   return <LiveCallContext.Provider value={value}>{children}</LiveCallContext.Provider>;
 }
