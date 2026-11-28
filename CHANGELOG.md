@@ -43,6 +43,13 @@
   and the one in front. The app sends it on each change, at most every 2.5 s
   (`PUT /api/calls/:id/screen`, 30 a minute per call, 8 KB); kept in the live call's memory only,
   each name redacted and fenced in the talker's prompt.
+- **The agent knows more when a call starts**: the head of its own `MEMORY.md` (up to 6,000
+  characters, with a line saying when it was cut), the agents it may delegate to (up to 20, name
+  and description), and the last messages of the chat you called from (the owner's and the agent's
+  text, at most 8 messages and 4,000 characters, after the chat's summary). Read once at the start,
+  kept in the live call's memory only, each block redacted and fenced as data. It is told memory
+  may be out of date, that it cannot delegate itself, and to hand off what these do not cover. The
+  prompt sent with each turn grows by up to about 17,000 characters, usually far less.
 - **The agent can stay quiet.** Ask for quiet and it stops: ElevenLabs' turn after 30 seconds of
   silence (`turn_timeout: 30` on the ElevenLabs agent, its most) is answered with its `skip_turn`
   tool or an empty reply, without a model call and without a `...` line in the transcript, unless

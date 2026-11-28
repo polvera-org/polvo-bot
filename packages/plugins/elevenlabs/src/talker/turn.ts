@@ -76,17 +76,20 @@ async function messagesFor(
   items: Record<string, unknown>[],
 ): Promise<FastModelMessage[]> {
   const agent = await agentOf(i);
+  // Instructions, summaries, memory and messages are the owner's or an agent's text: a secret
+  // pasted there is masked all the same, piece by piece, before memory, team and messages are fenced.
+  const redactor = i.s.ctx.services.maybe(Redact);
+  const live = i.call.live;
   const prompt = systemPrompt({
     agentName: agent?.name ?? UNKNOWN_AGENT,
     instructions: agent?.instructions ?? "",
-    chatSummary: i.call.live.chatSummary,
+    chatSummary: live.chatSummary,
+    memory: live.memory,
+    team: live.team,
+    recentChat: live.recentChat,
+    ...(redactor ? { redact: (t: string) => redactor.redact(t) } : {}),
   });
-  // Instructions and summaries are the owner's text: a secret pasted there is masked all the same.
-  const redactor = i.s.ctx.services.maybe(Redact);
-  return [
-    { role: "system", content: redactor ? redactor.redact(prompt) : prompt },
-    ...capMessages(toMessages(items)),
-  ];
+  return [{ role: "system", content: prompt }, ...capMessages(toMessages(items))];
 }
 
 interface TurnRun {
