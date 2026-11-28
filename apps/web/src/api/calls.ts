@@ -7,6 +7,7 @@ import {
   type CallSummary,
   type CallEvent,
   type CallRefusal,
+  type CallScreen,
   type CallStarted,
   type CallStartInput,
   type CallVoice,
@@ -71,7 +72,7 @@ export function dictationRefusalOf(err: unknown): DictationUnavailable | null {
 
 /* ---- the call itself (voice calls plan §8) ---- */
 
-export type { CallAgent, CallEvent, CallRefusal, CallStarted, VoiceAvailability };
+export type { CallAgent, CallEvent, CallRefusal, CallScreen, CallStarted, VoiceAvailability };
 
 /**
  * Starts a call with an agent: the server makes the call session and asks ElevenLabs for a
@@ -91,6 +92,15 @@ export const endCall = (callId: string, o: { keepalive?: boolean } = {}) =>
     method: "POST",
     ...(o.keepalive ? { keepalive: true } : {}),
   });
+
+/**
+ * What the owner sees now, for the talker (`PUT /calls/:id/screen`, 204): the call screen in
+ * front or not, the page's area and name, the call screen's cards and the one in front. A 404 means
+ * the call is over; a 429 (`ApiError.retryAfterS`) means too many reports this minute. Sent by
+ * `layout/ScreenReport.tsx` when the screen changes, never on a timer.
+ */
+export const reportCallScreen = (callId: string, screen: CallScreen) =>
+  request<void>(`/calls/${encodeURIComponent(callId)}/screen`, { method: "PUT", body: screen });
 
 /** Why a call could not start, or null for any other failure. */
 export function callRefusalOf(err: unknown): CallRefusal | null {
@@ -164,7 +174,8 @@ export const listCalls = (q: { agentId?: string; before?: string; limit?: number
   request<CallList>("/calls", { query: { agentId: q.agentId, before: q.before, limit: q.limit } });
 
 /** One call: every line, and the work handed off in it with its state now. 404 once deleted. */
-export const getCall = (callId: string) => request<CallDetailDto>(`/calls/${encodeURIComponent(callId)}`);
+export const getCall = (callId: string) =>
+  request<CallDetailDto>(`/calls/${encodeURIComponent(callId)}`);
 
 /**
  * Deletes an ended call: its transcript and the work handed off in it. Refused (409) while it is
