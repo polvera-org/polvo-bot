@@ -219,4 +219,4 @@ steps:
     title: "Ticket 14: Funnel and reverse-proxy setup, security notes, plugin README, architecture and patterns, changelog; the ports table in AGENTS.md"
     depends_on: ["final-fixes", "live-check"]
     artifacts: ["docs/**", "packages/plugins/elevenlabs/README.md", "AGENTS.md", "CHANGELOG.md"]
-    status: doing
+    status: done
