@@ -522,7 +522,7 @@ the page tools and the web tools are registered that way.
 
 **Service keys** are the seams between packages. The engine provides `Runs`, `Tools`,
 `Approvals`, `Sessions`, `Budget`, `Intake`, `Audit`, `Redact`, `ManagedWorkspaces`,
-`Sandbox`, `RunNetwork` and `RunPermissions`; the host adds `BundledAgents`, `PluginFailures`,
+`Sandbox`, `RunNetwork`, `RunPermissions` and `AgentFiles`; the host adds `BundledAgents`, `PluginFailures`,
 `OrchestrationService` and `FastModel`. The Voice calls plugin provides `VoiceKeys` and
 `VoiceControl` in its `load`, for the API's voice route. Everyone else asks the kernel for them and
 never imports the engine.

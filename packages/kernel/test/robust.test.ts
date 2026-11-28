@@ -6,6 +6,7 @@ import { setImmediate as tick } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  AgentFiles,
   Approvals,
   Audit,
   BundledAgents,
@@ -453,6 +454,18 @@ describe("scoped services (H-05, design §5.2)", () => {
     for await (const e of model.stream(host.space, req)) events.push(e);
     expect(events.at(-1)).toMatchObject({ type: "done", text: "Hello there." });
     expect(fake.calls).toEqual([expect.objectContaining({ spaceId: host.space.id, agentId: "a" })]);
+  });
+
+  it("reads agent files for the plugin's own space only", async () => {
+    const { host, two, ctx } = await scoped(["agent-files"]);
+    host.fakes.agentFiles.put("a", "memory/MEMORY.md", "- tea\n");
+    const files = ctx.services.get(AgentFiles);
+    await expect(files.roots(two, "a")).rejects.toMatchObject({ code: "foreign_space" });
+    await expect(files.read(two, "a", "memory/MEMORY.md")).rejects.toMatchObject({ code: "foreign_space" });
+    await expect(files.search(two, "a", "tea")).rejects.toMatchObject({ code: "foreign_space" });
+    expect(host.fakes.agentFiles.calls).toEqual([]);
+    await expect(files.roots(host.space, "a")).resolves.toEqual(["memory"]);
+    await expect(files.read(host.space, "a", "memory/MEMORY.md")).resolves.toMatchObject({ ok: true, text: "- tea" });
   });
 
   it("audits an undeclared service once, and refuses it in strict mode", async () => {

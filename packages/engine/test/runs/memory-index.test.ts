@@ -841,4 +841,50 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     failReads = true;
     await expect(t.engine.memory.index(t.space, agent.id)).rejects.toThrow();
   });
+
+  it("engine.memory.files: a voice call reads the agent's memory and the shared folder, lines cut, text redacted", async () => {
+    const agent = await t.agent({ name: "Reads" });
+    const other = await t.agent({ name: "Other" });
+    const gone = "00000000-0000-4000-8000-000000000000";
+    const files = t.engine.memory.files;
+    // No folder yet: no memory root, and a deleted or unknown agent has none at all.
+    expect(await files.roots(t.space, gone)).toEqual([]);
+    expect(await files.read(t.space, gone, "memory/MEMORY.md")).toMatchObject({ ok: false, reason: "not_found" });
+    keep(agent, {
+      "MEMORY.md": "# Memory\n- see notes/plan.md\n",
+      "notes/plan.md": `${Array.from({ length: 30 }, (_, n) => `line ${n + 1}`).join("\n")}\nkey ${SECRET}\n`,
+    });
+    keep(other, { "private.md": "Other's own notes\n" });
+    share("# Shared\n- prices: coffee 2 euros\n");
+    expect(await files.roots(t.space, agent.id)).toEqual(["memory", "shared"]);
+    const listed = await files.list(t.space, agent.id, "memory");
+    expect(listed.ok && listed.entries.map((e) => [e.path, e.kind])).toEqual([
+      ["memory/notes", "folder"],
+      ["memory/MEMORY.md", "file"],
+    ]);
+    expect(listed.ok && typeof listed.entries[1]!.modifiedAt).toBe("string");
+    // Lines from where asked, at most as many as asked, and whether it goes on.
+    expect(await files.read(t.space, agent.id, "memory/notes/plan.md", { fromLine: 29, maxLines: 2 })).toEqual({
+      ok: true,
+      path: "memory/notes/plan.md",
+      text: "line 29\nline 30",
+      fromLine: 29,
+      toLine: 30,
+      totalLines: 31,
+      more: true,
+      bytes: expect.any(Number) as unknown,
+    });
+    const last = await files.read(t.space, agent.id, "memory/notes/plan.md", { fromLine: 31 });
+    expect(last).toMatchObject({ ok: true, more: false, toLine: 31 });
+    expect(last.ok && last.text).not.toContain(SECRET);
+    // Search: both folders, redacted.
+    const found = await files.search(t.space, agent.id, "KEY");
+    expect(found.ok && found.hits.map((h) => `${h.path}:${h.line}`)).toEqual(["memory/notes/plan.md:31"]);
+    expect(JSON.stringify(found)).not.toContain(SECRET);
+    expect(await files.search(t.space, agent.id, "coffee")).toMatchObject({ ok: true, hits: [{ path: "shared/INDEX.md", line: 2 }] });
+    // Another agent's folder is not one of this agent's roots, by any path.
+    expect(await files.read(t.space, agent.id, `${other.slug}/private.md`)).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await files.read(t.space, agent.id, `memory/../${other.slug}/private.md`)).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await files.search(t.space, agent.id, "Other's own")).toMatchObject({ ok: true, hits: [] });
+  });
 });

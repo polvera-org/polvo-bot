@@ -36,6 +36,7 @@ export const SPACE_BOUND_SERVICES = [
   "sandbox",
   "bundled-agents",
   "fast-model",
+  "agent-files",
 ] as const;
 
 /** The methods of space-bound services that answer synchronously. Every other one returns a promise. */
