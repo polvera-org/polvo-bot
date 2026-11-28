@@ -136,7 +136,7 @@ turn" with Remove, and starts when the current run ends. Nothing is refused, not
 | Files a turn changed | A plain record: "Changed 3 files" and the files in plain words. No buttons, no question. A child's newest one also says where its work went (merged into its lead, or proposed there) with a link |
 | The folder's state | The status line under the message box (below). Never a card |
 | Page built | Outlined card with a flush preview band; "Live", "Waiting for your OK" or "Draft 3" as status words. It becomes the consent card while a publish waits |
-| Handed-off work | One printed row that is a link: the helper's face (working, done, failed), who asked whom, the task, how it went |
+| Handed-off work | One plain line, set in from the answer, closed by default: the helper's face (working, done, failed), its name and one line of status (its last action while it works, how it ended after). The caret opens its whole run under it, read-only, with "Open" to its own screen. No box, no strip |
 | A link, an automation's run | Sky underlined words |
 | Stopped at the spending limit | Consent card when the owner can act, else a printed note |
 | Not signed in | Printed note with a lime rule; Try again in sky |

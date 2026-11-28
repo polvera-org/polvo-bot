@@ -176,12 +176,15 @@ hand-off, which runs as the agent does in a chat, with its own approval setting.
 
 The call screen shows the agent, the transcript, what it puts on screen and the work it started.
 
-When a hand-off hands its work on to another agent, the call screen shows one row per agent still
-working on it, under the hand-offs: its avatar, its name and the first line of what it was asked.
-The arrow at the end opens the whole message (up to 2,000 characters) in a scrolling area, and
-closes it again. A row goes when that agent finishes or the hand-off ends. The message is read by
-the app from the hand-off's run, for your screen only: it is not sent to the voice model or to
-ElevenLabs.
+When a hand-off hands its work on to another agent, the call screen shows one row for that agent
+under the hand-off, closed: its avatar, its name and one line of status. While it works the line is
+the last thing it did; after, how it ended (done, didn't work, or stopped). The arrow opens its
+whole run under the row, read-only, starting with what it was asked, with an **Open** link to its
+own screen when you called from a chat. A finished row stays for one minute of you looking at the call screen (time on another
+page or in a hidden tab does not count, and an open row stays until you close it), then leaves.
+Each such agent also has the same row in the transcript, where it started, for the rest of the
+call. These rows are read by the app from the runs, for your screen only: they are not sent to the
+voice model or to ElevenLabs, and they are not part of the call's transcript in the chat.
 
 At the bottom:
 
