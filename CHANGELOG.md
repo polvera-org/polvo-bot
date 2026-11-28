@@ -5,8 +5,9 @@
 ### Voice: dictation and calls with an agent (new, off by default)
 
 - **The Voice calls plugin** (`elevenlabs`), off until you switch it on, with your ElevenLabs API
-  key. Tested against a fake ElevenLabs only; no real call has been made yet.
-  [docs/voice.md](docs/voice.md)
+  key. The owner's first real calls (2026-11-27 and 28) worked for dictation, connecting, turns,
+  hand-offs, `show_page`, the hang-up card, microphone mute, interrupting and web search; the rest
+  ran against a fake ElevenLabs only. [docs/voice.md](docs/voice.md)
 - **Dictation.** The message box's microphone records, and when you stop, the words land in the box
   for you to edit and send. One upload per recording, language detected, up to 10 MB or 5 minutes;
   the audio is not stored. `GET`/`POST /api/dictation`. Without the plugin the button says so and
@@ -16,20 +17,42 @@
   `FastModel` service on your OpenRouter key) answers, puts pages and links on screen, looks things
   up with the agent's `read` tools, and hands real work to the agent's own harness (`ask_agent`) as
   a run under the call. Approvals from that work show on the call screen. Hang-up posts the
-  transcript in the chat as a call card with a short summary of the call written by the fast
-  model, and the agent reads the summary (not the transcript) with your next message there. A
-  call too short to summarise, or whose summary could not be written, carries its transcript, cut
-  to 4,000 characters.
-  A **Calls with <agent>** list in the chat's menu; deleting a call. `/api/calls` routes.
+  transcript in the chat as a call card ("The summary", below). A **Calls with <agent>** list in the chat's menu; deleting a call. `/api/calls` routes.
   This is the one place Polvo runs a model turn itself.
+- **The call goes on across the app.** Move to another chat, Settings or any page and keep
+  talking. Away from the call screen a **call bar** (top of the side list; on a phone, the first row
+  of the window) shows the agent, the status and the time, with the two mutes and Hang up, and says
+  **Needs your OK** or **New on the call screen** when something waits there. One call per browser
+  tab. A call ends on a reload, closing the tab, switching space or signing out (sign-out waits at
+  most 2 s for the hang-up). A call starts only from a press on Call: opening a call's address by a
+  link, Back or a reload shows **No call going**. The message box's microphone is unavailable
+  during a call, and a dictation already recording when a call starts is cancelled.
+- **Mute the agent's voice**: a second switch beside the microphone's, on the call screen and the
+  bar. The voice goes silent in that tab; the call and the captions go on. ElevenLabs still speaks,
+  so it costs the same.
 - **The agent knows what is on your screen**: whether the call screen is in front or you are
   elsewhere in the app (the page's name only, never its contents), the call screen's card titles
-  and the one in front. `PUT /api/calls/:id/screen`, 30 a minute per call, kept in the live call's
-  memory only. The app's side that sends it comes in a later change.
+  and the one in front. The app sends it on each change, at most every 2.5 s
+  (`PUT /api/calls/:id/screen`, 30 a minute per call, 8 KB); kept in the live call's memory only,
+  each name redacted and fenced in the talker's prompt.
 - **The agent can stay quiet.** Ask for quiet and it stops: ElevenLabs' turn after 30 seconds of
   silence (`turn_timeout: 30` on the ElevenLabs agent, its most) is answered with its `skip_turn`
   tool or an empty reply, without a model call and without a `...` line in the transcript, unless
-  handed-off work has news. Existing ElevenLabs agents are updated at their next call.
+  a hand-off finished or an approval waits. Existing ElevenLabs agents are updated at their next
+  call; that ElevenLabs accepts the new settings is not yet confirmed.
+- **The summary.** At hang-up the fast model summarises the call (spend `voice`), told to keep who
+  said what. The card shows it and appears once it is written (up to 20 s); the agent reads the
+  summary, not the transcript, with your next message, and is told to confirm anything not
+  attributed to your own lines. A message sent right after a hang-up waits for the write-up
+  ("Writing up the call…", at most 25 s). A short call, a failed summary or a call ended at
+  shutdown carries the end of its transcript, up to 4,000 characters. Calls cut off by a restart
+  are written up once the server listens.
+- **Keys.** The check passes with an OpenRouter key granted to some agents only, and says "found for
+  some agents only". Calling an agent with no key it may use is refused before anything starts:
+  409 `no_key`, "The OpenRouter key under Keys & logins is not granted to this agent. ..." (or "No
+  OpenRouter key is set. ..." when there is none). A call's web search (and any web tool) finds a
+  key granted to the agent on the call, as its runs do; it used to try only the space's and the
+  server's keys.
 - **Setup:** API key, **Set up** (a voice key Polvo makes and stores on ElevenLabs as a workspace
   secret; Polvo keeps only its hash), **Check**, then **Calls on**. **Regenerate key** revokes the
   old key; switching the plugin off only pauses it.
@@ -63,12 +86,11 @@
   ([packages/db](packages/db/README.md#running-migrations)).
 - New dependency: `@elevenlabs/client` 1.38.0 (MIT) in the web app. `POLVO_ELEVENLABS_API_BASE`
   points the plugin at a fake ElevenLabs, for development and tests only.
-- **Not yet tested against real ElevenLabs:** the conversation id matching the call, Funnel
-  reachability, the 15-second first-word limit, the screen tools, and more:
-  [the list](docs/voice.md#not-yet-tested-against-real-elevenlabs). Known gaps: approvals from a
-  hand-off's own helpers do not reach the call screen.
-- A call's web search (and any web tool) finds a search key granted only to the agent on the call,
-  as its runs do; it used to try only the space's and the server's keys.
+- **Not yet tested against real ElevenLabs:** the agent update for staying quiet and the silence
+  replies, muting the agent's voice, the 15-second first-word limit, the rest of the call-anywhere
+  work, and more: [the list](docs/voice.md#not-yet-tested-against-real-elevenlabs). Known gaps:
+  approvals from a run the hand-off handed on do not reach the call screen or bar; Portrait is
+  drawn only in the editor and on the call screen (#85).
 
 ### Each harness run in a Sandcrab sandbox of its own (new, opt-in, Linux)
 
