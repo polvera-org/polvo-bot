@@ -11,6 +11,12 @@ import { isRecord } from "@polvo/base";
 import type { FastModelTool } from "@polvo/kernel";
 
 export const ASK_AGENT = "ask_agent";
+/**
+ * ElevenLabs' system tool for staying quiet: a function call by this name makes the agent say
+ * nothing until the owner speaks. Never offered to the fast model: the talker calls it itself, in
+ * code, on a turn of silence (`silence.ts`).
+ */
+export const SKIP_TURN = "skip_turn";
 
 const obj = (required: string[], properties: Record<string, unknown>) => ({
   type: "object",

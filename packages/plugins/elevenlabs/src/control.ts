@@ -7,10 +7,12 @@
 // registers one when the owner starts a call and ends it on hang-up. `respond` hands a live call's
 // request to the talker (`src/talker/`), found by the request's conversation id (the header, never
 // the body); a conversation that is not live gets null (the route's 404). The call screen follows
-// the call through `events`, and hand-offs report back through `reportTask`. At the hang-up the
-// routes `hangUp`: the call's transcript is then all stored, for them to post (plan §7).
+// the call through `events`, hand-offs report back through `reportTask`, and the web app says
+// what is on the owner's screen through `setScreen` (kept in memory, gone when the call ends). At
+// the hang-up the routes `hangUp`: the call's transcript is then all stored, for them to post
+// (plan §7).
 import { serviceKey, type SpaceRef, type VoiceControlService } from "@polvo/kernel";
-import type { CallEvent, CallTaskState } from "@polvo/shared";
+import type { CallEvent, CallScreen, CallTaskState } from "@polvo/shared";
 
 import { ensureAgent, removeAgent, type EnsuredAgent } from "./agents.js";
 import { callsLock, callsOn, reachedLine } from "./check.js";
@@ -19,7 +21,16 @@ import { ElevenLabsError } from "./errors.js";
 import { agentKeyReady, fastModelStatus, hasApiKey, scopeOf, withApi, type LiveCall, type PluginState } from "./scope.js";
 import { DATA, readCheck, readKey, readReachedAt, readSecret } from "./store.js";
 import { settleTranscript } from "./talker/call.js";
-import { answerTurn, createCallState, endCallState, listen, readToolsOf, reportTask, type CallState } from "./talker/index.js";
+import {
+  answerTurn,
+  createCallState,
+  endCallState,
+  listen,
+  readToolsOf,
+  reportScreen,
+  reportTask,
+  type CallState,
+} from "./talker/index.js";
 
 /** At most this many pages of voices (100 each) for the picker. */
 export const VOICE_PAGES = 5;
@@ -107,6 +118,12 @@ export interface ElevenLabsControlService extends VoiceControlService {
     conversationId: string,
     task: { id: string; title: string; state: CallTaskState; result?: string },
   ): boolean;
+  /**
+   * What the owner's screen shows now, as the web app reports it (`PUT /api/calls/:id/screen`):
+   * the next turn's prompt says it. It replaces the last report, lives in the call's memory only
+   * and is gone when the call ends. False when the call is not live.
+   */
+  setScreen(space: SpaceRef, conversationId: string, screen: CallScreen): boolean;
 }
 
 export const ElevenLabsControl = serviceKey<ElevenLabsControlService>("elevenlabs-control");
@@ -259,6 +276,13 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
       const call = callOf(space, conversationId);
       if (!call) return false;
       reportTask(call, task);
+      return true;
+    },
+    setScreen(space, conversationId, screen) {
+      scopeOf(state, space);
+      const call = callOf(space, conversationId);
+      if (!call) return false;
+      reportScreen(call, screen);
       return true;
     },
   };

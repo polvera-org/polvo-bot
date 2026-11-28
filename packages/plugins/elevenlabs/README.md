@@ -127,6 +127,10 @@ and its name (`Polvo: <agent name>`):
 - `request_headers`: `X-Conversation-Id: { variable_name: "system__conversation_id" }`;
 - `backup_llm_config.preference: "disabled"`, `cascade_timeout_seconds: 15`;
 - `turn.soft_timeout_config.timeout_seconds: -1` (no spoken filler);
+- `turn.turn_timeout: 30` (`TURN_TIMEOUT_SECONDS`): ElevenLabs asks for a turn after that much
+  silence, with `...` as the owner's words; 30 is its most, and it cannot be switched off;
+- `prompt.built_in_tools.skip_turn` (`SKIP_TURN_TOOL`, the shape of ElevenLabs' docs): the system
+  tool the talker calls to stay quiet;
 - `platform_settings.auth.enable_auth: true`;
 - every override off: `custom_llm_extra_body`, webhook client data, and the
   `conversation_config_override` fields named in the code, all `false`;
@@ -145,13 +149,16 @@ for the prompt, and the call session (`sessionId`) with the owner who placed it 
 transcript. `respond` hands a live call's request to the talker and notes the time
 (`LiveCall.lastTurnAt`, which the calls routes' reaper reads); anything else gets null (the
 route's 404). The call is the route's `X-Conversation-Id`, never anything in the body.
+`setScreen(space, conversationId, screen)` keeps the web app's latest report of the owner's
+screen (`CallScreen` in `@polvo/shared`, from `PUT /api/calls/:id/screen`) on the live call, in
+memory only; it is dropped when the call ends, and false comes back for a call that is not live.
 
 ### The talker
 
 Ported from the spike's `apps/brain`. One file per job in `src/talker/`: `convert` (the Responses
 request to chat messages), `stream` (the Responses event stream back), `tools`, `prompt`,
 `rounds` and `turn` (one turn), `guard` (the slow model), `call` (what a live call keeps), `lines`
-(what it says itself).
+(what it says itself), `silence` (turns of silence).
 
 - **What it may do is fixed in code**: speak, call the screen tools (`show_page`, `show_sources`,
   `close_card`) and `ask_agent({ title, brief })`. The request's own `tools` are not offered. A
@@ -163,6 +170,21 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   call's `chatSummary`, passed through the host's redactor. Only the newest `MAX_INPUT_CHARS`
   (48 000) characters of the conversation go with it, the oldest dropped first (a tool call stays
   with its result), with one line saying earlier talk was left out.
+- **The owner's screen**: once the app reported it (`setScreen`), each turn's note starts with
+  `screenBlock`: whether the owner is on the call screen or elsewhere (the area and the page's
+  name), the cards in order with their kinds, and the one in front. Every name is one line,
+  control characters removed, capped, inside a nonce-fenced data block (`dataFence`); the block is
+  at most `MAX_SCREEN_BLOCK_CHARS` (1,500), the oldest cards left out first, never the one in
+  front. The plugin keeps no record of its own of the cards (the screen tools run in the page),
+  so before a report there is no block.
+- **Turns of silence** (`silence.ts`): a request whose last user item is exactly `...` (or `…`)
+  is ElevenLabs asking after `turn_timeout` seconds of silence, not the owner speaking. No model
+  call: with news waiting (a finished hand-off or an approval not yet told) it is handled as the
+  `[[polvo-done]]` nudge; otherwise `skip_turn` is handed back as a function call (reason
+  `nothing new to say`) when the request's `tools` offer it, else the response is empty
+  (`response.created`, `response.in_progress`, `response.completed` with no output). A request
+  coming back with `skip_turn`'s output gets the empty response. `...` lines and `skip_turn`
+  calls are left out of the model's input and the transcript.
 - **The model** is the host's `FastModel` (the `fastModel` option replaces it in tests), with the
   `model`, `reasoning` and `fallbackModel` settings, the agent's id and `ref`
   `call:<conversation id>:<turn key>`. Up to four model calls per turn (`MAX_ROUNDS`).
@@ -178,7 +200,7 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   model reads it as nobody speaking.
 - **The transcript** (`transcript.ts`) is written here, not by the page, so the page cannot
   forge it. Each request's user items not seen before are the owner's lines (ElevenLabs' final
-  speech-to-text; the `[[polvo-done]]` nudge is skipped), and what the talker streamed in an
+  speech-to-text; the `[[polvo-done]]` nudge and ElevenLabs' `...` are skipped), and what the talker streamed in an
   attempt is the agent's line, written when the attempt ends. One message per line in the call
   session, key `call:<session id>:line:<n>`, queued per call so the order holds, cut at
   `MAX_LINE_CHARS` (4000). A retried turn adds no owner line. An interrupted reply is written as

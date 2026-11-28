@@ -704,7 +704,8 @@ does not say who pressed it), `voice.key_used` once per key and conversation per
   keys count per client address, accepted ones per key. Behind a Funnel every caller can arrive from
   the same address, so strangers share their bucket with each other, never with ElevenLabs' good
   key. Over the limit: 429 with `retry-after`.
-- Dictation: 20 recordings a minute per account, 10 MB each. Calls: 2 live per space.
+- Dictation: 20 recordings a minute per account, 10 MB each. Calls: 2 live per space. Screen
+  reports (`PUT /api/calls/:id/screen`): 30 a minute per call, 8 KB each.
 
 ### What the talker may do
 
@@ -758,6 +759,26 @@ A fence lowers the odds that a model obeys injected text; it does not stop it. S
 
 The real bound on what a call can cause is the called agent's own **Work without asking** switch.
 
+### What is on your screen
+
+While a call is live the app reports what you see (`PUT /api/calls/:id/screen`): whether the call
+screen is in front, the area of the app and the name of the page you are on, the call screen's
+card titles and kinds, and the card in front. Only the owner who placed the call can send it, for
+that live call. Never a page's contents. The report is a strict schema (a closed list of areas and
+card kinds, at most 12 cards, names capped at 80 and 120 characters), kept in the live call's
+memory only: not stored, not logged, dropped at the hang-up. Each turn's prompt says it in a block
+of at most 1,500 characters, with every name on one line inside a nonce-fenced data block that
+calls them names, not instructions. A card title can come from text the agent showed, so a page it
+read could put words there; the fence lowers the odds the model obeys them, as for hand-off
+results.
+
+### Turns of silence
+
+After 30 seconds of silence ElevenLabs asks for a turn with `...` as the owner's words. Polvo does
+not treat that as speech: no line in the transcript, no model call, and it never becomes the
+owner's words quoted in a hand-off. It answers with silence (ElevenLabs' `skip_turn`, or an empty
+reply), or reports finished work as the page's nudge does.
+
 ### Web search on a call
 
 A call's lookups leave the machine as a run's do: `search_web` sends a query the model chose to
@@ -796,8 +817,9 @@ fixed one-line prompt. The agent's instructions are not sent there. What ElevenL
 for how long, is ElevenLabs' policy and your account's settings.
 
 Sent to **OpenRouter**, on each turn: the talker's prompt (fixed rules, the agent's name, its
-instructions, the summary of the chat the call came from), the conversation so far, and tool
-results. Everything outgoing passes the secret redactor first.
+instructions, the summary of the chat the call came from), the conversation so far, tool results,
+and what the app reported of your screen (the call screen's card titles and kinds, and the name and
+area of the page you are on). Everything outgoing passes the secret redactor first.
 
 Not deleted with a space or when the plugin is switched off: the ElevenLabs agents and the secret
 on your ElevenLabs account.

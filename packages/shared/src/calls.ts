@@ -253,3 +253,72 @@ export const callDetailSchema = callSummarySchema.extend({
   tasks: z.array(callTaskSchema),
 });
 export type CallDetailDto = z.infer<typeof callDetailSchema>;
+
+// --- what is on the owner's screen (issue #64, round 2): `PUT /api/calls/:id/screen` ----------
+//
+// The web app tells the talker what the owner sees while a call is live: whether the call screen
+// is in front, which area of the app they are in and its name (never what the page holds), the
+// cards on the call screen in order, and which one is in front. The server keeps the latest report
+// in the live call's memory only: never stored, never logged, gone at the hang-up. Each turn's
+// prompt then says it in a few lines, with every name the app sent fenced as data.
+
+/** The app's areas, as its routes are split (`apps/web/src/routes/<area>/`); `home` is `/`. */
+export const CALL_SCREEN_AREAS = [
+  "home",
+  "chat",
+  "call",
+  "agents",
+  "team",
+  "office",
+  "review",
+  "automations",
+  "pages",
+  "skills",
+  "plugins",
+  "market",
+  "settings",
+  "other",
+] as const;
+export type CallScreenArea = (typeof CALL_SCREEN_AREAS)[number];
+
+/** The kinds of card the screen tools put up: `show_page` and `show_sources`. */
+export const CALL_CARD_KINDS = ["page", "sources"] as const;
+export type CallCardKind = (typeof CALL_CARD_KINDS)[number];
+
+/** The most cards one report lists. */
+export const MAX_CALL_SCREEN_CARDS = 12;
+/** The longest page name, card title and card id a report may carry, in characters. */
+export const MAX_CALL_SCREEN_LABEL = 80;
+export const MAX_CALL_CARD_TITLE = 120;
+export const MAX_CALL_CARD_ID = 64;
+/** The largest report body the route reads, in bytes. A full report is well under it. */
+export const MAX_CALL_SCREEN_BYTES = 8 * 1024;
+/**
+ * Reports one call may send per minute. Send on a change (a card shown or closed, another card in
+ * front, the owner moving to another page or back), not on a timer.
+ */
+export const CALL_SCREEN_REPORTS_PER_MINUTE = 30;
+
+export const callScreenCardSchema = z.strictObject({
+  id: z.string().min(1).max(MAX_CALL_CARD_ID),
+  kind: z.enum(CALL_CARD_KINDS),
+  title: z.string().max(MAX_CALL_CARD_TITLE),
+});
+export type CallScreenCard = z.infer<typeof callScreenCardSchema>;
+
+/**
+ * `PUT /api/calls/:id/screen` (204): what the owner sees now. `onCallScreen`: the call screen is
+ * the page in front. `page`: where they are, by area and the name the top bar shows ("Chat with
+ * Scout", "Tasks"), never the page's contents. `cards`: the call screen's cards in the order they
+ * came. `focusedCardId`: the card in front, or null; an id not among `cards` counts as none.
+ */
+export const callScreenSchema = z.strictObject({
+  onCallScreen: z.boolean(),
+  page: z.strictObject({
+    area: z.enum(CALL_SCREEN_AREAS),
+    label: z.string().max(MAX_CALL_SCREEN_LABEL),
+  }),
+  cards: z.array(callScreenCardSchema).max(MAX_CALL_SCREEN_CARDS),
+  focusedCardId: z.string().min(1).max(MAX_CALL_CARD_ID).nullable(),
+});
+export type CallScreen = z.infer<typeof callScreenSchema>;

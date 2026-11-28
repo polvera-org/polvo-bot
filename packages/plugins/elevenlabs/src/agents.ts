@@ -3,7 +3,8 @@
 // conversation id in a header, sign-in required, no backup model, no spoken filler, no overrides
 // (§4, §6). The real prompt is built by the talker for each call; ElevenLabs holds one fixed line.
 // The screen tools are set on it as client tools: the talker hands them back to ElevenLabs, which
-// runs them in the page (`src/talker/tools.ts`).
+// runs them in the page (`src/talker/tools.ts`). ElevenLabs' `skip_turn` system tool is on too, so
+// the talker can answer a turn of silence with silence (`src/talker/silence.ts`).
 //
 // `ensureAgent` creates the agent the first time and sends it again only when what it would send
 // changed (its fingerprint): a new voice, a new voice address, a new secret. The map from Polvo
@@ -14,7 +15,7 @@ import type { AgentBody } from "./client.js";
 import { ElevenLabsError, upstreamStatus } from "./errors.js";
 import { voiceOf, withApi, type PluginState, type Scope } from "./scope.js";
 import { readAgents, readSecret, writeAgent } from "./store.js";
-import { screenClientTools } from "./talker/tools.js";
+import { SKIP_TURN, screenClientTools } from "./talker/tools.js";
 
 /** The prompt ElevenLabs holds. Never used: Polvo's route answers every turn with its own. */
 export const AGENT_PROMPT = "You are a voice for an agent in Polvo. Polvo writes every reply.";
@@ -22,6 +23,21 @@ export const AGENT_PROMPT = "You are a voice for an agent in Polvo. Polvo writes
 export const CUSTOM_LLM_MODEL = "polvo-voice";
 /** ElevenLabs drops and retries a turn whose first words take longer (its maximum). */
 export const CASCADE_TIMEOUT_SECONDS = 15;
+/**
+ * Seconds of silence before ElevenLabs asks for a turn anyway, with `...` as the owner's words
+ * (`turn.turn_timeout`: 1 to 30, default 7, cannot be switched off). Its maximum: an owner who asked
+ * for quiet is asked as rarely as ElevenLabs allows, and the talker answers such a turn with silence
+ * unless there is news.
+ */
+export const TURN_TIMEOUT_SECONDS = 30;
+
+/** ElevenLabs' `skip_turn` system tool, in the shape its docs give for the agent's prompt config. */
+export const SKIP_TURN_TOOL = {
+  type: "system",
+  name: SKIP_TURN,
+  description: "",
+  params: { system_tool_type: SKIP_TURN },
+};
 
 /** The whole agent as ElevenLabs is sent it, on create and on every update. */
 export function agentBody(o: { name: string; voiceUrl: string; secretId: string; voiceId: string }): AgentBody {
@@ -43,10 +59,11 @@ export function agentBody(o: { name: string; voiceUrl: string; secretId: string;
           backup_llm_config: { preference: "disabled" },
           cascade_timeout_seconds: CASCADE_TIMEOUT_SECONDS,
           tools: screenClientTools(),
+          built_in_tools: { [SKIP_TURN]: SKIP_TURN_TOOL },
         },
       },
       tts: { voice_id: o.voiceId },
-      turn: { soft_timeout_config: { timeout_seconds: -1 } },
+      turn: { turn_timeout: TURN_TIMEOUT_SECONDS, soft_timeout_config: { timeout_seconds: -1 } },
     },
     platform_settings: {
       auth: { enable_auth: true },

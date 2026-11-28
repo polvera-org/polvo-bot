@@ -18,6 +18,7 @@ export {
   endCallState,
   listen,
   reportApproval,
+  reportScreen,
   reportTask,
   turnKeyOf,
   type CallApproval,
@@ -29,10 +30,13 @@ export {
   MAX_INPUT_CHARS,
   POLVO_DONE,
   POLVO_DONE_SAID,
+  SILENCE_TEXTS,
   capMessages,
   inputOf,
+  isSilenceText,
   toMessages,
 } from "./convert.js";
+export { SKIP_TURN_REASON, answerSilence, offersSkipTurn, silenceOf } from "./silence.js";
 export { dataFence } from "./fence.js";
 export { SLOW_MODEL_LINE, SLOW_MODEL_MS, startSlowGuard } from "./guard.js";
 export {
@@ -43,7 +47,13 @@ export {
   NO_MODEL_LINE,
 } from "./lines.js";
 export { DEFAULT_MODEL, modelSettings, type ModelSettings } from "./model.js";
-export { VOICE_RULES, systemPrompt, type PromptParts } from "./prompt.js";
+export {
+  MAX_SCREEN_BLOCK_CHARS,
+  VOICE_RULES,
+  screenBlock,
+  systemPrompt,
+  type PromptParts,
+} from "./prompt.js";
 export {
   LAST_TOOL_ROUND_NOTE,
   MAX_OWNER_WORDS_CHARS,
@@ -58,6 +68,7 @@ export {
   ASK_AGENT,
   ASK_AGENT_TOOL,
   SCREEN_TOOLS,
+  SKIP_TURN,
   TALKER_NAMES,
   TALKER_TOOLS,
   routeOf,

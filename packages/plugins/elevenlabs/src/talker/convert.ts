@@ -5,7 +5,9 @@
 // its tools are fixed by Polvo, so the body's are not read.
 //
 // `input` becomes chat messages for the fast model. Anything not recognised is skipped. The model
-// refuses a tool result without its call, or a call without a result, so both are mended.
+// refuses a tool result without its call, or a call without a result, so both are mended. Turns of
+// silence are left out: ElevenLabs' `...` (the owner said nothing for a while) and the talker's
+// `skip_turn` calls that answered them (`silence.ts`). The model was never asked about them.
 //
 // ElevenLabs sends the whole conversation on every turn, so a long call (or a hostile body, up to
 // the route's 1 MiB) would grow every turn's cost and first-word time without bound. Only the
@@ -14,10 +16,21 @@
 import { isRecord } from "@polvo/base";
 import type { FastModelMessage, FastModelToolCall } from "@polvo/kernel";
 
+import { SKIP_TURN } from "./tools.js";
+
 /** What the page sends as a user message when handed-off work came back and the agent is quiet. */
 export const POLVO_DONE = "[[polvo-done]]";
 /** What the model reads in its place: nobody spoke. */
 export const POLVO_DONE_SAID = "(no words from the owner: news about work you handed off just came in)";
+
+/**
+ * What ElevenLabs sends as the owner's words when they said nothing for `turn_timeout` seconds:
+ * `...`, or the one-character ellipsis. Only the whole message, trimmed, is silence.
+ */
+export const SILENCE_TEXTS: readonly string[] = ["...", "\u2026"];
+
+/** Whether a user message's text is ElevenLabs' turn of silence, not the owner speaking. */
+export const isSilenceText = (text: string): boolean => SILENCE_TEXTS.includes(text.trim());
 
 /** The most characters of the conversation sent to the model in one turn (the prompt aside). */
 export const MAX_INPUT_CHARS = 48_000;
@@ -72,6 +85,7 @@ function messageOf(item: Item): FastModelMessage | null {
   if (typeof item.role !== "string") return null;
   const role = roleOf(item.role);
   let content = textOf(item.content);
+  if (role === "user" && isSilenceText(content)) return null;
   if (role === "user" && content.trim() === POLVO_DONE) content = POLVO_DONE_SAID;
   return content ? { role, content } : null;
 }
@@ -100,8 +114,13 @@ function mend(out: FastModelMessage[]): FastModelMessage[] {
 
 /** The Responses input as chat messages. */
 export function toMessages(items: Item[]): FastModelMessage[] {
+  const skipped = new Set(
+    items.flatMap((i) => (i.type === "function_call" && i.name === SKIP_TURN ? [str(i.call_id) || str(i.id)] : [])),
+  );
   const out: FastModelMessage[] = [];
   for (const item of items) {
+    if (item.type === "function_call" && item.name === SKIP_TURN) continue;
+    if (item.type === "function_call_output" && skipped.has(str(item.call_id))) continue;
     if (item.type === "function_call") addCall(out, item);
     else {
       const m = messageOf(item);

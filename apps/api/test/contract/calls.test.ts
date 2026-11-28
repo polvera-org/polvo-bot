@@ -26,6 +26,9 @@ import {
   type FakeElevenLabs,
 } from "@polvo/plugin-elevenlabs/testing";
 import {
+  CALL_SCREEN_REPORTS_PER_MINUTE,
+  MAX_CALL_SCREEN_BYTES,
+  MAX_CALL_SCREEN_CARDS,
   MAX_LIVE_CALLS,
   agentSchema,
   callDetailSchema,
@@ -36,7 +39,15 @@ import {
   callVoicesSchema,
   dictationRefusalSchema,
 } from "@polvo/shared";
-import type { AgentCreateInput, AgentPatch, CallEvent, CallStartInput, PluginActionResult, PluginPatchInput } from "@polvo/shared";
+import type {
+  AgentCreateInput,
+  AgentPatch,
+  CallEvent,
+  CallScreen,
+  CallStartInput,
+  PluginActionResult,
+  PluginPatchInput,
+} from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -284,6 +295,8 @@ async function startCallStack(o: {
   callReaper?: Partial<CallReaperTimings>;
   /** A fake web for `search_web`, with a fake Tavily key in the env. */
   webFetch?: (url: string | URL, init?: RequestInit) => Promise<Response>;
+  /** Where the server's log lines go, at debug level. */
+  logDestination?: Writable;
 }) {
   return startManage({
     mode: "fake",
@@ -291,7 +304,9 @@ async function startCallStack(o: {
       POLVO_VOICE_URL: FAKE_VOICE_URL,
       POLVO_VOICE_PORT: "0",
       ...(o.webFetch ? { POLVO_TAVILY_API_KEY: "tvly-fake-contract-key" } : {}),
+      ...(o.logDestination ? { POLVO_LOG_LEVEL: "debug" } : {}),
     },
+    ...(o.logDestination ? { logDestination: o.logDestination } : {}),
     voicePlugin: createElevenLabsPlugin({ apiBase: o.fake.apiBase, fastModel: o.fastModel }),
     ...(o.callReaper ? { callReaper: o.callReaper } : {}),
     ...(o.webFetch ? { webFetch: o.webFetch } : {}),
@@ -929,5 +944,173 @@ describe.skipIf(!reachable)("calls contract: the hang-up's write-up and the Call
     const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
     expect(d.session.endedAt).not.toBeNull();
     expect(d.messages.filter((msg) => msg.idempotencyKey === `call:${call.callId}:transcript`)).toHaveLength(1);
+  });
+});
+
+describe.skipIf(!reachable)("calls contract: what is on the owner's screen (PUT /api/calls/:id/screen)", () => {
+  let fake: FakeElevenLabs;
+  const fastModel = createFakeFastModel();
+  let m: Manage;
+  let web: CallClient;
+  let space: SpaceRef;
+  let agentId = "";
+  let voiceKey = "";
+  const logLines: string[] = [];
+  const control = () => m.composed.kernel.services.get(ElevenLabsControl);
+  const SCREEN: CallScreen = {
+    onCallScreen: false,
+    page: { area: "chat", label: "Chat with Scout" },
+    cards: [
+      { id: "card-1", kind: "page", title: "Trip plan for Lisbon" },
+      { id: "card-2", kind: "sources", title: "Espresso links" },
+    ],
+    focusedCardId: "card-2",
+  };
+  const put = (callId: string, body: unknown, c = m.c) =>
+    c.call("PUT", `/api/calls/${callId}/screen`, body, { "x-space-id": m.spaceId });
+  const screenNote = () =>
+    fastModel.calls.at(-1)!.messages.findLast((msg) => msg.role === "system" && msg.content?.includes("What is on the owner's screen now"))
+      ?.content ?? null;
+
+  beforeAll(async () => {
+    fake = await createFakeElevenLabs();
+    const logs = new Writable({
+      write(chunk: Buffer, _enc, done) {
+        logLines.push(chunk.toString("utf8"));
+        done();
+      },
+    });
+    m = await startCallStack({ fake, fastModel, logDestination: logs });
+    web = await m.web<CallClient>("api/calls.ts");
+    const plugins = await m.web<PluginsClient>("api/plugins.ts");
+    const agents = await m.web<AgentsClient>("api/agents.ts");
+    space = spaceRefOf((await getSpace(m.spaceId))!);
+    agentId = agentSchema.parse(await agents.createAgent({ name: "Caller", job: "Answers the phone" })).id;
+    voiceKey = await callsReady({ fake, plugins, apiKey: fake.addKey() });
+  });
+  afterAll(async () => {
+    await m?.stop();
+    await fake?.close();
+  });
+
+  it("204: the next turn's prompt says where the owner is and what is on the call screen; nothing is logged or stored", async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    const talk = createFakeConversation({ send: overHttp({ url: m.voice!, key: voiceKey, conversationId: call.conversationId }) });
+    fastModel.push({ text: "Hi." });
+    await talk.say("Hi");
+    expect(screenNote()).toBeNull();
+
+    const res = await put(call.callId, SCREEN);
+    expect(res.status).toBe(204);
+    expect(res.text).toBe("");
+    fastModel.push({ text: "That one is the links." });
+    await talk.say("What is this one?");
+    const note = screenNote()!;
+    expect(note).toContain("The owner is elsewhere in the app (the chat area)");
+    expect(note).toContain("Page: Chat with Scout");
+    expect(note).toContain("Card 1 (a page): Trip plan for Lisbon");
+    expect(note).toContain("Card 2 is in front.");
+
+    // Back on the call screen with the screen cleared: the next report replaces it.
+    expect((await put(call.callId, { ...SCREEN, onCallScreen: true, cards: [], focusedCardId: null })).status).toBe(204);
+    fastModel.push({ text: "Sure." });
+    await talk.say("And now?");
+    expect(screenNote()).toContain("The owner is looking at the call screen.\nNothing is on the call screen.");
+
+    await web.endCall(call.callId);
+    // Gone at the hang-up: the call is not live, so a late report is a 404.
+    expect((await put(call.callId, SCREEN)).status).toBe(404);
+    expect(control().setScreen(space, call.conversationId, SCREEN)).toBe(false);
+    const logged = logLines.join("");
+    expect(logged).not.toContain("Trip plan for Lisbon");
+    expect(logged).not.toContain("Chat with Scout");
+    const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+    expect(JSON.stringify(d)).not.toContain("Trip plan for Lisbon");
+  });
+
+  it("401 without a session; 404 for a call that does not exist or that someone else placed", async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    try {
+      const signedOut = await fetch(new URL(`/api/calls/${call.callId}/screen`, m.api), {
+        method: "PUT",
+        headers: { "x-space-id": m.spaceId, "content-type": "application/json" },
+        body: JSON.stringify(SCREEN),
+      });
+      expect(signedOut.status).toBe(401);
+
+      const missing = await put("00000000-0000-4000-8000-000000000000", SCREEN);
+      expect(missing.status).toBe(404);
+      expect(errorBody.parse(missing.json).error.message).toBe("That call was not found.");
+
+      const otherId = await createTestUser({ name: "Screen member", email: "screen-member@test.invalid" });
+      const authCtx = await m.composed.auth.$context;
+      await authCtx.internalAdapter.linkAccount({
+        userId: otherId,
+        providerId: "credential",
+        accountId: otherId,
+        password: await authCtx.password.hash("correct horse battery"),
+      });
+      await addMember({ spaceId: m.spaceId, userId: otherId, role: "member" });
+      const other = new Client(m.api);
+      expect((await other.post("/api/auth/sign-in", { email: "screen-member@test.invalid", password: "correct horse battery" })).status).toBe(200);
+      const theirs = await put(call.callId, SCREEN, other);
+      expect(theirs.status).toBe(404);
+      expect(errorBody.parse(theirs.json).error.message).toBe("That call was not found.");
+    } finally {
+      await web.endCall(call.callId);
+    }
+  });
+
+  it("400 for a report out of shape (an unknown area or kind, a field too many, too many cards, a title too long); 413 over the size cap", async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    try {
+      const card = (n: number) => ({ id: `card-${n}`, kind: "page", title: `Card ${n}` });
+      const bad: unknown[] = [
+        { ...SCREEN, page: { area: "kitchen", label: "Kitchen" } },
+        { ...SCREEN, cards: [{ id: "c", kind: "video", title: "Clip" }], focusedCardId: null },
+        { ...SCREEN, contents: "the page's text" },
+        { ...SCREEN, page: { ...SCREEN.page, html: "<p>hi</p>" } },
+        { ...SCREEN, cards: Array.from({ length: MAX_CALL_SCREEN_CARDS + 1 }, (_, n) => card(n)) },
+        { ...SCREEN, cards: [{ ...card(1), title: "x".repeat(121) }] },
+        { ...SCREEN, page: { ...SCREEN.page, label: "x".repeat(81) } },
+        { ...SCREEN, cards: [{ ...card(1), id: "x".repeat(65) }] },
+        { ...SCREEN, focusedCardId: "" },
+        { onCallScreen: true },
+      ];
+      for (const body of bad) {
+        const res = await put(call.callId, body);
+        expect(res.status, JSON.stringify(body).slice(0, 80)).toBe(400);
+        expect(errorBody.parse(res.json).error.code).toBe("validation_error");
+      }
+      const tooBig = await put(call.callId, { ...SCREEN, padding: "x".repeat(MAX_CALL_SCREEN_BYTES) });
+      expect(tooBig.status).toBe(413);
+      // The largest report the schema takes is well inside the cap.
+      const full: CallScreen = {
+        onCallScreen: false,
+        page: { area: "settings", label: "x".repeat(80) },
+        cards: Array.from({ length: MAX_CALL_SCREEN_CARDS }, (_, n) => ({ id: `${n}`.padEnd(64, "i"), kind: "sources", title: "t".repeat(120) })),
+        focusedCardId: "0".padEnd(64, "i"),
+      };
+      expect(JSON.stringify(full).length).toBeLessThan(MAX_CALL_SCREEN_BYTES);
+      expect((await put(call.callId, full)).status).toBe(204);
+    } finally {
+      await web.endCall(call.callId);
+    }
+  });
+
+  it(`429 after ${CALL_SCREEN_REPORTS_PER_MINUTE} reports in a minute from one call, with Retry-After; another call is not slowed`, async () => {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    const second = callStartSchema.parse(await web.startCall({ agentId }));
+    try {
+      for (let i = 0; i < CALL_SCREEN_REPORTS_PER_MINUTE; i++) expect((await put(call.callId, SCREEN)).status).toBe(204);
+      const limited = await put(call.callId, SCREEN);
+      expect(limited.status).toBe(429);
+      expect(errorBody.parse(limited.json).error.code).toBe("rate_limited");
+      expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect((await put(second.callId, SCREEN)).status).toBe(204);
+    } finally {
+      await web.endCall(call.callId);
+      await web.endCall(second.callId);
+    }
   });
 });

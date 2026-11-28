@@ -1,7 +1,7 @@
 // A call's transcript, written by the talker into the call session as the call runs (voice calls
 // plan §7): the owner's words from each request, the agent's from what it streamed, one message per
 // line with the key `call:<session>:line:<n>`, in order, nothing twice for a retried turn, and no
-// line for the page's `[[polvo-done]]` nudge. The kernel's fake sessions record the messages.
+// line for the page's `[[polvo-done]]` nudge or ElevenLabs' `...` after a silence. The kernel's fake sessions record the messages.
 import { createFakeFastModel, type FakeFastModel } from "@polvo/kernel/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -74,6 +74,21 @@ describe("the call's transcript", () => {
     expect(written.map((l) => l.author.kind)).toEqual(["agent", "owner", "agent"]);
     expect(written[1]!.text).toHaveLength(MAX_LINE_CHARS);
     expect(written[1]!.text.startsWith("word word")).toBe(true);
+  });
+
+  it("writes no line for ElevenLabs' `...` after a silence, and none for the silent reply", async () => {
+    const fake = await live();
+    fake.push({ text: "Sure." });
+    const talk = conversation(env, CONV);
+    await talk.say("Stay quiet for a bit");
+    await talk.say("...");
+    await talk.say("\u2026");
+    const written = await lines();
+    expect(written.map((l) => [l.author.kind, l.text])).toEqual([
+      ["owner", "Stay quiet for a bit"],
+      ["agent", "Sure."],
+    ]);
+    expect(fake.calls).toHaveLength(1);
   });
 
   it("writes nothing for a call registered without a session", async () => {

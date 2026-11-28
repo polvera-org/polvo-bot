@@ -130,6 +130,30 @@ describe("ElevenLabsControl", () => {
     expect(await env.control.hangUp(env.host.space, "conv_gone")).toBe(false);
   });
 
+  it("keeps the screen a live call reports, in memory, and forgets it when the call ends", async () => {
+    env = await setup();
+    const other = await env.host.openSpace();
+    const screen = {
+      onCallScreen: true,
+      page: { area: "call" as const, label: "Call with Ori" },
+      cards: [{ id: "c1", kind: "page" as const, title: "Trip plan" }],
+      focusedCardId: "c1",
+    };
+    expect(env.control.setScreen(env.host.space, "conv_1", screen)).toBe(false);
+    env.control.registerCall(env.host.space, { conversationId: "conv_1", agentId: "agent-1" });
+    expect(env.control.setScreen(env.host.space, "conv_1", screen)).toBe(true);
+    // Another space's call of the same id is not this one.
+    expect(env.control.setScreen(other, "conv_1", screen)).toBe(false);
+    // Nothing of it is stored.
+    expect(JSON.stringify(env.data())).not.toContain("Trip plan");
+    expect(env.control.endCall(env.host.space, "conv_1")).toBe(true);
+    expect(env.control.setScreen(env.host.space, "conv_1", screen)).toBe(false);
+
+    // A space where the plugin is off refuses, as the other methods do.
+    await env.host.kernel.disable(other.id, "elevenlabs");
+    expect(() => env.control.setScreen(other, "conv_1", screen)).toThrow(/Switch on/);
+  });
+
   it("records when ElevenLabs reached Polvo, storing it at most once a minute", async () => {
     env = await setup();
     const t0 = new Date("2026-11-27T10:00:00.000Z");
