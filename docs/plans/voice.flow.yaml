@@ -211,7 +211,7 @@ steps:
     title: "Full-review fixes: a hand-off's brief reaches the harness marked as written by the voice model and fenced (SF-4); the chat card is posted before the transcript so a failed write-up is retried (SF-5); the notes worth closing"
     depends_on: ["review"]
     artifacts: ["packages/plugins/elevenlabs/src/hand-off.ts", "packages/plugins/elevenlabs/src/talker/prompt.ts", "apps/api/src/call-write-up.ts", "packages/engine/src/runs/carried.ts"]
-    status: doing
+    status: done
 
   - id: docs
     phase: document
@@ -219,4 +219,4 @@ steps:
     title: "Ticket 14: Funnel and reverse-proxy setup, security notes, plugin README, architecture and patterns, changelog; the ports table in AGENTS.md"
     depends_on: ["final-fixes", "live-check"]
     artifacts: ["docs/**", "packages/plugins/elevenlabs/README.md", "AGENTS.md", "CHANGELOG.md"]
-    status: todo
+    status: doing
