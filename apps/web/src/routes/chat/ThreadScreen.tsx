@@ -67,6 +67,7 @@ import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentP
 import { PageScaffold } from "../../components/PageScaffold";
 import { BarContext } from "../../layout/barSlot";
 import { CallButton } from "../call/CallButton";
+import { useIsOnCall } from "../../layout/LiveCall";
 import { OpenChatsButton } from "../../layout/OpenChatsMenu";
 import { RoutineMark } from "../../components/RoutineMark";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
@@ -83,7 +84,7 @@ import { WorkRows } from "./WorkRows";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
 import { Composer, type VoiceInput } from "./Composer";
-import { VOICE_PLUGIN_PATH } from "./dictation";
+import { MIC_ON_CALL, VOICE_PLUGIN_PATH } from "./dictation";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
 import { buildTimeline, type Row } from "./history";
@@ -237,7 +238,10 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   // The microphone: whether this space writes out recordings (the Voice calls plugin), read when
   // the chat opens and again when a recording is refused.
   const dictation = useDictationStatus();
+  // A voice call has the microphone: two recorders at once would hear each other.
+  const onCall = useIsOnCall();
   const voice: VoiceInput = {
+    busy: onCall ? MIC_ON_CALL : null,
     status: dictation.data ?? null,
     transcribe: async (audio) => {
       try {

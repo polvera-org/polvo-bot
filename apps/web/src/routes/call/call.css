@@ -374,6 +374,13 @@
   line-height: var(--polvo-leading-normal);
   overflow-wrap: anywhere;
 }
+/* The agent's voice silenced: its words are the captions, so its latest line is set a size up and
+   heavier, the same ink (nothing new in colour: it is still the transcript). */
+.call-line--latest .call-line__text {
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
+}
 
 /* Mute and hang-up: the screen's footer, at the bottom of the call where a thumb reaches them. */
 .call-controls {
@@ -382,7 +389,7 @@
   align-items: center;
   gap: var(--polvo-space-4);
 }
-/* Mute pressed (the microphone is off): a fill of its own, and hover and press fills a step past
+/* Mute pressed (the microphone or the agent's voice is off): a fill of its own, and hover and press fills a step past
    it, so a hovered pressed button still reads as pressed (the kit's buttons read these). */
 .call-mute[aria-pressed="true"] {
   --_bg: var(--polvo-border);

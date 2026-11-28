@@ -6,16 +6,16 @@ The owner, mid-chat, who would rather talk than type: hands busy, walking, or th
 They pressed the phone in the chat's header. They want to hear the agent, see that it heard them,
 and see what it puts on screen. Then they hang up and are back in the chat, where the transcript is.
 
-**One primary action: Hang up.** Mute is the only other control. Nothing else on the screen asks
-for a decision.
+**One primary action: Hang up.** The two mute switches (the owner's microphone, the agent's voice)
+are the only other controls. Nothing else on the screen asks for a decision.
 
 ## What they see first
 
 Top to bottom: the agent, large (its own character style, the look it wears everywhere, alive:
 idle, listening, thinking, talking with its mouth moving to its voice); the status word under it
 (_Connecting_, _Listening_, _Thinking_, _Speaking_, _Muted_); the notes: the work it took on in the
-background, one line each with its state, and any approval that work waits on; the transcript; mute
-and hang-up in the bar at the bottom, where a thumb reaches them.
+background, one line each with its state, and any approval that work waits on; the transcript; the
+two mute switches and hang-up in the bar at the bottom, where a thumb reaches them.
 
 ## Layout
 
@@ -23,8 +23,8 @@ While the call is on, the screen fits the window: the page itself never scrolls,
 can grow scrolls inside itself (`call.css`). The layout answers to the call area's own size (a
 container query), not the window's, since the shell's side list takes part of the window.
 
-- **The controls never move.** Mute and Hang up are the screen's footer (`Screen`'s `footer`),
-  pinned under everything, whatever opens above them.
+- **The controls never move.** Mute, the agent's voice and Hang up are the screen's footer
+  (`Screen`'s `footer`), pinned under everything, whatever opens above them.
 - **Nothing on screen.** The agent large and centred (up to 280 px, smaller on a short window) with
   its status word; the notes under it; the transcript takes the rest, never less than about three
   lines, and sticks to the newest line. Its divider and the space under it do not scroll: a line
@@ -102,20 +102,62 @@ Each in plain words, each with _Back to the chat_, and _Call again_ where callin
 
 What was said stays under the message, to read.
 
-## Leaving
+## The agent's voice
 
-Hang up, the back arrow, leaving the route any other way, or closing the tab: all end the call on
-the server (closing the tab sends a `keepalive` request, since `sendBeacon` cannot carry the space
-header). Escape does nothing here: a stray key must not end a call. The server's reaper ends any
-call no page follows anyway.
+The second switch in the footer, _Mute <agent>'s voice_ (a speaker, `aria-pressed`), silences the
+agent in this page only: the voice's output volume goes to 0. The call goes on: the owner can still
+speak, turns still happen, the status word still says _Speaking_, and the agent's words keep
+arriving in the transcript, now the captions. While it is silenced the transcript goes back to the
+newest line and the agent's latest line is set a size up and heavier (same ink). The mouth keeps
+moving while it speaks: from the voice's level when the browser still reports it, else to a
+voice-like beat. The choice lasts for the call, not across calls. Mute (the microphone) and the
+voice are named apart: _Mute your microphone_, _Mute <agent>'s voice_.
+
+## Leaving, and the call going on elsewhere
+
+The call belongs to the app's frame, not to this screen (`layout/LiveCall.tsx`, mounted by the
+shell). The back arrow, a link, a chat, a tab or Settings: the call goes on (voice, microphone,
+transcript, cards, work and approvals keep coming in), and coming back to `/call/<agent>` shows it
+as it was. One call at a time in a tab: opening the call screen for another agent while one is
+going says _You are already on a call_ with _Go to the call_; once that call is over the owner
+places the new one (_Call_), it never starts on its own.
+
+Away from this screen the **call bar** shows the call (`layout/CallBar.tsx`): the agent's small
+avatar, "On a call with <agent>", the status word (the same words as here) and the time on the
+call; the words lead back here. Its controls are the same as the footer's: the microphone, the
+agent's voice, and Hang up (flame, outline at that size). When something waits back here it says
+so in plain words: _Needs your OK_ (lime) while an approval waits, _New on the call screen_ (sky
+words) for a card put on screen since the owner last looked; both announced politely. An approval
+is answered here, never in the bar. On a wide window the bar is at the top of the chat list, under
+its title bar; on a phone, where the list is not shown, it is the top row of the window, above the
+screen's own bar, and takes the status bar's room so that bar does not (a tablet screen that took
+the whole width does the same).
+
+What ends it:
+
+- Hang up, here or in the bar. From the bar the owner stays where they are; the chat gets its card
+  either way (the chat is read again once Polvo has the hang-up).
+- The call stopping on its own (dropped, calls switched off, the agent ending it): here, the
+  screen says how (see "When it stops"); anywhere else a toast says it in the same words with
+  _Open the chat_.
+- Switching space or signing out: the call is hung up first, while the hang-up still carries its
+  space and the session.
+- Closing or reloading the tab: hung up with a `keepalive` request (`sendBeacon` cannot carry the
+  space header). A call is not resumed after a reload.
+
+The voice is left (the microphone let go) on every one of these. Escape does nothing here: a stray
+key must not end a call. The server's reaper ends any call no page follows anyway.
+
+While a call is going the chat composer's microphone waits (`aria-disabled`) and says why when
+pressed: two recorders on one microphone would hear each other.
 
 ## Motion and keyboard
 
 Under "reduce motion" the character holds still poses for each state, the mouth does not follow the
-voice, the layout's size changes jump instead of easing, and the status word says everything. Mute
-(`aria-pressed`) and Hang up are ordinary buttons in the tab order with their names; pressed, Mute
-has a fill of its own, and its hover and press fills are a step past it, so a hovered pressed Mute
-still reads as pressed; the transcript is a focusable `log` region that announces new
+voice, the layout's size changes jump instead of easing, and the status word says everything. The
+two mute switches (`aria-pressed`) and Hang up are ordinary buttons in the tab order with their
+names, here and in the call bar; pressed, a mute switch has a fill of its own, and its hover and
+press fills are a step past it, so a hovered pressed one still reads as pressed; the transcript is a focusable `log` region that announces new
 lines politely. It sticks to the newest line unless the owner scrolled up to read.
 
 ## Layouts considered

@@ -70,6 +70,7 @@ async function startElevenLabs(start: CallVoiceStart): Promise<CallVoiceLink> {
     }
     return {
       setMuted: (muted) => conv.setMicMuted(muted),
+      setVolume: (volume) => conv.setVolume({ volume }),
       level: () => conv.getOutputVolume(),
       nudge: () => conv.sendUserMessage(POLVO_DONE),
       end() {

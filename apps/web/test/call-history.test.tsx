@@ -21,6 +21,7 @@ function fakeVoice() {
     v.start = start;
     const link: CallVoiceLink = {
       setMuted: () => undefined,
+      setVolume: () => undefined,
       level: () => 0,
       nudge: () => undefined,
       end: () => undefined,

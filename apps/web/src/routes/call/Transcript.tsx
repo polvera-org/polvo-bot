@@ -22,28 +22,47 @@ export function atBottom(
  * Keeps a scroll box at its end as lines come, unless the owner scrolled up to read; scrolling back
  * to the end sticks again. `revision` changes when there is something new.
  */
-export function useStickToBottom(revision: unknown) {
+export function useStickToBottom(revision: unknown, pin = false) {
   const ref = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
+  // Pinned (the agent's voice silenced, its lines are the captions): back to the newest line.
+  useLayoutEffect(() => {
+    if (pin) stuck.current = true;
+  }, [pin]);
   const onScroll = useCallback(() => {
     if (ref.current) stuck.current = atBottom(ref.current);
   }, []);
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && stuck.current) el.scrollTop = el.scrollHeight;
-  }, [revision]);
+  }, [revision, pin]);
   return { ref, onScroll };
 }
 
 /**
  * The live transcript: newest at the bottom, the agent's lines under its name and yours under "You".
  * The divider and the room under it belong to a frame that does not scroll, so a line scrolled
- * half out of view is cut a space below the divider, never against it.
+ * half out of view is cut a space below the divider, never against it. `captions`: the agent's
+ * voice is silenced, so its words are read here: the transcript goes back to the newest line and
+ * the agent's latest line is set larger.
  */
-export function Transcript({ lines, agentName }: { lines: CallLine[]; agentName: string }) {
-  const { ref, onScroll } = useStickToBottom(lines.length);
+export function Transcript({
+  lines,
+  agentName,
+  captions = false,
+}: {
+  lines: CallLine[];
+  agentName: string;
+  captions?: boolean;
+}) {
+  const { ref, onScroll } = useStickToBottom(lines.length, captions);
+  const latest = captions ? lines.findLast((l) => l.role === "agent")?.id : undefined;
   return (
-    <div className="call-transcript" data-testid="call-transcript">
+    <div
+      className="call-transcript"
+      data-testid="call-transcript"
+      data-captions={captions || undefined}
+    >
       <ScrollArea
         ref={ref}
         onScroll={onScroll}
@@ -58,7 +77,11 @@ export function Transcript({ lines, agentName }: { lines: CallLine[]; agentName:
         ) : (
           <ol className="call-transcript__lines">
             {lines.map((l) => (
-              <li key={l.id} className={`call-line call-line--${l.role}`} data-testid="call-line">
+              <li
+                key={l.id}
+                className={`call-line call-line--${l.role}${l.id === latest ? " call-line--latest" : ""}`}
+                data-testid="call-line"
+              >
                 <span className="call-line__who">{l.role === "agent" ? agentName : "You"}</span>
                 <span className="call-line__text">{l.text}</span>
               </li>

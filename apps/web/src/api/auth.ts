@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 
 import { setActiveSpaceId } from "../state/activeSpace";
+import { endLiveCall } from "../state/liveCall";
 import { ApiError, browserTimeZone, request } from "./client";
 import { openAgentChat, sendThreadMessage } from "./threads";
 import { isMockTransport } from "./transport";
@@ -95,6 +96,8 @@ export const wasSignedOutOnPurpose = (): boolean => {
   return was;
 };
 export const signOut = async () => {
+  // A call going ends first, while its hang-up still has the session.
+  await endLiveCall();
   await request<void>("/auth/sign-out", { method: "POST", space: false });
   deliberateSignOut = true;
 };

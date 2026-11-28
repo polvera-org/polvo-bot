@@ -9,6 +9,10 @@ import { DICTATION_BITS_PER_SECOND } from "@polvo/shared";
 /** Where the Voice calls plugin's settings are: the toast that says it is needed links there. */
 export const VOICE_PLUGIN_PATH = "/plugins/elevenlabs";
 
+/** Why the composer's microphone waits while a voice call is going. */
+export const MIC_ON_CALL =
+  "Your call is using the microphone. Voice input works again once you hang up.";
+
 /** What `MediaRecorder` is asked for, best first. The server takes all four. */
 const RECORDING_TYPES = [
   "audio/webm;codecs=opus",
