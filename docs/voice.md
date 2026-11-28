@@ -166,8 +166,8 @@ instructions.
   keys the agent's runs would use (a key granted to the agent first). A tool that would need your
   OK does not run on a call.
 - **Hand work off** with `ask_agent`: the agent's own harness starts a run with a short brief,
-  in the background, and the call goes on. The screen shows the task as Working, Done or Didn't
-  work, and the agent tells you the result when it comes back.
+  in the background, and the call goes on. The screen shows the work as a row for the agent with
+  its last step, then done or failed, and the agent tells you the result when it comes back.
 
 It cannot approve anything, run a command itself, or write files. Real work goes through a
 hand-off, which runs as the agent does in a chat, with its own approval setting.
@@ -176,14 +176,18 @@ hand-off, which runs as the agent does in a chat, with its own approval setting.
 
 The call screen shows the agent, the transcript, what it puts on screen and the work it started.
 
-When a hand-off hands its work on to another agent, the call screen shows one row for that agent
-under the hand-off, closed: its avatar, its name and one line of status. While it works the line is
-the last thing it did; after, how it ended (done, didn't work, or stopped). The arrow opens its
-whole run under the row, read-only, starting with what it was asked, with an **Open** link to its
-own screen when you called from a chat. A finished row stays for one minute of you looking at the call screen (time on another
-page or in a hidden tab does not count, and an open row stays until you close it), then leaves.
-Each such agent also has the same row in the transcript, where it started, for the rest of the
-call. These rows are read by the app from the runs, for your screen only: they are not sent to the
+The work in the background is one flat list of rows, one per agent at work, all at the same left
+edge: its avatar, its name and one line of status, cut to fit. Each hand-off is a row for the agent
+you called: while it works the line is the last thing it did (else what it was asked to do); after,
+the work's title, or that it didn't work. That row has nothing to open. When a hand-off hands its
+work on to another agent, that agent's row follows it, and the hand-off's own row steps aside while
+the other agent works, so one piece of work shows one working row. A delegate's line is the last
+thing it did; after, how it ended (done, didn't work, or stopped). The arrow opens its whole run
+under the row, read-only, starting with what it was asked, with an **Open** link to its own screen
+when you called from a chat; open, its line shows whole. A finished row stays for one minute of you
+looking at the call screen (time on another page or in a hidden tab does not count, and an open row
+stays until you close it), then leaves. Each delegate also has the same row in the transcript,
+where it started, for the rest of the call. These rows are read by the app from the runs, for your screen only: they are not sent to the
 voice model or to ElevenLabs, and they are not part of the call's transcript in the chat.
 
 At the bottom:
