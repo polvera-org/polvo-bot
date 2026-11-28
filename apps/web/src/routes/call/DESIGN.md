@@ -16,7 +16,8 @@ are the only other controls. Nothing else on the screen asks for a decision.
 Top to bottom: the agent, large (its own character style, the look it wears everywhere, alive:
 idle, listening, thinking, talking with its mouth moving to its voice); the status word under it
 (_Connecting_, _Listening_, _Thinking_, _Speaking_, _Muted_); the notes: the work it took on in the
-background, one line each with its state, and any approval that work waits on; the transcript; the
+background, one line each with its state, who that work was handed on to, and any approval that
+work waits on; the transcript; the
 two mute switches and hang-up in the bar at the bottom, where a thumb reaches them.
 
 ## Layout
@@ -80,9 +81,23 @@ Work handed off from the call can ask for the owner's OK. The page hears it (`ap
 shows the app's approval card (`components/ApprovalCard.tsx`, shared with the chat, not a copy) in
 the notes: the exact words of what will happen, _Allow_, _Not now_ and, for a tool, _Always allow_,
 answered through the approval routes. No character on it. The agent is told that something waits on
-the owner's screen and says so once; it has no way to approve anything itself. Once answered, run
+the owner's screen and says so once; it has no way to approve anything itself. An approval asked by
+a run the hand-off started in turn (another agent it handed the work on to) shows the same way: the
+event carries that agent's name (`agent`), the talker says who asks, and the card's _Always allow_
+names that agent, since the rule would be its own. Once answered, run
 out or cancelled, the card stays as a printed record of how it ended. While one waits it is never
 cut: see "Layout" for how the screen makes room, and how several waiting at once are shown.
+
+## Handed on
+
+A hand-off can hand its work on to another agent (`delegation.started` on the hand-off's run). While
+that agent works, the notes show one plain row for it under the tasks (`useDelegates.ts`, read from
+the run's own feed): its avatar (20 px), its name, and the first line of what it was asked, cut to
+one line, then a caret button (_Show what <agent> was asked_, `aria-expanded`). Pressed, the whole
+message opens under the row in a scroll area of its own, plain text, as the run's log keeps it (cut
+by the server at 2,000 characters); pressed again, it closes. No card, no pill: it is work in
+motion, not a decision. The row goes at `delegation.finished`, or when the hand-off stops running.
+The message is for the owner's eyes only: it never reaches the talker or ElevenLabs.
 
 ## The cards
 
