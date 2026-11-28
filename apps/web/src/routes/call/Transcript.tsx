@@ -1,5 +1,5 @@
 import { ScrollArea } from "@polvo/ui";
-import { Fragment, useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** One finished line of the call. */
 export interface CallLine {
@@ -27,9 +27,10 @@ export function atBottom(
 
 /**
  * Keeps a scroll box at its end as lines come, unless the owner scrolled up to read; scrolling back
- * to the end sticks again. `revision` changes when there is something new.
+ * to the end sticks again. `revision` changes when there is something new. `held`: the owner is in
+ * there (something open, focus inside), so nothing moves under them until they leave.
  */
-export function useStickToBottom(revision: unknown, pin = false) {
+export function useStickToBottom(revision: unknown, pin = false, held?: () => boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   // Pinned (the agent's voice silenced, its lines are the captions): back to the newest line.
@@ -41,9 +42,25 @@ export function useStickToBottom(revision: unknown, pin = false) {
   }, []);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && stuck.current) el.scrollTop = el.scrollHeight;
-  }, [revision, pin]);
+    if (el && stuck.current && !held?.()) el.scrollTop = el.scrollHeight;
+  }, [revision, pin, held]);
   return { ref, onScroll };
+}
+
+/** What keeps the transcript still: asides held (open, focus inside), and focus in the log. */
+function holdsOf() {
+  const asides = new Set<string>();
+  let focused = false;
+  return {
+    hold: (id: string, on: boolean) => {
+      if (on) asides.add(id);
+      else asides.delete(id);
+    },
+    focus: (on: boolean) => {
+      focused = on;
+    },
+    held: () => focused || asides.size > 0,
+  };
 }
 
 /**
@@ -53,7 +70,8 @@ export function useStickToBottom(revision: unknown, pin = false) {
  * voice is silenced, so its words are read here: the transcript goes back to the newest line and
  * the agent's latest line is set larger. `asides` (a helper's row, kept in place for the rest of
  * the call) sit between the lines where they happened; they are not lines, and are not read out as
- * the log changes.
+ * the log changes. While an aside is held (`renderAside`'s `hold`: open, or focus inside) or focus
+ * is anywhere in the log, a new line does not scroll it: what the owner opened stays in view.
  */
 export function Transcript<A extends TranscriptAside>({
   lines,
@@ -66,10 +84,12 @@ export function Transcript<A extends TranscriptAside>({
   agentName: string;
   captions?: boolean;
   asides?: readonly A[];
-  renderAside?: (aside: A) => ReactNode;
+  /** Draws an aside; it calls `hold(aside.id, true)` while it is open or has focus inside. */
+  renderAside?: (aside: A, hold: (id: string, on: boolean) => void) => ReactNode;
 }) {
+  const [holds] = useState(holdsOf);
   // A new line or aside sticks to the end; an aside that grows (opened) does not move the scroll.
-  const { ref, onScroll } = useStickToBottom(lines.length + asides.length, captions);
+  const { ref, onScroll } = useStickToBottom(lines.length + asides.length, captions, holds.held);
   const ids = new Set(lines.map((l) => l.id));
   const after = new Map<number, A[]>();
   for (const a of asides) {
@@ -78,7 +98,7 @@ export function Transcript<A extends TranscriptAside>({
   }
   const aside = (a: A) => (
     <li key={`aside:${a.id}`} className="call-aside" aria-live="off">
-      {renderAside?.(a)}
+      {renderAside?.(a, holds.hold)}
     </li>
   );
   const latest = captions ? lines.findLast((l) => l.role === "agent")?.id : undefined;
@@ -91,6 +111,10 @@ export function Transcript<A extends TranscriptAside>({
       <ScrollArea
         ref={ref}
         onScroll={onScroll}
+        onFocus={() => holds.focus(true)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) holds.focus(false);
+        }}
         className="call-transcript__scroll"
         role="log"
         aria-label="Transcript"

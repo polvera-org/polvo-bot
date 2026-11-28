@@ -1,27 +1,28 @@
 import { Button } from "@polvo/ui";
 import { useEffect, useState } from "react";
 
-import { subscribeRun } from "../../api";
 import { HelperRow, type HelperState } from "../../components/HelperRow";
 import { useAgentLook, type AgentLook } from "../../lib/agents";
 import { markdownToPlain } from "../../lib/plainText";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext } from "./env";
 import { applyRunEvent, lastActionOf, newRunView, type RunView } from "./run";
+import { followRun } from "./runFeeds";
 import { useWork } from "./useWork";
 
 import "./chat.css";
 
 /**
- * A helper's run while it works, from its own feed, for the line its row shows. Nothing is
- * followed for a helper that is done (`runId` null).
+ * A helper's run while it works, from its feed, for the line its row shows: one feed per run,
+ * shared with every other row and opened run that follows it (`followRun`). Nothing is followed for
+ * a helper that is done (`runId` null).
  */
 function useHelperRun(runId: string | null): RunView | null {
   const [view, setView] = useState<RunView | null>(null);
   useEffect(() => {
     if (!runId) return;
     let now = newRunView(runId);
-    return subscribeRun(runId, {
+    return followRun(runId, {
       onEvent: (e) => {
         now = applyRunEvent(now, e);
         setView(now);
@@ -102,6 +103,8 @@ export interface HelperProps {
   threadId: string | null;
   className?: string;
   testId?: string;
+  /** Where the row is, at the end of its toggle's name (`HelperRow`'s `where`). */
+  where?: string;
   /**
    * The row is open or has focus inside (true), or neither any more (false): the call screen keeps
    * such a row in place.
@@ -122,6 +125,7 @@ export function Helper({
   threadId,
   className,
   testId,
+  where,
   onHold,
 }: HelperProps) {
   const [open, setOpen] = useState(false);
@@ -145,6 +149,7 @@ export function Helper({
       href={threadId ? `/chat/${threadId}/work/${childSessionId}` : null}
       className={className}
       testId={testId}
+      where={where}
       onFocus={() => setFocused(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);

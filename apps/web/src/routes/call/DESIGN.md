@@ -99,7 +99,10 @@ in the words the chat uses for a step ("Working on it…" before any); then the 
 summary (else "Done."), "Couldn't finish.", or "Stopped before it finished." when the hand-off's run
 ended with no word from it. The toggle's name says the agent, the state and the line. Opened, its
 whole run shows under the row, read-only, the task first, in a scroll area of 14rem with a quiet
-**Open** to its own screen (when the call has a chat to go back to). No card, no strip.
+**Open** to its own screen (when the call has a chat to go back to). No card, no strip. The call
+screen imports the chat's `Helper` (`routes/chat/Helper.tsx`) across route areas, an accepted
+exception: an opened row renders the chat's `Conversation`, which would otherwise have to move to
+`components/` with it.
 
 A finished row stays in the notes for `DELEGATE_SEEN_MS` (one minute) of being seen: the call
 screen is the page in front and the tab is visible. Time away does not count, so a row that finished
