@@ -38,6 +38,9 @@ const FACE: Record<HelperState, AgentAvatarState> = {
   stopped: "idle",
 };
 
+/** The line as a sentence: a stop after it, unless it ends on one ("Couldn't finish."). */
+const asSentence = (line: string) => (/[.!?…]$/.test(line) ? line : `${line}.`);
+
 export interface HelperRowProps {
   look: AgentLook;
   state: HelperState;
@@ -49,6 +52,11 @@ export interface HelperRowProps {
   href: string | null;
   /** The helper's run, drawn only while open. */
   children?: ReactNode;
+  /**
+   * Where this row is, said at the end of its toggle's name ("in the transcript"), where the same
+   * helper's row is drawn twice on one screen: the two are not named alike for a screen reader.
+   */
+  where?: string;
   className?: string;
   testId?: string;
   onFocus?: FocusEventHandler<HTMLDivElement>;
@@ -69,6 +77,7 @@ export function HelperRow({
   onToggle,
   href,
   children,
+  where,
   className,
   testId = "helper-row",
   onFocus,
@@ -91,7 +100,7 @@ export function HelperRow({
         className="helper-row__toggle"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        aria-label={`${look.name}, ${word}: ${line} ${open ? "Hide" : "Show"} its work`}
+        aria-label={`${look.name}, ${word}: ${asSentence(line)} Its work${where ? `, ${where}` : ""}`}
         onClick={onToggle}
       >
         <AgentAvatar

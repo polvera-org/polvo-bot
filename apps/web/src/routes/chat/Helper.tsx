@@ -103,6 +103,8 @@ export interface HelperProps {
   threadId: string | null;
   className?: string;
   testId?: string;
+  /** Where the row is, at the end of its toggle's name (`HelperRow`'s `where`). */
+  where?: string;
   /**
    * The row is open or has focus inside (true), or neither any more (false): the call screen keeps
    * such a row in place.
@@ -123,6 +125,7 @@ export function Helper({
   threadId,
   className,
   testId,
+  where,
   onHold,
 }: HelperProps) {
   const [open, setOpen] = useState(false);
@@ -146,6 +149,7 @@ export function Helper({
       href={threadId ? `/chat/${threadId}/work/${childSessionId}` : null}
       className={className}
       testId={testId}
+      where={where}
       onFocus={() => setFocused(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);

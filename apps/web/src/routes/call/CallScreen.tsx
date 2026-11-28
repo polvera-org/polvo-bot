@@ -59,11 +59,13 @@ function Delegate({
   delegate,
   threadId,
   testId,
+  where,
   onHold,
 }: {
   delegate: CallDelegate;
   threadId: string | null;
   testId: string;
+  where?: string;
   onHold?: (held: boolean) => void;
 }) {
   return (
@@ -76,24 +78,34 @@ function Delegate({
       threadId={threadId}
       className="call-delegate"
       testId={testId}
+      where={where}
       onHold={onHold}
     />
   );
 }
 
-/** A row in the live area: held there while it is open or has focus inside. */
-function LiveDelegate({
+/**
+ * A row that says while it is open or has focus inside: the live area keeps it there, the
+ * transcript does not scroll it away.
+ */
+function HeldDelegate({
   delegate,
   threadId,
   hold,
+  testId = "call-delegate",
+  where,
 }: {
   delegate: CallDelegate;
   threadId: string | null;
   hold: (id: string, on: boolean) => void;
+  testId?: string;
+  where?: string;
 }) {
   const { id } = delegate;
   const onHold = useCallback((on: boolean) => hold(id, on), [hold, id]);
-  return <Delegate delegate={delegate} threadId={threadId} testId="call-delegate" onHold={onHold} />;
+  return (
+    <Delegate delegate={delegate} threadId={threadId} testId={testId} where={where} onHold={onHold} />
+  );
 }
 
 /**
@@ -126,7 +138,7 @@ function Tasks({
               <ul className="call-delegates" role="list" aria-label="Handed on to">
                 {mine.map((d) => (
                   <li key={d.id}>
-                    <LiveDelegate delegate={d} threadId={threadId} hold={hold} />
+                    <HeldDelegate delegate={d} threadId={threadId} hold={hold} />
                   </li>
                 ))}
               </ul>
@@ -388,8 +400,14 @@ function LiveCall({
           agentName={name}
           captions={view.voiceMuted}
           asides={delegates}
-          renderAside={(d) => (
-            <Delegate delegate={d} threadId={threadId} testId="call-transcript-helper" />
+          renderAside={(d, holdAside) => (
+            <HeldDelegate
+              delegate={d}
+              threadId={threadId}
+              hold={holdAside}
+              testId="call-transcript-helper"
+              where="in the transcript"
+            />
           )}
         />
       </div>

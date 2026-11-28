@@ -310,4 +310,23 @@ describe("the call ending", () => {
     expect(feeds).toHaveLength(3);
     expect(t.snapshot().map((d) => d.id)).toEqual(["d1"]);
   });
+
+  it("what was still open is stopped, and every row leaves the live area for the transcript", () => {
+    const call = fakeCall(running("run-1"));
+    const t = new CallDelegates(call);
+    t.setSeen(true);
+    send("run-1", started("d1", 1));
+    send("run-1", started("d2", 2));
+    send("run-1", finished("d2", 3));
+    expect(t.snapshot().map((d) => [d.id, d.state, d.live])).toEqual([
+      ["d1", "running", true],
+      ["d2", "succeeded", true],
+    ]);
+
+    call.set({ phase: "over" });
+    expect(t.snapshot().map((d) => [d.id, d.state, d.live])).toEqual([
+      ["d1", "stopped", false],
+      ["d2", "succeeded", false],
+    ]);
+  });
 });

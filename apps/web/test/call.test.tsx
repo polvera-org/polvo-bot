@@ -621,8 +621,12 @@ describe("who the call's work was handed on to", () => {
     expect(toggle(row!)).toHaveAttribute("aria-expanded", "false");
     // Its last action, from the helper's own run (the mock plays it at once in tests).
     await waitFor(() => expect(row).toHaveTextContent("Comparing what they say"));
-    expect(toggle(row!)).toHaveAccessibleName(
-      "Stock Checker, Working: Comparing what they say Show its work",
+    expect(toggle(row!)).toHaveAccessibleName("Stock Checker, Working: Comparing what they say. Its work");
+    // Its row in the transcript is named apart from it.
+    const [aside] = asides();
+    await waitFor(() => expect(aside).toHaveTextContent("Comparing what they say"));
+    expect(toggle(aside!)).toHaveAccessibleName(
+      "Stock Checker, Working: Comparing what they say. Its work, in the transcript",
     );
     // It sits under its hand-off's line.
     expect(screen.getByTestId("call-task").parentElement).toContainElement(row!);
@@ -1263,5 +1267,49 @@ describe("the transcript", () => {
     count = 8;
     rerender(<Transcript lines={linesOf(count)} agentName="Shop Assistant" />);
     expect(log.scrollTop).toBe(320);
+  });
+
+  it("does not scroll away from what the owner opened: not while an entry is held, nor with focus in the log", () => {
+    let count = 5;
+    let hold: (id: string, on: boolean) => void = () => undefined;
+    const draw = () => (
+      <Transcript
+        lines={linesOf(count)}
+        agentName="Shop Assistant"
+        asides={[{ id: "a1", afterLine: 1 }]}
+        renderAside={(_, h) => {
+          hold = h;
+          return <button type="button">Stock Checker</button>;
+        }}
+      />
+    );
+    const { rerender } = render(draw());
+    const log = screen.getByRole("log", { name: "Transcript" });
+    sized(log, () => count);
+    count = 6;
+    rerender(draw());
+    expect(log.scrollTop).toBe(240);
+
+    // Opened: the next line leaves it where it is.
+    hold("a1", true);
+    count = 7;
+    rerender(draw());
+    expect(log.scrollTop).toBe(240);
+    // Let go: it sticks to the newest line again.
+    hold("a1", false);
+    count = 8;
+    rerender(draw());
+    expect(log.scrollTop).toBe(320);
+
+    // Focus inside the log: no scroll either, until it leaves.
+    const row = screen.getByRole("button", { name: "Stock Checker" });
+    act(() => row.focus());
+    count = 9;
+    rerender(draw());
+    expect(log.scrollTop).toBe(320);
+    act(() => row.blur());
+    count = 10;
+    rerender(draw());
+    expect(log.scrollTop).toBe(400);
   });
 });

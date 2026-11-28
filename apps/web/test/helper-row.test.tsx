@@ -92,7 +92,7 @@ describe("the row", () => {
     expect(row.dataset.state).toBe("working");
     expect(row.querySelector(".polvo-agent-avatar")).not.toBeNull();
     const toggle = within(row).getByRole("button");
-    expect(toggle).toHaveAccessibleName("Researcher, Working: Reading Home.tsx Show its work");
+    expect(toggle).toHaveAccessibleName("Researcher, Working: Reading Home.tsx. Its work");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("The helper's run")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
@@ -104,7 +104,8 @@ describe("the row", () => {
     expect(toggle).toHaveAttribute("aria-controls", work.parentElement!.id);
     expect(work).toHaveTextContent("The helper's run");
     expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/chat/t/work/s");
-    expect(toggle).toHaveAccessibleName("Researcher, Working: Reading Home.tsx Hide its work");
+    // Open or closed is aria-expanded's to say; the name stays.
+    expect(toggle).toHaveAccessibleName("Researcher, Working: Reading Home.tsx. Its work");
 
     fireEvent.click(toggle);
     expect(screen.queryByRole("region")).toBeNull();
@@ -116,5 +117,24 @@ describe("the row", () => {
     expect(toggle).toHaveAccessibleName(/^Researcher, Didn't work: /);
     fireEvent.click(toggle);
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("a line that ends on a stop gets no second one; where it is ends the name", () => {
+    render(
+      <MemoryRouter>
+        <HelperRow
+          look={{ name: "Researcher", seed: "researcher" }}
+          state="done"
+          line="Three sources found."
+          open={false}
+          onToggle={() => undefined}
+          href={null}
+          where="in the transcript"
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button")).toHaveAccessibleName(
+      "Researcher, Done: Three sources found. Its work, in the transcript",
+    );
   });
 });

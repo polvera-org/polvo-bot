@@ -31,7 +31,10 @@ export interface CallDelegate {
   summary: string | null;
   /** The transcript line it came after (its place in the transcript); 0: before any line. */
   afterLine: number;
-  /** Still in the call screen's live area (under its hand-off); false once its time there is up. */
+  /**
+   * Still in the call screen's live area (under its hand-off); false once its time there is up, or
+   * the call is over.
+   */
   live: boolean;
 }
 
@@ -75,7 +78,8 @@ interface Clock {
  * (`lost`: a server restart, a laptop asleep) keeps its rows and is followed again from the first
  * event after a wait, while its task still runs; the replay merges by delegation id. A finished
  * delegate leaves the live area after `DELEGATE_SEEN_MS` of being seen (`setSeen`), not while it is
- * held (`hold`: open, or focus inside). Everything stops when the call is over; the rows stay.
+ * held (`hold`: open, or focus inside). Everything stops when the call is over; the rows stay, in
+ * the transcript only, and what was still open is stopped.
  */
 export class CallDelegates {
   private readonly rows = new Map<string, Map<string, CallDelegate>>();
@@ -130,7 +134,10 @@ export class CallDelegates {
     if (this.due.has(id)) this.leave(id);
   }
 
-  /** Stops every feed, wait and clock. The rows stay as they are. */
+  /**
+   * Stops every feed, wait and clock. The rows stay, out of the live area (the transcript keeps
+   * them); one still open is stopped, as no word on it will come any more.
+   */
   dispose(): void {
     if (this.ended) return;
     this.ended = true;
@@ -142,6 +149,14 @@ export class CallDelegates {
     this.graces.clear();
     for (const c of this.clocks.values()) if (c.timer) clearTimeout(c.timer);
     this.clocks.clear();
+    let changed = false;
+    for (const rows of this.rows.values())
+      for (const d of [...rows.values()]) {
+        if (!d.live && !isOpen(d.state)) continue;
+        rows.set(d.id, { ...d, state: isOpen(d.state) ? "stopped" : d.state, live: false });
+        changed = true;
+      }
+    if (changed) this.publish();
   }
 
   private publish(): void {
