@@ -355,7 +355,6 @@ The plugin's README has the exact ElevenLabs calls and where each was confirmed:
 
 ## Known gaps
 
-- Approvals asked by a hand-off's own helpers or children do not show on the call screen.
 - A Portrait agent is still drawn as the octopus in lists and chats.
 - ElevenLabs' minutes are not recorded in Polvo.
 
