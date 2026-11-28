@@ -1,5 +1,6 @@
 // A call after it ends (voice calls plan §7, §8) on the mock: hanging up puts a call card in the
-// chat the call came from (folded transcript, work rows, whether the agent has read it), the
+// chat the call came from (its summary, folded transcript, work rows, whether the agent has read
+// it), the
 // owner's next message there marks it read, a call nobody spoke in leaves nothing, and the Calls
 // list (from the chat's menu) shows each call and deletes one. A fake voice reports the lines.
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
@@ -62,7 +63,7 @@ afterEach(async () => {
 });
 
 describe("the call card in the chat", () => {
-  it("is there after the hang-up: the header, a row per piece of work, the transcript folded away", async () => {
+  it("is there after the hang-up: the header, a row per piece of work, the summary, the transcript folded away", async () => {
     await callAndHangUp({
       lines: [
         ["owner", "Can you check the open invoices?"],
@@ -77,10 +78,17 @@ describe("the call card in the chat", () => {
     expect(task).toHaveTextContent("Check open invoices");
     expect(task).toHaveTextContent("Done");
     expect(task!.querySelector("a")!.getAttribute("href")).toMatch(new RegExp(`^/chat/${THREAD}/work/`));
+    // The summary the agent reads, as plain text, before the folded transcript.
+    const summary = within(card).getByTestId("call-card-summary");
+    expect(summary).toHaveTextContent('The owner asked: "Can you check the open invoices?"');
+    expect(summary).toHaveTextContent("Check open invoices (done)");
+    expect(summary.compareDocumentPosition(within(card).getByRole("button", { name: /Show transcript/ }))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     // Folded: no lines until it is opened.
     expect(within(card).queryByTestId("call-log")).toBeNull();
     expect(within(card).getByTestId("call-card-carried")).toHaveTextContent(
-      `${NAME} will read this with your next message`,
+      `${NAME} will read this summary with your next message`,
     );
     await user().click(within(card).getByRole("button", { name: /Show transcript/ }));
     const log = await within(card).findByTestId("call-log");
@@ -96,11 +104,11 @@ describe("the call card in the chat", () => {
   it("says the agent has read it once the owner's next message went", async () => {
     await callAndHangUp({ lines: [["owner", "Remember the dentist"]] });
     const card = await screen.findByTestId("call-card");
-    expect(within(card).getByTestId("call-card-carried")).toHaveTextContent("will read this");
+    expect(within(card).getByTestId("call-card-carried")).toHaveTextContent("will read this summary");
     await say(user(), "And the car wash");
     await waitFor(() =>
       expect(within(screen.getByTestId("call-card")).getByTestId("call-card-carried")).toHaveTextContent(
-        `${NAME} has read this`,
+        `${NAME} has read this summary`,
       ),
     );
   });

@@ -382,7 +382,8 @@ interface MockLiveCall {
  * Hanging up a call where something was said keeps it for the Calls list (`GET /calls`,
  * `GET /calls/:id`, `DELETE /calls/:id`) and posts its card in the chat it was placed from (the
  * agent's main chat otherwise), as the server does: a child session per piece of work, a
- * transcript, and the `call` card. A call nobody spoke in leaves nothing. The owner's next message
+ * transcript, and the `call` card with a summary (the server's is the voice model's; the mock's is
+ * put together from the call). A call nobody spoke in leaves nothing. The owner's next message
  * in that chat marks the card carried (`carryMockCalls`), as the engine's next run does.
  */
 
@@ -431,6 +432,16 @@ const elapsed = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `[${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}]`;
 };
+
+/** The card's summary, put together from the call: what the owner asked, and the work handed off. */
+function mockSummary(call: MockLiveCall, tasks: CallTaskDto[]): string {
+  const asked = call.lines.find((l) => l.speaker === "owner")?.text.trim() ?? "";
+  const work =
+    tasks.length > 0
+      ? `Work handed off: ${tasks.map((t) => `${t.title} (${t.state === "running" ? "still running" : t.state})`).join("; ")}.`
+      : "No work was handed off.";
+  return [asked ? `The owner asked: "${asked}"` : "The owner called.", work, "Nothing else is open."].join(" ");
+}
 
 /** The chat to post in: the one it was placed from, else the agent's main chat. */
 function chatOf(svc: Svc, call: MockLiveCall): ThreadRow | undefined {
@@ -516,6 +527,7 @@ function writeUp(call: MockLiveCall): void {
       durationMs,
       tasks: tasks.map(({ title, state, sessionId }) => ({ title, state, sessionId })),
       carried: false,
+      summary: mockSummary(call, tasks),
     },
   });
 }

@@ -13,9 +13,10 @@ import { formatDuration } from "./run";
 /**
  * A voice call that ended (voice calls plan §7): printed in the chat, no box. A header with the
  * agent, "Voice call", when and how long; a row per piece of work started in the call, each
- * opening its work; the transcript folded away behind "Show transcript"; and a line saying whether
- * the agent has read the call yet (it reads it with the owner's next message). Work still running
- * when the card was posted is read once, when the card is drawn; nothing polls.
+ * opening its work; the voice model's summary of the call, when one was written (what the agent
+ * reads); the transcript folded away behind "Show transcript"; and a line saying whether the agent
+ * has read the call yet (it reads it with the owner's next message). Work still running when the
+ * card was posted is read once, when the card is drawn; nothing polls.
  */
 export function CallCard({
   agentId,
@@ -49,6 +50,11 @@ export function CallCard({
         tasks={tasks}
         linkOf={gone ? null : (sessionId) => `/chat/${env.threadId}/work/${sessionId}`}
       />
+      {card.summary ? (
+        <p className="chat-card__literal" data-testid="call-card-summary">
+          {card.summary}
+        </p>
+      ) : null}
       <Disclosure summary="Show transcript" className="call-card__transcript">
         <Transcript callId={card.callSessionId} agentName={agent.name} text={text} gone={gone} />
       </Disclosure>
@@ -56,8 +62,8 @@ export function CallCard({
         {gone
           ? "This call was deleted."
           : card.carried
-            ? `${agent.name} has read this`
-            : `${agent.name} will read this with your next message`}
+            ? `${agent.name} has read this${card.summary ? " summary" : ""}`
+            : `${agent.name} will read this${card.summary ? " summary" : ""} with your next message`}
       </p>
     </ChatCard>
   );
