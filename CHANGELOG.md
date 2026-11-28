@@ -54,8 +54,9 @@
 - **Not yet tested against real ElevenLabs:** the conversation id matching the call, Funnel
   reachability, the 15-second first-word limit, the screen tools, and more:
   [the list](docs/voice.md#not-yet-tested-against-real-elevenlabs). Known gaps: approvals from a
-  hand-off's own helpers do not reach the call screen; a call's web search uses the space's or the
-  server's key, not one granted only to the agent.
+  hand-off's own helpers do not reach the call screen.
+- A call's web search (and any web tool) finds a search key granted only to the agent on the call,
+  as its runs do; it used to try only the space's and the server's keys.
 
 ### Each harness run in a Sandcrab sandbox of its own (new, opt-in, Linux)
 

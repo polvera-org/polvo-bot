@@ -191,6 +191,16 @@ export interface ToolCallContext {
      */
     credentialIds: readonly string[];
   };
+  /**
+   * Set when a voice call's talker called the tool (`ToolInvoker.invokeForCall`); never with `run`.
+   * There is no run, so this says who the call is for: the agent on the call and the credential ids
+   * granted to it, read from the database for this call, as its run's `credentialIds` would be.
+   */
+  call?: {
+    callSessionId: string;
+    agentId: string;
+    credentialIds: readonly string[];
+  };
   signal: AbortSignal;
   idempotencyKey: string;
   /** Set only after the owner approved this call. */

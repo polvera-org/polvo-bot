@@ -316,8 +316,6 @@ The plugin's README has the exact ElevenLabs calls and where each was confirmed:
 ## Known gaps
 
 - Approvals asked by a hand-off's own helpers or children do not show on the call screen.
-- On a call, `search_web` uses the space's or the server's search key, not a key granted only to
-  that agent. An agent whose only search key is its own gets no web search on a call.
 - A Portrait agent is still drawn as the octopus in lists and chats.
 - ElevenLabs' minutes are not recorded in Polvo.
 

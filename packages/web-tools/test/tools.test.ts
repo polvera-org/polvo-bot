@@ -362,6 +362,25 @@ describe("keys", () => {
       ["tavily", undefined],
     ]);
   });
+
+  it("ask for the call's agent's key on a voice call, where there is no run", async () => {
+    const seen: unknown[] = [];
+    const k: WebKeys = {
+      async use(_space, provider, fn, caller) {
+        seen.push([provider, caller]);
+        return { found: true, value: await fn(provider === "tavily" ? TAVILY_KEY : OR_KEY) };
+      },
+    };
+    const t = tools(fakeFetch(() => json({ results: [], choices: [{ message: { content: "Yes." } }] })).fetch, k);
+    const call = { callSessionId: "call-1", agentId: "agent-3", credentialIds: ["c3"] };
+    const onCall = createToolContext({ call }).ctx;
+    await t.search_web.execute(t.search_web.input.parse({ query: "hello" }), onCall);
+    await t.ask_web.execute(t.ask_web.input.parse({ question: "hello?" }), onCall);
+    expect(seen).toEqual([
+      ["tavily", { agentId: "agent-3", credentialIds: ["c3"] }],
+      ["openrouter", { agentId: "agent-3", credentialIds: ["c3"] }],
+    ]);
+  });
 });
 
 describe("openRouterCitations", () => {

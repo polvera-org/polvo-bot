@@ -628,7 +628,9 @@ the API run the call.
   through the same pipeline, with the agent's own grants from the database, `read` tools only
   (checked first), the call session checked (a live call of that agent, placed by the user named),
   no approval (what would need one is refused), an audit row per call and spend `voice` against
-  the agent. There is no run, so a tool sees no `ctx.run`.
+  the agent. There is no run, so a tool sees no `ctx.run`; it sees `ctx.call` instead (the call
+  session, the agent, and the credential ids granted to it, from the same lookup), so a key granted
+  to the agent works on a call as in its runs.
 - **Carried transcripts** (`src/runs/carried.ts`): a run started by a person (owner or channel,
   not a helper, not untrusted, in a thread) gets the chat's uncarried call transcripts in front of
   its prompt, oldest first, each cut to `MAX_CARRIED_CALL_CHARS` (12 000) and fenced as a record.

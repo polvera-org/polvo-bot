@@ -25,8 +25,10 @@ Each tool looks for its key in this order:
 | `POLVO_OPENROUTER_API_KEY` | `ask_web`, and also the model router, the writing helpers and the voice calls' fast model |
 
 On a voice call the talker can run `search_web` (and any other read tool the agent is granted)
-without a run, so step 1 skips the keys granted to that agent: it uses a space-wide key or the
-server's ([voice.md](voice.md#known-gaps)). Its cost is spend of kind `voice` against the agent.
+without a run. The key is found the same way, for the agent on the call: a key granted to that
+agent (the host reads the agent's granted credentials for each call and puts them on the tool's
+`ctx.call`), else a space-wide key, else the server's. Its cost is spend of kind `voice` against
+the agent.
 
 With no key, the tool tells the agent web search is not set up, and the agent is told to say so and
 work from what it has. Keys only ever go in an Authorization header; they are never shown to an agent
