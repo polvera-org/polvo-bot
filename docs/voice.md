@@ -6,16 +6,18 @@ The **Voice calls** plugin (id `elevenlabs`) gives Polvo two things:
   box as text. You edit them and press send. Nothing is sent for you.
 - **Calls.** You call an agent from its chat and talk with it. It answers out loud, puts pages and
   links on the screen, looks things up, and hands real work to its own harness while you keep
-  talking. When you hang up, the transcript goes into the chat.
+  talking. The call goes on while you move around the app. When you hang up, a card with the
+  transcript and a short summary goes into the chat, and the agent reads the summary with your
+  next message.
 
 ElevenLabs carries the voice: speech to text, text to speech and turn-taking. Every word the agent
 says is written by Polvo, by a small fast model inside the plugin (the "talker"), not by
 ElevenLabs.
 
-The plugin is off until you switch it on. It has been tested against a fake ElevenLabs only, and
-its screens were checked in a browser in mock mode. No real call has been made yet: read
-[Not yet tested against real ElevenLabs](#not-yet-tested-against-real-elevenlabs) before your
-first one.
+The plugin is off until you switch it on. The owner made the first real calls on 2026-11-27 and 28
+and reports the basics working: [Proven on a real call](#proven-on-a-real-call). Everything else
+ran against a fake ElevenLabs, with the screens checked in a browser in mock mode: read
+[Not yet tested against real ElevenLabs](#not-yet-tested-against-real-elevenlabs).
 
 ## What you need
 
@@ -144,9 +146,12 @@ Press the **Call** button in the agent's chat header. It shows while Calls on is
 an agent you chat with directly that is not paused. The browser asks for the microphone the first
 time.
 
-On the call screen you see the agent, the transcript, what it puts on screen and the work it
-started. **Mute** stops your microphone; **Hang up** ends the call. Leaving the screen or closing
-the tab hangs up too.
+A call starts only from that button. Opening a call's address (`/call/<agent>`) by a link, Back or
+forward, or a reload shows **No call going** with a **Call** button, and the microphone stays
+closed until you press it.
+
+One call at a time in a browser tab. Opening the call screen of another agent during a call says
+**You are already on a call**, with a way back to it.
 
 ### What the agent can do on a call
 
@@ -157,8 +162,9 @@ instructions.
 - **Show things.** `show_page` puts a page on screen (a plan, a comparison, a draft);
   `show_sources` shows links; `close_card` clears them.
 - **Look things up**, with the agent's own tools that only read, such as `search_web`, when the
-  agent is granted them. These run on Polvo's side, through the same checks as in a run. A tool
-  that would need your OK does not run on a call.
+  agent is granted them. These run on Polvo's side, through the same checks as in a run, with the
+  keys the agent's runs would use (a key granted to the agent first). A tool that would need your
+  OK does not run on a call.
 - **Hand work off** with `ask_agent`: the agent's own harness starts a run with a short brief,
   in the background, and the call goes on. The screen shows the task as Working, Done or Didn't
   work, and the agent tells you the result when it comes back.
@@ -166,61 +172,116 @@ instructions.
 It cannot approve anything, run a command itself, or write files. Real work goes through a
 hand-off, which runs as the agent does in a chat, with its own approval setting.
 
-### What the agent knows about your screen
+### On a call
+
+The call screen shows the agent, the transcript, what it puts on screen and the work it started.
+At the bottom:
+
+- **Mute your microphone**: the agent stops hearing you.
+- **Mute <agent>'s voice**: the agent goes silent in this tab only (the browser's output volume
+  goes to 0). The call goes on: you can still speak, it still answers, and its words keep coming
+  in the transcript, which becomes the captions. ElevenLabs still speaks every word, so the call
+  costs the same.
+- **Hang up** ends the call.
+
+Both mutes last for this call only. A new call starts with both off.
+
+#### Moving around
+
+The call goes on while you use the rest of the app: another chat, Settings, any page. Voice,
+transcript, cards, work and approvals keep coming in, and the call screen shows them when you come
+back. Away from the call screen a **call bar** shows the call: on a wide window at the top of the
+side list, on a phone the first row of the window. It says "On a call with <agent>", the status and
+the time, and leads back to the call screen. It has the same two mutes and Hang up. It says **Needs
+your OK** while an approval waits, and **New on the call screen** when the agent put up a card you
+have not seen. Approvals are answered on the call screen, not in the bar.
+
+#### What ends a call
+
+Besides Hang up: reloading or closing the tab, switching space, signing out, the connection
+dropping, Calls on being switched off, or the agent ending it. Off the call screen a toast says why
+the call stopped. A call is not resumed after a reload.
+
+#### Dictation during a call
+
+The message box's microphone is unavailable while a call is going: pressing it says "Your call is
+using the microphone. Voice input works again once you hang up." A dictation already recording when
+a call starts is cancelled.
+
+#### What the agent knows about your screen
 
 The app tells the agent what you see while the call is live, once when it connects and then each
-time it changes (at most one report every 2.5 seconds, the latest one winning): whether the
-call screen is in front or you went elsewhere in the app, the name of that page as the top bar
-shows it ("Chat with Scout", "Settings"), the titles and kinds of the cards on the call screen in
-order, and which card is in front. Never what a page holds: only its name. So the agent does not
-show again what is already up, refers to cards by title, and takes "this one" to mean the card in
-front. When you are on another page it knows you cannot see the call screen, and says aloud what
-matters.
+time it changes (at most one report every 2.5 seconds, the latest one winning):
+
+- whether the call screen is in front or you went elsewhere in the app;
+- the name of the page you are on, as its tab shows it ("Chat with Scout", "Settings");
+- the titles and kinds of the cards on the call screen, in order, and which one is in front.
+
+Only names reach it. A page name can be an agent's name, a chat's title, the title of a published
+page, an automation or a skill, a marketplace entry's name, or a fixed screen name. Never a
+message's text, a page's contents or an address. So the agent does not show again what is already
+up, refers to cards by title, and takes "this one" to mean the card in front. When you are on
+another page it knows you cannot see the call screen, and says aloud what matters.
 
 These names stay in the live call's memory: they are not stored, not logged, and gone at the
 hang-up. They go to OpenRouter with each turn, after redaction.
 
-### Quiet on a call
+#### Staying quiet
 
 Ask the agent to be quiet, or say you need a moment, and it says a word and stops. After 30
 seconds of silence ElevenLabs asks Polvo for a turn anyway (it always does; 30 is its longest
-wait). Polvo answers that turn with silence, without asking the model, unless work the agent
-handed off has news: then the agent tells you. So a quiet call checks in at most every 30 seconds,
-and only when there is something to say. These silences leave no line in the transcript.
+wait). Polvo answers that turn with silence, without asking the model, unless there is news: work
+the agent handed off has finished, or an approval waits that the agent has not mentioned. Then the
+agent tells you. So a quiet call checks in at most every 30 seconds, and only when there is
+something to say. A silent turn makes no model call and leaves no line in the transcript.
 
 ### Approvals during a call
 
 When a hand-off's run asks for your OK, the approval card appears on the call screen and you
-answer it there. The agent is told it is waiting. Approvals asked by runs that the hand-off itself
-started (a helper or a child) do not show on the call screen yet: answer them in the app.
+answer it there; the call bar says **Needs your OK** meanwhile. The agent is told it is waiting.
+Approvals asked by runs that the hand-off itself started do not show on the call screen or the
+bar: when the called agent hands the work on to another agent, that agent's approvals are only in
+the app's usual list. Answer them there.
 
-### Hanging up
+### After the call
 
-When the call ends, Polvo writes it up once:
+When the call ends, Polvo writes it up once.
 
-- The transcript, each line with its time and speaker, and the work started with its result (or
-  "still running"), is posted in the chat the call came from as a **Voice call** card. **Show
-  transcript** unfolds it, and each piece of work opens its own page.
-- The fast model writes a short summary of the call for the agent: what you asked for, what was
-  decided, the work handed off and how it stands, and what is still open. It shows on the card
-  above **Show transcript**. A call whose transcript is under 1,200 characters is not summarised.
-  The summary is recorded as spend of kind `voice` against the agent, like a turn. When it cannot
-  be written (no OpenRouter key, the budget used up, a model error, or no answer within 20
-  seconds) the card has no summary.
-- The card says "<agent> will read this summary with your next message" ("will read this" when
-  there is no summary). The next message you send in that chat carries the call to the agent,
-  once: the summary, with the call's date, length and work. A call with no summary carries its
-  transcript instead (up to 4,000 characters, the oldest lines dropped first). The agent does not
-  get the full transcript: it stays in the app, on the card and in the Calls list. Then the card
-  says "<agent> has read this summary" (or "has read this").
+- **The summary.** The fast model writes a short summary of the call for the agent: what you asked
+  for, what was decided, the work handed off and how it stands, and what is still open. It is told
+  to keep who said what: to attribute to you only what your own lines say, and to say where any
+  other request came from (a hand-off's result, the voice model's words). It is recorded as spend of kind
+  `voice` against the agent, like a turn. A call whose transcript is under 1,200 characters is not
+  summarised. When a summary cannot be written (no OpenRouter key, the budget used up, a model
+  error, or no answer within 20 seconds) the write-up goes on without one.
+- **The card.** The transcript, each line with its time and speaker, and the work started with its
+  result (or "still running"), is posted in the chat the call came from as a **Voice call** card,
+  with the summary above **Show transcript**. Each piece of work opens its own page. Because the
+  summary comes first, the card can take up to about 20 seconds to appear after the hang-up.
+- **What the agent reads.** The card says "<agent> will read this summary with your next message"
+  ("will read this" when there is no summary). The next message you send in that chat carries the
+  call to the agent, once: the summary, with the call's date, length and work, and a note that only
+  what the summary attributes to your own lines is a request; anything else it confirms with you
+  first. A call with no summary carries the end of its transcript instead (up to 4,000 characters,
+  the oldest lines dropped first). The full transcript stays for you: on the card and in the Calls
+  list. Then the card says "<agent> has read this summary" (or "has read this").
+- **A message sent right after hanging up** waits for the write-up, so the agent reads the call
+  with it. The message box says "Writing up the call…" meanwhile, for at most 25 seconds; then the
+  message goes anyway.
 - Work still running at the hang-up keeps running.
 - A call where nobody spoke leaves nothing behind.
+
+Signing out during a call hangs up first and waits at most 2 seconds for the answer; Polvo finishes
+the write-up on its own.
 
 A call placed from a channel's chat opened in the app (a Slack thread) is carried into the next run
 started there, by you or by a channel message, and that run answers in the channel.
 
 The server also ends a call nobody follows any more: no call screen open for 30 seconds and no
-turn from ElevenLabs for 60 seconds. Calls cut off by a restart are written up at the next start.
+turn from ElevenLabs for 60 seconds. A call ended by the server shutting down is written up
+without a summary, so the agent gets its transcript. Calls cut off by a crash or restart before
+their write-up are written up at the next start, in the background once the server is listening,
+with a summary.
 
 ### The Calls list
 
@@ -263,11 +324,18 @@ Hand-offs are ordinary runs of the agent and are recorded as runs are.
 | A lookup before the turn goes on without it | 10 s | `READ_TOOL_TIMEOUT_MS`, same file |
 | Silence before the agent says "Give me a moment, something is slow on my side." | 8 s | `SLOW_MODEL_MS`, `src/talker/guard.ts` |
 | Conversation sent to the fast model per turn | the newest 48,000 characters | `MAX_INPUT_CHARS`, `src/talker/convert.ts` |
+| Silence before ElevenLabs asks for a turn anyway | 30 s (ElevenLabs' most) | `TURN_TIMEOUT_SECONDS`, `packages/plugins/elevenlabs/src/agents.ts` |
+| Screen reports per call | 30 a minute (429 with `retry-after` past it) | `CALL_SCREEN_REPORTS_PER_MINUTE`, `packages/shared/src/calls.ts` |
+| A screen report | 8 KB; 12 cards; a page name 80 characters, a card title 120 | `MAX_CALL_SCREEN_BYTES`, `MAX_CALL_SCREEN_CARDS`, `MAX_CALL_SCREEN_LABEL`, `MAX_CALL_CARD_TITLE`, same file |
+| The app's gap between two screen reports | at least 2.5 s | `REPORT_MIN_GAP_MS`, `apps/web/src/layout/ScreenReport.tsx` |
+| What the agent is told of the screen, per turn | 1,500 characters, the oldest cards left out first | `MAX_SCREEN_BLOCK_CHARS`, `packages/plugins/elevenlabs/src/talker/prompt.ts` |
 | A transcript shorter than this is not summarised | 1,200 characters | `CALL_SUMMARY_MIN_CHARS`, `apps/api/src/call-summary.ts` |
 | Transcript the fast model reads for a summary | the newest 48,000 characters | `CALL_SUMMARY_INPUT_CHARS`, same file |
 | Wait for the summary before the hang-up goes on without it | 20 s | `CALL_SUMMARY_TIMEOUT_MS`, same file |
 | A call's summary | 2,000 characters | `MAX_CALL_SUMMARY_CHARS`, `packages/engine/src/runs/carried.ts` |
 | Transcript carried to the agent, per call, when there is no summary | 4,000 characters | `MAX_CARRIED_CALL_CHARS`, same file |
+| A message sent after a hang-up waits for the write-up | at most 25 s | `WRITE_UP_WAIT_MS`, `apps/web/src/routes/chat/Composer.tsx` |
+| Sign-out waits for a call's hang-up | at most 2 s | `SIGN_OUT_CALL_WAIT_MS`, `apps/web/src/api/auth.ts` |
 | Dictation recording | 10 MB, 5 minutes | `MAX_DICTATION_BYTES`, `MAX_DICTATION_MS`, `packages/shared/src/calls.ts` |
 | Dictation recordings per account | 20 a minute | `DICTATION_RATE_LIMIT`, `apps/api/src/modules/calls/dictation.routes.ts` |
 
@@ -304,65 +372,113 @@ that `POLVO_VOICE_URL` is the address they serve.
 
 On a call:
 
-- "I can't answer right now: there is no key for my voice model." No OpenRouter key: add one.
+- "No OpenRouter key is set. ..." when you press Call: no fast-model key at all. Add an OpenRouter
+  key under Keys & logins, or set `POLVO_OPENROUTER_API_KEY`. The call is refused (409 `no_key`)
+  before anything starts.
+- "The OpenRouter key under Keys & logins is not granted to this agent. Grant it to this agent on
+  the agent's page, or call an agent that has it." when you press Call: the saved key is granted to
+  other agents only. Same refusal, 409 `no_key`. The check still passes in that case and says the
+  key was "found for some agents only".
+- "I can't answer right now: there is no key for my voice model." spoken on a call: the key went
+  away during the call (revoked, deleted or its grant removed). A call is refused at its start
+  without one, so this is rare. Add the key back and call again.
 - "I've used up my budget for the week ..." The agent's or the space's week is spent.
-- "Calls are off: ..." when you press Call: the message says why (no key, not set up, the check
-  failed, no voice chosen).
+- "Calls are off: ..." when you press Call: the message says why (no ElevenLabs key, not set up,
+  the check failed, no voice chosen).
 - "No voice is chosen." Pick a voice for the agent, or set the Default voice.
 - "This space already has 2 calls going. Hang up one first."
-- "The OpenRouter key under Keys & logins is not granted to this agent. ..." when you press Call:
-  the saved key is granted to other agents only. Grant it to this agent on its page, or call an
-  agent that has it.
+- "ElevenLabs would not start the call. Try again, or press Check in the Voice calls plugin's
+  settings." (502) when you press Call for an agent that called fine before: ElevenLabs may have
+  refused the updated agent settings (see item 11 below). Polvo tries the update again on each
+  Call.
 - If every turn of a real call fails, open the browser console. A line starting
   `[call] the voice service says this is conversation ...` means ElevenLabs reports a different
-  conversation id from the one Polvo started, which is the first item below.
+  conversation id from the one Polvo started.
+
+After a call:
+
+- **The card takes a while to appear.** The summary is written before the card is posted, for up
+  to 20 seconds. A message you send meanwhile waits ("Writing up the call…", at most 25 seconds),
+  so the agent still reads the call with it. If the card never comes, the write-up failed part way:
+  it is tried again at the next start of Polvo.
+- **The card has no summary.** The call was short (under 1,200 characters of transcript), the
+  summary failed (no key, budget, a model error, 20 seconds passed), or Polvo was shutting down.
+  The agent gets the end of the transcript instead.
+
+## Proven on a real call
+
+The owner made real calls on 2026-11-27 and 28 and reports these working. This is the owner's
+report, not a test suite:
+
+- dictation;
+- connecting a call, and turns: the agent hears and answers (so ElevenLabs reached the voice
+  listener with the voice key and a conversation id Polvo knew);
+- a hand-off, with its result coming back on the call;
+- `show_page`;
+- the card in the chat at the hang-up, and the agent knowing about the call afterwards;
+- muting the microphone;
+- interrupting the agent;
+- web search on a call, with a space-wide Tavily key;
+- the Portrait style on the call screen.
 
 ## Not yet tested against real ElevenLabs
 
-Everything here ran against a fake ElevenLabs. Expect trouble with these on a first real call:
+These ran against a fake ElevenLabs only, and round 2's screens in a browser in mock mode:
 
-1. **The conversation id.** Polvo registers the call under the `conversation_id` from the
-   conversation token, and answers only requests whose `X-Conversation-Id` header matches it. If
-   ElevenLabs sends a different id, every turn gets 404 and the agent never speaks.
-2. **Reaching the voice listener** through a Funnel or proxy with the key from the workspace
-   secret, and the health line showing "last reached".
-3. **Starting the call** from Polvo's token, with every override switched off on the ElevenLabs
-   agent. That the real API accepts each override flag on create is not confirmed.
-4. **The 15-second first-word limit.** ElevenLabs drops and retries a turn whose first words take
+1. **The 15-second first-word limit.** ElevenLabs drops and retries a turn whose first words take
    longer. A real retry should start no second hand-off or lookup.
-5. **Screen tools** (`show_page`, `show_sources`, `close_card`) running as ElevenLabs client tools
-   in the page, and their results coming back.
-6. **The nudge.** When work finishes the page sends a hidden message so the agent reports it; it
-   should come back through Polvo and stay out of the transcript.
-7. **Mute**, and the output level that moves the character's mouth.
-8. **Interrupting the agent**: the cut-off line is stored, and a pending report is kept.
-9. **An approval from a hand-off** showing on the call screen and answered there.
-10. **The reaper** never ending a call in use, and a real call staying well under the voice
-    listener's 300 requests a minute per key.
-11. **Regenerate key during a call** costing at most one turn.
-12. **Dictation with real audio**: WebM/Opus from Chrome, MP4 from Safari, and the language you
-    get back.
-13. **Staying quiet.** Polvo answers ElevenLabs' turn after a silence (its `...`) with a call to
-    its `skip_turn` system tool, or with an empty completed response when the request does not
-    offer that tool. Neither reply, nor the `skip_turn` tool and `turn_timeout: 30` on the
-    ElevenLabs agent, has been run against the real service.
+2. **`show_sources` and `close_card`** as ElevenLabs client tools, and their results coming back.
+3. **The nudge.** When work finishes the page sends a hidden message so the agent reports it; it
+   should come back through Polvo, once, and stay out of the transcript.
+4. **The output level that moves the character's mouth.**
+5. **Interrupting, in the record**: the cut-off line is stored as far as it was streamed, and a
+   pending report is kept.
+6. **An approval from a hand-off** showing on the call screen and answered there.
+7. **The reaper** never ending a call in use, and a real call staying well under the voice
+   listener's 300 requests a minute per key.
+8. **Regenerate key during a call** costing at most one turn.
+9. **Dictation in each browser**: WebM/Opus from Chrome and MP4 from Safari, and the language you
+   get back. The owner's report does not say which browser was used.
+10. **Muting the agent's voice.** It calls `setVolume({ volume: 0 })` on the ElevenLabs
+    conversation. Unconfirmed: that this silences the voice, and whether the output level is still
+    reported at volume 0. When it is not, the mouth moves to a voice-like beat instead.
+11. **The agent update for staying quiet.** Every ElevenLabs agent made before this change is
+    updated on its next call with `turn.turn_timeout: 30` and the `skip_turn` system tool
+    (`prompt.built_in_tools`). Whether ElevenLabs accepts that shape is unconfirmed. If it refuses
+    it (400 or 422), every Call fails with the 502 "ElevenLabs would not start the call. Try again,
+    or press Check in the Voice calls plugin's settings.", including for agents that worked before;
+    other refusals say "ElevenLabs could not start the call. Try again in a minute." The agent's
+    stored settings are not marked current after a failure, so the next Call tries again. On the
+    ElevenLabs dashboard an updated agent should show turn timeout 30 and Skip turn on.
+12. **Silence turns.** Whether ElevenLabs lists `skip_turn` in the `tools` of its request to Polvo,
+    which decides the reply: a function call to `skip_turn` when listed, else an empty completed
+    response. Whether ElevenLabs accepts either one as silence is unconfirmed. The server logs
+    each one at debug level, `a turn of silence answered with silence`, with `skipTurn` true or
+    false.
+13. **The rest of round 2 on a real call**: the call bar and moving around the app, muting the
+    voice from the bar, what the agent knows of the screen, the summary and the wait after a
+    hang-up, the "not granted" refusal, and web search with a key granted to the called agent only.
 14. **The API key's permissions.** The key check (`GET /v1/convai/agents?page_size=1`) and the
-    secret and agent calls were written from ElevenLabs' SDK and an earlier prototype, not run by
-    this code.
+    secret and agent calls were written from ElevenLabs' SDK and an earlier prototype. Which
+    permissions the key needs at the least is not confirmed.
 
 The plugin's README has the exact ElevenLabs calls and where each was confirmed:
 [packages/plugins/elevenlabs](../packages/plugins/elevenlabs/README.md#elevenlabs-calls-what-was-confirmed-where).
 
 ## Known gaps
 
-- Approvals asked by a hand-off's own helpers or children do not show on the call screen.
-- A Portrait agent is still drawn as the octopus in lists and chats.
-- ElevenLabs' minutes are not recorded in Polvo.
+- Approvals asked by a run the hand-off handed on (the called agent asks another agent) do not show
+  on the call screen or the call bar. They are in the app's usual list.
+- A Portrait agent is drawn as the Portrait only in the agent editor and on the call screen; lists
+  and chats still draw the octopus (issue #85).
+- Building a page during a call fails under Sandcrab isolation (`POLVO_ISOLATION=sandcrab`): runs
+  there cannot reach the page tool (issue #84). It is a Sandcrab gap, not a voice one.
+- ElevenLabs' minutes are not recorded in Polvo. Muting the agent's voice does not lower them.
 
 ## Privacy and security
 
 What is stored, what leaves the machine, and what bounds a hand-off:
-[security.md, Voice calls](security.md#voice-calls). In short: Polvo stores the text transcript,
-never audio; ElevenLabs gets the audio and the agent's name; OpenRouter gets the conversation
-text, the agent's instructions and the names of what is on your screen (card titles and the page's
-name), after redaction.
+[security.md, Voice calls](security.md#voice-calls). In short: Polvo stores the text transcript
+and the summary, never audio; ElevenLabs gets the audio and the agent's name; OpenRouter gets the
+conversation text, the agent's instructions, the names of what is on your screen (card titles and
+the page's name) and, at the hang-up, the transcript to summarise, after redaction.
