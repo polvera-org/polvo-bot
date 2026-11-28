@@ -25,8 +25,8 @@
 //     hand-off it works on). The talker has no way to answer it; the owner answers on screen
 //     through the app's approval routes.
 //   - Stopping (`stop_work`). The talker names the work by its short id (`w1`, told when it
-//     started and in each turn's note while it runs) or its title; with one piece running it need
-//     not name it. The run is cancelled through the host's `Runs.cancel`, as the app's Stop does,
+//     started and in each turn's note while it runs) or its whole title; with one piece running it
+//     need not name it. The run is cancelled through the host's `Runs.cancel`, as the app's Stop does,
 //     with reason `user`; the engine stops whatever the run delegated to first (the delegation
 //     extension's `onRunEnding`, reason `parent`) and cancels the approvals it waited on. Work
 //     stopped is "stopped" on the call screen and never news: the talker said so already. Work
@@ -266,18 +266,16 @@ function askToStop(entry: HandOffRun, runId: string, reason: EndReason, waitMs: 
   });
 }
 
-/** The task the model named: its short id, else its title (whole, then a part of it naming one). */
+/**
+ * The task the model named: its short id, else its whole title (trimmed, any case). A part of a
+ * title names nothing: a misheard word or a quoted line must not stop work.
+ */
 function taskNamed(tasks: readonly CallTask[], asked: string): CallTask | undefined {
   const a = oneLine(asked, 200).toLowerCase().replace(/^["'“”«]+|["'“”».]+$/g, "");
   const byRef = tasks.find((t) => t.ref === a);
   if (byRef) return byRef;
-  const title = (t: CallTask) => oneLine(t.title, 200).toLowerCase();
-  const whole = tasks.filter((t) => title(t) === a);
-  if (whole.length) return whole.find((t) => t.state === "running") ?? whole.at(-1);
-  const part = a ? tasks.filter((t) => title(t).includes(a)) : [];
-  const running = part.filter((t) => t.state === "running");
-  if (running.length === 1) return running[0];
-  return part.length === 1 ? part[0] : undefined;
+  const whole = tasks.filter((t) => oneLine(t.title, 200).toLowerCase() === a);
+  return whole.find((t) => t.state === "running") ?? whole.at(-1);
 }
 
 /** Whether a hand-off's run has ended other than cancelled. Unreadable counts as not ended. */
@@ -329,12 +327,14 @@ export function createStopWork(state: PluginState): StopWork {
 /**
  * The call ended: each hand-off of it still running is asked to stop (reason `parent`, with what it
  * delegated to). Resolves with the child sessions of the work asked to stop, once each stop is done
- * or `waitMs` passed. A stop that fails is logged and left out; finished work is not touched.
+ * or `waitMs` passed. Work already stopping (a `stop_work` in flight) is counted, not asked again.
+ * A stop that fails is logged and left out; finished work is not touched.
  */
 export async function stopCallWork(state: PluginState, call: CallState, waitMs = STOP_AT_END_MS): Promise<string[]> {
-  const going = [...state.runs].filter(([, r]) => r.call === call && !r.stopping);
+  const going = [...state.runs].filter(([, r]) => r.call === call);
   const asked = await Promise.all(
     going.map(async ([runId, r]) => {
+      if (r.stopping) return call.tasks.get(runId)?.sessionId ?? null;
       if (!(await askToStop(r, runId, "parent", waitMs))) return null;
       const task = call.tasks.get(runId);
       if (task) reportTask(call, { id: runId, title: task.title, state: "stopped", result: STOPPED_RESULT, delivered: true });

@@ -640,6 +640,36 @@ describe("stop_work", () => {
     expect(said).toMatch(/^No work "w9" was found, so nothing was stopped\. Running now: w1 "Espresso research"\./);
   });
 
+  it("a part of a title stops nothing: only the id or the whole title names work", async () => {
+    const { fake, runs, talk } = await started(["Espresso research"]);
+    fake.push(stop("espresso"), { text: "Which one?" });
+    await talk.say("Stop the espresso thing.");
+    expect(runs.cancelled).toEqual([]);
+    expect(toolResults(fake, 3).at(-1)).toMatch(/^No work "espresso" was found, so nothing was stopped\. Running now: w1 "Espresso research"\./);
+    fake.push(stop("  ESPRESSO Research "), { text: "Stopped." });
+    await talk.say("The espresso research.");
+    expect(toolResults(fake, 5).at(-1)).toBe(stoppedLine("Espresso research"));
+  });
+
+  it("another call's work cannot be stopped from this call", async () => {
+    const { fake, runs, talk } = await started(["Espresso research"]);
+    const OTHER = "conv_other";
+    env.control.registerCall(env.host.space, { conversationId: OTHER, agentId: "agent-1", sessionId: "call-session-2", userId: OWNER });
+    fake.push(ask("Grinder prices"), { text: "On it." });
+    await conversation(env, OTHER).say("Start grinder prices");
+    const [mine, theirs] = runs.started.map((r) => r.run.runId);
+    expect(theirs).toBeDefined();
+
+    fake.push(stop("Grinder prices"), { text: "I could not find that." });
+    await talk.say("Stop the grinder prices.");
+    expect(runs.cancelled).toEqual([]);
+    expect(toolResults(fake, 5).at(-1)).toMatch(/^No work "Grinder prices" was found, so nothing was stopped\. Running now: w1 "Espresso research"\./);
+    // With no name, the only work of this call is the one stopped, never the other call's.
+    fake.push(stop(), { text: "Stopped." });
+    await talk.say("Stop it.");
+    expect(runs.cancelled).toEqual([{ runId: mine, reason: "user" }]);
+  });
+
   it("work already finished, or nothing running: nothing is stopped, in a few words", async () => {
     const { fake, runs, talk, ids, events } = await started(["Espresso research"]);
     runs.finish(ids[0]!, { summary: "Buy the Gaggia." });
@@ -763,6 +793,22 @@ describe("the call's end", () => {
     });
     expect(await env.control.hangUp(env.host.space, CONV)).toEqual({ stopped: [] });
     expect(env.host.log.text()).toContain("could not be stopped");
+  });
+
+  it("work a stop_work is still stopping counts as stopped, and is not asked again", async () => {
+    const { runs, long, fake } = await twoHandOffs((r) => {
+      vi.spyOn(r, "cancel").mockImplementation((_space, runId, reason) => {
+        r.cancelled.push({ runId, reason });
+        return new Promise<void>(() => undefined);
+      });
+    });
+    // The stop is answered after STOP_WORK_WAIT_MS; the run is still ending.
+    fake.push({ toolCalls: [{ name: STOP_WORK, arguments: { work: "Long job" } }] }, { text: "Stopped." });
+    await conversation(env, CONV).say("Stop the long job.");
+    expect(runs.cancelled).toEqual([{ runId: long.runId, reason: "user" }]);
+    expect(env.control.endCall(env.host.space, CONV)).toBe(true);
+    expect(await env.control.hangUp(env.host.space, CONV)).toEqual({ stopped: [long.sessionId] });
+    expect(runs.cancelled).toEqual([{ runId: long.runId, reason: "user" }]);
   });
 
   it(`a stop that does not end is waited for at most ${STOP_AT_END_MS / 1000} s`, async () => {
