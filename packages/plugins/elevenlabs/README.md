@@ -242,16 +242,18 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   unavailable, the call ending) is a sentence for the model, not an error.
 - `run.finished` for one of these runs reads `Runs.wait` and reports the task `done` or `failed`
   with the run's summary (already redacted; cut at `MAX_RESULT_CHARS`). The talker's note fences it
-  as a result to relay, not instructions. A run that was cancelled, or asked to stop, is `stopped`,
-  marked told: never news.
+  as a result to relay, not instructions. A run that ended cancelled is `stopped`, marked told:
+  never news. A run asked to stop that finished first keeps its outcome (`done` or `failed`) and
+  is news like any other.
 - The model hears each hand-off's short id when it starts (`startedLine`: `work id w1`), and each
   turn's note lists the work still running by it (`- w1: "<title>"`).
-- `stop_work({ work? })`: `work` is the short id or the title (whole, else a part naming one hand-off);
-  left out, the one running. It reads `Runs.wait` with no wait (finished already: says so), then
+- `stop_work({ work? })`: `work` is the short id or the whole title (any case; a part of a title names
+  nothing); left out, the one running. It reads `Runs.wait` with no wait (finished already: says so), then
   `Runs.cancel(space, runId, "user")`, the cancel the app's Stop uses. The engine stops what the run
   delegated to first (reason `parent`) and cancels the approvals it waited on, so their
   `approval.resolved` clears the card. It waits for the engine at most `STOP_WORK_WAIT_MS` (1.5 s)
-  before it answers, long enough to hear a refusal. What the model hears, in a few words:
+  before it answers, long enough to hear a refusal, then reads `Runs.wait` once more: a run that
+  ended other than cancelled finished before the stop took hold, and gets `alreadyLine`. What the model hears, in a few words:
   `stoppedLine` (stopped, with what it passed on), `alreadyLine` (finished or stopped already),
   `NOTHING_RUNNING_LINE`, `whichLine` (several running and none named: nothing stopped, ask which),
   `notFoundLine` (no such work: what runs now), `notStoppedLine` (the engine refused: still
@@ -268,7 +270,7 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   through the `Runs` service of the scope that started each (it still answers once the plugin is
   off). A run that was starting as the call ended is cancelled once its start returns. `hangUp`
   waits for the stops at most `STOP_AT_END_MS` (5 s) and answers `{ stopped }`: the child sessions
-  of the work it asked to stop, which the write-up says "stopped when the call ended, not finished"
+  of the work it asked to stop, and of work a `stop_work` was already stopping, which the write-up says "stopped when the call ended, not finished"
   even while their runs are ending. A stop the engine refuses is logged and left out. Finished work
   is not touched. The call's tasks (`CallState.tasks`: run id, short id, title, state, result,
   child `sessionId`) stay for the hang-up.
