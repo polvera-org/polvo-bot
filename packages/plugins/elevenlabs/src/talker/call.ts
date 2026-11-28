@@ -62,6 +62,11 @@ export interface CallState {
   live: LiveCall;
   /** The agent as the prompt needs it, read once on the first turn. */
   agent: Promise<VoiceAgent | null> | null;
+  /**
+   * The system prompt, built on the first turn and sent as is on every turn after it, so the
+   * provider's prompt cache matches all of it (its fences' tags are drawn once per call).
+   */
+  prompt: Promise<string> | null;
   tasks: Map<string, CallTask>;
   /** Approvals the work waits on now, by approval id. */
   approvals: Map<string, CallApproval>;
@@ -96,6 +101,7 @@ export function createCallState(space: SpaceRef, live: LiveCall): CallState {
     space,
     live,
     agent: null,
+    prompt: null,
     tasks: new Map(),
     approvals: new Map(),
     handOffs: { counted: 0, starting: 0 },

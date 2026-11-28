@@ -13,7 +13,7 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addDelegationEdge, addMember, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
+import { addDelegationEdge, addMember, clearThread, createRun, finishRun, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
 import { Audit, FastModel, type Author, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
@@ -42,6 +42,7 @@ import {
 import type {
   AgentCreateInput,
   AgentPatch,
+  CallCard,
   CallEvent,
   CallScreen,
   CallStartInput,
@@ -508,6 +509,49 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     }
   });
 
+  it("the chat's last messages take a finished run's answer only from the called agent", async () => {
+    const helper = agentSchema.parse(await agents.createAgent({ name: "Helper", job: "Helps out" }));
+    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Lisbon" });
+    const answer = async (by: string, summary: string) => {
+      const created = await createRun(space, { sessionId: chat.sessionId, agentId: by, harness: "fake" });
+      if (!created.ok) throw new Error("no run");
+      await finishRun(space, created.run.id, { status: "succeeded", report: { summary } });
+    };
+    await answer(helper.id, "Another agent's answer.");
+    await answer(agentId, "The called agent's answer.");
+    const call = started(await web.startCall({ agentId, threadId: chat.threadId }));
+    expect(control().liveCall(space, call.conversationId)!.recentChat).toEqual([
+      { from: "agent", text: "The called agent's answer." },
+    ]);
+    await web.endCall(call.callId);
+  });
+
+  it("the chat's last messages leave out what was cleared, a call card, a failed run and the app's notices", async () => {
+    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Faro" });
+    const userId = (await getSpace(m.spaceId))!.ownerUserId;
+    await m.composed.engine.sessions.post(space, chat.sessionId, { author: { kind: "owner", userId }, text: "Before the clear." });
+    const segment = await clearThread(space, chat.threadId);
+    if (!segment) throw new Error("not cleared");
+    const post = (author: Author, text: string, card?: CallCard) =>
+      m.composed.engine.sessions.post(space, segment.id, { author, text, ...(card ? { card } : {}) });
+    await post({ kind: "owner", userId }, "After the clear.");
+    await post({ kind: "system" }, "The app's notice.");
+    await post({ kind: "agent", agentId }, "Call transcript: we talked.", {
+      kind: "call",
+      callSessionId: "call-session-faro",
+      startedAt: new Date().toISOString(),
+      durationMs: 60_000,
+      tasks: [],
+      carried: false,
+    });
+    const failed = await createRun(space, { sessionId: segment.id, agentId, harness: "fake" });
+    if (!failed.ok) throw new Error("no run");
+    await finishRun(space, failed.run.id, { status: "failed", report: { summary: "A failed run's words." } });
+    const call = started(await web.startCall({ agentId, threadId: chat.threadId }));
+    expect(control().liveCall(space, call.conversationId)!.recentChat).toEqual([{ from: "owner", text: "After the clear." }]);
+    await web.endCall(call.callId);
+  });
+
   it("another member of the space can neither follow nor end someone else's call", async () => {
     const call = started(await web.startCall({ agentId }));
     const otherId = await createTestUser({ name: "Member", email: "member@test.invalid" });
@@ -539,7 +583,14 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     const calls = [];
     for (let i = 0; i < MAX_LIVE_CALLS; i++) calls.push(started(await web.startCall({ agentId })));
     const tokens = fake.tokens.length;
-    expect((await refusedFor(web.startCall({ agentId }), "too_many_calls")).message).toMatch(/Hang up/);
+    // A refused start reads none of the talker's context.
+    const memory = vi.spyOn(m.composed.engine.memory, "index");
+    try {
+      expect((await refusedFor(web.startCall({ agentId }), "too_many_calls")).message).toMatch(/Hang up/);
+      expect(memory).not.toHaveBeenCalled();
+    } finally {
+      memory.mockRestore();
+    }
     expect(fake.tokens.length).toBe(tokens);
     await web.endCall(calls[0]!.callId);
     calls.push(started(await web.startCall({ agentId })));

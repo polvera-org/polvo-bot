@@ -171,18 +171,20 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   (every ElevenLabs agent is sent them as client tools) and calls the route again with the output.
   `ask_agent` goes to the `handOff` seam (plugin option; tests replace it), by default
   `src/hand-off.ts` (below).
-- **The prompt** is built per call: fixed voice rules, the agent's name and instructions, then,
-  each only when given: the head of the agent's `MEMORY.md` (`MAX_PROMPT_MEMORY_CHARS`, 6,000, cut
-  on a line, then `MEMORY_CUT_LINE`), its team (`MAX_PROMPT_TEAM`, 20, one `- name: description`
-  line each, descriptions `MAX_PROMPT_TEAMMATE_DESCRIPTION`, 200; the rest counted), and the chat
-  it came from: the call's `chatSummary`, then its last messages labelled `Owner` or the agent's
-  name (`MAX_PROMPT_CHAT_MESSAGES`, 8, each one line of at most `MAX_PROMPT_CHAT_MESSAGE_CHARS`,
-  800, together `MAX_PROMPT_CHAT_CHARS`, 4,000, the oldest left out first). Each piece is passed
-  through the host's redactor on its own; memory, team and messages are masked first, then put in
-  a `dataFence`, so their text cannot close the fence and no masking rule reaches its tags. Only
-  the newest `MAX_INPUT_CHARS` (48 000) characters of the conversation go with it, the oldest
-  dropped first (a tool call stays with its result), with one line saying earlier talk was left
-  out.
+- **The prompt** is built once per call, on its first turn, and sent unchanged on every turn after
+  it, so the provider's prompt cache matches all of it: fixed voice rules, the agent's name and
+  instructions, then, each only when given: the head of the agent's `MEMORY.md`
+  (`MAX_PROMPT_MEMORY_CHARS`, 6,000, cut on a line, then `MEMORY_CUT_LINE`), its team
+  (`MAX_PROMPT_TEAM`, 20, one `- name: description` line each, descriptions
+  `MAX_PROMPT_TEAMMATE_DESCRIPTION`, 200; the rest counted), and the chat it came from: the call's
+  `chatSummary`, then its last messages labelled `Owner` or the agent's name
+  (`MAX_PROMPT_CHAT_MESSAGES`, 8, each one line of at most `MAX_PROMPT_CHAT_MESSAGE_CHARS`, 800,
+  together `MAX_PROMPT_CHAT_CHARS`, 4,000, the oldest left out first). Each piece is passed through
+  the host's redactor on its own; memory, team, the chat's summary and its messages are masked
+  first, then put in a `dataFence` (its tags drawn once, with the prompt), so their text cannot
+  close the fence and no masking rule reaches its tags. Only the newest `MAX_INPUT_CHARS` (48 000)
+  characters of the conversation go with it, the oldest dropped first (a tool call stays with its
+  result), with one line saying earlier talk was left out.
 - **The owner's screen**: once the app reported it (`setScreen`), each turn's note starts with
   `screenBlock`: whether the owner is on the call screen or elsewhere (the area and the page's
   name), the cards in order with their kinds, and the one in front. Every name is one line,
