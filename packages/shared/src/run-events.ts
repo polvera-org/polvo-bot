@@ -127,8 +127,8 @@ export interface CallCardTask {
  * A voice call that ended (voice calls plan §7, "Hang-up"), posted by the host in the agent's
  * chat with the agent as author. The message's text is "Call transcript: ..." for clients that
  * draw no cards; the transcript's lines are read from the call (`GET /api/calls/:id`).
- * `carried`: the engine has put the transcript in front of the owner's next message in that chat
- * (once); until then it is false.
+ * `carried`: the engine has put the call (its summary, else its transcript) in front of the owner's
+ * next message in that chat (once); until then it is false.
  */
 export interface CallCard {
   kind: "call";
@@ -138,6 +138,11 @@ export interface CallCard {
   durationMs: number;
   tasks: CallCardTask[];
   carried: boolean;
+  /**
+   * The summary the voice model wrote of the call at hang-up, for the agent. Absent: none was
+   * written (a short call, no key, a model failure), and on cards posted before summaries.
+   */
+  summary?: string;
 }
 
 /**

@@ -42,8 +42,9 @@ export const cardSchema = z.discriminatedUnion("kind", [
   }),
   /**
    * A voice call that ended (voice design 7), posted in the agent's chat at hang-up: the call
-   * session, when it started and how long it took, the work handed off in it, and whether the
-   * engine has carried its transcript to the agent's next turn yet.
+   * session, when it started and how long it took, the work handed off in it, whether the engine
+   * has carried it to the agent's next turn yet, and the voice model's summary of it when one was
+   * written (optional: older cards have none).
    */
   z.strictObject({
     kind: z.literal("call"),
@@ -58,6 +59,7 @@ export const cardSchema = z.discriminatedUnion("kind", [
       }),
     ),
     carried: z.boolean(),
+    summary: z.string().optional(),
   }),
 ]);
 export type Card = z.infer<typeof cardSchema>;

@@ -201,9 +201,18 @@ When the call ends, Polvo writes it up once:
 - The transcript, each line with its time and speaker, and the work started with its result (or
   "still running"), is posted in the chat the call came from as a **Voice call** card. **Show
   transcript** unfolds it, and each piece of work opens its own page.
-- The card says "<agent> will read this with your next message". The next message you send in
-  that chat carries the transcript to the agent, once (up to 12,000 characters per call, the
-  oldest lines dropped first). Then the card says "<agent> has read this".
+- The fast model writes a short summary of the call for the agent: what you asked for, what was
+  decided, the work handed off and how it stands, and what is still open. It shows on the card
+  above **Show transcript**. A call whose transcript is under 1,200 characters is not summarised.
+  The summary is recorded as spend of kind `voice` against the agent, like a turn. When it cannot
+  be written (no OpenRouter key, the budget used up, a model error, or no answer within 20
+  seconds) the card has no summary.
+- The card says "<agent> will read this summary with your next message" ("will read this" when
+  there is no summary). The next message you send in that chat carries the call to the agent,
+  once: the summary, with the call's date, length and work. A call with no summary carries its
+  transcript instead (up to 4,000 characters, the oldest lines dropped first). The agent does not
+  get the full transcript: it stays in the app, on the card and in the Calls list. Then the card
+  says "<agent> has read this summary" (or "has read this").
 - Work still running at the hang-up keeps running.
 - A call where nobody spoke leaves nothing behind.
 
@@ -229,10 +238,11 @@ running. The note in the chat, with its copy of the transcript, stays. This cann
 
 A call spends money in two places. Polvo records one of them.
 
-- **The fast model, on OpenRouter.** Each turn, and each lookup the talker makes, is recorded as
-  spend of kind `voice` against the agent you called. It counts toward the agent's week and the
-  space's week, so their limits apply: at a limit the agent says it has used its budget and stops
-  answering on that call. It shows in the agent's "Spending this week".
+- **The fast model, on OpenRouter.** Each turn, each lookup the talker makes, and the summary
+  written at the hang-up, is recorded as spend of kind `voice` against the agent you called. It
+  counts toward the agent's week and the space's week, so their limits apply: at a limit the agent
+  says it has used its budget and stops answering on that call. It shows in the agent's "Spending
+  this week".
 - **ElevenLabs' own minutes.** ElevenLabs bills the conversation (speech in and out) to your
   ElevenLabs account. Polvo does not record this cost and no Polvo limit applies to it. See it on
   the ElevenLabs dashboard. Dictation's speech to text runs on the same account.
@@ -253,7 +263,11 @@ Hand-offs are ordinary runs of the agent and are recorded as runs are.
 | A lookup before the turn goes on without it | 10 s | `READ_TOOL_TIMEOUT_MS`, same file |
 | Silence before the agent says "Give me a moment, something is slow on my side." | 8 s | `SLOW_MODEL_MS`, `src/talker/guard.ts` |
 | Conversation sent to the fast model per turn | the newest 48,000 characters | `MAX_INPUT_CHARS`, `src/talker/convert.ts` |
-| Transcript carried to the agent, per call | 12,000 characters | `MAX_CARRIED_CALL_CHARS`, `packages/engine/src/runs/carried.ts` |
+| A transcript shorter than this is not summarised | 1,200 characters | `CALL_SUMMARY_MIN_CHARS`, `apps/api/src/call-summary.ts` |
+| Transcript the fast model reads for a summary | the newest 48,000 characters | `CALL_SUMMARY_INPUT_CHARS`, same file |
+| Wait for the summary before the hang-up goes on without it | 20 s | `CALL_SUMMARY_TIMEOUT_MS`, same file |
+| A call's summary | 2,000 characters | `MAX_CALL_SUMMARY_CHARS`, `packages/engine/src/runs/carried.ts` |
+| Transcript carried to the agent, per call, when there is no summary | 4,000 characters | `MAX_CARRIED_CALL_CHARS`, same file |
 | Dictation recording | 10 MB, 5 minutes | `MAX_DICTATION_BYTES`, `MAX_DICTATION_MS`, `packages/shared/src/calls.ts` |
 | Dictation recordings per account | 20 a minute | `DICTATION_RATE_LIMIT`, `apps/api/src/modules/calls/dictation.routes.ts` |
 

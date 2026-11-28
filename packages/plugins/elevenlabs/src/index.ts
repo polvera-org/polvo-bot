@@ -96,10 +96,12 @@ export {
   lineKey,
   isSilenceText,
   offersSkipTurn,
+  modelSettings,
   ownerWordsOf,
   screenBlock,
   screenClientTools,
   silenceOf,
   systemPrompt,
   turnKeyOf,
+  type ModelSettings,
 } from "./talker/index.js";

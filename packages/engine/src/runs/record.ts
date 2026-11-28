@@ -21,11 +21,12 @@ export type RecordRun = Pick<Run, "id" | "seq" | "status" | "endReason" | "turns
 
 /**
  * What the record says for a message with a `call` card (a call's transcript in the chat): the
- * transcript reaches the agent once, carried in front of the owner's next message (`carried.ts`),
- * so the record does not repeat it, nor label the owner's speech as the agent's words.
+ * call reaches the agent once, as its summary (or its transcript when it has none), carried in
+ * front of the owner's next message (`carried.ts`), so the record does not repeat it, nor label
+ * the owner's speech as the agent's words.
  */
 export const CALL_RECORD_LINE =
-  "(A voice call with the owner. Its transcript reaches you once, with the owner's first message after it, and is not repeated here.)";
+  "(A voice call with the owner. Its summary, or its transcript when it has none, reaches you once, with the owner's first message after it, and is not repeated here.)";
 
 const isCallCard = (card: unknown) =>
   !!card && typeof card === "object" && (card as { kind?: unknown }).kind === "call";
