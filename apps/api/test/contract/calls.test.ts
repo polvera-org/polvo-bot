@@ -13,7 +13,7 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addDelegationEdge, addMember, createRun, finishRun, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
+import { addDelegationEdge, addMember, clearThread, createRun, finishRun, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
 import { Audit, FastModel, type Author, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
@@ -42,6 +42,7 @@ import {
 import type {
   AgentCreateInput,
   AgentPatch,
+  CallCard,
   CallEvent,
   CallScreen,
   CallStartInput,
@@ -522,6 +523,32 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     expect(control().liveCall(space, call.conversationId)!.recentChat).toEqual([
       { from: "agent", text: "The called agent's answer." },
     ]);
+    await web.endCall(call.callId);
+  });
+
+  it("the chat's last messages leave out what was cleared, a call card, a failed run and the app's notices", async () => {
+    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Faro" });
+    const userId = (await getSpace(m.spaceId))!.ownerUserId;
+    await m.composed.engine.sessions.post(space, chat.sessionId, { author: { kind: "owner", userId }, text: "Before the clear." });
+    const segment = await clearThread(space, chat.threadId);
+    if (!segment) throw new Error("not cleared");
+    const post = (author: Author, text: string, card?: CallCard) =>
+      m.composed.engine.sessions.post(space, segment.id, { author, text, ...(card ? { card } : {}) });
+    await post({ kind: "owner", userId }, "After the clear.");
+    await post({ kind: "system" }, "The app's notice.");
+    await post({ kind: "agent", agentId }, "Call transcript: we talked.", {
+      kind: "call",
+      callSessionId: "call-session-faro",
+      startedAt: new Date().toISOString(),
+      durationMs: 60_000,
+      tasks: [],
+      carried: false,
+    });
+    const failed = await createRun(space, { sessionId: segment.id, agentId, harness: "fake" });
+    if (!failed.ok) throw new Error("no run");
+    await finishRun(space, failed.run.id, { status: "failed", report: { summary: "A failed run's words." } });
+    const call = started(await web.startCall({ agentId, threadId: chat.threadId }));
+    expect(control().liveCall(space, call.conversationId)!.recentChat).toEqual([{ from: "owner", text: "After the clear." }]);
     await web.endCall(call.callId);
   });
 
