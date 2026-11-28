@@ -186,7 +186,8 @@ instructions.
   goodbye, and the page hangs up once that was spoken, the way Hang up does. It does not end the
   call on "okay", "thanks" or "alright" alone, or on a goodbye said to someone else; when unsure it
   asks. With handed-off work still running it says that ending stops it and asks first, unless you
-  already said to stop it.
+  already said to stop it. Work it hands off in the same breath as the goodbye ("book the table,
+  thanks, bye") counts as running, so the call is not ended under it.
 
 It cannot approve anything, run a command itself, or write files. Real work goes through a
 hand-off, which runs as the agent does in a chat, with its own approval setting.
@@ -236,8 +237,9 @@ have not seen. Approvals are answered on the call screen, not in the bar.
 Besides Hang up: reloading or closing the tab, switching space, signing out, the connection
 dropping, Calls on being switched off, or the agent ending it (`end_call`). When the agent ends
 it, the page waits for its goodbye to be spoken, at most 8 seconds (`CALL_ENDING_WAIT_MS`), then
-hangs up exactly as Hang up does: the transcript, summary and card follow as usual, once. Off the call screen a toast says why
-the call stopped. A call is not resumed after a reload.
+hangs up exactly as Hang up does: the transcript, summary and card follow as usual, once. Talking
+over the goodbye cuts it short but does not cancel the hang-up: "wait, one more thing" needs a new
+call. Off the call screen a toast says why the call stopped. A call is not resumed after a reload.
 
 However the call ends, work it handed off that is still running stops with it, with any work that
 work handed on to other agents; work that already finished is not touched. The server also does
