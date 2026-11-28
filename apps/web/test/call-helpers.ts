@@ -8,6 +8,7 @@ import type { CallVoiceError, CallVoiceLink, CallVoiceStart } from "../src/api/c
 import { setMockCallVoice } from "../src/mock/domains/calls";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import type { MockServer } from "../src/mock";
+import { START_CALL } from "../src/routes/call/state";
 import { renderApp, type MountedApp } from "./helpers";
 
 export const THREAD = threadOf(AGENT.caciShop);
@@ -65,14 +66,14 @@ export const ends = (app: { requests: Requests }) => sent(app.requests, "POST", 
 /** The app on a call: the mounted app, its mock server and a spy on every request it made. */
 export type CallApp = MountedApp & { server: MockServer; requests: Requests };
 
-/** Opens the call screen and waits until the voice was asked to join. */
+/** Opens the call screen as the Call button does, and waits until the voice was asked to join. */
 export async function openCall(
   voice: Voice,
   path = CALL_PATH,
   spaceId = SPACE.caci,
   viewport?: "phone",
 ): Promise<CallApp> {
-  const app = renderApp(path, viewport ? { spaceId, viewport } : { spaceId });
+  const app = renderApp(path, { spaceId, state: START_CALL, ...(viewport ? { viewport } : {}) });
   const requests = vi.spyOn(app.server, "fetch");
   await waitFor(() => expect(voice.start).not.toBeNull());
   return { ...app, requests };

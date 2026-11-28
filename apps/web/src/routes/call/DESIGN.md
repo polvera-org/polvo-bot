@@ -120,7 +120,10 @@ shell). The back arrow, a link, a chat, a tab or Settings: the call goes on (voi
 transcript, cards, work and approvals keep coming in), and coming back to `/call/<agent>` shows it
 as it was. One call at a time in a tab: opening the call screen for another agent while one is
 going says _You are already on a call_ with _Go to the call_; once that call is over the owner
-places the new one (_Call_), it never starts on its own.
+places the new one (_Call_), it never starts on its own. A call starts only from a press on the
+chat's Call button (navigation state `START_CALL`, taken off the history entry once read): reaching
+`/call/<agent>` with no call going by its address, Back or forward, or a reload shows _No call
+going_ with _Call_, and the microphone stays closed.
 
 Away from this screen the **call bar** shows the call (`layout/CallBar.tsx`): the agent's small
 avatar, "On a call with <agent>", the status word (the same words as here) and the time on the

@@ -37,17 +37,20 @@ export type MountedApp = RenderResult & { router: Router; queryClient: QueryClie
 /** The whole app (guards, layout, routes) at `path`, on a fresh mock. */
 export function renderApp(
   path = "/",
-  opts: { spaceId?: string; resume?: boolean; viewport?: Viewport } = {},
+  opts: { spaceId?: string; resume?: boolean; viewport?: Viewport; state?: unknown } = {},
 ): MountedApp & { server: MockServer } {
   const server = startMockServer(opts.resume === undefined ? {} : { resume: opts.resume });
   if (opts.viewport) stubViewport(opts.viewport);
   if (opts.spaceId) setActiveSpaceId(opts.spaceId);
-  return { ...mountApp(path), server };
+  return { ...mountApp(path, opts.state), server };
 }
 
-/** Mount the app on the current mock (a "reload": new query cache, same mock data). */
-export function mountApp(path = "/"): MountedApp {
-  const router = createTestRouter(path);
+/**
+ * Mount the app on the current mock (a "reload": new query cache, same mock data). `state`: the
+ * entry's navigation state (`START_CALL` for a call screen reached through the Call button).
+ */
+export function mountApp(path = "/", state?: unknown): MountedApp {
+  const router = createTestRouter(path, state);
   const queryClient = createQueryClient();
   queryClient.setDefaultOptions({
     ...queryClient.getDefaultOptions(),

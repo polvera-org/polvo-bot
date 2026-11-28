@@ -12,9 +12,9 @@ import {
   type StatusTone,
 } from "@polvo/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
-import { useApproval } from "../../api";
+import { useAgents, useApproval } from "../../api";
 import { ApprovalCard } from "../../components/ApprovalCard";
 import { PageScaffold } from "../../components/PageScaffold";
 import {
@@ -28,7 +28,7 @@ import { CallCharacter } from "./CallCharacter";
 import type { CallApproval, CallController, CallTask, CallView } from "./controller";
 import { MuteButtons } from "./MuteButtons";
 import { OnScreen } from "./OnScreen";
-import { canCallAgain, characterStateOf, problemWords, statusOf } from "./state";
+import { asksToStartCall, canCallAgain, characterStateOf, problemWords, statusOf } from "./state";
 import { Transcript } from "./Transcript";
 
 import "./call.css";
@@ -377,10 +377,46 @@ function OtherCall({
 }
 
 /**
+ * No call with this agent, and none was asked for: the screen was reached by its address, Back or
+ * forward, or a reload. Nothing starts until the owner presses Call.
+ */
+function NoCall({ agentId, backTo, onCall }: { agentId: string; backTo: string; onCall: () => void }) {
+  const navigate = useNavigate();
+  const name = useAgents().data?.find((a) => a.id === agentId)?.name ?? null;
+  return (
+    <PageScaffold
+      title={name ? `Call with ${name}` : "Call"}
+      documentTitle={name ? `Call · ${name}` : "Call"}
+      back={backTo}
+      className="call-screen"
+    >
+      <div className="call-screen__over" data-testid="call-idle">
+        <EmptyState
+          icon={<Icon icon={PhoneIcon} />}
+          title="No call going"
+          description={`Press Call to talk with ${name ?? "the agent"}.`}
+          action={
+            <Button variant="sky" leadingIcon={<Icon icon={PhoneIcon} />} onClick={onCall}>
+              Call
+            </Button>
+          }
+          secondaryAction={
+            <Button variant="ghost" onClick={() => void navigate(backTo)}>
+              Back
+            </Button>
+          }
+        />
+      </div>
+    </PageScaffold>
+  );
+}
+
+/**
  * `/call/:agentId?thread=<id>`: a voice call with an agent, from the chat's Call button. The call
  * is the shell's (`layout/LiveCall.tsx`): opening this for the agent of the live call shows it;
- * with no call going it starts one; while a call with another agent goes on it says so, and the
- * owner places this one once that one is over.
+ * with no call going a press on Call (`START_CALL`) starts one, and any other visit shows the Call
+ * button; while a call with another agent goes on it says so, and the owner places this one once
+ * that one is over.
  */
 export function CallScreen() {
   const { agentId = "" } = useParams();
@@ -388,6 +424,9 @@ export function CallScreen() {
   const threadId = params.get("thread");
   const { session, start } = useLiveCallControl();
   const view = useSessionView(session);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const asked = asksToStartCall(location.state);
   const other = session && session.agentId !== agentId && view?.phase !== "over" ? session : null;
   const mine = session !== null && session.agentId === agentId ? session : null;
   // Turned away once (another call was going): from then on the owner places the call.
@@ -396,10 +435,13 @@ export function CallScreen() {
   if (other && refused !== here) setRefused(here);
   const waits = refused === here;
 
-  // No call with this agent yet: start one.
+  // No call with this agent yet, and the owner pressed Call: start one. The press is then taken
+  // off the history entry, so Back, forward or a reload to it does not start another.
   useEffect(() => {
+    if (!asked) return;
     if (!other && !mine && !waits) start(agentId, threadId);
-  }, [other, mine, waits, start, agentId, threadId]);
+    void navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+  }, [asked, other, mine, waits, start, agentId, threadId, navigate, location.pathname, location.search]);
 
   const back = threadId ? `/chat/${threadId}` : `/chats/${agentId}`;
   if (!mine && (other || waits))
@@ -413,7 +455,7 @@ export function CallScreen() {
         }}
       />
     );
-  if (!mine) return null;
+  if (!mine) return <NoCall agentId={agentId} backTo={back} onCall={() => start(agentId, threadId)} />;
   return (
     <CallSession
       key={mine.id}

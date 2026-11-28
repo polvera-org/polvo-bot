@@ -33,6 +33,7 @@ import {
   setMockCallVoice,
 } from "../src/mock/domains/calls";
 import { AGENT, SPACE } from "../src/mock/fixtures/ids";
+import { START_CALL } from "../src/routes/call/state";
 import {
   CALL_PATH,
   THREAD,
@@ -416,7 +417,7 @@ describe("the app reports the screen of a live call", () => {
 
   it("waits the server's retry-after when it answers 429, then sends the latest", async () => {
     const voice = fakeVoice();
-    const app = renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    const app = renderApp(CALL_PATH, { spaceId: SPACE.caci, state: START_CALL });
     const real = app.server.fetch.bind(app.server);
     let limited = false;
     const requests = vi.spyOn(app.server, "fetch").mockImplementation((url, init) => {

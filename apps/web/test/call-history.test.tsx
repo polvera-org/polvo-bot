@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CallVoiceLink, CallVoiceStart } from "../src/api/calls";
 import { emitCall, setCallsMock, setDictationMock, setMockCallVoice } from "../src/mock/domains/calls";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { START_CALL } from "../src/routes/call/state";
 import { say, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
@@ -35,7 +36,7 @@ function fakeVoice() {
 /** A call from the chat: connected, the lines said, the work reported, then hung up. */
 async function callAndHangUp(o: { lines?: [("owner" | "agent"), string][]; task?: boolean } = {}) {
   const voice = fakeVoice();
-  const app = renderApp(`/call/${AGENT.caciShop}?thread=${THREAD}`, { spaceId: SPACE.caci });
+  const app = renderApp(`/call/${AGENT.caciShop}?thread=${THREAD}`, { spaceId: SPACE.caci, state: START_CALL });
   await waitFor(() => expect(voice.start).not.toBeNull());
   const start = voice.start!;
   await act(async () => {

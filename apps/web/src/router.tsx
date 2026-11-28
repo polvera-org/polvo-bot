@@ -1,4 +1,4 @@
-import { createBrowserRouter, createMemoryRouter, type RouteObject } from "react-router";
+import { createBrowserRouter, createMemoryRouter, parsePath, type RouteObject } from "react-router";
 
 import { NotFound } from "./components/NotFound";
 import { RouteError } from "./components/RouteError";
@@ -75,6 +75,8 @@ export const appRoutes: RouteObject[] = [
 
 export const createAppRouter = () => createBrowserRouter(appRoutes);
 
-/** In-memory router for tests: same table, starts at `path`. */
-export const createTestRouter = (path = "/") =>
-  createMemoryRouter(appRoutes, { initialEntries: [path] });
+/** In-memory router for tests: same table, starts at `path` (with `state`, as a navigation leaves it). */
+export const createTestRouter = (path = "/", state?: unknown) =>
+  createMemoryRouter(appRoutes, {
+    initialEntries: [state === undefined ? path : { ...parsePath(path), state }],
+  });

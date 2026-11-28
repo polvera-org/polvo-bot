@@ -33,7 +33,7 @@ import {
   sent,
 } from "./call-helpers";
 import { user } from "./chat-helpers";
-import { startMockServer } from "./helpers";
+import { renderApp, startMockServer } from "./helpers";
 
 type App = Awaited<ReturnType<typeof openCall>>;
 
@@ -425,6 +425,34 @@ describe("a message sent while the call is written up", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the call screen reached without a press on Call", () => {
+  it("by its address: the agent and a Call button, nothing started until it is pressed", async () => {
+    const voice = fakeVoice();
+    renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    const idle = await screen.findByTestId("call-idle");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Call with Shop Assistant" }),
+    ).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(voice.joins).toBe(0);
+    await user().click(within(idle).getByRole("button", { name: "Call" }));
+    await waitFor(() => expect(voice.joins).toBe(1));
+  });
+
+  it("by Back, after the call ended from the bar: the Call button, no new call", async () => {
+    const { voice, app } = await callThenLeave();
+    await user().click(within(screen.getByTestId("call-bar")).getByRole("button", { name: "Hang up" }));
+    await waitFor(() => expect(bar()).toBeNull());
+    await act(async () => {
+      await app.router.navigate(-1);
+    });
+    expect(await screen.findByTestId("call-idle")).toBeInTheDocument();
+    expect(path(app)).toBe(`/call/${AGENT.caciShop}`);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(voice.joins).toBe(1);
   });
 });
 
