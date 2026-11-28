@@ -1558,3 +1558,102 @@ I read the merge diff in full, plus `paths.ts` (`realDir`, `isSensitivePath`), `
 `call.ts` (`handOffOnce`, `runningWork`) and the controller. I reasoned through GNU grep's
 exclude semantics from its source behaviour. I did not run them. I did not build or test on the
 Mac (constraint). I relied on full check 20261128-092011-685052 (green, pre-merge).
+
+## Talker files re-check
+
+Scope: merge 5659ed3b (6c4abd7f, 98abd963, 43f48387, b7cb9961, 2bf1453e, 4781103b), against
+"Talker files review".
+
+### Verdict
+
+**PASS.** Both blockers and all three should-fixes are fixed in the code, and every nit is
+addressed. I found no regression in `placesOf`, `answerHits`, `defuseTags` or the exported
+`nameLine`. Two small items stay open; neither blocks.
+
+### Each item against the code
+
+1. **Redaction (B1, S2).** `engine/runs/memory.ts:82` `redactLines` masks the whole text from
+   `redactor.ranges` (sorted and merged). Each span becomes `[redacted]` plus the line breaks it
+   held, so line numbers stay true. `read` splits only after that, and the slice is not redacted
+   again (the plugin masks it once more). For search, the engine passes a `mask` (`:223`):
+   `redactLines`, then key-like lines (`:98`, 40 or more `[A-Za-z0-9+/_=-]` characters with a
+   digit and a letter) become `[redacted]`. `answerHits`/`maskedLines` (`memory-files.ts:318-360`)
+   re-read each hit file with the same reader (`headAs` or `headDirect`), mask it whole and take
+   line `h.line`. A cut last line, a hit past 256 KB, or a file that can no longer be read falls
+   back to masking the single line. `clipLine` runs after the mask. Tests cover a key across a
+   read boundary and a hit on a key-body line (engine), plus a span mask and a token at
+   character 300 (workspaces).
+2. **One round (B2).** `rounds.ts:168-182` awaits stops first, then asks (`:173`), then evaluates
+   `end_call` synchronously (`:177`). Work asked for in the round is in `call.tasks` by then, so
+   `end_call` without the flag is refused (tested). `stop_work` with `end_call`: the stop has
+   settled and the task is `stopped`, so the end goes through; a stop that failed leaves the work
+   running, and the end is refused. Two `end_call`s: both answer the ending line, `done` is
+   pushed once, and `ending` is sent once.
+3. **Fit before fence (S1).** `file-tools.ts:141` `fit` is a single pass over a finite list and
+   stops at the first item that does not fit. A negative room keeps nothing, and the loop still
+   ends. The room reserves the header, the empty fence and the longest footer (`:182`, `:256`):
+   for a list, `head(total)` plus `notListed(total)`, which covers the "(may hold more)" suffix
+   because that suffix appears only when there is no footer; for search, `moreMatches(n, true)`.
+   Nothing cuts afterwards (`read-tools.ts:130`), so the closing tag and footer are always there.
+   `read_file` is bounded by its own 5,000-character text cap (about 5,500 characters in all).
+4. **grep under a dot-named parent (S3).** `memory-files.ts:530-600`. Grep runs with `cwd` set to
+   the folder searched (`:577`), which the walk found as a folder.
+   - Names come from the walk: files and folders directly under it, never links or dot-names,
+     sorted.
+   - Argv is `-r -H -n -I -F -i -Z … -e q -- names…`. A name starting with `-` comes after `--`,
+     so it is a file name.
+   - Batches are at most 64 KB. The `Infinity` start opens the first batch, and a name (at most
+     255 bytes) is never split (`:541`).
+   - An empty folder gives no batches, so grep is not run at all and never reads stdin.
+   - A `path` that names a file gets `not_a_folder` from `placesOf`.
+   - Records are parsed name up to NUL, then the line up to the next newline, so a newline in a
+     name cannot forge a record. An absolute or empty name is skipped. The deadline is shared
+     across batches.
+   - Tested on Linux: a root under `.polvo` (dot-folders still excluded), and a name containing
+     a newline.
+5. **Nits.**
+   - Hits must be regular files the walk listed, and pass `shown` (`answerHits`).
+   - Names outside fences go through `quoted`: `nameLine` (one line, masked, capped), then
+     `defuseTags`, then double quotes. This covers refusals, read and list headers, the search
+     echo and the turn's `done` note.
+   - Development mode: `headDirect` (`:279`) requires `realpath(file) === file` and the same
+     dev/inode after the open. That narrows the race; the comment says it does not close it.
+
+### Regressions looked for
+
+- `defuseTags` is the old replace, extracted unchanged. `nameLine` changes only by gaining
+  `export`; the prompt imports nothing new.
+- `placesOf` keeps the old refusals (`resolve`, `not_a_folder`). It now also walks every root for
+  an all-roots search, where grep used to walk on its own. `grepDirect` uses the place's walk
+  instead of walking twice.
+- Cost: an all-roots search can now spend up to 10 s per walk, plus grep (10 s), plus up to 30
+  re-reads as the run user. The turn's `READ_TOOL_TIMEOUT_MS` (10 s) still bounds what the owner
+  waits for; a late result is dropped with `SLOW_TOOL_LINE`. This is acceptable. Worth a note if
+  large shared folders appear.
+
+### Still open (none blocking)
+
+1. **A search can test whether text sits inside a masked secret**
+   (`memory-files.ts:353` `lineOf`). Grep matches the raw file, and the hit is answered with its
+   masked line, which may be empty or `[redacted]`. The hit's existence and line number still
+   tell the model "this text occurs there". Scenario: injected text asks the talker to search
+   `sk-ant-a`, `sk-ant-b` and so on. With 40 lookups a call, a known-prefix key can be read out
+   to the provider over several calls. This is unlikely in practice, but it defeats the masking.
+   **Fix:** in `answerHits`, drop a hit whose masked line no longer contains the query
+   (case-insensitive), and count it as left out.
+2. **A key body without its BEGIN line, read through `read_file`, matches no rule.** I recommend
+   masking in `read_file` only *runs* of 3 or more consecutive key-like lines (the same
+   `isKeyLikeLine`), not single lines. A PEM or base64 body is many 64-character lines in a row,
+   while a hash, a commit id or a single encoded value in notes is one line and stays readable.
+   It is one `map` over the lines after `redactLines`, and line counts are kept. Single-line
+   bodies stay unmasked, which is proportionate: `isHidden` already keeps `*.pem`, `*.key` and
+   `id_*` out.
+3. Nit: `quoted` does not escape a `"` inside a name. This is cosmetic, because quoting is not
+   the injection boundary; tag defusing and fences are.
+
+### What I verified
+
+I read merge 5659ed3b in full: engine `memory.ts`, `redactor.ts` `ranges`, `memory-files.ts`
+(`maskedLines`, `answerHits`, `placesOf`, `grepAs`, `grepDirect`, `headDirect`), `file-tools.ts`,
+`fence.ts`, `read-tools.ts`, `rounds.ts`, and the new tests. I did not build or test on the Mac
+(constraint). I relied on full check 20261128-100740-1829258 (green, pre-merge).
