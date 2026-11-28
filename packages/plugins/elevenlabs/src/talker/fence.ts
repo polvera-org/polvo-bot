@@ -8,8 +8,11 @@ import { randomBytes } from "node:crypto";
 /** `<` that opens or closes a tag, with any spacing: `<a`, `</a`, `< / a`. */
 const TAG_LIKE = /<(\s*\/?\s*[A-Za-z])/g;
 
+/** `text` with every tag-like `<` defused, so it can neither close a fence nor forge a frame. */
+export const defuseTags = (text: string): string => text.replace(TAG_LIKE, "‹$1");
+
 export function dataFence(p: { tag: string; intro: string; body: string }): string {
   const tag = `${p.tag}-${randomBytes(8).toString("hex")}`;
-  const body = p.body.replace(TAG_LIKE, "‹$1");
+  const body = defuseTags(p.body);
   return [p.intro, `<${tag}>`, body, `</${tag}>`].join("\n");
 }

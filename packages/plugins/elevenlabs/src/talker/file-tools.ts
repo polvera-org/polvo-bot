@@ -12,6 +12,8 @@
 //     data fence, and one answer is at most the caller's budget (MAX_TOOL_RESULT_CHARS), saying when
 //     it was cut and how to read on. A list or a search is fitted to the budget before it is fenced,
 //     whole entries and matches at a time, so the fence always closes and the note after it stays.
+//   - A name shown outside a fence (a header, a refusal, the turn's note) is cleaned as the turn
+//     note's names are (`nameLine`: one line, masked, capped), its tags defused, and quoted as data.
 //   - Logged at debug with the path only, never the contents.
 import { clip } from "@polvo/base";
 import {
@@ -24,7 +26,8 @@ import {
 
 import type { Scope } from "../scope.js";
 import type { CallState } from "./call.js";
-import { dataFence } from "./fence.js";
+import { dataFence, defuseTags } from "./fence.js";
+import { nameLine } from "./prompt.js";
 
 export const LIST_FILES = "list_files";
 export const READ_FILE = "read_file";
@@ -96,9 +99,12 @@ export async function resolveFileTools(s: Scope, call: CallState): Promise<FastM
 
 const UNAVAILABLE = "Files cannot be read on this call. Tell the owner in one short sentence, and offer to hand it off.";
 
+/** A name outside a fence: one line, masked, capped, tags defused, quoted as data. */
+const quoted = (raw: string, mask: (t: string) => string, max = MAX_NAME) => `"${defuseTags(nameLine(raw, max, mask))}"`;
+
 /** A refusal as the model hears it: what happened and what to do instead. */
 function refusalLine(r: AgentFileRefused, mask: (t: string) => string): string {
-  const p = r.path ? `"${clip(mask(oneLine(r.path)), MAX_NAME)}"` : "that";
+  const p = r.path ? quoted(r.path, mask) : "that";
   switch (r.reason) {
     case "not_found":
       return `There is no file or folder ${p}. Use list_files to see what is there.`;
@@ -164,7 +170,7 @@ async function listFiles(
 ): Promise<string> {
   const r = await files.list(call.space, call.live.agentId, path);
   if (!r.ok) return refusalLine(r, mask);
-  const where = r.path ? `Folder ${clip(mask(oneLine(r.path)), MAX_NAME)}` : "Your folders";
+  const where = r.path ? `Folder ${quoted(r.path, mask)}` : "Your folders";
   if (!r.entries.length) return `${where} is empty.`;
   const all = r.entries.slice(0, MAX_LISTED_FILES).map((e) => {
     const name = clip(mask(oneLine(e.path)), MAX_NAME);
@@ -191,7 +197,7 @@ async function readFile(
   const maxLines = Math.min(intOf(input.lines) ?? FILE_READ_LINES, FILE_READ_MAX_LINES);
   const r = await files.read(call.space, call.live.agentId, path, { fromLine, maxLines });
   if (!r.ok) return refusalLine(r, mask);
-  const name = clip(mask(oneLine(r.path)), MAX_NAME);
+  const name = quoted(r.path, mask);
   if (r.toLine < r.fromLine)
     return `${name} has ${r.totalLines === null ? "fewer lines than that" : `${r.totalLines} lines`}: nothing from line ${r.fromLine}.`;
   // Masked whole (a secret may span lines), then cut on a line to fit.
@@ -240,8 +246,8 @@ async function searchFiles(
   const path = strOf(input.path);
   const r = await files.search(call.space, call.live.agentId, query, { ...(path ? { path } : {}), maxHits: MAX_FILE_HITS });
   if (!r.ok) return refusalLine(r, mask);
-  const asked = `"${clip(mask(query), MAX_NAME)}"`;
-  if (!r.hits.length) return `No line contains ${asked}${path ? ` in ${clip(mask(oneLine(path)), MAX_NAME)}` : ""}.`;
+  const asked = quoted(query, mask);
+  if (!r.hits.length) return `No line contains ${asked}${path ? ` in ${quoted(path, mask)}` : ""}.`;
   const all = r.hits
     .slice(0, MAX_FILE_HITS)
     .map((h) => `${clip(mask(oneLine(h.path)), MAX_NAME)}:${h.line}: ${mask(oneLine(h.text))}`);
@@ -269,8 +275,8 @@ export async function runFileTool(
   const path = strOf(input.path);
   call.done.push(
     name === SEARCH_FILES
-      ? `used search_files for "${clip(mask(oneLine(strOf(input.query))), 80)}"`
-      : `used ${name}${path ? ` on ${clip(mask(oneLine(path)), 80)}` : ""}`,
+      ? `used search_files for ${quoted(strOf(input.query), mask, 80)}`
+      : `used ${name}${path ? ` on ${quoted(path, mask, 80)}` : ""}`,
   );
   s.ctx.log.debug({ agentId: call.live.agentId, tool: name, path: path || null }, "elevenlabs: a file tool from a call");
   try {

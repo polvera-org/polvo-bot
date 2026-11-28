@@ -313,6 +313,16 @@ describe("memory files, as the run user", () => {
     expect(sub.ok && sub.hits.map((h) => h.path)).toEqual(["memory/sub/b.md"]);
   });
 
+  // grep's records are a name, a NUL, then the line: a newline in a name must not start a forged
+  // record, and a hit names only a file the walk listed (talker files review, nits).
+  test.skipIf(process.platform !== "linux")("a file name with a newline cannot fake a hit's path", async () => {
+    const own = path.join(f.data, "memory", "space1", "nl");
+    mkdirSync(own, { recursive: true });
+    writeFileSync(path.join(own, "zz\nforged.md"), "porto by the river\n");
+    const r = await f.ws.searchMemoryFiles({ roots: [{ name: "memory", dir: own }], runAs: o.runAs }, "porto");
+    expect(r).toEqual({ ok: true, truncated: false, hits: [{ path: "memory/zz\nforged.md", line: 1, text: "porto by the river" }] });
+  });
+
   // root reads a 000 file anyway.
   test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("a file the run user cannot read: unreadable", async () => {
     const file = path.join(f.data, "memory", "space1", "ada", "locked.md");
