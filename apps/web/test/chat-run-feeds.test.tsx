@@ -1,14 +1,21 @@
 // One feed per run (`followRun`, issue #64 helper rows review): every place that follows a run (a
 // helper's row in the call screen's live area and in its transcript, its opened run) shares one
-// `subscribeRun`, closed when the last of them leaves; who joins late gets what came so far.
-import type { RunEvent } from "@polvo/shared";
+// `subscribeRun`, closed when the last of them leaves; who joins late gets what came so far. A
+// hand-off in an old chat whose run ended with no word from its helper (a restart) is stopped, and
+// follows nothing.
+import type { RunEvent, RunState } from "@polvo/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { subscribeRun, type RunStreamHandlers } from "../src/api";
+import { UNKNOWN_AGENT } from "../src/lib/agents";
+import { Conversation } from "../src/routes/chat/Conversation";
+import { ChatEnvContext, type ChatEnv } from "../src/routes/chat/env";
 import { Helper } from "../src/routes/chat/Helper";
+import type { Row } from "../src/routes/chat/history";
+import { newRunView } from "../src/routes/chat/run";
 import { followRun } from "../src/routes/chat/runFeeds";
 
 vi.mock("../src/api", async (importOriginal) => ({
@@ -150,5 +157,80 @@ describe("a running helper drawn twice (the call screen's live row and its trans
       </QueryClientProvider>,
     );
     expect(feeds).toHaveLength(0);
+  });
+});
+
+const env: ChatEnv = {
+  threadId: "t1",
+  agent: UNKNOWN_AGENT,
+  asker: null,
+  lookOf: () => UNKNOWN_AGENT,
+  session: null,
+  workspaceName: null,
+  readOnly: false,
+  thinksWith: (h, m) => `${h} ${m}`,
+  openModel: null,
+  say: null,
+};
+
+/** A chat with one turn, whose run (in `status`) handed work off and never heard how it went. */
+function chatWithHandOff(status: RunState) {
+  const row: Row = {
+    kind: "turn",
+    id: "turn:p1",
+    at: "2026-11-28T10:00:00.000Z",
+    run: {
+      ...newRunView("p1", status),
+      parts: [
+        {
+          kind: "delegation",
+          id: "d1",
+          toAgentId: "agent-stock",
+          childSessionId: "s1",
+          childRunId: "child-3",
+          task: "Count the stock.",
+          state: null,
+          summary: null,
+          at: "2026-11-28T10:00:00.000Z",
+        },
+      ],
+    },
+    live: false,
+    prompt: null,
+    sessionId: null,
+    memory: null,
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <ChatEnvContext.Provider value={env}>
+          <Conversation
+            rows={[row]}
+            hasOlder={false}
+            loadingOlder={false}
+            olderFailed={false}
+            onLoadOlder={() => undefined}
+            onRemoveQueued={null}
+          />
+        </ChatEnvContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return screen.getByTestId("handoff-card");
+}
+
+describe("a hand-off in an old chat that never heard back (a restart cut it off)", () => {
+  it("shows as stopped, as the call screen does, and opens no feed", () => {
+    const row = chatWithHandOff("failed");
+    expect(row.dataset.state).toBe("stopped");
+    expect(row).toHaveTextContent("Stopped before it finished.");
+    expect(row).not.toHaveTextContent("Working on it…");
+    expect(feeds).toHaveLength(0);
+  });
+
+  it("while its run still goes, it is working, and its run is followed", () => {
+    const row = chatWithHandOff("running");
+    expect(row.dataset.state).toBe("working");
+    expect(feeds.map((f) => f.runId)).toEqual(["child-3"]);
   });
 });
