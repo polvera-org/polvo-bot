@@ -1,27 +1,28 @@
 import { Button } from "@polvo/ui";
 import { useEffect, useState } from "react";
 
-import { subscribeRun } from "../../api";
 import { HelperRow, type HelperState } from "../../components/HelperRow";
 import { useAgentLook, type AgentLook } from "../../lib/agents";
 import { markdownToPlain } from "../../lib/plainText";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext } from "./env";
 import { applyRunEvent, lastActionOf, newRunView, type RunView } from "./run";
+import { followRun } from "./runFeeds";
 import { useWork } from "./useWork";
 
 import "./chat.css";
 
 /**
- * A helper's run while it works, from its own feed, for the line its row shows. Nothing is
- * followed for a helper that is done (`runId` null).
+ * A helper's run while it works, from its feed, for the line its row shows: one feed per run,
+ * shared with every other row and opened run that follows it (`followRun`). Nothing is followed for
+ * a helper that is done (`runId` null).
  */
 function useHelperRun(runId: string | null): RunView | null {
   const [view, setView] = useState<RunView | null>(null);
   useEffect(() => {
     if (!runId) return;
     let now = newRunView(runId);
-    return subscribeRun(runId, {
+    return followRun(runId, {
       onEvent: (e) => {
         now = applyRunEvent(now, e);
         setView(now);

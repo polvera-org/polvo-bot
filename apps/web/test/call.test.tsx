@@ -893,6 +893,47 @@ describe("the hand-offs' run feeds", () => {
     await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chat/${THREAD}`));
     expect(feeds.filter((f) => !f.closed)).toEqual([]);
   });
+
+  it("a running delegate's own run is followed over one feed, though its row shows twice and is opened", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    const feeds: { url: string; closed: boolean }[] = [];
+    const open = app.server.openEventSource.bind(app.server);
+    vi.spyOn(app.server, "openEventSource").mockImplementation((url) => {
+      const source = open(url);
+      if (!url.includes("/runs/")) return source;
+      const feed = { url, closed: false };
+      feeds.push(feed);
+      const close = source.close.bind(source);
+      source.close = () => {
+        feed.closed = true;
+        close();
+      };
+      return source;
+    });
+    await connect(voice);
+    const callId = voice.start!.callId;
+    let handOff = "";
+    act(() => {
+      handOff = startMockCallTask(callId, "Check open invoices")!;
+      delegateInMockCallTask(callId, handOff, MOCK_DELEGATION_TASK, AGENT.caciStock);
+    });
+    // Closed in the live area and in the transcript: one feed on the helper's run.
+    const live = await screen.findByTestId("call-delegate");
+    await screen.findByTestId("call-transcript-helper");
+    await waitFor(() => expect(live).toHaveTextContent("Comparing what they say"));
+    const ofHelper = () => feeds.filter((f) => !f.url.includes(handOff));
+    expect(ofHelper()).toHaveLength(1);
+    // Opened: still that one feed.
+    await user().click(within(live).getAllByRole("button")[0]!);
+    await within(live).findAllByTestId("message");
+    expect(ofHelper()).toHaveLength(1);
+    const [helperFeed] = ofHelper();
+
+    await user().click(screen.getByRole("button", { name: "Hang up" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chat/${THREAD}`));
+    expect(helperFeed!.closed).toBe(true);
+  });
 });
 
 describe("an approval waiting on the call screen", () => {
