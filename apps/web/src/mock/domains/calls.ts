@@ -342,8 +342,9 @@ export const routes = [
  * `POST /calls`, `POST /calls/:id/end` and the call's event stream, with a scripted voice in
  * place of ElevenLabs: no network and no microphone. The script connects, plays a short exchange
  * whose levels move the mouth, puts a page on screen, runs a task in the background, asks for the
- * owner's OK on an email while it runs (an approval card on screen), finishes the task, then
- * listens. `setCallsMock` (or the localStorage key `polvo.mock.calls`) plays the other
+ * owner's OK on an email while it runs (an approval card on screen), finishes the task, starts a
+ * third piece of work and stops it when the owner says never mind (`stop_work`), then listens. Work
+ * still running at the hang-up is stopped, as the server does. `setCallsMock` (or the localStorage key `polvo.mock.calls`) plays the other
  * states: `off` (calls switched off: no Call button, and a start is refused), `busy` (the space
  * has its calls going), `token_error` (ElevenLabs fails to start it), `mic_denied` (the browser
  * refuses the microphone), `drop` (the connection drops mid-call), `switch_off` (calls are
@@ -457,12 +458,16 @@ const elapsed = (ms: number) => {
   return `[${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}]`;
 };
 
+/** A piece of work's state as the write-up says it. */
+const taskWords = (state: CallTaskState) =>
+  state === "running" ? "still running" : state === "stopped" ? "stopped before it finished" : state;
+
 /** The card's summary, put together from the call: what the owner asked, and the work handed off. */
 function mockSummary(call: MockLiveCall, tasks: CallTaskDto[]): string {
   const asked = call.lines.find((l) => l.speaker === "owner")?.text.trim() ?? "";
   const work =
     tasks.length > 0
-      ? `Work handed off: ${tasks.map((t) => `${t.title} (${t.state === "running" ? "still running" : t.state})`).join("; ")}.`
+      ? `Work handed off: ${tasks.map((t) => `${t.title} (${taskWords(t.state)})`).join("; ")}.`
       : "No work was handed off.";
   return [asked ? `The owner asked: "${asked}"` : "The owner called.", work, "Nothing else is open."].join(" ");
 }
@@ -484,6 +489,8 @@ function writeUp(call: MockLiveCall): void {
   if (!agent) return;
   const endedAt = svc.now();
   const start = Date.parse(call.startedAt);
+  // The hang-up stopped what was still running (the server's `stopCallWork`).
+  for (const t of call.tasks.values()) if (t.state === "running") t.state = "stopped";
   const tasks: CallTaskDto[] = [...call.tasks.values()].map((t) => {
     const session = newSession(svc, {
       agent,
@@ -533,7 +540,7 @@ function writeUp(call: MockLiveCall): void {
       ? [
           "Work started in the call:",
           ...tasks.map(
-            (t) => `- ${t.title}: ${t.state === "running" ? "still running" : t.state}.`,
+            (t) => `- ${t.title}: ${taskWords(t.state)}.`,
           ),
         ]
       : []),
@@ -805,6 +812,17 @@ export function finishMockCallTask(callId: string, runId: string, title: string)
   emitCall(callId, { type: "task", id: runId, state: "done", title });
 }
 
+/**
+ * The talker stopped a mock hand-off (`stop_work`): its run ends cancelled and the call hears the
+ * task is stopped.
+ */
+export function stopMockCallTask(callId: string, runId: string, title: string): void {
+  const call = live.get(callId);
+  if (!call) return;
+  call.svc.player.cancel(runId);
+  emitCall(callId, { type: "task", id: runId, state: "stopped", title });
+}
+
 /** Ends a mock call: its streams hear `ended`. A second time does nothing. */
 export function endMockCall(callId: string): void {
   const call = live.get(callId);
@@ -877,6 +895,8 @@ interface ScriptedCall {
   failing: string | null;
   /** A second piece of work, handed on to nobody: only the agent's own row shows for it. */
   lunch: string | null;
+  /** A third piece of work, stopped when the owner says never mind. */
+  newsletter: string | null;
 }
 
 const PAGE = [
@@ -893,6 +913,7 @@ const PAGE = [
 
 const INVOICES = "Check open invoices";
 const LUNCH = "Find a place for Friday's team lunch";
+const NEWSLETTER = "Draft the team newsletter";
 /** The invoices helper's summary: a first line long enough that its row cuts it to fit. */
 const INVOICES_DONE = [
   "Two invoices are overdue, 1042 for 12 days and 1057 for 3 days, together 4,180.00 open; one more looked late but a payment that came in on Tuesday covers it in full.",
@@ -1011,6 +1032,29 @@ const SCRIPT: Step[] = [
       if (c.lunch) finishMockCallTask(c.start.callId, c.lunch, LUNCH);
     },
   },
+  {
+    at: 25000,
+    run: (c) => c.start.events.onLine("owner", "Also draft this week's team newsletter."),
+  },
+  {
+    at: 25700,
+    run: (c) => {
+      c.say("I will start on it.", 1600);
+      c.newsletter = startMockCallTask(c.start.callId, NEWSLETTER);
+    },
+  },
+  {
+    at: 28000,
+    run: (c) => c.start.events.onLine("owner", "Actually, never mind the newsletter."),
+  },
+  {
+    // The talker stops it (`stop_work`): its row shows it stopped, and nothing more is said of it.
+    at: 28700,
+    run: (c) => {
+      if (c.newsletter) stopMockCallTask(c.start.callId, c.newsletter, NEWSLETTER);
+      c.say("Stopped it.", 1200);
+    },
+  },
 ];
 
 /** What the mock's call voice is: the script, unless a test put its own in. */
@@ -1054,6 +1098,7 @@ export const startMockCallVoice: CallVoiceStarter = (given) => {
     delegation: null,
     failing: null,
     lunch: null,
+    newsletter: null,
     say(text, ms) {
       call.speaking = true;
       start.events.onMode("speaking");
