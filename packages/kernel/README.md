@@ -503,8 +503,14 @@ type Card =
   | { kind: "link"; title: string; url: string }
   | { kind: "page"; pageName: string; version: number; previewUrl: string; liveUrl?: string }
   | { kind: "approval"; approvalId: string }
-  | { kind: "automation_run"; automationId: string; automationRunId: string };
+  | { kind: "automation_run"; automationId: string; automationRunId: string }
+  | { kind: "call"; callSessionId: string; startedAt: string; durationMs: number;
+      tasks: { title; state: "running" | "done" | "failed"; sessionId }[]; carried: boolean };
 ```
+
+`call` is the voice call card the host posts in the agent's chat at hang-up. The schema accepts it
+from anyone, but the engine carries a call's transcript to the agent only for the host's own card
+message (`call:<id>:card`) of a call of that chat's agent (`packages/engine/src/runs/carried.ts`).
 
 ---
 
@@ -517,7 +523,7 @@ The seams between packages. The engine provides them; everyone else consumes the
 | `Runs` | `RunService` | `start`, `wait` (null = still running), `cancel` |
 | `Tools` | `ToolInvoker` | `invoke`: the only way a tool runs. For a voice call's talker: `readToolsFor(space, agentId)` (the agent's granted `read` tools, as model tools) and `invokeForCall(space, { tool, input, userId, agentId, callSessionId, idempotencyKey? })` (the agent's own grants, `read` only, origin the owner, no approval: what would need one is refused; an audit row and spend `voice` per call) |
 | `Approvals` | `ApprovalService` | `request`, `get`, `decide` (first decision wins), `wait` |
-| `Sessions` | `SessionService` | `post`, `routineThread`, `agentThread`, `startSegment` |
+| `Sessions` | `SessionService` | `post`, `routineThread`, `agentThread`, `startSegment`; for voice calls `createCall(space, { agentId, userId, threadId? })` (a session of kind `call`, harness label `CALL_HARNESS` = `polvo-voice`, outside any thread, origin the owner; no run starts in it) and `endCall` (sets its end; a second call changes nothing) |
 | `Budget` | `BudgetService` | `check`, `record` (an entry may name the `agentId` whose week it counts toward) |
 | `Intake` | `ChannelIntake` | `receive` (channel plugins), `listen` (triggers) |
 | `Audit` | `AuditLog` | `write` |
@@ -536,6 +542,7 @@ The seams between packages. The engine provides them; everyone else consumes the
 const { sessionId, runId, threadId, segmentIndex } = await services.get(Runs).start(space, {
   agentId, prompt, origin: { kind: "automation", automationId, automationRunId, nodeId },
   threadId,            // continue this thread's current segment; or sessionId for one exact session; or neither
+                       // or parentSessionId: a new child session under the same agent's live call session (a voice hand-off)
   workspaceId: null,   // null = scratch
   idempotencyKey,      // a repeat returns the first result
 });
@@ -667,7 +674,7 @@ Options: `enable: "all" | "defaults" | string[]` (default all), `host` (contribu
 | `runs` | Idempotency by key; `threadId` resolves to the thread's current segment; every run succeeds at once with summary `ok` | `started`, `cancelled`, `respond(fn)` (return null to leave a run running), `finish(runId, outcome)`, `outcome(runId)` |
 | `tools` | `add(tool)` runs a real `ToolDef` through grants, input validation, budget, approval with `confirm` and the binding, consume-once, execute, output validation and redaction. `handle(name, fn)` scripts an outcome instead. `readToolsFor` and `invokeForCall` use the added tools an agent lists (`agentTools`) plus every added `everyAgent` one | `calls`, `callCalls`, `emitted`, `perCallCapMicrousd`, `agentTools(agentId, names)` |
 | `approvals` | Compare-and-set decision; waiters wake | `all()`, `pending()`, `settle(id, "expired" \| "cancelled")`, `consume(id)` |
-| `sessions` | One thread per agent and per routine; `startSegment` increments the index; `post` is idempotent by key | `messages`, `segments`, `current(threadId)` |
+| `sessions` | One thread per agent and per routine; `startSegment` increments the index; `post` is idempotent by key; `createCall` and `endCall` keep call sessions | `messages`, `segments`, `current(threadId)`, `calls` |
 | `budget` | Allows everything | `refuse(cap, resetsAt?)`, `allow()`, `checks`, `recorded` |
 | `audit` | Records | `rows` |
 | `redact` | Replaces known values with `[redacted]`; `.env*`, `*.pem`, `*.key`, `id_*` are sensitive paths | `addSecret(value)` |
