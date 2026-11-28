@@ -6,7 +6,9 @@ someone's behalf. People should start with [README.md](README.md) and
 
 Polvo is a self-hosted chat app. The owner talks to one main agent, Polvo, which leads a small
 team of agents. Agents run on harnesses the owner already has (Claude Code, Codex, Antigravity or
-Cursor). The app never runs the agent loop itself.
+Cursor). The app never runs the agent loop itself, with one named exception: a voice call's
+talker, a fast model in the Voice calls plugin that speaks for the agent and hands real work to its
+harness ([docs/architecture.md](docs/architecture.md#voice-calls)).
 
 ## Read first
 
@@ -126,6 +128,7 @@ The look is direction A; [packages/ui/DESIGN-A.md](packages/ui/DESIGN-A.md) is t
 | `apps/api` | 4420 |
 | MCP tool proxy, loopback only | 4421 |
 | Published pages and previews | 4430 |
+| Voice listener for ElevenLabs, only when `POLVO_VOICE_URL` is set | 4440 |
 
 The development stack's Postgres runs in Docker on `127.0.0.1:5440`. [docs/dev.md](docs/dev.md)
 has the commands.

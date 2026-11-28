@@ -9,6 +9,11 @@ already have (Claude Code, Codex, Antigravity or Cursor) as a child process, giv
 list of tools, and records what it does. Polvo is the host around that process: threads, approvals,
 budgets, secrets, automations and pages.
 
+There is one named exception: the **talker** of a voice call. While you talk with an agent, a small
+fast model inside the Voice calls plugin answers each spoken turn itself, through the host's
+`FastModel` service, and hands real work to the agent's harness as an ordinary run. See
+[Voice calls](#voice-calls).
+
 ## The pieces
 
 ```mermaid
@@ -56,7 +61,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/bundles` | `@polvo/bundles` | The catalog behind the Market: ready-made agents, skills and automations, as data ([README](../packages/bundles/README.md)) |
 | `packages/shared` | `@polvo/shared` | The zod schemas and types the API and the web app share: the DTO contract ([README](../packages/shared/README.md)) |
 | `packages/ui` | `@polvo/ui` | The design kit (components, tokens, blocks), and `PolvoCharacter` and `AgentAvatar` over the character engine, which it re-exports ([README](../packages/ui/README.md), [DESIGN-A.md](../packages/ui/DESIGN-A.md)) |
-| `packages/character` | `@polvo/character` | The Polvo character engine, style `polvo`: the drawing, its motion and the idle scheduler. Depends on no workspace package; React is a peer ([README](../packages/character/README.md)) |
+| `packages/character` | `@polvo/character` | The character engine and the style contract every style implements: the `polvo` style (the octopus: drawing, motion, idle scheduler, a mouth that follows a voice) and the `dither` style (_Portrait_, a WebGL bust loaded only when used). Depends on no workspace package; React is a peer ([README](../packages/character/README.md)) |
 | `packages/launcher-sandcrab` | `@polvo/launcher-sandcrab` | A `Launcher` that runs each harness run in a Sandcrab sandbox of its own, for `POLVO_ISOLATION=sandcrab`. The only package that imports the Sandcrab SDK ([README](../packages/launcher-sandcrab/README.md)) |
 | `packages/acp` | `@polvo/acp` | The base for harnesses that speak the Agent Client Protocol: a plugin describes its agent as an `AcpProfile`, and `createAcpHarness` gives the engine an ordinary `Harness`. A library, not a plugin ([README](../packages/acp/README.md)) |
 | `packages/plugins/claude` | `@polvo/plugin-claude` | The Claude Code harness, with two transports: `cli` (the default, the CLI's own JSON stream) and `acp` (the Claude Code ACP adapter over `@polvo/acp`). Both run one pinned CLI ([README](../packages/plugins/claude/README.md)) |
@@ -66,7 +71,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/plugins/slack` | `@polvo/plugin-slack` | Slack: a channel, the `slack_post` tool, a message trigger and a send step. Tested against a fake only ([README](../packages/plugins/slack/README.md)) |
 | `packages/plugins/research` | `@polvo/plugin-research` | A research pipeline: each stage is a tool and an automation step, plus a bundled routine ([README](../packages/plugins/research/README.md)) |
 | `packages/plugins/github` | `@polvo/plugin-github` | Pull-request reviews, automated fixes, CI fixes and base sync by a bot account: a trigger, review, escalate, fix and sync steps, four tools, and three ready-made automations running Wren and Bram from the core catalog ([README](../packages/plugins/github/README.md), owner's guide: [github.md](github.md)) |
-| `packages/plugins/elevenlabs` | `@polvo/plugin-elevenlabs` | Voice calls with ElevenLabs: the API key, the voice key (Set up, Regenerate key), Check, and one ElevenLabs agent per Polvo agent; provides `VoiceKeys`, `VoiceControl` and `ElevenLabsControl`. Off until switched on; the talker and the calls screen come later. Tested against a fake only ([README](../packages/plugins/elevenlabs/README.md)) |
+| `packages/plugins/elevenlabs` | `@polvo/plugin-elevenlabs` | Voice calls and dictation with ElevenLabs: the API key, the voice key (Set up, Regenerate key), Check, one ElevenLabs agent per Polvo agent, the talker, and hand-offs as runs. Provides `VoiceKeys`, `VoiceControl` and `ElevenLabsControl`; registers no tool or route. Off until switched on. Tested against a fake only ([README](../packages/plugins/elevenlabs/README.md), owner's guide: [voice.md](voice.md)) |
 
 Other folders: `scripts/dev-stack.mjs` (the development stack, see [dev.md](dev.md)),
 `deploy/workspace` (the image, its Compose stack, `install.sh` and the `polvo` command: how polvo
@@ -81,7 +86,8 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
   too, and `@polvo/base/node` is for server code only.
 - `kernel` imports `base` only. Plugins import `kernel` and never the engine. The Claude Code,
   Codex and Antigravity plugins also import `acp`; the GitHub plugin imports `db`,
-  `automations` and `shared`; the research plugin imports `db`, `automations` and `web-tools`.
+  `automations` and `shared`; the research plugin imports `db`, `automations` and `web-tools`;
+  the Voice calls plugin imports `db` and `shared`.
 - `engine` imports `kernel`, `db` and `workspaces`. It does not import Fastify, a plugin or
   `shared`. Inside it, areas import one way by group:
   [coding-standards.md](coding-standards.md#module-layout) has the rule, `polvo/engine-areas`
@@ -95,7 +101,8 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
   engine. It is the only package that imports the SDK; ESLint refuses `@sandcrab/*` anywhere else.
   Only `apps/api` imports it.
 - `apps/api` is the only place that imports everything and wires it together.
-- `apps/web` imports `shared` and `ui`. It never imports a server package.
+- `apps/web` imports `shared`, `ui` and `character` (the call screen draws a style directly). It
+  never imports a server package.
 - `ui` imports `character`. `character` imports no workspace package (React is a peer).
 
 Across packages, import the public entry (`@polvo/<pkg>`) or an entry in its `exports`. ESLint
@@ -118,6 +125,7 @@ above are kept by review.
 | 4422 | the egress proxy (`POLVO_EGRESS_PORT`), only with `POLVO_ISOLATION=users` or `sandcrab` | loopback only |
 | 4423 | the model proxy (`POLVO_MODEL_PROXY_PORT`; off with `POLVO_MODEL_PROXY=off`) | loopback only |
 | 4430 | published pages and previews (`POLVO_PAGES_PORT`) | `POLVO_HOST` |
+| 4440 | the voice listener (`POLVO_VOICE_PORT`), ElevenLabs' one route, only when `POLVO_VOICE_URL` is set | `POLVO_HOST`; in the container published on `127.0.0.1` for a Funnel or proxy |
 
 The database is SQLite files under `POLVO_DATA_DIR/db` by default (no port). With `POLVO_DB`
 naming a Postgres, Postgres 17 with pgvector; the development stack runs one in Docker on
@@ -152,10 +160,10 @@ environment; every problem is reported together and the process exits with code 
    types, the page tools and the web tools.
 6. The engine, with delegation and orchestration added through its extension point. Before
    orchestration, `assertGit` stops the start on git older than 2.38. The engine provides the
-   kernel's service keys. The host adds `PluginFailures` (the failure ledger), `BundledAgents`
-   and `OrchestrationService`.
+   kernel's service keys. The host adds `PluginFailures` (the failure ledger), `BundledAgents`,
+   `OrchestrationService` and `FastModel` (a voice call's model turn, `src/fast-model.ts`).
 7. `kernel.load(firstPartyPlugins())`: Claude, Cursor, Codex, Antigravity, Slack, Research,
-   GitHub and the bundles,
+   GitHub, Voice calls and the bundles,
    from `apps/api/src/plugins/registry.ts`.
 8. The MCP proxy and the model proxy start (`engine.start()`). With `POLVO_TEST_PG_URL` set,
    the test server is checked first (never the live one) and the start fails if it is. The Web
@@ -163,9 +171,11 @@ environment; every problem is reported together and the process exits with code 
 9. Each existing space is opened in the kernel, then the engine, then automations. A space that
    fails to open is logged, marked degraded and retried on its next request; the other spaces
    boot. Opening a space never waits on long work: automation steps left waiting (a GitHub fix
-   about to run its checks) resume in the background. Pages are reconciled with the database. The scheduler tick starts.
-10. `createApp(deps)` builds the Fastify app, and `start()` makes the API and the pages listener
-    listen.
+   about to run its checks) resume in the background. Every voice call a restart cut off is ended
+   and written up (`writeUpLeftCalls`, `src/call-write-up.ts`). Pages are reconciled with the database. The scheduler tick starts.
+10. `createApp(deps)` builds the Fastify app (and `createVoiceApp(deps)` the voice listener's,
+    when `POLVO_VOICE_URL` is set), and `start()` makes the API, the pages listener and the voice
+    listener listen.
 
 Tests swap parts through `ComposeOptions`: a fake harness in place of the harness plugins, the Slack
 plugin pointed at its fake, a clock for the scheduler.
@@ -236,7 +246,9 @@ sequenceDiagram
    configured, `POLVO_TEST_DATABASE_URL`.
 5. **Run.** The engine builds a `RunRequest` (prompt, folder, exact environment, limits, the MCP
    address and a token) and calls the harness plugin's `start` or `resume`. The plugin turns that
-   into a command line, and maps each line of the CLI's output to a `HarnessEvent`.
+   into a command line, and maps each line of the CLI's output to a `HarnessEvent`. A run that a
+   person started in a chat holding voice calls not yet carried gets their transcripts in front of
+   its prompt, once ([Voice calls](#voice-calls)).
 6. **Log.** Each event becomes a `RunEvent` in the run's log. Appending does, in order: redact,
    merge small text deltas, number it (`seq`), store it, then publish it. Nothing streams that was
    not stored, and nothing is stored that was not redacted.
@@ -411,6 +423,65 @@ Pages are served by a separate listener (port 4430) with a sandboxing content se
 a page has an opaque origin: no cookies, no storage, no access to the app. The owner's guide is
 [pages.md](pages.md); the internals are in the [pages README](../packages/pages/README.md).
 
+## Voice calls
+
+A call is the one path where Polvo runs a model turn itself. ElevenLabs does speech to text, text
+to speech and turn-taking; for every reply it calls Polvo's voice listener, where the plugin's
+talker answers through the host's `FastModel`. Real work goes to the agent's harness as a run.
+
+```mermaid
+sequenceDiagram
+  participant W as Call screen
+  participant A as API
+  participant X as ElevenLabs
+  participant V as Voice listener
+  participant T as Talker (plugin)
+  participant F as FastModel (OpenRouter)
+  participant E as Engine
+  W->>A: POST /api/calls
+  A->>X: conversation token for the agent's ElevenLabs agent
+  A->>E: Sessions.createCall (kind call, harness polvo-voice)
+  A-->>W: token, call id
+  W->>X: WebRTC audio (@elevenlabs/client)
+  X->>V: POST /v1/responses (voice key, X-Conversation-Id)
+  V->>T: VoiceControl.respond, for a live call only
+  T->>F: stream one turn
+  F-->>T: text, tool calls
+  T->>E: Tools.invokeForCall (read tools) or Runs.start (ask_agent)
+  T-->>X: the reply as a Responses stream
+  X-->>W: speech, and screen tools as client tools
+  W->>A: POST /api/calls/:id/end
+  A->>E: transcript in the chat with a call card, then in the call session
+```
+
+- **Two listeners, two kinds of auth.** The app's calls routes (`apps/api/src/modules/calls/`)
+  are signed in and space-scoped like every other. The voice listener (`createVoiceApp`, port
+  `POLVO_VOICE_PORT`) serves only `POST /v1/responses`, with a voice key and a live call instead of
+  a session ([security.md](security.md#voice-calls)).
+- **The plugin owns the call.** `@polvo/plugin-elevenlabs` keeps the voice keys (`VoiceKeys`),
+  answers the voice route (`VoiceControl`) and gives the calls routes the rest
+  (`ElevenLabsControl`). It registers no tool and no route; the API reaches it through
+  `apps/api/src/plugins/registry.ts`, as it reaches the GitHub plugin.
+- **The talker** (`src/talker/`) builds the prompt per call, streams each turn through `FastModel`
+  (`apps/api/src/fast-model.ts`: the host finds the OpenRouter key, checks the agent's budget and
+  records spend `voice`), and may use a fixed set of tools: the screen tools, handed back to
+  ElevenLabs as client tools that run in the page; `ask_agent`; and the agent's granted `read`
+  tools, run host-side through `Tools.invokeForCall`.
+- **A call is a session** of kind `call` with harness label `polvo-voice`, outside any thread. No
+  run starts in it. A hand-off is `Runs.start({ parentSessionId })`: a child session under the
+  call, on the agent's own harness, with owner origin.
+- **Hang-up** (`apps/api/src/call-write-up.ts`) posts the transcript in the chat the call came
+  from with a `call` card, then in the call session, then ends it. The engine carries the
+  transcript into that chat's next run started by a person, once (`engine/src/runs/carried.ts`).
+  A reaper in `live-calls.ts` ends calls nobody follows, and boot writes up calls a restart cut
+  off.
+- **Dictation** is `POST /api/dictation` on the app's listener: one recording, written out by the
+  plugin with ElevenLabs speech to text. It needs neither the voice listener nor the talker.
+
+Owner's guide: [voice.md](voice.md). Detail: the
+[plugin README](../packages/plugins/elevenlabs/README.md) and the
+[API README](../apps/api/README.md#routes-by-domain).
+
 ## Plugins: the extension points
 
 A plugin is an object handed to `kernel.load` at boot. There is no discovery and no plugin code in
@@ -426,15 +497,17 @@ everything it registers is removed when the plugin is switched off in that space
 | Automation step | `ctx.register.node` | `slack.message`, `slack.send`, the research stages |
 | Bundle | `plugin.bundle` (data) | `packages/bundles`, the research digest routine |
 | Settings form | `manifest.settings` (data) | fields, secret slots and action buttons the app draws |
-| Transcript card | `ctx.emit({ type: "card" })` | a closed set; a new kind is a change to `shared` and `apps/web` |
+| Transcript card | `ctx.emit({ type: "card" })` | a closed set (`document`, `link`, `page`, `approval`, `automation_run`, and `call`, which only the host's hang-up posts in a way the engine trusts); a new kind is a change to `kernel`, `shared` and `apps/web` |
 
 Host code uses the same points under the reserved plugin id `core`: the automation step types,
 the page tools and the web tools are registered that way.
 
 **Service keys** are the seams between packages. The engine provides `Runs`, `Tools`,
 `Approvals`, `Sessions`, `Budget`, `Intake`, `Audit`, `Redact`, `ManagedWorkspaces`,
-`Sandbox`, `RunNetwork` and `RunPermissions`; the host adds `BundledAgents`, `PluginFailures`
-and `OrchestrationService`. Everyone else asks the kernel for them and never imports the engine.
+`Sandbox`, `RunNetwork` and `RunPermissions`; the host adds `BundledAgents`, `PluginFailures`,
+`OrchestrationService` and `FastModel`. The Voice calls plugin provides `VoiceKeys` and
+`VoiceControl` in its `load`, for the API's voice route. Everyone else asks the kernel for them and
+never imports the engine.
 
 **Secrets.** A plugin's secret settings are stored as encrypted credentials, never in its config.
 A plugin sees a secret only inside `ctx.secrets.use(slot, fn)`, for the length of that call.
@@ -562,7 +635,7 @@ tables, from hand-written migrations per backend (`packages/db/drizzle/` for Pos
 | --- | --- |
 | Settings | `space_settings` (with the orchestration numbers `max_children`, `merge_max_lines`, `merge_max_files`, `merge_max_conflict_files`) |
 | Workspaces | `workspaces` (a plugin-managed one has `managed_by_plugin` and `managed_key`; `check_command` is the folder's check command) |
-| Agents | `agents` (`can_lead`), `skills`, `agent_skills`, `agent_credentials`, `agent_workspaces` (extra folders), `delegation_edges` |
+| Agents | `agents` (`can_lead`; `character_style`, `character_look` and `voice_id` for its look and voice), `skills`, `agent_skills`, `agent_credentials`, `agent_workspaces` (extra folders), `delegation_edges` |
 | Secrets and plugins | `credentials` (ciphertext only), `plugin_state` |
 | Conversation | `threads`, `sessions`, `session_workspaces` (extra checkouts), `session_work`, `messages`, `runs`, `run_events`, `run_egress` |
 | Orchestration | `children` (one row per child: lead chat, child chat, kind, state, grants, report, checks, merge result), `review_items` (the owner's review queue: reasons, files, lines, the measured tips, state), `pr_proposals` (pull request proposals from chats) |
@@ -580,6 +653,11 @@ in the database keep those combinations consistent. `protected_by` says who keep
 being deleted: `default` for a default chat, a plugin's id for a chat the plugin keeps (Slack's
 direct message), else nothing, and the owner may delete it (`DELETE /api/threads/:id`). A deleted
 chat's cost moves to `spend` (kind `deleted_chat`), so budget caps still count it.
+
+A session is of kind `chat` (a thread's segment, or a helper or hand-off session), `routine`, or
+`call` (a voice call: outside any thread, harness label `polvo-voice`, its transcript as messages,
+the work handed off as child sessions). A voice call's fast-model turns and lookups are `spend` of
+kind `voice` against the agent.
 
 Money is `bigint` micro-USD everywhere. Closed value sets (run states, end reasons) are exported
 as const arrays, so one list feeds the database check and the TypeScript type.
