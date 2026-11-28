@@ -244,7 +244,7 @@ steps:
     title: "A call goes on while the owner moves through the app: the call lives in the shell, and the top of the sidebar says a call is on, with a way back and Hang up"
     depends_on: ["first-call"]
     artifacts: ["apps/web/src/routes/call/**", "apps/web/src/layout/**"]
-    status: doing
+    status: done
 
   - id: screen-context-server
     phase: implement
@@ -260,7 +260,7 @@ steps:
     title: "The app reports the screen to the call: cards open, card in front, page name; debounced"
     depends_on: ["call-anywhere", "screen-context-server"]
     artifacts: ["apps/web/src/routes/call/**", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts"]
-    status: todo
+    status: doing
 
   - id: call-web-key
     phase: implement
