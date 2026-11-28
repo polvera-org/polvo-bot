@@ -75,7 +75,7 @@ What `enable` gets (`SpaceContext`):
 | `space` | `{ id, schemaName, slug, timezone }` |
 | `config` | The plugin's non-secret settings for this space, defaults applied, frozen. A settings save disposes the scope and calls `enable` again; there is no change callback |
 | `secrets` | `has(slot)` and `use(slot, fn)`. The slot is the settings key of a `secret` field. The value exists only inside `fn` |
-| `services` | Services by key: `ctx.services.get(Intake)`. The engine provides the keys in [Service keys](#service-keys). Scoped: bound to this space (another space's `SpaceRef` throws `foreign_space`), no `provide`, no `approvals.decide`, no `plugin_slots` grants on `tools.invoke`. A key missing from `manifest.uses.services` is audited as `plugin.undeclared_service`, or refused with `POLVO_PLUGIN_STRICT=1` |
+| `services` | Services by key: `ctx.services.get(Intake)`. The engine provides the keys in [Service keys](#service-keys). Scoped: bound to this space (another space's `SpaceRef` throws `foreign_space`), no `provide`, no `approvals.decide`, no `plugin_slots` grants on `tools.invoke`, and `tools.invokeForCall` only for a tool whose registered effect is `read` (else `effect_refused`). A key missing from `manifest.uses.services` is audited as `plugin.undeclared_service`, or refused with `POLVO_PLUGIN_STRICT=1` |
 | `events` | The event bus, filtered to this space. A subscription ends with the scope. `emit` takes only the keys in `manifest.uses.emits` |
 | `register` | `harness`, `tool`, `channel`, `node`. Each returns a disposer; the scope disposes it too |
 | `jobs` | Kernel-owned background work: `poller(spec)` and `run(key, fn, { timeoutMs })`. Single-flight, backed off, aware of a machine that slept, stopped with the scope (`runtime/jobs.ts`) |
@@ -152,7 +152,7 @@ declare module "@polvo/kernel" {
 }
 ```
 
-Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`, `page.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
+Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `agent.deleted` (the API emits it after an agent's row is soft-deleted), `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`, `page.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
 
 **Errors.** Everything the kernel throws is a `KernelError` with a `code` (`unknown_plugin`, `unknown_space`, `requirement_disabled`, `invalid_config`, `duplicate_registration`, ...).
 
@@ -352,7 +352,7 @@ const publish = defineTool({
 - `effect`: `read` changes nothing, `write` changes the space's own data, `outward` leaves the app. `defineTool` throws for an outward tool without `confirm`.
 - A tool also needs approval when `estimateCost` exceeds the space's per-call cap.
 - After approval `execute` acts on `ctx.approved.binding`, not on `input`. The card describes, `execute` does only what the card showed.
-- `ToolCallContext`: `callId`, `space`, `origin`, `run?` (`{ runId, sessionId, agentId, checkoutPath, credentialIds }` when an agent called; `credentialIds` = the run's granted credential ids), `signal`, `idempotencyKey`, `approved?`, `secrets` (the tool's own plugin), `services`, `emit` (a card or a progress line, never a secret), `log`.
+- `ToolCallContext`: `callId`, `space`, `origin`, `run?` (`{ runId, sessionId, agentId, checkoutPath, credentialIds }` when an agent called; `credentialIds` = the run's granted credential ids), `call?` (`{ callSessionId, agentId, credentialIds }` when a voice call's talker called through `invokeForCall`: no run, the agent on the call and its granted credential ids; never set with `run`), `signal`, `idempotencyKey`, `approved?`, `secrets` (the tool's own plugin), `services`, `emit` (a card or a progress line, never a secret), `log`.
 - `surface: ["agent"]` or `["automation"]` limits where it is offered; the default is both.
 - Nothing calls `execute` directly. Agents reach tools through the MCP proxy, automations through `Tools.invoke`.
 
@@ -503,8 +503,17 @@ type Card =
   | { kind: "link"; title: string; url: string }
   | { kind: "page"; pageName: string; version: number; previewUrl: string; liveUrl?: string }
   | { kind: "approval"; approvalId: string }
-  | { kind: "automation_run"; automationId: string; automationRunId: string };
+  | { kind: "automation_run"; automationId: string; automationRunId: string }
+  | { kind: "call"; callSessionId: string; startedAt: string; durationMs: number;
+      tasks: { title; state: "running" | "done" | "failed"; sessionId }[]; carried: boolean;
+      summary?: string };
 ```
+
+`call` is the voice call card the host posts in the agent's chat at hang-up; `summary` is the fast
+model's summary of the call, absent when none was written and on older cards. The schema accepts
+it from anyone, but the engine carries a call to the agent (its summary from the call session, else
+its transcript) only for the host's own card message (`call:<id>:card`) of a call of that chat's
+agent (`packages/engine/src/runs/carried.ts`).
 
 ---
 
@@ -515,9 +524,9 @@ The seams between packages. The engine provides them; everyone else consumes the
 | Key | Interface | Used for |
 | --- | --- | --- |
 | `Runs` | `RunService` | `start`, `wait` (null = still running), `cancel` |
-| `Tools` | `ToolInvoker` | `invoke`: the only way a tool runs |
-| `Approvals` | `ApprovalService` | `request`, `get`, `decide` (first decision wins), `wait` |
-| `Sessions` | `SessionService` | `post`, `routineThread`, `agentThread`, `startSegment` |
+| `Tools` | `ToolInvoker` | `invoke`: the only way a tool runs. For a voice call's talker: `readToolsFor(space, agentId)` (the agent's granted `read` tools, as model tools) and `invokeForCall(space, { tool, input, userId, agentId, callSessionId, idempotencyKey? })` (the agent's own grants, `read` only, origin the owner, no approval: what would need one is refused; an audit row and spend `voice` per call) |
+| `Approvals` | `ApprovalService` | `request`, `get`, `decide` (first decision wins), `wait`. An `Approval` carries `runId` (the run that asked) and read-only `rootRunId` (the top of that run's chain: itself when nobody delegated to it), so a voice call can match approvals from runs its hand-off started in turn |
+| `Sessions` | `SessionService` | `post`, `routineThread`, `agentThread`, `startSegment`; for voice calls `createCall(space, { agentId, userId, threadId? })` (a session of kind `call`, harness label `CALL_HARNESS` = `polvo-voice`, outside any thread, origin the owner; no run starts in it) and `endCall` (sets its end; a second call changes nothing) |
 | `Budget` | `BudgetService` | `check`, `record` (an entry may name the `agentId` whose week it counts toward) |
 | `Intake` | `ChannelIntake` | `receive` (channel plugins), `listen` (triggers) |
 | `Audit` | `AuditLog` | `write` |
@@ -527,12 +536,17 @@ The seams between packages. The engine provides them; everyone else consumes the
 | `Sandbox` | `SandboxService` | `available`, `exec`, `dropCache`: runs repository check commands as an untrusted slot user |
 | `RunNetwork` | `RunNetworkService` | For a host-side tool: `network(space, runId)` is the live run's network policy (`on` or `off`) and `profile(space, runId)` its profile; both null outside a live run. Read with `services.maybe` |
 | `RunPermissions` | `RunPermissionsService` | For a duplex adapter whose agent requests a permission: `ask(space, runId, request)` (a `RunPermissionRequest`) resolves `{ allow, message }` and never rejects; `allowed(space, runId, request)` records an approval the host gave itself (`approvals: "auto"`). Read with `services.maybe`; absent, the adapter refuses what it would have asked |
+| `FastModel` | `FastModelService` | A voice call's fast model (provided by the API, not the engine): `stream(space, { agentId, model, fallbackModel?, reasoning, messages, tools?, signal?, ref? })` gives `text` deltas, `usage`, whole `tool_call`s, then one `done` or `error` (`no_key`, `budget` with `cap`, `timeout`, `aborted`, ...), and never throws; `ready(space, { agentId? })` says whether a key is there: with an agent, a key that agent may use (else `no_key`, whose message tells "not granted to this agent" from "no key"); without one, any key, with `someAgentsOnly` when only keys granted to some agents exist. The host finds the OpenRouter key, checks the agent's budget first and records the cost as spend `voice`; the plugin never sees the key. Fake: `createFakeFastModel` |
+| `AgentFiles` | `AgentFilesService` | What a voice call's talker may read (provided by the engine): `roots(space, agentId)` (`memory`, the agent's own memory folder, and `shared`, the space's shared folder, when they exist), `list(space, agentId, path)`, `read(space, agentId, path, { fromLine?, maxLines? })` (lines of a text file, at most 500 a read, of its first 256 KB) and `search(space, agentId, query, { path?, maxHits? })` (plain text, any case, at most 50 hits). Paths are `memory/...` or `shared/...`; refusals are answers (`{ ok: false, reason }`: `not_found`, `not_allowed`, `not_a_folder`, `not_a_file`, `binary`, `unreadable`). Every path rule is in `@polvo/workspaces` (`memory-files.ts`): no `..`, absolute path, link, dotfile or sensitive file; read as the run user; text redacted. Fake: `createFakeAgentFiles` (in `createFakeServices`) |
 | `PluginFailures` | `PluginFailureSink` | `report(spaceId, pluginId, op, error)`, `ok(spaceId, pluginId, op)`: where plugin failures go (from `src/guard.ts`; provided by the host, whose ledger is `FailureLedger` in `src/runtime/failures.ts`) |
+| `VoiceKeys` | `VoiceKeyStore` | The voice route's keys (`src/points/voice.ts`): `lookup(keyId)` in any space, `put(space, entry)` replaces the space's entry. Provided in `load` by the plugin that keeps them; the API's voice route reads it with `services.maybe` and answers 404 without it. `createVoiceKey`, `checkVoiceKey` (shape, key id, then a constant-time SHA-256 compare) and `rotateVoiceKey` (publish the new key, then store its hash, then audit) are the helpers both sides use; only the hash is ever stored |
+| `VoiceControl` | `VoiceControlService` | The voice route's second lock: `reached(space, at)` for every request whose key passed, then `respond({ space, conversationId, body, signal })`, which answers a `VoiceReply` (a string or a stream) for a live call, or null (the route's 404) |
 
 ```ts
 const { sessionId, runId, threadId, segmentIndex } = await services.get(Runs).start(space, {
   agentId, prompt, origin: { kind: "automation", automationId, automationRunId, nodeId },
   threadId,            // continue this thread's current segment; or sessionId for one exact session; or neither
+                       // or parentSessionId: a new child session under the same agent's live call session (a voice hand-off)
   workspaceId: null,   // null = scratch
   idempotencyKey,      // a repeat returns the first result
 });
@@ -662,13 +676,25 @@ Options: `enable: "all" | "defaults" | string[]` (default all), `host` (contribu
 | Fake | Behaviour | Test hooks |
 | --- | --- | --- |
 | `runs` | Idempotency by key; `threadId` resolves to the thread's current segment; every run succeeds at once with summary `ok` | `started`, `cancelled`, `respond(fn)` (return null to leave a run running), `finish(runId, outcome)`, `outcome(runId)` |
-| `tools` | `add(tool)` runs a real `ToolDef` through grants, input validation, budget, approval with `confirm` and the binding, consume-once, execute, output validation and redaction. `handle(name, fn)` scripts an outcome instead | `calls`, `emitted`, `perCallCapMicrousd` |
+| `tools` | `add(tool)` runs a real `ToolDef` through grants, input validation, budget, approval with `confirm` and the binding, consume-once, execute, output validation and redaction. `handle(name, fn)` scripts an outcome instead. `readToolsFor` and `invokeForCall` use the added tools an agent lists (`agentTools`) plus every added `everyAgent` one | `calls`, `callCalls`, `emitted`, `perCallCapMicrousd`, `agentTools(agentId, names)` |
 | `approvals` | Compare-and-set decision; waiters wake | `all()`, `pending()`, `settle(id, "expired" \| "cancelled")`, `consume(id)` |
-| `sessions` | One thread per agent and per routine; `startSegment` increments the index; `post` is idempotent by key | `messages`, `segments`, `current(threadId)` |
+| `sessions` | One thread per agent and per routine; `startSegment` increments the index; `post` is idempotent by key; `createCall` and `endCall` keep call sessions | `messages`, `segments`, `current(threadId)`, `calls` |
 | `budget` | Allows everything | `refuse(cap, resetsAt?)`, `allow()`, `checks`, `recorded` |
 | `audit` | Records | `rows` |
 | `redact` | Replaces known values with `[redacted]`; `.env*`, `*.pem`, `*.key`, `id_*` are sensitive paths | `addSecret(value)` |
 | `intake` | Offers a message to listeners of its space and channel; the first that returns true claims it | `received`, `unclaimed` |
+
+Also for the voice route: `createMemoryVoiceKeys()` (a `VoiceKeyStore` in memory, `entries` by space id) and `createFakeVoiceControl()` (`open(spaceId, conversationId, reply?)`, `end`, `requests`, `lastReached`).
+
+### Fake fast model
+
+`createFakeFastModel({ turns?, reply?, ready?, wordMs? })` plays scripted turns with no network: each
+turn's `text` word by word, then `usage`, its `toolCalls` (arguments given as objects are sent as JSON
+text) and `done`; `error: { code }` ends a turn with that error instead. Queued turns (`turns`, `push`)
+play first, then `reply(request, space)` answers (default `FAKE_FAST_MODEL_REPLY`). An aborted signal
+ends the stream with `aborted`. `setReady("message")` makes `ready` and every stream answer `no_key`.
+Provide it as the sandbox fake is: `host.kernel.services.provide(FastModel, createFakeFastModel())`;
+`calls` holds every request.
 
 ### The fake harness
 

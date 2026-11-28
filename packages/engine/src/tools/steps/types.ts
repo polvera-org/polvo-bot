@@ -43,6 +43,25 @@ export interface ToolPipelineDeps {
   audit: EngineAudit;
   log: Logger;
   toolTimeoutMs: number;
+  /**
+   * The grants for a voice call's tool call: the agent's own, as its run would get them, once the
+   * call session is checked. A string is the refusal. Default: read from the space's database
+   * (`./call.ts`); tests without a database pass their own.
+   */
+  callGrants?: (space: SpaceRef, via: CallVia) => Promise<Grants | string>;
+  /** The tools an agent lists, for `readToolsFor`; null: no such agent. Default: the database. */
+  allowedTools?: (space: SpaceRef, agentId: string) => Promise<string[] | null>;
+}
+
+/**
+ * A tool call from a voice call's talker (`invokeForCall`): the agent on the call, its session, and
+ * the user the plugin says placed it (checked against the session's origin).
+ */
+export interface CallVia {
+  kind: "call";
+  agentId: string;
+  callSessionId: string;
+  userId: string;
 }
 
 /** One call as the pipeline receives it, from an automation (`invoke`) or a run (`invokeForRun`). */
@@ -65,6 +84,8 @@ export interface CallState {
   call: PipelineCall;
   /** Null for an automation's call. */
   scope: RunScope | null;
+  /** Set for a voice call's (`invokeForCall`); absent on every other path. */
+  via?: CallVia | null;
   tool: ToolDef;
   pluginId: string;
   /** The idempotency key, scoped to the space and the tool. Null without one. */

@@ -2,6 +2,133 @@
 
 ## Unreleased
 
+### Voice: dictation and calls with an agent (new, off by default)
+
+- **The Voice calls plugin** (`elevenlabs`), off until you switch it on, with your ElevenLabs API
+  key. The owner's first real calls (2026-11-27 and 28) worked for dictation, connecting, turns,
+  hand-offs, `show_page`, the hang-up card, microphone mute, interrupting and web search; the rest
+  ran against a fake ElevenLabs only. [docs/voice.md](docs/voice.md)
+- **Dictation.** The message box's microphone records, and when you stop, the words land in the box
+  for you to edit and send. One upload per recording, language detected, up to 10 MB or 5 minutes;
+  the audio is not stored. `GET`/`POST /api/dictation`. Without the plugin the button says so and
+  links to its settings, in place of "coming soon".
+- **Calls.** A Call button in an agent's chat. ElevenLabs does speech and turn-taking and calls
+  Polvo for every reply; a small fast model in the plugin (the talker, through the host's new
+  `FastModel` service on your OpenRouter key) answers, puts pages and links on screen, looks things
+  up with the agent's `read` tools, and hands real work to the agent's own harness (`ask_agent`) as
+  a run under the call. Approvals from that work show on the call screen, also those asked by an
+  agent it delegated to, which the agent names on the call. The call screen lists the agents at
+  work in one flat list of closed rows (avatar, name, its last action or how it ended): the agent's
+  own row for each hand-off, steps aside while an agent it handed the work on to is working, and that
+  agent's row right after it, which opens to its whole run. A finished row leaves after a minute on
+  screen; a delegate's stays in the transcript.
+  That stays on the owner's screen and never reaches the voice model.
+- **Stopping work from a call.** The talker has `stop_work`: when you say stop, cancel or never
+  mind, or correct what you asked, it stops the hand-off (by its short id, its title, or the only
+  one running) through the same cancel as the app's Stop, with whatever it handed on to other
+  agents, and hands it off again if you corrected it. Stopped work shows "Stopped before it
+  finished." and is never announced as finished or failed. **Ending a call stops its hand-offs
+  still running** (every way a call ends; finished work untouched; the hang-up waits at most 5 s);
+  the write-up and what the agent reads after say "stopped when the call ended, not finished". A
+  call's task, and its card, can now be `stopped`; a cancelled hand-off used to read as failed. Hang-up posts the
+  transcript in the chat as a call card ("The summary", below). A **Calls with <agent>** list in
+  the chat's menu; deleting a call. `/api/calls` routes.
+  This is the one place Polvo runs a model turn itself.
+- **Handed-off work in a chat** is the same closed line as on the call screen, set in from the
+  answer: the helper's face, its name and its last action (or how it ended). The caret opens its
+  whole run under it, read-only; "Open" goes to its own screen, which the whole row used to do.
+- **The call goes on across the app.** Move to another chat, Settings or any page and keep
+  talking. Away from the call screen a **call bar** (top of the side list; on a phone, the first row
+  of the window) shows the agent, the status and the time, with the two mutes and Hang up, and says
+  **Needs your OK** or **New on the call screen** when something waits there. One call per browser
+  tab. A call ends on a reload, closing the tab, switching space or signing out (sign-out waits at
+  most 2 s for the hang-up). A call starts only from a press on Call: opening a call's address by a
+  link, Back or a reload shows **No call going**. The message box's microphone is unavailable
+  during a call, and a dictation already recording when a call starts is cancelled.
+- **Mute the agent's voice**: a second switch beside the microphone's, on the call screen and the
+  bar. The voice goes silent in that tab; the call and the captions go on. ElevenLabs still speaks,
+  so it costs the same.
+- **The agent knows what is on your screen**: whether the call screen is in front or you are
+  elsewhere in the app (the page's name only, never its contents), the call screen's card titles
+  and the one in front. The app sends it on each change, at most every 2.5 s
+  (`PUT /api/calls/:id/screen`, 30 a minute per call, 8 KB); kept in the live call's memory only,
+  each name redacted and fenced in the talker's prompt.
+- **The agent knows more when a call starts**: the head of its own `MEMORY.md` (up to 6,000
+  characters, with a line saying when it was cut) and the agents it may delegate to (up to 20, name
+  and description). Read once at the start, kept in the live call's memory only, each block
+  redacted and fenced as data. It is told memory may be out of date, that it cannot delegate
+  itself, and to hand off what these do not cover. The prompt sent with each turn grows by up to
+  about 13,000 characters, usually far less.
+- **A call no longer starts from the chat's messages.** The talker used to be given the chat's
+  summary and last messages, and opened calls by talking about them even when the owner asked
+  something else. Now it gets neither: it starts from what is said on the call.
+- **The agent reads its notes on a call.** `list_files`, `read_file` and `search_files` read the
+  agent's own memory folder (`memory/`) and the space's `_shared/` (`shared/`), read only, as the
+  run user: no `..`, links, dotfiles, private files or binaries; 256 KB a file, 200 lines a read
+  (500 at most), 5,000 characters of text, with a note saying how to read on. Offered only to an
+  agent with one of those folders; they count as lookups (3 rounds a turn, 40 a call). Served by
+  the new kernel service `AgentFiles`, provided by the engine from `@polvo/workspaces`.
+- **The agent can end the call.** Say goodbye or ask it to hang up: it says a short goodbye and
+  calls `end_call`; the server sends an `ending` event and the page hangs up as Hang up does once
+  the goodbye was spoken (at most 8 s). Not on "okay" or "thanks" alone; with work still running
+  it asks first, since ending stops it. The mock has `setCallsMock("end_self")`.
+- **The agent can stay quiet.** Ask for quiet and it stops: ElevenLabs' turn after 30 seconds of
+  silence (`turn_timeout: 30` on the ElevenLabs agent, its most) is answered with its `skip_turn`
+  tool or an empty reply, without a model call and without a `...` line in the transcript, unless
+  a hand-off finished or an approval waits. Existing ElevenLabs agents are updated at their next
+  call; that ElevenLabs accepts the new settings is not yet confirmed.
+- **The summary.** At hang-up the fast model summarises the call (spend `voice`), told to keep who
+  said what. The card shows it and appears once it is written (up to 20 s); the agent reads the
+  summary, not the transcript, with your next message, and is told to confirm anything not
+  attributed to your own lines. A message sent right after a hang-up waits for the write-up
+  ("Writing up the call…", at most 25 s; closing the tab meanwhile asks first). A short call, a failed summary or a call ended at
+  shutdown carries the end of its transcript, up to 4,000 characters. Calls cut off by a restart
+  are written up once the server listens.
+- **Keys.** The check passes with an OpenRouter key granted to some agents only, and says "found for
+  some agents only". Calling an agent with no key it may use is refused before anything starts:
+  409 `no_key`, "The OpenRouter key under Keys & logins is not granted to this agent. ..." (or "No
+  OpenRouter key is set. ..." when there is none). A call's web search (and any web tool) finds a
+  key granted to the agent on the call, as its runs do; it used to try only the space's and the
+  server's keys.
+- **Setup:** API key, **Set up** (a voice key Polvo makes and stores on ElevenLabs as a workspace
+  secret; Polvo keeps only its hash), **Check**, then **Calls on**. **Regenerate key** revokes the
+  old key; switching the plugin off only pauses it.
+- **What it costs:** fast-model turns, lookups and call summaries are spend of kind `voice` in the
+  agent's week.
+  ElevenLabs' own minutes are not recorded.
+- **Each agent's voice and look:** "Its voice and look" in the agent editor: an ElevenLabs voice,
+  and **Drawn as** Polvo or **Portrait**, a dithered 3D bust loaded only when used. Lists and chats
+  still draw the octopus.
+- **New package** `@polvo/character`: the character engine moves out of `@polvo/ui` (which
+  re-exports it), with a style contract and the `dither` style. Its 3D mesh is derived from
+  MakeHuman's CC0 base mesh ([docs/licensing.md](docs/licensing.md#3d-assets)).
+- **The voice listener**, a second listener for ElevenLabs' one route (`POST /v1/responses`), on
+  **port 4440** (`POLVO_VOICE_PORT`), started only when **`POLVO_VOICE_URL`** (its public `https`
+  address) is set. Two locks: the voice key and a live call. On an install it is published on
+  `127.0.0.1:${POLVO_HOST_VOICE_PORT:-4440}` by the new `deploy/workspace/compose.voice.yaml`,
+  which `bin/polvo` and `pnpm dev:stack` add only while `POLVO_VOICE_URL` is set (`install.sh`
+  ships it, and checks port 4440 only then).
+  Forward it with a Tailscale Funnel or one hostname on your reverse proxy.
+  [docs/security.md](docs/security.md#voice-calls)
+- **Kernel:** `Approval.rootRunId`, the root of the run that asked. Services `FastModel`, `VoiceKeys` and `VoiceControl`; `Tools.readToolsFor` and
+  `invokeForCall`; `Sessions.createCall` and `endCall`; `Runs.start({ parentSessionId })`; the
+  event `agent.deleted`; the card kind `call`. Session kind `call`, spend kind `voice`.
+- Migration: three nullable columns on `agents` (`character_style`, `character_look`,
+  `voice_id`) and the new session and spend kinds (tenant `0030_voice`, SQLite `0006_voice`), on
+  both backends. They run on start.
+- **Upgrade note, SQLite:** the migrator now runs pending migrations with foreign keys off and
+  checks `PRAGMA foreign_key_check` before and after each file. A database that already holds a row
+  breaking a foreign key is **refused before any migration runs**, with the file, the first row and
+  the command to inspect it. Back up, fix or delete those rows, start again
+  ([packages/db](packages/db/README.md#running-migrations)).
+- New dependency: `@elevenlabs/client` 1.38.0 (MIT) in the web app. `POLVO_ELEVENLABS_API_BASE`
+  points the plugin at a fake ElevenLabs, for development and tests only.
+- **Not yet tested against real ElevenLabs:** the agent update for staying quiet and the silence
+  replies, muting the agent's voice, the 15-second first-word limit, the rest of the call-anywhere
+  work, and more: [the list](docs/voice.md#not-yet-tested-against-real-elevenlabs). Known gaps:
+  approvals from a run the hand-off handed on do not reach the call screen or bar; Portrait is
+  drawn only in the editor and on the call screen (#85).
+
 ### Each harness run in a Sandcrab sandbox of its own (new, opt-in, Linux)
 
 - **`POLVO_ISOLATION=sandcrab`**: everything `users` is, and each harness run of a space (Claude

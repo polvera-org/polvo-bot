@@ -1,5 +1,6 @@
 // `createApp(deps)`: the Fastify app with every route, the guard, the error contract and static
 // hosting. It does not listen, open spaces or start packages: `assemble` does that (src/main.ts).
+// `createVoiceApp(deps)`: the voice listener's app, ElevenLabs' one route and nothing else.
 import { randomUUID } from "node:crypto";
 
 import multipart from "@fastify/multipart";
@@ -20,7 +21,7 @@ import { createAuth } from "./auth.js";
 import type { Auth } from "./auth.js";
 import type { ApiDeps } from "./deps.js";
 import { userOf, spaceOf } from "./http/context.js";
-import { ApiError, errorBody, handleError } from "./http/errors.js";
+import { ApiError, PLAIN_NOT_FOUND, errorBody, handleError } from "./http/errors.js";
 import { API_ROUTER_OPTIONS, createGuard, isPublicPath } from "./http/guard.js";
 import { DEFAULT_TRUSTED_PROXY, trustedProxyCheck } from "./http/trusted-proxy.js";
 import { pageMakers } from "./pages-makers.js";
@@ -31,6 +32,10 @@ import { agentMemoryRoutes } from "./modules/agents/agent-memory.routes.js";
 import { agentProfileRoutes } from "./modules/agents/agent-profile.routes.js";
 import { agentRoutes } from "./modules/agents/agents.routes.js";
 import { automationRoutes } from "./modules/automations/automations.routes.js";
+import { callsRoutes } from "./modules/calls/calls.routes.js";
+import type { CallReaperTimings } from "./modules/calls/live-calls.js";
+import { dictationRoutes } from "./modules/calls/dictation.routes.js";
+import { voiceRoutes } from "./modules/calls/voice.routes.js";
 import { childrenRoutes } from "./modules/children/children.routes.js";
 import { reviewRoutes } from "./modules/review/review.routes.js";
 import { githubRoutes } from "./modules/github/github.routes.js";
@@ -69,6 +74,8 @@ export interface RouteContext {
   market: Market;
   /** Comment line interval on SSE streams. */
   sseHeartbeatMs: number;
+  /** When the calls routes end a call the page lost. Default `CALL_REAPER`. */
+  callReaper?: Partial<CallReaperTimings>;
 }
 
 export interface RouteInfo {
@@ -96,6 +103,16 @@ export interface CreateAppOptions {
   auth?: Auth;
   /** Default 15 s. */
   sseHeartbeatMs?: number;
+  callReaper?: Partial<CallReaperTimings>;
+}
+
+/**
+ * Only the proxies of POLVO_TRUSTED_PROXY (default: the local hop, `tailscale serve` on the
+ * homelab) may set the client address; a client-written `X-Forwarded-For` from anywhere else is
+ * ignored (S-07). `req.ip` is then the one client address every limiter reads.
+ */
+function trustProxyOf(deps: ApiDeps): false | ((address: string) => boolean) {
+  return deps.config.isolation === "users" ? trustedProxyCheck(deps.config.trustedProxy ?? DEFAULT_TRUSTED_PROXY) : false;
 }
 
 export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Promise<App> {
@@ -104,13 +121,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
     loggerInstance: deps.log as FastifyBaseLogger,
     routerOptions: { ...API_ROUTER_OPTIONS },
     bodyLimit: 1024 * 1024,
-    // Only the proxies of POLVO_TRUSTED_PROXY (default: the local hop, `tailscale serve` on the
-    // homelab) may set the client address; a client-written `X-Forwarded-For` from anywhere else
-    // is ignored (S-07). `req.ip` is then the one client address every limiter reads.
-    trustProxy:
-      deps.config.isolation === "users"
-        ? trustedProxyCheck(deps.config.trustedProxy ?? DEFAULT_TRUSTED_PROXY)
-        : false,
+    trustProxy: trustProxyOf(deps),
     requestIdHeader: false,
     genReqId: (req) => {
       const sent = req.headers["x-request-id"];
@@ -155,7 +166,13 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
     limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 4 },
   });
 
-  const ctx: RouteContext = { deps, auth, market, sseHeartbeatMs: opts.sseHeartbeatMs ?? SSE_HEARTBEAT_MS };
+  const ctx: RouteContext = {
+    deps,
+    auth,
+    market,
+    sseHeartbeatMs: opts.sseHeartbeatMs ?? SSE_HEARTBEAT_MS,
+    ...(opts.callReaper ? { callReaper: opts.callReaper } : {}),
+  };
   const z = app.withTypeProvider<ZodTypeProvider>();
   instanceRoutes(z, ctx);
   spaceRoutes(z, ctx);
@@ -180,6 +197,8 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   automationRoutes(z, ctx);
   githubRoutes(z, ctx);
   pushRoutes(z, ctx);
+  dictationRoutes(z, ctx);
+  callsRoutes(z, ctx);
   pagesOpenRoutes(z, ctx);
 
   // Pages: the package's own routes, with its own error handler, under the guard.
@@ -203,5 +222,39 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
       reply.code(404).send(errorBody("not_found", `No route for ${req.method} ${req.url.split("?")[0]}.`)),
     );
 
+  return app;
+}
+
+export interface CreateVoiceAppOptions {
+  /** Requests per minute in each bucket: refused keys per address, accepted per key (tests: a small number). */
+  rateLimit?: number;
+}
+
+/**
+ * The voice listener's app (POLVO_VOICE_URL, POLVO_VOICE_PORT): `POST /v1/responses` for
+ * ElevenLabs, and a 404 for everything else. It has none of the app's guard (no session, cookie,
+ * CSRF or space header): the route checks its own key and the live call. It does not listen;
+ * `compose` starts it only when POLVO_VOICE_URL is set.
+ */
+export function createVoiceApp(deps: ApiDeps, opts: CreateVoiceAppOptions = {}): App {
+  const app = Fastify({
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- pins the logger generic to FastifyBaseLogger so ZApp matches
+    loggerInstance: deps.log as FastifyBaseLogger,
+    routerOptions: { ...API_ROUTER_OPTIONS },
+    trustProxy: trustProxyOf(deps),
+    requestIdHeader: false,
+    genReqId: () => randomUUID(),
+  });
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  app.setErrorHandler(handleError);
+  app.decorateRequest("authUser", null);
+  app.decorateRequest("space", null);
+
+  const ctx = { deps, ...(opts.rateLimit !== undefined ? { rateLimit: opts.rateLimit } : {}) };
+  const z = app.withTypeProvider<ZodTypeProvider>();
+  voiceRoutes(z, ctx);
+
+  app.setNotFoundHandler((_req, reply) => reply.code(404).send(errorBody("not_found", PLAIN_NOT_FOUND)));
   return app;
 }

@@ -38,6 +38,7 @@ import { sql } from "./sql.js";
 import type { Sql } from "./sql.js";
 import { LANDLORD_FILE, activeSqlite, openSqlite, useSpaceTemplate } from "./sqlite/adapter.js";
 import { SQLITE_LANDLORD_MIGRATIONS, SQLITE_SPACE_MIGRATIONS } from "./sqlite/migrate.js";
+import type { SessionKind } from "./types.js";
 
 export {
   createDatabase,
@@ -318,7 +319,7 @@ export function insertFixtureSession(
   space: SpaceRef,
   s: {
     id: string;
-    kind?: "chat" | "routine";
+    kind?: SessionKind;
     agentId: string | null;
     automationId?: string;
     originKind?: string;

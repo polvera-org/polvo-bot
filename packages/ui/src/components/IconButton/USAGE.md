@@ -19,6 +19,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `variant`    | `"primary" \| "sky" \| "secondary" \| "ghost" \| "danger"` | `"ghost"` | same fills as `Button`; round                         |
 | `size`       | `"sm" \| "md"`                                    | `"md"`    | 34px / 44px                                                  |
 | `type`       | `"button" \| "submit" \| "reset"`                 | `"button"`|                                                              |
+| `loading`    | `boolean`                                         | `false`   | spinner in place of the icon; clicks blocked; stays focusable (`aria-disabled`, `aria-busy`) |
 | `...rest`    | native `<button>` attributes (no `children`)      | -         | `ref` forwarded                                              |
 
 ## Examples
@@ -33,6 +34,11 @@ import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 ```tsx
 // as a Popover / Menu trigger: spread the trigger props
 <Menu trigger={(p) => <IconButton {...p} icon={<Icon icon={DotsThreeIcon} />} aria-label="More actions" />}>…</Menu>
+```
+
+```tsx
+// busy: the same button, a spinner instead of the icon, focus kept
+<IconButton icon={<Icon icon={MicrophoneIcon} />} aria-label="Voice input" loading={writingOut} />
 ```
 
 ## Do / Don't

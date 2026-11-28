@@ -160,6 +160,9 @@ describe.skipIf(!reachable)("the RunPermissions service", () => {
       action: "Run a command",
       summary: "Scout wants to run: npm ls",
       toolCallId: "call_2",
+      // Nobody delegated to the run: it is its own root.
+      runId,
+      rootRunId: runId,
     });
     await t.engine.approvals.decide(t.space, approval.id, "approve", by());
     expect(await asked).toEqual({ allow: true, message: "The owner allowed this." });

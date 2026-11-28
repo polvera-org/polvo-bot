@@ -9,7 +9,7 @@
  * Ported from docs/design/moodboard-a/polvo-engine.js (the chosen direction). Nothing in this file
  * touches the DOM or holds a raw colour: it turns a spec, a size tier, an expression and a clock
  * into path data, and names colours by key. `runtime.ts` advances the clock, `PolvoCharacter.tsx`
- * paints, and the colours live in theme/tokens.css (`--polvo-char-*`).
+ * (in @polvo/ui) paints, and the colours live in @polvo/ui's theme/tokens.css (`--polvo-char-*`).
  *
  * Coordinates: 100 x 100 user space, y down. Angles in degrees, 0 = right, 90 = down.
  */
@@ -333,7 +333,7 @@ export const POLVO_TIERS: Readonly<Record<PolvoTier, PolvoTierSpec>> = {
   },
 };
 
-type EyeName = "dot" | "wide" | "up" | "arc" | "closed" | "focus" | "worry";
+type EyeName = "dot" | "wide" | "up" | "arc" | "closed" | "focus" | "worry" | "attend";
 interface EyeShape {
   w: number;
   h: number;
@@ -357,9 +357,12 @@ const EYES: Readonly<Record<EyeName, EyeShape>> = {
      was a short flat line, which read as shut eyes: asleep at the desk.) */
   focus: { w: 0, h: 0, t: 1, s: 0.9, x: 0, y: 0.55, r: 0 },
   worry: { w: 1.15, h: 0, t: 0, s: 1, x: 0, y: 0.1, r: 20 },
+  /* listening: open dots a little larger than at rest and lifted a touch, on the person speaking.
+     Smaller than the `wide` of "needs you", so it reads as attention, not alarm. */
+  attend: { w: 0, h: 0, t: 1, s: 1.12, x: 0, y: -0.3, r: 0 },
 };
 
-type MouthName = "smile" | "grin" | "wide" | "flat" | "tight" | "o" | "snooze" | "frown";
+type MouthName = "smile" | "grin" | "wide" | "flat" | "tight" | "o" | "snooze" | "frown" | "hush";
 interface MouthShape {
   w: number;
   t: number;
@@ -378,6 +381,8 @@ const MOUTHS: Readonly<Record<MouthName, MouthShape>> = {
   o: { w: 0.34, t: -0.85, b: 0.85, x: 0, y: 0.2 },
   snooze: { w: 0.26, t: -0.5, b: 0.5, x: 0, y: 0.2 },
   frown: { w: 0.8, t: -0.95, b: -0.95, x: 0, y: 0.5 },
+  /* listening: a small closed smile, so the mouth is quiet while the other one speaks */
+  hush: { w: 0.62, t: 0.7, b: 0.7, x: 0, y: 0 },
 };
 
 export type PolvoExpression =
@@ -389,6 +394,7 @@ export type PolvoExpression =
   | "done"
   | "sleeping"
   | "talking"
+  | "listening"
   | "failed"
   | "hello";
 
@@ -507,6 +513,19 @@ export const POLVO_EXPRESSIONS: Readonly<Record<PolvoExpression, ExpressionSpec>
     tilt: 0,
     glyph: "say",
   },
+  /* in a call, while the person speaks: attentive eyes, a quiet mouth, the body nearly still */
+  listening: {
+    label: "Listening",
+    eyes: ["attend", "attend"],
+    mouth: "hush",
+    hands: ["rest", "rest"],
+    droop: 0,
+    sway: 0.15,
+    speed: 0.5,
+    breath: 0.6,
+    /* the head cocked a little, the other way from thinking */
+    tilt: -4,
+  },
   failed: {
     label: "Failed",
     eyes: ["worry", "worry"],
@@ -541,6 +560,7 @@ export const POLVO_EXPRESSION_ORDER: readonly PolvoExpression[] = [
   "needs",
   "done",
   "sleeping",
+  "listening",
   "talking",
   "failed",
 ];
@@ -1085,7 +1105,7 @@ const KEY_GLYPHS: ReadonlySet<PolvoGlyph> = new Set<PolvoGlyph>(["alert", "check
  *   thinking  three rising dots    working  two turning arcs    talking  a speech bubble    sleeping  two Zs
  * Badges ask you to react and are a flat disc with a mark on it:
  *   needs you  ink ! on lime    done  check on a text-colour disc    failed  ink x on flame
- * idle, happy and hello have none.
+ * idle, happy, hello and listening have none.
  * Always at the upper screen-left corner: the raised arm, the cap brim and the held pencil are
  * all on the right, and the resting left curl stays below it.
  */

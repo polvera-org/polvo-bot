@@ -9,6 +9,7 @@ import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
@@ -34,12 +35,15 @@ import {
   COMMIT_MUTATION_KEY,
   PR_MUTATION_KEY,
   cancelRun,
+  dictationRefusalOf,
   errorMessage,
   resetThread,
+  transcribeRecording,
   unsavedWorkOf,
   uploadAttachment,
   useAgents,
   useCommitSession,
+  useDictationStatus,
   useEdges,
   useHarnesses,
   useInvalidateSpace,
@@ -62,6 +66,8 @@ import {
 import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { BarContext } from "../../layout/barSlot";
+import { CallButton } from "../call/CallButton";
+import { useCallWriteUp, useIsOnCall } from "../../layout/LiveCall";
 import { OpenChatsButton } from "../../layout/OpenChatsMenu";
 import { RoutineMark } from "../../components/RoutineMark";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
@@ -77,7 +83,8 @@ import { StatusLine, type LineFolder } from "./StatusLine";
 import { WorkRows } from "./WorkRows";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
-import { Composer } from "./Composer";
+import { Composer, type VoiceInput } from "./Composer";
+import { MIC_ON_CALL, VOICE_PLUGIN_PATH } from "./dictation";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
 import { buildTimeline, type Row } from "./history";
@@ -227,6 +234,26 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const phone = useIsPhone();
   const { toast } = useToast();
   const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh);
+
+  // The microphone: whether this space writes out recordings (the Voice calls plugin), read when
+  // the chat opens and again when a recording is refused.
+  const dictation = useDictationStatus();
+  // A voice call has the microphone: two recorders at once would hear each other.
+  const onCall = useIsOnCall();
+  const writingUp = useCallWriteUp(threadId, tail.data?.thread?.agentId ?? null);
+  const voice: VoiceInput = {
+    busy: onCall ? MIC_ON_CALL : null,
+    status: dictation.data ?? null,
+    transcribe: async (audio) => {
+      try {
+        return await transcribeRecording(audio);
+      } catch (err) {
+        if (dictationRefusalOf(err)) void dictation.refetch();
+        throw err;
+      }
+    },
+    openSettings: () => void navigate(VOICE_PLUGIN_PATH),
+  };
 
   // A run that ended well while this thread was open: the agent looks pleased for a moment.
   const [wasRunning, setWasRunning] = useState(running);
@@ -491,7 +518,12 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   /** The agent was deleted: its thread stays to read, and takes nothing new. */
   const gone = thread.agentDeleted === true;
   const empty = !rows.some(
-    (r) => r.kind === "message" || r.kind === "turn" || r.kind === "routine" || r.kind === "note",
+    (r) =>
+      r.kind === "message" ||
+      r.kind === "turn" ||
+      r.kind === "routine" ||
+      r.kind === "note" ||
+      r.kind === "call",
   );
   const hasChanges = session?.changes === "uncommitted";
   const commands: CommandContext = {
@@ -683,6 +715,17 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const name = routine ? thread.title : look.name;
   const chatTitle = !isMain && !routine && !gone ? thread.title : null;
   const toParent = () => void navigate(`/chat/${thread.parentThreadId ?? ""}`);
+  // The Call button (`routes/call`): shown while calls are on, for an agent that takes a call.
+  const callButton =
+    thread.agentId && agent ? (
+      <CallButton
+        className="on-band"
+        agentId={thread.agentId}
+        agentName={look.name}
+        threadId={threadId}
+        callable={!routine && !gone && !archived && !pausedNow && agent.directChat}
+      />
+    ) : null;
 
   // The "…" menu, built once: in the top bar on wide screens, in the header on a phone.
   const moreMenu =
@@ -708,6 +751,15 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         >
           All chats with {look.name}
         </MenuItem>
+        {/* Calls are kept while the Voice calls plugin can work here (on, with its key). */}
+        {dictation.data?.available === true ? (
+          <MenuItem
+            icon={<Icon icon={PhoneIcon} />}
+            onSelect={() => void navigate(`/chats/${thread.agentId ?? ""}/calls`)}
+          >
+            Calls with {look.name}
+          </MenuItem>
+        ) : null}
         {/* The server refuses a default chat (`default_chat`) and an archived one (`archived`). */}
         {isMain || archived ? null : (
           <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(true)}>
@@ -824,6 +876,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       }}
       actions={
         <>
+          {callButton}
           <OpenChatsButton />
           {moreMenu}
         </>
@@ -923,6 +976,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 onStop={stop}
                 upload={(file) => uploadAttachment(threadId, file)}
                 onUploadError={(message) => toast({ title: message, variant: "danger" })}
+                voice={voice}
+                writingUp={writingUp}
               />
             </>
           )}
@@ -949,6 +1004,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
             <ParentLink name={parentName(parent, asker?.name)} onClick={toParent} />
           ) : null}
           <ThreadStatus status={status} />
+          {callButton}
           {moreMenu}
         </BarContext>
       )}

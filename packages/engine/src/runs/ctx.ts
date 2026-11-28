@@ -33,6 +33,7 @@ import type { ExtensionRunPlan } from "../extension/index.js";
 import type { PinnedWorkdir, Workdir } from "../sessions/workdir.js";
 import type { RunScope } from "../tools/scope.js";
 import type { AutonomyDecision, RunEnvGuard } from "./autonomy.js";
+import type { CarriedCalls } from "./carried.js";
 import type { ComputerOrigin, ComputerRuns } from "./computer.js";
 import type { DiskWatermark } from "./limits.js";
 import type { RunDirOps } from "./run-dir.js";
@@ -258,6 +259,11 @@ export interface RequestInput {
   computerOrigin?: ComputerOrigin | null;
   /** A helper in its caller's folder: the folder's remote is its caller's to set. */
   sharedWorkdir?: boolean;
+  /**
+   * Voice calls of the chat not carried to the agent yet (`carried.ts`): their summaries (else
+   * their capped transcripts) go in front of the prompt, in what the harness receives only.
+   */
+  carried?: CarriedCalls | null;
   /**
    * Called once the run is a computer run, before its instructions are written: the scope
    * learns its grants, and the extensions' guides are asked again for it.

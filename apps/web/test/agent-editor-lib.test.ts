@@ -102,6 +102,24 @@ describe("form", () => {
     expect(sameForm(base, { ...base, tools: [...base.tools].reverse() })).toBe(true);
   });
 
+  it("saves the voice as its id, and the default voice as null", () => {
+    const base = { ...blankForm(), name: "Ada", job: "Helps", seed: "s" };
+    expect(toCreateInput(base).voiceId).toBeNull();
+    expect(toCreateInput({ ...base, voiceId: "v1" }).voiceId).toBe("v1");
+    const chosen = { ...base, voiceId: "v1" };
+    expect(toPatch(base, chosen)).toEqual({ voiceId: "v1" });
+    expect(toPatch(chosen, base)).toEqual({ voiceId: null });
+    expect(sameForm(base, chosen)).toBe(false);
+    const lookups = { skill: String, workspace: String, harness: String, tool: String, login: String };
+    expect(changeList(base, chosen, { ...lookups, voice: () => "Rachel" })).toContainEqual(
+      expect.objectContaining({ key: "voice", before: "Default voice", after: "Rachel" }),
+    );
+    // Without the voices read, the id stands in for the name.
+    expect(changeList(chosen, base, lookups)).toContainEqual(
+      expect.objectContaining({ key: "voice", before: "v1", after: "Default voice" }),
+    );
+  });
+
   it("describes changes in words", () => {
     const base = { ...blankForm(), name: "Ada", job: "Helps", seed: "s", instructions: "one\ntwo" };
     const lookups = {

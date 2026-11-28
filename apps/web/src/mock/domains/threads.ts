@@ -35,6 +35,7 @@ import {
   type ThreadRow,
   type WorkspaceRow,
 } from "../types";
+import { callItemsOf, carryMockCalls } from "./calls";
 import {
   activeRun,
   ATTACHMENTS,
@@ -441,6 +442,20 @@ function allItems(ctx: MockContext, row: ThreadRowX): ThreadItem[] {
       note: n.note,
     });
   }
+  // Voice calls that ended: the hang-up's card (`calls.ts`).
+  for (const c of callItemsOf(ctx, row.id)) {
+    if (c.segmentIndex < row.visibleFrom) continue;
+    items.push({
+      kind: "call",
+      id: c.id,
+      at: c.at,
+      segmentIndex: c.segmentIndex,
+      agentId: c.agentId,
+      text: c.text,
+      card: c.card,
+      gone: c.gone,
+    });
+  }
   return items.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
 }
 
@@ -813,6 +828,8 @@ export const routes = [
           .table<ThreadRowX>(T.threads)
           .update(row.id, { currentSessionId: session.id, next: null });
       }
+      // The calls since the agent's last turn go with this message (the engine's carry).
+      carryMockCalls(ctx, row.id);
       return sendPrompt(ctx, session, ctx.body);
     },
     201,

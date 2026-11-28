@@ -172,6 +172,21 @@ has no current segment, under the thread row's lock, so callers at once all get 
 | `decideApproval`                             | Also returns `expiredNow`: true only for the call that expired the row                                                                                                                                                                                                                                             |
 | `AUTHOR_KINDS`                               | Adds `agent` (a message an agent posts outside a run, such as a digest)                                                                                                                                                                                                                                            |
 
+### Voice calls (tenant `0030_voice`, SQLite space `0006_voice`)
+
+| Where | What |
+| --- | --- |
+| `agents.character_style`, `character_look`, `voice_id` | The agent's character style id, its stored look (`jsonb` / `TEXT`, the style's own JSON) and its ElevenLabs voice id. Null: the `polvo` style, the look from the seed, the Voice calls plugin's default voice |
+| `sessions.kind` | Adds `call` (`SESSION_KINDS`): a voice call's session, outside any thread, harness label `polvo-voice`. Its lines are its messages; work handed off from it are child sessions (`parent_session_id`, `root_session_id`) |
+| `spend.kind` | Adds `voice` (`SPEND_KINDS`): a call's fast-model turns and lookups |
+| `listCallSessions(db, { agentId?, before?, beforeId?, limit? })` | The Calls list, newest first, each row with its first line and task count, paged by `(created_at, id)` |
+| `readCallSession(space, id)`, `deleteCallSession(space, id, guard)` (usecases) | One call with its lines and the sessions under it; deletes a call and its sessions, runs and approvals in one transaction after `guard` saw the facts |
+| `listSessionTree`, `endSession`, `endOpenCallSessions`, `listCallSessionsWithout` | A session and every session under it; end one; at start-up end every open call and find calls never written up (an indexed key probe over the last week's calls) |
+| `getMessageByKey`, `listUncarriedCallMessages` | A message by its idempotency key; a chat's `call` cards with `carried: false`, oldest first |
+
+Both migrations change a check constraint. On SQLite that rebuilds `spend` and `sessions` under
+their own names, with their rows and indexes kept (see the migrator below).
+
 ## Connections
 
 Repositories are written once against the `Db` port (`src/db.ts`: `all`, `one`, `run`, `lock`)
@@ -229,7 +244,21 @@ changes nothing.
   the API (`dbConfigFrom`). Unexpected server notices go to the `logger` passed in
   `migrateAll(url, { logger })`.
 - **SQLite**: `polvo.db` at open; each space file when it is next opened, or when it is created
-  (`migrateSpace`). Each file's version is its `user_version`.
+  (`migrateSpace`). Each file's version is its `user_version`. Pending files run with foreign
+  keys off (`PRAGMA foreign_keys`, restored after), each in its own transaction, so a file may
+  rebuild a table that others reference (`src/sqlite/migrate.ts`):
+  - before the first pending file, `PRAGMA foreign_key_check` must find nothing. A database that
+    already holds a row breaking a foreign key is refused: no file runs, the version and pragmas
+    stay as they were, and the error names the file, the count and the first row;
+  - after each file, the same check runs inside its transaction; a file that leaves a broken row is
+    rolled back and the open fails with `sqlite migration <file> failed`.
+
+  **When the open is refused** with `sqlite database already has N row(s) that break a foreign
+  key (first: <table> rowid <n> → <parent>), so no migration was run`: take a backup first
+  (`polvo backup` on an install), stop polvo, list the rows with
+  `sqlite3 <file> 'PRAGMA foreign_key_check'` on the file the message names, fix or delete them,
+  and start again. The refusal itself changed nothing. A space file is migrated when the space is
+  next opened, so the refusal can come at boot (for `polvo.db`) or when that space opens.
 
 `provisionSpace(input)` creates a space: the row and owner membership in one transaction,
 then the schema (or file) migrated, with `space_settings`. If that step fails the row is

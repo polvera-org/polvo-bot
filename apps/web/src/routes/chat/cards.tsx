@@ -1,36 +1,30 @@
-import type { ApprovalDetail, ApprovalStatus, AutomationRunDto, ReportFile } from "@polvo/shared";
+import type { AutomationRunDto, ReportFile } from "@polvo/shared";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
-import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
-  AgentAvatar,
   Button,
-  Card,
   ConfirmDialog,
   Dialog,
   Icon,
   Markdown,
-  ScrollArea,
   StatusPill,
   useToast,
   type StatusTone,
 } from "@polvo/ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import {
-  approvalAnsweredOf,
   errorMessage,
   isLiveProposal,
   needsDiscardConfirm,
-  useDecideApproval,
   useDiscardSession,
   useLiveAutomationRun,
   useRefreshThread,
@@ -38,6 +32,11 @@ import {
   useThreadProposals,
   type Proposal,
 } from "../../api";
+import {
+  ApprovalCard as SharedApprovalCard,
+  type ApprovalView,
+} from "../../components/ApprovalCard";
+import { ChatCard, Facts } from "../../components/ChatCard";
 import { formatStamp } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
 import { markdownToPlain } from "../../lib/plainText";
@@ -47,261 +46,29 @@ import {
   formatDuration,
   type ApprovalPart,
   type CardPart,
-  type DelegationPart,
   type RunView,
 } from "./run";
-import { changesHeadline, clock, fileVerb, plural, splitPath } from "./words";
-
-/**
- * One thing that happened in the conversation, and what you can do about it.
- *
- * Printed on the page by default: a line that names it, tied to its details by one rule on the
- * left. No box. The box is kept for the one thing that waits on a yes or a no (`consent`): the
- * kit's consent card, an ink edge, never with a character on it.
- */
-function ChatCard({
-  consent = false,
-  tone,
-  pill,
-  icon,
-  title,
-  children,
-  actions,
-  testId,
-}: {
-  /** It waits on the owner's yes or no: drawn as the consent card. */
-  consent?: boolean;
-  /** `needs` = your turn (lime), `failed` = it broke (flame). */
-  tone?: "needs" | "failed";
-  /** The state in a pill before (or instead of) the title: "Needs your OK". Needs a `tone`. */
-  pill?: ReactNode;
-  icon?: ReactNode;
-  title?: ReactNode;
-  children?: ReactNode;
-  actions?: ReactNode;
-  testId?: string;
-}) {
-  const inside = (
-    <>
-      <h3 className="chat-card__title">
-        {pill && tone ? (
-          <StatusPill tone={tone} icon={icon}>
-            {pill}
-            {title ? <span className="chat-sr">: </span> : null}
-          </StatusPill>
-        ) : icon ? (
-          <span className="chat-card__icon" aria-hidden>
-            {icon}
-          </span>
-        ) : null}
-        {title ? <span className="chat-card__name">{title}</span> : null}
-      </h3>
-      {children ? <div className="chat-card__body">{children}</div> : null}
-      {actions ? <div className="chat-card__actions">{actions}</div> : null}
-    </>
-  );
-  const tint = tone ? ` chat-card--${tone}` : "";
-  return consent ? (
-    <Card variant="consent" className={`chat-card chat-card--consent${tint}`} data-testid={testId}>
-      {inside}
-    </Card>
-  ) : (
-    <div className={`chat-card chat-card--printed${tint}`} data-testid={testId}>
-      {inside}
-    </div>
-  );
-}
-
-/** A fact long enough to have lines of its own (a pull request's description). */
-const isLongFact = (value: string) => value.includes("\n") || value.length > 240;
-
-/**
- * One fact's value. A long one, like a pull request's whole description, is shown in full as
- * written (its lines kept) and scrolls in place: what is approved is exactly what goes out.
- */
-export function FactValue({ label, value }: { label: string; value: string }) {
-  if (!isLongFact(value)) return <dd>{value}</dd>;
-  return (
-    <dd>
-      <ScrollArea
-        maxHeight={260}
-        className="chat-facts__long"
-        tabIndex={0}
-        role="region"
-        aria-label={label}
-      >
-        {value}
-      </ScrollArea>
-    </dd>
-  );
-}
-
-function Details({ details }: { details: readonly ApprovalDetail[] }) {
-  if (details.length === 0) return null;
-  return (
-    <dl className="chat-facts">
-      {details.map((d) => (
-        <div key={d.label}>
-          <dt>{d.label}</dt>
-          <FactValue label={d.label} value={d.value} />
-        </div>
-      ))}
-    </dl>
-  );
-}
+import { changesHeadline, fileVerb, plural, splitPath } from "./words";
 
 /* ---- approval ---- */
 
-const APPROVAL_OUTCOME: Record<
-  Exclude<ApprovalStatus, "pending">,
-  { title: string; note: string }
-> = {
-  approved: { title: "You said yes", note: "Done as asked." },
-  denied: { title: "You said no", note: "It was not done. Ask again when you want it." },
-  expired: {
-    title: "Nobody answered in time",
-    note: "It was not done. Ask again if you still want it.",
-  },
-  cancelled: { title: "Stopped before you answered", note: "It was not done." },
-};
-
-export interface ApprovalView {
-  id: string;
-  kind?: "tool" | "pull_request" | "page_publish";
-  action: string;
-  summary: string;
-  details: readonly ApprovalDetail[];
-  expiresAt: string;
-  status: ApprovalStatus;
-}
-
-type Answer = "approve" | "deny" | "always";
-
 /**
- * Allow, Not now and Always allow for one approval, with the failures every answer can meet:
- * someone (or the clock) was faster. Then the card shows the answer that was stored, not an error.
- */
-export function useAnswerApproval(id: string, onAnswered?: (decision: "approve" | "deny") => void) {
-  const decide = useDecideApproval();
-  const { toast } = useToast();
-  const [stored, setStored] = useState<ApprovalStatus | null>(null);
-  const [asked, setAsked] = useState<Answer | null>(null);
-  const answer = (choice: Answer) => {
-    setAsked(choice);
-    const decision = choice === "deny" ? "deny" : "approve";
-    decide.mutate(
-      { id, decision, ...(choice === "always" ? { remember: { scope: "agent" as const } } : {}) },
-      {
-        onSuccess: (res) => {
-          setStored(res.status);
-          if (res.status === "expired")
-            toast({
-              title: "Too late: nobody answered in time, so it was not done.",
-              variant: "info",
-            });
-          else onAnswered?.(decision);
-        },
-        onError: (err) => {
-          const already = approvalAnsweredOf(err);
-          if (already) {
-            setStored(already);
-            toast({ title: "This was already answered.", variant: "info" });
-            return;
-          }
-          toast({
-            title: errorMessage(err, "Couldn't send your answer. Try again."),
-            variant: "danger",
-          });
-        },
-      },
-    );
-  };
-  return { answer, pending: decide.isPending ? (asked ?? undefined) : undefined, stored };
-}
-
-/**
- * The agent wants to do something that needs your OK. Says exactly what will happen; Allow does
- * precisely that. Once answered (by you, by the clock, or by stopping the run) it stays in the
- * conversation as a record of what was decided.
+ * The shared approval card (`components/ApprovalCard.tsx`) with what the conversation knows: the
+ * agent that asks, whether it can be answered here, and what it is about (the stream does not say;
+ * the thread does).
  */
 export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPart }) {
   const env = useChatEnv();
-  const { answer, pending, stored } = useAnswerApproval(approval.id);
-  // The stream says how it ended; until it does, what the server answered us is the truth.
-  const status = approval.status !== "pending" ? approval.status : (stored ?? "pending");
-  // "Always allow" is for what an agent does (a tool), never for publishing or a pull request.
-  // An approval from the run's stream does not say which it is; the thread does.
   const kind =
     "kind" in approval && approval.kind !== "approval"
       ? approval.kind
       : env.approvalKind?.(approval.id);
-  const canRemember = kind === "tool";
-  if (status !== "pending") {
-    const words = APPROVAL_OUTCOME[status];
-    return (
-      // Answered: it leaves its box and stays as a printed record of what was decided.
-      <ChatCard
-        testId="approval-card"
-        icon={<Icon icon={status === "approved" ? CheckIcon : XIcon} size={16} />}
-        title={words.title}
-      >
-        <p className="chat-card__literal">{approval.summary}</p>
-        <p className="chat-card__note">{words.note}</p>
-      </ChatCard>
-    );
-  }
   return (
-    // The consent surface: an ink edge, the exact words, ink for Allow. No character here.
-    <ChatCard
-      testId="approval-card"
-      consent
-      tone="needs"
-      pill="Needs your OK"
-      icon={<Icon icon={HandPalmIcon} size={14} />}
-      title={approval.action}
-      actions={
-        env.readOnly ? null : (
-          <>
-            <Button
-              variant="primary"
-              loading={pending === "approve"}
-              disabled={pending !== undefined}
-              onClick={() => answer("approve")}
-            >
-              Allow
-            </Button>
-            <Button
-              loading={pending === "deny"}
-              disabled={pending !== undefined}
-              onClick={() => answer("deny")}
-            >
-              Not now
-            </Button>
-            {canRemember ? (
-              <Button
-                variant="ghost"
-                loading={pending === "always"}
-                disabled={pending !== undefined}
-                title={`Allow it, and let ${env.agent.name} do this again without asking`}
-                onClick={() => answer("always")}
-              >
-                Always allow
-              </Button>
-            ) : null}
-          </>
-        )
-      }
-    >
-      {/* The safety gate: what the agent asks to do, exactly as written. Markdown could hide or
-          restyle part of it (a link's address, text that looks like a heading or a note). */}
-      <p className="chat-card__literal">{approval.summary}</p>
-      <Details details={approval.details} />
-      <p className="chat-card__note">
-        {env.readOnly
-          ? "Answer this in the chat with the agent you asked."
-          : `Waits for you until ${clock(approval.expiresAt)}. After that the answer is no.`}
-      </p>
-    </ChatCard>
+    <SharedApprovalCard
+      approval={{ ...approval, kind }}
+      agentName={env.agent.name}
+      readOnly={env.readOnly}
+    />
   );
 }
 
@@ -524,48 +291,6 @@ export function DiscardChanges({
 
 // The page card reads the page's own state: see PageCard.tsx.
 
-/* ---- handed-off work ---- */
-
-/**
- * The agent asked another agent for help. Printed under the answer and tied to it by one rule on
- * the left, no box: the helper's face wearing its state (working, done, failed), who asked whom,
- * the task, and one line of status. The whole row opens the helper's work, read-only.
- */
-export function HandoffCard({ part }: { part: DelegationPart }) {
-  const env = useChatEnv();
-  const helper = env.lookOf(part.toAgentId);
-  const working = part.state === null;
-  const failed = part.state !== null && part.state !== "succeeded";
-  const status = working
-    ? "Working on it…"
-    : failed
-      ? "Couldn't finish. Open to see why."
-      : markdownToPlain(part.summary || "") || "Done.";
-  return (
-    <Link
-      className="handoff"
-      to={`/chat/${env.threadId}/work/${part.childSessionId}`}
-      aria-label={`See ${helper.name}'s work`}
-      data-testid="handoff-card"
-      data-state={working ? "working" : failed ? "failed" : "done"}
-    >
-      <AgentAvatar
-        seed={helper.seed}
-        size={44}
-        state={working ? "working" : failed ? "failed" : "done"}
-      />
-      <span className="handoff__text">
-        <span className="handoff__title polvo-label">
-          {env.agent.name} asked {helper.name}
-        </span>
-        <span className="handoff__task">{part.task}</span>
-        <StatusPill tone={working ? "working" : failed ? "failed" : "done"}>{status}</StatusPill>
-      </span>
-      <Icon icon={ArrowUpRightIcon} size={16} className="handoff__go" />
-    </Link>
-  );
-}
-
 /* ---- pictures ---- */
 
 /** A picture in the conversation. Tap to see it large. */
@@ -616,6 +341,16 @@ export function OtherCard({ part }: { part: CardPart }) {
           <Icon icon={ArrowUpRightIcon} size={14} />
         </a>
       );
+    case "call":
+      // Posted by the host at a hang-up, as its own item in the chat (`CallCard`); a run never
+      // sends one. Should one come this way, it opens the call.
+      return (
+        <Link className="chat-link" to={`/calls/${card.callSessionId}`}>
+          <Icon icon={PhoneIcon} size={14} />
+          <span className="chat-link__words">See the voice call</span>
+          <Icon icon={ArrowUpRightIcon} size={14} />
+        </Link>
+      );
     case "automation_run":
       return (
         <Link
@@ -637,7 +372,7 @@ export function OtherCard({ part }: { part: CardPart }) {
           <Markdown compact topHeading={3}>
             {card.body}
           </Markdown>
-          <Details details={card.fields ?? []} />
+          <Facts details={card.fields ?? []} />
           {card.links?.map((l) => (
             <a
               key={l.url}

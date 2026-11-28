@@ -261,6 +261,24 @@ describe("run events", () => {
     ).toBe(false);
   });
 
+  it("takes a voice call's card, with its work, whether it was carried and its summary when it has one", () => {
+    const call = {
+      kind: "call",
+      callSessionId: "s1",
+      startedAt: "2026-11-27T10:00:00.000Z",
+      durationMs: 65_000,
+      tasks: [{ title: "Open invoices", state: "running", sessionId: "s2" }],
+      carried: false,
+    };
+    expect(cardSchema.safeParse(call).success).toBe(true);
+    expect(cardSchema.safeParse({ ...call, tasks: [{ title: "x", state: "lost", sessionId: "s2" }] }).success).toBe(false);
+    expect(cardSchema.safeParse({ ...call, transcript: "everything" }).success).toBe(false);
+    expect(cardSchema.safeParse({ ...call, durationMs: -1 }).success).toBe(false);
+    // The summary is optional: a card from before summaries still parses.
+    expect(cardSchema.safeParse({ ...call, summary: "The owner asked about invoices." }).success).toBe(true);
+    expect(cardSchema.safeParse({ ...call, summary: 42 }).success).toBe(false);
+  });
+
   it("checkRunLog accepts a well-formed log and names each broken invariant", () => {
     expect(checkRunLog(log)).toEqual([]);
     expect(() => assertRunLog(log)).not.toThrow();
@@ -341,6 +359,7 @@ describe("kernel events", () => {
       spaceId: string;
       threadId: string;
     }>();
+    expectTypeOf<KernelEvents["agent.deleted"]>().toEqualTypeOf<{ spaceId: string; agentId: string }>();
     expectTypeOf<KernelEvents["sample.pinged"]>().toEqualTypeOf<{ spaceId: string; n: number }>();
   });
 });

@@ -15,6 +15,7 @@ Sandcrab sandboxes beside the container instead ([Same path for Sandcrab](#same-
 | `seccomp.json` | The seccomp profile to run it with, on every runtime. |
 | `compose.yaml` | The stack: `workspace` (this image, its database SQLite in the data volume) and `test-db` (the runs' test Postgres). |
 | `compose.postgres.yaml` | Postgres instead of SQLite, on top of it: `db` (live Postgres) and its volume. See [Database](#database). |
+| `compose.voice.yaml` | On top of it when polvo.env sets `POLVO_VOICE_URL`: the voice listener's port on `127.0.0.1:${POLVO_HOST_VOICE_PORT:-4440}`, for a Tailscale Funnel or reverse proxy to forward ElevenLabs to. `bin/polvo` and `pnpm dev:stack` add it then. |
 | `compose.sandcrab.yaml` | On top of it, for Sandcrab: data and harness in host folders at the same path instead of volumes, the Sandcrab server's socket folder, and `POLVO_ISOLATION` from `.env`. See [Same path for Sandcrab](#same-path-for-sandcrab). |
 | `compose.dev.yaml` | The development stack `pnpm dev:stack` runs (target `base`, the repository mounted read-only with its secret files covered, project `polvo-dev`). See docs/dev.md. |
 | `compose.isolation.yaml` | The stack `pnpm test:isolation` runs the isolation suites in (target `base`, the repository mounted read-only, project `polvo-isolation`). See CONTRIBUTING.md. |
@@ -118,14 +119,14 @@ ghcr.io` with a token that may read it. The workflow has not run yet.
 After `publish`, the `release` job makes the files `install.sh --source release` fetches, with
 `release-assets.sh <version> <digest> <out dir>` from this folder:
 
-- the ten files an install holds (`compose.yaml`, `compose.postgres.yaml`, `seccomp.json`, the
+- the eleven files an install holds (`compose.yaml`, `compose.postgres.yaml`, `compose.voice.yaml`, `seccomp.json`, the
   three `*.example` templates, `polvo`, `install.sh`, `backup.sh`, `restore.sh`);
 - `install.sh` stamped with `DEFAULT_VERSION`, `DEFAULT_DIGEST` (the image digest just published)
-  and `RELEASE_SUMS` (the sha256 of the nine other files), so the one file you fetch over TLS
+  and `RELEASE_SUMS` (the sha256 of the ten other files), so the one file you fetch over TLS
   pins the image and anchors the rest, provided that file is the release's own: someone who can
   replace the release's files can replace it too, with sums and a digest to match. Check it with
   `gh attestation verify` (below) before you run it;
-- `SHA256SUMS` of all ten.
+- `SHA256SUMS` of all eleven.
 
 It signs them with a GitHub artifact attestation (`actions/attest-build-provenance`: keyless
 Sigstore, the workflow's own identity, nothing to keep secret), and attaches the files and the
@@ -162,7 +163,8 @@ It runs as root, and every failure exits non-zero before any app code runs.
 4. Renders `polvo.nft` into `/run/polvo/polvo.nft` from `POLVO_AGENT_POOL` (required),
    `POLVO_UNTRUSTED_POOL`, `POLVO_MAX_RUNS` (default 4), the port of `POLVO_TEST_PG_URL` (which
    must name a loopback address) and the container's `net.ipv4.ip_local_port_range` (refused when
-   it overlaps polvo's ports, the test Postgres port or the run slots), and fills in the image's two reserved uids:
+   it overlaps polvo's ports, the voice listener's 4440 when `POLVO_VOICE_URL` is set, the test
+   Postgres port or the run slots), and fills in the image's two reserved uids:
    `polvo-harness-check` (`IMAGE_CHECK_UID`, refused every packet) and `polvo-harness-login`
    (`IMAGE_LOGIN_UID`, the egress proxy on 127.0.0.1/::1 port 4422 only). Then `nft -c -f`,
    `nft -f` and `nft list table inet polvo`. Both uids are passed to the API as
@@ -808,6 +810,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_BUILD` | empty | Build id passed to `docker compose build` (`version.json`, image label). |
 | `POLVO_HOST_PORT` | `4420` | Host port of the app, on `127.0.0.1`. Change `POLVO_PUBLIC_URL` with it. |
 | `POLVO_HOST_PAGES_PORT` | `4430` | Host port of published pages, on `127.0.0.1`. Change `POLVO_PAGES_URL` with it. |
+| `POLVO_HOST_VOICE_PORT` | `4440` | Host port of the voice listener, on `127.0.0.1`. Read only with `compose.voice.yaml` (polvo.env sets `POLVO_VOICE_URL`). |
 | `POLVO_NET_SUBNET` | `172.30.44.0/24` | The stack's bridge network. Change it, and the gateway, when it collides with a network of yours or with another polvo stack on the same runtime (`docker network inspect`). |
 | `POLVO_NET_GATEWAY` | `172.30.44.1` | Its gateway: every request through a published port comes from it. |
 | `POLVO_TRUSTED_PROXY` | `POLVO_NET_GATEWAY` | The API's trusted proxies. The API refuses loopback in the container, `192.168.65.1` and anything wider than /24. |
@@ -822,7 +825,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_INSTALL_ID` | empty | The install's id (32 hex, written by `install.sh`): the value of the label `org.polvera.polvo.install` on every container and the network. Volumes get it from `install.sh`. Empty when you run compose by hand. |
 
 Fixed in `compose.yaml`, whatever `polvo.env` says: `POLVO_DATA_DIR`, `POLVO_WEB_DIST`,
-`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`, `POLVO_ISOLATION=users` (with
+`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`, `POLVO_VOICE_PORT=4440`, `POLVO_ISOLATION=users` (with
 `compose.sandcrab.yaml`, `users` or `sandcrab` from `.env`).
 `POLVO_WORKSPACE` is set only by the entrypoint. `POLVO_ISOLATION=none`, the explicit unsafe option
 (design 14, amendment 2), exists only for the by-hand host path with `POLVO_UNSAFE_NO_ISOLATION=1`;
@@ -949,8 +952,9 @@ pull" until it is.
 7. **Files**: `compose.yaml`, `compose.postgres.yaml`, `seccomp.json`, the three `*.example`
    templates, `install.sh`, `backup.sh`, `restore.sh` and `bin/polvo`, from the clone or the
    release.
-8. **Ports**: 4420 and 4430 on 127.0.0.1 (`--port`, `--pages-port`). A port something else
-   listens on is left alone; the next free one is offered (taken with `--yes`). The stack's
+8. **Ports**: 4420 and 4430 on 127.0.0.1 (`--port`, `--pages-port`), and 4440 for the voice
+   listener (`POLVO_HOST_VOICE_PORT` in `.env`) only when polvo.env sets `POLVO_VOICE_URL`. A port
+   something else listens on is left alone; the next free one is offered (taken with `--yes`). The stack's
    network: 172.30.44.0/24, or the next free 172.30.50-59.0/24 when another Docker network has it
    (`--subnet`). A host route that overlaps it (a VPN, a LAN; `ip route` on Linux, `netstat -rn`
    on a Mac) gets a warning.

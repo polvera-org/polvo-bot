@@ -1,4 +1,12 @@
-import { isRunEvent, isTerminalRunState, RUN_EVENT_TYPES, type RunEvent } from "@polvo/shared";
+import {
+  callEventSchema,
+  isRunEvent,
+  isTerminalRunState,
+  RUN_EVENT_TYPES,
+  type CallEvent,
+  type CallEventType,
+  type RunEvent,
+} from "@polvo/shared";
 
 import { getActiveSpaceId } from "../state/activeSpace";
 import { apiBase } from "./client";
@@ -32,8 +40,8 @@ export interface RunStreamOptions {
  * Subscribes to a run's SSE feed (`GET /runs/:id/events?after=<seq>&space=<id>`). Reconnects with
  * the last seq seen when the connection drops: `after` is the same cursor as `Last-Event-ID`, and
  * the server prefers it, so a reconnect resumes exactly after the last event drawn whether the
- * browser or this code retries. The only place in the app that opens an event stream (through the
- * transport switch). Returns an unsubscribe fn.
+ * browser or this code retries. With `subscribeCallEvents` below, the only place in the app that
+ * opens an event stream (through the transport switch). Returns an unsubscribe fn.
  */
 export function subscribeRun(
   runId: string,
@@ -125,6 +133,101 @@ export function subscribeRun(
         if (!stopped) retry();
       },
     );
+  };
+
+  connect();
+  return () => {
+    stopped = true;
+    close();
+  };
+}
+
+/** Every event a call's stream sends, by name. */
+export const CALL_EVENT_TYPES = [
+  "thinking",
+  "tool",
+  "task",
+  "approval",
+  "timing",
+  "ending",
+  "ended",
+] as const satisfies readonly CallEventType[];
+
+export interface CallStreamHandlers {
+  onEvent: (e: CallEvent) => void;
+  /** The call ended (`ended` seen), or the stream could not be reached again (`lost`). */
+  onEnd: (reason: "ended" | "lost") => void;
+}
+
+/**
+ * Follows a live call's events (`GET /calls/:id/events?space=<id>`). The stream has no log to
+ * resume from: a dropped connection is opened again, a few times, and what was sent meanwhile is
+ * missed. Ends after `ended`. Returns an unsubscribe fn.
+ */
+export function subscribeCallEvents(
+  callId: string,
+  handlers: CallStreamHandlers,
+  opts: { maxRetries?: number; retryDelayMs?: number } = {},
+): () => void {
+  const maxRetries = opts.maxRetries ?? 5;
+  const retryDelay = opts.retryDelayMs ?? 1000;
+  let es: RunEventSource | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let retries = 0;
+  let stopped = false;
+
+  const close = () => {
+    es?.close();
+    es = null;
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+  };
+  const finish = (reason: "ended" | "lost") => {
+    if (stopped) return;
+    stopped = true;
+    close();
+    handlers.onEnd(reason);
+  };
+
+  const attach = (source: RunEventSource) => {
+    if (stopped) {
+      source.close();
+      return;
+    }
+    es = source;
+    const onMessage = (ev: MessageEvent<unknown>) => {
+      if (stopped || es !== source || typeof ev.data !== "string") return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      const event = callEventSchema.safeParse(parsed);
+      if (!event.success) return;
+      retries = 0;
+      handlers.onEvent(event.data);
+      if (event.data.type === "ended") finish("ended");
+    };
+    for (const t of CALL_EVENT_TYPES) source.addEventListener(t, onMessage);
+    source.onerror = () => {
+      if (stopped || es !== source) return;
+      source.close();
+      es = null;
+      if (retries >= maxRetries) return finish("lost");
+      retries += 1;
+      timer = setTimeout(connect, retryDelay * retries);
+    };
+  };
+
+  const connect = () => {
+    if (stopped) return;
+    const qs = new URLSearchParams();
+    const space = getActiveSpaceId();
+    if (space) qs.set("space", space);
+    openEventSource(
+      `${apiBase()}/calls/${encodeURIComponent(callId)}/events?${qs.toString()}`,
+    ).then(attach, () => finish("lost"));
   };
 
   connect();

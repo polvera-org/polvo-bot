@@ -146,4 +146,95 @@ describe("Select", () => {
     expect(trigger.querySelector(".polvo-select__icon")).toBeNull();
     expect(trigger).toHaveTextContent("Banana");
   });
+
+  describe("searchable", () => {
+    const voices: SelectOption[] = [
+      { value: "", label: "Default voice (Rachel)" },
+      { value: "r", label: "Rachel", description: "premade" },
+      { value: "a", label: "Adam", description: "cloned" },
+      { value: "b", label: "Bella", description: "premade", disabled: true },
+      { value: "d", label: "Domi", description: "generated" },
+    ];
+    const open = async (props: Partial<React.ComponentProps<typeof Select>> = {}) => {
+      const s = setup({ options: voices, searchable: true, searchLabel: "Search voices", ...props });
+      await s.user.click(s.trigger);
+      return { ...s, search: screen.getByRole("textbox", { name: "Search voices" }) };
+    };
+
+    it("opens with the focus in its search field and every option listed", async () => {
+      const { search } = await open();
+      expect(search).toHaveFocus();
+      expect(screen.getAllByRole("option")).toHaveLength(5);
+    });
+
+    it("narrows by label or description, and commits the first match with Enter", async () => {
+      const onChange = vi.fn();
+      const { user, search, trigger } = await open({ onChange });
+      await user.type(search, "gener");
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Domigenerated"]);
+      expect(document.getElementById(search.getAttribute("aria-activedescendant") ?? "")).toHaveTextContent("Domi");
+      await user.keyboard("{Enter}");
+      expect(onChange).toHaveBeenCalledWith("d");
+      expect(trigger).toHaveFocus();
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("arrows move through the matches, skipping disabled ones", async () => {
+      const onChange = vi.fn();
+      const { user, search } = await open({ onChange });
+      await user.type(search, "premade");
+      const active = () => document.getElementById(search.getAttribute("aria-activedescendant") ?? "");
+      expect(active()).toHaveTextContent("Rachel");
+      await user.keyboard("{ArrowDown}");
+      // Bella is disabled: Rachel stays the last enabled match
+      expect(active()).toHaveTextContent("Rachel");
+      await user.clear(search);
+      await user.type(search, "a");
+      await user.keyboard("{ArrowDown}{Enter}");
+      expect(onChange).toHaveBeenCalledWith("r");
+    });
+
+    it("says when nothing matches", async () => {
+      const { user, search } = await open();
+      await user.type(search, "zzz");
+      expect(screen.queryAllByRole("option")).toHaveLength(0);
+      expect(screen.getByRole("status")).toHaveTextContent("Nothing matches.");
+    });
+
+    it("names an option by its label and describes it by its description", async () => {
+      await open();
+      const rachel = screen.getByRole("option", { name: "Rachel" });
+      expect(rachel).toHaveAccessibleDescription("premade");
+      expect(rachel.querySelector(".polvo-select__option-description")).toHaveTextContent("premade");
+    });
+
+    it("Escape closes and gives the focus back to the trigger; a click outside closes", async () => {
+      const { user, trigger } = await open();
+      await user.keyboard("{Escape}");
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(trigger).toHaveFocus();
+      await user.click(trigger);
+      await user.click(document.body);
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("typing on the closed trigger opens it with that letter searched", async () => {
+      const { user, trigger } = setup({ options: voices, searchable: true, searchLabel: "Search voices" });
+      trigger.focus();
+      await user.keyboard("c");
+      const search = screen.getByRole("textbox", { name: "Search voices" });
+      expect(search).toHaveValue("c");
+      // "voice", "Rachel", "cloned"
+      expect(screen.getAllByRole("option")).toHaveLength(3);
+    });
+
+    it("a new opening starts with an empty search", async () => {
+      const { user, search, trigger } = await open();
+      await user.type(search, "adam");
+      await user.keyboard("{Escape}");
+      await user.click(trigger);
+      expect(screen.getByRole("textbox", { name: "Search voices" })).toHaveValue("");
+      expect(screen.getAllByRole("option")).toHaveLength(5);
+    });
+  });
 });

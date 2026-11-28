@@ -55,6 +55,16 @@ describe("PolvoCharacter", () => {
     expect(part(svg, "arms").getAttribute("d")).toBe(idleArms);
   });
 
+  it("shows listening, the state of a call while the person speaks", () => {
+    render(<PolvoCharacter animated={false} expression="listening" />);
+    const svg = screen.getByRole("img", { name: "Polvo, listening" });
+    expect(svg).toHaveAttribute("data-expression", "listening");
+    const listening = polvoStillFrame(normalizePolvoSpec(), "full", "listening");
+    expect(part(svg, "eye0")).toHaveAttribute("d", listening.eyes[0].d);
+    expect(part(svg, "mouth")).toHaveAttribute("d", listening.mouth!.d);
+    expect(part(svg, "glyphB")).toHaveAttribute("d", "");
+  });
+
   it("picks the detail tier from the size, unless one is forced", () => {
     const { rerender } = render(<PolvoCharacter animated={false} size={24} label="a" />);
     const svg = screen.getByRole("img", { name: "a" });

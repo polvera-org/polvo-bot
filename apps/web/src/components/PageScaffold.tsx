@@ -48,6 +48,16 @@ export interface PageScaffoldProps extends Omit<ScreenProps, "leading" | "fab" |
   primaryAction?: PrimaryAction;
 }
 
+/**
+ * The browser tab: "Skills · Polvo". The heading, when it is words, is the screen's name for other
+ * code too (a live call's screen report); else the tab's name is.
+ */
+function useScreenNames(title: ReactNode, documentTitle: string | undefined) {
+  const words = typeof title === "string" ? title : "";
+  const tabName = (documentTitle ?? words) || undefined;
+  useTabTitle(tabName, words.trim() ? words : tabName);
+}
+
 /** The start of the bar: back, then the screen's own control. Nothing at all when both are absent. */
 function barStart(back: ReactNode, extra: ReactNode): ReactNode {
   if (back == null && extra == null) return null;
@@ -79,8 +89,7 @@ export function PageScaffold({
   const phone = useIsPhone();
   const navigate = useNavigate();
   const goBack = useGoBack(back ?? "/");
-  // The browser tab: "Skills · Polvo".
-  useTabTitle((documentTitle ?? (typeof title === "string" ? title : "")) || undefined);
+  useScreenNames(title, documentTitle);
 
   const runPrimary = primaryAction
     ? () => {

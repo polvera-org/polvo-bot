@@ -78,7 +78,7 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | image, picture, sketch, chart, draw                    | `image`      | A picture in the conversation                                                 |
 | computer, unattended, shell                            | `computer`   | A run that works without asking: what it may do is behind "About this run", an allowed command is a step |
 | approve, install, deploy, push, run                    | `approval`   | Steps, then an approval card. Approve or Deny picks the branch                |
-| delegate, ask, research                                | `delegation` | Hands a task to a helper; the card opens the helper's work (needs an agent it may ask) |
+| delegate, ask, research                                | `delegation` | Hands a task to a helper, whose own run plays a few steps; its row opens to that run. With "impossible" in the message the helper fails (needs an agent it may ask) |
 | fix, change, edit, write, refactor, add, update        | `diff`       | Changes to keep or discard, one private file among them (needs a workspace)   |
 | anything else                                          | `default`    | A plain streamed answer                                                       |
 
@@ -263,6 +263,15 @@ POST   /plugins/github/questions/:id/answer       POST /plugins/github/questions
 POST   /plugins/github/repos/:owner/:repo/pulls/:number/run
        (the review queue's "Review again": the size stop starts, the review cap stop is skipped again)
 GET    /market                       POST /market/:id/install
+
+GET    /dictation                    POST /dictation   (a fixed sentence after a short wait; the
+       localStorage key polvo.mock.dictation, off or no_api_key, plays a space without the plugin)
+GET    /calls/voices                 (polvo.mock.voices: empty, error or truncated)
+POST   /calls                        POST /calls/:id/end
+GET    /calls/:id/events?space=      (SSE: a scripted call with a hand-off and an approval; no ElevenLabs)
+GET    /calls                        GET /calls/:id            DELETE /calls/:id
+PUT    /calls/:id/screen             (204, 404 once over; the last report: lastMockCallScreen(), or
+       window.__polvoMockCallScreen in the browser console)
 
 GET    /workspaces                   POST /workspaces
 PATCH  /workspaces/:id               DELETE /workspaces/:id

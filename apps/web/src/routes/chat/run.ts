@@ -45,6 +45,8 @@ export interface DelegationPart {
   id: string;
   toAgentId: string;
   childSessionId: string;
+  /** The helper's run, followed for its last action while it works. */
+  childRunId: string;
   task: string;
   /** Null while the helper is still at it. */
   state: RunState | null;
@@ -405,6 +407,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
           id: e.delegationId,
           toAgentId: e.toAgentId,
           childSessionId: e.childSessionId,
+          childRunId: e.childRunId,
           task: e.task,
           state: null,
           summary: null,
@@ -570,6 +573,22 @@ export function activityOf(
   const last = view.parts.at(-1);
   if (last?.kind === "text" && !last.done) return { tone: "writing", label: "Writing…" };
   return { tone: "working", label: "Thinking…" };
+}
+
+/**
+ * What a run did last, for the one line a helper shows while it works: what it waits on (your OK,
+ * a helper of its own), else its newest step in the owner's words (`activityOf`'s wording), done
+ * or not. Null before its first step.
+ */
+export function lastActionOf(
+  view: RunView,
+  helperName: (agentId: string) => string = () => "a helper",
+): string | null {
+  const now = activityOf(view, helperName);
+  if (now?.tone === "waiting") return now.label;
+  const last = view.steps.at(-1);
+  if (!last) return null;
+  return last.ok === null ? (last.progress ?? last.summary) : last.summary;
 }
 
 /** How long the run took (or has taken so far, given `now`), in ms. Null before it started. */

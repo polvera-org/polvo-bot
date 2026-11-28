@@ -29,6 +29,8 @@ export type KernelErrorCode =
   | "foreign_space"
   /** A plugin used a service it did not declare in `manifest.uses.services`, in strict mode. */
   | "undeclared_service"
+  /** A plugin asked a voice call to run a tool whose effect a call may not use (`details.effect`). */
+  | "effect_refused"
   /** The contract exists but this build does not implement it yet. */
   | "not_implemented";
 

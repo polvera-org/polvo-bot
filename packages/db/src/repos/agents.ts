@@ -1,7 +1,7 @@
-import { arr, bool } from "../codec.js";
+import { arr, bool, json, nullable } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
-import type { Sql } from "../sql.js";
+import type { Dialect, Sql } from "../sql.js";
 import { toSkill } from "./skills.js";
 import type { Skill } from "./skills.js";
 import {
@@ -43,6 +43,12 @@ export interface Agent {
   pausedAt: Date | null;
   canLead: boolean;
   autonomy: boolean;
+  /** Character style id (`polvo`, `dither`). Null: the `polvo` style. */
+  characterStyle: string | null;
+  /** The style's look for this agent, as the style wrote it. Null: the look from the seed. */
+  characterLook: CharacterLook | null;
+  /** Voice id for calls. Null: the voice plugin's default. */
+  voiceId: string | null;
   sourcePlugin: string | null;
   sourceKey: string | null;
   sourceVersion: string | null;
@@ -70,6 +76,9 @@ export interface AgentCreate {
   canLead?: boolean;
   /** Work without asking. Written by the owner's agent routes only (audited), never by a bundle. */
   autonomy?: boolean;
+  characterStyle?: string | null;
+  characterLook?: CharacterLook | null;
+  voiceId?: string | null;
   sourcePlugin?: string | null;
   sourceKey?: string | null;
   sourceVersion?: string | null;
@@ -87,7 +96,12 @@ export interface AgentWithGrants {
   extraWorkspaceIds: string[];
 }
 
-const toAgent = (r: Raw): Agent => ({
+/** An agent's look: a JSON object only its character style reads. */
+export type CharacterLook = Record<string, unknown>;
+
+const look = nullable(json<CharacterLook>());
+
+const toAgent = (r: Raw, d: Dialect): Agent => ({
   id: r.id as string,
   name: r.name as string,
   slug: r.slug as string,
@@ -104,6 +118,9 @@ const toAgent = (r: Raw): Agent => ({
   pausedAt: atN(r.paused_at),
   canLead: flag(r.can_lead),
   autonomy: flag(r.autonomy),
+  characterStyle: strN(r.character_style),
+  characterLook: look.dec(r.character_look, d),
+  voiceId: strN(r.voice_id),
   sourcePlugin: strN(r.source_plugin),
   sourceKey: strN(r.source_key),
   sourceVersion: strN(r.source_version),
@@ -132,6 +149,9 @@ function agentColumns(db: Db, a: AgentPatch): Raw {
     week_cap_microusd: a.weekCapMicrousd,
     can_lead: b(a.canLead),
     autonomy: b(a.autonomy),
+    character_style: a.characterStyle,
+    character_look: a.characterLook === undefined ? undefined : look.enc(a.characterLook, db.kind),
+    voice_id: a.voiceId,
     source_plugin: a.sourcePlugin,
     source_key: a.sourceKey,
     source_version: a.sourceVersion,
@@ -149,19 +169,22 @@ export async function createAgent(db: Db, input: AgentCreate): Promise<Agent> {
     created_at: t,
     updated_at: t,
   });
-  return toAgent(one(await db.all(sql`INSERT INTO agents ${values} RETURNING *`), "insert agents"));
+  return toAgent(
+    one(await db.all(sql`INSERT INTO agents ${values} RETURNING *`), "insert agents"),
+    db.kind,
+  );
 }
 
 /** By id, deleted or not (history needs deleted agents). */
 export async function getAgent(db: Db, id: string): Promise<Agent | null> {
   const row = await db.one(sql`SELECT * FROM agents WHERE id = ${id}`);
-  return row ? toAgent(row) : null;
+  return row ? toAgent(row, db.kind) : null;
 }
 
 /** Live agent by slug. */
 export async function getAgentBySlug(db: Db, slug: string): Promise<Agent | null> {
   const row = await db.one(sql`SELECT * FROM agents WHERE slug = ${slug} AND deleted_at IS NULL`);
-  return row ? toAgent(row) : null;
+  return row ? toAgent(row, db.kind) : null;
 }
 
 export async function getAgentWithGrants(db: Db, id: string): Promise<AgentWithGrants | null> {
@@ -194,7 +217,7 @@ export async function listAgents(
   const rows = await db.all(
     sql`SELECT * FROM agents WHERE ${sql.join(where, sql` AND `)} ORDER BY name, id`,
   );
-  return rows.map(toAgent);
+  return rows.map((r) => toAgent(r, db.kind));
 }
 
 /** Pauses (`paused`) or resumes an agent. A paused agent starts no new run. */
@@ -204,13 +227,13 @@ export async function setAgentPaused(db: Db, id: string, paused: boolean): Promi
   const row = await db.one(
     sql`UPDATE agents SET paused_at = ${pausedAt}, updated_at = ${t} WHERE id = ${id} RETURNING *`,
   );
-  return row ? toAgent(row) : null;
+  return row ? toAgent(row, db.kind) : null;
 }
 
 export async function updateAgent(db: Db, id: string, patch: AgentPatch): Promise<Agent | null> {
   const set = setList({ ...agentColumns(db, patch), updated_at: stamp(db.kind) });
   const row = await db.one(sql`UPDATE agents SET ${set} WHERE id = ${id} RETURNING *`);
-  return row ? toAgent(row) : null;
+  return row ? toAgent(row, db.kind) : null;
 }
 
 /** Soft delete. Null when missing or already deleted. Its edges and grants are removed. */
@@ -223,7 +246,7 @@ export async function deleteAgent(db: Db, id: string): Promise<Agent | null> {
   if (!row) return null;
   await db.run(sql`DELETE FROM delegation_edges WHERE from_agent_id = ${id}`);
   await db.run(sql`DELETE FROM delegation_edges WHERE to_agent_id = ${id}`);
-  return toAgent(row);
+  return toAgent(row, db.kind);
 }
 
 // ── Skills attached to an agent ────────────────────────────────────────────
@@ -418,7 +441,7 @@ export async function listDelegates(db: Db, fromAgentId: string): Promise<Agent[
     sql`SELECT a.* FROM delegation_edges e JOIN agents a ON a.id = e.to_agent_id
         WHERE e.from_agent_id = ${fromAgentId} AND a.deleted_at IS NULL ORDER BY a.slug`,
   );
-  return rows.map(toAgent);
+  return rows.map((r) => toAgent(r, db.kind));
 }
 
 export async function hasDelegationEdge(
@@ -437,5 +460,5 @@ export async function hasDelegationEdge(
 export async function getAgentsByIds(db: Db, ids: string[]): Promise<Agent[]> {
   if (ids.length === 0) return [];
   const rows = await db.all(sql`SELECT * FROM agents WHERE id IN ${sql.in(ids)}`);
-  return rows.map(toAgent);
+  return rows.map((r) => toAgent(r, db.kind));
 }

@@ -7,7 +7,8 @@
 // that the calling run may also use, first, then the space-wide ones (granted to no agent), newest
 // first within each. The run's grants narrow it: a helper uses only what both it and its lead may
 // use (DEL-4). A key granted to other agents only is never used: it stays theirs. A call with no
-// agent behind it (the owner or a plugin) uses space-wide keys only. Keys and grants are read from
+// agent behind it (the owner or a plugin) uses space-wide keys only. `{ anyAgent: true }` is for a
+// readiness check only: a key granted to any agent counts, after the space-wide ones. Keys and grants are read from
 // the database on every call, so a revoke applies at once; each message starts a run that re-reads
 // the agent's grants, so a key saved and granted mid-conversation works on the next message.
 import { listAgentCredentialIds, listGrantedCredentialIds } from "@polvo/db";
@@ -53,16 +54,20 @@ export function spaceWebKeys(
       if (!credentials.configured) return { found: false };
       const matches = onHost(WEB_KEY_HOSTS[provider]);
       const scoped = await grants.granted(space);
-      const runMay = new Set(caller?.credentialIds ?? []);
-      const mine = caller
-        ? new Set([...(await grants.grantedTo(space, caller.agentId))].filter((id) => runMay.has(id)))
-        : new Set<string>();
+      const anyAgent = caller !== undefined && "anyAgent" in caller;
+      const mine =
+        caller && "agentId" in caller
+          ? new Set(
+              [...(await grants.grantedTo(space, caller.agentId))].filter((id) => caller.credentialIds.includes(id)),
+            )
+          : new Set<string>();
       const onProvider = (await credentials.list(space)).filter(
         (c) => c.pluginId === null && (c.allowedHosts ?? []).some(matches),
       );
       const rows = [
         ...onProvider.filter((c) => mine.has(c.id)).sort(newest),
         ...onProvider.filter((c) => !scoped.has(c.id)).sort(newest),
+        ...(anyAgent ? onProvider.filter((c) => scoped.has(c.id)).sort(newest) : []),
       ];
       for (const row of rows) {
         let called = false;

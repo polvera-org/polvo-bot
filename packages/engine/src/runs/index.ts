@@ -47,6 +47,7 @@ export {
   recordItems,
 } from "./record.js";
 export type { RecordMessage, RecordRun } from "./record.js";
+export { MAX_CALL_SUMMARY_CHARS, MAX_CARRIED_CALL_CHARS, capTranscript } from "./carried.js";
 export { createRunMemory, recordRunMemory } from "./memory.js";
 export type { EngineMemory, RunMemoryView } from "./memory.js";
 export { pickHarness } from "./routing.js";

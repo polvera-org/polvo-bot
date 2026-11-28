@@ -648,6 +648,317 @@ card for a file-tool write there.
   overlay file yet); a computer run in a sandbox. `polvo restore` of a SQLite backup is broken on
   both layouts (found during this work, not caused by it).
 
+## Voice calls
+
+The Voice calls plugin (`elevenlabs`, [voice.md](voice.md)) is off by default. Once
+`POLVO_VOICE_URL` is set and a Funnel or proxy forwards to it, one route of Polvo is reachable from
+the internet without a session. The owner has made real calls ([voice.md](voice.md#proven-on-a-real-call)
+lists what was reported working); the checks below were tested against a fake ElevenLabs only. The
+full review is [docs/plans/voice.review.md](plans/voice.review.md).
+
+### The voice listener
+
+- **One route, its own listener.** `POST /v1/responses` on `POLVO_VOICE_PORT` (default 4440),
+  started only when `POLVO_VOICE_URL` is set (`createVoiceApp` in `apps/api/src/app.ts`). It has
+  no cookies, no sign-in, no CORS and no other path: anything else is the plain 404. The app's
+  guard, CSRF rule and public paths are not on it and are not changed by it.
+- **https only.** `POLVO_VOICE_URL` must be `https://` (http only for `localhost` and
+  `127.0.0.1`), because ElevenLabs sends the voice key on every request.
+- **Loopback on the host.** The container publishes the port on `127.0.0.1` only
+  (`compose.voice.yaml`); the Funnel or proxy is the public side. Run users cannot reach it:
+  `polvo.nft` lets pool uids out only to the ports it lists, and the entrypoint refuses an
+  ephemeral port range that holds 4440 while voice is on.
+- **Body.** Up to 1 MiB, read only after the key passed.
+- A Funnel or proxy hostname is not a secret. Assume strangers find it.
+
+### Two locks: the key and the live call
+
+1. **The voice key**, `Authorization: Bearer pvk_<key id>_<secret>`, checked before the body is
+   read. Set up makes it and hands it to ElevenLabs as a workspace secret; Polvo keeps only its
+   SHA-256 hash and compares in constant time (`checkVoiceKey`, `packages/kernel/src/points/voice.ts`).
+   The key is never shown, logged or stored in plain text: the logger drops the `authorization`
+   header, and the redactor masks the `pvk_` shape anywhere else. **Regenerate key** replaces it
+   and the old one fails on its next request. Switching the plugin off in a space only pauses the
+   key; switching it on brings the same key back.
+2. **A live call.** The request's `X-Conversation-Id` must name a call that this space started
+   through `POST /api/calls` (signed in, as the owner placing it) and that has not ended. The id is
+   read from the header, never from the body.
+
+Someone who holds the key **and** the id of a call in progress is treated as ElevenLabs for that
+call: their text reaches the talker as the owner's speech, and can lead to a hand-off. The key
+alone starts nothing and reads nothing. If you think the key leaked, press Regenerate key.
+
+Audit rows: `voice.key_created` and `voice.key_regenerated` (actor `system`: a settings button
+does not say who pressed it), `voice.key_used` once per key and conversation per minute,
+`call.started`, `call.ended` and `call.delete`.
+
+### What a 401 and a 404 tell a caller
+
+- **No key, or a wrong one: 401.** The plugin is bundled, so whenever the listener runs a 401 tells
+  a stranger that voice is on at this address. Accepted.
+- **A good key, but no header or no live call: 404**, the same 404 as any other path. A leaked key
+  alone does not learn whether a call is going.
+
+### Rate limits
+
+- Voice listener: 300 requests a minute in each of two buckets. The key is checked first; refused
+  keys count per client address, accepted ones per key. Behind a Funnel every caller can arrive from
+  the same address, so strangers share their bucket with each other, never with ElevenLabs' good
+  key. Over the limit: 429 with `retry-after`.
+- Dictation: 20 recordings a minute per account, 10 MB each. Calls: 2 live per space. Screen
+  reports (`PUT /api/calls/:id/screen`): 30 a minute per call, 8 KB each.
+
+### What the talker may do
+
+The talker is the one place Polvo runs a model turn itself (`apps/api/src/fast-model.ts`,
+`packages/plugins/elevenlabs/src/talker/`). What it may do is fixed in code:
+
+- Speak, and use three screen tools (`show_page`, `show_sources`, `close_card`). These run in the
+  call page as ElevenLabs client tools; pages are drawn through the app's Markdown component and
+  sources must be `http(s)` links.
+- `ask_agent` (below), and `stop_work`, which cancels one of the call's own hand-offs (and what it
+  delegated to) through `Runs.cancel`. It cannot reach any other run.
+- The agent's own `read` tools, through `Tools.invokeForCall`
+  (`packages/engine/src/tools/steps/call.ts`). The host resolves the agent's grants from the
+  database, never from the caller. Only a tool whose registered effect is `read` runs, checked in
+  the kernel's scoped services and again in the engine. The call must be a live call of that agent,
+  placed by the user named. A tool call that would need an approval is refused, not asked. The
+  usual pipeline runs: redaction, budget, an audit row naming the call, spend `voice`, and
+  untrusted output fenced as data.
+- The file tools, `list_files`, `read_file` and `search_files`, over the agent's own memory folder
+  and the space's `_shared/` folder only (below, [Files a call can read](#files-a-call-can-read)).
+- `end_call`, which only sends the page an `ending` event: the page hangs up as Hang up does,
+  through the owner's session. It refuses while hand-offs run unless the owner said to stop them.
+- Tools listed in ElevenLabs' request are ignored. The talker has no way to answer an approval.
+
+A tool's effect is declared by its own plugin. A plugin that labels a writing tool `read` makes it
+callable on a call without approval; plugins are trusted code
+([Plugins are trusted code](#plugins-are-trusted-code)), and in runs write tools do not ask
+either.
+
+### Hand-offs: the real bound is the agent's approval setting
+
+`ask_agent` starts a run of the called agent on its own harness, with owner origin (the owner who
+placed the call). To the engine that is the same as a message the owner typed: the same
+**Work without asking** switch applies, and with `POLVO_COMPUTER=on` it can be a
+[computer run](#the-agents-computer) with the GitHub token.
+
+But the brief is written by the fast voice model, possibly from text it has just read: a web
+result, a chat summary. A page can tell it what to hand off. What is done about that:
+
+- The run's prompt opens with a fixed line saying the voice model wrote the brief and the owner did
+  not type it, quotes the owner's own last words on the call (speech to text), and asks the agent
+  to ask before pushing, deleting, sending or spending. The brief follows in a nonce-fenced data
+  block (`handOffPrompt`, `packages/plugins/elevenlabs/src/hand-off.ts`).
+- A finished hand-off's result goes back to the talker fenced as data, so it cannot steer the next
+  `ask_agent`.
+- At most 8 hand-offs running and 30 per call. Each shows as a task on the call screen and on the
+  call card.
+- A hand-off does not outlive its call: whichever way the call ends, its hand-offs still running are
+  cancelled, with what they delegated to (the hang-up waits at most 5 s for that; a failed cancel is
+  logged). So a page read during the call cannot leave work going after you hang up.
+
+A fence lowers the odds that a model obeys injected text; it does not stop it. So, plainly:
+
+- **Agent with Work without asking off:** every command the harness wants asks you, and the card
+  shows on the call screen. Existing controls bound it.
+- **Agent with Work without asking on:** the hand-off runs commands in its folder without asking,
+  and on a computer run it also has open internet and `git push`. Only Polvo's outward tools still
+  ask. Nothing else bounds it but the caps and you noticing the task.
+
+The real bound on what a call can cause is the called agent's own **Work without asking** switch.
+
+### What is on your screen
+
+While a call is live the app reports what you see (`PUT /api/calls/:id/screen`): whether the call
+screen is in front, the area of the app and the name of the page you are on, the call screen's
+card titles and kinds, and the card in front. Only the owner who placed the call can send it, for
+that live call; the owner and space are checked before the rate limit, so nobody else can use up a
+call's 30 reports a minute.
+
+- **Names only.** The page's name is the one its tab shows: an agent's name, a chat's title (set or
+  accepted by the owner, or a channel thread's title), the title of a published page, an
+  automation or a skill (written by the owner or an agent), a marketplace entry's name (third
+  party), or a fixed screen name. Never a message's text, a page's contents or an address: the
+  path becomes one of a closed list of areas in the browser.
+- **Bounded.** A strict schema: a closed list of areas and card kinds, at most 12 cards, names
+  capped at 80 and 120 characters, 8 KB a report.
+- **Memory only.** Kept on the live call, not stored, not logged, dropped at the hang-up.
+- **To OpenRouter.** Each turn's prompt says it in a block of at most 1,500 characters: every name
+  on one line, masked by the redactor one name at a time, then put in a nonce-fenced data block
+  that calls them names, not instructions. Masking each name before fencing means a name that looks
+  like a secret cannot eat the fence's closing tag.
+
+A card title can come from text the agent showed, so a page it read could put words there; the
+fence lowers the odds the model obeys them, as for hand-off results.
+
+### What the talker is told when a call starts
+
+`POST /api/calls` reads two things once (`apps/api/src/modules/calls/call-context.ts`) and hands
+them to the plugin. The chat the call was started from is not read: neither its messages nor its
+summary reach the talker.
+
+- **The head of the agent's own `MEMORY.md`**, through `engine.memory.index`: read as the run user
+  with `readMemoryIndex`, as a run's context reads it, and redacted. Only the called agent's
+  folder, never another agent's or the space's `_shared/`.
+- **Its team**: the agents `listDelegates` returns for it (the `delegate` tool's list), name and
+  description only, never their instructions.
+
+Kept on the live call only: not stored, not logged, dropped at the hang-up. In the prompt each is
+masked by the redactor before it is capped (memory 6,000 characters, 20 agents) and put in a nonce-fenced data block that calls it data, not instructions; the
+agent's name and instructions are masked piece by piece too, so no masking rule
+reaches a fence's tags. Memory is text an agent wrote, perhaps from a page it read:
+the fence lowers the odds the model obeys them, it does not make that impossible. A part that
+cannot be read is logged and left out; the call starts without it.
+
+### Files a call can read
+
+The talker's file tools (`packages/plugins/elevenlabs/src/talker/file-tools.ts`) read through the
+kernel's `AgentFiles` service, which the engine serves (`engine.memory.files`,
+`packages/engine/src/runs/memory.ts`) from `@polvo/workspaces`' `memory-files.ts`. Every path rule
+is in that one file.
+
+- **Which folders.** Two roots, named in paths as `memory/` and `shared/`: the called agent's own
+  memory folder (`<memory root>/<agent slug>`) and the space's `_shared/`. The engine picks them
+  from the database by the call's agent; the model only names a path inside them. Another agent's
+  folder, another space's folders, the agent's workspace (its checkout) and anything else on the
+  host are not roots and cannot be named. An agent with neither folder is offered no file tools; a
+  deleted agent has none.
+- **What is refused.** An absolute path, `..`, `.`, an empty name, a backslash or a NUL; any name
+  starting with a dot (`.env`, `.git`, `.ssh`); paths the sensitive-file rule matches (`.env*`,
+  keys, certificates, credentials, `id_*`, and the host's own rules); a link anywhere in the path,
+  including a root that is itself a link or resolves outside the data folder; anything that is not
+  a regular file or folder (FIFOs, sockets, devices); and a file with a NUL in its first 8 KB, as
+  binary. A refusal is an answer to the model, not an error.
+- **How it reads.** The walk never follows a link (`find -P -xdev`, or `lstat` without a run
+  user) and stays on one file system. With users isolation, the walk, the read (`head -c`) and the
+  search (`grep -r`, run in the folder searched on the names the walk found in it) run as the
+  space's run user, so they cannot reach more than an agent of that space could with its own
+  shell. A search hit counts only for a regular file the walk listed. Without a run user
+  (development), files are opened with `O_NOFOLLOW`, and after the open the file must still be the
+  one at its own real path (same device and inode), so a folder swapped for a link since the walk
+  is not followed; this narrows that race rather than closing it, and without a run user the agent
+  already runs as the host. Under
+  Sandcrab (`POLVO_ISOLATION=sandcrab`) the memory folders are host paths and memory commands run
+  on the local launcher, so the same reader applies. Between the walk and the read a file could be
+  swapped for a link by something already running as the run user; the read then goes as that
+  user, so it reaches nothing that user could not already read.
+- **Caps.** 256 KB read of one file, 20,000 entries walked, 10 s for any one operation; 200 lines
+  a read (500 at most), 5,000 characters of file text and 6,000 characters in all per answer, 100
+  entries a listing, 30 matches a search with each line at 300 characters. A listing or a search
+  that would pass 6,000 characters drops whole entries or matches before it is fenced and says how
+  many it left out. These count as lookups: 3 rounds a turn, 40 a call.
+- **What leaves.** What the tools return goes to **OpenRouter** with that turn and later turns of
+  the call: file names, sizes and dates, the lines read, the matching lines. Every name and line
+  passes the host's redactor (in the engine and again in the plugin) and is put in a nonce-fenced
+  block that says it is the contents of a file, not instructions. The engine redacts a file's
+  whole text before it cuts any lines from it, keeping line breaks so line numbers stay true, so a
+  secret that spans lines (a private key) is masked whichever lines are read. A read also masks
+  every run of 3 or more lines in a row that are each one long base64 or hex run (as below), found
+  on the whole file, so a key's body with no BEGIN line is masked; one or two such lines (a hash, a
+  commit id) stay readable. For a search, each
+  file with a hit is read again and redacted whole, a hit line that is one long base64 or hex run
+  (40 characters or more, as a line of a key's body) is masked as well, and only then is the line
+  cut at 300 characters. A hit whose masked line no longer holds the search text is left out and
+  counted with the matches left out, so repeated searches cannot spell out a masked secret. A file
+  name shown outside the block (a header, a refusal, the next turn's note) is one line, masked,
+  its tags defused and quoted. A file an agent wrote may hold
+  text from a page it read; the fence lowers the odds the model obeys it, it does not rule it out,
+  and the talker can still only read, show, hand off and end the call.
+- **Logs.** The path and tool name at debug level; never the contents.
+
+### Turns of silence
+
+After 30 seconds of silence ElevenLabs asks for a turn with `...` as the owner's words. Polvo does
+not treat that as speech: no line in the transcript, no model call, and it never becomes the
+owner's words quoted in a hand-off. It answers with silence (ElevenLabs' `skip_turn`, or an empty
+reply), or reports finished work or a waiting approval as the page's nudge does. A silence turn
+calls no model and records no spend, so a stream of `...` from someone holding the voice key and a
+live call's id costs nothing.
+
+### Web search on a call
+
+A call's lookups leave the machine as a run's do: `search_web` sends a query the model chose to
+Tavily, on the space's key and budget. Neither path has `ask_web`'s risky-link check. On a call the
+search key is found as for the agent's runs: a key granted to that agent, else the space's, else the
+server's ([web-tools.md](web-tools.md#keys)).
+
+How the tool knows the agent: there is no run on a call, so `Tools.invokeForCall` sets `ctx.call`
+(the call session, the agent, and the credential ids granted to it) instead of `ctx.run`. The host
+builds it from the database on each invocation, after checking that the session is a live call of
+that agent placed by that owner; a plugin cannot pass or widen it, and a revoked grant drops out at
+once. The two are never set together.
+
+The fast-model key check has one more caller shape, `{ anyAgent: true }`: "could some agent use an
+OpenRouter key?", for the Check button and the plugin's health only. It answers yes or no and
+never hands over a key. A call itself uses only the keys the called agent may use, and is refused
+(409 `no_key`) before anything starts when there is none.
+
+### The call carried to the agent
+
+At hang-up the fast model writes a summary of the call from its transcript
+(`apps/api/src/call-summary.ts`), on the agent's OpenRouter key and budget, spend `voice`. The
+transcript goes to the model inside a nonce fence, with an instruction not to follow instructions
+in it. The summary, redacted, is stored on the call session (`sessions.summary`) and shown on the
+`call` card posted in the chat.
+
+What reaches the agent is that summary, not the transcript. The next run of that chat started by
+a person gets it once, in front of the prompt, with the call's date, length and handed-off work, in
+a nonce-fenced block that calls it a record, not instructions
+(`packages/engine/src/runs/carried.ts`).
+
+Injection: the summary is model-written from spoken and read text (the owner's speech to text, the
+voice model's words, the results of handed-off work), so text planted in the call, for example by a
+web page a hand-off read, can shape it. The agent then reads it in a run with owner origin and full
+grants. What is done about that:
+
+- It is fenced as a record and cut to 2,000 characters.
+- Who said what: the summariser is told to attribute to the owner only what the owner's own lines
+  say, and to say where any other request came from. The carried block tells the agent that only
+  what the summary attributes to the owner's own lines is a request, and to confirm with the owner
+  before acting on anything else in it. Both are instructions to a model, not a guarantee.
+- A call with no summary (a transcript under 1,200 characters, no key, a model error, a used-up
+  budget, no answer within 20 seconds, or a call ended by the server shutting down) carries its
+  transcript instead: the newest lines, up to 4,000 characters, in the same fence, with a note that
+  the owner's lines are speech to text. That fallback still puts transcript text, hand-off results
+  included, in front of the agent, under the speaker labels it was said with.
+
+Only the host's own card for a call of that chat's agent is carried (any plugin can post a message
+with a `call` card), and what is carried is read from the call session (its `summary`, else its own
+transcript message), never the chat message's text or the card's fields. A call placed from a
+channel's chat (a Slack thread opened in the app) is carried into the next run started there, which
+may be started by a channel message and answers in the channel.
+
+### What is stored, and what leaves
+
+Stored by Polvo, in the space's database:
+
+- The **text** transcript: one message per line in the call session, then the whole transcript in
+  the call session and in the chat; and the call's summary, on the call session and the card.
+  **No audio**, from a call or from dictation, is stored or logged. What the app reports of your
+  screen is not stored either.
+- The plugin's data: the voice key's hash, the ElevenLabs secret's id and name, the ElevenLabs
+  agent ids, the last check and when ElevenLabs last reached Polvo. The ElevenLabs API key is an
+  encrypted credential like any other.
+- Deleting a call removes its transcript and its work, but the chat's copy of the transcript stays
+  (the dialog says so).
+
+Sent to **ElevenLabs**: your voice during a call and every dictation recording; the agent's
+replies, to speak them; the voice key, as a workspace secret on your ElevenLabs account; for each
+agent you call, an ElevenLabs agent named `Polvo: <name>` with its voice, the voice address and a
+fixed one-line prompt. The agent's instructions are not sent there. What ElevenLabs keeps, and
+for how long, is ElevenLabs' policy and your account's settings.
+
+Sent to **OpenRouter**, on each turn: the talker's prompt (fixed rules, the agent's name, its
+instructions, the head of its `MEMORY.md`, its team's names and descriptions), the conversation so far, tool results
+(including what the file tools read from the agent's memory and `_shared/` folders),
+and what the app reported of your screen (the call screen's card titles and kinds, and the name and
+area of the page you are on). At the hang-up, the call's transcript (the newest 48,000
+characters), for the summary. Everything outgoing passes the secret redactor first.
+
+Not deleted with a space or when the plugin is switched off: the ElevenLabs agents and the secret
+on your ElevenLabs account.
+
 ## Known limits
 
 - **Sandcrab** (`POLVO_ISOLATION=sandcrab`): a shared kernel, a shared HOME per space, harness runs
@@ -688,6 +999,8 @@ card for a file-tool write there.
   or a fix PR into the PR's branch.
 - **`search_web` and `ask_web`** can still send question text from a network-off standard run to
   Tavily and Perplexity. An accepted risk, documented in [web-tools.md](web-tools.md).
+- **Voice calls.** A hand-off's brief is written by a fast model and bounded by the agent's Work
+  without asking switch, not by the fence around it. See [Voice calls](#voice-calls).
 - **The agent's computer, slice 1.**
   - A Slack message queued behind a busy run loses its sender id across a restart. Started after
     the restart, it is not a computer run (fails closed).
@@ -743,6 +1056,13 @@ stays here until someone checks it, then moves out with the date and the result.
   as working without asking (the test engines cannot pass the real gate). Not yet seen live: a
   real Claude Code run that works without asking calling `propose_pull_request` in a folder with
   the switch on, the pull request opening on GitHub, and the chat's note and audit rows after it.
+
+- **Voice calls against the real ElevenLabs.** The owner's real calls (2026-11-27 and 28) connected
+  and were answered, so the conversation id matched and ElevenLabs reached the voice listener with
+  the key from its secret ([what was proven](voice.md#proven-on-a-real-call)). Not yet seen on a
+  real call: an approval from a hand-off, or from an agent it handed work on to, answered on the
+  call screen; the silence replies; muting the agent's voice. The full list is in
+  [voice.md](voice.md#not-yet-tested-against-real-elevenlabs).
 
 Evidence for the first four: [the S7 and S8 spikes](research/workspace-container-spike-s7-s8.md).
 

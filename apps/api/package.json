@@ -39,6 +39,7 @@
     "@polvo/plugin-claude": "workspace:*",
     "@polvo/plugin-codex": "workspace:*",
     "@polvo/plugin-cursor": "workspace:*",
+    "@polvo/plugin-elevenlabs": "workspace:*",
     "@polvo/plugin-github": "workspace:*",
     "@polvo/plugin-research": "workspace:*",
     "@polvo/plugin-slack": "workspace:*",

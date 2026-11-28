@@ -1,16 +1,29 @@
 // What a run changed in its agent's memory (agent memory design, phase 2): the memory commit made
 // after a run is recorded on the run (`recordRunMemory`, from finalize.ts); the owner reads its
-// files and diffs, undoes it as a new commit, and lists an agent's folder (`createRunMemory`).
+// files and diffs, undoes it as a new commit, and lists an agent's folder (`createRunMemory`). A
+// voice call's talker gets the head of the agent's MEMORY.md, read as a run reads it (`index`), and
+// may read the agent's memory folder and the space's shared folder (`files`, the kernel's
+// `AgentFiles`): every path rule is `@polvo/workspaces`' (memory-files.ts); here the agent's two
+// folders are found, lines are cut and text is redacted. A file is redacted whole before any line
+// is cut from it (`redactLines`), so a secret that spans lines, such as a PEM key, is masked
+// whatever lines are asked for.
 import path from "node:path";
 
-import type { SpaceRef } from "@polvo/kernel";
+import type {
+  AgentFileRefused,
+  AgentFileRoot,
+  AgentFilesService,
+  AgentFileText,
+  SpaceRef,
+} from "@polvo/kernel";
 import { getAgent, getRun, setRunMemory, setRunMemoryUndo } from "@polvo/db";
 import type { Run } from "@polvo/db";
-import { isWorkspaceError } from "@polvo/workspaces";
-import type { MemoryChanges, MemoryFolder, Workspaces } from "@polvo/workspaces";
+import { SHARED_DIR, isWorkspaceError } from "@polvo/workspaces";
+import type { MemoryChanges, MemoryFilesInput, MemoryFolder, MemoryIndex, Workspaces } from "@polvo/workspaces";
 
 import type { Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
+import { REDACTED } from "../redact/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import { asEngineError } from "../sessions/errors.js";
 
@@ -48,11 +61,75 @@ export interface EngineMemory {
   undo(space: SpaceRef, runId: string): Promise<{ run: Run; files: string[] }>;
   /** An agent's memory folder, read-only. Empty when it has none yet. */
   folder(space: SpaceRef, agentId: string): Promise<MemoryFolder>;
+  /**
+   * The head of the agent's `MEMORY.md`, read as the run user (`readMemoryIndex`, as a run's context
+   * reads it) and redacted, cut at `maxBytes` on a line. Null when the agent has no folder or no
+   * index yet, or the file is empty. For a voice call's talker.
+   */
+  index(
+    space: SpaceRef,
+    agentId: string,
+    o?: { maxBytes?: number },
+  ): Promise<Pick<MemoryIndex, "text" | "truncated"> | null>;
+  /** Read-only access to the agent's memory folder and the space's shared folder, for a voice call. */
+  files: AgentFilesService;
 }
+
+/**
+ * `text` redacted whole, with every line break kept: a masked span becomes `[redacted]` followed by
+ * the line breaks it held, so a masked key keeps its line count and line numbers stay true.
+ */
+function redactLines(redactor: Pick<SecretRedactor, "ranges">, text: string): string {
+  const rs = redactor.ranges(text);
+  if (!rs.length) return text;
+  let out = "";
+  let pos = 0;
+  for (const [s, e] of rs) {
+    out += text.slice(pos, s) + REDACTED + "\n".repeat(text.slice(s, e).split("\n").length - 1);
+    pos = e;
+  }
+  return out + text.slice(pos);
+}
+
+/**
+ * A line that is one long base64 or hex run, such as a line of a key's body: no shape matches it
+ * on its own, so a search hit on it is masked whole, and a read masks a run of them (`maskKeyRuns`).
+ */
+const isKeyLikeLine = (line: string): boolean => {
+  const t = line.trim();
+  return /^[A-Za-z0-9+/_=-]{40,}$/.test(t) && /[0-9]/.test(t) && /[A-Za-z]/.test(t);
+};
+
+/** Key-like lines in a row that `files.read` takes for a key's body and masks. */
+const KEY_RUN_LINES = 3;
+
+/**
+ * `lines` with every run of KEY_RUN_LINES or more key-like lines in a row masked line by line, so a
+ * key's body without its BEGIN line is masked and line counts are kept; one or two such lines (a
+ * hash, a commit id, one encoded value) stay readable.
+ */
+function maskKeyRuns(lines: string[]): string[] {
+  const out = [...lines];
+  let start = 0;
+  for (let i = 0; i <= lines.length; i++) {
+    if (i < lines.length && isKeyLikeLine(lines[i]!)) continue;
+    if (i - start >= KEY_RUN_LINES) out.fill(REDACTED, start, i);
+    start = i + 1;
+  }
+  return out;
+}
+
+/** Lines one `files.read` answers when not told. */
+export const FILE_READ_LINES = 200;
+/** The most lines one `files.read` answers. */
+export const FILE_READ_MAX_LINES = 500;
 
 export function createRunMemory(d: {
   spaces: Spaces;
-  workspaces: Pick<Workspaces, "memoryChanges" | "undoMemory" | "listMemory">;
+  workspaces: Pick<
+    Workspaces,
+    "memoryChanges" | "undoMemory" | "listMemory" | "readMemoryIndex" | "listMemoryFiles" | "readMemoryFile" | "searchMemoryFiles"
+  >;
   redactor: SecretRedactor;
 }): EngineMemory {
   const { spaces, workspaces, redactor } = d;
@@ -73,7 +150,113 @@ export function createRunMemory(d: {
         })
       : asEngineError(err, redactor);
 
+  /** The agent's memory folder, or not_found for an agent that is gone. */
+  async function agentDir(space: SpaceRef, agentId: string) {
+    const agent = await getAgent(space, agentId);
+    if (!agent || agent.deletedAt) throw new EngineError("not_found", "That agent does not exist.");
+    const rt = await spaces.resolve(space);
+    return { dir: path.join(spaces.paths(rt).memoryRoot, agent.slug), runAs: rt.runAs };
+  }
+
+  /**
+   * The folders a call to the agent may read, by root name: its own memory folder and the space's
+   * shared one. A deleted or unknown agent has none (no other agent's folder, no other space's).
+   */
+  async function filesOf(space: SpaceRef, agentId: string): Promise<MemoryFilesInput | null> {
+    const agent = await getAgent(space, agentId);
+    if (!agent || agent.deletedAt) return null;
+    const rt = await spaces.resolve(space);
+    const root = spaces.paths(rt).memoryRoot;
+    return {
+      roots: [
+        { name: "memory", dir: path.join(root, agent.slug) },
+        { name: "shared", dir: path.join(root, SHARED_DIR) },
+      ],
+      runAs: rt.runAs,
+    };
+  }
+  const noAgent = (p: string): AgentFileRefused => ({ ok: false, reason: "not_found", path: p.trim() });
+  const iso = (d: Date) => d.toISOString();
+
+  const files: AgentFilesService = {
+    async roots(space, agentId) {
+      const o = await filesOf(space, agentId);
+      if (!o) return [];
+      try {
+        const r = await workspaces.listMemoryFiles(o, "");
+        return r.ok ? r.entries.map((e) => e.path as AgentFileRoot) : [];
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+    },
+    async list(space, agentId, p) {
+      const o = await filesOf(space, agentId);
+      if (!o) return noAgent(p);
+      try {
+        const r = await workspaces.listMemoryFiles(o, p);
+        if (!r.ok) return r;
+        return {
+          ...r,
+          entries: r.entries.map((e) => ({ path: redactor.redact(e.path), kind: e.kind, bytes: e.bytes, modifiedAt: iso(e.modifiedAt) })),
+        };
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+    },
+    async read(space, agentId, p, q = {}): Promise<AgentFileText> {
+      const o = await filesOf(space, agentId);
+      if (!o) return noAgent(p);
+      let r;
+      try {
+        r = await workspaces.readMemoryFile(o, p);
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+      if (!r.ok) return r;
+      // Redacted whole first: a slice that starts inside a key has no BEGIN line to match. A key's
+      // body with no BEGIN line is found as a run of key-like lines, on the whole file too.
+      const lines = maskKeyRuns(redactLines(redactor, r.text).split("\n"));
+      // A last newline ends the last line; it starts no line of its own.
+      if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+      // Cut at the byte cap: the last line may be partial, so it is left for a read from there.
+      if (r.truncated && lines.length > 1) lines.pop();
+      const fromLine = Math.max(1, Math.floor(Number(q.fromLine) || 1));
+      const want = Math.max(1, Math.min(FILE_READ_MAX_LINES, Math.floor(Number(q.maxLines) || FILE_READ_LINES)));
+      const slice = lines.slice(fromLine - 1, fromLine - 1 + want);
+      const toLine = fromLine - 1 + slice.length;
+      return {
+        ok: true,
+        path: redactor.redact(r.path),
+        text: slice.join("\n"),
+        fromLine,
+        toLine,
+        totalLines: r.truncated ? null : lines.length,
+        more: r.truncated || toLine < lines.length,
+        bytes: r.bytes,
+      };
+    },
+    async search(space, agentId, query, q = {}) {
+      const o = await filesOf(space, agentId);
+      if (!o) return noAgent(q.path ?? "");
+      try {
+        // Each hit file is redacted whole, and a key-like line masked, before its lines are cut.
+        const mask = (text: string) =>
+          redactLines(redactor, text)
+            .split("\n")
+            .map((l) => (isKeyLikeLine(l) ? REDACTED : l))
+            .join("\n");
+        const r = await workspaces.searchMemoryFiles(o, query, q.path ?? "", q.maxHits, { mask });
+        if (!r.ok) return r;
+        return { ...r, hits: r.hits.map((h) => ({ path: redactor.redact(h.path), line: h.line, text: redactor.redact(h.text) })) };
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+    },
+  };
+
   return {
+    files,
+
     async changes(space, runId) {
       const { run, sha, dir, root } = await withMemory(space, runId);
       try {
@@ -121,14 +304,22 @@ export function createRunMemory(d: {
     },
 
     async folder(space, agentId) {
-      const agent = await getAgent(space, agentId);
-      if (!agent || agent.deletedAt) throw new EngineError("not_found", "That agent does not exist.");
-      const rt = await spaces.resolve(space);
-      const dir = path.join(spaces.paths(rt).memoryRoot, agent.slug);
+      const { dir, runAs } = await agentDir(space, agentId);
       try {
-        return await workspaces.listMemory({ dir, runAs: rt.runAs });
+        return await workspaces.listMemory({ dir, runAs });
       } catch (err) {
         if (isWorkspaceError(err, "notfound")) return { files: [], totalFiles: 0, totalBytes: 0, truncated: false, partial: false };
+        throw asEngineError(err, redactor);
+      }
+    },
+
+    async index(space, agentId, o = {}) {
+      const { dir, runAs } = await agentDir(space, agentId);
+      try {
+        const got = await workspaces.readMemoryIndex({ dir, runAs, ...(o.maxBytes ? { maxBytes: o.maxBytes } : {}) });
+        return got ? { text: redactor.redact(got.text), truncated: got.truncated } : null;
+      } catch (err) {
+        if (isWorkspaceError(err, "notfound")) return null;
         throw asEngineError(err, redactor);
       }
     },

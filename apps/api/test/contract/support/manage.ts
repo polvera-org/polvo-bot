@@ -16,6 +16,7 @@ import type { FakeHarness } from "@polvo/kernel/testing";
 import { vi } from "vitest";
 
 import { compose } from "../../../src/compose.js";
+import type { ComposeOptions } from "../../../src/compose.js";
 import type { PushSender } from "../../../src/push/index.js";
 import { loadConfig } from "../../../src/config.js";
 import { Client, FAST_ENGINE, ORIGIN, fakeHarnessPlugin, freePort, removeDir, retryOnPortClash, setupOwner, stackEnv, tempDir, throwawayDb } from "../../e2e/support/stack.js";
@@ -37,6 +38,8 @@ export interface Manage {
   c: Client;
   spaceId: string;
   api: string;
+  /** The voice listener (ElevenLabs' side), or null without POLVO_VOICE_URL. */
+  voice: string | null;
   fake: FakeHarness | null;
   composed: Awaited<ReturnType<typeof compose>>;
   /** Records of the real Claude plugin's runs, oldest first (`real` only). */
@@ -59,6 +62,14 @@ export async function startManage(o: {
   env?: Record<string, string>;
   /** Replaces the Web Push sender (a fake that records; never a real push service). */
   pushSender?: PushSender;
+  /** Where log lines go (default stdout); the level is `POLVO_LOG_LEVEL` in `env`. */
+  logDestination?: ComposeOptions["logDestination"];
+  /** Replaces the Voice calls plugin (a fake ElevenLabs and fast model behind the real plugin). */
+  voicePlugin?: Plugin | null;
+  /** The call reaper's timings (short ones, to see it end a call the page left). */
+  callReaper?: ComposeOptions["callReaper"];
+  /** What `search_web` and `ask_web` fetch with (a fake: never the real providers). */
+  webFetch?: ComposeOptions["webFetch"];
 }): Promise<Manage> {
   const db = await throwawayDb();
   const dataDir = tempDir();
@@ -91,6 +102,10 @@ export async function startManage(o: {
       ...(harnessPlugins ? { harnessPlugins } : {}),
       ...(o.extraPlugins ? { extraPlugins: o.extraPlugins } : {}),
       ...(o.pushSender ? { pushSender: o.pushSender } : {}),
+      ...(o.logDestination ? { logDestination: o.logDestination } : {}),
+      ...(o.voicePlugin !== undefined ? { voicePlugin: o.voicePlugin } : {}),
+      ...(o.callReaper ? { callReaper: o.callReaper } : {}),
+      ...(o.webFetch ? { webFetch: o.webFetch } : {}),
       engine: FAST_ENGINE,
       harnessProbe: () =>
         Promise.resolve([{ id: "claude", name: "Claude Code", installed: true, version: "0.0.0-fake", ready: true, hint: null }]),
@@ -121,6 +136,7 @@ export async function startManage(o: {
     c,
     spaceId,
     api: urls.api,
+    voice: urls.voice ?? null,
     fake,
     composed,
     claudeRecords() {

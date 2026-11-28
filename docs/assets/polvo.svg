@@ -4,7 +4,7 @@
   <!--
     README hero: Polvo leads, three of the bundled team take the work. Every character is the
     engine's own drawing, not a redraw: polvoStillFrame(spec, tier, "idle") from
-    packages/ui/src/components/PolvoCharacter/engine.ts.
+    packages/character/src/engine.ts.
       Polvo                POLVO, tier full, drawn at 100 px
       Scout, Pixel, Quill  generatePolvoAgent(seed) + POLVO_PRESETS look, tier mid, at 68 px
     The engine writes arms and heads as midpoint Q splines; here every Q after the first is

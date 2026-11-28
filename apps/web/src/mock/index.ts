@@ -28,5 +28,8 @@ export function resetMockData(): void {
   current().reset();
 }
 
+/** The scripted call voice (`domains/calls.ts`), for `mockCallVoice` in the transport switch. */
+export { startMockCallVoice } from "./domains/calls";
+
 export { createMockServer };
 export type { MockServer, MockServerOptions };

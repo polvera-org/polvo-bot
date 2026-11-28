@@ -820,4 +820,153 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect(reads).toBe(before);
     expect(lists).toBe(listed);
   });
+
+  it("engine.memory.index: the head of MEMORY.md for a voice call, read as a run reads it, redacted", async () => {
+    const agent = await t.agent({ name: "Talks" });
+    // No folder yet, then an empty file: nothing.
+    expect(await t.engine.memory.index(t.space, agent.id)).toBeNull();
+    remember(agent, "");
+    expect(await t.engine.memory.index(t.space, agent.id)).toBeNull();
+    remember(agent, `# Memory\n- the owner drinks tea\n- key ${SECRET}\n`);
+    const before = reads;
+    const got = await t.engine.memory.index(t.space, agent.id);
+    expect(reads).toBe(before + 1);
+    expect(got).toEqual({ text: expect.stringContaining("- the owner drinks tea\n") as unknown, truncated: false });
+    expect(got!.text).not.toContain(SECRET);
+    // Cut on a line at the cap, and said so.
+    remember(agent, "line one\nline two\nline three\n");
+    expect(await t.engine.memory.index(t.space, agent.id, { maxBytes: 12 })).toEqual({ text: "line one\n", truncated: true });
+    // An agent that is gone is not_found; a failed read is the engine's error.
+    await expect(t.engine.memory.index(t.space, "00000000-0000-4000-8000-000000000000")).rejects.toMatchObject({ code: "not_found" });
+    failReads = true;
+    await expect(t.engine.memory.index(t.space, agent.id)).rejects.toThrow();
+  });
+
+  it("engine.memory.files: a voice call reads the agent's memory and the shared folder, lines cut, text redacted", async () => {
+    const agent = await t.agent({ name: "Reads" });
+    const other = await t.agent({ name: "Other" });
+    const gone = "00000000-0000-4000-8000-000000000000";
+    const files = t.engine.memory.files;
+    // No folder yet: no memory root, and a deleted or unknown agent has none at all.
+    expect(await files.roots(t.space, gone)).toEqual([]);
+    expect(await files.read(t.space, gone, "memory/MEMORY.md")).toMatchObject({ ok: false, reason: "not_found" });
+    keep(agent, {
+      "MEMORY.md": "# Memory\n- see notes/plan.md\n",
+      "notes/plan.md": `${Array.from({ length: 30 }, (_, n) => `line ${n + 1}`).join("\n")}\nkey ${SECRET}\n`,
+    });
+    keep(other, { "private.md": "Other's own notes\n" });
+    share("# Shared\n- prices: coffee 2 euros\n");
+    expect(await files.roots(t.space, agent.id)).toEqual(["memory", "shared"]);
+    const listed = await files.list(t.space, agent.id, "memory");
+    expect(listed.ok && listed.entries.map((e) => [e.path, e.kind])).toEqual([
+      ["memory/notes", "folder"],
+      ["memory/MEMORY.md", "file"],
+    ]);
+    expect(listed.ok && typeof listed.entries[1]!.modifiedAt).toBe("string");
+    // Lines from where asked, at most as many as asked, and whether it goes on.
+    expect(await files.read(t.space, agent.id, "memory/notes/plan.md", { fromLine: 29, maxLines: 2 })).toEqual({
+      ok: true,
+      path: "memory/notes/plan.md",
+      text: "line 29\nline 30",
+      fromLine: 29,
+      toLine: 30,
+      totalLines: 31,
+      more: true,
+      bytes: expect.any(Number) as unknown,
+    });
+    const last = await files.read(t.space, agent.id, "memory/notes/plan.md", { fromLine: 31 });
+    expect(last).toMatchObject({ ok: true, more: false, toLine: 31 });
+    expect(last.ok && last.text).not.toContain(SECRET);
+    // Search: both folders, redacted.
+    const found = await files.search(t.space, agent.id, "KEY");
+    expect(found.ok && found.hits.map((h) => `${h.path}:${h.line}`)).toEqual(["memory/notes/plan.md:31"]);
+    expect(JSON.stringify(found)).not.toContain(SECRET);
+    expect(await files.search(t.space, agent.id, "coffee")).toMatchObject({ ok: true, hits: [{ path: "shared/INDEX.md", line: 2 }] });
+    // Another agent's folder is not one of this agent's roots, by any path.
+    expect(await files.read(t.space, agent.id, `${other.slug}/private.md`)).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await files.read(t.space, agent.id, `memory/../${other.slug}/private.md`)).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await files.search(t.space, agent.id, "Other's own")).toMatchObject({ ok: true, hits: [] });
+  });
+
+  it("engine.memory.files: a key across a read boundary or hit by a search never comes back (talker files review B1)", async () => {
+    const agent = await t.agent({ name: "Keys" });
+    const files = t.engine.memory.files;
+    // Obviously fake key material, made here: base64 of a plain sentence, numbered.
+    const body = Array.from(
+      { length: 24 },
+      (_, n) => `${Buffer.from(`not a real key, test line ${n} `.padEnd(45, "x")).toString("base64")}${String(n).padStart(4, "0")}`,
+    );
+    const armor = (end: boolean) => `-----${end ? "END" : "BEGIN"} TEST PRIVATE KEY-----`;
+    // Lines 1-189 notes, 190 BEGIN, 191-214 the body, 215 END, 216-220 notes again.
+    const lines = [
+      ...Array.from({ length: 189 }, (_, n) => `note ${n + 1}`),
+      armor(false),
+      ...body,
+      armor(true),
+      ...Array.from({ length: 5 }, (_, n) => `after ${216 + n}`),
+    ];
+    const token = `ghp_${"FAKE0TEST0TOKEN0NOT0REAL".repeat(2)}`;
+    keep(agent, {
+      "notes/server.md": `${lines.join("\n")}\n`,
+      // A key's body alone, with no BEGIN line: no shape matches it.
+      "notes/half.md": `${body.slice(0, 3).join("\n")}\n`,
+      // A token that straddles the 300-character cut of a search line.
+      "notes/long.md": `${"y".repeat(290)} ${token}\n`,
+    });
+    const leaks = (text: string) => body.some((b) => text.includes(b.slice(0, 16)) || text.includes(b.slice(-20)));
+
+    const first = await files.read(t.space, agent.id, "memory/notes/server.md", { fromLine: 1, maxLines: 200 });
+    const rest = await files.read(t.space, agent.id, "memory/notes/server.md", { fromLine: 201 });
+    if (!first.ok || !rest.ok) throw new Error("not read");
+    expect(leaks(first.text)).toBe(false);
+    expect(leaks(rest.text)).toBe(false);
+    // The masked block keeps its lines: line numbers stay true.
+    expect(first).toMatchObject({ toLine: 200, totalLines: 220 });
+    expect(first.text.split("\n")).toHaveLength(200);
+    expect(first.text.split("\n")[189]).toBe("[redacted]");
+    expect(rest.text.split("\n").slice(-5)).toEqual(["after 216", "after 217", "after 218", "after 219", "after 220"]);
+
+    // A search for text inside a body line, with or without the BEGIN line in the file: the line
+    // comes back masked, so it no longer holds the query and the hit is left out (counted as more).
+    for (const b of [body[10]!, body[1]!]) {
+      const found = await files.search(t.space, agent.id, b.slice(20, 32));
+      expect(found).toEqual({ ok: true, hits: [], truncated: true });
+    }
+    // Cut after it was masked: no head of the token is left.
+    const cut = await files.search(t.space, agent.id, "yyyy");
+    expect(cut.ok && cut.hits.map((h) => h.path)).toEqual(["memory/notes/long.md"]);
+    expect(JSON.stringify(cut)).not.toContain("ghp_");
+    expect(JSON.stringify(cut)).not.toContain("FAKE0TEST");
+  });
+
+  it("engine.memory.files: a read masks 3 or more key-like lines in a row, never one or two (talker files re-check)", async () => {
+    const agent = await t.agent({ name: "Runs" });
+    const files = t.engine.memory.files;
+    // Obviously fake key material, made here: base64 of a plain sentence, numbered; fake hex hashes.
+    const body = Array.from(
+      { length: 4 },
+      (_, n) => `${Buffer.from(`not a real key, test line ${n} `.padEnd(45, "x")).toString("base64")}${String(n).padStart(4, "0")}`,
+    );
+    const hash = (n: number) => `${"0f1e2d3c".repeat(7)}${n}`;
+    keep(agent, {
+      // A key's body with no BEGIN line: lines 3-6.
+      "notes/body.md": `note 1\nnote 2\n${body.join("\n")}\nnote 7\n`,
+      "notes/hashes.md": ["one", hash(1), "two", hash(2), hash(3), "three", hash(4), hash(5), hash(6), "end"].join("\n"),
+    });
+    const leaks = (text: string) => body.some((b) => text.includes(b.slice(0, 16)) || text.includes(b.slice(-20)));
+    const R = "[redacted]";
+
+    // Read across the boundary: each slice holds part of the run, found on the whole file.
+    const head = await files.read(t.space, agent.id, "memory/notes/body.md", { fromLine: 1, maxLines: 3 });
+    const tail = await files.read(t.space, agent.id, "memory/notes/body.md", { fromLine: 5, maxLines: 3 });
+    expect(head).toMatchObject({ ok: true, text: `note 1\nnote 2\n${R}`, toLine: 3, totalLines: 7 });
+    expect(tail).toMatchObject({ ok: true, text: `${R}\n${R}\nnote 7`, fromLine: 5, toLine: 7 });
+    expect(leaks(JSON.stringify([head, tail]))).toBe(false);
+
+    // One hash line stays, two in a row stay, three in a row are masked; line counts are kept.
+    const hashes = await files.read(t.space, agent.id, "memory/notes/hashes.md");
+    if (!hashes.ok) throw new Error(hashes.reason);
+    expect(hashes.text.split("\n")).toEqual(["one", hash(1), "two", hash(2), hash(3), "three", R, R, R, "end"]);
+    expect(hashes.totalLines).toBe(10);
+  });
 });

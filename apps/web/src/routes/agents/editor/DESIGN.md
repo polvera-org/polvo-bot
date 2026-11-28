@@ -21,14 +21,26 @@ and smiles. The look follows the name until the owner picks or shuffles; only th
 2. **Its style**: three groups of chips (tone, how thorough, check-ins), one choice per group, each with a
    one-line meaning. A chosen chip writes one sentence into a delimited `<!-- polvo:style -->` block in the
    instructions; unchoosing removes exactly that line. Owner edits elsewhere in the text are never touched.
-3. **What it should know**: instructions, _Write it for me_, _Change it_. Help arrives as a **suggestion**
+3. **Its voice and look** (titled **Its look** while the Voice calls plugin is off or has no ElevenLabs key).
+   First row, always there: _Drawn as_, a segmented choice of the character styles this build has (the octopus,
+   _Portrait_), with the agent drawn in the chosen style at avatar size beside it, from the hero's seed. The
+   octopus saves as no style of its own (null), so those agents stay exactly as they were; choosing a style also
+   clears any stored look (`characterLook` null), so it starts from the seed. A style saved earlier that this build
+   does not have stays chosen, named by its id. The hint says plainly that lists and chats still show the octopus.
+   Second row, only while the plugin is on with an ElevenLabs key (otherwise the row is not there at all): one
+   searchable picker of the account's voices, _Default voice (<name>)_ first, then the voices
+   by name with their kind (premade, cloned...) as a second line. _Play sample_ / _Stop_ plays the chosen voice's
+   ElevenLabs preview straight from its public address; one at a time, and it stops when the voice changes or the
+   screen goes. The default saves as no voice of its own (null), so the plugin's default keeps applying. Both sit
+   beside the style because they are how the agent comes across, not how it runs. The agent's ElevenLabs agent picks the change up before its next call.
+4. **What it should know**: instructions, _Write it for me_, _Change it_. Help arrives as a **suggestion**
    card beside the owner's text: line diff when there is text already, _Use this_ / _Edit it first_ / _Not this_,
    then an Undo toast. Mine is never replaced silently.
-4. **Skills**: attached ones as rows; a sheet to switch more on; _Write a new skill_ keeps the draft and,
+5. **Skills**: attached ones as rows; a sheet to switch more on; _Write a new skill_ keeps the draft and,
    when the owner comes back, attaches whatever skill appeared meanwhile.
-5. **Advanced** (closed): folder it works in; program and model ("Let polvo choose"); spending limits
+6. **Advanced** (closed): folder it works in; program and model ("Let polvo choose"); spending limits
    (per run, per week; empty = the space's limit); tools; keys & logins; shown in chats; pointer to the team screen.
-6. Edit only: _Delete <Name>_ as the last row, in the danger colour, behind a confirm that says what is lost.
+7. Edit only: _Delete <Name>_ as the last row, in the danger colour, behind a confirm that says what is lost.
 
 ## Rejected
 
@@ -63,6 +75,10 @@ A full-screen "Meet <Name>" moment (pop-in, none under reduced motion), _Say hel
   banner with _Try again_. A new agent left with empty instructions is still drafted at Create, falling back to the outline.
 - Validation: shown only after the first try to save, next to the field, in words that say what to do. Taken name
   (409) lands on the name field.
+- Voices: skeleton row while loading; "Couldn't load the voices." with the server's plain words and _Try again_;
+  "No voices in this ElevenLabs account." with _Try again_; past 500 voices, the hint says "Showing the first N
+  voices". No default set and none chosen: the hint says to pick one or set the plugin's default before calling.
+  A saved voice the list no longer has stays chosen, shown by its id as "Not in this account's list".
 - A lot of content: instructions grow with the text; proposal and diff scroll inside their own box.
 - 360 px: single column, footer stacks with the primary on top, tap targets 44 px+. Wide desktop: 720 px column.
 

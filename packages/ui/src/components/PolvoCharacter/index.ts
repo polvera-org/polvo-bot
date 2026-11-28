@@ -1,3 +1,5 @@
+// The kit's character components, and the engine they draw with, re-exported from
+// @polvo/character so apps keep importing it all from @polvo/ui.
 export {
   PolvoCharacter,
   type PolvoCharacterProps,
@@ -9,12 +11,32 @@ export {
   type PolvoIconProps,
   type PolvoWordmarkProps,
 } from "./PolvoLogo.js";
+// Character styles: the contract every style implements and the registry an app picks from
+// (`polvo`, and `dither`, loaded the first time it is asked for).
+export {
+  CHARACTER_STATES,
+  DEFAULT_STYLE_ID,
+  EMOTIONS,
+  getStyle,
+  isCharacterState,
+  isEmotion,
+  listStyles,
+  loadedStyle,
+  registerStyle,
+  type AvatarSource,
+  type CharacterHandle,
+  type CharacterState,
+  type CharacterStyle,
+  type Emotion,
+  type LazyCharacterStyle,
+  type Look as CharacterLook,
+} from "@polvo/character";
 export {
   PolvoMotion,
   usePolvoMotion,
   usePrefersReducedMotion,
   type PolvoMotionProps,
-} from "./motion.js";
+} from "@polvo/character";
 export {
   POLVO,
   POLVO_ACCESSORIES,
@@ -53,7 +75,7 @@ export {
   type PolvoSpec,
   type PolvoSpeech,
   type PolvoTier,
-} from "./engine.js";
+} from "@polvo/character";
 export {
   advancePolvo,
   attendPolvo,
@@ -72,7 +94,7 @@ export {
   type PolvoLive,
   type PolvoSayOptions,
   type PolvoState,
-} from "./runtime.js";
+} from "@polvo/character";
 export {
   POLVO_IDLE_RULES,
   createPolvoIdle,
@@ -80,4 +102,4 @@ export {
   type PolvoIdleAction,
   type PolvoIdleOptions,
   type PolvoIdleRule,
-} from "./idle.js";
+} from "@polvo/character";

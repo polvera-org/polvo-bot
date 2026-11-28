@@ -26,6 +26,7 @@ import type { Workdir } from "../sessions/workdir.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { RunScope } from "../tools/scope.js";
 import { ownLoginNotice, type AutonomyDecision } from "./autonomy.js";
+import { loadCarriedCalls, markCarried } from "./carried.js";
 import { afterAttempt, callerAgentIdsOf, estimatorOf, priorCostOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 import { CHAT_RUNS_BOUND, COMPUTER_NOTICE } from "./types.js";
@@ -235,10 +236,21 @@ export function createExecuteOps(
     // The agent's computer (design 2): who started the run, asked only with the switch on.
     const computerOrigin =
       config.computerOn === true && !untrusted ? await c.ops.computerOriginOf(a) : null;
+    // Voice calls of the chat not carried to the agent yet (voice calls plan §7): only a run a
+    // person started (the owner, or a channel message) carries them, never an automation, a
+    // helper or news about children. Read once: a fresh-conversation retry carries the same.
+    const carried =
+      a.threadId && !a.helper && !untrusted && (a.origin.kind === "owner" || a.origin.kind === "channel")
+        ? await loadCarriedCalls(space, a.threadId).catch((err: unknown) => {
+            log.warn({ err, runId: run.id }, "could not read the chat's voice calls; the run starts without them");
+            return null;
+          })
+        : null;
     const requestOf = () => {
       // Each attempt is decided again; until then the scope is a standard run's.
       scope.computer = null;
       return c.ops.buildRequest(a, {
+        carried,
         extraEnv,
         guides,
         computerOrigin,
@@ -277,6 +289,17 @@ export function createExecuteOps(
     // Review N1: never started next to a run working without asking; its harness never ran.
     if (built.refused)
       return c.ops.end(a, { state: "failed", endReason: "error", error: built.refused });
+    // Carried once: the cards say so once the harness accepted the request (`play`), whatever
+    // becomes of the run after; a run refused or that fails to start leaves them for the next one.
+    let toMark = carried;
+    const onStarted = async () => {
+      if (!toMark) return;
+      const marking = toMark;
+      toMark = null;
+      await markCarried(space, marking).catch((err: unknown) =>
+        log.warn({ err, runId: run.id }, "could not mark the chat's voice calls carried"),
+      );
+    };
     // Before the harness starts: an autonomous run is never served the `permission` tool, and a
     // run whose agent asks another way is not offered it (review M2).
     scope.autonomous = autonomy.on;
@@ -325,7 +348,7 @@ export function createExecuteOps(
     a.checkpoint.unref();
 
     a.resumed = req.conversationId !== null;
-    let played = await play(a, harness, req);
+    let played = await play(a, harness, req, onStarted);
     if (freshRetryAllowed(a)) {
       // The chat could not be continued and nothing was said or done yet: once, a fresh
       // conversation that carries the record of the turns (A1's path) instead.
@@ -394,7 +417,7 @@ export function createExecuteOps(
       a.handle = null;
       a.resumed = false;
       const ended = a.ending;
-      if (!ended) played = await play(a, harness, req);
+      if (!ended) played = await play(a, harness, req, onStarted);
       a.holdConversation = false;
       if (!a.log.hasOutput && a.resultOk !== true)
         a.session = { ...a.session, conversationId: earlier };
@@ -431,6 +454,8 @@ export function createExecuteOps(
     a: Active,
     harness: Harness,
     req: RunRequest,
+    /** Called once the harness accepted the request. */
+    onStarted: () => Promise<void>,
   ): Promise<{ exit: Awaited<RunHandle["exit"]> } | { thrown: unknown }> {
     let handle: RunHandle;
     try {
@@ -439,6 +464,7 @@ export function createExecuteOps(
       return { thrown: err };
     }
     a.handle = handle;
+    await onStarted();
     // Recorded so that recovery can stop this process group if the host dies before it does.
     if (handle.pid !== undefined) {
       const proc = { pid: handle.pid, command: handle.command ?? null };

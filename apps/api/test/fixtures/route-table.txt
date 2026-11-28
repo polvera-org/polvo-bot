@@ -1,6 +1,7 @@
 DELETE /api/account private no-space -
 DELETE /api/agents/:id private space -
 DELETE /api/automations/:id private space -
+DELETE /api/calls/:id private space -
 DELETE /api/credentials/:id private space -
 DELETE /api/market/:id private space -
 DELETE /api/pages/:name private space -
@@ -32,7 +33,12 @@ GET /api/automations/bundled private space -
 GET /api/automations/catalog private space -
 GET /api/automations/node-types private space -
 GET /api/budget private space -
+GET /api/calls private space -
+GET /api/calls/:id private space -
+GET /api/calls/:id/events private space -
+GET /api/calls/voices private space -
 GET /api/credentials private space -
+GET /api/dictation private space -
 GET /api/harnesses private space -
 GET /api/instance/capacity private no-space -
 GET /api/instance/isolation private no-space -
@@ -120,9 +126,12 @@ POST /api/automations/:id/run private space -
 POST /api/automations/:id/update private space -
 POST /api/automations/bundled/install private space -
 POST /api/automations/validate private space -
+POST /api/calls private space -
+POST /api/calls/:id/end private space -
 POST /api/children/:id/merge private space -
 POST /api/children/:id/stop private space -
 POST /api/credentials private space -
+POST /api/dictation private space -
 POST /api/market/:id/install private space -
 POST /api/market/:id/undo private space -
 POST /api/market/:id/update private space -
@@ -177,4 +186,5 @@ POST /api/threads/:id/read private space -
 POST /api/threads/:id/reset private space -
 POST /api/workspaces private space -
 POST /api/workspaces/:id/check private space -
+PUT /api/calls/:id/screen private space -
 PUT /api/team/edges private space -

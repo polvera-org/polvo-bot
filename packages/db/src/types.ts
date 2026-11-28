@@ -36,7 +36,8 @@ export type AuthorKind = (typeof AUTHOR_KINDS)[number];
 export const MESSAGE_STATUSES = ["sent", "queued", "cancelled"] as const;
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
 
-export const SESSION_KINDS = ["chat", "routine"] as const;
+/** `call`: a voice call with an agent (`harness` `polvo-voice`, no thread); nothing runs in it. */
+export const SESSION_KINDS = ["chat", "routine", "call"] as const;
 export type SessionKind = (typeof SESSION_KINDS)[number];
 
 export const PICKED_BY = ["owner", "router", "fallback", "agent_default"] as const;
@@ -118,8 +119,11 @@ export const NODE_STATES = [
 ] as const;
 export type NodeState = (typeof NODE_STATES)[number];
 
-/** `deleted_chat`: the run cost of a chat the owner deleted, kept so the budget still counts it. */
-export const SPEND_KINDS = ["router", "assist", "node", "deleted_chat"] as const;
+/**
+ * `deleted_chat`: the run cost of a chat the owner deleted, kept so the budget still counts it.
+ * `voice`: the fast model of a voice call, counted toward the agent's week.
+ */
+export const SPEND_KINDS = ["router", "assist", "node", "deleted_chat", "voice"] as const;
 export type SpendKind = (typeof SPEND_KINDS)[number];
 
 export const PAGE_STATUSES = ["draft", "live", "unpublished"] as const;

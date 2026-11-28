@@ -494,13 +494,13 @@ jobs:
           persist-credentials: false
 
       # install.sh stamped with the version, the digest just published and the sha256 of the
-      # other nine files; SHA256SUMS of all ten.
+      # other ten files; SHA256SUMS of all eleven.
       - name: Release files
         run: |
           [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from publish: \"$DIGEST\""; exit 1; }
           deploy/workspace/release-assets.sh "$VERSION" "$DIGEST" "$RUNNER_TEMP/release"
 
-      # One attestation whose subjects are the ten files and SHA256SUMS, signed by this workflow
+      # One attestation whose subjects are the eleven files and SHA256SUMS, signed by this workflow
       # on this tag. install.sh verifies SHA256SUMS against it (gh attestation verify --bundle).
       # While the repository is private (design D1: private until launch) GitHub offers no artifact
       # attestations on this plan, so the step is skipped and the release carries checksums only;

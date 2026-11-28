@@ -1,4 +1,4 @@
-import { createBrowserRouter, createMemoryRouter, type RouteObject } from "react-router";
+import { createBrowserRouter, createMemoryRouter, parsePath, type RouteObject } from "react-router";
 
 import { NotFound } from "./components/NotFound";
 import { RouteError } from "./components/RouteError";
@@ -9,6 +9,7 @@ import { agentEditorRoutes } from "./routes/agents/editor";
 import { signInRoutes, welcomeRoutes } from "./routes/auth";
 import { automationsRoutes } from "./routes/automations";
 import { automationEditorRoutes } from "./routes/automations/editor";
+import { callRoutes } from "./routes/call";
 import { chatRoutes } from "./routes/chat";
 import { marketRoutes } from "./routes/market";
 import { officeRoutes } from "./routes/office";
@@ -47,6 +48,7 @@ export const appRoutes: RouteObject[] = [
                 errorElement: <RouteError />,
                 children: [
                   ...chatRoutes,
+                  ...callRoutes,
                   ...agentsRoutes,
                   ...agentEditorRoutes,
                   ...skillsRoutes,
@@ -73,6 +75,8 @@ export const appRoutes: RouteObject[] = [
 
 export const createAppRouter = () => createBrowserRouter(appRoutes);
 
-/** In-memory router for tests: same table, starts at `path`. */
-export const createTestRouter = (path = "/") =>
-  createMemoryRouter(appRoutes, { initialEntries: [path] });
+/** In-memory router for tests: same table, starts at `path` (with `state`, as a navigation leaves it). */
+export const createTestRouter = (path = "/", state?: unknown) =>
+  createMemoryRouter(appRoutes, {
+    initialEntries: [state === undefined ? path : { ...parsePath(path), state }],
+  });

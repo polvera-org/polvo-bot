@@ -11,11 +11,15 @@
 //   whose agents any plugin may run (GitHub runs Wren and Bram).
 // - `approvals` has `request`, `get` and `wait`: no `decide`.
 // - `tools.invoke` refuses `plugin_slots` and any origin that is not an automation's.
+// - `tools.invokeForCall` (a voice call's talker, voice calls plan §5) runs only a tool whose
+//   effect, read here from the space's registry and never from the caller, is `read`: `write`
+//   and `outward` are refused with `effect_refused`. The host resolves the grants and the origin.
 // - No `provide`: process-wide services belong in `load`.
 import { isRecord } from "@polvo/base";
 import { KernelError } from "../errors.js";
 import type { ServiceKey, Services, SpaceRef } from "../kernel.js";
 import type { ScopedServices } from "../plugin.js";
+import type { ToolEffect } from "../points/tool.js";
 import { Audit, type ApprovalService, type ToolInvoker } from "../services.js";
 import type { Logger } from "../types.js";
 
@@ -31,10 +35,12 @@ export const SPACE_BOUND_SERVICES = [
   "managed-workspaces",
   "sandbox",
   "bundled-agents",
+  "fast-model",
+  "agent-files",
 ] as const;
 
 /** The methods of space-bound services that answer synchronously. Every other one returns a promise. */
-const SYNC_METHODS = new Set(["listen", "available"]);
+const SYNC_METHODS = new Set(["listen", "available", "stream"]);
 
 /** Services whose second argument names a plugin, which must be the caller. */
 const OWN_PLUGIN_SERVICES = new Set(["managed-workspaces", "bundled-agents", "sandbox"]);
@@ -49,6 +55,8 @@ export interface ScopedServicesOptions {
   declared: readonly string[] | undefined;
   strict: boolean;
   log: Logger;
+  /** The effect of the tool registered under `name` in this space now; undefined: none. */
+  toolEffect: (name: string) => ToolEffect | undefined;
 }
 
 export function scopedServices(services: Services, o: ScopedServicesOptions): ScopedServices {
@@ -128,6 +136,20 @@ export function scopedServices(services: Services, o: ScopedServicesOptions): Sc
               ),
             );
           return t.invoke(space, call);
+        },
+        readToolsFor: (space, agentId) => t.readToolsFor(space, agentId),
+        invokeForCall(space, call) {
+          const effect = typeof call?.tool === "string" ? o.toolEffect(call.tool) : undefined;
+          // No such tool: the host answers `unavailable`, as for any call.
+          if (effect !== undefined && effect !== "read")
+            return Promise.reject(
+              new KernelError(
+                "effect_refused",
+                `plugin "${o.pluginId}" may run only read tools for a call; "${call.tool}" has effect "${effect}"`,
+                { details: { tool: call.tool, effect } },
+              ),
+            );
+          return t.invokeForCall(space, call);
         },
       };
       return limited as unknown as T;

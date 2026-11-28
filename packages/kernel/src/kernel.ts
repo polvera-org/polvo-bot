@@ -64,6 +64,8 @@ export interface KernelEvents {
   "plugin.reconfigured": { spaceId: string; pluginId: string };
   /** A thread gained a segment, was cleared, or its list entry changed. */
   "thread.changed": { spaceId: string; threadId: string };
+  /** An agent was deleted (soft: its row stays, with `deleted_at`), by the owner or a market undo. */
+  "agent.deleted": { spaceId: string; agentId: string };
   /** `threadId` is null for a session outside any thread (a delegated child, a node's session). */
   "session.changed": { spaceId: string; sessionId: string; threadId: string | null };
   "run.started": {

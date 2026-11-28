@@ -5,6 +5,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { getSpace } from "@polvo/db";
 import { runEventSchema } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
@@ -563,6 +564,24 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(sessionSchema.parse(child.session)).toMatchObject({ agentId: helper.agentId, parentSessionId: sent.message.sessionId, threadId: null });
     expect(child.messages[0]).toMatchObject({ author: "agent", text: expect.stringContaining("Find the answer") });
     expect(textOf(child.events)).toContain("42");
+  });
+
+  it("listSessions leaves out voice calls and the work handed off from them", async () => {
+    const { agentId, threadId } = await agentWithThread("Talker");
+    const { sent } = await say(threadId, "Hello", fakeScripts.reply("Hi."));
+    const engine = stack.composed.engine;
+    const row = (await getSpace(spaceId))!;
+    const space = { id: row.id, schemaName: row.schemaName, slug: row.slug, timezone: row.timezone };
+    const ownerId = row.ownerUserId;
+    const { sessionId: callId } = await engine.sessions.createCall(space, { agentId, userId: ownerId });
+    stack.fake.script(fakeScripts.reply("Looked into it."));
+    const task = await engine.runs.start(space, { agentId, prompt: "Look into it", origin: { kind: "owner", userId: ownerId }, parentSessionId: callId });
+    await settled(task.runId);
+    const listed = z.array(sessionSchema).parse(await web.listSessions());
+    const ids = listed.map((s) => s.id);
+    expect(ids).toContain(sent.message.sessionId);
+    expect(ids).not.toContain(callId);
+    expect(ids).not.toContain(task.sessionId);
   });
 
   it("a deleted agent's thread stays readable, marked, and takes no new messages", async () => {

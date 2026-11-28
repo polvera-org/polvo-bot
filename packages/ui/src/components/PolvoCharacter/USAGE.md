@@ -16,7 +16,9 @@ import { PolvoCharacter, PolvoIcon, PolvoWordmark, PolvoMotion } from "@polvo/ui
 import { generatePolvoAgent, generatePolvoTeam, POLVO_ROLES } from "@polvo/ui";
 ```
 
-Styles come from `import "@polvo/ui/styles.css"` once per app.
+Styles come from `import "@polvo/ui/styles.css"` once per app. The engine itself is the
+`@polvo/character` package ([README](../../../../character/README.md)); the kit re-exports it, so
+apps import everything from `@polvo/ui`.
 
 ## Props
 
@@ -25,7 +27,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `spec`       | `Partial<PolvoSpec>`   | Polvo               | who to draw: `color`, `head`, `accessory`, `name`, seeded face values  |
 | `size`       | `number`               | `96`                | pixels; also picks the detail tier                                     |
 | `detail`     | `PolvoTier`            | from `size`         | force `full`, `mid`, `small` or `tiny`                                 |
-| `expression` | `PolvoExpression`      | `"idle"`            | `idle happy thinking working needs done sleeping talking failed hello` |
+| `expression` | `PolvoExpression`      | `"idle"`            | `idle happy thinking working needs done sleeping listening talking failed hello` |
 | `animated`   | `boolean`              | `true`              | `false` never moves                                                    |
 | `quiet`      | `boolean`              | `false`             | head and eyes only, never moving                                       |
 | `mouth`      | `boolean`              | `true`              |                                                                        |
@@ -33,6 +35,9 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `alive`      | `boolean`              | `false`             | a life of its own: follows the pointer, idle play, reacts to a tap     |
 | `label`      | `string`               | `"<name>, <state>"` | `""` makes it decorative                                               |
 | `ref`        | `PolvoCharacterHandle` | -                   | `say(text, { wave, onWord, onEnd })`, `emote(state, seconds)`, `hop()` |
+
+`listening` is for a call, while the person speaks: attentive eyes, a quiet mouth, the body
+nearly still, and no glyph.
 
 `alive` is for the one place a character is the centre of attention, such as a hero. Its eyes
 follow the cursor and the body leans a little; the hand on the cursor's side turns toward it when

@@ -24,8 +24,9 @@ export async function checkBudget(s: LiveCall): Promise<StepResult> {
     return { status: "error", message: deps.redactor.redactError(err) };
   }
   const estimate = s.estimate;
+  const agentId = scope?.agentId ?? s.via?.agentId;
   const allowed = await deps.budget.check(space, {
-    ...(scope ? { agentId: scope.agentId } : {}),
+    ...(agentId ? { agentId } : {}),
     estimateMicrousd: estimate,
   });
   if (!allowed.ok)

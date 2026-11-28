@@ -469,6 +469,8 @@ export function buildScript(input: ScriptInput): Script {
       const d = input.delegate;
       if (!d) return buildScript({ ...input, kind: "default" });
       const delegationId = input.id();
+      // "impossible" in the message: the helper fails (`helperFails`).
+      const fails = helperFails(input.prompt);
       b.text(`Good question. ${d.name} is better placed for the digging, so I'll ask them.`);
       b.push(
         {
@@ -481,16 +483,33 @@ export function buildScript(input: ScriptInput): Script {
         },
         b.between(300, 500),
       );
+      // Long enough for the helper's own run (`buildHelperScript`) to play its steps first.
       b.push(
-        {
-          type: "delegation.finished",
-          delegationId,
-          state: "succeeded",
-          summary: "Three sources found. Two agree; one is older and less reliable.",
-          costMicrousd: 11_100,
-        },
-        b.between(2600, 3400),
+        fails
+          ? {
+              type: "delegation.finished",
+              delegationId,
+              state: "failed",
+              summary: "Couldn't reach the publisher's site.",
+              costMicrousd: 4_200,
+            }
+          : {
+              type: "delegation.finished",
+              delegationId,
+              state: "succeeded",
+              summary: "Three sources found. Two agree; one is older and less reliable.",
+              costMicrousd: 11_100,
+            },
+        b.between(5600, 6400),
       );
+      if (fails) {
+        b.text(
+          `${d.name} couldn't reach the publisher's site, so I have no sources yet. Want me to ` +
+            "try another way?",
+        );
+        b.finish({ summary: `${d.name} couldn't finish.`, tokens: [6_100, 420] });
+        return { steps: b.steps };
+      }
       b.text(
         `${d.name} came back with three sources. Two of them agree, and the third is older, so ` +
           "I'd lean on the first two. Want me to turn this into an outline?",
@@ -830,6 +849,57 @@ export function buildScript(input: ScriptInput): Script {
       return { steps: b.steps };
     }
   }
+}
+
+/** A delegation whose helper fails: the message says "impossible". */
+export const helperFails = (prompt: string): boolean => /\bimpossible\b/i.test(prompt);
+
+/**
+ * A helper's run, handed a task by another agent: a few steps a second or so apart (so the row that
+ * stands for it shows its last action changing), then a short report. `fails`: its last step
+ * fails and the run ends failed.
+ */
+export function buildHelperScript(
+  input: Pick<ScriptInput, "seed" | "id" | "prompt"> & { fails?: boolean },
+): Step[] {
+  const b = new Builder(input.seed, input.id);
+  b.push({ type: "run.status", status: "running" }, 120);
+  b.tool("search", "Looking for sources", {
+    input: { query: quote(input.prompt) },
+    progress: ["Reading 9 results"],
+    result: "9 places",
+  });
+  b.tool("read_file", "Reading my list of sources", {
+    input: { path: "notes/sources.md" },
+    progress: ["Checking the dates"],
+    result: "86 lines",
+  });
+  if (input.fails) {
+    b.tool("web_fetch", "Reading the publisher's site", {
+      origin: "app",
+      input: { url: "https://example.com/sources" },
+      progress: ["Waiting for the site"],
+      error: "The site did not answer (tried twice).",
+    });
+    b.push({ type: "error", message: "The site did not answer." }, 120);
+    b.finish({
+      summary: "Couldn't reach the publisher's site.",
+      state: "failed",
+      endReason: "error",
+      error: "The site did not answer, so I could not check the sources.",
+      tokens: [3_100, 80],
+    });
+    return b.steps;
+  }
+  b.tool("web_fetch", "Comparing what they say", {
+    origin: "app",
+    input: { url: "https://example.com/sources" },
+    progress: ["Reading the first two", "Checking the third"],
+    result: "Two agree",
+  });
+  b.text("Three sources found. Two agree; one is older and less reliable.");
+  b.finish({ summary: "Three sources found. Two agree; one is older and less reliable." });
+  return b.steps;
 }
 
 /**

@@ -79,8 +79,10 @@ sandbox.
 
 The service ids are the `serviceKey` ids in `packages/kernel/src/services.ts`: `runs`, `tools`,
 `approvals`, `sessions`, `budget`, `channel-intake`, `audit`, `redact`, `bundled-agents`,
-`managed-workspaces`, `sandbox`, `run-network` and `run-permissions`, plus `plugin-failures` in
-`packages/kernel/src/guard.ts`.
+`managed-workspaces`, `sandbox`, `run-network`, `run-permissions` and `fast-model` (a voice call's
+model turn, provided by the API), plus `plugin-failures` in `packages/kernel/src/guard.ts` and
+`voice-keys` and `voice-control` in `packages/kernel/src/points/voice.ts` (which the Voice calls
+plugin provides rather than uses).
 
 ### Scoped services
 
@@ -92,6 +94,9 @@ What `ctx.services` hands a plugin in `enable` is a per-space proxy
 - `approvals` has `request`, `get` and `wait`. There is no `decide`: only the owner decides;
 - `tools.invoke` refuses `grants.credentials: "plugin_slots"`, and any origin that is not an
   automation's: a plugin invokes tools only from its nodes;
+- `tools.invokeForCall` (a voice call's lookups) runs only a tool whose registered effect is
+  `read`, with the called agent's own grants, and refuses anything that would need an approval;
+  `tools.readToolsFor` lists those tools;
 - there is no `provide`. A process-wide service is provided in `load`, through `host.services`.
 
 The GitHub plugin provides `GitHubControl` in `load` (`plugin.ts`, `host.services.provide(...)`)
@@ -119,7 +124,8 @@ Host-side environment reaches a plugin only through `host.env` in `load`, and on
 host passes (`pluginHostEnv` in `apps/api/src/config/plugins.ts`, built from the parsed
 configuration, so every value is already canonical). The GitHub plugin reads
 `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` there (`src/env.ts`), never from its
-settings, so a settings edit cannot send the token somewhere else.
+settings, so a settings edit cannot send the token somewhere else. The Voice calls plugin reads
+`POLVO_ELEVENLABS_API_BASE` and `POLVO_VOICE_URL` the same way.
 
 ## 3. Per-space state
 
@@ -333,7 +339,7 @@ audit.
 
 | `effect` | Meaning | Approval |
 | --- | --- | --- |
-| `read` | Reads, changes nothing | None |
+| `read` | Reads, changes nothing. A voice call's talker may run it (`invokeForCall`) | None |
 | `write` | Changes something inside Polvo | None |
 | `outward` | Leaves the app: posts, sends, publishes | **Always**, and `confirm` is required |
 
@@ -356,6 +362,10 @@ was not approved as it stands.
 
 Mark a tool `untrusted: true` when its output is someone else's text (titles, comments, web
 pages): the model then sees it wrapped as data.
+
+**Label the effect honestly.** The effect is read from your registration, and the host trusts it:
+a tool marked `read` can be called by an agent's voice call without any approval. A tool that
+changes anything is `write` or `outward`.
 
 **Nodes and approvals.** `github.review`, `github.fix` and `github.escalate` post without a
 per-post approval: switching the repository's automation on is the owner's consent, and each of

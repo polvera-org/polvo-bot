@@ -39,12 +39,21 @@ export const LIMITS = {
 
 export type WebProvider = "tavily" | "openrouter";
 
-/** The agent whose run called a web tool. Absent when the owner or a plugin called it. */
-export interface WebKeyCaller {
-  agentId: string;
-  /** The run's granted credential ids: a key granted to the agent is used only when listed here. */
-  credentialIds: readonly string[];
-}
+/**
+ * The agent whose run or voice call called a web tool. Absent when the owner or a plugin called it.
+ * `anyAgent`: no run, only the question "could some agent use a key" (a readiness check): keys
+ * granted to any agent count too.
+ */
+export type WebKeyCaller =
+  | {
+      agentId: string;
+      /**
+       * The run's (or the call's) granted credential ids: a key granted to the agent is used only
+       * when listed here.
+       */
+      credentialIds: readonly string[];
+    }
+  | { anyAgent: true };
 
 /** Where the keys come from (the composition root: a saved key in the space, else the env). */
 export interface WebKeys {
@@ -335,10 +344,16 @@ export function webTools(deps: WebToolsDeps): ToolDef[] {
   return [search, ask];
 }
 
+/** The agent a web tool runs for: its run's, or on a voice call the call's agent (no run there). */
+function callerOf(ctx: Pick<ToolCallContext, "run" | "call">): WebKeyCaller | undefined {
+  const by = ctx.run ?? ctx.call;
+  return by ? { agentId: by.agentId, credentialIds: by.credentialIds } : undefined;
+}
+
 /** Reads the key on every call, so a key saved or granted mid-conversation works on the next one. */
 async function withKey<T>(
   keys: WebKeys,
-  ctx: Pick<ToolCallContext, "space" | "run">,
+  ctx: Pick<ToolCallContext, "space" | "run" | "call">,
   provider: WebProvider,
   fn: (key: string) => Promise<T>,
 ): Promise<T | { missing: Failed }> {
@@ -346,7 +361,7 @@ async function withKey<T>(
     ctx.space,
     provider,
     fn,
-    ctx.run ? { agentId: ctx.run.agentId, credentialIds: ctx.run.credentialIds } : undefined,
+    callerOf(ctx),
   );
   return r.found ? r.value : { missing: { ok: false, message: NOT_SET_UP[provider] } };
 }

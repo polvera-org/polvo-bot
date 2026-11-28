@@ -89,6 +89,21 @@ const ROWS: Row[] = [
     empty: value(null),
     invalid: ["nope", problem("POLVO_PAGES_URL is not a URL")],
   },
+  {
+    name: "POLVO_VOICE_URL",
+    pick: (c) => c.voice,
+    valid: ["https://voice.example.com/", { url: "https://voice.example.com", port: 4440 }],
+    empty: value(null),
+    invalid: ["voice.example.com", problem("POLVO_VOICE_URL must be a http:// or https:// URL")],
+  },
+  {
+    name: "POLVO_VOICE_PORT",
+    pick: (c) => c.voice?.port,
+    with: { POLVO_VOICE_URL: "https://voice.example.com" },
+    valid: ["4441", 4441],
+    empty: value(4440),
+    invalid: ["x", problem("POLVO_VOICE_PORT must be")],
+  },
   { name: "POLVO_HOST", pick: (c) => c.host, valid: ["0.0.0.0", "0.0.0.0"], empty: value("127.0.0.1") },
   {
     name: "POLVO_PORT",
@@ -309,6 +324,7 @@ const ROWS: Row[] = [
   },
   { name: "POLVO_SANDBOX_DOMAINS", pick: (c) => c.harness.sandboxDomains, valid: ["a.com b.com", "a.com b.com"], empty: value(null) },
   { name: "POLVO_SLACK_API_BASE", pick: (c) => c.slackApiBase, valid: ["http://127.0.0.1:9/api", "http://127.0.0.1:9/api"], empty: value(null) },
+  { name: "POLVO_ELEVENLABS_API_BASE", pick: (c) => c.elevenlabsApiBase, valid: ["http://127.0.0.1:9", "http://127.0.0.1:9"], empty: value(null) },
   {
     name: "POLVO_PLUGIN_STRICT",
     pick: (c) => c.pluginStrict,
@@ -409,6 +425,16 @@ describe("loadConfig: rules across variables", () => {
     const got = load(env);
     return "problems" in got ? got.problems.join("\n") : "";
   };
+
+  it("the voice address is https: plain http only on localhost or 127.0.0.1", () => {
+    for (const url of ["http://voice.example.com", "http://100.64.0.7:4440", "http://my-mac.tail1234.ts.net"])
+      expect(problems({ POLVO_VOICE_URL: url })).toMatch(/POLVO_VOICE_URL must be an https:\/\/ address/);
+    for (const url of ["https://my-mac.tail1234.ts.net", "http://localhost:4440", "http://127.0.0.1:4440"]) {
+      const got = load({ POLVO_VOICE_URL: url });
+      if (!("config" in got)) throw new Error(got.problems.join("\n"));
+      expect(got.config.voice?.url).toBe(url);
+    }
+  });
 
   it("the untrusted pool never overlaps the agent pool", () => {
     expect(problems({ POLVO_UNTRUSTED_POOL: "61005-61020" })).toMatch(/POLVO_UNTRUSTED_POOL must not overlap POLVO_AGENT_POOL/);

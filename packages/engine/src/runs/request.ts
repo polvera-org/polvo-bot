@@ -344,10 +344,13 @@ export function createRequestOps(
       conversationId,
       summary: x.summary === true,
     });
-    const prompt =
+    const typed =
       x.attachments.length > 0
         ? `${x.prompt}\n\n${attachmentPromptLine(x.attachments.map((f) => f.path))}`
         : x.prompt;
+    // Voice calls since the agent's last turn (voice calls plan §7): in front of the owner's
+    // message, in what the harness receives only. Never for an untrusted run.
+    const prompt = x.carried && !untrusted ? `${x.carried.block}\n\n${typed}` : typed;
     // The instructions, the network and the env are filled in once the gate and the computer
     // decision are known: neither reads them.
     const req: RunRequest = {

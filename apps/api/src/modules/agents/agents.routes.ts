@@ -164,6 +164,9 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
                 defaultWorkspaceId: folders.defaultWorkspaceId,
                 runCapMicrousd: microusdOrNull(b.perRunLimitUsd),
                 weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd),
+                characterStyle: b.characterStyle,
+                characterLook: b.characterLook,
+                voiceId: b.voiceId,
                 // The owner's own act (design 12.5): only this route, the patch and setup write it.
                 ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
                 ...(autonomy ? { autonomy: true } : {}),
@@ -227,6 +230,9 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
           ...(b.weeklyLimitUsd !== undefined ? { weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd) } : {}),
           ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
           ...(changed.autonomy ? { autonomy: changed.autonomy.on } : {}),
+          ...(b.characterStyle !== undefined ? { characterStyle: b.characterStyle } : {}),
+          ...(b.characterLook !== undefined ? { characterLook: b.characterLook } : {}),
+          ...(b.voiceId !== undefined ? { voiceId: b.voiceId } : {}),
         };
         if (Object.keys(patch).length) await tx.updateAgent(g.agent.id, patch);
         if (b.skills !== undefined) await tx.setAgentSkills(g.agent.id, b.skills);
@@ -254,6 +260,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
       // Archived with it, every chat: they stay readable and take no new messages.
       await tx.archiveAgentThreads(gone.id);
     });
+    // After the row: a plugin that keeps something per agent (the Voice calls plugin) drops it.
+    deps.kernel.events.emit("agent.deleted", { spaceId: spaceOf(req).id, agentId: req.params.id });
     return reply.code(204).send();
   });
 

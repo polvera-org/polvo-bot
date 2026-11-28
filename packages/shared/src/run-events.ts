@@ -114,6 +114,37 @@ export interface FinalReport {
   durationMs: number;
 }
 
+/** One piece of work handed off in a voice call, as its `call` card lists it. */
+export interface CallCardTask {
+  title: string;
+  /** As it was when the card was posted; the app reads the live state when it draws the card. */
+  state: "running" | "done" | "failed" | "stopped";
+  /** The child session of the call the work runs in. */
+  sessionId: string;
+}
+
+/**
+ * A voice call that ended (voice calls plan §7, "Hang-up"), posted by the host in the agent's
+ * chat with the agent as author. The message's text is "Call transcript: ..." for clients that
+ * draw no cards; the transcript's lines are read from the call (`GET /api/calls/:id`).
+ * `carried`: the engine has put the call (its summary, else its transcript) in front of the owner's
+ * next message in that chat (once); until then it is false.
+ */
+export interface CallCard {
+  kind: "call";
+  callSessionId: string;
+  /** ISO time the call started. */
+  startedAt: string;
+  durationMs: number;
+  tasks: CallCardTask[];
+  carried: boolean;
+  /**
+   * The summary the voice model wrote of the call at hang-up, for the agent. Absent: none was
+   * written (a short call, no key, a model failure), and on cards posted before summaries.
+   */
+  summary?: string;
+}
+
 /**
  * The closed card set: things a run puts in the conversation that are more than text. Adding a
  * kind is a change here and in `apps/web`.
@@ -132,7 +163,8 @@ export type Card =
   | { kind: "approval"; approvalId: string }
   | { kind: "automation_run"; automationId: string; automationRunId: string }
   /** PROVISIONAL, not in the kernel yet: a picture the agent made or found. */
-  | { kind: "image"; url: string; alt: string; width?: number; height?: number };
+  | { kind: "image"; url: string; alt: string; width?: number; height?: number }
+  | CallCard;
 export type CardKind = Card["kind"];
 
 /** Every event type, in the order a client should register SSE listeners. */

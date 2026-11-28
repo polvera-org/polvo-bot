@@ -1,5 +1,5 @@
 // node --test scripts/package-edges.test.mjs
-// The three fixed package edges (package-edges.mjs): each fires on a fixture tree, a renamed
+// The four fixed package edges (package-edges.mjs): each fires on a fixture tree, a renamed
 // package a rule names is reported, and this repository passes.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -28,6 +28,7 @@ function fixture(over = {}) {
     "packages/kernel": { name: "@polvo/kernel", dependencies: { "@polvo/base": "*", zod: "1" } },
     "packages/engine": { name: "@polvo/engine", dependencies: { "@polvo/kernel": "*" } },
     "packages/plugins/slack": { name: "@polvo/plugin-slack", dependencies: { "@polvo/kernel": "*" } },
+    "packages/character": { name: "@polvo/character", peerDependencies: { react: "*" } },
     ...over,
   };
   for (const [dir, pj] of Object.entries(pkgs)) {
@@ -40,7 +41,7 @@ function fixture(over = {}) {
 
 const messages = (over) => check(fixture(over)).map((b) => b.message);
 
-test("a tree that keeps the three rules passes; packages outside the workspace do not count", () => {
+test("a tree that keeps the four rules passes; packages outside the workspace do not count", () => {
   assert.deepEqual(messages(), []);
 });
 
@@ -80,6 +81,18 @@ test("the kernel depending on any workspace package but base fails", () => {
   );
 });
 
+test("the character engine depending on any workspace package fails", () => {
+  assert.deepEqual(
+    messages({
+      "packages/character": {
+        name: "@polvo/character",
+        dependencies: { "@polvo/base": "*", react: "*" },
+      },
+    }),
+    ["packages/character/package.json lists @polvo/base. @polvo/character depends on no workspace package."],
+  );
+});
+
 test("a package a rule names that is gone (renamed) is reported, so no rule stops unseen", () => {
   assert.deepEqual(messages({ "packages/engine": null, "packages/plugins/slack": null }), [
     "@polvo/engine is not a workspace package",
@@ -90,7 +103,7 @@ test("a package a rule names that is gone (renamed) is reported, so no rule stop
   ]);
 });
 
-test("this repository keeps the three rules", () => {
+test("this repository keeps the four rules", () => {
   assert.deepEqual(check(workspace(ROOT)), []);
 });
 

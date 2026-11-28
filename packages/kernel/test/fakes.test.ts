@@ -650,6 +650,17 @@ describe("fake services", () => {
     ).toEqual({ messageId });
     expect(fakes.sessions.messages).toHaveLength(1);
 
+    // A call session: made, ended once; an unknown call is refused.
+    const call = await fakes.sessions.createCall(space, { agentId: "a1", userId: "o" });
+    await fakes.sessions.endCall(space, call.sessionId);
+    const ended = fakes.sessions.calls[0]!.endedAt;
+    expect(ended).not.toBeNull();
+    await fakes.sessions.endCall(space, call.sessionId);
+    expect(fakes.sessions.calls).toEqual([
+      { spaceId: space.id, sessionId: call.sessionId, agentId: "a1", userId: "o", endedAt: ended },
+    ]);
+    await expect(fakes.sessions.endCall(space, "nope")).rejects.toThrow(/unknown call/);
+
     expect(await fakes.budget.check(space, { estimateMicrousd: 10 })).toEqual({ ok: true });
     fakes.budget.refuse("agent_week", "2026-11-16T00:00:00Z");
     expect(await fakes.budget.check(space, { agentId: "a", estimateMicrousd: 10 })).toEqual({

@@ -136,7 +136,7 @@ turn" with Remove, and starts when the current run ends. Nothing is refused, not
 | Files a turn changed | A plain record: "Changed 3 files" and the files in plain words. No buttons, no question. A child's newest one also says where its work went (merged into its lead, or proposed there) with a link |
 | The folder's state | The status line under the message box (below). Never a card |
 | Page built | Outlined card with a flush preview band; "Live", "Waiting for your OK" or "Draft 3" as status words. It becomes the consent card while a publish waits |
-| Handed-off work | One printed row that is a link: the helper's face (working, done, failed), who asked whom, the task, how it went |
+| Handed-off work | One plain line, set in from the answer, closed by default: the helper's face (working, done, failed), its name and one line of status (its last action while it works, how it ended after). The caret opens its whole run under it, read-only, with "Open" to its own screen. No box, no strip |
 | A link, an automation's run | Sky underlined words |
 | Stopped at the spending limit | Consent card when the owner can act, else a printed note |
 | Not signed in | Printed note with a lime rule; Try again in sky |
@@ -213,8 +213,35 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   For 600 ms after a send the button ignores being pressed as Stop (`STOP_GUARD_MS`), so a double
   press on Send sends once and stops nothing; it looks like Stop throughout, and `/stop` and the
   "+" menu do not wait.
-- **The microphone** is a placeholder. It shows the toast "Voice input is coming soon." and does
-  nothing else: no permission is asked and nothing is recorded.
+- **The microphone** is dictation: speak, and the words land in the box as if typed. It never
+  sends: the owner still presses Send. Pressed, it asks the browser for the microphone and records
+  (`MediaRecorder`; WebM/Opus where the browser has it, else Ogg or MP4, at 64 kbit/s). While it
+  records it is the kit's sky button with the filled glyph and `aria-pressed`, and one line under
+  the field says "Listening", the time so far (`m:ss`, in mono) and two buttons: "Add to message"
+  and "Cancel". Sky because recording is work in motion, as Send is; not flame (nothing failed, and
+  Cancel takes it back) and not lime (nothing waits on a decision). The dot before "Listening"
+  pulses, and stops under "reduce motion". Pressing the microphone again is "Add to message": the
+  recording is sent once (`POST /api/dictation`) and the microphone shows the kit's spinner while
+  the line says "Writing out what you said. You can keep typing." The box stays editable. The words
+  go where the caret is (over a selection), with a space on each side where the text there has
+  none; the caret goes after them, focus returns to the box, and the draft is saved as for typed
+  words. "Cancel" drops the recording, uploads nothing and gives the microphone back. A recording
+  stops by itself at five minutes (`MAX_DICTATION_MS`). Leaving the chat, or switching to another
+  chat or tab, drops one in progress and lets the microphone go; words still being written out
+  land nowhere. While a voice call is going the microphone waits (`aria-disabled`) and, pressed,
+  says "Your call is using the microphone. Voice input works again once you hang up."; a recording
+  already going when a call starts is dropped the same way.
+  Whether it can work is read when the chat opens (`GET /api/dictation`). With the Voice calls
+  plugin off or without its ElevenLabs key, pressing it asks for no microphone and shows a toast
+  ("Voice input needs the Voice calls plugin." or "... an ElevenLabs API key.") with "Open
+  settings", which goes to `/plugins/elevenlabs`. The same toast comes when the upload finds it
+  off, and the chat asks again. A refused or missing microphone, a failed upload and a recording
+  with no words ("Nothing was heard. ...") are toasts in plain words; the box keeps what it had.
+- **Right after a call from this chat is hung up**, Polvo is still writing it up (the summary, then
+  the card). A message sent then is held, shown under the field with "Writing up the call…", and
+  goes once the hang-up is answered or after 25 s (`WRITE_UP_WAIT_MS`), so the agent reads the call
+  with it. The draft is already cleared, so the held message lives only in memory: closing or
+  reloading the tab meanwhile brings up the browser's own leave prompt (`beforeunload`).
 - **Lines of help** ("Polvo is working. What you send now waits its turn.", why sending is
   locked, what replaced `/new`) stand under the field and above the status line, so they never
   change the field's shape.

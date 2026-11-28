@@ -105,7 +105,12 @@ export const MACOS_PATHS =
 export const GROUPS = [
   { name: "engine", packages: ["@polvo/engine"], shards: 2, db: true },
   { name: "api", packages: ["@polvo/api"], shards: 1, db: true },
-  { name: "frontend", packages: ["@polvo/web", "@polvo/ui", "@polvo/www"], shards: 1, db: false },
+  {
+    name: "frontend",
+    packages: ["@polvo/web", "@polvo/ui", "@polvo/character", "@polvo/www"],
+    shards: 1,
+    db: false,
+  },
   { name: "rest", packages: null, shards: 1, db: true },
 ];
 

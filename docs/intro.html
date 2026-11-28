@@ -143,7 +143,7 @@
 
     <h2 id="what">1. What this project is</h2>
     <p>Polvo is a <strong>self-hosted chat app</strong>. You talk to one main agent (also called Polvo). It answers simple things itself and hands the rest to a small team of agents you choose.</p>
-    <p>Polvo does <strong>not</strong> contain an AI model, and it does <strong>not</strong> run the agent loop. It starts a coding agent you already have — <strong>Claude Code</strong> or <strong>Cursor</strong> — as a child process, gives that process a prompt, a folder and a short list of tools, and records what happens.</p>
+    <p>Polvo does <strong>not</strong> contain an AI model, and it does <strong>not</strong> run the agent loop. It starts a coding agent you already have — <strong>Claude Code</strong> or <strong>Cursor</strong> — as a child process, gives that process a prompt, a folder and a short list of tools, and records what happens. The one exception is a voice call, where a small fast model in the Voice calls plugin speaks for the agent and hands real work to its harness.</p>
     <p>Anything that publishes, sends, pushes, or needs a permission waits for your OK in the app.</p>
     <p class="note">Status (from the project README): this is early software. It has been run and accepted on one developer’s Mac. Linux and Windows are untested. Claude Code is the tested harness path; Cursor support is written but has not been run through a real prompt.</p>
 
@@ -213,7 +213,8 @@
         <tr><td><code>packages/router</code></td><td>Picks harness/model for a first prompt; drafting helpers via OpenRouter.</td></tr>
         <tr><td><code>packages/bundles</code></td><td>Market catalog data: ready-made agents, skills, automations.</td></tr>
         <tr><td><code>packages/shared</code></td><td>Zod schemas and types shared by API and web (the DTO contract).</td></tr>
-        <tr><td><code>packages/ui</code></td><td>Design kit (components, tokens) and the Polvo character engine.</td></tr>
+        <tr><td><code>packages/ui</code></td><td>Design kit (components, tokens); re-exports the character engine.</td></tr>
+        <tr><td><code>packages/character</code></td><td>The character engine and its styles (the octopus, and the 3D Portrait). No workspace dependencies.</td></tr>
       </tbody>
     </table>
 
@@ -224,6 +225,7 @@
       <li><code>packages/plugins/slack</code> — Slack channel, post tool, triggers (tested against a fake only).</li>
       <li><code>packages/plugins/research</code> — Research pipeline tools and automation steps.</li>
       <li><code>packages/plugins/github</code> — PR review / fix bot, tools, automations.</li>
+      <li><code>packages/plugins/elevenlabs</code> — Voice calls and dictation with ElevenLabs (off by default, tested against a fake only).</li>
     </ul>
 
     <h3>Other useful folders</h3>
@@ -280,6 +282,7 @@ pnpm dev:stack</code></pre>
         <tr><td>4420</td><td>API</td></tr>
         <tr><td>4421</td><td>MCP tool proxy (loopback)</td></tr>
         <tr><td>4430</td><td>Published pages and previews</td></tr>
+        <tr><td>4440</td><td>Voice listener for ElevenLabs, only while <code>POLVO_VOICE_URL</code> is set</td></tr>
         <tr><td>5440</td><td>Postgres in Docker (<code>127.0.0.1</code>)</td></tr>
       </tbody>
     </table>

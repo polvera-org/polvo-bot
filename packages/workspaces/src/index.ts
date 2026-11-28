@@ -82,6 +82,27 @@ export {
 export type { MemoryIndex, ReadIndexInput } from "./memory-index.js";
 
 export {
+  MEMORY_FILE_MAX_BYTES,
+  MEMORY_FILES_MAX_ENTRIES,
+  MEMORY_FILES_TIMEOUT_MS,
+  MEMORY_LIST_MAX_ENTRIES,
+  MEMORY_SEARCH_LINE_CHARS,
+  MEMORY_SEARCH_MAX_HITS,
+  MEMORY_SEARCH_MAX_QUERY,
+} from "./memory-files.js";
+export type {
+  MemoryFileHead,
+  MemoryFilesEntry,
+  MemoryFilesHit,
+  MemoryFilesHits,
+  MemoryFilesInput,
+  MemoryFilesListing,
+  MemoryFilesRefusal,
+  MemoryFilesRoot,
+  MemorySearchOptions,
+} from "./memory-files.js";
+
+export {
   MEMORY_DIFF_MAX_FILES,
   MEMORY_LIST_MAX_FILES,
   MEMORY_UNDO_MAX_FILES,

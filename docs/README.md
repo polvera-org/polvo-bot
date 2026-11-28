@@ -15,6 +15,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
 | [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the Review page (what waits, Under way, your rhythm), the check command, run slots, test databases, many chats per agent, Slack threads, children with no folder, commit and pull request text, the Home (`/office`) page |
 | [GitHub](github.md) | Pull-request reviews, automated fixes, CI fixes and base sync by a bot account: the token, repos, Auto review and Auto fix, limits, pause, escalations, what it never does, the safety rules |
+| [Voice](voice.md) | Dictation and voice calls with an agent through the Voice calls plugin: what it needs, the public address (Tailscale Funnel or a reverse proxy), the settings in order, each agent's voice and look, what the agent can do on a call, hang-up and the call card, costs, limits, troubleshooting, what is not yet tested |
 | [Notifications](notifications.md) | Notifications on your phone or computer: turning them on (iPhone: Home Screen first), what notifies, the test; for admins, the VAPID keys |
 | [Deleting data](deleting-data.md) | Deleting a space or the whole account, and what is left behind |
 ## Working on Polvo
@@ -22,11 +23,11 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | Doc | What it covers |
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | Setup, branches and commits, tests, the pull request checklist, the CLA, proposing a plugin or a bundle entry |
-| [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, pages, plugins, the data model |
+| [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, pages, voice calls, plugins, the data model |
 | [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
-| [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, an automation step, a bundled agent or skill, an MCP tool |
+| [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, reach a plugin from an API route, an automation step, a bundled agent or skill, an MCP tool |
 | [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, chats a channel keeps, harnesses over ACP, conformance |
-| [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, agent memory, known limits |
+| [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, agent memory, voice calls, known limits |
 | [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
 | [Brief for coding agents](../AGENTS.md) | The rules for a coding agent working in this repository |
 
@@ -63,6 +64,7 @@ The detail of each part lives next to its code.
 | Router and writing helpers | [packages/router](../packages/router/README.md) |
 | The catalog | [packages/bundles](../packages/bundles/README.md) |
 | Design kit | [packages/ui](../packages/ui/README.md), [DESIGN-A.md](../packages/ui/DESIGN-A.md), [theme](../packages/ui/src/theme/README.md) |
+| The Polvo character engine | [packages/character](../packages/character/README.md) |
 | The base for ACP harnesses | [packages/acp](../packages/acp/README.md) |
 | Claude Code harness | [packages/plugins/claude](../packages/plugins/claude/README.md) |
 | Codex harness | [packages/plugins/codex](../packages/plugins/codex/README.md) |
@@ -71,6 +73,7 @@ The detail of each part lives next to its code.
 | Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |
 | Research | [packages/plugins/research](../packages/plugins/research/README.md) |
 | GitHub | [packages/plugins/github](../packages/plugins/github/README.md) |
+| Voice calls (ElevenLabs) | [packages/plugins/elevenlabs](../packages/plugins/elevenlabs/README.md) |
 | Agent computer shims and rules | [deploy/agent](../deploy/agent/README.md) |
 | Installing and running polvo: the workspace container, `install.sh`, the database (SQLite by default, Postgres opt-in, moving between them), upgrade, backup and restore | [deploy/workspace](../deploy/workspace/README.md) |
 

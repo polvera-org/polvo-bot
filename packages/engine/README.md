@@ -610,6 +610,41 @@ Session actions (`engine.sessions`):
 `post` (the kernel's) redacts text and card before storing. `prepareWorkspace` clones a
 workspace's mirror and records `ready` or `error` on its row.
 
+**Voice calls** ([docs/voice.md](../../docs/voice.md), the design is
+`docs/plans/polvo-voice-calls.md`). The engine keeps a call's records; the Voice calls plugin and
+the API run the call.
+
+- `sessions.createCall` makes a session of kind `call` (harness label `polvo-voice`, outside any
+  thread, origin `{ kind: "owner", userId, threadId }`); no run ever starts in it. `endCall` sets
+  its end once. `listCalls`, `getCall` and `deleteCall` serve the Calls routes (`deleteCall` is
+  `busy` while work from the call runs, `refuseCallDelete` in `src/threads/chats.ts`).
+  `endOpenCalls` and `callsWithout` are for start-up: no call outlives the process.
+- `Runs.start({ parentSessionId })` (`src/runs/start.ts`) starts a hand-off: a new `chat` session
+  under the call, one level deeper, in a folder of its own. The parent must be the same agent's
+  call and not ended (`not_found`, or `invalid`, with `reason` `not_a_call` or `call_ended` for the
+  last two). Exclusive with
+  `threadId`, `sessionId` and `checkout`.
+- `Tools.invokeForCall` and `readToolsFor` (`src/tools/steps/call.ts`): the talker's lookups go
+  through the same pipeline, with the agent's own grants from the database, `read` tools only
+  (checked first), the call session checked (a live call of that agent, placed by the user named),
+  no approval (what would need one is refused), an audit row per call and spend `voice` against
+  the agent. There is no run, so a tool sees no `ctx.run`; it sees `ctx.call` instead (the call
+  session, the agent, and the credential ids granted to it, from the same lookup), so a key granted
+  to the agent works on a call as in its runs.
+- **Carried calls** (`src/runs/carried.ts`): a run started by a person (owner or channel, not a
+  helper, not untrusted, in a thread) gets the chat's uncarried calls in front of its prompt, oldest
+  first, fenced as a record. Each call is its summary (the call session's `summary`, written by the
+  host's fast model at hang-up, cut to `MAX_CALL_SUMMARY_CHARS`, 2 000) with a line giving its
+  date, length and handed-off work and saying the full transcript is in the app. A call with no
+  summary is its transcript, cut to `MAX_CARRIED_CALL_CHARS` (4 000), oldest lines first. Only the
+  host's own card message (`call:<id>:card`) for a call of that chat's agent counts, and what is
+  carried is read from the call session, never the chat message. A call without its transcript
+  message (`call:<id>:transcript`, written last) waits. The cards are marked carried once the
+  harness accepted the run. The block's intro says only what a summary attributes to the owner's
+  own lines is a request, to be confirmed with the owner otherwise, and that a transcript's owner
+  lines are speech to text. In the conversation record a message with a `call` card is one line,
+  not the agent's words.
+
 ### Tools (`src/tools/`): the `Tools` key, the MCP proxy, held calls
 
 **Pipeline** (`pipeline.ts`), the same for an agent's call and an automation's call. A step that

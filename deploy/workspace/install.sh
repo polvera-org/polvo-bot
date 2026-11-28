@@ -80,7 +80,7 @@ INSTALL_LABEL=org.polvera.polvo.install
 # gone (--delete-orphan-volumes).
 DIR_LABEL=org.polvera.polvo.dir
 # What an install dir holds, and where each comes from in a clone.
-SHIPPED_FILES="compose.yaml compose.postgres.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
+SHIPPED_FILES="compose.yaml compose.postgres.yaml compose.voice.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
 
 # ── Output ──────────────────────────────────────────────────────────────────────────────────
 JSON=0
@@ -1267,11 +1267,20 @@ own_stack_running() {
   [ -n "$(rt ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=workspace" 2>/dev/null)" ]
 }
 
-# pick_port <wanted> <other port to avoid>: sets PICKED to the port to use.
+# among <port> <ports...>: whether the first is one of the others.
+among() {
+  local x=$1 q
+  shift
+  for q in "$@"; do [ "$q" != "$x" ] || return 0; done
+  return 1
+}
+
+# pick_port <wanted> <ports to avoid...>: sets PICKED to the port to use.
 PICKED=""
 pick_port() {
-  local want=$1 avoid=$2 p i=0
-  if [ "$want" != "$avoid" ] && ! port_busy "$want"; then
+  local want=$1 p i=0
+  shift
+  if ! among "$want" "$@" && ! port_busy "$want"; then
     PICKED=$want
     return 0
   fi
@@ -1279,15 +1288,18 @@ pick_port() {
   while [ "$i" -lt 100 ]; do
     p=$((p + 1))
     i=$((i + 1))
-    [ "$p" != "$avoid" ] || continue
+    ! among "$p" "$@" || continue
     port_busy "$p" || break
   done
   [ "$i" -lt 100 ] || fail "no free port near $want"
   step ports ask "port $want on 127.0.0.1 is in use by something else (it is left alone); $p is free"
-  ask "Use $p instead of $want?" || fail "port $want is in use. Free it, or choose one: --port / --pages-port"
+  ask "Use $p instead of $want?" || fail "port $want is in use. Free it, or choose one: --port / --pages-port (the voice listener: POLVO_HOST_VOICE_PORT in $DIR/.env)"
   PICKED=$p
 }
 
+# The voice listener's host port, set only when polvo.env sets POLVO_VOICE_URL (compose.voice.yaml
+# publishes it then); empty otherwise, and nothing checks 4440.
+VOICE_PORT=""
 choose_ports() {
   local old_port old_pages
   CUR_STEP=ports
@@ -1296,15 +1308,23 @@ choose_ports() {
   PORT=${PORT:-${old_port:-4420}}
   PAGES_PORT=${PAGES_PORT:-${old_pages:-4430}}
   [ "$PORT" != "$PAGES_PORT" ] || usage_fail "--port and --pages-port must differ"
+  if [ -n "$(kv_get "$DIR/polvo.env" POLVO_VOICE_URL)" ]; then
+    VOICE_PORT=$(kv_get "$DIR/.env" POLVO_HOST_VOICE_PORT)
+    VOICE_PORT=${VOICE_PORT:-4440}
+  fi
   if own_stack_running && [ "$PORT" = "$old_port" ] && [ "$PAGES_PORT" = "$old_pages" ]; then
-    step ports ok "$PORT and $PAGES_PORT (this install's running stack holds them)"
+    step ports ok "$PORT and $PAGES_PORT${VOICE_PORT:+ and $VOICE_PORT} (this install's running stack holds them)"
     return 0
   fi
-  pick_port "$PORT" "$PAGES_PORT"
+  pick_port "$PORT" "$PAGES_PORT" ${VOICE_PORT:+"$VOICE_PORT"}
   PORT=$PICKED
-  pick_port "$PAGES_PORT" "$PORT"
+  pick_port "$PAGES_PORT" "$PORT" ${VOICE_PORT:+"$VOICE_PORT"}
   PAGES_PORT=$PICKED
-  step ports ok "app on 127.0.0.1:$PORT, pages on 127.0.0.1:$PAGES_PORT"
+  if [ -n "$VOICE_PORT" ]; then
+    pick_port "$VOICE_PORT" "$PORT" "$PAGES_PORT"
+    VOICE_PORT=$PICKED
+  fi
+  step ports ok "app on 127.0.0.1:$PORT, pages on 127.0.0.1:$PAGES_PORT${VOICE_PORT:+, voice on 127.0.0.1:$VOICE_PORT}"
 }
 
 # in_list <word> <newline-separated list>
@@ -1432,6 +1452,7 @@ write_settings() {
   kv_set "$env" POLVO_IMAGE_DIGEST "$DIGEST"
   kv_set "$env" POLVO_HOST_PORT "$PORT"
   kv_set "$env" POLVO_HOST_PAGES_PORT "$PAGES_PORT"
+  [ -z "$VOICE_PORT" ] || kv_set "$env" POLVO_HOST_VOICE_PORT "$VOICE_PORT"
   kv_set "$env" POLVO_NET_SUBNET "$SUBNET"
   kv_set "$env" POLVO_NET_GATEWAY "$gw"
   [ -n "$(kv_get "$env" POLVO_MEMORY)" ] || kv_set "$env" POLVO_MEMORY "$POLVO_MEMORY"

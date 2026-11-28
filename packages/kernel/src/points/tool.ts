@@ -1,7 +1,7 @@
 // Tool provider contract (architecture 3.2). A plugin defines tools with `defineTool` and
 // registers them in `enable`. Tools reach every harness through the MCP proxy and every
 // automation through `Tools.invoke`; nothing else runs a tool.
-import type { z } from "zod";
+import { z } from "zod";
 
 import type { Services, SpaceRef } from "../kernel.js";
 import type { Origin } from "../services.js";
@@ -143,6 +143,25 @@ export function agentToolGrants(
   return out;
 }
 
+/**
+ * A tool's input as a JSON Schema object, the way a model is told about it: zod's conversion of the
+ * input side, without `$schema`. A schema that does not convert, or is not an object, is offered
+ * as an empty object.
+ */
+export function toolParameters(tool: Pick<ToolDef, "input">): Record<string, unknown> {
+  try {
+    const out = z.toJSONSchema(tool.input, { io: "input", unrepresentable: "any" }) as Record<
+      string,
+      unknown
+    >;
+    delete out.$schema;
+    return out.type === "object" ? out : { type: "object", properties: {} };
+  } catch {
+    // ignore: a schema zod cannot convert is offered as a plain object
+    return { type: "object", properties: {} };
+  }
+}
+
 export interface ConfirmRequest {
   /** "Publish page", "Post to #launch". */
   action: string;
@@ -170,6 +189,16 @@ export interface ToolCallContext {
      * The credential ids this run may use (its grants: for a helper, only what both it and its
      * lead may use, DEL-4). Empty when the run's grants are not a list of ids.
      */
+    credentialIds: readonly string[];
+  };
+  /**
+   * Set when a voice call's talker called the tool (`ToolInvoker.invokeForCall`); never with `run`.
+   * There is no run, so this says who the call is for: the agent on the call and the credential ids
+   * granted to it, read from the database for this call, as its run's `credentialIds` would be.
+   */
+  call?: {
+    callSessionId: string;
+    agentId: string;
     credentialIds: readonly string[];
   };
   signal: AbortSignal;

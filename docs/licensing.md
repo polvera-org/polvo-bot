@@ -89,6 +89,7 @@ pnpm licenses list --prod   # without development tools
 | katex | MIT |
 | mermaid | MIT |
 | leaflet | BSD-2-Clause |
+| @elevenlabs/client (the call screen's connection to ElevenLabs; added 2026-11-27) | MIT |
 | @fontsource-variable/figtree, @fontsource/dm-mono | OFL-1.1 |
 | vite (also used by the site kit to build pages) | MIT |
 
@@ -107,7 +108,7 @@ same date:
 
 | Licence | Packages |
 | --- | --- |
-| Apache-2.0 | chevrotain and the `@chevrotain/*` packages, `@opentelemetry/semantic-conventions`, expect-type, xml-name-validator |
+| Apache-2.0 | chevrotain and the `@chevrotain/*` packages, `@opentelemetry/semantic-conventions`, expect-type, xml-name-validator, livekit-client (brought in by `@elevenlabs/client`; read from its `package.json` on 2026-11-27, its own dependencies not listed again) |
 | BSD-2-Clause | entities, webidl-conversions |
 | BSD-3-Clause | highlight.js and others |
 | BlueOak-1.0.0 | glob, minimatch, minipass, lru-cache, jackspeak, path-scurry, `@isaacs/cliui`, package-json-from-dist |
@@ -146,8 +147,9 @@ data is © OpenStreetMap contributors, and the component prints that credit on t
 
 `packages/ui/src/components/Polvera/vendor/polvera.js` is a copy of an older character engine from
 another repository of the same maintainers (`vendor/polvera.d.ts` records the commit and hash). It
-is kept for older imports and is not used by new screens. It is the only file in the tree copied
-from somewhere else.
+is kept for older imports and is not used by new screens. The `dither` character style and its
+mesh tools (`packages/character/src/dither/`, `packages/character/tools/`) were ported from the
+maintainers' own prototype; the mesh itself is under [3D assets](#3d-assets).
 
 To confirm before the first public release: that this file is published under this repository's
 licence, or that it is removed.
@@ -156,3 +158,14 @@ licence, or that it is removed.
 
 The octopus is drawn by code in `packages/ui` (`PolvoCharacter`), which is under the AGPL like the
 rest. [docs/assets/polvo.svg](assets/polvo.svg) is one frame of it.
+
+## 3D assets
+
+`packages/character/assets/dither-mesh.json` is the head and bust the `dither` character style
+draws (the style named _Portrait_ in the agent editor). It is derived from the MakeHuman base mesh
+`hm08` and its modelling and expression targets, released under CC0 1.0 (public domain, no credit
+required; the credit is given anyway, in `packages/character/assets/README.md`).
+`packages/character/tools/build_mesh.py` rebuilds it from those MakeHuman sources, which are not in
+the repository (`packages/character/tools/README.md` says where they come from). The hair, beard,
+glasses and clothes are built from code in `packages/character/src/dither/`, under the AGPL like
+the rest. The style draws with the browser's own WebGL: no 3D library is used.

@@ -1,8 +1,9 @@
 import type { RunEvent } from "@polvo/shared";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { subscribeRun, useInvalidateSpace, type RunDto } from "../../api";
+import { useInvalidateSpace, type RunDto } from "../../api";
 import { applyRunEvent, isRunning, newRunView, type RunView } from "./run";
+import { followRun } from "./runFeeds";
 
 type Action =
   | { type: "attach"; runId: string; status: RunView["status"] }
@@ -53,7 +54,8 @@ export interface LiveRunState {
 /**
  * Follows the run in flight: attaches to `activeRun` (opening the thread, coming back to it, a
  * queued message starting), streams its events from the start through the same reducer history
- * uses, and calls `refresh` when it ends so the live turn folds into history.
+ * uses, and calls `refresh` when it ends so the live turn folds into history. The feed is shared
+ * with anything else following the same run (`followRun`).
  */
 export function useLiveRun(
   activeRun: RunDto | null | undefined,
@@ -82,7 +84,7 @@ export function useLiveRun(
 
   useEffect(() => {
     if (!runId) return;
-    return subscribeRun(runId, {
+    return followRun(runId, {
       onConnection: (state) => {
         setReconnectingRun(state === "reconnecting" ? runId : null);
         if (state === "live") setLost(false);

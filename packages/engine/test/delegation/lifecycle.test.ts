@@ -2,12 +2,12 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { RunEvent, RunState } from "@polvo/kernel";
+import { Runs, type EndReason, type RunEvent, type RunState } from "@polvo/kernel";
 import { assertRunLog, fakeScripts } from "@polvo/kernel/testing";
 import { getApproval, getRun, getSession, listChildRuns } from "@polvo/db";
 
 import { ASKED_BY, recoverDelegations } from "../../src/index.js";
-import { until } from "../support/engine.js";
+import { owner, until } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { handOff, ofType, posted, startTeam } from "./support.js";
@@ -123,6 +123,39 @@ describe.skipIf(!reachable)("delegation over time", () => {
       expect(session.checkoutPath).toBeNull();
     }
   });
+
+  // The Voice calls plugin stops a call's hand-off through the kernel's `Runs.cancel`: `user` when
+  // the talker's `stop_work` asks, `parent` when the call ends. The agent the hand-off delegated
+  // to stops with it, and the hand-off's log says so.
+  it.each<EndReason>(["user", "parent"])(
+    "a call's hand-off cancelled through the kernel's Runs (%s) stops the agent it delegated to",
+    async (reason) => {
+      const lead = await t.member("Lead");
+      const wren = await t.member("Wren");
+      await t.line(lead, wren);
+      t.script(lead, handOff(wren, "dig for the call"));
+      t.script(wren, fakeScripts.hang());
+      const runs = t.kernel.services.get(Runs);
+      const call = await t.engine.sessions.createCall(t.space, { agentId: lead.id, userId: t.ownerId });
+      const started = await runs.start(t.space, {
+        agentId: lead.id,
+        prompt: "dig for the call",
+        origin: owner(t.ownerId),
+        parentSessionId: call.sessionId,
+      });
+      const child = await childOf(t, started.runId);
+      await until(() => t.fake.runs.some((r) => r.runId === child.id), "the helper to start");
+
+      await runs.cancel(t.space, started.runId, reason);
+      expect(await t.done(started.runId)).toMatchObject({ state: "cancelled", endReason: reason });
+      expect(await getRun(t.space, child.id)).toMatchObject({ status: "cancelled", endReason: "parent" });
+      expect(t.delegation.inFlight()).toEqual([]);
+      const events = await t.events(started.runId);
+      assertRunLog(events);
+      expect(ofType(events, "delegation.finished")).toMatchObject([{ state: "cancelled" }]);
+      expect(ofType(events, "notice").map((n) => n.code)).toContain("delegation_stopped");
+    },
+  );
 
   it("stops a helper whose caller finished without waiting for it, and the thread goes on", async () => {
     const lead = await t.member("Lead");

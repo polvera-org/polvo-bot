@@ -1,0 +1,73 @@
+---
+slug: voice
+name: "Voice: calls with agents and composer dictation"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Voice: calls with agents and composer dictation — Execution Plan
+
+Issue #64. A bundled `elevenlabs` plugin gives Polvo voice: dictation in the composer, and calls
+with any agent. The design is [`polvo-voice-calls.md`](./polvo-voice-calls.md); this flow is its
+14 tickets plus dictation, on one branch, `feat/voice`.
+
+What differs from the design's ticket order:
+
+- **One `schema` step holds all three migrations** (spend kind `voice`, session kind `call`, the
+  agent columns). The design had them in tickets 2, 6 and 12, which run in parallel and would
+  each take the next migration number.
+- **Dictation ships before calls.** It needs only the plugin's key and one signed-in route, so
+  it is the first thing the owner can use.
+- **A security review sits right after the first call** (`review-core`), before hand-offs are
+  built on top of the public route.
+
+<PhaseTimeline src="./voice.flow.yaml" />
+
+## Flow
+
+Steps sitting side-by-side run in parallel; arrows are real dependencies.
+
+<ExecutionFlowchart src="./voice.flow.yaml" />
+
+## Work
+
+<TodoList src="./voice.flow.yaml" />
+
+## Risks & open questions
+
+### Decided by the owner on 2026-11-27
+
+All five proposals below were accepted: `feat/avatar-blobs` is superseded by this flow (an
+exploration the owner did not keep), dictation is one upload when recording stops, and voice
+was moved ahead of Sandcrab on purpose.
+
+### The questions as asked
+
+1. **`feat/avatar-blobs` and the character move collide.** That branch is unmerged work in
+   progress and rewrites `PolvoCharacter/engine.ts` (+716 lines). `character-move` moves the same
+   file to a new package. Proposed: land or park avatar-blobs first. If it stays open, the move
+   goes first and avatar-blobs is rebuilt on the new path, which costs a hand merge.
+2. **Dictation: one upload when recording stops** (proposed), not streaming while speaking.
+   Simpler, no socket, and the text is edited before sending anyway. Streaming can follow.
+3. **Dictation language: detected by ElevenLabs** (proposed), not taken from the space.
+4. **Who may call** in a space with several members. Proposed: whoever may chat with the agent
+   directly; the hand-off runs under that person, as a typed message would.
+5. **This jumps the queue.** The agreed order was Sandcrab, then the roster and prompts.
+   Starting #64 now puts voice ahead of both.
+
+### Risks
+
+- **The first real call needs the owner**: an ElevenLabs key, a public address for the voice
+  port and a microphone. Everything before it is tested against a fake ElevenLabs.
+- **Three things are still untested against real ElevenLabs** (design section 12): the
+  conversation id that comes with a WebRTC token, how long a turn may run once text has started,
+  and source addresses for other regions. `first-call` settles the first two.
+- **`ask-agent` touches run start-up** while the Sandcrab launcher flow is open on the same
+  area. The change is in `kernel/services.ts` and `engine/runs/start.ts`, not in
+  `kernel/harness/`, so the overlap should be small.
+- **The design was read on another branch.** Checked against `dev` today: `SPEND_KINDS` already
+  has a fourth kind, `deleted_chat`; the rest of what was sampled still holds.
+- **The spike lives on an external volume** (`/Volumes/ngram`). The talker, call screen and
+  `dither` steps read from it, so it must stay mounted.
+- **A new public port.** 4440 is added to the ports table, off unless `POLVO_VOICE_URL` is set.
+- **Disk:** 13 GB free on the Mac. Worktrees are removed as each step merges.
