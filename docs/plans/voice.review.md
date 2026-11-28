@@ -1124,3 +1124,89 @@ issue #64). Read-only review; no tests run on the Mac (check host runs
 Read the whole diff and the code it touches (approvals service, start-session root
 propagation, hand-off settle, SSE client, runs events route, ApprovalCard remember path). Did not
 run tests or a browser (constraint); relied on the check-host runs above.
+
+## Helper rows review
+
+Scope: `git diff 6ec9178e..HEAD -- apps/web` (merge 25a67bb3, feat/voice-delegate-keep): `HelperRow`,
+`chat/Helper.tsx`, `useWork.ts`, `lastActionOf`, `CallDelegates` seen-time clock, transcript asides.
+
+**Verdict: PASS, with two should-fixes.** Nothing unsafe; nothing goes to the server; approvals in an
+opened run are read-only.
+
+### Should fix
+
+1. **Two feeds per running delegate on the call screen.** `CallScreen.tsx` renders a running
+   delegate twice: `LiveDelegate` (Notes) and the transcript aside (`renderAside`). Each is a
+   `Helper`, and each `useHelperRun` (`chat/Helper.tsx:19-33`) opens its own
+   `subscribeRun(childRunId)`; opening either row adds a third through `useWork` → `useLiveRun`.
+   With the tracker's parent-run feed and the call's own stream, two running helpers already hold
+   6 EventSources. Over plain HTTP/1.1 (LAN/dev, no TLS → no h2) that is the per-origin cap, so
+   every further fetch of the tab (approvals, session detail of an opened row) queues until a feed
+   closes. Fix: follow each child run once: a small ref-counted `followRun(runId)` store (one
+   `subscribeRun` per run id, shared `RunView`, last unsubscriber closes), used by `useHelperRun`;
+   or let `CallDelegates` keep the last action and pass `line` down. Add a test counting
+   `subscribeRun` calls for one running delegate (expect 1).
+2. **An old thread opens one feed per interrupted hand-off, and shows it working forever.**
+   `HandedOff` (`chat/Conversation.tsx:168-181`) maps `part.state === null` to `"working"`; a
+   delegation cut off by a restart (`delegation_interrupted`, no `delegation.finished`) stays null
+   in history. Every mount of such a thread opens an EventSource per such row, the server replays
+   the child's whole log, and the row still spins "Working". The call side already has the right
+   rule (`stopped` when the run ended with no finish). Fix: pass the parent run's terminal status
+   to `HandedOff` (Part already sits under a `RunView`) and map null + terminal parent to
+   `"stopped"`; only then is no feed opened for any finished row. Test: a history thread with a
+   started-but-never-finished delegation renders "Stopped" and calls `subscribeRun` zero times.
+
+### Nits
+
+- `call/CallScreen.tsx:28` imports `../chat/Helper` across route areas; AGENTS.md "Where code goes"
+  says shared pieces go to `components/`/`lib/`. Precedent is wide (`review/actions.tsx`,
+  `office/OfficePage.tsx`, `chat/ThreadScreen.tsx` → `../call/CallButton`) and no check enforces it,
+  and moving `Helper` would drag `Conversation` into `components/`. Accept, but say so in
+  `call/DESIGN.md` (or in AGENTS.md as an allowed exception) so it is not read as license.
+- Import loop `Conversation → Helper → Conversation`: both use the other only at render time, no
+  top-level evaluation → no init-order risk. Fine as is.
+- `components/HelperRow.tsx:94` aria-label `"…: ${line} Show its work"` runs the status line into
+  "Show" with no stop, and repeats what `aria-expanded` already says. Use
+  `` `${look.name}, ${word}: ${line}` `` and let `aria-expanded` carry open/closed. The live row
+  and the transcript row of the same delegate have identical names; a suffix on the transcript
+  one ("in the transcript") would tell them apart.
+- `call/useDelegates.ts:134-145` `dispose()` drops clocks but leaves `live: true`, and open
+  delegates are not marked `stopped`: after hang-up a finished row stays in the live area and a
+  working one keeps spinning (and its `Helper` keeps its child feed while the screen is up).
+  Mark open rows `stopped` and `live: false` on dispose, or document the ended-screen behavior.
+- Safari does not focus a button on click: open, then close by click → `held` drops at once and a
+  `due` row disappears under the pointer. Harmless (focus is not inside it), noted only.
+- `call/Transcript.tsx:72` revision is `lines.length + asides.length`; a transcript row opened at
+  the end grows without a scroll event, so `stuck` stays true and the next line scrolls the owner
+  away from what they opened. Acceptable for captions; consider re-reading `atBottom` before the
+  pin in the layout effect.
+
+### Checked and fine
+
+- **Finished rows open nothing on mount.** `useHelperRun` subscribes only for `state === "working"`;
+  `HelperWork`/`useWork` mounts only while open. Unmount, thread switch, space switch (route
+  unmounts) close feeds through the effect cleanups.
+- **Seen-time clock** (`useDelegates.ts:113-197`): pause subtracts elapsed and clears the timer;
+  resume re-arms with `left`; a row finishing while away starts paused; a timer firing while held
+  marks `due` and the row leaves on release; `setSeen` false on screen unmount and on hidden tab.
+  StrictMode: tracker is memoized per controller in a WeakMap (render-time creation is idempotent),
+  `setSeen(true/false/true)` and `onHold(false)` double effects are harmless. `dispose` clears all
+  timers on phase `over`.
+- **Approvals** inside an opened run: `env.readOnly: true` (`useWork.ts:43`) → `ApprovalCard`
+  read-only, no answer buttons, so never answerable twice; the call's own approval stays the
+  only actionable one. No nested cards: nested hand-offs are rows again.
+- **A11y**: toggle has `aria-expanded`/`aria-controls`, region named "<name>'s work"; transcript is
+  `role="log"` polite with asides `aria-live="off"`; a live row cannot be removed while focus is
+  inside it (`hold` on focus).
+- **Nothing sent to the server**: delegate state lives in `CallDelegates` and the transcript asides
+  are client-only.
+- **Tests**: `call-delegates.test.tsx` covers the clock (seen/away/held/visibility/dispose) and
+  replay dedup well; `helper-row.test.tsx` covers line wording and toggle. Missing: feed counts
+  (items 1 and 2 above).
+
+### What I verified
+
+Read the merge diff and the code it touches (`sse.ts`, `transport.ts`, `run.ts` delegation
+handling, `controller.ts` phases, `cards.tsx` read-only path, AGENTS.md layout rules). Did not run
+tests or a browser on the Mac (constraint); relied on step check 20261128-054158-1078426 (green,
+pre-merge).
