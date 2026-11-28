@@ -820,4 +820,25 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect(reads).toBe(before);
     expect(lists).toBe(listed);
   });
+
+  it("engine.memory.index: the head of MEMORY.md for a voice call, read as a run reads it, redacted", async () => {
+    const agent = await t.agent({ name: "Talks" });
+    // No folder yet, then an empty file: nothing.
+    expect(await t.engine.memory.index(t.space, agent.id)).toBeNull();
+    remember(agent, "");
+    expect(await t.engine.memory.index(t.space, agent.id)).toBeNull();
+    remember(agent, `# Memory\n- the owner drinks tea\n- key ${SECRET}\n`);
+    const before = reads;
+    const got = await t.engine.memory.index(t.space, agent.id);
+    expect(reads).toBe(before + 1);
+    expect(got).toEqual({ text: expect.stringContaining("- the owner drinks tea\n") as unknown, truncated: false });
+    expect(got!.text).not.toContain(SECRET);
+    // Cut on a line at the cap, and said so.
+    remember(agent, "line one\nline two\nline three\n");
+    expect(await t.engine.memory.index(t.space, agent.id, { maxBytes: 12 })).toEqual({ text: "line one\n", truncated: true });
+    // An agent that is gone is not_found; a failed read is the engine's error.
+    await expect(t.engine.memory.index(t.space, "00000000-0000-4000-8000-000000000000")).rejects.toMatchObject({ code: "not_found" });
+    failReads = true;
+    await expect(t.engine.memory.index(t.space, agent.id)).rejects.toThrow();
+  });
 });

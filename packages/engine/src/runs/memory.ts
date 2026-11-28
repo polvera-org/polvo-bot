@@ -1,13 +1,14 @@
 // What a run changed in its agent's memory (agent memory design, phase 2): the memory commit made
 // after a run is recorded on the run (`recordRunMemory`, from finalize.ts); the owner reads its
-// files and diffs, undoes it as a new commit, and lists an agent's folder (`createRunMemory`).
+// files and diffs, undoes it as a new commit, and lists an agent's folder (`createRunMemory`). A
+// voice call's talker gets the head of the agent's MEMORY.md, read as a run reads it (`index`).
 import path from "node:path";
 
 import type { SpaceRef } from "@polvo/kernel";
 import { getAgent, getRun, setRunMemory, setRunMemoryUndo } from "@polvo/db";
 import type { Run } from "@polvo/db";
 import { isWorkspaceError } from "@polvo/workspaces";
-import type { MemoryChanges, MemoryFolder, Workspaces } from "@polvo/workspaces";
+import type { MemoryChanges, MemoryFolder, MemoryIndex, Workspaces } from "@polvo/workspaces";
 
 import type { Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
@@ -48,11 +49,21 @@ export interface EngineMemory {
   undo(space: SpaceRef, runId: string): Promise<{ run: Run; files: string[] }>;
   /** An agent's memory folder, read-only. Empty when it has none yet. */
   folder(space: SpaceRef, agentId: string): Promise<MemoryFolder>;
+  /**
+   * The head of the agent's `MEMORY.md`, read as the run user (`readMemoryIndex`, as a run's context
+   * reads it) and redacted, cut at `maxBytes` on a line. Null when the agent has no folder or no
+   * index yet, or the file is empty. For a voice call's talker.
+   */
+  index(
+    space: SpaceRef,
+    agentId: string,
+    o?: { maxBytes?: number },
+  ): Promise<Pick<MemoryIndex, "text" | "truncated"> | null>;
 }
 
 export function createRunMemory(d: {
   spaces: Spaces;
-  workspaces: Pick<Workspaces, "memoryChanges" | "undoMemory" | "listMemory">;
+  workspaces: Pick<Workspaces, "memoryChanges" | "undoMemory" | "listMemory" | "readMemoryIndex">;
   redactor: SecretRedactor;
 }): EngineMemory {
   const { spaces, workspaces, redactor } = d;
@@ -72,6 +83,14 @@ export function createRunMemory(d: {
           cause: err,
         })
       : asEngineError(err, redactor);
+
+  /** The agent's memory folder, or not_found for an agent that is gone. */
+  async function agentDir(space: SpaceRef, agentId: string) {
+    const agent = await getAgent(space, agentId);
+    if (!agent || agent.deletedAt) throw new EngineError("not_found", "That agent does not exist.");
+    const rt = await spaces.resolve(space);
+    return { dir: path.join(spaces.paths(rt).memoryRoot, agent.slug), runAs: rt.runAs };
+  }
 
   return {
     async changes(space, runId) {
@@ -121,14 +140,22 @@ export function createRunMemory(d: {
     },
 
     async folder(space, agentId) {
-      const agent = await getAgent(space, agentId);
-      if (!agent || agent.deletedAt) throw new EngineError("not_found", "That agent does not exist.");
-      const rt = await spaces.resolve(space);
-      const dir = path.join(spaces.paths(rt).memoryRoot, agent.slug);
+      const { dir, runAs } = await agentDir(space, agentId);
       try {
-        return await workspaces.listMemory({ dir, runAs: rt.runAs });
+        return await workspaces.listMemory({ dir, runAs });
       } catch (err) {
         if (isWorkspaceError(err, "notfound")) return { files: [], totalFiles: 0, totalBytes: 0, truncated: false, partial: false };
+        throw asEngineError(err, redactor);
+      }
+    },
+
+    async index(space, agentId, o = {}) {
+      const { dir, runAs } = await agentDir(space, agentId);
+      try {
+        const got = await workspaces.readMemoryIndex({ dir, runAs, ...(o.maxBytes ? { maxBytes: o.maxBytes } : {}) });
+        return got ? { text: redactor.redact(got.text), truncated: got.truncated } : null;
+      } catch (err) {
+        if (isWorkspaceError(err, "notfound")) return null;
         throw asEngineError(err, redactor);
       }
     },
