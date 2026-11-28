@@ -17,7 +17,8 @@ Database tests run on SQLite with `POLVO_TEST_DB=sqlite` (no server), or on Post
 `TEST_DATABASE_URL`; see [CONTRIBUTING.md](../CONTRIBUTING.md#tests).
 
 Contents: [API route](#add-an-api-route) · [Web screen](#add-a-web-screen) ·
-[Plugin](#add-a-plugin) · [Automation step](#add-an-automation-step) ·
+[Plugin](#add-a-plugin) · [Reach a plugin from an API route](#reach-a-plugin-from-an-api-route) ·
+[Automation step](#add-an-automation-step) ·
 [Bundled agent or skill](#add-a-bundled-agent-or-skill) · [MCP tool](#add-an-mcp-tool) ·
 [Run a command](#run-a-command)
 
@@ -148,6 +149,31 @@ The type contracts are in the [kernel README](../packages/kernel/README.md#writi
 A plugin never sends code to the browser. If it needs to show something in a chat, it emits a
 card from the closed set (`ctx.emit({ type: "card", card })`). A new kind of card is a change to
 `@polvo/shared` and `apps/web`, and needs a discussion first.
+
+## Reach a plugin from an API route
+
+**Copy from:** the Voice calls plugin: `ElevenLabsControl` in
+`packages/plugins/elevenlabs/src/control.ts`, provided in `load` in `src/plugin.ts`, used by
+`apps/api/src/modules/calls/`. The GitHub plugin does the same with `GitHubControl`
+(`packages/plugins/github/src/control.ts`, `apps/api/src/modules/github/github.routes.ts`).
+
+For a plugin whose screens need more than its settings form: the routes stay in `apps/api`, the
+plugin keeps its state and secrets, and a service key joins them.
+
+1. **The service.** In the plugin, declare the interface and its key
+   (`serviceKey<XControlService>("x-control")`). Every method takes the `SpaceRef` and throws the
+   plugin's own coded error (`off`) when the plugin is off in that space: the routes turn that
+   into a plain 409.
+2. **Provide it in `load(host)`** with `host.services.provide(XControl, impl)`. It is process-wide:
+   keep per-space state in a map filled by `enable` and emptied by `ctx.onDispose`.
+3. **Re-export it** from `apps/api/src/plugins/registry.ts`, the only file in `apps/api/src` that
+   may import a plugin package.
+4. **The routes** read it with `deps.kernel.services.maybe(XControl)` (null: the plugin is not
+   loaded), in one helper per module (`controlOf` in `apps/api/src/modules/calls/voice-plugin.ts`),
+   and map the plugin's errors to `ApiError`s there. No secret crosses the service: the plugin
+   uses its keys and returns results.
+5. **Tests.** A contract test per route file (`apps/api/test/contract/calls.test.ts`), with the
+   plugin pointed at its fake service through the host env (`POLVO_ELEVENLABS_API_BASE`).
 
 ## Add an automation step
 
