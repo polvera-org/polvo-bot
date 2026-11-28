@@ -858,7 +858,7 @@ describe.skipIf(!reachable)("calls contract: the hang-up's write-up and the Call
     const real = services.maybe.bind(services);
     const spy = vi
       .spyOn(services, "maybe")
-      .mockImplementation(((key: Parameters<typeof real>[0]) => (key === FastModel ? fm : real(key))) as typeof real);
+      .mockImplementation((key: Parameters<typeof real>[0]) => (key === FastModel ? fm : real(key)));
     return () => spy.mockRestore();
   };
 

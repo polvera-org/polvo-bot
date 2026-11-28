@@ -10,7 +10,7 @@
 // it writes travels to the agent as a record in a fence too. A summary that fails (no key, a used-up
 // budget, a model error, the timeout) is null: the write-up goes on and the agent gets the
 // transcript instead. A short call is not summarised at all: its transcript is short already.
-import { clip } from "@polvo/base";
+import { clip, errorMessage } from "@polvo/base";
 import { MAX_CALL_SUMMARY_CHARS, capTranscript, dataBlock } from "@polvo/engine";
 import type { FastModelMessage, FastModelService, SpaceRef } from "@polvo/kernel";
 import type { Logger } from "pino";
@@ -89,7 +89,7 @@ export async function summariseCall(o: {
       else if (e.type === "error") failed = `${e.code}: ${e.detail}`;
     }
   } catch (err) {
-    failed = err instanceof Error ? err.message : "the stream failed";
+    failed = errorMessage(err);
   } finally {
     clearTimeout(timer);
   }

@@ -36,7 +36,7 @@ const longTranscript = (extra = "") =>
 function fakeOpenRouter(text: string, cost: number) {
   const bodies: string[] = [];
   const fetch = ((_url: string, init: RequestInit) => {
-    bodies.push(String(init.body));
+    bodies.push(init.body as string);
     const sse = [
       { choices: [{ delta: { content: text } }] },
       { choices: [], usage: { prompt_tokens: 50, completion_tokens: 20, cost } },
