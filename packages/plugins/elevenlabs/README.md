@@ -225,9 +225,12 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
 - `run.finished` for one of these runs reads `Runs.wait` and reports the task `done` or `failed`
   with the run's summary (already redacted; cut at `MAX_RESULT_CHARS`). The talker's note fences it
   as a result to relay, not instructions.
-- `approval.requested` from one of these runs becomes an `approval` event (`waiting: true`) for the
-  page, which shows the app's approval card, and a note for the talker; `approval.resolved` sends
-  `waiting: false`. The talker has no tool that answers an approval.
+- `approval.requested` from one of these runs, or from a run an agent delegated to from one (the
+  approval's `rootRunId` is the hand-off's run), becomes an `approval` event (`waiting: true`) for
+  the page, which shows the app's approval card, and a note for the talker; `approval.resolved`
+  sends `waiting: false`. When another agent than the call's asks, the event carries its name
+  (`agent`) and the note says `<agent> (working on '<hand-off title>') needs the owner's OK for:
+  "<action>".` The talker has no tool that answers an approval.
 - A run still going at the hang-up keeps going. The call's tasks (`CallState.tasks`: run id,
   title, state, result, child `sessionId`) are what the hang-up reads.
 - `agent.deleted` ends that agent's live calls.
