@@ -33,6 +33,7 @@ export {
   inputOf,
   toMessages,
 } from "./convert.js";
+export { dataFence } from "./fence.js";
 export { SLOW_MODEL_LINE, SLOW_MODEL_MS, startSlowGuard } from "./guard.js";
 export {
   BUDGET_LINE,
@@ -43,7 +44,14 @@ export {
 } from "./lines.js";
 export { DEFAULT_MODEL, modelSettings, type ModelSettings } from "./model.js";
 export { VOICE_RULES, systemPrompt, type PromptParts } from "./prompt.js";
-export { LAST_TOOL_ROUND_NOTE, MAX_ROUNDS, MAX_TOOL_ROUNDS, TOOL_ROUNDS_LINE } from "./rounds.js";
+export {
+  LAST_TOOL_ROUND_NOTE,
+  MAX_OWNER_WORDS_CHARS,
+  MAX_ROUNDS,
+  MAX_TOOL_ROUNDS,
+  TOOL_ROUNDS_LINE,
+  ownerWordsOf,
+} from "./rounds.js";
 export { createResponsesWriter, type ResponsesWriter } from "./stream.js";
 export { MAX_LINE_CHARS, lineKey } from "./transcript.js";
 export {

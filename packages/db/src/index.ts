@@ -278,6 +278,7 @@ export const {
   moveSessionWorkspaces,
 } = spaceFns(sessions);
 export type {
+  CallSessionRow,
   SessionCreate,
   SessionPatch,
   SessionWorkspacePatch,
@@ -288,6 +289,7 @@ export type {
 export const {
   appendMessage,
   getMessage,
+  getMessageByKey,
   listSessionMessages,
   listQueuedMessages,
   settleQueuedMessage,

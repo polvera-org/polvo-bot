@@ -28,8 +28,9 @@ function CardBody({ card }: { card: CallCard }) {
   if (card.kind === "page") return <Markdown topHeading={2}>{card.markdown}</Markdown>;
   return (
     <ul className="call-sources" role="list">
-      {card.sources.map((s) => (
-        <li key={s.url} className="call-source">
+      {card.sources.map((s, i) => (
+        // The model may list one URL twice: the position keeps the keys apart.
+        <li key={`${i}:${s.url}`} className="call-source">
           <span className="call-source__host polvo-label">{hostOf(s.url)}</span>
           <a
             className="polvo-link call-source__title"

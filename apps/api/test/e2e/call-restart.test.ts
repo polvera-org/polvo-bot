@@ -3,13 +3,15 @@
 // the last process left open (at its last line) and writes up every call without its transcript
 // message, as a hang-up would (`call-write-up.ts`): the transcript in the call, the card in the
 // chat the call came from (kept in the session's origin), else the agent's main chat; a call
-// nobody spoke in is deleted. The restart is `stop()` then `startStack()` over the same database
+// nobody spoke in is deleted. A write-up that failed between its two posts (the card in the chat,
+// then the transcript in the call) is finished too, with the card still posted once. The restart is `stop()` then `startStack()` over the same database
 // and data directory; the calls are made through the engine, as the routes and the talker do, so
 // the stopping process holds none of them live and writes none of them up (a crash).
 import { getSession, getSpace, listSessionMessages } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { writeUpCall } from "../../src/call-write-up.js";
 import { spaceRefOf } from "../../src/spaces.js";
 import { Client, SKIP_MESSAGE, dbReachable, removeDir, setupOwner, startStack, tempDir, throwawayDb } from "./support/stack.js";
 import type { Stack } from "./support/stack.js";
@@ -67,6 +69,25 @@ describe.skipIf(!reachable)("calls across a restart", () => {
     await say(failed, 0, "owner", "Remember the dentist");
     await sessions().endCall(space, failed);
     expect((await getSession(space, spoke))!.endedAt).toBeNull();
+    // A call whose write-up posted the card, then failed before the call's transcript (the
+    // database blinked), and the hang-up ended the session as `endLive` does.
+    const halfway = (await sessions().createCall(space, { agentId, userId: owner.userId })).sessionId;
+    await say(halfway, 0, "owner", "Water the plants");
+    const live = sessions();
+    const realPost = live.post.bind(live);
+    const post = vi.spyOn(live, "post").mockImplementation((sp, sessionId, msg) =>
+      sessionId === halfway ? Promise.reject(new Error("the database blinked")) : realPost(sp, sessionId, msg),
+    );
+    try {
+      const e = { space, callId: halfway, agentId, userId: owner.userId, threadId: null };
+      await expect(writeUpCall(stack.composed.deps, e, new Date())).rejects.toThrow("the database blinked");
+    } finally {
+      post.mockRestore();
+    }
+    await sessions().endCall(space, halfway);
+    const mainBefore = await sessions().agentThread(space, agentId);
+    expect(await cardsIn(mainBefore.sessionId, halfway)).toHaveLength(1);
+    expect((await sessions().getCall(space, halfway))!.messages.at(-1)!.idempotencyKey).not.toBe(`call:${halfway}:transcript`);
 
     await restart();
 
@@ -95,10 +116,16 @@ describe.skipIf(!reachable)("calls across a restart", () => {
     expect(f.messages.at(-1)!.idempotencyKey).toBe(`call:${failed}:transcript`);
     expect(await cardsIn(main.sessionId, failed)).toHaveLength(1);
 
+    // The write-up that failed half way: its transcript now, its card still once.
+    const h = (await sessions().getCall(space, halfway))!;
+    expect(h.messages.at(-1)!.idempotencyKey).toBe(`call:${halfway}:transcript`);
+    expect(await cardsIn(main.sessionId, halfway)).toHaveLength(1);
+
     // Another restart writes nothing twice.
     await restart();
     expect(await cardsIn(chat.sessionId, spoke)).toHaveLength(1);
     expect(await cardsIn(main.sessionId, failed)).toHaveLength(1);
+    expect(await cardsIn(main.sessionId, halfway)).toHaveLength(1);
     expect((await sessions().getCall(space, spoke))!.messages).toHaveLength(3);
   });
 });

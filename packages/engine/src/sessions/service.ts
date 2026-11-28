@@ -13,7 +13,7 @@ import {
   listCallSessionsWithout,
   readCallSession,
 } from "@polvo/db";
-import type { CallDetail, Session } from "@polvo/db";
+import type { CallDetail, CallSessionRow, Session } from "@polvo/db";
 
 import { EngineError, pausedError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
@@ -25,14 +25,16 @@ export interface CallListQuery {
   agentId?: string;
   /** Only calls that began before this. */
   before?: Date;
+  /** With `before`: the previous page's last call, so one begun in the same millisecond is not lost. */
+  beforeId?: string;
   /** Default 50. */
   limit?: number;
 }
 
 /** Voice calls as the API's calls routes read and delete them (voice design 7). */
 export interface EngineCalls {
-  /** The space's call sessions, newest first. */
-  listCalls(space: SpaceRef, q?: CallListQuery): Promise<Session[]>;
+  /** The space's call sessions, newest first, each with its first line and task count. */
+  listCalls(space: SpaceRef, q?: CallListQuery): Promise<CallSessionRow[]>;
   /** One call with its transcript and the sessions handed off from it, each with its latest run. Null: no such call. */
   getCall(space: SpaceRef, sessionId: string): Promise<CallDetail | null>;
   /** `EngineThreads.deleteCall`: the call and the sessions under it. Throws `not_found`, `busy`. */
@@ -44,10 +46,13 @@ export interface EngineCalls {
    */
   endOpenCalls(space: SpaceRef): Promise<string[]>;
   /**
-   * Call sessions none of whose messages has an idempotency key like `keyLike` (SQL `LIKE`),
+   * Call sessions active since `activeSince` with no message keyed `<keyPrefix><id><keySuffix>`,
    * oldest first. The API finds the calls its hang-up never wrote up with it.
    */
-  callsWithout(space: SpaceRef, keyLike: string): Promise<Session[]>;
+  callsWithout(
+    space: SpaceRef,
+    o: { keyPrefix: string; keySuffix: string; activeSince: Date },
+  ): Promise<Session[]>;
 }
 
 export type EngineSessions = SessionService &
@@ -150,7 +155,7 @@ export function createSessions(d: {
         d.events.emit("session.changed", { spaceId: space.id, sessionId: s.id, threadId: null });
       return ended.map((s) => s.id);
     },
-    callsWithout: (space, keyLike) => listCallSessionsWithout(space, keyLike),
+    callsWithout: (space, o) => listCallSessionsWithout(space, o),
     listCalls: (space, q = {}) => listCallSessions(space, q),
     getCall: (space, sessionId) => readCallSession(space, sessionId),
     deleteCall: (space, sessionId, o) => threads.deleteCall(space, sessionId, o),

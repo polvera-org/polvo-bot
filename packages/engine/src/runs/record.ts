@@ -16,8 +16,19 @@ export const RECORD_ITEM_MAX = 1500;
 export const RECORD_MAX = 32_000;
 
 export type RecordMessage = Pick<Message, "seq" | "authorKind" | "text" | "status" | "runId"> &
-  Partial<Pick<Message, "authorRef">>;
+  Partial<Pick<Message, "authorRef" | "card">>;
 export type RecordRun = Pick<Run, "id" | "seq" | "status" | "endReason" | "turns" | "report">;
+
+/**
+ * What the record says for a message with a `call` card (a call's transcript in the chat): the
+ * transcript reaches the agent once, carried in front of the owner's next message (`carried.ts`),
+ * so the record does not repeat it, nor label the owner's speech as the agent's words.
+ */
+export const CALL_RECORD_LINE =
+  "(A voice call with the owner. Its transcript reaches you once, with the owner's first message after it, and is not repeated here.)";
+
+const isCallCard = (card: unknown) =>
+  !!card && typeof card === "object" && (card as { kind?: unknown }).kind === "call";
 
 const LABEL: Record<string, string> = {
   owner: "Owner",
@@ -57,6 +68,10 @@ export function recordItems(p: {
         : m.authorKind === "agent"
           ? agentLabel(m.authorRef ?? null, p.agentNames)
           : null);
+    if (isCallCard(m.card)) {
+      items.push({ seq: m.seq, line: CALL_RECORD_LINE });
+      continue;
+    }
     if (!label || !flat(m.text)) continue;
     items.push({ seq: m.seq, line: item(`${label}: ${m.text.trim()}`) });
   }

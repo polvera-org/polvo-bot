@@ -87,6 +87,12 @@ export async function getMessage(db: Db, id: string): Promise<Message | null> {
   return row ? messageRow(row, db.kind) : null;
 }
 
+/** The message with this idempotency key (unique per space), or null. */
+export async function getMessageByKey(db: Db, key: string): Promise<Message | null> {
+  const row = await db.one(sql`SELECT * FROM messages WHERE idempotency_key = ${key}`);
+  return row ? messageRow(row, db.kind) : null;
+}
+
 /** One session's messages in transcript order. */
 export async function listSessionMessages(db: Db, sessionId: string): Promise<Message[]> {
   const rows = await db.all(

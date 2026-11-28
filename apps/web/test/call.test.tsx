@@ -322,6 +322,20 @@ describe("during a call", () => {
     );
     expect(screen.queryByText("Bad")).toBeNull();
 
+    // One URL listed twice: both rows show (their keys are apart).
+    act(() => {
+      tools.show_sources!({
+        title: "Twice",
+        sources: [
+          { title: "Same A", url: "https://example.com/same" },
+          { title: "Same B", url: "https://example.com/same" },
+        ],
+      });
+    });
+    expect(screen.getByRole("link", { name: "Same A" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Same B" })).toBeInTheDocument();
+    await user().click(screen.getByRole("button", { name: "Close Twice" }));
+
     await user().click(screen.getByRole("tab", { name: "Plan" }));
     expect(screen.getByRole("tab", { name: "Plan" })).toHaveAttribute("aria-selected", "true");
 

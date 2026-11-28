@@ -43,6 +43,7 @@ export {
   TOO_MANY_LINE,
   TOO_MANY_RUNNING_LINE,
   createHandOff,
+  handOffPrompt,
   startedLine,
 } from "./hand-off.js";
 export { secretNameOf } from "./keys.js";
@@ -66,6 +67,7 @@ export {
   LOST_LINE,
   MAX_INPUT_CHARS,
   MAX_LINE_CHARS,
+  MAX_OWNER_WORDS_CHARS,
   MAX_READ_CALLS_PER_CALL,
   MAX_READ_TOOLS,
   MAX_ROUNDS,
@@ -86,6 +88,7 @@ export {
   VOICE_RULES,
   capMessages,
   lineKey,
+  ownerWordsOf,
   screenClientTools,
   systemPrompt,
   turnKeyOf,

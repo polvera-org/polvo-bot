@@ -241,6 +241,7 @@ describe("the talker", () => {
     expect(asked[0]![1]).toMatchObject({
       title: "Espresso research",
       brief: "Best machines under 500",
+      ownerWords: "Research espresso machines",
       turnKey: expect.stringMatching(/^[0-9a-f]{16}$/) as unknown,
     });
     expect(fake.calls[1]!.messages).toContainEqual({

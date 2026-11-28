@@ -30,6 +30,7 @@ import {
 } from "../src/repos/sessions.js";
 import { createThread, ensureCurrentSegment } from "../src/repos/threads.js";
 import { createWorkspace } from "../src/repos/workspaces.js";
+import { ts } from "../src/codec.js";
 import { sql } from "../src/sql.js";
 
 const reachable = await postgresReachable();
@@ -124,6 +125,40 @@ describe.skipIf(!reachable)("calls: sessions of kind call", () => {
     expect(older.map((s) => s.id)).toEqual([a1.id]);
   });
 
+  it("pages by start time and id, so calls begun in the same millisecond are not lost at a page edge", async () => {
+    const x = await call(ada.id);
+    const y = await call(ada.id);
+    const same = new Date(Date.now() + 60_000);
+    await withSpaceDb(S, (db) =>
+      db.run(sql`UPDATE sessions SET created_at = ${ts.enc(same, db.kind)} WHERE id IN (${x.id}, ${y.id})`),
+    );
+    const [first] = await withSpaceDb(S, (db) => listCallSessions(db, { agentId: ada.id, limit: 1 }));
+    expect([x.id, y.id]).toContain(first!.id);
+    const next = await withSpaceDb(S, (db) =>
+      listCallSessions(db, { agentId: ada.id, before: first!.createdAt, beforeId: first!.id, limit: 1 }),
+    );
+    expect(next.map((r) => r.id)).toEqual([first!.id === x.id ? y.id : x.id]);
+  });
+
+  it("lists each call with its first line said and its task count, in the one query", async () => {
+    const c = await call(ada.id);
+    const quiet = await call(ada.id);
+    await child(c);
+    await child(c);
+    await withSpaceDb(S, async (db) => {
+      await appendMessage(db, { sessionId: c.id, author: { kind: "system" }, text: "not a line" });
+      await appendMessage(db, { sessionId: c.id, author: { kind: "owner", ref: "u" }, text: "First words", idempotencyKey: `call:${c.id}:line:1` });
+      await appendMessage(db, { sessionId: c.id, author: { kind: "agent", ref: ada.id }, text: "Second", idempotencyKey: `call:${c.id}:line:2` });
+    });
+    // A call with only the hang-up's transcript has no line.
+    await withSpaceDb(S, (db) =>
+      appendMessage(db, { sessionId: quiet.id, author: { kind: "agent", ref: ada.id }, text: "the transcript", idempotencyKey: `call:${quiet.id}:transcript` }),
+    );
+    const rows = await withSpaceDb(S, (db) => listCallSessions(db, { agentId: ada.id }));
+    expect(rows.find((r) => r.id === c.id)).toMatchObject({ firstLine: "First words", taskCount: 2 });
+    expect(rows.find((r) => r.id === quiet.id)).toMatchObject({ firstLine: null, taskCount: 0 });
+  });
+
   it("ends a call once: a second end changes nothing", async () => {
     const c = await call(ada.id);
     const ended = await withSpaceDb(S, (db) => endSession(db, c.id));
@@ -164,21 +199,37 @@ describe.skipIf(!reachable)("calls: sessions of kind call", () => {
     expect(s.endedAt!.getTime()).toBeGreaterThan(spoke.createdAt.getTime());
   });
 
-  it("finds the calls that have no message with a key like the one given, oldest first", async () => {
+  it("finds the calls active since a time that have no message with the key given, oldest first", async () => {
+    const since = new Date(Date.now() - 60_000);
     const without = await call(bob.id);
     const withKey = await call(bob.id);
-    await withSpaceDb(S, (db) =>
-      appendMessage(db, {
+    const old = await call(bob.id);
+    await withSpaceDb(S, async (db) => {
+      await appendMessage(db, {
         sessionId: withKey.id,
         author: { kind: "agent", ref: bob.id },
         text: "the transcript",
         idempotencyKey: `call:${withKey.id}:transcript`,
-      }),
+      });
+      // Another call's key, or a line's, is not this call's transcript.
+      await appendMessage(db, {
+        sessionId: without.id,
+        author: { kind: "owner", ref: "u" },
+        text: "a line",
+        idempotencyKey: `call:${without.id}:line:1`,
+      });
+    });
+    const longAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    await withSpaceDb(S, (db) =>
+      db.run(sql`UPDATE sessions SET last_activity_at = ${ts.enc(longAgo, db.kind)} WHERE id = ${old.id}`),
     );
-    const found = await withSpaceDb(S, (db) => listCallSessionsWithout(db, "call:%:transcript"));
+    const found = await withSpaceDb(S, (db) =>
+      listCallSessionsWithout(db, { keyPrefix: "call:", keySuffix: ":transcript", activeSince: since }),
+    );
     const ids = found.map((x) => x.id);
     expect(ids).toContain(without.id);
     expect(ids).not.toContain(withKey.id);
+    expect(ids).not.toContain(old.id);
     expect(found.every((x) => x.kind === "call")).toBe(true);
     const times = found.map((x) => x.createdAt.getTime());
     expect([...times].sort((a, b) => a - b)).toEqual(times);

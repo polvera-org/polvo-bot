@@ -11,7 +11,8 @@
 //   POST   /api/calls/:id/end     hang-up; a second one changes nothing
 //
 // A call is followed and ended only by the owner who placed it; anyone else gets the same 404 as
-// for a call that does not exist. The transcript is written by the plugin's talker as the call
+// for a call that does not exist. Listing, reading and deleting a call are open to any member of
+// the space, as for chats (any member reads and deletes any chat). The transcript is written by the plugin's talker as the call
 // runs (it hears both sides), not sent by the page. A call the page lost (a closed tab) is ended
 // by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls. However a
 // call ends, `endLive` writes it up once (`call-write-up.ts`): the transcript in the call session and in
@@ -41,7 +42,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
 import { callOriginOf, writeUpCall } from "../../call-write-up.js";
-import { callDetailDto, callSummaryDto } from "../../dto/calls.js";
+import { callDetailDto, callRowDto } from "../../dto/calls.js";
 import { spaceOf, userOf } from "../../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../../http/errors.js";
 import { streamEvents } from "../../http/sse.js";
@@ -72,10 +73,15 @@ const idParam = z.object({ id: z.uuid() });
 const EMPTIED_KEPT = 200;
 
 /** `nextCursor` of the Calls list: the start time of the last call on the page. */
-function parseCallCursor(raw: string): Date {
-  const at = new Date(raw);
-  if (Number.isNaN(at.getTime())) throw invalid("That page cursor is not valid.");
-  return at;
+/** A page cursor: the last call's start and id (`<iso>_<id>`); a bare time is read too. */
+const callCursorOf = (row: { createdAt: Date; id: string }) => `${row.createdAt.toISOString()}_${row.id}`;
+
+function parseCallCursor(raw: string): { before: Date; beforeId?: string } {
+  const [time = "", id] = raw.split("_");
+  const at = new Date(time);
+  if (Number.isNaN(at.getTime()) || (id !== undefined && !z.uuid().safeParse(id).success))
+    throw invalid("That page cursor is not valid.");
+  return id ? { before: at, beforeId: id } : { before: at };
 }
 
 const callRefusal = (reason: CallRefusal, message: string): ApiError => conflict(message, { reason });
@@ -353,20 +359,16 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/api/calls", { schema: { querystring: callListQuery, response: { 200: callListSchema } } }, async (req) => {
     const space = spaceOf(req);
     const q = req.query;
-    const before = q.before !== undefined ? parseCallCursor(q.before) : undefined;
+    const cursor = q.before !== undefined ? parseCallCursor(q.before) : undefined;
     const rows = await deps.engine.sessions.listCalls(space, {
       limit: q.limit + 1,
       ...(q.agentId ? { agentId: q.agentId } : {}),
-      ...(before ? { before } : {}),
+      ...cursor,
     });
     const page = rows.slice(0, q.limit);
-    const items: CallSummary[] = [];
-    for (const row of page) {
-      const d = await deps.engine.sessions.getCall(space, row.id);
-      if (d) items.push(callSummaryDto(d, { live: live.get(row.id) !== null }));
-    }
+    const items: CallSummary[] = page.map((row) => callRowDto(row, { live: live.get(row.id) !== null }));
     const last = page.at(-1);
-    return { items, nextCursor: rows.length > q.limit && last ? last.createdAt.toISOString() : null };
+    return { items, nextCursor: rows.length > q.limit && last ? callCursorOf(last) : null };
   });
 
   app.get("/api/calls/:id", { schema: { params: idParam, response: { 200: callDetailSchema } } }, async (req) => {

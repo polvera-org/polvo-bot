@@ -53,11 +53,15 @@ export interface ToolPipelineDeps {
   allowedTools?: (space: SpaceRef, agentId: string) => Promise<string[] | null>;
 }
 
-/** A tool call from a voice call's talker (`invokeForCall`): the agent on the call, and its session. */
+/**
+ * A tool call from a voice call's talker (`invokeForCall`): the agent on the call, its session, and
+ * the user the plugin says placed it (checked against the session's origin).
+ */
 export interface CallVia {
   kind: "call";
   agentId: string;
   callSessionId: string;
+  userId: string;
 }
 
 /** One call as the pipeline receives it, from an automation (`invoke`) or a run (`invokeForRun`). */

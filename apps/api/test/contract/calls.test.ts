@@ -515,7 +515,7 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
   const fastModel = createFakeFastModel({
     reply(req) {
       const note = req.messages.findLast((msg) => msg.role === "system")?.content ?? "";
-      const result = /Result:\n([^\n]+)/.exec(note)?.[1];
+      const result = /<handoff-result-[0-9a-f]+>\n([^\n]+)/.exec(note)?.[1];
       return { text: result ? `It is back: ${result}` : "Still with you." };
     },
   });
@@ -571,6 +571,9 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
     });
     expect(child.run).toMatchObject({ origin: "owner", harness: "claude" });
     expect(m.fake!.runs.at(-1)!.prompt).toContain("Count the open invoices");
+    // Marked as the voice model's brief, with the owner's own words beside it (SF-4).
+    expect(m.fake!.runs.at(-1)!.prompt).toContain("Handed off from a voice call.");
+    expect(m.fake!.runs.at(-1)!.prompt).toContain("«Can you count the open invoices?»");
 
     // The page heard it start and finish.
     await vi.waitFor(() =>
@@ -859,6 +862,8 @@ describe.skipIf(!reachable)("calls contract: the hang-up's write-up and the Call
     const other = agentSchema.parse(await agents.createAgent({ name: "Other", job: "Nobody calls" }));
     expect(callListSchema.parse(await web.listCalls({ agentId: other.id })).items).toEqual([]);
     expect((await refusal(web.listCalls({ before: "not a date" }))).status).toBe(400);
+    expect((await refusal(web.listCalls({ before: `${new Date().toISOString()}_not-an-id` }))).status).toBe(400);
+    expect(page1.nextCursor).toBe(`${page1.items[0]!.startedAt}_${b.callId}`);
 
     const one = callDetailSchema.parse(await web.getCall(a.callId));
     expect(one.lines.map((l) => [l.speaker, l.text])).toEqual([

@@ -10,16 +10,24 @@
 // The card's `carried` is the only record: "uncarried call cards in this chat, oldest first". A
 // call deleted since is not carried (its card stays, marked gone on the screen). A long call is
 // capped per call, the oldest lines dropped first with a note saying so.
+//
+// Only the host's own card is trusted, and none of its text: any plugin or tool may post a message
+// with a `call` card. So a card is carried only when it is the host's card message for that call
+// (key `call:<id>:card`) and names a call session of the chat's own agent, and what is carried is
+// that call session's own transcript message (key `call:<id>:transcript`), never the chat
+// message's text. A card whose call has no transcript yet (a write-up that failed half way) waits
+// for the start-up write-up to post it.
 import type { SpaceRef } from "@polvo/kernel";
-import { getSession, listUncarriedCallMessages, setMessageCard } from "@polvo/db";
+import { getMessageByKey, getSession, getThread, listUncarriedCallMessages, setMessageCard } from "@polvo/db";
 
 import { dataBlock } from "./record.js";
 
 /** The longest transcript of one call carried to the agent, in characters. */
 export const MAX_CARRIED_CALL_CHARS = 12_000;
 
-/** The message text's lead-in, left out of what is carried: the block says what it is. */
-const LEAD_IN = "Call transcript:";
+/** The host's keys for a call's card in the chat and its transcript in the call session. */
+const cardKey = (callId: string) => `call:${callId}:card`;
+const transcriptKey = (callId: string) => `call:${callId}:transcript`;
 
 /** The transcripts a run carries, and the messages whose cards are marked carried once it starts. */
 export interface CarriedCalls {
@@ -92,12 +100,16 @@ function callCardOf(card: unknown): (Record<string, unknown> & { callSessionId: 
 export async function loadCarriedCalls(space: SpaceRef, threadId: string): Promise<CarriedCalls | null> {
   const messages: CarriedCalls["messages"] = [];
   const transcripts: string[] = [];
+  let agentId: string | null | undefined;
   for (const m of await listUncarriedCallMessages(space, threadId)) {
     const card = callCardOf(m.card);
-    if (!card) continue;
-    // Deleted since it was posted: not carried.
-    if (!(await getSession(space, card.callSessionId))) continue;
-    const text = m.text.startsWith(LEAD_IN) ? m.text.slice(LEAD_IN.length).trim() : m.text.trim();
+    if (!card || m.idempotencyKey !== cardKey(card.callSessionId)) continue;
+    agentId ??= (await getThread(space, threadId))?.agentId ?? null;
+    // Deleted since it was posted, or not a call of this chat's agent: not carried.
+    const call = await getSession(space, card.callSessionId);
+    if (!call || call.kind !== "call" || !agentId || call.agentId !== agentId) continue;
+    const transcript = await getMessageByKey(space, transcriptKey(call.id));
+    const text = transcript?.sessionId === call.id ? transcript.text.trim() : "";
     if (!text) continue;
     messages.push({ id: m.id, card });
     transcripts.push(capTranscript(text));
