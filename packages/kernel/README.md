@@ -525,7 +525,7 @@ The seams between packages. The engine provides them; everyone else consumes the
 | --- | --- | --- |
 | `Runs` | `RunService` | `start`, `wait` (null = still running), `cancel` |
 | `Tools` | `ToolInvoker` | `invoke`: the only way a tool runs. For a voice call's talker: `readToolsFor(space, agentId)` (the agent's granted `read` tools, as model tools) and `invokeForCall(space, { tool, input, userId, agentId, callSessionId, idempotencyKey? })` (the agent's own grants, `read` only, origin the owner, no approval: what would need one is refused; an audit row and spend `voice` per call) |
-| `Approvals` | `ApprovalService` | `request`, `get`, `decide` (first decision wins), `wait` |
+| `Approvals` | `ApprovalService` | `request`, `get`, `decide` (first decision wins), `wait`. An `Approval` carries `runId` (the run that asked) and read-only `rootRunId` (the top of that run's chain: itself when nobody delegated to it), so a voice call can match approvals from runs its hand-off started in turn |
 | `Sessions` | `SessionService` | `post`, `routineThread`, `agentThread`, `startSegment`; for voice calls `createCall(space, { agentId, userId, threadId? })` (a session of kind `call`, harness label `CALL_HARNESS` = `polvo-voice`, outside any thread, origin the owner; no run starts in it) and `endCall` (sets its end; a second call changes nothing) |
 | `Budget` | `BudgetService` | `check`, `record` (an entry may name the `agentId` whose week it counts toward) |
 | `Intake` | `ChannelIntake` | `receive` (channel plugins), `listen` (triggers) |
