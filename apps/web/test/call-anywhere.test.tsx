@@ -383,7 +383,13 @@ describe("a message sent while the call is written up", () => {
   it("waits at most WRITE_UP_WAIT_MS, then sends anyway", async () => {
     vi.useFakeTimers();
     try {
-      const onSend = vi.fn((_text: string, _ids: string[]) => Promise.resolve());
+      const onSend = vi.fn(() => Promise.resolve());
+      /** Time passes, and the promises it settles run. */
+      const pass = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+          for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        });
       render(
         <ToastProvider>
           <Composer
@@ -412,14 +418,10 @@ describe("a message sent while the call is written up", () => {
         target: { value: "Go ahead." },
       });
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(WRITE_UP_WAIT_MS - 1);
-      });
+      await pass(WRITE_UP_WAIT_MS - 1);
       expect(onSend).not.toHaveBeenCalled();
       expect(screen.getByTestId("writing-up")).toHaveTextContent("Writing up the call…");
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1);
-      });
+      await pass(1);
       expect(onSend).toHaveBeenCalledWith("Go ahead.", []);
       expect(screen.queryByTestId("writing-up")).toBeNull();
     } finally {
