@@ -7,7 +7,8 @@ import { expect, vi } from "vitest";
 import type { CallVoiceError, CallVoiceLink, CallVoiceStart } from "../src/api/calls";
 import { setMockCallVoice } from "../src/mock/domains/calls";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
-import { renderApp } from "./helpers";
+import type { MockServer } from "../src/mock";
+import { renderApp, type MountedApp } from "./helpers";
 
 export const THREAD = threadOf(AGENT.caciShop);
 export const CALL_PATH = `/call/${AGENT.caciShop}?thread=${THREAD}`;
@@ -61,13 +62,16 @@ export const sent = (requests: Requests, method: string, part: string) =>
 /** The hang-ups the app sent. */
 export const ends = (app: { requests: Requests }) => sent(app.requests, "POST", "/end");
 
+/** The app on a call: the mounted app, its mock server and a spy on every request it made. */
+export type CallApp = MountedApp & { server: MockServer; requests: Requests };
+
 /** Opens the call screen and waits until the voice was asked to join. */
 export async function openCall(
   voice: Voice,
   path = CALL_PATH,
   spaceId = SPACE.caci,
   viewport?: "phone",
-) {
+): Promise<CallApp> {
   const app = renderApp(path, viewport ? { spaceId, viewport } : { spaceId });
   const requests = vi.spyOn(app.server, "fetch");
   await waitFor(() => expect(voice.start).not.toBeNull());
