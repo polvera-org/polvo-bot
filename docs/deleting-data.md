@@ -55,5 +55,5 @@ What is never touched:
   remotes and anything already pushed, published copies you downloaded.
 - `apps/api/.env` and the Postgres container.
 - Anything on your ElevenLabs account from the Voice calls plugin: the `Polvo: <name>` agents, the
-  `polvo_voice_key_<key id>` secret and ElevenLabs' own record of your calls. Delete them on
+  `polvo_voice_key_<key id>` secret, and whatever ElevenLabs keeps of your calls. Delete them on
   ElevenLabs. ([voice.md](voice.md))
