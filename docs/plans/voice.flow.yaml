@@ -262,11 +262,19 @@ steps:
     artifacts: ["apps/web/src/routes/call/**", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts"]
     status: todo
 
+  - id: call-web-key
+    phase: implement
+    agent: ada
+    title: "Web search on a call uses a search key granted to that agent, as a run does"
+    depends_on: ["key-check"]
+    artifacts: ["packages/web-tools/src/**", "packages/engine/src/tools/**", "apps/api/src/web-keys.ts"]
+    status: doing
+
   - id: review-2
     phase: verify
     agent: nebula
     title: "Review of round 2 against the owner's requests"
-    depends_on: ["key-check", "call-summary", "screen-context-web"]
+    depends_on: ["key-check", "call-summary", "screen-context-web", "call-web-key"]
     artifacts: ["docs/plans/voice.review.md"]
     status: todo
 
@@ -274,7 +282,7 @@ steps:
     phase: verify
     agent: nova
     title: "Round 2 in a browser (mock), light and dark; then deployed for the owner's own call"
-    depends_on: ["key-check", "call-summary", "screen-context-web"]
+    depends_on: ["key-check", "call-summary", "screen-context-web", "call-web-key"]
     artifacts: []
     status: todo
 
