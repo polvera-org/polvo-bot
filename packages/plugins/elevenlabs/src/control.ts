@@ -18,7 +18,16 @@ import { ensureAgent, removeAgent, type EnsuredAgent } from "./agents.js";
 import { callsLock, callsOn, reachedLine } from "./check.js";
 import type { ElevenLabsVoice } from "./client.js";
 import { ElevenLabsError } from "./errors.js";
-import { agentKeyReady, fastModelStatus, hasApiKey, scopeOf, withApi, type LiveCall, type PluginState } from "./scope.js";
+import {
+  agentKeyReady,
+  fastModelStatus,
+  hasApiKey,
+  scopeOf,
+  withApi,
+  type CallContext,
+  type LiveCall,
+  type PluginState,
+} from "./scope.js";
 import { DATA, readCheck, readKey, readReachedAt, readSecret } from "./store.js";
 import { settleTranscript } from "./talker/call.js";
 import {
@@ -77,13 +86,14 @@ export interface ElevenLabsControlService extends VoiceControlService {
   status(space: SpaceRef): Promise<VoiceStatus>;
   /**
    * A call is live: the voice route answers for its conversation id. A second register replaces it
-   * (the first ends). `chatSummary`: a summary of the chat the call starts from, for the prompt.
+   * (the first ends). `chatSummary`: a summary of the chat the call starts from, for the prompt;
+   * `memory`, `team` and `recentChat` (`CallContext`) are for the prompt too.
    * With `sessionId` and `userId` the talker writes each finished line into that call session
    * (`src/talker/transcript.ts`): the owner's as ElevenLabs hands them over, the agent's as spoken.
    */
   registerCall(
     space: SpaceRef,
-    call: {
+    call: CallContext & {
       conversationId: string;
       agentId: string;
       startedAt?: Date;
@@ -238,6 +248,9 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
         agentId: call.agentId,
         startedAt: call.startedAt ?? now(),
         chatSummary: call.chatSummary ?? "",
+        memory: call.memory ?? null,
+        team: call.team ?? [],
+        recentChat: call.recentChat ?? [],
         sessionId: call.sessionId && call.userId ? call.sessionId : null,
         userId: call.sessionId && call.userId ? call.userId : null,
         lastTurnAt: null,

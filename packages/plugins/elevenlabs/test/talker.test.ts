@@ -24,6 +24,7 @@ import {
   TALKER_TOOLS,
   VOICE_RULES,
   screenBlock,
+  type CallContext,
   type CallRef,
   type HandOffRequest,
 } from "../src/index.js";
@@ -57,6 +58,7 @@ async function live(
     fake?: FakeFastModel;
     handOff?: (c: CallRef, r: HandOffRequest) => Promise<string>;
     chatSummary?: string;
+    context?: CallContext;
     config?: Record<string, unknown>;
   } = {},
 ) {
@@ -70,6 +72,7 @@ async function live(
     conversationId: CONV,
     agentId: "agent-1",
     ...(o.chatSummary ? { chatSummary: o.chatSummary } : {}),
+    ...o.context,
   });
   return { fake, signals: rec.signals };
 }
@@ -494,6 +497,37 @@ describe("the prompt", () => {
     expect(prompt).not.toContain("Nicolas");
     expect(JSON.stringify(fake.calls)).not.toContain(env.apiKey);
   });
+
+  it("carries the memory, the team and the chat's last messages given at registerCall, masked and fenced", async () => {
+    const secret = "sk-test-not-a-real-secret-9876543210";
+    const { fake } = await live({
+      chatSummary: "We were planning the launch.",
+      context: {
+        memory: { text: `# Memory\n- the owner drinks tea\n- token ${secret}\n`, cut: false },
+        team: [{ name: "Scout", description: "Finds things on the web" }],
+        recentChat: [
+          { from: "owner", text: "Can you book Porto?" },
+          { from: "agent", text: `Booked, ref ${secret}.` },
+        ],
+      },
+    });
+    env.host.fakes.redact.addSecret(secret);
+    env.agents.set("agent-1", { id: "agent-1", name: "Ori", voiceId: null });
+    fake.push({ text: "Hi." });
+    await conversation(env, CONV).say("Hi");
+    const prompt = String(fake.calls[0]!.messages[0]!.content);
+    expect(prompt).toContain("- the owner drinks tea");
+    expect(prompt).toContain("- Scout: Finds things on the web");
+    expect(prompt).toContain("Owner: Can you book Porto?");
+    expect(prompt).toMatch(/Ori: Booked, ref .+\./);
+    expect(prompt).not.toContain(secret);
+    // In this order, after the rules and who the agent is.
+    const at = (s: string) => prompt.indexOf(s);
+    expect(at("# Who you are")).toBeLessThan(at("# Your memory"));
+    expect(at("# Your memory")).toBeLessThan(at("# Your team"));
+    expect(at("# Your team")).toBeLessThan(at("We were planning the launch."));
+    expect(at("We were planning the launch.")).toBeLessThan(at("Owner: Can you book Porto?"));
+  });
 });
 
 describe("the call", () => {
@@ -659,7 +693,18 @@ describe("the owner's screen", () => {
   it("the call keeps the last report and drops it when it ends; a late report is not kept", () => {
     const call = createCallState(
       { id: "space-1", slug: "space-1" } as SpaceRef,
-      { conversationId: CONV, agentId: "agent-1", startedAt: new Date(), chatSummary: "", sessionId: null, userId: null, lastTurnAt: null },
+      {
+        conversationId: CONV,
+        agentId: "agent-1",
+        startedAt: new Date(),
+        chatSummary: "",
+        memory: null,
+        team: [],
+        recentChat: [],
+        sessionId: null,
+        userId: null,
+        lastTurnAt: null,
+      },
     );
     expect(call.screen).toBeNull();
     reportScreen(call, screen());
