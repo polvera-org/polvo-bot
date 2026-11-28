@@ -231,46 +231,34 @@
   color: var(--polvo-text-muted);
 }
 
-/* Work handed off: a quiet list, each line followed by the agents it handed its work on to. */
-.call-handoffs {
-  display: grid;
-  gap: var(--polvo-space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.call-task {
-  display: flex;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  font-size: var(--polvo-text-sm);
-}
-.call-task__title {
-  color: var(--polvo-text);
-}
-.call-handoffs__group {
-  display: grid;
-  gap: var(--polvo-space-1);
-  min-width: 0;
-}
-
-/* Who a hand-off's work was handed on to: the shared helper rows (HelperRow), set in under its
-   line by the same step the chat sets them in from the answer. A finished one leaves after a minute
-   of being seen; the transcript keeps it. */
-.call-delegates {
+/* The agents at work on this call: one flat list of the shared helper rows (HelperRow), each
+   hand-off's own row and then its delegates', all at the same left edge as the transcript, no
+   indent (the chat sets them in; the call does not). The notes centre what they hold (the approval
+   card), so the list stretches itself to the column instead of shrinking to its rows. A finished
+   row leaves after a minute of being seen; the transcript keeps a delegate's. */
+.call-rows {
+  align-self: stretch;
   display: grid;
   gap: var(--polvo-space-1);
   min-width: 0;
   margin: 0;
   padding: 0;
-  padding-inline-start: var(--polvo-space-4);
   list-style: none;
 }
-.call-delegates > li {
+.call-rows > li {
   min-width: 0;
 }
+/* A row on the call screen (the live area and the transcript): the room it has up to 28rem, a
+   share of the column on a phone, never shrunk to its words; the name keeps its width, the line
+   takes the rest and is cut to fit, the caret stays at the right edge. */
 .call-screen .helper-row {
   --helper-work-max: 14rem;
+  max-width: min(28rem, 100%);
+}
+@media (max-width: 767px) {
+  .call-screen .helper-row {
+    max-width: 92%;
+  }
 }
 
 /* What the agent put on screen: the main room while it is open. One card, or tabs over several;

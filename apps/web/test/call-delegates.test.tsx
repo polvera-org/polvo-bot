@@ -296,6 +296,49 @@ describe("a finished row in the live area", () => {
   });
 });
 
+describe("a finished hand-off's own row in the live area", () => {
+  it("leaves after a minute of being seen once its task is done or failed; a running one never does", () => {
+    const call = fakeCall(running("run-1", "run-2"));
+    const t = new CallDelegates(call);
+    t.setSeen(true);
+    expect(t.gone().size).toBe(0);
+    call.set({ tasks: [...done("run-1"), ...running("run-2")] });
+    vi.advanceTimersByTime(DELEGATE_SEEN_MS - 1);
+    expect([...t.gone()]).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect([...t.gone()]).toEqual(["run-1"]);
+    vi.advanceTimersByTime(10 * DELEGATE_SEEN_MS);
+    expect([...t.gone()]).toEqual(["run-1"]);
+    // Failed counts as finished too; a second update of the same state starts no new clock.
+    call.set({ tasks: [...done("run-1"), { id: "run-2", title: "run-2", state: "failed" }] });
+    call.set({ tasks: [...done("run-1"), { id: "run-2", title: "run-2 again", state: "failed" }] });
+    vi.advanceTimersByTime(DELEGATE_SEEN_MS);
+    expect([...t.gone()].sort()).toEqual(["run-1", "run-2"]);
+  });
+
+  it("time not seen does not count, and a hand-off first seen finished gets its full minute", () => {
+    const t = new CallDelegates(fakeCall(done("run-1")));
+    vi.advanceTimersByTime(5 * DELEGATE_SEEN_MS);
+    expect(t.gone().size).toBe(0);
+    t.setSeen(true);
+    vi.advanceTimersByTime(DELEGATE_SEEN_MS - 1);
+    expect(t.gone().size).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(t.gone().has("run-1")).toBe(true);
+  });
+
+  it("the hook hands the screen which hand-offs' rows are gone", () => {
+    const call = fakeCall(running("run-1"));
+    const { result, unmount } = renderHook(() => useCallDelegates(call));
+    act(() => call.set({ tasks: done("run-1") }));
+    act(() => {
+      vi.advanceTimersByTime(DELEGATE_SEEN_MS);
+    });
+    expect([...result.current.gone]).toEqual(["run-1"]);
+    unmount();
+  });
+});
+
 describe("the call ending", () => {
   it("stops every run feed, and no wait follows one again; the rows stay", () => {
     const call = fakeCall(running("run-1", "run-2", "run-3"));

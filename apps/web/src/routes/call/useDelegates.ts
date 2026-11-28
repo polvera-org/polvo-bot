@@ -49,8 +49,9 @@ const MAX_LOST_RETRY_MS = 60_000;
  */
 export const FINISH_GRACE_MS = 10_000;
 /**
- * How long a finished delegate stays in the live area while the owner sees it (the call screen in
- * front, the tab visible). Time away does not count; it then lives on in the transcript.
+ * How long a finished delegate, or a finished hand-off, stays in the live area while the owner sees
+ * it (the call screen in front, the tab visible). Time away does not count; a delegate then lives
+ * on in the transcript.
  */
 export const DELEGATE_SEEN_MS = 60_000;
 
@@ -61,6 +62,10 @@ export interface DelegatesCall {
 }
 
 const isOpen = (s: CallDelegateState) => s === "running" || s === "queued";
+
+/** The id a hand-off's own row goes by for `hold` and its clock, apart from its delegates' ids. */
+const HAND_OFF = "handoff:";
+const handOffKey = (runId: string) => `${HAND_OFF}${runId}`;
 
 /** A finished delegate's time in the live area: what is left of it, and since when it runs. */
 interface Clock {
@@ -78,7 +83,8 @@ interface Clock {
  * (`lost`: a server restart, a laptop asleep) keeps its rows and is followed again from the first
  * event after a wait, while its task still runs; the replay merges by delegation id. A finished
  * delegate leaves the live area after `DELEGATE_SEEN_MS` of being seen (`setSeen`), not while it is
- * held (`hold`: open, or focus inside). Everything stops when the call is over; the rows stay, in
+ * held (`hold`: open, or focus inside). A hand-off's own row does the same once its task is done or
+ * failed (`gone`; held by `handOffKey`). Everything stops when the call is over; the rows stay, in
  * the transcript only, and what was still open is stopped.
  */
 export class CallDelegates {
@@ -93,6 +99,10 @@ export class CallDelegates {
   /** Finished delegates whose time in the live area is up, and those held there. */
   private readonly due = new Set<string>();
   private readonly held = new Set<string>();
+  /** Each hand-off's state as last seen, so a finish starts its row's clock once. */
+  private readonly taskStates = new Map<string, string>();
+  /** Hand-offs (by run id) whose row's time in the live area is up. */
+  private goneTasks: ReadonlySet<string> = new Set();
   private readonly listeners = new Set<() => void>();
   private want = new Set<string>();
   private order = "";
@@ -108,6 +118,9 @@ export class CallDelegates {
 
   /** Every delegate, grouped by hand-off in the tasks' order, oldest first in each. */
   readonly snapshot = (): readonly CallDelegate[] => this.list;
+
+  /** The hand-offs (run ids) whose own row has left the live area. */
+  readonly gone = (): ReadonlySet<string> => this.goneTasks;
 
   readonly subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
@@ -203,6 +216,13 @@ export class CallDelegates {
   /** Its time in the live area is up: it goes, unless it is held. */
   private leave(id: string): void {
     if (this.held.has(id)) return;
+    if (id.startsWith(HAND_OFF)) {
+      const runId = id.slice(HAND_OFF.length);
+      if (this.goneTasks.has(runId)) return;
+      this.goneTasks = new Set([...this.goneTasks, runId]);
+      this.publish();
+      return;
+    }
     for (const rows of this.rows.values()) {
       const d = rows.get(id);
       if (!d?.live) continue;
@@ -236,6 +256,13 @@ export class CallDelegates {
       return;
     }
     const order = view.tasks.map((t) => t.id).join("\n");
+    // A hand-off that finished (or is first seen finished): its own row's clock starts.
+    for (const t of view.tasks) {
+      const before = this.taskStates.get(t.id);
+      this.taskStates.set(t.id, t.state);
+      if (t.state !== "running" && (before === undefined || before === "running"))
+        this.startClock(handOffKey(t.id));
+    }
     const want = new Set(view.tasks.filter((t) => t.state === "running").map((t) => t.id));
     this.want = want;
     for (const [runId, stop] of this.subs) {
@@ -340,11 +367,14 @@ export function delegatesOf(call: DelegatesCall): CallDelegates {
 }
 
 /**
- * The call's delegates, for the call screen, which counts as seen while it is mounted and the tab
- * is visible. `hold` keeps a row in the live area while it is open or has focus.
+ * The call's delegates and which hand-offs' own rows are gone, for the call screen, which counts as
+ * seen while it is mounted and the tab is visible. `hold` keeps a row in the live area while it is
+ * open or has focus (a hand-off's row by `handOffKey`).
  */
 export function useCallDelegates(call: DelegatesCall): {
   delegates: readonly CallDelegate[];
+  /** Hand-offs (run ids) whose own row has left the live area. */
+  gone: ReadonlySet<string>;
   hold: (id: string, on: boolean) => void;
 } {
   const tracker = delegatesOf(call);
@@ -354,6 +384,7 @@ export function useCallDelegates(call: DelegatesCall): {
     return () => tracker.setSeen(false);
   }, [tracker, visible]);
   const delegates = useSyncExternalStore(tracker.subscribe, tracker.snapshot);
+  const gone = useSyncExternalStore(tracker.subscribe, tracker.gone);
   const hold = useCallback((id: string, on: boolean) => tracker.hold(id, on), [tracker]);
-  return { delegates, hold };
+  return { delegates, gone, hold };
 }
