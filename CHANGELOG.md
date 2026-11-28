@@ -54,12 +54,24 @@
   (`PUT /api/calls/:id/screen`, 30 a minute per call, 8 KB); kept in the live call's memory only,
   each name redacted and fenced in the talker's prompt.
 - **The agent knows more when a call starts**: the head of its own `MEMORY.md` (up to 6,000
-  characters, with a line saying when it was cut), the agents it may delegate to (up to 20, name
-  and description), and the last messages of the chat you called from (the owner's and the agent's
-  text, at most 8 messages and 4,000 characters, after the chat's summary). Read once at the start,
-  kept in the live call's memory only, each block redacted and fenced as data. It is told memory
-  may be out of date, that it cannot delegate itself, and to hand off what these do not cover. The
-  prompt sent with each turn grows by up to about 17,000 characters, usually far less.
+  characters, with a line saying when it was cut) and the agents it may delegate to (up to 20, name
+  and description). Read once at the start, kept in the live call's memory only, each block
+  redacted and fenced as data. It is told memory may be out of date, that it cannot delegate
+  itself, and to hand off what these do not cover. The prompt sent with each turn grows by up to
+  about 13,000 characters, usually far less.
+- **A call no longer starts from the chat's messages.** The talker used to be given the chat's
+  summary and last messages, and opened calls by talking about them even when the owner asked
+  something else. Now it gets neither: it starts from what is said on the call.
+- **The agent reads its notes on a call.** `list_files`, `read_file` and `search_files` read the
+  agent's own memory folder (`memory/`) and the space's `_shared/` (`shared/`), read only, as the
+  run user: no `..`, links, dotfiles, private files or binaries; 256 KB a file, 200 lines a read
+  (500 at most), 5,000 characters of text, with a note saying how to read on. Offered only to an
+  agent with one of those folders; they count as lookups (3 rounds a turn, 40 a call). Served by
+  the new kernel service `AgentFiles`, provided by the engine from `@polvo/workspaces`.
+- **The agent can end the call.** Say goodbye or ask it to hang up: it says a short goodbye and
+  calls `end_call`; the server sends an `ending` event and the page hangs up as Hang up does once
+  the goodbye was spoken (at most 8 s). Not on "okay" or "thanks" alone; with work still running
+  it asks first, since ending stops it. The mock has `setCallsMock("end_self")`.
 - **The agent can stay quiet.** Ask for quiet and it stops: ElevenLabs' turn after 30 seconds of
   silence (`turn_timeout: 30` on the ElevenLabs agent, its most) is answered with its `skip_turn`
   tool or an empty reply, without a model call and without a `...` line in the transcript, unless

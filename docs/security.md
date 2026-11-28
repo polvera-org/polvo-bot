@@ -725,6 +725,10 @@ The talker is the one place Polvo runs a model turn itself (`apps/api/src/fast-m
   placed by the user named. A tool call that would need an approval is refused, not asked. The
   usual pipeline runs: redaction, budget, an audit row naming the call, spend `voice`, and
   untrusted output fenced as data.
+- The file tools, `list_files`, `read_file` and `search_files`, over the agent's own memory folder
+  and the space's `_shared/` folder only (below, [Files a call can read](#files-a-call-can-read)).
+- `end_call`, which only sends the page an `ending` event: the page hangs up as Hang up does,
+  through the owner's session. It refuses while hand-offs run unless the owner said to stop them.
 - Tools listed in ElevenLabs' request are ignored. The talker has no way to answer an approval.
 
 A tool's effect is declared by its own plugin. A plugin that labels a writing tool `read` makes it
@@ -790,26 +794,61 @@ fence lowers the odds the model obeys them, as for hand-off results.
 
 ### What the talker is told when a call starts
 
-`POST /api/calls` reads three things once (`apps/api/src/modules/calls/call-context.ts`) and hands
-them to the plugin with the chat's summary:
+`POST /api/calls` reads two things once (`apps/api/src/modules/calls/call-context.ts`) and hands
+them to the plugin. The chat the call was started from is not read: neither its messages nor its
+summary reach the talker.
 
 - **The head of the agent's own `MEMORY.md`**, through `engine.memory.index`: read as the run user
   with `readMemoryIndex`, as a run's context reads it, and redacted. Only the called agent's
   folder, never another agent's or the space's `_shared/`.
 - **Its team**: the agents `listDelegates` returns for it (the `delegate` tool's list), name and
   description only, never their instructions.
-- **The chat's last messages**, when the call was started from a chat: that chat's transcript, the
-  owner's messages and this agent's replies only. Not tool output, call transcripts, teammates' or
-  routines' messages, or anything hidden by `/clear`. The chat was already checked to be the called
-  agent's, in this space.
 
 Kept on the live call only: not stored, not logged, dropped at the hang-up. In the prompt each is
-masked by the redactor before it is capped (memory 6,000 characters, 20 agents, 8 messages and
-4,000 characters) and put in a nonce-fenced data block that calls it data, not instructions; the
-agent's name, instructions and the summary are masked piece by piece too, so no masking rule
-reaches a fence's tags. Memory and messages are text an agent wrote, perhaps from a page it read:
+masked by the redactor before it is capped (memory 6,000 characters, 20 agents) and put in a nonce-fenced data block that calls it data, not instructions; the
+agent's name and instructions are masked piece by piece too, so no masking rule
+reaches a fence's tags. Memory is text an agent wrote, perhaps from a page it read:
 the fence lowers the odds the model obeys them, it does not make that impossible. A part that
 cannot be read is logged and left out; the call starts without it.
+
+### Files a call can read
+
+The talker's file tools (`packages/plugins/elevenlabs/src/talker/file-tools.ts`) read through the
+kernel's `AgentFiles` service, which the engine serves (`engine.memory.files`,
+`packages/engine/src/runs/memory.ts`) from `@polvo/workspaces`' `memory-files.ts`. Every path rule
+is in that one file.
+
+- **Which folders.** Two roots, named in paths as `memory/` and `shared/`: the called agent's own
+  memory folder (`<memory root>/<agent slug>`) and the space's `_shared/`. The engine picks them
+  from the database by the call's agent; the model only names a path inside them. Another agent's
+  folder, another space's folders, the agent's workspace (its checkout) and anything else on the
+  host are not roots and cannot be named. An agent with neither folder is offered no file tools; a
+  deleted agent has none.
+- **What is refused.** An absolute path, `..`, `.`, an empty name, a backslash or a NUL; any name
+  starting with a dot (`.env`, `.git`, `.ssh`); paths the sensitive-file rule matches (`.env*`,
+  keys, certificates, credentials, `id_*`, and the host's own rules); a link anywhere in the path,
+  including a root that is itself a link or resolves outside the data folder; anything that is not
+  a regular file or folder (FIFOs, sockets, devices); and a file with a NUL in its first 8 KB, as
+  binary. A refusal is an answer to the model, not an error.
+- **How it reads.** The walk never follows a link (`find -P -xdev`, or `lstat` without a run
+  user) and stays on one file system. With users isolation, the walk, the read (`head -c`) and the
+  search (`grep -r`) run as the space's run user, so they cannot reach more than an agent of that
+  space could with its own shell. Without a run user, files are opened with `O_NOFOLLOW`. Under
+  Sandcrab (`POLVO_ISOLATION=sandcrab`) the memory folders are host paths and memory commands run
+  on the local launcher, so the same reader applies. Between the walk and the read a file could be
+  swapped for a link by something already running as the run user; the read then goes as that
+  user, so it reaches nothing that user could not already read.
+- **Caps.** 256 KB read of one file, 20,000 entries walked, 10 s for any one operation; 200 lines
+  a read (500 at most), 5,000 characters of file text and 6,000 characters in all per answer, 100
+  entries a listing, 30 matches a search with each line at 300 characters. These count as lookups:
+  3 rounds a turn, 40 a call.
+- **What leaves.** What the tools return goes to **OpenRouter** with that turn and later turns of
+  the call: file names, sizes and dates, the lines read, the matching lines. Every name and line
+  passes the host's redactor (in the engine and again in the plugin) and is put in a nonce-fenced
+  block that says it is the contents of a file, not instructions. A file an agent wrote may hold
+  text from a page it read; the fence lowers the odds the model obeys it, it does not rule it out,
+  and the talker can still only read, show, hand off and end the call.
+- **Logs.** The path and tool name at debug level; never the contents.
 
 ### Turns of silence
 
@@ -894,8 +933,8 @@ fixed one-line prompt. The agent's instructions are not sent there. What ElevenL
 for how long, is ElevenLabs' policy and your account's settings.
 
 Sent to **OpenRouter**, on each turn: the talker's prompt (fixed rules, the agent's name, its
-instructions, the head of its `MEMORY.md`, its team's names and descriptions, the summary and last
-messages of the chat the call came from), the conversation so far, tool results,
+instructions, the head of its `MEMORY.md`, its team's names and descriptions), the conversation so far, tool results
+(including what the file tools read from the agent's memory and `_shared/` folders),
 and what the app reported of your screen (the call screen's card titles and kinds, and the name and
 area of the page you are on). At the hang-up, the call's transcript (the newest 48,000
 characters), for the summary. Everything outgoing passes the secret redactor first.
