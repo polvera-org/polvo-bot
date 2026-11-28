@@ -265,9 +265,9 @@ When the call ends, Polvo writes it up once.
   first. A call with no summary carries the end of its transcript instead (up to 4,000 characters,
   the oldest lines dropped first). The full transcript stays for you: on the card and in the Calls
   list. Then the card says "<agent> has read this summary" (or "has read this").
-- **A message sent right after hanging up** waits for the write-up, so the agent reads the call
-  with it. The message box says "Writing up the call…" meanwhile, for at most 25 seconds; then the
-  message goes anyway.
+- **A message sent right after hanging up**, in the chat the call came from, waits for the
+  write-up, so the agent reads the call with it. The message box says "Writing up the call…"
+  meanwhile, for at most 25 seconds; then the message goes anyway.
 - Work still running at the hang-up keeps running.
 - A call where nobody spoke leaves nothing behind.
 
