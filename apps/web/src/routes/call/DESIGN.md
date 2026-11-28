@@ -90,14 +90,24 @@ cut: see "Layout" for how the screen makes room, and how several waiting at once
 
 ## Handed on
 
-A hand-off can hand its work on to another agent (`delegation.started` on the hand-off's run). While
-that agent works, the notes show one plain row for it under the tasks (`useDelegates.ts`, read from
-the run's own feed): its avatar (20 px), its name, and the first line of what it was asked, cut to
-one line, then a caret button (_Show what <agent> was asked_, `aria-expanded`). Pressed, the whole
-message opens under the row in a scroll area of its own, plain text, as the run's log keeps it (cut
-by the server at 2,000 characters); pressed again, it closes. No card, no pill: it is work in
-motion, not a decision. The row goes at `delegation.finished`, or when the hand-off stops running.
-The message is for the owner's eyes only: it never reaches the talker or ElevenLabs.
+A hand-off can hand its work on to another agent (`delegation.started` on the hand-off's run). The
+notes show one row for it under that hand-off's line, set in by `--polvo-space-4`, oldest first
+(`useDelegates.ts` reads the run's own feed; the row is the chat's helper row, `HelperRow`). Closed,
+it is one line: the agent's face wearing its state (24 px), its name, and one line of status cut to
+fit, then a caret. While it works the line is its last action, read from its own run
+in the words the chat uses for a step ("Working on it…" before any); then the first line of its
+summary (else "Done."), "Couldn't finish.", or "Stopped before it finished." when the hand-off's run
+ended with no word from it. The toggle's name says the agent, the state and the line. Opened, its
+whole run shows under the row, read-only, the task first, in a scroll area of 14rem with a quiet
+**Open** to its own screen (when the call has a chat to go back to). No card, no strip.
+
+A finished row stays in the notes for `DELEGATE_SEEN_MS` (one minute) of being seen: the call
+screen is the page in front and the tab is visible. Time away does not count, so a row that finished
+while the owner was elsewhere still shows for a full minute once they are back. An open row, or one
+with focus inside, stays until it is closed or left. The transcript keeps the same row, closed by
+default, after the line it came after, for the rest of the call: it is not a spoken line, has no name
+over it and is not read out as it changes. None of this reaches the talker, ElevenLabs or the
+call's transcript in the chat.
 
 ## The cards
 

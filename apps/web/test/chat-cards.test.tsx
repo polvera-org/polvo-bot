@@ -723,20 +723,51 @@ describe("cards in the conversation", () => {
     expect(within(card).getByTestId("page-live-link")).toBeInTheDocument();
   });
 
-  it("handed-off work: one line of status, and a way into what the helper did", async () => {
+  it("handed-off work: one closed line of status, that opens to the helper's run and its own screen", async () => {
     const u = user();
     const { router } = shop();
     await say(u, "Ask the stock checker what is left");
     await idle();
-    const card = await within(lastTurn()).findByTestId("handoff-card");
-    expect(card).toHaveTextContent(/Shop Assistant asked (Stock Checker|Copywriter)/);
-    expect(card).not.toHaveTextContent("Working on it…");
-    await u.click(card);
+    const row = await within(lastTurn()).findByTestId("handoff-card");
+    await waitFor(() => expect(row.dataset.state).toBe("done"));
+    expect(row).toHaveTextContent(/Stock Checker|Copywriter/);
+    expect(row).toHaveTextContent("Three sources found. Two agree; one is older and less reliable.");
+    expect(row).not.toHaveTextContent("Working on it…");
+    // Closed by default: one line, no box of its own.
+    const toggle = within(row).getAllByRole("button")[0]!;
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAccessibleName(/^(Stock Checker|Copywriter), Done: Three sources found\./);
+    expect(within(row).queryByRole("region")).toBeNull();
+    expect(row).not.toHaveClass("handoff");
+
+    await u.click(toggle);
+    const work = within(row).getByRole("region", { name: /(Stock Checker|Copywriter)'s work/ });
+    // The task first, as it was handed over, then what the helper did.
+    const [task] = await within(work).findAllByTestId("message");
+    expect(task).toHaveTextContent("Shop Assistant asked");
+    expect(task).toHaveTextContent("Find two or three solid sources on: Ask the stock checker what is left");
+    expect((await within(work).findAllByText(/Three sources found/)).length).toBeGreaterThan(0);
+    await u.click(toggle);
+    expect(within(row).queryByRole("region")).toBeNull();
+
+    await u.click(toggle);
+    await u.click(within(row).getByRole("link", { name: "Open" }));
     expect(router.state.location.pathname).toMatch(
       new RegExp(`^/chat/${threadOf(AGENT.caciShop)}/work/`),
     );
     expect(await screen.findByText("Shop Assistant asked")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  });
+
+  it("handed-off work that failed says so in its line", async () => {
+    const u = user();
+    shop();
+    await say(u, "Ask the stock checker for something impossible");
+    await idle();
+    const row = await within(lastTurn()).findByTestId("handoff-card");
+    await waitFor(() => expect(row.dataset.state).toBe("failed"));
+    expect(row).toHaveTextContent("Couldn't finish.");
+    expect(row).not.toHaveTextContent("Open to see why");
   });
 
   it("a budget stop explains itself and offers the next step", async () => {

@@ -909,7 +909,23 @@
   overflow-wrap: anywhere;
 }
 
-/* handed-off work: one printed row that is a link. The helper's face says how it went. */
+/* handed-off work (HelperRow, components/helper-row.css): one plain line, set in from where the
+   answer starts so it reads as the agent's aside, not its words. */
+.turn__body > .helper-row {
+  width: calc(100% - var(--polvo-space-4));
+  margin-inline-start: var(--polvo-space-4);
+}
+/* A helper's run opened under its line: the work screen's conversation, without the page's own
+   gutters and sticky day band. */
+.helper-row__work .chat {
+  padding: 0;
+}
+.helper-row__work .chat-day {
+  position: static;
+  margin-inline: 0;
+}
+
+/* a child chat's card: one printed row that is a link. The face says how it went. */
 .handoff {
   display: flex;
   align-items: center;

@@ -78,7 +78,7 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | image, picture, sketch, chart, draw                    | `image`      | A picture in the conversation                                                 |
 | computer, unattended, shell                            | `computer`   | A run that works without asking: what it may do is behind "About this run", an allowed command is a step |
 | approve, install, deploy, push, run                    | `approval`   | Steps, then an approval card. Approve or Deny picks the branch                |
-| delegate, ask, research                                | `delegation` | Hands a task to a helper; the card opens the helper's work (needs an agent it may ask) |
+| delegate, ask, research                                | `delegation` | Hands a task to a helper, whose own run plays a few steps; its row opens to that run. With "impossible" in the message the helper fails (needs an agent it may ask) |
 | fix, change, edit, write, refactor, add, update        | `diff`       | Changes to keep or discard, one private file among them (needs a workspace)   |
 | anything else                                          | `default`    | A plain streamed answer                                                       |
 

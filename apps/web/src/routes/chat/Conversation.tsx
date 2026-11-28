@@ -13,12 +13,12 @@ import {
   ApprovalCard,
   ChangesCard,
   EndCard,
-  HandoffCard,
   OtherCard,
   Picture,
   RoutineRunCard,
 } from "./cards";
 import { useChatEnv } from "./env";
+import { Helper } from "./Helper";
 import type { Row } from "./history";
 import { MemoryLine } from "./Memory";
 import { isRunning, pendingApproval, stoppedLine, type RunPart, type RunView } from "./run";
@@ -164,6 +164,22 @@ const WARNING_NOTICES: ReadonlySet<string> = new Set([
   "delegation_interrupted",
 ]);
 
+/** Work the agent handed to another agent: the helper's row, closed until the owner opens it. */
+function HandedOff({ part }: { part: Extract<RunPart, { kind: "delegation" }> }) {
+  const env = useChatEnv();
+  return (
+    <Helper
+      agentId={part.toAgentId}
+      childSessionId={part.childSessionId}
+      childRunId={part.childRunId}
+      state={part.state === null ? "working" : part.state === "succeeded" ? "done" : "failed"}
+      summary={part.summary}
+      threadId={env.threadId}
+      testId="handoff-card"
+    />
+  );
+}
+
 function Part({ part, first, last }: { part: RunPart; first: boolean; last: boolean }) {
   switch (part.kind) {
     case "text":
@@ -178,7 +194,7 @@ function Part({ part, first, last }: { part: RunPart; first: boolean; last: bool
     case "approval":
       return <ApprovalCard approval={part} />;
     case "delegation":
-      return <HandoffCard part={part} />;
+      return <HandedOff part={part} />;
     case "card":
       return <OtherCard part={part} />;
     case "notice":

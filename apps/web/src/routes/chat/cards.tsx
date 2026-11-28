@@ -9,7 +9,6 @@ import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
-  AgentAvatar,
   Button,
   ConfirmDialog,
   Dialog,
@@ -47,7 +46,6 @@ import {
   formatDuration,
   type ApprovalPart,
   type CardPart,
-  type DelegationPart,
   type RunView,
 } from "./run";
 import { changesHeadline, fileVerb, plural, splitPath } from "./words";
@@ -292,48 +290,6 @@ export function DiscardChanges({
 /* ---- page built ---- */
 
 // The page card reads the page's own state: see PageCard.tsx.
-
-/* ---- handed-off work ---- */
-
-/**
- * The agent asked another agent for help. Printed under the answer and tied to it by one rule on
- * the left, no box: the helper's face wearing its state (working, done, failed), who asked whom,
- * the task, and one line of status. The whole row opens the helper's work, read-only.
- */
-export function HandoffCard({ part }: { part: DelegationPart }) {
-  const env = useChatEnv();
-  const helper = env.lookOf(part.toAgentId);
-  const working = part.state === null;
-  const failed = part.state !== null && part.state !== "succeeded";
-  const status = working
-    ? "Working on it…"
-    : failed
-      ? "Couldn't finish. Open to see why."
-      : markdownToPlain(part.summary || "") || "Done.";
-  return (
-    <Link
-      className="handoff"
-      to={`/chat/${env.threadId}/work/${part.childSessionId}`}
-      aria-label={`See ${helper.name}'s work`}
-      data-testid="handoff-card"
-      data-state={working ? "working" : failed ? "failed" : "done"}
-    >
-      <AgentAvatar
-        seed={helper.seed}
-        size={44}
-        state={working ? "working" : failed ? "failed" : "done"}
-      />
-      <span className="handoff__text">
-        <span className="handoff__title polvo-label">
-          {env.agent.name} asked {helper.name}
-        </span>
-        <span className="handoff__task">{part.task}</span>
-        <StatusPill tone={working ? "working" : failed ? "failed" : "done"}>{status}</StatusPill>
-      </span>
-      <Icon icon={ArrowUpRightIcon} size={16} className="handoff__go" />
-    </Link>
-  );
-}
 
 /* ---- pictures ---- */
 

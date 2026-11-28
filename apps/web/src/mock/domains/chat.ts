@@ -16,7 +16,7 @@ import {
 
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow, type Step } from "../player";
-import { buildScript, pickScript, type ScriptKind } from "../scripts";
+import { buildHelperScript, buildScript, helperFails, pickScript, type ScriptKind } from "../scripts";
 import {
   strip,
   T,
@@ -203,6 +203,8 @@ function pickReason(session: SessionRow, prompt: string): RunEventBody {
 
 export interface StartRunOptions {
   force?: ScriptKind;
+  /** Steps to play instead of a script picked by the words (a helper's run). */
+  steps?: Step[];
   /** A queued message that now gets its turn, instead of a new one. */
   message?: MessageRow;
   author?: MessageRow["author"];
@@ -259,7 +261,7 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
   const kind = o.force ?? pickScript(text, { hasWorkspace: !!workspace, hasDelegate: !!target });
 
   let delegate = null;
-  if (kind === "delegation" && target) {
+  if (kind === "delegation" && target && !o.steps) {
     // The helper works in its own session, played alongside the one that asked.
     const child = newSession(svc, {
       agent: target,
@@ -269,7 +271,10 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
       parentSessionId: session.id,
     });
     const task = `Find two or three solid sources on: ${text}`;
-    const started = startRun(svc, child, task, { force: "default", author: "agent" });
+    const started = startRun(svc, child, task, {
+      author: "agent",
+      steps: buildHelperScript({ seed: child.id, id: svc.uuid, prompt: text, fails: helperFails(text) }),
+    });
     delegate = {
       agentId: target.id,
       name: target.name,
@@ -279,19 +284,21 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
   }
 
   const budget = svc.db.table<BudgetRow>(T.budgets).get(session.spaceId);
-  const script = buildScript({
-    kind,
-    prompt: text,
-    seed: run.id,
-    id: svc.uuid,
-    agentName: agent?.name ?? "The agent",
-    workspaceName: workspace?.name ?? null,
-    delegate,
-    page: kind === "page" ? buildPage(svc, session, agent, text) : null,
-    ...(budget?.perRunLimitUsd ? { limitUsd: budget.perRunLimitUsd } : {}),
-    // The mock's Cursor agents stand for a Cursor plan: their runs show the subscription line.
-    ...(agent?.harness === "cursor" && kind !== "budget" ? { subscription: true } : {}),
-  });
+  const script = o.steps
+    ? { steps: o.steps, diffFiles: undefined }
+    : buildScript({
+        kind,
+        prompt: text,
+        seed: run.id,
+        id: svc.uuid,
+        agentName: agent?.name ?? "The agent",
+        workspaceName: workspace?.name ?? null,
+        delegate,
+        page: kind === "page" ? buildPage(svc, session, agent, text) : null,
+        ...(budget?.perRunLimitUsd ? { limitUsd: budget.perRunLimitUsd } : {}),
+        // The mock's Cursor agents stand for a Cursor plan: their runs show the subscription line.
+        ...(agent?.harness === "cursor" && kind !== "budget" ? { subscription: true } : {}),
+      });
   if (script.diffFiles && session.branch) {
     const files = script.diffFiles;
     const diffs = svc.db.table<DiffRow>(T.diffs);

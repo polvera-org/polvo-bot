@@ -1,0 +1,120 @@
+// A helper's row (`HelperRow`, `helperLine`): one closed line in the chat and on the call screen;
+// its words while it works are its last action so far, in the words the chat uses for a step, and
+// they change as it goes; after, how it ended.
+import type { RunEvent } from "@polvo/shared";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it } from "vitest";
+
+import { HelperRow, type HelperState } from "../src/components/HelperRow";
+import { helperLine } from "../src/routes/chat/Helper";
+import { applyRunEvent, newRunView, type RunView } from "../src/routes/chat/run";
+
+let seq = 0;
+const ev = (body: Record<string, unknown>) =>
+  ({ runId: "r", seq: ++seq, at: "2026-11-28T10:00:00.000Z", ...body }) as unknown as RunEvent;
+const play = (view: RunView, ...events: RunEvent[]) => events.reduce(applyRunEvent, view);
+
+describe("the line a helper shows", () => {
+  it("while it works: its last action so far, changing as it goes", () => {
+    let run = play(newRunView("r"), ev({ type: "run.status", status: "running" }));
+    expect(helperLine("working", null, null)).toBe("Working on it…");
+    expect(helperLine("working", null, run)).toBe("Working on it…");
+
+    run = play(
+      run,
+      ev({
+        type: "tool.started",
+        toolCallId: "t1",
+        name: "Read",
+        origin: "harness",
+        summary: "Read site/src/pages/Home.tsx",
+        input: { file_path: "site/src/pages/Home.tsx" },
+      }),
+    );
+    // The chat's own words for the step.
+    expect(helperLine("working", null, run)).toBe("Reading Home.tsx");
+    run = play(run, ev({ type: "tool.progress", toolCallId: "t1", message: "Half way" }));
+    expect(helperLine("working", null, run)).toBe("Half way");
+    // Done with it and nothing new yet: still its last action.
+    run = play(run, ev({ type: "tool.finished", toolCallId: "t1", name: "Read", ok: true }));
+    expect(helperLine("working", null, run)).toBe("Reading Home.tsx");
+    run = play(
+      run,
+      ev({ type: "tool.started", toolCallId: "t2", name: "search", origin: "app", summary: "Looking for sources" }),
+    );
+    expect(helperLine("working", null, run)).toBe("Looking for sources");
+    run = play(
+      run,
+      ev({
+        type: "approval.requested",
+        approvalId: "a1",
+        action: "Run a command",
+        summary: "It wants to run a command.",
+        expiresAt: "2026-11-28T10:10:00.000Z",
+      }),
+    );
+    expect(helperLine("working", null, run)).toBe("Needs your OK");
+  });
+
+  it("after: the first line of its summary, else Done.; a failure; a stop", () => {
+    expect(helperLine("done", "**Three** sources found.\n\nThe rest of it.", null)).toBe("Three sources found.");
+    expect(helperLine("done", null, null)).toBe("Done.");
+    expect(helperLine("done", "  ", null)).toBe("Done.");
+    expect(helperLine("failed", "It broke.", null)).toBe("Couldn't finish.");
+    expect(helperLine("stopped", null, null)).toBe("Stopped before it finished.");
+  });
+});
+
+function Row({ state = "working" as HelperState, href = "/chat/t/work/s" as string | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <MemoryRouter>
+      <HelperRow
+        look={{ name: "Researcher", seed: "researcher" }}
+        state={state}
+        line="Reading Home.tsx"
+        open={open}
+        onToggle={() => setOpen((o) => !o)}
+        href={href}
+      >
+        <p>The helper's run</p>
+      </HelperRow>
+    </MemoryRouter>
+  );
+}
+
+describe("the row", () => {
+  it("is closed by default: face, name and one line; it opens and closes on its toggle", () => {
+    render(<Row />);
+    const row = screen.getByTestId("helper-row");
+    expect(row.dataset.state).toBe("working");
+    expect(row.querySelector(".polvo-agent-avatar")).not.toBeNull();
+    const toggle = within(row).getByRole("button");
+    expect(toggle).toHaveAccessibleName("Researcher, Working: Reading Home.tsx Show its work");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("The helper's run")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const work = screen.getByRole("region", { name: "Researcher's work" });
+    expect(work).toHaveClass("polvo-scroll");
+    expect(toggle).toHaveAttribute("aria-controls", work.parentElement!.id);
+    expect(work).toHaveTextContent("The helper's run");
+    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/chat/t/work/s");
+    expect(toggle).toHaveAccessibleName("Researcher, Working: Reading Home.tsx Hide its work");
+
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("says each state in words in its name; no Open without a place to open", () => {
+    render(<Row state="failed" href={null} />);
+    const toggle = screen.getByRole("button");
+    expect(toggle).toHaveAccessibleName(/^Researcher, Didn't work: /);
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+});

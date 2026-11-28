@@ -1,0 +1,90 @@
+/* A helper's line (HelperRow): printed on the page, no box, no strip, no shadow. Its toggle is a
+   ghost button with the kit's hover; open, the helper's run scrolls inside a height. Tokens only. */
+
+.helper-row {
+  /* How tall the open run may grow before it scrolls; the call screen sets a lower one. */
+  --helper-work-max: 20rem;
+  display: grid;
+  justify-items: start;
+  width: 100%;
+  max-width: 36rem;
+  min-width: 0;
+}
+.helper-row__toggle.polvo-button {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  justify-content: flex-start;
+  gap: var(--polvo-space-2);
+  padding: 0 var(--polvo-space-2);
+  margin-inline-start: calc(-1 * var(--polvo-space-2));
+  font-weight: var(--polvo-weight-regular);
+  color: var(--polvo-text);
+  text-align: start;
+}
+.helper-row__face {
+  flex: none;
+}
+.helper-row__name {
+  flex: none;
+  font-weight: var(--polvo-weight-semibold);
+}
+.helper-row__line {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  color: var(--polvo-text-muted);
+}
+/* The state's mark and colour are the kit's StatusPill's (sky words while working, flame words
+   when it failed); the line itself stays quiet otherwise. */
+.helper-row__line > svg,
+.helper-row__line > .polvo-typing {
+  flex: none;
+}
+.helper-row__line[data-tone="working"] > .polvo-typing {
+  color: var(--polvo-sky-text);
+}
+.helper-row__line[data-tone="done"] > svg {
+  color: var(--polvo-text);
+}
+.helper-row__line[data-tone="failed"] {
+  color: var(--polvo-danger);
+}
+.helper-row__words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.helper-row__caret {
+  flex: none;
+  color: var(--polvo-text-subtle);
+  transition: transform var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+.helper-row[data-open] .helper-row__caret {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .helper-row__caret {
+    transition: none;
+  }
+}
+.helper-row__open {
+  display: grid;
+  justify-items: start;
+  gap: var(--polvo-space-1);
+  width: 100%;
+  min-width: 0;
+  padding-inline-start: calc(24px + var(--polvo-space-2));
+  box-sizing: border-box;
+}
+.helper-row__go {
+  font-size: var(--polvo-text-sm);
+}
+.helper-row__work {
+  width: 100%;
+  max-height: var(--helper-work-max);
+  overflow-y: auto;
+}

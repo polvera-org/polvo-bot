@@ -1,0 +1,130 @@
+import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
+import {
+  AgentAvatar,
+  Button,
+  Icon,
+  ScrollArea,
+  statusMark,
+  type AgentAvatarState,
+  type StatusTone,
+} from "@polvo/ui";
+import { useId, type FocusEventHandler, type ReactNode } from "react";
+import { Link } from "react-router";
+
+import type { AgentLook } from "../lib/agents";
+
+import "./helper-row.css";
+
+/** Where a helper is: at it, done, failed, or stopped with no word on how it went. */
+export type HelperState = "working" | "done" | "failed" | "stopped";
+
+/** The state in words, the hand-off's own ("Working", "Done", "Didn't work"). */
+export const HELPER_WORD: Record<HelperState, string> = {
+  working: "Working",
+  done: "Done",
+  failed: "Didn't work",
+  stopped: "Stopped",
+};
+const TONE: Record<HelperState, StatusTone> = {
+  working: "working",
+  done: "done",
+  failed: "failed",
+  stopped: "quiet",
+};
+const FACE: Record<HelperState, AgentAvatarState> = {
+  working: "working",
+  done: "done",
+  failed: "failed",
+  stopped: "idle",
+};
+
+export interface HelperRowProps {
+  look: AgentLook;
+  state: HelperState;
+  /** The one line of status: its last action while it works, how it ended after. */
+  line: string;
+  open: boolean;
+  onToggle: () => void;
+  /** The helper's work on a screen of its own ("Open"); null: no link. */
+  href: string | null;
+  /** The helper's run, drawn only while open. */
+  children?: ReactNode;
+  className?: string;
+  testId?: string;
+  onFocus?: FocusEventHandler<HTMLDivElement>;
+  onBlur?: FocusEventHandler<HTMLDivElement>;
+}
+
+/**
+ * Another agent a run handed work to, printed as one plain line: its face wearing its state, its
+ * name and one line of status, cut to fit; the caret opens its whole run under it, read-only, in a
+ * scroll area of its own, with a quiet "Open" to its own screen. No box, no strip. Closed by
+ * default; it never opens on its own. The chat and the call screen both draw it.
+ */
+export function HelperRow({
+  look,
+  state,
+  line,
+  open,
+  onToggle,
+  href,
+  children,
+  className,
+  testId = "helper-row",
+  onFocus,
+  onBlur,
+}: HelperRowProps) {
+  const id = useId();
+  const word = HELPER_WORD[state];
+  return (
+    <div
+      className={["helper-row", className].filter(Boolean).join(" ")}
+      data-testid={testId}
+      data-state={state}
+      data-open={open || undefined}
+      onFocus={onFocus}
+      onBlur={onBlur}
+    >
+      <Button
+        variant="ghost"
+        size="sm"
+        className="helper-row__toggle"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label={`${look.name}, ${word}: ${line} ${open ? "Hide" : "Show"} its work`}
+        onClick={onToggle}
+      >
+        <AgentAvatar
+          className="helper-row__face"
+          seed={look.seed}
+          size={24}
+          state={FACE[state]}
+          animated={false}
+        />
+        <span className="helper-row__name">{look.name}</span>
+        <span className="helper-row__line" data-tone={TONE[state]}>
+          {statusMark(TONE[state])}
+          <span className="helper-row__words">{line}</span>
+        </span>
+        <Icon icon={CaretRightIcon} size={14} className="helper-row__caret" />
+      </Button>
+      {open ? (
+        <div id={id} className="helper-row__open">
+          {href ? (
+            <Link className="polvo-link helper-row__go" to={href}>
+              Open
+            </Link>
+          ) : null}
+          <ScrollArea
+            className="helper-row__work"
+            role="region"
+            aria-label={`${look.name}'s work`}
+            tabIndex={0}
+          >
+            {children}
+          </ScrollArea>
+        </div>
+      ) : null}
+    </div>
+  );
+}
