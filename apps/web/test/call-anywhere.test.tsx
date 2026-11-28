@@ -305,6 +305,19 @@ describe("the microphone is let go on every way out", () => {
     await waitFor(() => expect(bar()).toBeNull());
   });
 
+  it("signing out waits at most 2 s for the call's write-up", async () => {
+    const { voice, app } = await callThenLeave("/settings/about");
+    // Polvo never answers the hang-up here.
+    holdEnds(app);
+    await user().click(await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(path(app)).toBe("/sign-in"), { timeout: 4_000 });
+    expect(voice.ended).toBe(1);
+    const urls = urlsOf(app);
+    const end = urls.findIndex((u) => u.includes(`/calls/${voice.start!.callId}/end`));
+    expect(end).toBeGreaterThanOrEqual(0);
+    expect(urls.findIndex((u) => u.includes("/auth/sign-out"))).toBeGreaterThan(end);
+  }, 10_000);
+
   it("signing out: the call ends before the session does", async () => {
     const { voice, app } = await callThenLeave("/settings/about");
     await user().click(await screen.findByRole("button", { name: "Sign out" }));

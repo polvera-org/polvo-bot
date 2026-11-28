@@ -95,9 +95,18 @@ export const wasSignedOutOnPurpose = (): boolean => {
   deliberateSignOut = false;
   return was;
 };
+/** How long sign-out waits for a call's hang-up to be answered (Polvo may still be writing it up). */
+const SIGN_OUT_CALL_WAIT_MS = 2_000;
 export const signOut = async () => {
-  // A call going ends first, while its hang-up still has the session.
-  await endLiveCall();
+  // A call going ends first, while its hang-up still has the session. The hang-up is on its way at
+  // once and Polvo finishes it on its own, so its answer is waited for only briefly.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    endLiveCall(),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SIGN_OUT_CALL_WAIT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
   await request<void>("/auth/sign-out", { method: "POST", space: false });
   deliberateSignOut = true;
 };
