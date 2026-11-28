@@ -348,10 +348,12 @@ export const routes = [
  * states: `off` (calls switched off: no Call button, and a start is refused), `busy` (the space
  * has its calls going), `token_error` (ElevenLabs fails to start it), `mic_denied` (the browser
  * refuses the microphone), `drop` (the connection drops mid-call), `switch_off` (calls are
- * switched off mid-call). Tests replace the voice with `setMockCallVoice`.
+ * switched off mid-call), `end_self` (after the first exchange the owner says goodbye, and the agent
+ * says one back and ends the call itself: `end_call`, the page hangs up once it was spoken). Tests
+ * replace the voice with `setMockCallVoice`.
  */
 export type CallsMock =
-  "on" | "off" | "busy" | "token_error" | "mic_denied" | "drop" | "switch_off";
+  "on" | "off" | "busy" | "token_error" | "mic_denied" | "drop" | "switch_off" | "end_self";
 
 const CALL_MODES: readonly CallsMock[] = [
   "off",
@@ -360,6 +362,7 @@ const CALL_MODES: readonly CallsMock[] = [
   "mic_denied",
   "drop",
   "switch_off",
+  "end_self",
 ];
 let callsState: CallsMock = "on";
 /** The script's `switch_off` switched calls off for the rest of the page's life. */
@@ -1057,6 +1060,23 @@ const SCRIPT: Step[] = [
   },
 ];
 
+/**
+ * `end_self`: the script's first exchange, then the owner says goodbye and the agent ends the call
+ * itself (`end_call` on the server: the `ending` event once its goodbye was sent to the voice).
+ */
+const END_SELF_SCRIPT: Step[] = [
+  ...SCRIPT.slice(0, 3),
+  { at: 5600, run: (c) => c.start.events.onLine("owner", "That's all for now, thanks. Bye.") },
+  { at: 5700, run: (c) => emitCall(c.start.callId, { type: "thinking" }) },
+  {
+    at: 6300,
+    run: (c) => {
+      c.say("Bye for now.", 1500);
+      emitCall(c.start.callId, { type: "ending" });
+    },
+  },
+];
+
 /** What the mock's call voice is: the script, unless a test put its own in. */
 let voiceOverride: CallVoiceStarter | null = null;
 
@@ -1131,7 +1151,7 @@ export const startMockCallVoice: CallVoiceStarter = (given) => {
       if (over) return;
       start.events.onConnect(start.conversationId);
       start.events.onMode("listening");
-      for (const step of SCRIPT) later(step.at, () => step.run(call));
+      for (const step of mode === "end_self" ? END_SELF_SCRIPT : SCRIPT) later(step.at, () => step.run(call));
       if (mode === "drop")
         later(7000, () => start.events.onDisconnect("error", "The connection dropped."));
       if (mode === "switch_off")

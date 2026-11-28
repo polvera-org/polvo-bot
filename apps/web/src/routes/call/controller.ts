@@ -1,7 +1,12 @@
 // One call, from the Call button to the hang-up, outside React: it starts the call on the server,
 // follows its events, joins the voice, and keeps what the screen shows. The screen subscribes to
 // it (`useSyncExternalStore`) and calls its methods; nothing here draws.
-import type { CallTaskState } from "@polvo/shared";
+//
+// When the agent ends the call (`ending`: the owner said goodbye and the talker called end_call),
+// the page lets the goodbye be spoken, then hangs up exactly as the Hang up button does: once the
+// agent stops speaking, or when it has not started within CALL_ENDING_START_MS, and at the latest
+// CALL_ENDING_WAIT_MS after the event.
+import { CALL_ENDING_START_MS, CALL_ENDING_WAIT_MS, type CallTaskState } from "@polvo/shared";
 
 import {
   ApiError,
@@ -162,6 +167,8 @@ export function createCallController(o: {
   let warnedId = false;
   let ended: Promise<void> | null = null;
   let endedNow: (() => void) | null = null;
+  /** The agent asked to end the call (`ending`): waiting for its goodbye to be spoken. */
+  let ending: { spoke: boolean; timers: ReturnType<typeof setTimeout>[] } | null = null;
   const whenOver = new Promise<void>((resolve) => {
     endedNow = resolve;
   });
@@ -175,6 +182,7 @@ export function createCallController(o: {
 
   /** Lets go of the voice and the stream. `tell`: hang up on the server too. */
   function stop(tell: boolean, keepalive = false): Promise<void> {
+    for (const t of ending?.timers ?? []) clearTimeout(t);
     link?.end();
     unfollow?.();
     unfollow = null;
@@ -196,6 +204,34 @@ export function createCallController(o: {
       now: { ...view.now, connected: false, speaking: false, thinking: false },
     });
     void stop(tell);
+  }
+
+  /** The owner hangs up, or the agent's goodbye was spoken: the same path either way. */
+  function hangUp(h: { keepalive?: boolean } = {}): Promise<void> {
+    if (over()) return ended ?? Promise.resolve();
+    set({ phase: "over", problem: null });
+    return stop(true, h.keepalive === true);
+  }
+
+  /** The agent asked to end the call: hang up once its goodbye has been spoken (bounded). */
+  function beginEnding() {
+    if (ending || over()) return;
+    const now = () => void hangUp();
+    ending = { spoke: view.now.speaking, timers: [setTimeout(now, CALL_ENDING_WAIT_MS)] };
+    // The goodbye may not have started yet: give it a moment, then go without it.
+    if (!ending.spoke)
+      ending.timers.push(
+        setTimeout(() => {
+          if (ending && !ending.spoke) now();
+        }, CALL_ENDING_START_MS),
+      );
+  }
+
+  /** The voice's mode changed while the call is ending: its goodbye started, or was spoken. */
+  function onEndingMode(mode: "speaking" | "listening") {
+    if (!ending) return;
+    if (mode === "speaking") ending.spoke = true;
+    else if (ending.spoke) void hangUp();
   }
 
   function onEvent(e: CallEvent) {
@@ -224,6 +260,9 @@ export function createCallController(o: {
         if (e.waiting && !view.now.speaking) link?.nudge();
         return;
       }
+      case "ending":
+        beginEnding();
+        return;
       case "ended":
         // Ended on Polvo's side: switched off, or the server hung it up.
         void deps.callsOn().then(
@@ -291,6 +330,7 @@ export function createCallController(o: {
           onMode(mode) {
             if (over()) return;
             setNow(mode === "speaking" ? { speaking: true, thinking: false } : { speaking: false });
+            onEndingMode(mode);
           },
           onLine(role, text) {
             if (over()) return;
@@ -339,11 +379,7 @@ export function createCallController(o: {
       link?.setVolume(muted ? 0 : 1);
       set({ voiceMuted: muted });
     },
-    hangUp(h = {}) {
-      if (over()) return ended ?? Promise.resolve();
-      set({ phase: "over", problem: null });
-      return stop(true, h.keepalive === true);
-    },
+    hangUp,
     whenEnded: () => whenOver,
     bringToFront(id) {
       set({ deck: { ...view.deck, front: id } });
