@@ -207,6 +207,31 @@ describe("memory files, as the host", () => {
     expect(few.ok && few.hits).toHaveLength(3);
   });
 
+  test("search with a mask: the hit's file is masked whole, then the line is taken and cut", async () => {
+    const masked = path.join(dir, "masked");
+    mkdirSync(masked);
+    writeFileSync(path.join(masked, "block.md"), `before\n<<open\nbody one\nbody two\nclose>>\nafter body\n`);
+    writeFileSync(path.join(masked, "long.md"), `${"z".repeat(290)} TOKEN-0123456789abcdef\n`);
+    // A stand-in for the engine's redactor: a span over lines becomes one mark, its line breaks kept.
+    const mask = (t: string) =>
+      t
+        .replace(/<<open[\s\S]*?close>>/g, (m) => `[masked]${"\n".repeat(m.split("\n").length - 1)}`)
+        .replace(/TOKEN-[0-9a-f]+/g, "[masked]");
+    const r = await f.ws.searchMemoryFiles(o, "body", "memory/masked", undefined, { mask });
+    expect(r).toEqual({
+      ok: true,
+      truncated: false,
+      hits: [
+        { path: "memory/masked/block.md", line: 3, text: "" },
+        { path: "memory/masked/block.md", line: 4, text: "" },
+        { path: "memory/masked/block.md", line: 6, text: "after body" },
+      ],
+    });
+    const long = await f.ws.searchMemoryFiles(o, "zzz", "memory/masked", undefined, { mask });
+    expect(long.ok && long.hits[0]!.text).toMatch(/^z{290} \[masked/);
+    expect(JSON.stringify(long)).not.toContain("TOKEN");
+  });
+
   test("a root that does not exist yet: not found, and left out of the roots", async () => {
     const none: MemoryFilesInput = { roots: [{ name: "memory", dir: path.join(f.data, "memory", "space1", "nobody") }], runAs: null };
     expect(await f.ws.listMemoryFiles(none, "memory")).toMatchObject({ ok: false, reason: "not_found" });
@@ -263,6 +288,39 @@ describe("memory files, as the run user", () => {
       expect(await f.ws.readMemoryFile(o, p), p).toMatchObject({ ok: false, reason: "not_allowed" });
     expect(await f.ws.readMemoryFile(o, "memory/bram/secret-plan.md")).toMatchObject({ ok: false, reason: "not_found" });
     expect(await f.ws.readMemoryFile(o, "memory/image.png")).toMatchObject({ ok: false, reason: "binary" });
+  });
+
+  // GNU grep matches --exclude-dir=.* against every suffix of a path it is given: a root under a
+  // dot-folder (a data directory at ~/.polvo) must still be searched (talker files review S3).
+  test.skipIf(process.platform !== "linux")("search finds files in a root under a dot-named folder", async () => {
+    const dotted = path.join(f.data, ".polvo", "memory", "space1", "ada");
+    mkdirSync(path.join(dotted, "sub"), { recursive: true });
+    mkdirSync(path.join(dotted, ".hid"));
+    writeFileSync(path.join(dotted, "a.md"), "Porto in May\n");
+    writeFileSync(path.join(dotted, "sub", "b.md"), "the porto train\n");
+    writeFileSync(path.join(dotted, ".hid", "c.md"), "porto, hidden\n");
+    const under: MemoryFilesInput = { roots: [{ name: "memory", dir: dotted }], runAs: o.runAs };
+    const all = await f.ws.searchMemoryFiles(under, "porto");
+    expect(all).toEqual({
+      ok: true,
+      truncated: false,
+      hits: [
+        { path: "memory/a.md", line: 1, text: "Porto in May" },
+        { path: "memory/sub/b.md", line: 1, text: "the porto train" },
+      ],
+    });
+    const sub = await f.ws.searchMemoryFiles(under, "porto", "memory/sub");
+    expect(sub.ok && sub.hits.map((h) => h.path)).toEqual(["memory/sub/b.md"]);
+  });
+
+  // grep's records are a name, a NUL, then the line: a newline in a name must not start a forged
+  // record, and a hit names only a file the walk listed (talker files review, nits).
+  test.skipIf(process.platform !== "linux")("a file name with a newline cannot fake a hit's path", async () => {
+    const own = path.join(f.data, "memory", "space1", "nl");
+    mkdirSync(own, { recursive: true });
+    writeFileSync(path.join(own, "zz\nforged.md"), "porto by the river\n");
+    const r = await f.ws.searchMemoryFiles({ roots: [{ name: "memory", dir: own }], runAs: o.runAs }, "porto");
+    expect(r).toEqual({ ok: true, truncated: false, hits: [{ path: "memory/zz\nforged.md", line: 1, text: "porto by the river" }] });
   });
 
   // root reads a 000 file anyway.

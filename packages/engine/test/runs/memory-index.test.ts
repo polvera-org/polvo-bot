@@ -887,4 +887,58 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect(await files.read(t.space, agent.id, `memory/../${other.slug}/private.md`)).toMatchObject({ ok: false, reason: "not_allowed" });
     expect(await files.search(t.space, agent.id, "Other's own")).toMatchObject({ ok: true, hits: [] });
   });
+
+  it("engine.memory.files: a key across a read boundary or hit by a search never comes back (talker files review B1)", async () => {
+    const agent = await t.agent({ name: "Keys" });
+    const files = t.engine.memory.files;
+    // Obviously fake key material, made here: base64 of a plain sentence, numbered.
+    const body = Array.from(
+      { length: 24 },
+      (_, n) => `${Buffer.from(`not a real key, test line ${n} `.padEnd(45, "x")).toString("base64")}${String(n).padStart(4, "0")}`,
+    );
+    const armor = (end: boolean) => `-----${end ? "END" : "BEGIN"} TEST PRIVATE KEY-----`;
+    // Lines 1-189 notes, 190 BEGIN, 191-214 the body, 215 END, 216-220 notes again.
+    const lines = [
+      ...Array.from({ length: 189 }, (_, n) => `note ${n + 1}`),
+      armor(false),
+      ...body,
+      armor(true),
+      ...Array.from({ length: 5 }, (_, n) => `after ${216 + n}`),
+    ];
+    const token = `ghp_${"FAKE0TEST0TOKEN0NOT0REAL".repeat(2)}`;
+    keep(agent, {
+      "notes/server.md": `${lines.join("\n")}\n`,
+      // A key's body alone, with no BEGIN line: no shape matches it.
+      "notes/half.md": `${body.slice(0, 3).join("\n")}\n`,
+      // A token that straddles the 300-character cut of a search line.
+      "notes/long.md": `${"y".repeat(290)} ${token}\n`,
+    });
+    const leaks = (text: string) => body.some((b) => text.includes(b.slice(0, 16)) || text.includes(b.slice(-20)));
+
+    const first = await files.read(t.space, agent.id, "memory/notes/server.md", { fromLine: 1, maxLines: 200 });
+    const rest = await files.read(t.space, agent.id, "memory/notes/server.md", { fromLine: 201 });
+    if (!first.ok || !rest.ok) throw new Error("not read");
+    expect(leaks(first.text)).toBe(false);
+    expect(leaks(rest.text)).toBe(false);
+    // The masked block keeps its lines: line numbers stay true.
+    expect(first).toMatchObject({ toLine: 200, totalLines: 220 });
+    expect(first.text.split("\n")).toHaveLength(200);
+    expect(first.text.split("\n")[189]).toBe("[redacted]");
+    expect(rest.text.split("\n").slice(-5)).toEqual(["after 216", "after 217", "after 218", "after 219", "after 220"]);
+
+    // A search that hits a body line, with or without the BEGIN line in the file.
+    for (const b of [body[10]!, body[1]!]) {
+      const found = await files.search(t.space, agent.id, b.slice(20, 32));
+      if (!found.ok) throw new Error(found.reason);
+      expect(found.hits.length).toBeGreaterThan(0);
+      expect(leaks(JSON.stringify(found))).toBe(false);
+    }
+    const half = await files.search(t.space, agent.id, body[1]!.slice(20, 32));
+    expect(half.ok && half.hits).toContainEqual({ path: "memory/notes/half.md", line: 2, text: "[redacted]" });
+    // Cut after it was masked: no head of the token is left.
+    const cut = await files.search(t.space, agent.id, "yyyy");
+    expect(cut.ok && cut.hits.map((h) => h.path)).toEqual(["memory/notes/long.md"]);
+    expect(JSON.stringify(cut)).not.toContain("ghp_");
+    expect(JSON.stringify(cut)).not.toContain("FAKE0TEST");
+  });
 });

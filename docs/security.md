@@ -832,20 +832,32 @@ is in that one file.
   binary. A refusal is an answer to the model, not an error.
 - **How it reads.** The walk never follows a link (`find -P -xdev`, or `lstat` without a run
   user) and stays on one file system. With users isolation, the walk, the read (`head -c`) and the
-  search (`grep -r`) run as the space's run user, so they cannot reach more than an agent of that
-  space could with its own shell. Without a run user, files are opened with `O_NOFOLLOW`. Under
+  search (`grep -r`, run in the folder searched on the names the walk found in it) run as the
+  space's run user, so they cannot reach more than an agent of that space could with its own
+  shell. A search hit counts only for a regular file the walk listed. Without a run user
+  (development), files are opened with `O_NOFOLLOW`, and after the open the file must still be the
+  one at its own real path (same device and inode), so a folder swapped for a link since the walk
+  is not followed; this narrows that race rather than closing it, and without a run user the agent
+  already runs as the host. Under
   Sandcrab (`POLVO_ISOLATION=sandcrab`) the memory folders are host paths and memory commands run
   on the local launcher, so the same reader applies. Between the walk and the read a file could be
   swapped for a link by something already running as the run user; the read then goes as that
   user, so it reaches nothing that user could not already read.
 - **Caps.** 256 KB read of one file, 20,000 entries walked, 10 s for any one operation; 200 lines
   a read (500 at most), 5,000 characters of file text and 6,000 characters in all per answer, 100
-  entries a listing, 30 matches a search with each line at 300 characters. These count as lookups:
-  3 rounds a turn, 40 a call.
+  entries a listing, 30 matches a search with each line at 300 characters. A listing or a search
+  that would pass 6,000 characters drops whole entries or matches before it is fenced and says how
+  many it left out. These count as lookups: 3 rounds a turn, 40 a call.
 - **What leaves.** What the tools return goes to **OpenRouter** with that turn and later turns of
   the call: file names, sizes and dates, the lines read, the matching lines. Every name and line
   passes the host's redactor (in the engine and again in the plugin) and is put in a nonce-fenced
-  block that says it is the contents of a file, not instructions. A file an agent wrote may hold
+  block that says it is the contents of a file, not instructions. The engine redacts a file's
+  whole text before it cuts any lines from it, keeping line breaks so line numbers stay true, so a
+  secret that spans lines (a private key) is masked whichever lines are read. For a search, each
+  file with a hit is read again and redacted whole, a hit line that is one long base64 or hex run
+  (40 characters or more, as a line of a key's body) is masked as well, and only then is the line
+  cut at 300 characters. A file name shown outside the block (a header, a refusal, the next turn's
+  note) is one line, masked, its tags defused and quoted. A file an agent wrote may hold
   text from a page it read; the fence lowers the odds the model obeys it, it does not rule it out,
   and the talker can still only read, show, hand off and end the call.
 - **Logs.** The path and tool name at debug level; never the contents.

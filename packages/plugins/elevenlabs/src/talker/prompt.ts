@@ -227,7 +227,7 @@ function oneLine(raw: string, max: number, redact: (text: string) => string): st
 }
 
 /** A name the app sent, as one line of plain text, masked, capped. */
-function nameLine(raw: string, max: number, redact: (text: string) => string): string {
+export function nameLine(raw: string, max: number, redact: (text: string) => string): string {
   // eslint-disable-next-line no-control-regex -- control characters are what this removes
   const one = raw.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
   return clip(redact(one), max) || "(no name)";

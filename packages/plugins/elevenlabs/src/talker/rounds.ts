@@ -16,7 +16,8 @@
 // `end_call` ends nothing here: it marks the turn (`RoundsOutcome.endCall`), and the model goes on
 // to say its goodbye. Once that reply has all been sent, uncut, the turn tells the page (`turn.ts`).
 // With work still running and `stop_running_work` not set, it is refused with a line that says
-// ending stops the work and to ask the owner first.
+// ending stops the work and to ask the owner first. It is weighed after the round's `stop_work` and
+// `ask_agent` calls have settled, so work asked for in the same round counts as running.
 import { clip } from "@polvo/base";
 import type {
   FastModelMessage,
@@ -168,15 +169,18 @@ async function runOwn(i: RoundsInput, calls: FastModelToolCall[], out: RoundsOut
   const stops = await Promise.all(
     calls.map((c) => (routeOf(c.name) === "stop" ? stopWork(i, c) : Promise.resolve(null))),
   );
-  const answers = await Promise.all(
-    calls.map((c, n) => {
-      const route = routeOf(c.name);
-      if (route === "agent") return askAgent(i, c, asks++);
-      if (route === "stop") return Promise.resolve(stops[n]!);
-      if (route === "end") return Promise.resolve(endCall(i, c, out));
-      return Promise.resolve(`There is no tool called ${c.name} on a call.`);
-    }),
+  // Then the asks, settled: work handed off in this round is running work an end would stop.
+  const asked = await Promise.all(
+    calls.map((c) => (routeOf(c.name) === "agent" ? askAgent(i, c, asks++) : Promise.resolve(null))),
   );
+  // The end last, once this round's work has started or failed to.
+  const answers = calls.map((c, n) => {
+    const route = routeOf(c.name);
+    if (route === "agent") return asked[n]!;
+    if (route === "stop") return stops[n]!;
+    if (route === "end") return endCall(i, c, out);
+    return `There is no tool called ${c.name} on a call.`;
+  });
   return calls.map((c, n): FastModelMessage => ({
     role: "tool",
     toolCallId: c.id,
