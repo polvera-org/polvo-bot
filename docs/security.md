@@ -916,8 +916,7 @@ on your ElevenLabs account.
 - **`search_web` and `ask_web`** can still send question text from a network-off standard run to
   Tavily and Perplexity. An accepted risk, documented in [web-tools.md](web-tools.md).
 - **Voice calls.** A hand-off's brief is written by a fast model and bounded by the agent's Work
-  without asking switch, not by the fence around it. Approvals asked by a hand-off's own helpers or
-  children do not show on the call screen. See [Voice calls](#voice-calls).
+  without asking switch, not by the fence around it. See [Voice calls](#voice-calls).
 - **The agent's computer, slice 1.**
   - A Slack message queued behind a busy run loses its sender id across a restart. Started after
     the restart, it is not a computer run (fails closed).
@@ -974,10 +973,11 @@ stays here until someone checks it, then moves out with the date and the result.
   real Claude Code run that works without asking calling `propose_pull_request` in a folder with
   the switch on, the pull request opening on GitHub, and the chat's note and audit rows after it.
 
-- **Voice calls against the real ElevenLabs.** Tested against a fake only. Not yet seen: the
-  conversation id from the token matching the `X-Conversation-Id` header, ElevenLabs reaching the
-  voice listener through a Funnel with the key from its secret, the screen tools as client tools,
-  and an approval from a hand-off answered on the call screen. The full list is in
+- **Voice calls against the real ElevenLabs.** The owner's real calls (2026-11-27 and 28) connected
+  and were answered, so the conversation id matched and ElevenLabs reached the voice listener with
+  the key from its secret ([what was proven](voice.md#proven-on-a-real-call)). Not yet seen on a
+  real call: an approval from a hand-off, or from an agent it handed work on to, answered on the
+  call screen; the silence replies; muting the agent's voice. The full list is in
   [voice.md](voice.md#not-yet-tested-against-real-elevenlabs).
 
 Evidence for the first four: [the S7 and S8 spikes](research/workspace-container-spike-s7-s8.md).
