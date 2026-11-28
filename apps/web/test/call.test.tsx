@@ -504,6 +504,22 @@ describe("an approval from work handed off", () => {
     expect(sent(app.requests, "POST", `/approvals/${id}/decision`)).toHaveLength(1);
   });
 
+  it("an approval another agent asks for (one the hand-off delegated to) names that agent in \"Always allow\"", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    let id = "";
+    act(() => {
+      id = askMockCallApproval(voice.start!.callId)!;
+      emitCall(voice.start!.callId, { type: "approval", id, title: "Send an email", waiting: true, agent: "Pixel" });
+    });
+    const card = await screen.findByTestId("approval-card");
+    expect(within(card).getByRole("button", { name: "Always allow" })).toHaveAttribute(
+      "title",
+      "Allow it, and let Pixel do this again without asking",
+    );
+  });
+
   it("an approval the server says is settled is read again and shows how it ended", async () => {
     const voice = fakeVoice();
     await openCall(voice);

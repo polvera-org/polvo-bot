@@ -44,6 +44,8 @@ export interface CallApproval {
   id: string;
   title: string;
   waiting: boolean;
+  /** The agent that asks, when it is not the call's own (one the hand-off delegated to). */
+  agent?: string;
 }
 
 export interface CallView {
@@ -212,7 +214,7 @@ export function createCallController(o: {
         return;
       }
       case "approval": {
-        const next = { id: e.id, title: e.title, waiting: e.waiting };
+        const next: CallApproval = { id: e.id, title: e.title, waiting: e.waiting, ...(e.agent ? { agent: e.agent } : {}) };
         const approvals = view.approvals.some((a) => a.id === e.id)
           ? view.approvals.map((a) => (a.id === e.id ? next : a))
           : [...view.approvals, next];

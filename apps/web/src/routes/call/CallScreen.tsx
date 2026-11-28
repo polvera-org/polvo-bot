@@ -79,7 +79,8 @@ function Approval({
   useEffect(() => {
     if (!approval.waiting) void refetch();
   }, [approval.waiting, refetch]);
-  if (q.data) return <ApprovalCard approval={q.data} agentName={agentName} fit={fit} />;
+  // A delegate's approval: "Always allow" names the agent that asks, not the one on the call.
+  if (q.data) return <ApprovalCard approval={q.data} agentName={approval.agent ?? agentName} fit={fit} />;
   if (q.isError)
     return (
       <p className="call-note" data-testid="call-approval-missing">
