@@ -1025,8 +1025,12 @@ describe.skipIf(!reachable)("calls contract: the hang-up's write-up and the Call
     const before = (await cardsIn(main.sessionId)).length;
     await plugins.updatePlugin("elevenlabs", { enabled: false });
     await vi.waitFor(async () => expect(await cardsIn(main.sessionId)).toHaveLength(before + 1), { timeout: 5000 });
-    const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
-    expect(d.session.endedAt).not.toBeNull();
-    expect(d.messages.filter((msg) => msg.idempotencyKey === `call:${call.callId}:transcript`)).toHaveLength(1);
+    // The card is posted first; the transcript and the session's end follow it.
+    await vi.waitFor(async () => {
+      const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+      expect(d.session.endedAt).not.toBeNull();
+      expect(d.messages.filter((msg) => msg.idempotencyKey === `call:${call.callId}:transcript`)).toHaveLength(1);
+    }, { timeout: 5000 });
+    expect(await cardsIn(main.sessionId)).toHaveLength(before + 1);
   });
 });
