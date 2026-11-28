@@ -617,6 +617,26 @@ describe("the owner's screen", () => {
     );
   });
 
+  it("masks each name before fencing: a title ending in a secret key name cannot swallow the closing tag", () => {
+    // The engine redactor's key = value shape (engine/src/redact/patterns.ts), which may span a
+    // line break: masked over the whole block, it took the closing tag as the "secret".
+    const redact = (t: string) =>
+      t.replace(/\b(password|secret|api[_-]?key)["']?\s*[:=]\s*["']?[^\s"',;]{6,}/gi, "$1: [redacted]");
+    const cards = [
+      { id: "c1", kind: "page" as const, title: "Wi-Fi password: hunter2hunter2" },
+      { id: "c2", kind: "page" as const, title: "Router password:" },
+    ];
+    const block = screenBlock(screen({ cards, focusedCardId: "c2" }), { redact })!;
+    const tags = block.match(/<\/?screen-names-[0-9a-f]{16}>/g);
+    expect(tags).toHaveLength(2);
+    expect(block.endsWith(tags![1]!)).toBe(true);
+    expect(fenced(block)!.split("\n")).toEqual([
+      "Card 1 (a page): Wi-Fi password: [redacted]",
+      "Card 2 (a page): Router password:",
+    ]);
+    expect(block).not.toContain("hunter2");
+  });
+
   it(`stays under ${MAX_SCREEN_BLOCK_CHARS} characters: the oldest cards are left out, never the one in front`, () => {
     const cards = Array.from({ length: MAX_CALL_SCREEN_CARDS }, (_, n) => ({
       id: `c${n + 1}`,

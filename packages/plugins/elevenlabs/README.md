@@ -173,7 +173,8 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
 - **The owner's screen**: once the app reported it (`setScreen`), each turn's note starts with
   `screenBlock`: whether the owner is on the call screen or elsewhere (the area and the page's
   name), the cards in order with their kinds, and the one in front. Every name is one line,
-  control characters removed, capped, inside a nonce-fenced data block (`dataFence`); the block is
+  control characters removed, masked by the host's redactor, capped, inside a nonce-fenced data
+  block (`dataFence`); each name is masked before it is fenced, never the block; the block is
   at most `MAX_SCREEN_BLOCK_CHARS` (1,500), the oldest cards left out first, never the one in
   front. The plugin keeps no record of its own of the cards (the screen tools run in the page),
   so before a report there is no block.

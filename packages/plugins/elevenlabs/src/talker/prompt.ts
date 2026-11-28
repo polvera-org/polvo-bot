@@ -11,8 +11,9 @@
 //
 // When the web app has reported what is on the owner's screen (`PUT /api/calls/:id/screen`), the
 // note starts with it (`screenBlock`): where the owner is, the call screen's cards and the one in
-// front. Every name the app sent (card titles, the page's name) is one line, capped, inside a data
-// fence; only the structure around them is ours. The block is capped at MAX_SCREEN_BLOCK_CHARS.
+// front. Every name the app sent (card titles, the page's name) is one line, masked, capped, inside
+// a data fence; only the structure around them is ours. Each name is masked before it is fenced, so
+// a masking rule can never reach the fence's own tags. The block is capped at MAX_SCREEN_BLOCK_CHARS.
 import { clip } from "@polvo/base";
 import type { FastModelMessage } from "@polvo/kernel";
 import { MAX_CALL_CARD_TITLE, MAX_CALL_SCREEN_LABEL, type CallCardKind, type CallScreen } from "@polvo/shared";
@@ -84,12 +85,14 @@ export const MAX_SCREEN_BLOCK_CHARS = 1_500;
 
 const KIND_WORDS: Record<CallCardKind, string> = { page: "a page", sources: "a list of links" };
 
-/** A name the app sent, as one line of plain text, capped. */
-function nameLine(raw: string, max: number): string {
+/** A name the app sent, as one line of plain text, masked, capped. */
+function nameLine(raw: string, max: number, redact: (text: string) => string): string {
   // eslint-disable-next-line no-control-regex -- control characters are what this removes
   const one = raw.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
-  return clip(one, max) || "(no name)";
+  return clip(redact(one), max) || "(no name)";
 }
+
+const asIs = (text: string) => text;
 
 function whereLine(screen: CallScreen): string {
   if (screen.onCallScreen) return "The owner is looking at the call screen.";
@@ -101,16 +104,21 @@ function whereLine(screen: CallScreen): string {
 /**
  * What the owner's screen shows, for the turn's note, or null when the app has not reported it.
  * Cards that do not fit MAX_SCREEN_BLOCK_CHARS are left out oldest first, never the one in front.
+ * `redact` masks each name the app sent (the host's redactor), before the names are fenced.
  */
-export function screenBlock(screen: CallScreen | null): string | null {
+export function screenBlock(
+  screen: CallScreen | null,
+  o: { redact?: (text: string) => string } = {},
+): string | null {
+  const redact = o.redact ?? asIs;
   if (!screen) return null;
   const front = screen.cards.findIndex((c) => c.id === screen.focusedCardId);
   const all = screen.cards.map((c, n) => ({
     n: n + 1,
     front: n === front,
-    line: `Card ${n + 1} (${KIND_WORDS[c.kind]}): ${nameLine(c.title, MAX_CALL_CARD_TITLE)}`,
+    line: `Card ${n + 1} (${KIND_WORDS[c.kind]}): ${nameLine(c.title, MAX_CALL_CARD_TITLE, redact)}`,
   }));
-  const page = screen.onCallScreen ? [] : [`Page: ${nameLine(screen.page.label, MAX_CALL_SCREEN_LABEL)}`];
+  const page = screen.onCallScreen ? [] : [`Page: ${nameLine(screen.page.label, MAX_CALL_SCREEN_LABEL, redact)}`];
 
   const build = (cards: typeof all): string => {
     const lines = ["What is on the owner's screen now, as the app reports it:", whereLine(screen)];
