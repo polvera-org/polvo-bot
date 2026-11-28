@@ -1421,3 +1421,140 @@ I read the merge diff and the engine code it relies on: `runner.ts` `cancel`/`wa
 `endLive`, the reaper and `onClose`, and `registerCall`. I did not build or run tests on the Mac
 (constraint). I relied on full check 20261128-075504-3391010 (green, pre-merge); the run on the
 merged head was still going.
+
+## Talker files review
+
+Scope: merge 3c88e3b2 (3a493635, e2388d66, 8fb19ef2, 86dc2bfe, c4032db6, d8200c8c, a1630d4a), issue #64.
+
+### Verdict
+
+**FAIL**, with two blockers. Both are small fixes. Path confinement and command construction hold:
+I found no way for a model-supplied path to leave `memory/` or `shared/`, and no way into a shell.
+The blockers are a secret leak to OpenRouter through per-slice redaction, and `end_call` silently
+killing work that `ask_agent` started in the same round.
+
+### Blockers
+
+1. **A private key in a memory file reaches the fast model unredacted** (security, major).
+   `packages/engine/src/runs/memory.ts:176-181` splits the file into lines, slices
+   `fromLine..fromLine+want`, and only then redacts the slice. The PEM shape
+   (`packages/engine/src/redact/patterns.ts:10`) needs the `-----BEGIN ... PRIVATE KEY-----` line,
+   so a slice that starts inside the block matches nothing. Scenario: `memory/notes/server.md`
+   holds a pasted key at lines 190-215. `read_file` lines 1-200 shows BEGIN, which is masked to
+   the end of the slice. The talker then follows the "read on" hint, `from_line 201`, and lines
+   201-215 of base64 key body go to OpenRouter. `search_files` leaks the same way: grep hits are
+   single lines, and a key-body line matches a query such as `MII` or any 3-letter run.
+   **Fix:** redact `r.text` whole, before the split, with a replacement that keeps line breaks
+   (for example, replace each matched span with `[redacted]` plus as many `\n` as the span held),
+   so line numbers stay true. For search, also mask hit lines that are one long base64 run
+   (`^[A-Za-z0-9+/=]{40,}$`): a PEM body line is 64 characters. Add a test: a key across a slice
+   boundary, read from the middle, and a search hit on a body line.
+2. **`ask_agent` and `end_call` in one round: the new work is stopped by the hang-up**
+   (correctness, major). `rounds.ts:168-176`: `runOwn` starts `askAgent` (async; the task enters
+   `call.tasks` only after `runs.start` resolves, `hand-off.ts` `reportTask`). In the same
+   synchronous `map`, `endCall` (`rounds.ts:156`) reads `runningWork`, which does not see it, so
+   `end_call` is accepted without `stop_running_work`. The page hangs up, and `createHandOff`
+   (`call.ended`) or `stopCallWork` cancels the run. Scenario: "Book the table for Friday, thanks,
+   bye." The model says "I'll have it booked, bye", calls both tools, and the booking run is killed
+   seconds later; the card says "stopped when the call ended". The owner was told the opposite.
+   **Fix:** count starting and same-round asks. Either resolve the round's `ask_agent` promises
+   before evaluating `end_call`, or treat `call.handOffs.starting > 0` or an `ask_agent` in the
+   same round as running work, so the refusal line applies. Add a test with both tools in one round.
+
+### Should-fix
+
+1. **The 6,000-character cut can drop a fence's closing tag.** `read-tools.ts:87,130` cuts the
+   whole answer after `file-tools.ts` has fenced it. `search_files`: 30 hits × (path ≤200 +
+   line ≤300) ≈ 15,000 characters. `list_files`: 100 × name ≤200. A search with long lines is cut
+   inside the fence, which loses the closing tag and the "more matches" line. **Fix:** budget the
+   body before `dataFence`. Drop whole hits or entries until header + intro + body + footer fit,
+   and say how many were left out. Test: 30 hits of 300-character lines, and the closing tag
+   present.
+2. **Search lines are clipped before they are redacted.** `memory-files.ts:411` (`clipLine`, 300
+   characters) runs in workspaces; the engine redacts afterwards. A token that straddles character
+   300 loses its tail, and the vendor shape no longer matches (`ghp_` needs 20 or more characters),
+   so up to 19 characters of it go out. **Fix:** return longer raw lines (around 2,000) from
+   workspaces, redact them in the engine, then clip.
+3. **`grep --exclude-dir=.*` probably also excludes the starting directory when the data path has
+   a dot-component.** `memory-files.ts:450-451`. In GNU grep, command-line directories are matched
+   against every name suffix, unanchored, with `*` crossing `/` (`exclude_options(true)` has no
+   EXCLUDE_ANCHORED). So `/home/u/.polvo/data/memory/<space>/<agent>` matches `.*`, and every
+   search returns nothing, silently. The container (`/var/lib/polvo`) is not affected; a bare-metal
+   `POLVO_DATA_DIR=~/.polvo` is. I did not run this (no Linux run on the Mac). **Fix:** verify on
+   the check host. If confirmed, run grep with `cwd: start` and pass the non-dot top-level names
+   from the walk, or drop the two excludes and rely on `shown()`, which already filters.
+
+### Nits
+
+- `memory-files.ts:249-258`, no run user (development only): `O_NOFOLLOW` guards only the last
+  component. A folder swapped for a link between the walk and the open is followed, as the host.
+  There is no privilege gain, because without isolation the agent already is the host. Worth one
+  comment line. With a run user, the same race reads only as that user.
+- `memory-files.ts:469-477`: grep records are split on `\n`, so a directory named
+  `x\n/<root path>/...` makes a hit appear under a forged `rel`, and `shown()` checks the forged
+  name, not the real one. Only the agent can write that layout, and it can copy the text anyway.
+  Fix: check each hit's file against the walk's regular files, as
+  `grepDirect` does.
+- `file-tools.ts` (the `${name}, lines …` header, refusal lines) and the next turn's `call.done`
+  note put the path outside any fence. It is clipped, one line and masked. A file named like an
+  instruction reaches the model unfenced once the model names it. Quote it as data, or keep it
+  inside the fence.
+- `controller.ts:231`: once `ending` arrives, the owner talking over the goodbye interrupts it
+  (mode becomes listening), and the page hangs up. "Wait, one more thing" cannot cancel the
+  ending. This is acceptable within the 8 s bound; say so in voice.md.
+- Prompt injection into `end_call`: a file, web result or hand-off result can tell the talker to
+  call `end_call` with `stop_running_work: true`. The worst case is a dropped call and cancelled
+  runs, both visible on screen and restartable. It is proportionate for a single-owner app;
+  noted, not graded.
+
+### Checked and holding
+
+- **Path parsing** (`memory-files.ts:130-148`): absolute paths, `..`, `.`, empty names (`//`),
+  backslashes, NUL and dot-names are refused. Unicode look-alikes, `%2e`, trailing dots and very
+  long names are plain names, and they are only read if the walk produced exactly that `rel`
+  (`lookup`). A link at any depth is never entered, because `find -P` and `lstat` report it as
+  `l` and its children are never listed. Every read is `path.join(realRoot, rel)` of a walked
+  regular file.
+- **Roots:** `realDir` refuses a root that is a link and one outside the data directory. The roots
+  are `memoryRoot/<agent.slug>` and `memoryRoot/_shared`, from `getAgent(space, agentId)` with the
+  live call's space and agent (`engine/runs/memory.ts` `filesOf`). `SLUG_RE` (`^[a-z]…`) rules out
+  `/`, `..` and `_shared` as a slug. A deleted agent gets no roots.
+- **Processes:** `find`, `head` and `grep` go through `exec` → `Launcher.exec` as argv with
+  absolute binaries, `cwd: /` and a fixed env. `-e q` and `--` come before the path, `-F` is set,
+  and `head` gets `--`. The query is stripped of newlines and capped at 200 characters; paths are
+  absolute. Nothing imports `child_process`.
+- **Caps:** `head -c 256K+1` with an output cap; overflow is `> max` (`local/exec.ts:34`), so
+  exactly the bound is fine. The binary check is on the bytes read. grep output is capped at
+  512 KB with kill, `--max-count=10`, and 10 s. The walk is capped at 8 MB of output and 20,000
+  entries. A FIFO swapped in is killed by the timeout; grep -r skips devices when recursing.
+- **Budget:** file tools share `call.reads.count` (40 a call), checked before running, so the
+  model cannot reset it. They are deduplicated per turn key and arguments like the other read
+  tools.
+- **Sensitive files:** `isHidden` (`.env*`, `*.pem|key|p12|pfx`, `id_*`, `credentials*`,
+  `service-account*.json`, `.ssh/.gnupg/.aws`) applies to the path asked, to list output and to
+  search hits. Dot-names are refused everywhere. Any other file name relies on the redactor (see
+  blocker 1).
+- **Fences:** `dataFence` uses a nonce and defuses tag-like `<`, so file text cannot close it or
+  forge tool output. Search lines are reduced to one line each.
+- **Chat removal:** `chatSummary`, `recentChat` and `pageThread`/`getCurrentSegment` are gone from
+  the call start, `LiveCall`, the control and the prompt. The post-call write-up is untouched. The
+  prompt is built once per call (`call.prompt ??=`), so it is byte-identical across turns.
+- **end_call flow:** `ending` is sent only after an uncut, successful reply and not after the end.
+  The page has one `hangUp` path guarded by `over()`, timers are cleared in `stop`, and the
+  write-up happens once. A page that is gone leaves the call to the reaper.
+- **Module rules:** the new kernel key `agent-files` is named in the c4032db6 message and listed
+  in `scoped-services.ts` and the plugin's `SERVICES`. The plugin imports only kernel, base and
+  shared. There are no package-edge changes.
+- **Tests:** hostile layouts are covered: a link to a host file, to another agent and to an inner
+  folder; a root that is a link or outside the data directory; a FIFO; `..`; dot and secret
+  names, in both host and run-user mode (run-user on Linux only). Missing: a key across a slice
+  boundary, `ask_agent` with `end_call` in one round, a fence still closed after the cut, and
+  search under a dotted root.
+
+### What I verified
+
+I read the merge diff in full, plus `paths.ts` (`realDir`, `isSensitivePath`), `proc.ts`
+`exec`, the launcher's overflow rule, the redactor shapes, `hand-off.ts` `createHandOff`,
+`call.ts` (`handOffOnce`, `runningWork`) and the controller. I reasoned through GNU grep's
+exclude semantics from its source behaviour. I did not run them. I did not build or test on the
+Mac (constraint). I relied on full check 20261128-092011-685052 (green, pre-merge).
