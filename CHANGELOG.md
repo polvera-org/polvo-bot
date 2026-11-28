@@ -17,8 +17,11 @@
   `FastModel` service on your OpenRouter key) answers, puts pages and links on screen, looks things
   up with the agent's `read` tools, and hands real work to the agent's own harness (`ask_agent`) as
   a run under the call. Approvals from that work show on the call screen, also those asked by an
-  agent it delegated to, which the agent names on the call. Hang-up posts the
-  transcript in the chat as a call card ("The summary", below). A **Calls with <agent>** list in the chat's menu; deleting a call. `/api/calls` routes.
+  agent it delegated to, which the agent names on the call. While such a delegate works, the call
+  screen shows a row for it (avatar, name, the first line of what it was asked, which opens in
+  full); that text stays on the owner's screen and never reaches the voice model. Hang-up posts the
+  transcript in the chat as a call card ("The summary", below). A **Calls with <agent>** list in
+  the chat's menu; deleting a call. `/api/calls` routes.
   This is the one place Polvo runs a model turn itself.
 - **The call goes on across the app.** Move to another chat, Settings or any page and keep
   talking. Away from the call screen a **call bar** (top of the side list; on a phone, the first row
@@ -45,7 +48,7 @@
   said what. The card shows it and appears once it is written (up to 20 s); the agent reads the
   summary, not the transcript, with your next message, and is told to confirm anything not
   attributed to your own lines. A message sent right after a hang-up waits for the write-up
-  ("Writing up the call…", at most 25 s). A short call, a failed summary or a call ended at
+  ("Writing up the call…", at most 25 s; closing the tab meanwhile asks first). A short call, a failed summary or a call ended at
   shutdown carries the end of its transcript, up to 4,000 characters. Calls cut off by a restart
   are written up once the server listens.
 - **Keys.** The check passes with an OpenRouter key granted to some agents only, and says "found for
