@@ -151,6 +151,24 @@ key must not end a call. The server's reaper ends any call no page follows anywa
 While a call is going the chat composer's microphone waits (`aria-disabled`) and says why when
 pressed: two recorders on one microphone would hear each other.
 
+## What the agent knows of the screen
+
+While the call is connected the app tells its agent what the owner sees (`layout/ScreenReport.tsx`,
+mounted by the shell beside the call, `PUT /api/calls/:id/screen`): whether this screen is in
+front, the area of the app they are in (`areaOf` in `layout/places.ts`) and the name the chrome
+shows for it, the cards here in order and the one in front. A chat is named as its tab names it
+("Chat with Scout", with the chat's own title after a dot when it is not the main one); any other
+screen by the name at its top ("Settings", an agent's name, a published page's title), or its
+area's plain name when it shows none. Never a page's contents or an address.
+
+It goes once when the call connects, then on a change: a card shown or closed, another card in
+front, the owner moving to another page or back. A change waits 400 ms for the next one, two
+reports are at least 2.5 s apart (24 a minute at most, under the server's 30), the latest state
+wins, and a state equal to the last one sent is not sent again; nothing goes on a timer. Cards are
+cut to the 12 newest, titles to 120 characters and the page's name to 80. A 404 (the call is over)
+stops it; a 429 waits the server's `retry-after`; a lost request is sent again once, 5 s later.
+None of it shows: no toast, and the call is never held up by it.
+
 ## Motion and keyboard
 
 Under "reduce motion" the character holds still poses for each state, the mouth does not follow the
