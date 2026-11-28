@@ -26,7 +26,8 @@
 // live call is not needed for it, and `callsLeft` with `writeUpCalls` do the same after a restart.
 //
 // The summary holds the write-up for at most CALL_SUMMARY_TIMEOUT_MS: the card waits for it, so it
-// is posted once and whole. The web app does not wait for the hang-up's answer.
+// is posted once and whole. The web app's chat holds a message sent meanwhile until the hang-up's
+// answer (at most 25 s), so the agent reads the card first.
 //
 // Host code, not a module: the calls routes and start-up (`compose.ts`) both call it.
 import { isRecord } from "@polvo/base";
