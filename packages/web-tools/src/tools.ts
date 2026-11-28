@@ -39,12 +39,18 @@ export const LIMITS = {
 
 export type WebProvider = "tavily" | "openrouter";
 
-/** The agent whose run called a web tool. Absent when the owner or a plugin called it. */
-export interface WebKeyCaller {
-  agentId: string;
-  /** The run's granted credential ids: a key granted to the agent is used only when listed here. */
-  credentialIds: readonly string[];
-}
+/**
+ * The agent whose run called a web tool. Absent when the owner or a plugin called it. `anyAgent`:
+ * no run, only the question "could some agent use a key" (a readiness check): keys granted to any
+ * agent count too.
+ */
+export type WebKeyCaller =
+  | {
+      agentId: string;
+      /** The run's granted credential ids: a key granted to the agent is used only when listed here. */
+      credentialIds: readonly string[];
+    }
+  | { anyAgent: true };
 
 /** Where the keys come from (the composition root: a saved key in the space, else the env). */
 export interface WebKeys {

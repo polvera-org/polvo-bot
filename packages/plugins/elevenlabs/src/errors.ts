@@ -16,6 +16,8 @@ export type ElevenLabsErrorCode =
   | "no_voice"
   /** The Polvo agent does not exist, or was deleted. */
   | "unknown_agent"
+  /** The host's fast model finds no key this agent may use: the message says what to do. */
+  | "no_fast_model_key"
   /** ElevenLabs answered with an error status. `details.status` is the HTTP status. */
   | "upstream"
   /** ElevenLabs could not be reached, or its answer was not the shape expected. */

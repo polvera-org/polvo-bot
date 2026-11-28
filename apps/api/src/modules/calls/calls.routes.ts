@@ -151,6 +151,7 @@ async function callsControl(deps: ApiDeps, space: SpaceRef): Promise<ElevenLabsC
 /** The plugin's failure in plain words; what it cannot do yet is a 409 with its own message. */
 function startErrorOf(err: unknown): unknown {
   if (isElevenLabsError(err, "unknown_agent")) return notFound("That agent");
+  if (isElevenLabsError(err, "no_fast_model_key")) return callRefusal("no_key", err.message);
   if (isElevenLabsError(err, "not_set_up") || isElevenLabsError(err, "no_voice_url") || isElevenLabsError(err, "no_voice"))
     return callRefusal("calls_off", err.message);
   return pluginErrorOf(err, CALL_WORDS) ?? err;

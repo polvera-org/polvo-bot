@@ -9,7 +9,7 @@ import { createStreamChat } from "@polvo/router";
 import { firstWebKeys, staticWebKeys } from "@polvo/web-tools";
 import { describe, expect, it } from "vitest";
 
-import { FAST_MODEL_NO_KEY, FAST_MODEL_TURN_ESTIMATE_MICROUSD, createFastModel } from "../src/fast-model.js";
+import { FAST_MODEL_NOT_GRANTED, FAST_MODEL_NO_KEY, FAST_MODEL_TURN_ESTIMATE_MICROUSD, createFastModel } from "../src/fast-model.js";
 import { spaceWebKeys, type WebKeyGrants } from "../src/web-keys.js";
 
 const ENV_KEY = "sk-or-env-key-0000000000";
@@ -146,6 +146,25 @@ describe("createFastModel: the key", () => {
       message: FAST_MODEL_NO_KEY,
     });
     await expect(world({ env: ENV_KEY }).service.ready(space, {})).resolves.toEqual({ ok: true });
+  });
+
+  it("ready without an agent counts a key granted to some agents only; with one, only that agent's keys", async () => {
+    const w = world({ rows: [{ id: "theirs", minute: 1, secret: "sk-or-theirs" }], grants: { "agent-a": ["theirs"], "agent-b": ["theirs"] }, env: null });
+    await expect(w.service.ready(space, {})).resolves.toEqual({ ok: true, someAgentsOnly: true });
+    await expect(w.service.ready(space, { agentId: "agent-a" })).resolves.toEqual({ ok: true });
+    await expect(w.service.ready(space, { agentId: "agent-new" })).resolves.toEqual({
+      ok: false,
+      code: "no_key",
+      message: FAST_MODEL_NOT_GRANTED,
+    });
+    // A turn for the agent without the grant still finds no key: the key stays theirs.
+    const events = await collect(w.service.stream(space, req({ agentId: "agent-new" })));
+    expect(events).toEqual([expect.objectContaining({ type: "error", code: "no_key" })]);
+    expect(w.openrouter.auths).toHaveLength(0);
+
+    // A space-wide key: found for everyone, no "some agents" note.
+    const shared = world({ rows: [{ id: "shared", minute: 1, secret: "sk-or-shared" }], env: null });
+    await expect(shared.service.ready(space, {})).resolves.toEqual({ ok: true });
   });
 
   it("never puts the key in an event or a log line", async () => {

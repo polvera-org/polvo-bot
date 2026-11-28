@@ -31,6 +31,12 @@ export const FAST_MODEL_TURN_ESTIMATE_MICROUSD = 1_000;
 export const FAST_MODEL_NO_KEY =
   "No OpenRouter key is set. Add one under Keys & logins (host openrouter.ai), or set POLVO_OPENROUTER_API_KEY on the server.";
 
+export const FAST_MODEL_NOT_GRANTED =
+  "The OpenRouter key under Keys & logins is not granted to this agent. Grant it to this agent on the agent's page, or call an agent that has it.";
+
+/** `ready` without an agent, and its hint for one: a key granted to any agent counts. */
+const ANY_AGENT: WebKeyCaller = { anyAgent: true };
+
 const CAP_WORDS: Record<BudgetCap, string> = {
   run: "This turn reached its spending limit.",
   agent_week: "This agent has used its budget for the week.",
@@ -199,10 +205,18 @@ export function createFastModel(deps: FastModelDeps): FastModelService {
   }
 
   return {
+    // With an agent: the keys its turn would use; when none, whether another agent's key exists
+    // (the message then says to grant it). Without: whether any agent could talk.
     async ready(space, q) {
-      const caller = q.agentId ? await callerOf(space, q.agentId) : undefined;
-      const r = await deps.keys.use(space, "openrouter", () => Promise.resolve(true), caller);
-      return r.found ? { ok: true } : { ok: false, code: "no_key", message: FAST_MODEL_NO_KEY };
+      const found = async (caller?: WebKeyCaller) =>
+        (await deps.keys.use(space, "openrouter", () => Promise.resolve(true), caller)).found;
+      const missing = (message: string) => ({ ok: false as const, code: "no_key" as const, message });
+      if (q.agentId) {
+        if (await found(await callerOf(space, q.agentId))) return { ok: true };
+        return missing((await found(ANY_AGENT)) ? FAST_MODEL_NOT_GRANTED : FAST_MODEL_NO_KEY);
+      }
+      if (await found()) return { ok: true };
+      return (await found(ANY_AGENT)) ? { ok: true, someAgentsOnly: true } : missing(FAST_MODEL_NO_KEY);
     },
     stream: (space, req) => turn(space, req),
   };

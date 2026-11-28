@@ -90,7 +90,9 @@ on in the space. Then, in this order:
    workspace secret named `polvo_voice_key_<key id>`, and keeps only a hash of it. Pressed again,
    it changes nothing.
 3. **Check.** Asks ElevenLabs one question with your API key, and checks that Set up is done,
-   that `POLVO_VOICE_URL` is set and that an OpenRouter key is found. The result is kept.
+   that `POLVO_VOICE_URL` is set and that an OpenRouter key is found. A key granted only to some
+   agents counts: the check passes and says "found for some agents only", and calls work with
+   those agents. The result is kept.
 4. **Calls on.** Can be switched on only while the last check passed and `POLVO_VOICE_URL` is
    set. It shows the Call button in chats. A failed check switches it off again.
 
@@ -256,7 +258,7 @@ What a failed check can say:
 | An ElevenLabs refusal, or "The ElevenLabs key could not be checked." | Check that the key exists and may read Agents |
 | Voice calls are not set up yet: press Set up. | Press **Set up** |
 | The voice address is not set: set POLVO_VOICE_URL and restart Polvo. | Set `POLVO_VOICE_URL`, restart |
-| No fast-model key was found: add an OpenRouter key under Keys & logins. | Add an OpenRouter key |
+| No fast-model key was found: add an OpenRouter key under Keys & logins. | Add an OpenRouter key (space-wide, or granted to the agents you call) |
 
 The health details also say "ElevenLabs last reached Polvo at <time>" or "ElevenLabs has not
 reached Polvo yet". That is what the voice listener saw, not a test: Polvo cannot ask ElevenLabs
@@ -272,6 +274,9 @@ On a call:
   failed, no voice chosen).
 - "No voice is chosen." Pick a voice for the agent, or set the Default voice.
 - "This space already has 2 calls going. Hang up one first."
+- "The OpenRouter key under Keys & logins is not granted to this agent. ..." when you press Call:
+  the saved key is granted to other agents only. Grant it to this agent on its page, or call an
+  agent that has it.
 - If every turn of a real call fails, open the browser console. A line starting
   `[call] the voice service says this is conversation ...` means ElevenLabs reports a different
   conversation id from the one Polvo started, which is the first item below.

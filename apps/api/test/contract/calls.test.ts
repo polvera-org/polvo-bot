@@ -92,6 +92,8 @@ describe.skipIf(!reachable)("calls contract (web client against the composed ser
         // `ensureAgent` needs the voice address; the voice listener takes any free port.
         POLVO_VOICE_URL: "https://voice.example.test",
         POLVO_VOICE_PORT: "0",
+        // A token needs a fast-model key the agent may use (only looked up, never sent here).
+        POLVO_OPENROUTER_API_KEY: "sk-or-fake-contract-key",
         POLVO_LOG_LEVEL: "debug",
       },
       logDestination: logs,
@@ -393,6 +395,18 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     expect((await refusal(web.startCall({ agentId: "00000000-0000-4000-8000-000000000000" }))).status).toBe(404);
     expect((await refusal(web.startCall({ agentId, threadId: "00000000-0000-4000-8000-000000000000" }))).status).toBe(404);
     expect(fake.tokens).toEqual([]);
+  });
+
+  it("refuses an agent with no fast-model key it may use, in the fast model's words, before ElevenLabs is asked", async () => {
+    const said = "The OpenRouter key under Keys & logins is not granted to this agent. Grant it to this agent on the agent's page, or call an agent that has it.";
+    fastModel.setReady(said);
+    try {
+      expect((await refusedFor(web.startCall({ agentId }), "no_key")).message).toBe(said);
+    } finally {
+      fastModel.setReady(true);
+    }
+    expect(fake.tokens).toEqual([]);
+    expect(await listAudit(space, { action: "call.started", limit: 10 })).toEqual([]);
   });
 
   it("a full call: start, a turn through the real voice route, its events on the stream, the transcript, hang-up", async () => {

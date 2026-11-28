@@ -15,7 +15,8 @@ import type { CallEvent, CallTaskState } from "@polvo/shared";
 import { ensureAgent, removeAgent, type EnsuredAgent } from "./agents.js";
 import { callsLock, callsOn, reachedLine } from "./check.js";
 import type { ElevenLabsVoice } from "./client.js";
-import { fastModelStatus, hasApiKey, scopeOf, withApi, type LiveCall, type PluginState } from "./scope.js";
+import { ElevenLabsError } from "./errors.js";
+import { agentKeyReady, fastModelStatus, hasApiKey, scopeOf, withApi, type LiveCall, type PluginState } from "./scope.js";
 import { DATA, readCheck, readKey, readReachedAt, readSecret } from "./store.js";
 import { settleTranscript } from "./talker/call.js";
 import { answerTurn, createCallState, endCallState, listen, readToolsOf, reportTask, type CallState } from "./talker/index.js";
@@ -33,7 +34,7 @@ export interface VoiceStatus {
   /** `POLVO_VOICE_URL`, or null. */
   voiceUrl: string | null;
   lastCheck: { ok: boolean; at: string; problems: string[] } | null;
-  fastModel: "found" | "missing" | "not_checked";
+  fastModel: "found" | "some_agents" | "missing" | "not_checked";
   /** ISO time ElevenLabs last reached the voice route, or null. */
   lastReachedAt: string | null;
   /** "ElevenLabs last reached Polvo at <time>." or "ElevenLabs has not reached Polvo yet." */
@@ -49,7 +50,11 @@ export interface ElevenLabsControlService extends VoiceControlService {
   ensureAgent(space: SpaceRef, agentId: string): Promise<EnsuredAgent>;
   /** Deletes the agent's ElevenLabs agent. False when it had none. */
   removeAgent(space: SpaceRef, agentId: string): Promise<boolean>;
-  /** Makes sure the agent is current, then asks ElevenLabs for a WebRTC token for one conversation. */
+  /**
+   * Makes sure the agent is current, then asks ElevenLabs for a WebRTC token for one conversation.
+   * Refuses first (`no_fast_model_key`, the fast model's own words) when no key this agent may use
+   * is found, so a call that could not answer is not started.
+   */
   conversationToken(
     space: SpaceRef,
     agentId: string,
@@ -170,6 +175,8 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
     },
     async conversationToken(space, agentId) {
       const s = scopeOf(state, space);
+      const key = await agentKeyReady(s, agentId);
+      if (!key.ok) throw new ElevenLabsError("no_fast_model_key", key.message);
       const agent = await ensureAgent(state, s, agentId);
       const t = await withApi(s, (api) => api.conversationToken(agent.elevenAgentId));
       return { ...t, elevenAgentId: agent.elevenAgentId };

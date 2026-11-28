@@ -96,6 +96,20 @@ describe("health", () => {
     expect((await env.control.status(env.host.space)).fastModel).toBe("found");
   });
 
+  it("passes with a fast-model key granted to some agents only, and says so", async () => {
+    const fastModel = { ...createFakeFastModel(), ready: () => Promise.resolve({ ok: true as const, someAgentsOnly: true }) };
+    env = await setup({ over: { fastModel } });
+    await env.action("setUp");
+    expect(await env.action("check")).toEqual({
+      ok: true,
+      message:
+        "Check passed: the ElevenLabs key works, set up is done and the voice address is set. The fast-model key was found for some agents only: calls work with agents that may use it.",
+    });
+    expect((await health()).detail?.["fast-model key"]).toBe("found for some agents only");
+    expect((await env.control.status(env.host.space)).fastModel).toBe("some_agents");
+    expect(await locks()).toEqual({});
+  });
+
   it("reads the host's FastModel when no other is given", async () => {
     env = await setup();
     const provided = env.host.kernel.services.provide(FastModel, createFakeFastModel({ ready: "none" }));

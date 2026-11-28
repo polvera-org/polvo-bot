@@ -18,7 +18,13 @@ import { DATA, readCheck, readKey, readReachedAt, readSecret, type StoredCheck }
 /** The toggle that the lock guards. */
 export const CALLS_FIELD = "calls";
 
-const FAST_MODEL_WORDS = { found: "found", missing: "not found", not_checked: "not checked yet" } as const;
+const FAST_MODEL_WORDS = {
+  found: "found",
+  some_agents: "found for some agents only",
+  missing: "not found",
+  not_checked: "not checked yet",
+} as const;
+
 
 /** The Check button. */
 export async function runCheck(s: Scope): Promise<ActionAnswer> {
@@ -47,7 +53,12 @@ export async function runCheck(s: Scope): Promise<ActionAnswer> {
     return { ok: false, message: "The check ran, but Polvo could not keep its result. Try again." };
   }
   if (!check.ok) return { ok: false, message: `Check failed. ${problems.join(" ")}` };
-  const fastLine = fast === "found" ? "The fast-model key was found." : "The fast-model key is not checked yet.";
+  const fastLine =
+    fast === "found"
+      ? "The fast-model key was found."
+      : fast === "some_agents"
+        ? "The fast-model key was found for some agents only: calls work with agents that may use it."
+        : "The fast-model key is not checked yet.";
   return { ok: true, message: `Check passed: the ElevenLabs key works, set up is done and the voice address is set. ${fastLine}` };
 }
 

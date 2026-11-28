@@ -165,12 +165,29 @@ export function voiceOf(s: Scope, agent: VoiceAgent): string | null {
 /** The fast model a call talks with: the test's, else the host's. Null: none is provided. */
 export const fastModelOf = (s: Scope): FastModelService | null => s.deps.fastModel ?? s.ctx.services.maybe(FastModel) ?? null;
 
-/** Whether a fast-model key is found for this space (health, Check). No service: not checked. */
-export async function fastModelStatus(s: Scope): Promise<"found" | "missing" | "not_checked"> {
+/** Whether a key this agent's turns may use is found. No service, or it fails: not refused here. */
+export async function agentKeyReady(s: Scope, agentId: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  const fm = fastModelOf(s);
+  if (!fm) return { ok: true };
+  try {
+    const r = await fm.ready(s.space, { agentId });
+    return r.ok ? { ok: true } : { ok: false, message: r.message };
+  } catch (err) {
+    s.ctx.log.warn({ err, agentId }, "elevenlabs: the fast model could not say whether the agent has a key");
+    return { ok: true };
+  }
+}
+
+/**
+ * Whether a fast-model key is found for this space (health, Check): `some_agents` when only keys
+ * granted to some agents were found. No service: not checked.
+ */
+export async function fastModelStatus(s: Scope): Promise<"found" | "some_agents" | "missing" | "not_checked"> {
   const fm = fastModelOf(s);
   if (!fm) return "not_checked";
   try {
-    return (await fm.ready(s.space, {})).ok ? "found" : "missing";
+    const r = await fm.ready(s.space, {});
+    return !r.ok ? "missing" : r.someAgentsOnly ? "some_agents" : "found";
   } catch (err) {
     s.ctx.log.warn({ err }, "elevenlabs: the fast model could not say whether a key is found");
     return "not_checked";
