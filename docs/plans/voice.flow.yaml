@@ -284,7 +284,7 @@ steps:
     title: "Round 2 in a browser (mock), light and dark; then deployed for the owner's own call"
     depends_on: ["key-check", "call-summary", "screen-context-web", "call-web-key"]
     artifacts: []
-    status: doing
+    status: done
 
   - id: docs-2
     phase: document
