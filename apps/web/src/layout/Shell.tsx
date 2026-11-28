@@ -14,6 +14,7 @@ import { LiveCallProvider } from "./LiveCall";
 import { MainDock, PlaceStrip } from "./MainDock";
 import { isRoot } from "./places";
 import { Roster } from "./Roster";
+import { ScreenReport } from "./ScreenReport";
 import { SpaceSwitcher } from "./SpaceSwitcher";
 import { TopBar } from "./TopBar";
 import { useKeepTabs } from "./useTabThreads";
@@ -41,11 +42,13 @@ const wantsFocus = (handle: unknown): boolean =>
  *
  * A voice call lives here too (`LiveCallProvider`), above the routes, so it goes on wherever the
  * owner goes; away from its screen the call bar shows at the top of the chat list, or at the top
- * of the window where the list is not shown.
+ * of the window where the list is not shown. While it is live, `ScreenReport` tells its agent
+ * what the owner sees.
  */
 export function Shell() {
   return (
     <LiveCallProvider>
+      <ScreenReport />
       <Frame />
     </LiveCallProvider>
   );

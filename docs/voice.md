@@ -168,7 +168,8 @@ hand-off, which runs as the agent does in a chat, with its own approval setting.
 
 ### What the agent knows about your screen
 
-The app tells the agent what you see while the call is live, each time it changes: whether the
+The app tells the agent what you see while the call is live, once when it connects and then each
+time it changes (at most one report every 2.5 seconds, the latest one winning): whether the
 call screen is in front or you went elsewhere in the app, the name of that page as the top bar
 shows it ("Chat with Scout", "Settings"), the titles and kinds of the cards on the call screen in
 order, and which card is in front. Never what a page holds: only its name. So the agent does not
@@ -177,8 +178,7 @@ front. When you are on another page it knows you cannot see the call screen, and
 matters.
 
 These names stay in the live call's memory: they are not stored, not logged, and gone at the
-hang-up. They go to OpenRouter with each turn, after redaction. The app's side that sends them is
-not built yet: until it is, the agent knows only what it said.
+hang-up. They go to OpenRouter with each turn, after redaction.
 
 ### Quiet on a call
 

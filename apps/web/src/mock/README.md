@@ -270,6 +270,8 @@ GET    /calls/voices                 (polvo.mock.voices: empty, error or truncat
 POST   /calls                        POST /calls/:id/end
 GET    /calls/:id/events?space=      (SSE: a scripted call with a hand-off and an approval; no ElevenLabs)
 GET    /calls                        GET /calls/:id            DELETE /calls/:id
+PUT    /calls/:id/screen             (204, 404 once over; the last report: lastMockCallScreen(), or
+       window.__polvoMockCallScreen in the browser console)
 
 GET    /workspaces                   POST /workspaces
 PATCH  /workspaces/:id               DELETE /workspaces/:id

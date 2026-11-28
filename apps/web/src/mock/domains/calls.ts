@@ -1,5 +1,6 @@
 import {
   callListQuery,
+  callScreenSchema,
   callStartInput,
   isDictationType,
   MAX_DICTATION_BYTES,
@@ -9,6 +10,7 @@ import {
   type CallEvent,
   type CallLineDto,
   type CallList,
+  type CallScreen,
   type CallStarted,
   type CallSummary,
   type CallTaskDto,
@@ -26,7 +28,7 @@ import {
   type CallVoiceStarter,
 } from "../../api/calls";
 import type { RunEventSource } from "../../api/transport";
-import { HttpError, parse, route, type MockContext } from "../http";
+import { HttpError, notFound, parse, route, type MockContext } from "../http";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow } from "../player";
 import { T, type AgentRow, type MessageRow, type PluginStateRow, type ThreadRow } from "../types";
 import { isPaused } from "./agentProfile";
@@ -239,6 +241,18 @@ export const routes = [
   route("POST", "/calls/:id/end", (ctx) => {
     ctx.space();
     endMockCall(ctx.params.id ?? "");
+    return undefined;
+  }),
+
+  route("PUT", "/calls/:id/screen", (ctx) => {
+    const spaceId = ctx.space();
+    const screen = parse(callScreenSchema, ctx.body);
+    const callId = ctx.params.id ?? "";
+    const call = live.get(callId);
+    if (!call || call.ended || call.spaceId !== spaceId) throw notFound("That call");
+    lastScreen = { callId, screen };
+    if (typeof window !== "undefined")
+      (window as { __polvoMockCallScreen?: unknown }).__polvoMockCallScreen = lastScreen;
     return undefined;
   }),
 
@@ -508,7 +522,9 @@ function writeUp(call: MockLiveCall): void {
     ...(tasks.length > 0
       ? [
           "Work started in the call:",
-          ...tasks.map((t) => `- ${t.title}: ${t.state === "running" ? "still running" : t.state}.`),
+          ...tasks.map(
+            (t) => `- ${t.title}: ${t.state === "running" ? "still running" : t.state}.`,
+          ),
         ]
       : []),
   ].join("\n");
@@ -608,6 +624,15 @@ function approvalsFor(
 
 /** Live mock calls, by call id. */
 const live = new Map<string, MockLiveCall>();
+
+/**
+ * The last screen report (`PUT /calls/:id/screen`), kept as the server keeps it: in memory only.
+ * No UI shows it; in a browser on the mock it is `window.__polvoMockCallScreen` in the console.
+ */
+let lastScreen: { callId: string; screen: CallScreen } | null = null;
+
+/** The last screen report a live mock call received, or null (for tests and a person debugging). */
+export const lastMockCallScreen = (): { callId: string; screen: CallScreen } | null => lastScreen;
 
 /** Sends an event on a live mock call's streams (the script; tests play the server with it). */
 export function emitCall(callId: string, e: CallEvent): void {
@@ -879,5 +904,6 @@ export function resetMockCalls(): void {
     call.listeners.clear();
   }
   live.clear();
+  lastScreen = null;
   switchedOff = false;
 }

@@ -14,13 +14,29 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: unknown;
-  constructor(status: number, code: string, message: string, details?: unknown) {
+  /** Seconds the server asked to wait (`retry-after` on a 429), when it said. */
+  readonly retryAfterS?: number;
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: unknown,
+    o: { retryAfterS?: number } = {},
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.details = details;
+    if (o.retryAfterS !== undefined) this.retryAfterS = o.retryAfterS;
   }
+}
+
+/** `retry-after` in seconds (the API sends whole seconds), or undefined when absent or unreadable. */
+function retryAfterOf(res: Response): number | undefined {
+  const raw = res.headers.get("retry-after");
+  const s = raw === null || raw.trim() === "" ? NaN : Number(raw);
+  return Number.isFinite(s) && s >= 0 ? s : undefined;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -149,14 +165,21 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       parsed = undefined;
     }
   }
-  if (!res.ok) {
-    // No error body at all from a 5xx: the dev proxy (or a gateway) answered for an API that is
-    // down or restarting. Say so, rather than "request failed".
-    if (parsed === undefined && UNREACHABLE.has(res.status))
-      throw notify(new ApiError(res.status, "network_error", "Cannot reach the server"), path);
-    throw notify(parseErrorBody(res.status, parsed), path);
-  }
+  if (!res.ok) throw notify(failureOf(res, parsed), path);
   return parsed as T;
+}
+
+/** The error a failed response stands for, with the server's `retry-after` when it sent one. */
+function failureOf(res: Response, parsed: unknown): ApiError {
+  // No error body at all from a 5xx: the dev proxy (or a gateway) answered for an API that is
+  // down or restarting. Say so, rather than "request failed".
+  if (parsed === undefined && UNREACHABLE.has(res.status))
+    return new ApiError(res.status, "network_error", "Cannot reach the server");
+  const err = parseErrorBody(res.status, parsed);
+  const retryAfterS = retryAfterOf(res);
+  return retryAfterS === undefined
+    ? err
+    : new ApiError(err.status, err.code, err.message, err.details, { retryAfterS });
 }
 
 function notify(err: ApiError, path: string): ApiError {
