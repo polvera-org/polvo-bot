@@ -231,8 +231,8 @@
   color: var(--polvo-text-muted);
 }
 
-/* Work handed off: a quiet list. */
-.call-tasks {
+/* Work handed off: a quiet list, each line followed by the agents it handed its work on to. */
+.call-handoffs {
   display: grid;
   gap: var(--polvo-space-2);
   margin: 0;
@@ -248,53 +248,29 @@
 .call-task__title {
   color: var(--polvo-text);
 }
+.call-handoffs__group {
+  display: grid;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
 
-/* Who the running work was handed on to: plain rows, no box. The message's start is cut to one
-   line; opened, the whole message scrolls past a height. */
+/* Who a hand-off's work was handed on to: the shared helper rows (HelperRow), set in under its
+   line by the same step the chat sets them in from the answer. A finished one leaves after a minute
+   of being seen; the transcript keeps it. */
 .call-delegates {
   display: grid;
   gap: var(--polvo-space-1);
-  width: 100%;
-  max-width: 30rem;
+  min-width: 0;
   margin: 0;
   padding: 0;
+  padding-inline-start: var(--polvo-space-4);
   list-style: none;
 }
-.call-delegate {
-  display: grid;
-  gap: var(--polvo-space-1);
-  min-width: 0;
-  font-size: var(--polvo-text-sm);
-}
-.call-delegate__line {
-  display: flex;
-  align-items: center;
-  gap: var(--polvo-space-2);
+.call-delegates > li {
   min-width: 0;
 }
-.call-delegate__avatar {
-  flex: none;
-}
-.call-delegate__name {
-  flex: none;
-  color: var(--polvo-text);
-  font-weight: var(--polvo-weight-semibold);
-}
-.call-delegate__start {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--polvo-text-muted);
-}
-.call-delegate__task {
-  max-height: 12rem;
-  margin-inline-start: calc(20px + var(--polvo-space-2));
-  overflow-y: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--polvo-text);
+.call-screen .helper-row {
+  --helper-work-max: 14rem;
 }
 
 /* What the agent put on screen: the main room while it is open. One card, or tabs over several;
@@ -409,6 +385,10 @@
 .call-line {
   display: grid;
   gap: var(--polvo-space-1);
+}
+/* A helper's row among the lines: not a line (nobody said it), so no name over it. */
+.call-aside {
+  min-width: 0;
 }
 .call-line__who {
   font-family: var(--polvo-font-mono);

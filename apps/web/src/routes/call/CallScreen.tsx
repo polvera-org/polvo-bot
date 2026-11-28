@@ -1,26 +1,23 @@
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
-import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { PhoneDisconnectIcon } from "@phosphor-icons/react/dist/csr/PhoneDisconnect";
 import { PhoneXIcon } from "@phosphor-icons/react/dist/csr/PhoneX";
 import {
-  AgentAvatar,
   Button,
   EmptyState,
   Icon,
-  IconButton,
   ScrollArea,
   StatusPill,
   type StatusTone,
 } from "@polvo/ui";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useAgents, useApproval } from "../../api";
 import { ApprovalCard } from "../../components/ApprovalCard";
+import type { HelperState } from "../../components/HelperRow";
 import { PageScaffold } from "../../components/PageScaffold";
-import { agentSeed } from "../../lib/agents";
 import {
   chatOfCall,
   screenOfCall,
@@ -28,13 +25,14 @@ import {
   useSessionView,
   type LiveSession,
 } from "../../layout/LiveCall";
+import { Helper } from "../chat/Helper";
 import { CallCharacter } from "./CallCharacter";
 import type { CallApproval, CallController, CallTask, CallView } from "./controller";
 import { MuteButtons } from "./MuteButtons";
 import { OnScreen } from "./OnScreen";
 import { asksToStartCall, canCallAgain, characterStateOf, problemWords, statusOf } from "./state";
 import { Transcript } from "./Transcript";
-import { useCallDelegates, type CallDelegate } from "./useDelegates";
+import { useCallDelegates, type CallDelegate, type CallDelegateState } from "./useDelegates";
 
 import "./call.css";
 
@@ -49,77 +47,93 @@ const TASK_WORD: Record<CallTask["state"], string> = {
   failed: "Didn't work",
 };
 
-/** Work handed off during the call, newest last: one line each, its state in words. */
-function Tasks({ tasks }: { tasks: CallTask[] }) {
-  if (!tasks.length) return null;
+/** A delegate's state as its row shows it. */
+function helperState(state: CallDelegateState): HelperState {
+  if (state === "running" || state === "queued") return "working";
+  if (state === "succeeded") return "done";
+  return state === "stopped" ? "stopped" : "failed";
+}
+
+/** One agent a hand-off handed work on to: the shared helper row, closed by default. */
+function Delegate({
+  delegate,
+  threadId,
+  testId,
+  onHold,
+}: {
+  delegate: CallDelegate;
+  threadId: string | null;
+  testId: string;
+  onHold?: (held: boolean) => void;
+}) {
   return (
-    <ul className="call-tasks" role="list" aria-label="Work in the background">
-      {tasks.map((t) => (
-        <li key={t.id} className="call-task" data-testid="call-task">
-          <StatusPill tone={TASK_TONE[t.state]}>{TASK_WORD[t.state]}</StatusPill>
-          <span className="call-task__title">{t.title}</span>
-        </li>
-      ))}
-    </ul>
+    <Helper
+      agentId={delegate.agentId}
+      childSessionId={delegate.childSessionId}
+      childRunId={delegate.childRunId}
+      state={helperState(delegate.state)}
+      summary={delegate.summary}
+      threadId={threadId}
+      className="call-delegate"
+      testId={testId}
+      onHold={onHold}
+    />
   );
 }
 
-/** The start of a delegation message: its first line that has words. */
-const firstLine = (text: string) => text.split("\n").find((l) => l.trim())?.trim() ?? "";
+/** A row in the live area: held there while it is open or has focus inside. */
+function LiveDelegate({
+  delegate,
+  threadId,
+  hold,
+}: {
+  delegate: CallDelegate;
+  threadId: string | null;
+  hold: (id: string, on: boolean) => void;
+}) {
+  const { id } = delegate;
+  const onHold = useCallback((on: boolean) => hold(id, on), [hold, id]);
+  return <Delegate delegate={delegate} threadId={threadId} testId="call-delegate" onHold={onHold} />;
+}
 
 /**
- * One agent a hand-off handed work on to, while it works: its avatar, its name and the start of
- * what it was asked, which opens in full (plain text, scrolling past a height) and closes again.
+ * Work handed off during the call, newest last: one line each, its state in words, and under it
+ * the agents it handed its work on to, while they work and for a while after (`DELEGATE_SEEN_MS`).
  */
-function Delegate({ delegate }: { delegate: CallDelegate }) {
-  const [open, setOpen] = useState(false);
-  const agent = useAgents().data?.find((a) => a.id === delegate.agentId);
-  const name = agent?.name ?? "Another agent";
-  const id = `call-delegate-${delegate.id}`;
+function Tasks({
+  tasks,
+  delegates,
+  threadId,
+  hold,
+}: {
+  tasks: CallTask[];
+  delegates: readonly CallDelegate[];
+  threadId: string | null;
+  hold: (id: string, on: boolean) => void;
+}) {
+  if (!tasks.length) return null;
   return (
-    <li className="call-delegate" data-testid="call-delegate" data-open={open || undefined}>
-      <div className="call-delegate__line">
-        <AgentAvatar
-          className="call-delegate__avatar"
-          seed={agentSeed(agent ?? { name, avatarSeed: null })}
-          size={20}
-          characterStyle={agent?.characterStyle ?? null}
-          characterLook={agent?.characterLook ?? null}
-        />
-        <span className="call-delegate__name">{name}</span>
-        <span className="call-delegate__start">{firstLine(delegate.task)}</span>
-        <IconButton
-          size="sm"
-          icon={<Icon icon={open ? CaretDownIcon : CaretRightIcon} />}
-          aria-label={open ? `Hide what ${name} was asked` : `Show what ${name} was asked`}
-          aria-expanded={open}
-          aria-controls={id}
-          onClick={() => setOpen((o) => !o)}
-        />
-      </div>
-      {open ? (
-        <ScrollArea
-          id={id}
-          className="call-delegate__task"
-          role="region"
-          aria-label={`What ${name} was asked`}
-          tabIndex={0}
-        >
-          {delegate.task}
-        </ScrollArea>
-      ) : null}
-    </li>
-  );
-}
-
-/** Who the call's running work was handed on to: one plain row each, nothing when none. */
-function Delegates({ delegates }: { delegates: CallDelegate[] }) {
-  if (!delegates.length) return null;
-  return (
-    <ul className="call-delegates" role="list" aria-label="Handed on to">
-      {delegates.map((d) => (
-        <Delegate key={d.id} delegate={d} />
-      ))}
+    <ul className="call-handoffs" role="list" aria-label="Work in the background">
+      {tasks.map((t) => {
+        const mine = delegates.filter((d) => d.runId === t.id && d.live);
+        return (
+          <li key={t.id} className="call-handoffs__group">
+            <div className="call-task" data-testid="call-task">
+              <StatusPill tone={TASK_TONE[t.state]}>{TASK_WORD[t.state]}</StatusPill>
+              <span className="call-task__title">{t.title}</span>
+            </div>
+            {mine.length ? (
+              <ul className="call-delegates" role="list" aria-label="Handed on to">
+                {mine.map((d) => (
+                  <li key={d.id}>
+                    <LiveDelegate delegate={d} threadId={threadId} hold={hold} />
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -197,16 +211,26 @@ function MoreApprovals({
  * Of the approvals still waiting, one is shown in full (the oldest, or the one pressed), the rest
  * one line each; answered ones stay as printed records.
  */
-function Notes({ view, agentName }: { view: CallView; agentName: string }) {
+function Notes({
+  view,
+  agentName,
+  delegates,
+  threadId,
+  hold,
+}: {
+  view: CallView;
+  agentName: string;
+  delegates: readonly CallDelegate[];
+  threadId: string | null;
+  hold: (id: string, on: boolean) => void;
+}) {
   const [shown, setShown] = useState<string | null>(null);
-  const delegates = useCallDelegates(view.tasks);
   if (!view.tasks.length && !view.approvals.length) return null;
   const waiting = view.approvals.filter((a) => a.waiting);
   const front = waiting.find((a) => a.id === shown) ?? waiting[0];
   return (
     <ScrollArea className="call-notes" data-testid="call-notes">
-      <Tasks tasks={view.tasks} />
-      <Delegates delegates={delegates} />
+      <Tasks tasks={view.tasks} delegates={delegates} threadId={threadId} hold={hold} />
       {view.approvals
         .filter((a) => !a.waiting)
         .map((a) => (
@@ -263,17 +287,20 @@ function useOnCallScreen() {
 function LiveCall({
   call,
   agentName,
+  threadId,
   backTo,
   onAgain,
 }: {
   call: CallController;
   agentName: string;
+  threadId: string | null;
   backTo: string;
   onAgain: () => void;
 }) {
   const navigate = useNavigate();
   const view = useSyncExternalStore(call.subscribe, call.view);
   useOnCallScreen();
+  const { delegates, hold } = useCallDelegates(call);
   const name = view.agent?.name ?? agentName;
 
   // Hung up by the owner: back to the chat it came from.
@@ -349,8 +376,22 @@ function LiveCall({
           onClose={call.closeCard}
           onCloseAll={call.closeAll}
         />
-        <Notes view={view} agentName={name} />
-        <Transcript lines={view.lines} agentName={name} captions={view.voiceMuted} />
+        <Notes
+          view={view}
+          agentName={name}
+          delegates={delegates}
+          threadId={threadId}
+          hold={hold}
+        />
+        <Transcript
+          lines={view.lines}
+          agentName={name}
+          captions={view.voiceMuted}
+          asides={delegates}
+          renderAside={(d) => (
+            <Delegate delegate={d} threadId={threadId} testId="call-transcript-helper" />
+          )}
+        />
       </div>
     </div>
   );
@@ -382,7 +423,13 @@ function CallSession({
       padded={!on}
       footer={on ? <Controls call={call} view={view} agentName={name} /> : undefined}
     >
-      <LiveCall call={call} agentName={name} backTo={backTo} onAgain={onAgain} />
+      <LiveCall
+        call={call}
+        agentName={name}
+        threadId={session.threadId}
+        backTo={backTo}
+        onAgain={onAgain}
+      />
     </PageScaffold>
   );
 }

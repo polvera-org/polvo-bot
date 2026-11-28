@@ -1,11 +1,18 @@
 import { ScrollArea } from "@polvo/ui";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { Fragment, useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
 
 /** One finished line of the call. */
 export interface CallLine {
   id: number;
   role: "owner" | "agent";
   text: string;
+}
+
+/** Something shown among the lines that nobody said (a helper's row): after line `afterLine`. */
+export interface TranscriptAside {
+  id: string;
+  /** The line it comes after; 0 (or a line not there): before the first. */
+  afterLine: number;
 }
 
 /** How close to the end (px) still counts as at the end. */
@@ -44,18 +51,36 @@ export function useStickToBottom(revision: unknown, pin = false) {
  * The divider and the room under it belong to a frame that does not scroll, so a line scrolled
  * half out of view is cut a space below the divider, never against it. `captions`: the agent's
  * voice is silenced, so its words are read here: the transcript goes back to the newest line and
- * the agent's latest line is set larger.
+ * the agent's latest line is set larger. `asides` (a helper's row, kept in place for the rest of
+ * the call) sit between the lines where they happened; they are not lines, and are not read out as
+ * the log changes.
  */
-export function Transcript({
+export function Transcript<A extends TranscriptAside>({
   lines,
   agentName,
   captions = false,
+  asides = [],
+  renderAside,
 }: {
   lines: CallLine[];
   agentName: string;
   captions?: boolean;
+  asides?: readonly A[];
+  renderAside?: (aside: A) => ReactNode;
 }) {
-  const { ref, onScroll } = useStickToBottom(lines.length, captions);
+  // A new line or aside sticks to the end; an aside that grows (opened) does not move the scroll.
+  const { ref, onScroll } = useStickToBottom(lines.length + asides.length, captions);
+  const ids = new Set(lines.map((l) => l.id));
+  const after = new Map<number, A[]>();
+  for (const a of asides) {
+    const at = ids.has(a.afterLine) ? a.afterLine : 0;
+    after.set(at, [...(after.get(at) ?? []), a]);
+  }
+  const aside = (a: A) => (
+    <li key={`aside:${a.id}`} className="call-aside" aria-live="off">
+      {renderAside?.(a)}
+    </li>
+  );
   const latest = captions ? lines.findLast((l) => l.role === "agent")?.id : undefined;
   return (
     <div
@@ -72,19 +97,22 @@ export function Transcript({
         aria-live="polite"
         tabIndex={0}
       >
-        {lines.length === 0 ? (
+        {lines.length === 0 && asides.length === 0 ? (
           <p className="call-transcript__empty">What you both say shows here.</p>
         ) : (
           <ol className="call-transcript__lines">
+            {after.get(0)?.map(aside)}
             {lines.map((l) => (
-              <li
-                key={l.id}
-                className={`call-line call-line--${l.role}${l.id === latest ? " call-line--latest" : ""}`}
-                data-testid="call-line"
-              >
-                <span className="call-line__who">{l.role === "agent" ? agentName : "You"}</span>
-                <span className="call-line__text">{l.text}</span>
-              </li>
+              <Fragment key={l.id}>
+                <li
+                  className={`call-line call-line--${l.role}${l.id === latest ? " call-line--latest" : ""}`}
+                  data-testid="call-line"
+                >
+                  <span className="call-line__who">{l.role === "agent" ? agentName : "You"}</span>
+                  <span className="call-line__text">{l.text}</span>
+                </li>
+                {after.get(l.id)?.map(aside)}
+              </Fragment>
             ))}
           </ol>
         )}
