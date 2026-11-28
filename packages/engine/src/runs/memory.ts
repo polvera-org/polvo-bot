@@ -1,14 +1,23 @@
 // What a run changed in its agent's memory (agent memory design, phase 2): the memory commit made
 // after a run is recorded on the run (`recordRunMemory`, from finalize.ts); the owner reads its
 // files and diffs, undoes it as a new commit, and lists an agent's folder (`createRunMemory`). A
-// voice call's talker gets the head of the agent's MEMORY.md, read as a run reads it (`index`).
+// voice call's talker gets the head of the agent's MEMORY.md, read as a run reads it (`index`), and
+// may read the agent's memory folder and the space's shared folder (`files`, the kernel's
+// `AgentFiles`): every path rule is `@polvo/workspaces`' (memory-files.ts); here the agent's two
+// folders are found, lines are cut and text is redacted.
 import path from "node:path";
 
-import type { SpaceRef } from "@polvo/kernel";
+import type {
+  AgentFileRefused,
+  AgentFileRoot,
+  AgentFilesService,
+  AgentFileText,
+  SpaceRef,
+} from "@polvo/kernel";
 import { getAgent, getRun, setRunMemory, setRunMemoryUndo } from "@polvo/db";
 import type { Run } from "@polvo/db";
-import { isWorkspaceError } from "@polvo/workspaces";
-import type { MemoryChanges, MemoryFolder, MemoryIndex, Workspaces } from "@polvo/workspaces";
+import { SHARED_DIR, isWorkspaceError } from "@polvo/workspaces";
+import type { MemoryChanges, MemoryFilesInput, MemoryFolder, MemoryIndex, Workspaces } from "@polvo/workspaces";
 
 import type { Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
@@ -59,11 +68,21 @@ export interface EngineMemory {
     agentId: string,
     o?: { maxBytes?: number },
   ): Promise<Pick<MemoryIndex, "text" | "truncated"> | null>;
+  /** Read-only access to the agent's memory folder and the space's shared folder, for a voice call. */
+  files: AgentFilesService;
 }
+
+/** Lines one `files.read` answers when not told. */
+export const FILE_READ_LINES = 200;
+/** The most lines one `files.read` answers. */
+export const FILE_READ_MAX_LINES = 500;
 
 export function createRunMemory(d: {
   spaces: Spaces;
-  workspaces: Pick<Workspaces, "memoryChanges" | "undoMemory" | "listMemory" | "readMemoryIndex">;
+  workspaces: Pick<
+    Workspaces,
+    "memoryChanges" | "undoMemory" | "listMemory" | "readMemoryIndex" | "listMemoryFiles" | "readMemoryFile" | "searchMemoryFiles"
+  >;
   redactor: SecretRedactor;
 }): EngineMemory {
   const { spaces, workspaces, redactor } = d;
@@ -92,7 +111,97 @@ export function createRunMemory(d: {
     return { dir: path.join(spaces.paths(rt).memoryRoot, agent.slug), runAs: rt.runAs };
   }
 
+  /**
+   * The folders a call to the agent may read, by root name: its own memory folder and the space's
+   * shared one. A deleted or unknown agent has none (no other agent's folder, no other space's).
+   */
+  async function filesOf(space: SpaceRef, agentId: string): Promise<MemoryFilesInput | null> {
+    const agent = await getAgent(space, agentId);
+    if (!agent || agent.deletedAt) return null;
+    const rt = await spaces.resolve(space);
+    const root = spaces.paths(rt).memoryRoot;
+    return {
+      roots: [
+        { name: "memory", dir: path.join(root, agent.slug) },
+        { name: "shared", dir: path.join(root, SHARED_DIR) },
+      ],
+      runAs: rt.runAs,
+    };
+  }
+  const noAgent = (p: string): AgentFileRefused => ({ ok: false, reason: "not_found", path: p.trim() });
+  const iso = (d: Date) => d.toISOString();
+
+  const files: AgentFilesService = {
+    async roots(space, agentId) {
+      const o = await filesOf(space, agentId);
+      if (!o) return [];
+      try {
+        const r = await workspaces.listMemoryFiles(o, "");
+        return r.ok ? r.entries.map((e) => e.path as AgentFileRoot) : [];
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+    },
+    async list(space, agentId, p) {
+      const o = await filesOf(space, agentId);
+      if (!o) return noAgent(p);
+      try {
+        const r = await workspaces.listMemoryFiles(o, p);
+        if (!r.ok) return r;
+        return {
+          ...r,
+          entries: r.entries.map((e) => ({ path: redactor.redact(e.path), kind: e.kind, bytes: e.bytes, modifiedAt: iso(e.modifiedAt) })),
+        };
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+    },
+    async read(space, agentId, p, q = {}): Promise<AgentFileText> {
+      const o = await filesOf(space, agentId);
+      if (!o) return noAgent(p);
+      let r;
+      try {
+        r = await workspaces.readMemoryFile(o, p);
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+      if (!r.ok) return r;
+      const lines = r.text.split("\n");
+      // A last newline ends the last line; it starts no line of its own.
+      if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+      // Cut at the byte cap: the last line may be partial, so it is left for a read from there.
+      if (r.truncated && lines.length > 1) lines.pop();
+      const fromLine = Math.max(1, Math.floor(Number(q.fromLine) || 1));
+      const want = Math.max(1, Math.min(FILE_READ_MAX_LINES, Math.floor(Number(q.maxLines) || FILE_READ_LINES)));
+      const slice = lines.slice(fromLine - 1, fromLine - 1 + want);
+      const toLine = fromLine - 1 + slice.length;
+      return {
+        ok: true,
+        path: redactor.redact(r.path),
+        text: redactor.redact(slice.join("\n")),
+        fromLine,
+        toLine,
+        totalLines: r.truncated ? null : lines.length,
+        more: r.truncated || toLine < lines.length,
+        bytes: r.bytes,
+      };
+    },
+    async search(space, agentId, query, q = {}) {
+      const o = await filesOf(space, agentId);
+      if (!o) return noAgent(q.path ?? "");
+      try {
+        const r = await workspaces.searchMemoryFiles(o, query, q.path ?? "", q.maxHits);
+        if (!r.ok) return r;
+        return { ...r, hits: r.hits.map((h) => ({ path: redactor.redact(h.path), line: h.line, text: redactor.redact(h.text) })) };
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+    },
+  };
+
   return {
+    files,
+
     async changes(space, runId) {
       const { run, sha, dir, root } = await withMemory(space, runId);
       try {

@@ -69,7 +69,6 @@ export {
  */
 export {
   ElevenLabsControl,
-  MAX_PROMPT_CHAT_MESSAGES,
   MAX_PROMPT_MEMORY_CHARS,
   PLUGIN_ID as ELEVENLABS_PLUGIN_ID,
   isElevenLabsError,

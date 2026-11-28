@@ -149,6 +149,7 @@ export const CALL_EVENT_TYPES = [
   "task",
   "approval",
   "timing",
+  "ending",
   "ended",
 ] as const satisfies readonly CallEventType[];
 

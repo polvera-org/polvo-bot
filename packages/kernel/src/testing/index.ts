@@ -28,6 +28,7 @@ export {
   type FakeTools,
 } from "./fake-services.js";
 export { createFakeSandbox, type FakeSandbox, type FakeSandboxStep } from "./fake-sandbox.js";
+export { createFakeAgentFiles, type FakeAgentFiles } from "./fake-agent-files.js";
 export {
   FAKE_FAST_MODEL_REPLY,
   createFakeFastModel,

@@ -117,6 +117,11 @@ the checkout:
   `.claude` inside either folder are refused: the agent writes notes, never the history. Only these
   two folders are opened, never the memory root.
 - **Cursor:** the roots of both folders stay out of its deny rules.
+- **A voice call** reads the two folders and writes neither: the talker's `list_files`, `read_file`
+  and `search_files` see the called agent's folder as `memory/` and `_shared/` as `shared/`, as the
+  run user, never through a link, text files only, 256 KB a file; dotfiles and private files are
+  refused ([voice.md](voice.md#what-the-agent-can-do-on-a-call),
+  [security.md](security.md#files-a-call-can-read)).
 - **Codex and Antigravity** send their writes to polvo as permission requests (Antigravity only
   those outside its working folder). An edit or delete whose every path is inside the agent's folder or `_shared/` is allowed without
   asking, in any trusted run that may edit, with Approvals on `ask` too. They still ask for a move

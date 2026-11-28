@@ -50,9 +50,6 @@ export { DEFAULT_MODEL, modelSettings, type ModelSettings } from "./model.js";
 export {
   MAX_NOTE_AGENT_NAME,
   MAX_NOTE_TITLE,
-  MAX_PROMPT_CHAT_CHARS,
-  MAX_PROMPT_CHAT_MESSAGE_CHARS,
-  MAX_PROMPT_CHAT_MESSAGES,
   MAX_PROMPT_MEMORY_CHARS,
   MAX_PROMPT_TEAM,
   MAX_PROMPT_TEAMMATE_DESCRIPTION,
@@ -70,10 +67,25 @@ export {
   LAST_TOOL_ROUND_NOTE,
   MAX_OWNER_WORDS_CHARS,
   MAX_ROUNDS,
+  ENDING_LINE,
+  ENDING_STOPS_WORK_LINE,
   MAX_TOOL_ROUNDS,
   TOOL_ROUNDS_LINE,
+  endRefusedLine,
   ownerWordsOf,
 } from "./rounds.js";
+export {
+  FILE_READ_LINES,
+  FILE_READ_MAX_LINES,
+  FILE_TOOLS,
+  FILE_TOOL_NAMES,
+  LIST_FILES,
+  MAX_FILE_HITS,
+  MAX_FILE_TEXT_CHARS,
+  MAX_LISTED_FILES,
+  READ_FILE,
+  SEARCH_FILES,
+} from "./file-tools.js";
 export { createResponsesWriter, type ResponsesWriter } from "./stream.js";
 export { MAX_LINE_CHARS, lineKey } from "./transcript.js";
 export {
@@ -83,6 +95,8 @@ export {
   SKIP_TURN,
   STOP_WORK,
   STOP_WORK_TOOL,
+  END_CALL,
+  END_CALL_TOOL,
   TALKER_NAMES,
   TALKER_TOOLS,
   routeOf,

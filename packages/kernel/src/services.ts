@@ -22,6 +22,7 @@ export const Sandbox = serviceKey<SandboxService>("sandbox");
 export const RunNetwork = serviceKey<RunNetworkService>("run-network");
 export const RunPermissions = serviceKey<RunPermissionsService>("run-permissions");
 export const FastModel = serviceKey<FastModelService>("fast-model");
+export const AgentFiles = serviceKey<AgentFilesService>("agent-files");
 
 /** Where a run, a tool call or an approval came from. */
 export type Origin =
@@ -668,4 +669,86 @@ export interface FastModelService {
   ): Promise<{ ok: true; someAgentsOnly?: boolean } | { ok: false; code: "no_key"; message: string }>;
   /** Streams one reply. Synchronous: the budget check and the key lookup run on the first read. */
   stream(space: SpaceRef, req: FastModelRequest): AsyncIterable<FastModelEvent>;
+}
+
+// --- agent files: what a voice call's talker may read ------------------------------------------
+//
+// Read-only access to the folders an agent's runs read as knowledge: its own memory folder
+// (`memory/...`) and the space's shared folder (`shared/...`). The engine serves it from
+// `@polvo/workspaces` (`memory-files.ts`, where every path rule lives): no `..`, no absolute path,
+// no link followed, no dotfile or sensitive file, no other agent's or space's folder, text files
+// only, read as the run user, capped. Text comes back redacted. Refusals are answers, not errors.
+
+/** The folders a call may read, by the name their paths start with. */
+export type AgentFileRoot = "memory" | "shared";
+
+export type AgentFileRefusal =
+  | "not_found"
+  /** `..`, absolute, a dot-name, a sensitive file, a link, a root that is not one of the agent's. */
+  | "not_allowed"
+  | "not_a_folder"
+  | "not_a_file"
+  | "binary"
+  | "unreadable";
+
+export interface AgentFileRefused {
+  ok: false;
+  reason: AgentFileRefusal;
+  /** The path as asked, trimmed. */
+  path: string;
+}
+
+export interface AgentFileEntry {
+  /** `memory/notes.md`, `shared`: the root, then the names under it. */
+  path: string;
+  kind: "file" | "folder";
+  /** A file's size; null for a folder. */
+  bytes: number | null;
+  /** ISO time. */
+  modifiedAt: string;
+}
+
+export type AgentFileListing =
+  | { ok: true; path: string; entries: AgentFileEntry[]; total: number; truncated: boolean }
+  | AgentFileRefused;
+
+export type AgentFileText =
+  | {
+      ok: true;
+      path: string;
+      /** Lines `fromLine` to `toLine` (1-based, inclusive), joined by `\n`; redacted. */
+      text: string;
+      fromLine: number;
+      toLine: number;
+      /** Lines in the whole file; null when it is longer than what may be read (256 KB). */
+      totalLines: number | null;
+      /** The file goes on past `toLine`. */
+      more: boolean;
+      bytes: number;
+    }
+  | AgentFileRefused;
+
+export interface AgentFileHit {
+  path: string;
+  line: number;
+  /** The line, redacted, cut at 300 characters. */
+  text: string;
+}
+
+export type AgentFileHits = { ok: true; hits: AgentFileHit[]; truncated: boolean } | AgentFileRefused;
+
+export interface AgentFilesService {
+  /** The folders the agent's call may read that exist now. Empty: none (a deleted agent, nothing yet). */
+  roots(space: SpaceRef, agentId: string): Promise<AgentFileRoot[]>;
+  /** A folder's entries (empty path: the roots). */
+  list(space: SpaceRef, agentId: string, path: string): Promise<AgentFileListing>;
+  /** Some lines of a text file: from `fromLine` (default 1), at most `maxLines` (default 200, at most 500). */
+  read(space: SpaceRef, agentId: string, path: string, o?: { fromLine?: number; maxLines?: number }): Promise<AgentFileText>;
+  /** Lines containing `query` (plain text, any case) under `path` (default: every root). */
+  search(
+    space: SpaceRef,
+    agentId: string,
+    query: string,
+    o?: { path?: string; maxHits?: number },
+  ): Promise<AgentFileHits>;
 }

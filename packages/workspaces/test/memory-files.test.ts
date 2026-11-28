@@ -1,0 +1,279 @@
+// Read-only file access to an agent's memory folder and the space's shared folder, for a voice
+// call's talker (memory-files.ts): list, read, search, with every path rule in one place. The cases
+// run as the host (no run user, development) and, where the walk and reads change, through the
+// launcher as a run user with a stand-in for setpriv that drops nothing (as memory-index.test.ts).
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { createLocalLauncher } from "@polvo/kernel/harness";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+
+import {
+  MEMORY_FILE_MAX_BYTES,
+  MEMORY_LIST_MAX_ENTRIES,
+  MEMORY_SEARCH_LINE_CHARS,
+  MEMORY_SEARCH_MAX_HITS,
+  createWorkspaces,
+  type MemoryFilesInput,
+} from "../src/index.js";
+import { makeFixture, type Fixture } from "./helpers.js";
+
+/** An agent folder and a shared folder with a few files, links and secrets in them. */
+async function folders(f: Fixture) {
+  const root = path.join(f.data, "memory", "space1");
+  const { dir, knowledgeDir } = await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+  const other = (await f.ws.ensureMemory({ root, agentSlug: "bram", gid: null })).dir;
+  writeFileSync(path.join(dir, "MEMORY.md"), "# Memory\n- the owner drinks tea\n- see notes/trip.md\n");
+  mkdirSync(path.join(dir, "notes"));
+  writeFileSync(path.join(dir, "notes", "trip.md"), "Porto in May.\nThe train leaves at 9:10.\n");
+  writeFileSync(path.join(dir, ".env"), "TOKEN=hidden\n");
+  writeFileSync(path.join(dir, "notes", ".draft.md"), "a draft about Porto\n");
+  mkdirSync(path.join(dir, ".git-like"));
+  writeFileSync(path.join(dir, ".git-like", "x.md"), "Porto inside a dot folder\n");
+  writeFileSync(path.join(dir, "deploy.pem"), "-----BEGIN KEY----- Porto\n");
+  writeFileSync(path.join(dir, "credentials.json"), '{"Porto": "x"}\n');
+  writeFileSync(path.join(dir, "image.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]));
+  writeFileSync(path.join(other, "secret-plan.md"), "Bram's own notes: Porto\n");
+  const host = path.join(f.tmp, "host-secret.md");
+  writeFileSync(host, "a host file about Porto\n");
+  symlinkSync(host, path.join(dir, "link.md"));
+  symlinkSync(other, path.join(dir, "bram"));
+  symlinkSync(path.join(dir, "notes"), path.join(dir, "notes-link"));
+  writeFileSync(path.join(knowledgeDir, "INDEX.md"), "# Shared\n- prices.md: what things cost\n");
+  writeFileSync(path.join(knowledgeDir, "prices.md"), "Coffee is 2 euros in Porto.\n");
+  return { dir, knowledgeDir, other, root };
+}
+
+describe("memory files, as the host", () => {
+  let f: Fixture;
+  let o: MemoryFilesInput;
+  let dir: string;
+  beforeAll(async () => {
+    f = makeFixture();
+    const made = await folders(f);
+    dir = made.dir;
+    o = {
+      roots: [
+        { name: "memory", dir: made.dir },
+        { name: "shared", dir: made.knowledgeDir },
+      ],
+      runAs: null,
+    };
+  });
+  afterAll(() => f.cleanup());
+
+  test("an empty path lists the roots", async () => {
+    const r = await f.ws.listMemoryFiles(o, "");
+    expect(r).toMatchObject({ ok: true, path: "", total: 2 });
+    expect(r.ok && r.entries.map((e) => [e.path, e.kind])).toEqual([
+      ["memory", "folder"],
+      ["shared", "folder"],
+    ]);
+    expect(await f.ws.listMemoryFiles(o, "/")).toMatchObject({ ok: true, total: 2 });
+  });
+
+  test("a folder lists folders first, then files; no dotfile, secret, link or other agent", async () => {
+    const r = await f.ws.listMemoryFiles(o, "memory");
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.entries.map((e) => e.path)).toEqual(["memory/notes", "memory/MEMORY.md", "memory/image.png"]);
+    expect(r.entries[1]).toMatchObject({ kind: "file", bytes: 52 });
+    expect(r.entries[0]).toMatchObject({ kind: "folder", bytes: null });
+    expect(r.truncated).toBe(false);
+    const notes = await f.ws.listMemoryFiles(o, "memory/notes/");
+    expect(notes.ok && notes.entries.map((e) => e.path)).toEqual(["memory/notes/trip.md"]);
+    expect(await f.ws.listMemoryFiles(o, "./shared")).toMatchObject({ ok: true, total: 2 });
+  });
+
+  test("reads a text file whole, with its size", async () => {
+    expect(await f.ws.readMemoryFile(o, "memory/notes/trip.md")).toEqual({
+      ok: true,
+      path: "memory/notes/trip.md",
+      text: "Porto in May.\nThe train leaves at 9:10.\n",
+      truncated: false,
+      bytes: 40,
+    });
+    expect(await f.ws.readMemoryFile(o, "shared/INDEX.md")).toMatchObject({ ok: true, text: expect.stringContaining("# Shared") });
+  });
+
+  test("refuses `..`, absolute paths, backslashes, NUL, unknown roots and empty names", async () => {
+    for (const p of [
+      "memory/../bram/secret-plan.md",
+      "../memory/MEMORY.md",
+      "memory/notes/../../bram/secret-plan.md",
+      path.join(dir, "MEMORY.md"),
+      "/etc/passwd",
+      "memory\\MEMORY.md",
+      "memory/MEMORY.md\0",
+      "bram/secret-plan.md",
+      "_shared/INDEX.md",
+      "memory//MEMORY.md",
+      "memory/./MEMORY.md",
+    ]) {
+      expect(await f.ws.readMemoryFile(o, p), p).toMatchObject({ ok: false, reason: "not_allowed" });
+    }
+    expect(await f.ws.listMemoryFiles(o, "memory/..")).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await f.ws.searchMemoryFiles(o, "Porto", "../")).toMatchObject({ ok: false, reason: "not_allowed" });
+  });
+
+  test("refuses dotfiles, dot-folders and secret files, even by their exact name", async () => {
+    for (const p of ["memory/.env", "memory/notes/.draft.md", "memory/.git-like/x.md", "memory/deploy.pem", "memory/credentials.json"])
+      expect(await f.ws.readMemoryFile(o, p), p).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await f.ws.listMemoryFiles(o, "memory/.git-like")).toMatchObject({ ok: false, reason: "not_allowed" });
+  });
+
+  test("never follows a link: to a host file, to another agent's folder, to a folder inside", async () => {
+    expect(await f.ws.readMemoryFile(o, "memory/link.md")).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await f.ws.listMemoryFiles(o, "memory/bram")).toMatchObject({ ok: false, reason: "not_allowed" });
+    // Through a linked folder: the walk never entered it, so there is nothing there.
+    expect(await f.ws.readMemoryFile(o, "memory/bram/secret-plan.md")).toMatchObject({ ok: false, reason: "not_found" });
+    expect(await f.ws.readMemoryFile(o, "memory/notes-link/trip.md")).toMatchObject({ ok: false, reason: "not_found" });
+  });
+
+  test("a root that is a link is refused outright, and a root outside the data folder too", async () => {
+    const linked = path.join(f.data, "memory", "space1", "linked");
+    symlinkSync(dir, linked);
+    await expect(f.ws.listMemoryFiles({ roots: [{ name: "memory", dir: linked }], runAs: null }, "memory")).rejects.toMatchObject({
+      code: "confinement",
+    });
+    await expect(f.ws.readMemoryFile({ roots: [{ name: "memory", dir: f.tmp }], runAs: null }, "memory/host-secret.md")).rejects.toMatchObject({
+      code: "confinement",
+    });
+  });
+
+  test("not a regular file: a folder, a FIFO, a missing file; a file is not a folder", async () => {
+    expect(await f.ws.readMemoryFile(o, "memory/notes")).toMatchObject({ ok: false, reason: "not_a_file" });
+    expect(await f.ws.readMemoryFile(o, "memory")).toMatchObject({ ok: false, reason: "not_a_file" });
+    expect(await f.ws.readMemoryFile(o, "memory/nope.md")).toMatchObject({ ok: false, reason: "not_found" });
+    expect(await f.ws.listMemoryFiles(o, "memory/MEMORY.md")).toMatchObject({ ok: false, reason: "not_a_folder" });
+    if (process.platform !== "win32") {
+      spawnSync("mkfifo", [path.join(dir, "pipe.md")]);
+      expect(await f.ws.readMemoryFile(o, "memory/pipe.md")).toMatchObject({ ok: false, reason: "not_allowed" });
+    }
+  });
+
+  test("a binary file is not read", async () => {
+    expect(await f.ws.readMemoryFile(o, "memory/image.png")).toMatchObject({ ok: false, reason: "binary" });
+  });
+
+  test("a big file is read up to 256 KB, cut back to a whole character, and says it goes on", async () => {
+    const big = `${"é".repeat(MEMORY_FILE_MAX_BYTES)}\n`; // two bytes a character: twice the cap
+    writeFileSync(path.join(dir, "big.md"), big);
+    const r = await f.ws.readMemoryFile(o, "memory/big.md");
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.truncated).toBe(true);
+    expect(Buffer.byteLength(r.text)).toBeLessThanOrEqual(MEMORY_FILE_MAX_BYTES);
+    expect(r.text).not.toContain("�");
+    expect(r.bytes).toBe(Buffer.byteLength(big));
+  });
+
+  test("a folder lists at most 200 entries and counts the rest", async () => {
+    const many = path.join(dir, "many");
+    mkdirSync(many);
+    for (let i = 0; i < MEMORY_LIST_MAX_ENTRIES + 5; i++) writeFileSync(path.join(many, `n${String(i).padStart(3, "0")}.md`), "x\n");
+    const r = await f.ws.listMemoryFiles(o, "memory/many");
+    expect(r).toMatchObject({ ok: true, total: MEMORY_LIST_MAX_ENTRIES + 5, truncated: true });
+    expect(r.ok && r.entries).toHaveLength(MEMORY_LIST_MAX_ENTRIES);
+  });
+
+  test("search: any case, plain text, path and line; never a dotfile, secret, link, binary or other agent", async () => {
+    const r = await f.ws.searchMemoryFiles(o, "porto");
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.hits).toEqual([
+      { path: "memory/notes/trip.md", line: 1, text: "Porto in May." },
+      { path: "shared/prices.md", line: 1, text: "Coffee is 2 euros in Porto." },
+    ]);
+    expect(r.truncated).toBe(false);
+    // In one folder only.
+    const shared = await f.ws.searchMemoryFiles(o, "PORTO", "shared");
+    expect(shared.ok && shared.hits.map((h) => h.path)).toEqual(["shared/prices.md"]);
+    // Plain text, not a pattern.
+    expect(await f.ws.searchMemoryFiles(o, "9.10")).toMatchObject({ ok: true, hits: [] });
+    expect(await f.ws.searchMemoryFiles(o, "")).toEqual({ ok: true, hits: [], truncated: false });
+    expect(await f.ws.searchMemoryFiles(o, "x", "memory/MEMORY.md")).toMatchObject({ ok: false, reason: "not_a_folder" });
+  });
+
+  test("search caps its hits and cuts long lines", async () => {
+    const lots = path.join(dir, "lots");
+    mkdirSync(lots);
+    for (let i = 0; i < 10; i++)
+      writeFileSync(path.join(lots, `f${i}.md`), `${"needle ".repeat(100)}\n`.repeat(20));
+    const r = await f.ws.searchMemoryFiles(o, "needle", "memory/lots");
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.hits).toHaveLength(MEMORY_SEARCH_MAX_HITS);
+    expect(r.truncated).toBe(true);
+    for (const h of r.hits) expect(h.text.length).toBeLessThanOrEqual(MEMORY_SEARCH_LINE_CHARS);
+    const few = await f.ws.searchMemoryFiles(o, "needle", "memory/lots", 3);
+    expect(few.ok && few.hits).toHaveLength(3);
+  });
+
+  test("a root that does not exist yet: not found, and left out of the roots", async () => {
+    const none: MemoryFilesInput = { roots: [{ name: "memory", dir: path.join(f.data, "memory", "space1", "nobody") }], runAs: null };
+    expect(await f.ws.listMemoryFiles(none, "memory")).toMatchObject({ ok: false, reason: "not_found" });
+    expect(await f.ws.listMemoryFiles(none, "")).toMatchObject({ ok: true, entries: [] });
+  });
+});
+
+describe("memory files, as the run user", () => {
+  let f: Fixture;
+  let o: MemoryFilesInput;
+  let log: string;
+  beforeAll(async () => {
+    const pre = makeFixture();
+    const fake = path.join(pre.tmp, "setpriv");
+    log = path.join(pre.tmp, "setpriv.log");
+    writeFileSync(
+      fake,
+      `#!/bin/sh\necho "$*" >> '${log}'\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n`,
+    );
+    chmodSync(fake, 0o755);
+    const python = path.join(pre.tmp, "python3");
+    writeFileSync(python, '#!/bin/sh\nshift 4\nexec "$@"\n');
+    chmodSync(python, 0o755);
+    writeFileSync(log, "");
+    const launcher = createLocalLauncher({ bins: { setpriv: fake, python } });
+    f = { ...pre, ws: createWorkspaces({ dataDir: pre.data, launcher }) };
+    const made = await folders(f);
+    o = {
+      roots: [
+        { name: "memory", dir: made.dir },
+        { name: "shared", dir: made.knowledgeDir },
+      ],
+      runAs: { uid: 61001, gid: 61001 },
+    };
+  });
+  afterAll(() => f.cleanup());
+
+  // GNU find and grep: the run-user path is Linux only, as on a deployed host.
+  test.skipIf(process.platform !== "linux")("walks, reads and searches through the launcher as that user", async () => {
+    const listed = await f.ws.listMemoryFiles(o, "memory");
+    expect(listed.ok && listed.entries.map((e) => e.path)).toEqual(["memory/notes", "memory/MEMORY.md", "memory/image.png"]);
+    expect(await f.ws.readMemoryFile(o, "memory/notes/trip.md")).toMatchObject({ ok: true, text: "Porto in May.\nThe train leaves at 9:10.\n" });
+    const found = await f.ws.searchMemoryFiles(o, "porto");
+    expect(found.ok && found.hits.map((h) => `${h.path}:${h.line}`)).toEqual(["memory/notes/trip.md:1", "shared/prices.md:1"]);
+    const calls = readFileSync(log, "utf8");
+    expect(calls).toContain("61001");
+    expect(calls).toMatch(/\/usr\/bin\/find -P \S+ -xdev/);
+    expect(calls).toContain("/usr/bin/head -c");
+    expect(calls).toContain("/usr/bin/grep -r");
+  });
+
+  test.skipIf(process.platform !== "linux")("the same refusals: links, dotfiles, secrets, binary, other agents", async () => {
+    for (const p of ["memory/link.md", "memory/.env", "memory/deploy.pem", "memory/credentials.json", "memory/../bram/secret-plan.md"])
+      expect(await f.ws.readMemoryFile(o, p), p).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await f.ws.readMemoryFile(o, "memory/bram/secret-plan.md")).toMatchObject({ ok: false, reason: "not_found" });
+    expect(await f.ws.readMemoryFile(o, "memory/image.png")).toMatchObject({ ok: false, reason: "binary" });
+  });
+
+  // root reads a 000 file anyway.
+  test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("a file the run user cannot read: unreadable", async () => {
+    const file = path.join(f.data, "memory", "space1", "ada", "locked.md");
+    writeFileSync(file, "secret\n");
+    chmodSync(file, 0o000);
+    try {
+      expect(await f.ws.readMemoryFile(o, "memory/locked.md")).toMatchObject({ ok: false, reason: "unreadable" });
+    } finally {
+      chmodSync(file, 0o600);
+    }
+  });
+});

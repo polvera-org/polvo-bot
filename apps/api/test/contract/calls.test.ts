@@ -13,7 +13,7 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addDelegationEdge, addMember, clearThread, createRun, finishRun, getRun, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
+import { addDelegationEdge, addMember, getRun, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
 import { Audit, FastModel, type Author, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
@@ -472,7 +472,7 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     expect((await follow(m.api, m.spaceId, call.callId, m.c.cookie)).status).toBe(404);
   });
 
-  it("starts with the agent's memory, its team and the chat's last messages for the talker; no chat, no messages; a failed memory read is left out", async () => {
+  it("starts with the agent's memory and its team for the talker, never the chat's messages or summary; a failed memory read is left out", async () => {
     const scout = agentSchema.parse(await agents.createAgent({ name: "Scout", job: "Finds things on the web" }));
     await addDelegationEdge(space, agentId, scout.id);
     const chat = await m.composed.engine.threads.create(space, agentId, { title: "Porto" });
@@ -481,8 +481,6 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
       m.composed.engine.sessions.post(space, chat.sessionId, { author, text });
     await post({ kind: "owner", userId }, "Book the train to Porto.");
     await post({ kind: "agent", agentId }, "Booked, the 9:10.");
-    // A teammate's message in this chat is not this agent's or the owner's: left out.
-    await post({ kind: "agent", agentId: scout.id }, "A teammate's report.");
     const memory = vi.spyOn(m.composed.engine.memory, "index");
     try {
       memory.mockResolvedValueOnce({ text: "# Memory\n- the owner drinks tea\n", truncated: false });
@@ -491,65 +489,23 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
       const live = control().liveCall(space, call.conversationId)!;
       expect(live.memory).toEqual({ text: "# Memory\n- the owner drinks tea\n", cut: false });
       expect(live.team).toContainEqual({ name: "Scout", description: "Finds things on the web" });
-      expect(live.recentChat).toEqual([
-        { from: "owner", text: "Book the train to Porto." },
-        { from: "agent", text: "Booked, the 9:10." },
-      ]);
+      // Nothing of the chat it was placed from reaches the talker.
+      expect(Object.keys(live).sort()).toEqual(
+        ["agentId", "conversationId", "lastTurnAt", "memory", "sessionId", "startedAt", "team", "userId"].sort(),
+      );
+      expect(JSON.stringify(live)).not.toContain("Porto");
       await web.endCall(call.callId);
 
-      // From no chat: no messages. A memory read that fails does not stop the call.
+      // A memory read that fails does not stop the call.
       memory.mockRejectedValueOnce(new Error("EIO: the disk said no"));
       const bare = started(await web.startCall({ agentId }));
       const bareLive = control().liveCall(space, bare.conversationId)!;
-      expect(bareLive).toMatchObject({ memory: null, recentChat: [] });
+      expect(bareLive).toMatchObject({ memory: null });
       expect(bareLive.team).toContainEqual({ name: "Scout", description: "Finds things on the web" });
       await web.endCall(bare.callId);
     } finally {
       memory.mockRestore();
     }
-  });
-
-  it("the chat's last messages take a finished run's answer only from the called agent", async () => {
-    const helper = agentSchema.parse(await agents.createAgent({ name: "Helper", job: "Helps out" }));
-    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Lisbon" });
-    const answer = async (by: string, summary: string) => {
-      const created = await createRun(space, { sessionId: chat.sessionId, agentId: by, harness: "fake" });
-      if (!created.ok) throw new Error("no run");
-      await finishRun(space, created.run.id, { status: "succeeded", report: { summary } });
-    };
-    await answer(helper.id, "Another agent's answer.");
-    await answer(agentId, "The called agent's answer.");
-    const call = started(await web.startCall({ agentId, threadId: chat.threadId }));
-    expect(control().liveCall(space, call.conversationId)!.recentChat).toEqual([
-      { from: "agent", text: "The called agent's answer." },
-    ]);
-    await web.endCall(call.callId);
-  });
-
-  it("the chat's last messages leave out what was cleared, a call card, a failed run and the app's notices", async () => {
-    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Faro" });
-    const userId = (await getSpace(m.spaceId))!.ownerUserId;
-    await m.composed.engine.sessions.post(space, chat.sessionId, { author: { kind: "owner", userId }, text: "Before the clear." });
-    const segment = await clearThread(space, chat.threadId);
-    if (!segment) throw new Error("not cleared");
-    const post = (author: Author, text: string, card?: CallCard) =>
-      m.composed.engine.sessions.post(space, segment.id, { author, text, ...(card ? { card } : {}) });
-    await post({ kind: "owner", userId }, "After the clear.");
-    await post({ kind: "system" }, "The app's notice.");
-    await post({ kind: "agent", agentId }, "Call transcript: we talked.", {
-      kind: "call",
-      callSessionId: "call-session-faro",
-      startedAt: new Date().toISOString(),
-      durationMs: 60_000,
-      tasks: [],
-      carried: false,
-    });
-    const failed = await createRun(space, { sessionId: segment.id, agentId, harness: "fake" });
-    if (!failed.ok) throw new Error("no run");
-    await finishRun(space, failed.run.id, { status: "failed", report: { summary: "A failed run's words." } });
-    const call = started(await web.startCall({ agentId, threadId: chat.threadId }));
-    expect(control().liveCall(space, call.conversationId)!.recentChat).toEqual([{ from: "owner", text: "After the clear." }]);
-    await web.endCall(call.callId);
   });
 
   it("another member of the space can neither follow nor end someone else's call", async () => {

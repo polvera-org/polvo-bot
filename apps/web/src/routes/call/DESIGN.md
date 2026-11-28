@@ -182,7 +182,11 @@ What ends it:
 
 - Hang up, here or in the bar. From the bar the owner stays where they are; the chat gets its card
   either way (the chat is read again once Polvo has the hang-up).
-- The call stopping on its own (dropped, calls switched off, the agent ending it): here, the
+- The agent ending it (`end_call`, after you said goodbye): the server sends `ending`; the page
+  lets the goodbye be spoken (it hangs up when the agent goes back to listening, when no goodbye
+  starts within 2.5 s, or at 8 s at the latest) and then does exactly what Hang up does, once. The
+  screen shows nothing new meanwhile.
+- The call stopping on its own (dropped, calls switched off): here, the
   screen says how (see "When it stops"); anywhere else a toast says it in the same words with
   _Open the chat_.
 - Switching space or signing out: the call is hung up first, while the hang-up still carries its

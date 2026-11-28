@@ -559,7 +559,7 @@ describe("stop_work", () => {
   }
 
   it("is offered to the model with the other talker tools, and never to ElevenLabs", () => {
-    expect(TALKER_TOOLS.map((t) => t.name)).toEqual(["show_page", "show_sources", "close_card", "ask_agent", "stop_work"]);
+    expect(TALKER_TOOLS.map((t) => t.name)).toEqual(["show_page", "show_sources", "close_card", "ask_agent", "stop_work", "end_call"]);
     expect(screenClientTools().map((t) => t.name)).not.toContain(STOP_WORK);
     expect(VOICE_RULES).toContain("When the owner says stop, cancel or never mind about work you handed off, or corrects what they asked for, stop it with stop_work");
     expect(VOICE_RULES).toContain("never say work was stopped unless stop_work said so");

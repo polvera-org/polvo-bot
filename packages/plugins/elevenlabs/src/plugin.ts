@@ -44,7 +44,7 @@ export const PLUGIN_ID = "elevenlabs";
 export { DEFAULT_MODEL };
 
 /** Services this plugin reads: hand-offs use `runs` and `approvals`, the transcript `sessions`. */
-const SERVICES = ["audit", "runs", "approvals", "sessions", "tools", "budget", "redact", "fast-model"];
+const SERVICES = ["audit", "runs", "approvals", "sessions", "tools", "budget", "redact", "fast-model", "agent-files"];
 
 export const ELEVENLABS_FACTS: PluginFacts = {
   abilities: [

@@ -14,7 +14,9 @@ import type { SegmentReason } from "../points/run-events.js";
 import type { PluginSecrets } from "../points/secrets.js";
 import { toolParameters, type ToolCallContext, type ToolDef, type ToolEmit } from "../points/tool.js";
 import { createServices } from "../runtime/services.js";
+import { createFakeAgentFiles, type FakeAgentFiles } from "./fake-agent-files.js";
 import {
+  AgentFiles,
   Approvals,
   Audit,
   Budget,
@@ -779,10 +781,12 @@ export interface FakeServices {
   audit: FakeAudit;
   redact: FakeRedactor;
   intake: FakeIntake;
+  /** No files until the test puts some: `roots` answers none. */
+  agentFiles: FakeAgentFiles;
 }
 
 /**
- * In-memory `Runs`, `Tools`, `Approvals`, `Sessions`, `Budget`, `Intake`, `Audit` and `Redact`.
+ * In-memory `Runs`, `Tools`, `Approvals`, `Sessions`, `Budget`, `Intake`, `Audit`, `Redact` and `AgentFiles`.
  * `into`: provide them on existing services (a kernel's) instead of new ones. `events`: also
  * emit the kernel events the real engine emits (`run.finished`, `approval.resolved`, ...).
  */
@@ -797,6 +801,7 @@ export function createFakeServices(o: { into?: Services; events?: EventBus } = {
   const redact = createFakeRedactor();
   const intake = createFakeIntake();
   const tools = createFakeTools({ services, approvals, budget, redact });
+  const agentFiles = createFakeAgentFiles();
   services.provide(Runs, runs);
   services.provide(Tools, tools);
   services.provide(Approvals, approvals);
@@ -805,5 +810,6 @@ export function createFakeServices(o: { into?: Services; events?: EventBus } = {
   services.provide(Intake, intake);
   services.provide(Audit, audit);
   services.provide(Redact, redact);
-  return { services, runs, tools, approvals, sessions, budget, audit, redact, intake };
+  services.provide(AgentFiles, agentFiles);
+  return { services, runs, tools, approvals, sessions, budget, audit, redact, intake, agentFiles };
 }

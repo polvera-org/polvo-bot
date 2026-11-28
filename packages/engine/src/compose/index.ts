@@ -5,6 +5,7 @@ import { createTestDatabases } from "@polvo/db";
 import type { TestDatabases } from "@polvo/db";
 import type { Disposable, Services, SpaceRef } from "@polvo/kernel";
 import {
+  AgentFiles,
   Approvals,
   Audit,
   Budget,
@@ -93,8 +94,8 @@ export interface Engine {
   proxy: ToolProxy;
   rules: PermissionRuleStore;
   /**
-   * Registers `Runs`, `Sessions`, `Tools`, `Approvals`, `Intake` and `Audit` on the kernel's
-   * services, and `Budget` and `Redact` (the budget service and redactor it was given) unless the
+   * Registers `Runs`, `Sessions`, `Tools`, `Approvals`, `Intake`, `Audit` and `AgentFiles` (a voice
+   * call's read-only view of the agent's memory and shared folders) on the kernel's services, and `Budget` and `Redact` (the budget service and redactor it was given) unless the
    * host already provided those two: then they are left as they are.
    */
   provide(services?: Services): Disposable;
@@ -347,6 +348,7 @@ export function createEngine(o: EngineOptions): Engine {
         services.provide(RunPermissions, runPermissions),
         services.provide(ManagedWorkspaces, managed),
         services.provide(Sandbox, sandbox),
+        services.provide(AgentFiles, memory.files),
       ];
       // Hosts were told to provide these two themselves; one that did keeps its own.
       if (!services.maybe(Budget)) handles.push(services.provide(Budget, deps.budget));

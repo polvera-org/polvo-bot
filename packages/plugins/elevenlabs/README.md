@@ -149,9 +149,9 @@ stays. Switching the plugin off does not delete the ElevenLabs agents either.
 ### Live calls
 
 `registerCall` / `endCall` keep a small in-memory map per space, by ElevenLabs conversation id;
-switching the plugin off in a space ends its calls. `registerCall` takes an optional `chatSummary`
-and `CallContext` (`memory`, `team`, `recentChat`: what the host gathered for the prompt) on the
-live call only, and the call session (`sessionId`) with the owner who placed it (`userId`) for the
+switching the plugin off in a space ends its calls. `registerCall` takes an optional
+`CallContext` (`memory`, `team`: what the host gathered for the prompt; never the chat's messages
+or summary) on the live call only, and the call session (`sessionId`) with the owner who placed it (`userId`) for the
 transcript. `respond` hands a live call's request to the talker and notes the time
 (`LiveCall.lastTurnAt`, which the calls routes' reaper reads); anything else gets null (the
 route's 404). The call is the route's `X-Conversation-Id`, never anything in the body.
@@ -167,22 +167,37 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
 (what it says itself), `silence` (turns of silence).
 
 - **What it may do is fixed in code**: speak, call the screen tools (`show_page`, `show_sources`,
-  `close_card`), `ask_agent({ title, brief })` and `stop_work({ work? })`. The request's own `tools`
+  `close_card`), `ask_agent({ title, brief })`, `stop_work({ work? })` and
+  `end_call({ stop_running_work? })`, plus the agent's `read` tools and the file tools (below). The request's own `tools`
   are not offered. A screen tool is handed back to ElevenLabs as a function call; ElevenLabs runs it
   in the page (every ElevenLabs agent is sent them as client tools) and calls the route again with
   the output. `ask_agent` goes to the `handOff` seam (plugin option; tests replace it), by default
   `src/hand-off.ts` (below); `stop_work` to `stopWork`, `src/hand-off.ts` too. Neither is sent to
   ElevenLabs.
+- **`end_call`** (`rounds.ts`): answers `ENDING_LINE` to the model and, once the turn's reply was
+  all written and nothing failed, emits `ending` to the page, which hangs up as Hang up does
+  (`CALL_ENDING_WAIT_MS`, 8 s at most, in `@polvo/shared`). With hand-offs still running it is
+  refused (`endRefusedLine`) unless `stop_running_work` is true; the hang-up then stops them as
+  usual. The rules say never on "okay", "thanks" or a goodbye to someone else, and to ask when
+  unsure. The call stays live until the page's hang-up.
+- **The file tools** (`file-tools.ts`): `list_files({ path? })`, `read_file({ path, from_line?,
+  lines? })` and `search_files({ query, path? })` over the agent's memory folder (`memory/...`)
+  and the space's `_shared` (`shared/...`), through the kernel's `AgentFiles` (manifest service
+  `agent-files`); the plugin resolves no path, every rule is in `@polvo/workspaces`'
+  `memory-files.ts`. Offered after the agent's read tools when `AgentFiles.roots` is not empty, run
+  through `read-tools.ts` on the same budget (`MAX_TOOL_ROUNDS`, `MAX_READ_CALLS_PER_CALL`,
+  `READ_TOOL_TIMEOUT_MS`, once per turn key). Every name and line is masked, the answer fenced
+  (`file`, `file-list`, `file-matches`) as data, `read_file`'s text cut on a line at
+  `MAX_FILE_TEXT_CHARS` (5,000) with "call read_file with from_line N to read on", the whole
+  answer at most `MAX_TOOL_RESULT_CHARS` (6,000). A refusal is a sentence. Paths are logged at
+  debug, never contents.
 - **The prompt** is built once per call, on its first turn, and sent unchanged on every turn after
   it, so the provider's prompt cache matches all of it: fixed voice rules, the agent's name and
   instructions, then, each only when given: the head of the agent's `MEMORY.md`
   (`MAX_PROMPT_MEMORY_CHARS`, 6,000, cut on a line, then `MEMORY_CUT_LINE`), its team
   (`MAX_PROMPT_TEAM`, 20, one `- name: description` line each, descriptions
-  `MAX_PROMPT_TEAMMATE_DESCRIPTION`, 200; the rest counted), and the chat it came from: the call's
-  `chatSummary`, then its last messages labelled `Owner` or the agent's name
-  (`MAX_PROMPT_CHAT_MESSAGES`, 8, each one line of at most `MAX_PROMPT_CHAT_MESSAGE_CHARS`, 800,
-  together `MAX_PROMPT_CHAT_CHARS`, 4,000, the oldest left out first). Each piece is passed through
-  the host's redactor on its own; memory, team, the chat's summary and its messages are masked
+  `MAX_PROMPT_TEAMMATE_DESCRIPTION`, 200; the rest counted). The chat the call came from is not in
+  it. Each piece is passed through the host's redactor on its own; memory and team are masked
   first, then put in a `dataFence` (its tags drawn once, with the prompt), so their text cannot
   close the fence and no masking rule reaches its tags. Only the newest `MAX_INPUT_CHARS` (48 000)
   characters of the conversation go with it, the oldest dropped first (a tool call stays with its
@@ -225,7 +240,7 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   `MAX_LINE_CHARS` (4000). A retried turn adds no owner line. An interrupted reply is written as
   far as it was streamed, which can be more than the owner heard. A failed write is logged.
 - **The page's events** (`events`): `thinking`, `tool` (a screen tool was handed back), `task`,
-  `approval`, `timing`, and `ended` last. Their schema is `callEventSchema` in `@polvo/shared`.
+  `approval`, `timing`, `ending` (the agent called `end_call`; the page hangs up), and `ended` last. Their schema is `callEventSchema` in `@polvo/shared`.
 
 ### Hand-offs (`src/hand-off.ts`)
 
@@ -332,7 +347,9 @@ pnpm --filter @polvo/plugin-elevenlabs test
 
 `pluginConformance` with every button pressed against the fake; the talker's turns (plain, screen
 tool, `ask_agent`, `stop_work` (one running, several, by id or title, unknown, finished, refused,
-a correction), the call's end stopping running work on every path in the plugin, the slow model with fake timers, a retried turn, an interrupted reply, no key and
+a correction), `end_call` (the event once, after the goodbye, none after a failure, refused with
+running work then confirmed), the file tools (each tool, refusals, caps and cut notes, redaction
+and the fence, none without a folder, the shared budget), the call's end stopping running work on every path in the plugin, the slow model with fake timers, a retried turn, an interrupted reply, no key and
 budget, the prompt, the Responses stream's shape, the owner's screen block, turns of silence with
 and without `skip_turn` offered); the transcript lines, their keys and order; Set up and Regenerate
 key (the old key refused, an ElevenLabs failure keeps it); key lookup across two spaces;

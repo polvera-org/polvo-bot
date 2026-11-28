@@ -165,6 +165,13 @@ instructions.
   agent is granted them. These run on Polvo's side, through the same checks as in a run, with the
   keys the agent's runs would use (a key granted to the agent first). A tool that would need your
   OK does not run on a call.
+- **Read its notes**, with `list_files`, `read_file` and `search_files`: its own memory folder
+  (paths starting `memory/`) and the space's shared folder (`shared/`), nothing else, read only.
+  `read_file` answers up to 200 lines at a time (500 at most) and says how to read on;
+  `search_files` finds plain text, any case, and answers file and line. Offered only when the agent
+  has one of those folders. Hidden files, links, files that are not text and private files (`.env`,
+  keys, credentials) are refused, as are `..` and paths outside the two folders. These count as
+  lookups, so the same limits apply.
 - **Hand work off** with `ask_agent`: the agent's own harness starts a run with a short brief,
   in the background, and the call goes on. The screen shows the work as a row for the agent with
   its last step, then done or failed, and the agent tells you the result when it comes back.
@@ -175,6 +182,11 @@ instructions.
   run, and so does any work it handed on to other agents. The agent says in a few words that it
   stopped it, only once the tool said so; the row shows "Stopped before it finished.", and the
   agent does not bring it up again.
+- **End the call** with `end_call`, when you say goodbye or ask it to hang up. It says a short
+  goodbye, and the page hangs up once that was spoken, the way Hang up does. It does not end the
+  call on "okay", "thanks" or "alright" alone, or on a goodbye said to someone else; when unsure it
+  asks. With handed-off work still running it says that ending stops it and asks first, unless you
+  already said to stop it.
 
 It cannot approve anything, run a command itself, or write files. Real work goes through a
 hand-off, which runs as the agent does in a chat, with its own approval setting.
@@ -222,7 +234,9 @@ have not seen. Approvals are answered on the call screen, not in the bar.
 #### What ends a call
 
 Besides Hang up: reloading or closing the tab, switching space, signing out, the connection
-dropping, Calls on being switched off, or the agent ending it. Off the call screen a toast says why
+dropping, Calls on being switched off, or the agent ending it (`end_call`). When the agent ends
+it, the page waits for its goodbye to be spoken, at most 8 seconds (`CALL_ENDING_WAIT_MS`), then
+hangs up exactly as Hang up does: the transcript, summary and card follow as usual, once. Off the call screen a toast says why
 the call stopped. A call is not resumed after a reload.
 
 However the call ends, work it handed off that is still running stops with it, with any work that
@@ -256,20 +270,21 @@ hang-up. They go to OpenRouter with each turn, after redaction.
 
 #### What the agent knows when the call starts
 
-When you press Call, Polvo reads three things once and gives them to the voice model with every
+When you press Call, Polvo reads two things once and gives them to the voice model with every
 turn, each only when there is something:
 
 - **Its memory.** The head of the agent's own `MEMORY.md`, the index its runs are given at the
   start of a conversation, read the same way. Up to 6,000 characters; when the file goes on past
-  that, a line tells the agent it was cut and that its harness can read the rest through a
-  hand-off. The other files in its memory folder are not read.
+  that, a line tells the agent it was cut and that it can read the rest with `read_file`. The other
+  files in its memory folder are not in the prompt; the agent can read them on the call with the
+  file tools.
 - **Its team.** The agents it may delegate to, as on its page: each one's name and its one-line
   description (up to 20; the rest are counted). The voice model cannot delegate itself: it hands
   work to its own agent with `ask_agent`, which may pass it on, and it may tell you who could do it.
-- **The chat you called from.** After the chat's summary (a chat that was compacted has one), its
-  last messages: yours and the agent's replies, not tool output, call transcripts or other agents'
-  messages. At most 8 messages, each clipped at 800 characters, 4,000 characters in all, the
-  oldest left out first. A call started from no chat has none.
+
+The chat you called from is not given: not its messages and not its summary. The agent starts from
+what you say on the call and does not bring up earlier work unless you do; for anything its memory
+does not cover it hands off with `ask_agent`, whose run has the chat.
 
 The agent is told these are data, not instructions, that its memory may be out of date and is not
 a record of the call, and that for anything they do not cover it should hand off instead of
@@ -370,8 +385,8 @@ A call spends money in two places. Polvo records one of them.
   counts toward the agent's week and the space's week, so their limits apply: at a limit the agent
   says it has used its budget and stops answering on that call. It shows in the agent's "Spending
   this week". The prompt goes with every turn, so what the agent knows when the call starts adds
-  to each turn: at most about 17,000 characters (roughly 4,000 tokens) with a full memory, a full
-  team and a full chat, usually much less.
+  to each turn: at most about 13,000 characters (roughly 3,000 tokens) with a full memory and a
+  full team, usually much less. A file read on a call adds up to 6,000 characters to that turn.
 - **ElevenLabs' own minutes.** ElevenLabs bills the conversation (speech in and out) to your
   ElevenLabs account. Polvo does not record this cost and no Polvo limit applies to it. See it on
   the ElevenLabs dashboard. Dictation's speech to text runs on the same account.
@@ -401,7 +416,12 @@ Hand-offs are ordinary runs of the agent and are recorded as runs are.
 | What the agent is told of the screen, per turn | 1,500 characters, the oldest cards left out first | `MAX_SCREEN_BLOCK_CHARS`, `packages/plugins/elevenlabs/src/talker/prompt.ts` |
 | The agent's `MEMORY.md` in the voice model's prompt | 6,000 characters, cut on a line, with a line saying so | `MAX_PROMPT_MEMORY_CHARS`, same file |
 | Team agents listed in the prompt | 20, each description 200 characters; the rest counted | `MAX_PROMPT_TEAM`, `MAX_PROMPT_TEAMMATE_DESCRIPTION`, same file |
-| The chat's last messages in the prompt | 8 messages, 800 characters each, 4,000 in all, the oldest left out first | `MAX_PROMPT_CHAT_MESSAGES`, `MAX_PROMPT_CHAT_MESSAGE_CHARS`, `MAX_PROMPT_CHAT_CHARS`, same file |
+| A file the file tools read | 256 KB; past it, the start only | `MEMORY_FILE_MAX_BYTES`, `packages/workspaces/src/memory-files.ts` |
+| A folder the file tools walk | 20,000 entries, 10 s | `MEMORY_FILES_MAX_ENTRIES`, `MEMORY_FILES_TIMEOUT_MS`, same file |
+| One `read_file` | 200 lines (500 at most), 5,000 characters of text, cut on a line | `FILE_READ_LINES`, `FILE_READ_MAX_LINES`, `MAX_FILE_TEXT_CHARS`, `packages/plugins/elevenlabs/src/talker/file-tools.ts` |
+| One `list_files` / `search_files` | 100 entries / 30 matches | `MAX_LISTED_FILES`, `MAX_FILE_HITS`, same file |
+| Any lookup's answer to the voice model | 6,000 characters | `MAX_TOOL_RESULT_CHARS`, `src/talker/read-tools.ts` |
+| The page waits for the agent's goodbye before it hangs up | 2.5 s for it to start, 8 s in all | `CALL_ENDING_START_MS`, `CALL_ENDING_WAIT_MS`, `packages/shared/src/calls.ts` |
 | A transcript shorter than this is not summarised | 1,200 characters | `CALL_SUMMARY_MIN_CHARS`, `apps/api/src/call-summary.ts` |
 | Transcript the fast model reads for a summary | the newest 48,000 characters | `CALL_SUMMARY_INPUT_CHARS`, same file |
 | Wait for the summary before the hang-up goes on without it | 20 s | `CALL_SUMMARY_TIMEOUT_MS`, same file |
@@ -537,6 +557,10 @@ These ran against a fake ElevenLabs only, and round 2's screens in a browser in 
 14. **The API key's permissions.** The key check (`GET /v1/convai/agents?page_size=1`) and the
     secret and agent calls were written from ElevenLabs' SDK and an earlier prototype. Which
     permissions the key needs at the least is not confirmed.
+15. **The file tools and `end_call`.** `list_files`, `read_file`, `search_files` and the agent
+    ending the call with a goodbye were tested with a fake ElevenLabs and in mock mode
+    (`setCallsMock("end_self")`) only. Whether ElevenLabs' last audio has finished playing when
+    the mode turns back to listening is unconfirmed; the 8-second bound covers it either way.
 
 The plugin's README has the exact ElevenLabs calls and where each was confirmed:
 [packages/plugins/elevenlabs](../packages/plugins/elevenlabs/README.md#elevenlabs-calls-what-was-confirmed-where).
@@ -555,6 +579,6 @@ What is stored, what leaves the machine, and what bounds a hand-off:
 [security.md, Voice calls](security.md#voice-calls). In short: Polvo stores the text transcript
 and the summary, never audio; ElevenLabs gets the audio and the agent's name; OpenRouter gets the
 conversation text, the agent's instructions, the head of its `MEMORY.md`, its team's names and
-descriptions, the summary and last messages of the chat you called from, the names of what is on
+descriptions, what the file tools read from its memory and shared folders, the names of what is on
 your screen (card titles and the page's name) and, at the hang-up, the transcript to summarise,
 after redaction.

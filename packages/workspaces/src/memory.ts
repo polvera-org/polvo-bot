@@ -18,6 +18,7 @@ import {
   type MemoryChangesInput,
   type UndoMemoryInput,
 } from "./memory-history.js";
+import { createMemoryFiles } from "./memory-files.js";
 import {
   MEMORY_INDEX_FILE,
   readMemoryIndex,
@@ -267,5 +268,12 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
      * show (missing, empty, a link, not a regular file). See memory-index.ts.
      */
     readMemoryIndex: (o: ReadIndexInput) => readMemoryIndex(core, o),
+
+    /**
+     * Read-only access to named memory folders (an agent's own, the space's shared one), for a
+     * voice call's talker: `listMemoryFiles`, `readMemoryFile`, `searchMemoryFiles`. Every path
+     * rule is in memory-files.ts.
+     */
+    ...createMemoryFiles(core),
   };
 }

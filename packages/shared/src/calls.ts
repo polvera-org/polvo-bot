@@ -106,10 +106,22 @@ export const callEventSchema = z.discriminatedUnion("type", [
     ttftMs: z.number().int().nonnegative().nullable(),
     totalMs: z.number().int().nonnegative(),
   }),
+  /**
+   * The talker ended the call with `end_call` (the owner said goodbye) and its last reply, the
+   * goodbye, has all been sent to the voice. The page hangs up as its Hang up button does, once the
+   * agent has finished speaking, and at most {@link CALL_ENDING_WAIT_MS} after this event. A page
+   * that is gone leaves the call to the server's own end paths (the reaper).
+   */
+  z.object({ type: z.literal("ending") }),
   /** The call is over (hung up, or the plugin was switched off). The last event. */
   z.object({ type: z.literal("ended") }),
 ]);
 export type CallEvent = z.infer<typeof callEventSchema>;
+
+/** After an `ending` event, the longest the page waits for the agent to finish speaking before it hangs up. */
+export const CALL_ENDING_WAIT_MS = 8_000;
+/** After an `ending` event, how long the page waits for the goodbye to start being spoken; none by then, it hangs up. */
+export const CALL_ENDING_START_MS = 2_500;
 export type CallEventType = CallEvent["type"];
 
 // --- voices (the agent editor's picker): `GET /api/calls/voices` ------------------------------
@@ -158,7 +170,7 @@ export const MAX_LIVE_CALLS = 2;
 export const voiceAvailabilitySchema = dictationStatusSchema.extend({ calls: z.boolean() });
 export type VoiceAvailability = z.infer<typeof voiceAvailabilitySchema>;
 
-/** `POST /api/calls`: the agent to call, and the chat the call is placed from (its summary goes to the prompt). */
+/** `POST /api/calls`: the agent to call, and the chat the call is placed from (its card lands there after the hang-up). */
 export const callStartInput = z.object({
   agentId: z.uuid(),
   threadId: z.uuid().optional(),
