@@ -72,8 +72,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Open: the line shows whole, wrapped onto as many lines as it needs after the name; the face, the
-   name, the mark and the caret stay on its first line. Closed again: one line, cut to fit. */
+/* Open: the line shows whole, wrapped onto as many lines as it needs, under the name; the face, the
+   name and the caret stay on the first line. Closed again: one line, cut to fit. */
 .helper-row[data-open] .helper-row__toggle.polvo-button {
   height: auto;
   min-height: var(--polvo-control-h-sm);
@@ -85,8 +85,20 @@
 .helper-row[data-open] .helper-row__name {
   line-height: var(--helper-face);
 }
+/* The whole line gets a row of its own under the name, as wide as the row, lined up on the name. */
+.helper-row[data-open] .helper-row__toggle.polvo-button {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
 .helper-row[data-open] .helper-row__line {
+  order: 3;
+  flex: 1 0 100%;
   align-items: flex-start;
+  box-sizing: border-box;
+  padding-inline-start: calc(var(--helper-face) + var(--polvo-space-2));
+}
+.helper-row[data-open] .helper-row__caret {
+  margin-inline-start: auto;
 }
 .helper-row[data-open] .helper-row__line > svg,
 .helper-row[data-open] .helper-row__caret {
