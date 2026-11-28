@@ -23,7 +23,7 @@
 // write-up needs is in the database: the lines are the call session's messages, the work its child
 // sessions with their latest run, and the chat it was placed from rides in the session's origin
 // (`{ kind: "owner", userId, threadId }`, set by `Sessions.createCall`). So the routes' memory of a
-// live call is not needed for it, and `writeUpLeftCalls` does the same after a restart.
+// live call is not needed for it, and `callsLeft` with `writeUpCalls` do the same after a restart.
 //
 // The summary holds the write-up for at most CALL_SUMMARY_TIMEOUT_MS: the card waits for it, so it
 // is posted once and whole. The web app does not wait for the hang-up's answer.
@@ -205,9 +205,15 @@ async function chatSessionOf(deps: WriteUpDeps, e: EndedCall): Promise<string | 
  * Writes the call up, once: the summary on the call session, the transcript and the summary in the
  * agent's chat, then the transcript in the call session, then ends the session; or deletes the
  * session of a call nobody spoke in. Call after the plugin settled it. Throws on a failure part way;
- * the next start-up does the rest.
+ * the next start-up does the rest. `summarise: false` (shutting down) writes it up without asking
+ * for a summary; the agent then gets the transcript.
  */
-export async function writeUpCall(deps: WriteUpDeps, e: EndedCall, now: Date): Promise<HangUpResult> {
+export async function writeUpCall(
+  deps: WriteUpDeps,
+  e: EndedCall,
+  now: Date,
+  o: { summarise?: boolean } = {},
+): Promise<HangUpResult> {
   const { sessions } = deps.engine;
   const d = await sessions.getCall(e.space, e.callId);
   if (!d) return { kind: "empty" };
@@ -230,7 +236,7 @@ export async function writeUpCall(deps: WriteUpDeps, e: EndedCall, now: Date): P
   // A failed lookup of the chat throws for the same reason; only a deleted agent has no chat, and
   // its call is not summarised: there is nobody to read it.
   const chat = await chatSessionOf(deps, e);
-  const summary = chat ? await summaryOf(deps, e, d, text) : null;
+  const summary = chat && o.summarise !== false ? await summaryOf(deps, e, d, text) : null;
   const posted = chat
     ? await sessions.post(e.space, chat, {
         author,
@@ -256,19 +262,23 @@ export function callOriginOf(session: Pick<Session, "originRef">): { userId: str
   return parsed.success ? { userId: parsed.data.userId, threadId: parsed.data.threadId ?? null } : null;
 }
 
+/** A call a restart cut off, or whose write-up stopped part way, and when it ended. */
+export interface LeftCall {
+  call: EndedCall;
+  endedAt: Date;
+}
+
 /**
  * At start-up, before any request: no call outlives the process. A call session left open was cut
- * off; it ends at its last line. Then every call without its transcript message (open until now,
- * or ended while its write-up failed at any point, since that message is written last) is written
- * up as a hang-up would: the summary (once: a call that has one keeps it), the card in the chat it
- * came from (else the agent's main chat) and the transcript in the call, or the session deleted
- * when nobody spoke. Only calls active in the last LEFT_CALLS_DAYS days are looked at, so each
- * start stays cheap. The keys make it safe to run again. Answers how many it wrote up or deleted.
+ * off; it ends at its last line. Answers every call without its transcript message (open until
+ * now, or ended while its write-up failed at any point, since that message is written last), for
+ * `writeUpCalls`. Only calls active in the last LEFT_CALLS_DAYS days are looked at, so each start
+ * stays cheap. Read before the server listens, so a call started after that is never among them.
  */
-export async function writeUpLeftCalls(deps: WriteUpDeps, space: SpaceRef): Promise<number> {
+export async function callsLeft(deps: WriteUpDeps, space: SpaceRef): Promise<LeftCall[]> {
   const { sessions } = deps.engine;
   await sessions.endOpenCalls(space);
-  let done = 0;
+  const left: LeftCall[] = [];
   const activeSince = new Date(Date.now() - LEFT_CALLS_DAYS * 24 * 60 * 60 * 1000);
   for (const s of await sessions.callsWithout(space, { ...CALL_TRANSCRIPT_KEY, activeSince })) {
     const origin = callOriginOf(s);
@@ -276,13 +286,37 @@ export async function writeUpLeftCalls(deps: WriteUpDeps, space: SpaceRef): Prom
       deps.log.warn({ spaceId: space.id, callId: s.id }, "calls: a call left from before the restart names no agent or owner; left as it is");
       continue;
     }
+    left.push({
+      call: { space, callId: s.id, agentId: s.agentId, userId: origin.userId, threadId: origin.threadId },
+      endedAt: s.endedAt ?? s.lastActivityAt,
+    });
+  }
+  return left;
+}
+
+/**
+ * Writes up the calls `callsLeft` found, as a hang-up would: the summary (once: a call that has
+ * one keeps it), the card in the chat it came from (else the agent's main chat) and the transcript
+ * in the call, or the session deleted when nobody spoke. The keys make it safe to run again; a
+ * call that fails is tried again at the next start. Answers how many it wrote up or deleted.
+ */
+export async function writeUpCalls(deps: WriteUpDeps, left: readonly LeftCall[]): Promise<number> {
+  let done = 0;
+  for (const { call, endedAt } of left) {
     try {
-      const e: EndedCall = { space, callId: s.id, agentId: s.agentId, userId: origin.userId, threadId: origin.threadId };
-      await writeUpCall(deps, e, s.endedAt ?? s.lastActivityAt);
+      await writeUpCall(deps, call, endedAt);
       done += 1;
     } catch (err) {
-      deps.log.warn({ err, spaceId: space.id, callId: s.id }, "calls: could not write up a call left from before the restart; the next start tries again");
+      deps.log.warn(
+        { err, spaceId: call.space.id, callId: call.callId },
+        "calls: could not write up a call left from before the restart; the next start tries again",
+      );
     }
   }
   return done;
+}
+
+/** `callsLeft` then `writeUpCalls`, in one go. */
+export async function writeUpLeftCalls(deps: WriteUpDeps, space: SpaceRef): Promise<number> {
+  return writeUpCalls(deps, await callsLeft(deps, space));
 }

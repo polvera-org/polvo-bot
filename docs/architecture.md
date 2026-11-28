@@ -172,7 +172,9 @@ environment; every problem is reported together and the process exits with code 
    fails to open is logged, marked degraded and retried on its next request; the other spaces
    boot. Opening a space never waits on long work: automation steps left waiting (a GitHub fix
    about to run its checks) resume in the background. Every voice call a restart cut off is ended
-   and written up (`writeUpLeftCalls`, `src/call-write-up.ts`). Pages are reconciled with the database. The scheduler tick starts.
+   and listed (`callsLeft`, `src/call-write-up.ts`); `start()` writes them up in the background
+   once the server listens (`writeUpCalls`). Pages are reconciled with the database. The scheduler
+   tick starts.
 10. `createApp(deps)` builds the Fastify app (and `createVoiceApp(deps)` the voice listener's,
     when `POLVO_VOICE_URL` is set), and `start()` makes the API, the pages listener and the voice
     listener listen.
