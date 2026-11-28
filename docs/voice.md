@@ -170,7 +170,7 @@ instructions.
   its last step, then done or failed, and the agent tells you the result when it comes back.
 - **Stop work it handed off** with `stop_work`, when you say stop, cancel or never mind, or
   correct what you asked (then it hands the work off again with the right brief). It names the
-  work by the short id it was given when the work started (`w1`, `w2`, ...) or by its title, or
+  work by the short id it was given when the work started (`w1`, `w2`, ...) or by its full title, or
   by nothing when only one piece is running. The run stops the way the app's Stop button stops a
   run, and so does any work it handed on to other agents. The agent says in a few words that it
   stopped it, only once the tool said so; the row shows "Stopped before it finished.", and the

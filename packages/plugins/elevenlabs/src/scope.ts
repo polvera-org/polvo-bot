@@ -152,7 +152,7 @@ export interface HandOffRun {
   title: string;
   runs: RunService;
   log: Logger;
-  /** `stop_work` or the call's end asked for it to stop: its end is "stopped", never news. */
+  /** `stop_work` or the call's end asked for it to stop (its outcome still decides how it ended). */
   stopping: boolean;
 }
 
