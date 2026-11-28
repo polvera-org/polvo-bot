@@ -260,7 +260,7 @@ steps:
     title: "The app reports the screen to the call: cards open, card in front, page name; debounced"
     depends_on: ["call-anywhere", "screen-context-server"]
     artifacts: ["apps/web/src/routes/call/**", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts"]
-    status: doing
+    status: done
 
   - id: call-web-key
     phase: implement
@@ -276,7 +276,7 @@ steps:
     title: "Review of round 2 against the owner's requests"
     depends_on: ["key-check", "call-summary", "screen-context-web", "call-web-key"]
     artifacts: ["docs/plans/voice.review.md"]
-    status: todo
+    status: doing
 
   - id: live-check-2
     phase: verify
@@ -284,7 +284,7 @@ steps:
     title: "Round 2 in a browser (mock), light and dark; then deployed for the owner's own call"
     depends_on: ["key-check", "call-summary", "screen-context-web", "call-web-key"]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: docs-2
     phase: document
