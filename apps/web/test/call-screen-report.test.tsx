@@ -406,7 +406,8 @@ describe("the app reports the screen of a live call", () => {
     );
     // No page's address, nor anything a page holds, ever went out.
     for (const [, init] of puts(app)) {
-      const body = String(init?.body);
+      const body = typeof init?.body === "string" ? init.body : "";
+      expect(body).toContain('"page"');
       expect(body).not.toContain(THREAD);
       expect(body).not.toContain(AGENT.caciCopy);
       expect(body).not.toContain("# Plan");
