@@ -137,7 +137,7 @@ steps:
     title: "First real call: owner's ElevenLabs key, a public voice address (Funnel), a microphone; settles the untested points of section 12 (human, with Nova)"
     depends_on: ["calls-screen", "core-fixes"]
     artifacts: []
-    status: todo
+    status: done
 
   # ---- wave 4 ----
   - id: ask-agent
@@ -220,3 +220,68 @@ steps:
     depends_on: ["final-fixes", "live-check"]
     artifacts: ["docs/**", "packages/plugins/elevenlabs/README.md", "AGENTS.md", "CHANGELOG.md"]
     status: done
+
+  # ---- round 2: after the owner's first real call ----
+  - id: key-check
+    phase: implement
+    agent: ada
+    title: "The health check finds an OpenRouter key that is granted to agents only; calling an agent that may not use it says so"
+    depends_on: ["first-call"]
+    artifacts: ["apps/api/src/fast-model.ts", "apps/api/src/web-keys.ts", "packages/plugins/elevenlabs/src/check.ts"]
+    status: doing
+
+  - id: call-summary
+    phase: implement
+    agent: ada
+    title: "The agent gets a summary of the call with the next message, written at hang-up by the fast model; the transcript stays for the owner only"
+    depends_on: ["first-call"]
+    artifacts: ["apps/api/src/call-write-up.ts", "packages/engine/src/runs/carried.ts", "apps/web/src/routes/chat/CallCard.tsx"]
+    status: doing
+
+  - id: call-anywhere
+    phase: implement
+    agent: ada
+    title: "A call goes on while the owner moves through the app: the call lives in the shell, and the top of the sidebar says a call is on, with a way back and Hang up"
+    depends_on: ["first-call"]
+    artifacts: ["apps/web/src/routes/call/**", "apps/web/src/layout/**"]
+    status: doing
+
+  - id: screen-context-server
+    phase: implement
+    agent: ada
+    title: "The talker knows what is on the owner's screen: the cards it has shown, the one in front, and which page of the app is open (its name, never its contents)"
+    depends_on: ["first-call"]
+    artifacts: ["packages/shared/src/calls.ts", "apps/api/src/modules/calls/calls.routes.ts", "packages/plugins/elevenlabs/src/talker/prompt.ts"]
+    status: doing
+
+  - id: screen-context-web
+    phase: implement
+    agent: ada
+    title: "The app reports the screen to the call: cards open, card in front, page name; debounced"
+    depends_on: ["call-anywhere", "screen-context-server"]
+    artifacts: ["apps/web/src/routes/call/**", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts"]
+    status: todo
+
+  - id: review-2
+    phase: verify
+    agent: nebula
+    title: "Review of round 2 against the owner's requests"
+    depends_on: ["key-check", "call-summary", "screen-context-web"]
+    artifacts: ["docs/plans/voice.review.md"]
+    status: todo
+
+  - id: live-check-2
+    phase: verify
+    agent: nova
+    title: "Round 2 in a browser (mock), light and dark; then deployed for the owner's own call"
+    depends_on: ["key-check", "call-summary", "screen-context-web"]
+    artifacts: []
+    status: todo
+
+  - id: docs-2
+    phase: document
+    agent: rosetta
+    title: "Docs for round 2: the summary, the call bar, what the talker is told about the screen"
+    depends_on: ["review-2", "live-check-2"]
+    artifacts: ["docs/voice.md", "docs/security.md", "CHANGELOG.md"]
+    status: todo
