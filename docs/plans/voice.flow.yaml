@@ -292,7 +292,7 @@ steps:
     title: "Round 2 review fixes: the summary credits the owner only with the owner's own lines (SF-6); a message typed right after hang-up waits for the call's write-up, and sign-out does not (SF-7); the notes worth closing"
     depends_on: ["review-2"]
     artifacts: ["apps/api/src/call-summary.ts", "packages/engine/src/runs/carried.ts", "apps/web/src/routes/chat/Composer.tsx", "apps/web/src/api/auth.ts", "packages/plugins/elevenlabs/src/talker/**"]
-    status: doing
+    status: done
 
   - id: docs-2
     phase: document
@@ -300,4 +300,4 @@ steps:
     title: "Docs for round 2: the summary, the call bar, what the talker is told about the screen"
     depends_on: ["fixes-2", "live-check-2"]
     artifacts: ["docs/voice.md", "docs/security.md", "CHANGELOG.md"]
-    status: todo
+    status: doing
