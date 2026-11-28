@@ -3,10 +3,31 @@ import { describe, expect, it } from "vitest";
 
 import type { FastModelMessage } from "@polvo/kernel";
 
-import { CUT_NOTE, MAX_INPUT_CHARS, POLVO_DONE, capMessages, turnKeyOf } from "../src/index.js";
+import { CUT_NOTE, MAX_INPUT_CHARS, POLVO_DONE, capMessages, ownerWordsOf, turnKeyOf } from "../src/index.js";
 import { inputOf, toMessages } from "../src/talker/convert.js";
 
 describe("toMessages", () => {
+  it("leaves out turns of silence: ElevenLabs' `...` and the skip_turn calls that answered them", () => {
+    const items = inputOf({
+      input: [
+        { role: "user", content: [{ type: "input_text", text: "Give me a moment" }] },
+        { role: "assistant", content: [{ type: "output_text", text: "Sure." }] },
+        { role: "user", content: [{ type: "input_text", text: "..." }] },
+        { type: "function_call", call_id: "call_skip_1", name: "skip_turn", arguments: '{"reason":"nothing new to say"}' },
+        { type: "function_call_output", call_id: "call_skip_1", output: "" },
+        { role: "user", content: " \u2026 " },
+        { role: "user", content: [{ type: "input_text", text: "Back... sorry" }] },
+      ],
+    });
+    expect(toMessages(items)).toEqual([
+      { role: "user", content: "Give me a moment" },
+      { role: "assistant", content: "Sure." },
+      { role: "user", content: "Back... sorry" },
+    ]);
+    // So the owner's last words for a hand-off never include them.
+    expect(ownerWordsOf(toMessages(items))).toBe("Give me a moment Back... sorry");
+  });
+
   it("reads text parts, a bare string, developer notes and function calls with their outputs", () => {
     expect(toMessages(inputOf({ input: "Hi" }))).toEqual([{ role: "user", content: "Hi" }]);
     const items = inputOf({

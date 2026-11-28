@@ -26,13 +26,14 @@ import {
   turnKeyOf,
   type CallState,
 } from "./call.js";
-import { capMessages, inputOf, lastUserText, toMessages } from "./convert.js";
+import { POLVO_DONE, capMessages, inputOf, lastUserText, toMessages } from "./convert.js";
 import { SLOW_MODEL_LINE, SLOW_MODEL_MS, startSlowGuard } from "./guard.js";
 import { LOST_LINE, lineFor } from "./lines.js";
 import { modelSettings, type ModelSettings } from "./model.js";
 import { screenBlock, systemPrompt, turnNote } from "./prompt.js";
 import { resolveReadTools } from "./read-tools.js";
 import { converse, type RoundsOutcome } from "./rounds.js";
+import { answerSilence, offersSkipTurn, silenceOf } from "./silence.js";
 import { createResponsesWriter, type ResponsesWriter } from "./stream.js";
 import { TALKER_NAMES } from "./tools.js";
 import { writeAgentLine, writeOwnerLines } from "./transcript.js";
@@ -187,9 +188,6 @@ export function answerTurn(i: TurnInput): VoiceReply {
   const started = Date.now();
   const items = inputOf(i.body);
   writeOwnerLines(i.s, i.call, items);
-  const turnKey = turnKeyOf(i.call.live.conversationId, items);
-  const attempt = beginAttempt(i.call, turnKey);
-  const stop = AbortSignal.any([i.signal, attempt.abort.signal]);
   const settings = modelSettings(i.s.ctx.config);
   const tag = `${started.toString(36)}${randomBytes(4).toString("hex")}`;
   const writer = createResponsesWriter({
@@ -198,6 +196,24 @@ export function answerTurn(i: TurnInput): VoiceReply {
     createdAt: Math.floor(started / 1000),
     messageId: `msg_${tag}`,
   });
+  const silence = silenceOf(items);
+  if (silence) {
+    const pending = pendingWork(i.call);
+    if (!pending.ids.length && !pending.approvalIds.length) {
+      const skipTurn = silence === "silence" && offersSkipTurn(i.body);
+      answerSilence(writer, { skipTurn, callId: `call_skip_${tag}` });
+      i.s.ctx.log.debug(
+        { conversationId: i.call.live.conversationId, silence, skipTurn },
+        "elevenlabs: a turn of silence answered with silence",
+      );
+      return { contentType: "text/event-stream", body: writer.frames };
+    }
+    // News waiting: the turn goes on as the page's nudge.
+    items.push({ role: "user", content: POLVO_DONE });
+  }
+  const turnKey = turnKeyOf(i.call.live.conversationId, items);
+  const attempt = beginAttempt(i.call, turnKey);
+  const stop = AbortSignal.any([i.signal, attempt.abort.signal]);
   // The page shows the agent thinking from now, not from its first word.
   emit(i.call, { type: "thinking" });
   const onStop = () => writer.stop();

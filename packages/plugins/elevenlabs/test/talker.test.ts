@@ -18,6 +18,7 @@ import {
   MAX_SCREEN_BLOCK_CHARS,
   NO_KEY_LINE,
   POLVO_DONE_SAID,
+  SKIP_TURN_REASON,
   SLOW_MODEL_LINE,
   SLOW_MODEL_MS,
   TALKER_TOOLS,
@@ -27,7 +28,7 @@ import {
   type HandOffRequest,
 } from "../src/index.js";
 import { createCallState, endCallState, reportScreen } from "../src/talker/call.js";
-import { bodyText, parseResponses } from "../src/testing/index.js";
+import { bodyText, createFakeConversation, parseResponses } from "../src/testing/index.js";
 import { conversation, setup, type Env } from "./support.js";
 
 let env: Env;
@@ -685,5 +686,111 @@ describe("the owner's screen", () => {
     await conversation(env, CONV).say("Hi");
     expect(screenNote(fake.calls[0]!.messages)).toContain("Card 1 (a page): Key");
     expect(JSON.stringify(fake.calls)).not.toContain(secret);
+  });
+});
+
+describe("a turn of silence (ElevenLabs' `...` after turn_timeout seconds)", () => {
+  const SKIP_TOOL = { type: "function", name: "skip_turn", parameters: { type: "object", properties: {} } };
+  const quiet = (text = "...") => [
+    ...userInput("Stay quiet for a bit"),
+    { role: "assistant", content: [{ type: "output_text", text: "Sure." }] },
+    ...userInput(text),
+  ];
+
+  it("with nothing new and skip_turn offered: a skip_turn call, exactly these events, and no model request", async () => {
+    const { fake } = await live();
+    const turn = parseResponses(await request({ model: "polvo-voice", stream: true, input: quiet(), tools: [SKIP_TOOL] }));
+    expect(turn.frames.map((f) => f.event)).toEqual([
+      "response.created",
+      "response.in_progress",
+      "response.output_item.added",
+      "response.function_call_arguments.delta",
+      "response.function_call_arguments.done",
+      "response.output_item.done",
+      "response.completed",
+    ]);
+    expect(turn.done).toBe(true);
+    expect(turn.text).toBe("");
+    const args = JSON.stringify({ reason: SKIP_TURN_REASON });
+    expect(args).toBe('{"reason":"nothing new to say"}');
+    expect(turn.functionCalls).toEqual([{ callId: expect.stringMatching(/^call_skip_/) as unknown, name: "skip_turn", arguments: args }]);
+    const callId = turn.functionCalls[0]!.callId;
+    const [, , added, delta, argsDone, itemDone, completed] = turn.frames.map((f) => f.data);
+    expect(added).toMatchObject({
+      output_index: 0,
+      item: { id: `fc_${callId}`, type: "function_call", status: "in_progress", call_id: callId, name: "skip_turn", arguments: "" },
+    });
+    expect(delta).toMatchObject({ item_id: `fc_${callId}`, output_index: 0, delta: args });
+    expect(argsDone).toMatchObject({ item_id: `fc_${callId}`, output_index: 0, arguments: args });
+    expect(itemDone).toMatchObject({ output_index: 0, item: { status: "completed", arguments: args } });
+    expect(completed!.response).toMatchObject({
+      status: "completed",
+      output: [{ id: `fc_${callId}`, type: "function_call", status: "completed", call_id: callId, name: "skip_turn", arguments: args }],
+      usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+    });
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("without skip_turn offered: an empty completed response; the unicode ellipsis and spaces count too", async () => {
+    const { fake } = await live();
+    for (const text of ["...", " … ", "\u2026"]) {
+      const turn = parseResponses(await request({ model: "polvo-voice", stream: true, input: quiet(text), tools: [] }));
+      expect(turn.frames.map((f) => f.event)).toEqual(["response.created", "response.in_progress", "response.completed"]);
+      expect(turn.frames[2]!.data.response).toMatchObject({ status: "completed", output: [], usage: { total_tokens: 0 } });
+      expect(turn.done).toBe(true);
+      expect(turn.text).toBe("");
+    }
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("ElevenLabs coming back with skip_turn's output is silence too: an empty response, never a second skip_turn", async () => {
+    const { fake } = await live();
+    const talk = createFakeConversation({
+      tools: [SKIP_TOOL],
+      send: async (body) => bodyText((await env.control.respond({ space: env.host.space, conversationId: CONV, body, signal: new AbortController().signal }))!.body),
+    });
+    const turns = await talk.say("...");
+    expect(turns).toHaveLength(2);
+    expect(turns[0]!.functionCalls.map((c) => c.name)).toEqual(["skip_turn"]);
+    expect(turns[1]!.frames.map((f) => f.event)).toEqual(["response.created", "response.in_progress", "response.completed"]);
+    expect(fake.calls).toHaveLength(0);
+
+    // The owner speaks again: a normal turn, and the model reads neither the silence nor the skip.
+    fake.push({ text: "Welcome back." });
+    const [back] = await talk.say("Okay, I am back");
+    expect(back!.text).toBe("Welcome back.");
+    const msgs = fake.calls[0]!.messages;
+    expect(JSON.stringify(msgs)).not.toContain("skip_turn");
+    expect(msgs.filter((m) => m.role === "user").map((m) => m.content)).toEqual(["Okay, I am back"]);
+  });
+
+  it("with a finished hand-off waiting: handled as the page's nudge, and the result is reported", async () => {
+    const { fake } = await live();
+    env.control.reportTask(env.host.space, CONV, { id: "t1", title: "Espresso research", state: "done", result: "Grind finer." });
+    fake.push({ text: "Your espresso research is back." });
+    const turn = parseResponses(await request({ model: "polvo-voice", stream: true, input: quiet(), tools: [SKIP_TOOL] }));
+    expect(turn.text).toBe("Your espresso research is back.");
+    expect(turn.functionCalls).toEqual([]);
+    const msgs = fake.calls[0]!.messages;
+    expect(msgs.filter((m) => m.role === "user").at(-1)!.content).toBe(POLVO_DONE_SAID);
+    expect(msgs.at(-1)!.content).toContain("Work you handed off has finished: Espresso research");
+
+    // Reported: the next silence is silence again.
+    const next = parseResponses(await request({ model: "polvo-voice", stream: true, input: quiet(), tools: [SKIP_TOOL] }));
+    expect(next.functionCalls.map((c) => c.name)).toEqual(["skip_turn"]);
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("`...` inside a longer sentence is the owner speaking", async () => {
+    const { fake } = await live();
+    fake.push({ text: "Take your time." });
+    const turn = parseResponses(await request({ model: "polvo-voice", stream: true, input: quiet("Well... maybe"), tools: [SKIP_TOOL] }));
+    expect(turn.text).toBe("Take your time.");
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0]!.messages.at(-1)).toEqual({ role: "user", content: "Well... maybe" });
+  });
+
+  it("the voice rules tell the agent to acknowledge a request for quiet and stop", () => {
+    expect(VOICE_RULES).toContain("When the owner asks for quiet or says they need a moment, acknowledge it in a word or two and stop there");
   });
 });

@@ -7,14 +7,15 @@
 //
 // What a line holds, exactly:
 //   - Owner: each user item of the request's `input` not written before (counted by position, so a
-//     retried turn adds nothing). The page's `[[polvo-done]]` nudge is not the owner speaking.
+//     retried turn adds nothing). The page's `[[polvo-done]]` nudge is not the owner speaking, and
+//     neither is ElevenLabs' `...` after a silence (`isSilenceText`).
 //   - Agent: what the talker said in one attempt, written when it ends. A reply the owner
 //     interrupted is written as far as it was streamed, which can be more than was heard.
 import { Sessions, type Author } from "@polvo/kernel";
 
 import type { Scope } from "../scope.js";
 import type { CallState } from "./call.js";
-import { POLVO_DONE, textOf } from "./convert.js";
+import { POLVO_DONE, isSilenceText, textOf } from "./convert.js";
 
 /** The longest line kept, in characters; the rest of a longer one is cut. */
 export const MAX_LINE_CHARS = 4000;
@@ -68,7 +69,7 @@ export function writeOwnerLines(s: Scope, call: CallState, items: readonly Recor
   if (said.length < call.transcript.ownerSeen) call.transcript.ownerSeen = Math.max(0, said.length - 1);
   for (const item of said.slice(call.transcript.ownerSeen)) {
     const text = textOf(item.content);
-    if (text.trim() !== POLVO_DONE) write(s, call, { kind: "owner", userId }, text);
+    if (text.trim() !== POLVO_DONE && !isSilenceText(text)) write(s, call, { kind: "owner", userId }, text);
   }
   call.transcript.ownerSeen = said.length;
 }

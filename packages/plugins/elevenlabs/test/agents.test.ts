@@ -2,7 +2,7 @@
 // what it would be sent changed, deleted with the agent. And the exact config ElevenLabs gets.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { isElevenLabsError, screenClientTools } from "../src/index.js";
+import { TURN_TIMEOUT_SECONDS, agentBody, fingerprintOf, isElevenLabsError, screenClientTools } from "../src/index.js";
 import { FAKE_VOICE_URL } from "../src/testing/index.js";
 import { setup, type Env } from "./support.js";
 
@@ -49,10 +49,13 @@ describe("ensureAgent", () => {
             backup_llm_config: { preference: "disabled" },
             cascade_timeout_seconds: 15,
             tools: screenClientTools(),
+            built_in_tools: {
+              skip_turn: { type: "system", name: "skip_turn", description: "", params: { system_tool_type: "skip_turn" } },
+            },
           },
         },
         tts: { voice_id: "voice_rachel" },
-        turn: { soft_timeout_config: { timeout_seconds: -1 } },
+        turn: { turn_timeout: 30, soft_timeout_config: { timeout_seconds: -1 } },
       },
       platform_settings: {
         auth: { enable_auth: true },
@@ -80,6 +83,18 @@ describe("ensureAgent", () => {
     expect(await env.control.ensureAgent(env.host.space, "agent-1")).toEqual({ ...made, result: "unchanged" });
     expect(env.fake.calls("PATCH", "/v1/convai/agents")).toHaveLength(0);
     expect(env.fake.calls("POST", "/v1/convai/agents/create")).toHaveLength(1);
+  });
+
+  it("an agent made before the silence settings has another fingerprint, so its next call updates it", () => {
+    const body = agentBody({ name: "Polvo: Ori", voiceUrl: FAKE_VOICE_URL, secretId: "secret-1", voiceId: "voice_rachel" });
+    const before = structuredClone(body) as {
+      conversation_config: { agent: { prompt: Record<string, unknown> }; turn: Record<string, unknown> };
+    };
+    delete before.conversation_config.agent.prompt.built_in_tools;
+    delete before.conversation_config.turn.turn_timeout;
+    expect(fingerprintOf(before)).not.toBe(fingerprintOf(body));
+    // ElevenLabs asks for a turn after 30 s of silence at most (its range is 1 to 30).
+    expect(TURN_TIMEOUT_SECONDS).toBe(30);
   });
 
   it("every agent is the same except its voice and name", async () => {
