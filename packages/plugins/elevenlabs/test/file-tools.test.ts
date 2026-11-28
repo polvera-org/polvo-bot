@@ -230,6 +230,11 @@ describe("search_files", () => {
     expect(await ask(fake, SEARCH_FILES, { query: "coffee" })).toBe('No line contains "coffee".');
     expect(await ask(fake, SEARCH_FILES, { query: "  " })).toBe("Say what text to find in query.");
   });
+
+  it("a quote inside a name is escaped, so the name stays one quoted value", async () => {
+    const fake = await live({ files: { "memory/a.md": "tea\n" } });
+    expect(await ask(fake, SEARCH_FILES, { query: 'say "coffee" now' })).toBe('No line contains "say \\"coffee\\" now".');
+  });
 });
 
 describe("the shared budget", () => {
