@@ -77,6 +77,24 @@ describe("the chat's Call button", () => {
     await waitFor(() => expect(voice.start).not.toBeNull());
   });
 
+  // The real button, not the START_CALL state put in by hand: a button that lost the state would
+  // open the screen and never start a call.
+  it("pressed in the chat's header, starts the call on the server and the call screen follows it", async () => {
+    const voice = fakeVoice();
+    const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    const requests = vi.spyOn(app.server, "fetch");
+    await user().click(await screen.findByTestId("call-button"));
+    await waitFor(() => expect(voice.start).not.toBeNull());
+    expect(voice.start).toMatchObject({ token: "mock-conversation-token" });
+    expect(sent(requests, "POST", "/calls").filter(([url]) => /\/calls(\?|$)/.test(String(url)))).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1, name: "Call with Shop Assistant" })).toBeInTheDocument();
+    expect(status()).toBe("Connecting");
+    await connect(voice);
+    // The press is taken off the history entry: nothing starts a second call.
+    expect(app.router.state.location.state).toBeNull();
+    expect(voice.joins).toBe(1);
+  });
+
   it("pressed, the call starts without \"No call going\" showing for a frame first", async () => {
     const voice = fakeVoice();
     renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
