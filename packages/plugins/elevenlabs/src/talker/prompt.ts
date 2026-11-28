@@ -88,9 +88,23 @@ export interface WaitingApproval {
   by?: { agent: string; task: string };
 }
 
-/** What the talker hears of an approval another agent asks for, on work handed off from the call. */
-export const delegateWaitingLine = (w: WaitingApproval & { by: { agent: string; task: string } }) =>
-  `${w.by.agent} (working on '${w.by.task}') needs the owner's OK for: "${w.title}".`;
+const asIs = (text: string) => text;
+
+/** The most characters of an agent's name in a turn's note (agent names are capped at 80). */
+export const MAX_NOTE_AGENT_NAME = 80;
+/** The most characters of a hand-off's or an approval's title in a turn's note. */
+export const MAX_NOTE_TITLE = 120;
+
+/**
+ * What the talker hears of an approval another agent asks for, on work handed off from the call.
+ * The agent's name, the hand-off's title and the approval's title are one line each, masked, capped:
+ * a name with a line break in it cannot start a line of its own in the note.
+ */
+export const delegateWaitingLine = (
+  w: WaitingApproval & { by: { agent: string; task: string } },
+  redact: (text: string) => string = asIs,
+) =>
+  `${nameLine(w.by.agent, MAX_NOTE_AGENT_NAME, redact)} (working on '${nameLine(w.by.task, MAX_NOTE_TITLE, redact)}') needs the owner's OK for: "${nameLine(w.title, MAX_NOTE_TITLE, redact)}".`;
 
 /** The most characters the screen block takes in a turn's note. */
 export const MAX_SCREEN_BLOCK_CHARS = 1_500;
@@ -103,8 +117,6 @@ function nameLine(raw: string, max: number, redact: (text: string) => string): s
   const one = raw.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
   return clip(redact(one), max) || "(no name)";
 }
-
-const asIs = (text: string) => text;
 
 function whereLine(screen: CallScreen): string {
   if (screen.onCallScreen) return "The owner is looking at the call screen.";
@@ -176,8 +188,11 @@ export function turnNote(o: {
   /** Approvals the work waits on, not yet mentioned. */
   waiting?: WaitingApproval[];
   lastUser: string;
+  /** Masks each approval's names (the host's redactor) before they go into the note. */
+  redact?: (text: string) => string;
 }): FastModelMessage | null {
   const waiting = o.waiting ?? [];
+  const redact = o.redact ?? asIs;
   const notes: string[] = [];
   if (o.screen) notes.push(o.screen);
   if (o.done.length)
@@ -206,9 +221,9 @@ export function turnNote(o: {
     const lines: string[] = [];
     if (own.length)
       lines.push(
-        `Work you handed off is waiting for the owner's OK on their screen: ${own.map((w) => `"${w.title}"`).join(", ")}.`,
+        `Work you handed off is waiting for the owner's OK on their screen: ${own.map((w) => `"${nameLine(w.title, MAX_NOTE_TITLE, redact)}"`).join(", ")}.`,
       );
-    for (const w of waiting) if (w.by) lines.push(delegateWaitingLine({ ...w, by: w.by }));
+    for (const w of waiting) if (w.by) lines.push(delegateWaitingLine({ ...w, by: w.by }, redact));
     const who = own.length < waiting.length ? ", and who asks" : "";
     notes.push(
       `${lines.join("\n")}\nTell the owner once, in one short sentence, that something is waiting for their OK on screen${who}. You cannot approve it, and do not say it was done.`,
