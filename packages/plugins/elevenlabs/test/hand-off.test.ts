@@ -323,6 +323,81 @@ describe("approvals", () => {
   });
 });
 
+describe("approvals of a run the hand-off delegated to", () => {
+  /** An approval asked by a run whose root is `rootRunId`, by agent `agentId`. */
+  const asked = (runId: string, rootRunId: string, agentId: string): ApprovalDraft =>
+    ({
+      origin: { kind: "delegation", parentRunId: rootRunId },
+      agentId,
+      action: "Run a command",
+      summary: "Pixel wants to run: npm publish",
+      binding: { command: "npm publish" },
+      expiresInMs: 60_000,
+      runId,
+      rootRunId,
+    }) as ApprovalDraft;
+
+  async function delegating() {
+    const o = await live();
+    env.agents.set("agent-2", { id: "agent-2", name: "Pixel", voiceId: null, harness: "claude", model: "claude-sonnet" });
+    o.fake.push(ask("Espresso research"), { text: "On it." });
+    const talk = conversation(env, CONV);
+    await talk.say("Research espresso machines");
+    return { ...o, talk, handOff: o.runs.started[0]!.run.runId, approvals: env.host.fakes.approvals };
+  }
+
+  it("reaches the page and the talker, naming the delegate; another run's in the space does not", async () => {
+    const { fake, events, talk, handOff, approvals } = await delegating();
+    await approvals.request(env.host.space, asked("someone-elses-run", "someone-elses-root", "agent-2"));
+    const { approvalId } = await approvals.request(env.host.space, asked("pixel-run", handOff, "agent-2"));
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({ type: "approval", id: approvalId, title: "Run a command", waiting: true, agent: "Pixel" }),
+    );
+    expect(events.filter((e) => e.type === "approval")).toHaveLength(1);
+
+    fake.push({ text: "Pixel needs your OK on screen." });
+    await talk.say("How is it going?");
+    const note = lastNote(fake, 2);
+    expect(note).toContain(`Pixel (working on 'Espresso research') needs the owner's OK for: "Run a command".`);
+    expect(note).toContain("waiting for their OK on screen, and who asks");
+    expect(note).toContain("You cannot approve it");
+    expect(note).not.toContain("Work you handed off is waiting");
+    expect(fake.calls[2]!.tools).toEqual(TALKER_TOOLS);
+
+    await approvals.decide(env.host.space, approvalId, "approve", { userId: OWNER, via: "app" });
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({ type: "approval", id: approvalId, title: "Run a command", waiting: false, agent: "Pixel" }),
+    );
+    // Answered: nothing is left for the talker to say.
+    fake.push({ text: "Sure." });
+    await talk.say("OK");
+    expect(lastNote(fake, 3)).not.toContain("needs the owner's OK");
+  });
+
+  it("is news for a turn of silence: the talker speaks rather than skipping", async () => {
+    const { fake, events, talk, handOff, approvals } = await delegating();
+    const { approvalId } = await approvals.request(env.host.space, asked("pixel-run", handOff, "agent-2"));
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: "approval", id: approvalId })));
+    const before = fake.calls.length;
+    fake.push({ text: "Pixel needs your OK on screen." });
+    const [turn] = await talk.say("...");
+    expect(turn!.text).toBe("Pixel needs your OK on screen.");
+    expect(fake.calls).toHaveLength(before + 1);
+    expect(lastNote(fake, before)).toContain("Pixel (working on 'Espresso research')");
+  });
+
+  it("the call's own agent asking from a delegated run is not named", async () => {
+    const { fake, events, talk, handOff, approvals } = await delegating();
+    const { approvalId } = await approvals.request(env.host.space, asked("ori-helper-run", handOff, "agent-1"));
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({ type: "approval", id: approvalId, title: "Run a command", waiting: true }),
+    );
+    fake.push({ text: "Something waits on screen." });
+    await talk.say("Anything?");
+    expect(lastNote(fake, 2)).toContain(`Work you handed off is waiting for the owner's OK on their screen: "Run a command".`);
+  });
+});
+
 describe("caps", () => {
   it(`at most ${MAX_RUNNING_HAND_OFFS} running at once; past it the model is told plainly`, async () => {
     const { fake, runs } = await live();

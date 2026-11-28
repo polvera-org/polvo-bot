@@ -80,6 +80,18 @@ export interface FinishedWork {
   result: string;
 }
 
+/** An approval the work waits on, not yet mentioned. */
+export interface WaitingApproval {
+  /** The approval's action: "Run a command". */
+  title: string;
+  /** Set when an agent the hand-off delegated to asks: its name and the hand-off's title. */
+  by?: { agent: string; task: string };
+}
+
+/** What the talker hears of an approval another agent asks for, on work handed off from the call. */
+export const delegateWaitingLine = (w: WaitingApproval & { by: { agent: string; task: string } }) =>
+  `${w.by.agent} (working on '${w.by.task}') needs the owner's OK for: "${w.title}".`;
+
 /** The most characters the screen block takes in a turn's note. */
 export const MAX_SCREEN_BLOCK_CHARS = 1_500;
 
@@ -161,8 +173,8 @@ export function turnNote(o: {
   screen?: string | null;
   done: string[];
   finished: FinishedWork[];
-  /** The actions of approvals the work waits on, not yet mentioned. */
-  waiting?: string[];
+  /** Approvals the work waits on, not yet mentioned. */
+  waiting?: WaitingApproval[];
   lastUser: string;
 }): FastModelMessage | null {
   const waiting = o.waiting ?? [];
@@ -189,12 +201,19 @@ export function turnNote(o: {
         )
         .join("\n\n---\n\n"),
     );
-  if (waiting.length)
+  if (waiting.length) {
+    const own = waiting.filter((w) => !w.by);
+    const lines: string[] = [];
+    if (own.length)
+      lines.push(
+        `Work you handed off is waiting for the owner's OK on their screen: ${own.map((w) => `"${w.title}"`).join(", ")}.`,
+      );
+    for (const w of waiting) if (w.by) lines.push(delegateWaitingLine({ ...w, by: w.by }));
+    const who = own.length < waiting.length ? ", and who asks" : "";
     notes.push(
-      `Work you handed off is waiting for the owner's OK on their screen: ${waiting
-        .map((w) => `"${w}"`)
-        .join(", ")}. Tell the owner once, in one short sentence, that something is waiting for their OK on screen. You cannot approve it, and do not say it was done.`,
+      `${lines.join("\n")}\nTell the owner once, in one short sentence, that something is waiting for their OK on screen${who}. You cannot approve it, and do not say it was done.`,
     );
+  }
   if (!o.finished.length && !waiting.length && o.lastUser === POLVO_DONE_SAID)
     notes.push("Any finished work has already been covered; do not repeat it.");
   return notes.length ? { role: "system", content: notes.join("\n\n") } : null;

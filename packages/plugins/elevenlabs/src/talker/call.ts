@@ -18,7 +18,7 @@ import type { FastModelTool, SpaceRef } from "@polvo/kernel";
 import type { CallEvent, CallScreen, CallTaskState } from "@polvo/shared";
 
 import type { LiveCall, VoiceAgent } from "../scope.js";
-import type { FinishedWork } from "./prompt.js";
+import type { FinishedWork, WaitingApproval } from "./prompt.js";
 import { createQueue, type Queue } from "./queue.js";
 import { createTranscript, type TranscriptState } from "./transcript.js";
 
@@ -46,6 +46,8 @@ export interface CallApproval {
   id: string;
   /** The approval's action: "Run a command". */
   title: string;
+  /** Set when an agent the hand-off delegated to asked: its name and the hand-off's title. */
+  by?: { agent: string; task: string };
   /** Said in a reply that completed. */
   told: boolean;
 }
@@ -209,14 +211,24 @@ export function reportTask(
 
 /**
  * Work handed off asks for the owner's OK (`waiting`), or no longer does (answered, ran out). The
- * page shows or settles the approval card; the talker is told once. Repeats change nothing.
+ * page shows or settles the approval card; the talker is told once. Repeats change nothing. `by`:
+ * an agent the hand-off delegated to asks; the page hears its name.
  */
-export function reportApproval(call: CallState, a: { id: string; title: string; waiting: boolean }): void {
+export function reportApproval(
+  call: CallState,
+  a: { id: string; title: string; waiting: boolean; by?: { agent: string; task: string } },
+): void {
   if (a.waiting) {
     if (call.approvals.has(a.id)) return;
-    call.approvals.set(a.id, { id: a.id, title: a.title, told: false });
+    call.approvals.set(a.id, { id: a.id, title: a.title, ...(a.by ? { by: a.by } : {}), told: false });
   } else if (!call.approvals.delete(a.id)) return;
-  emit(call, { type: "approval", id: a.id, title: a.title, waiting: a.waiting });
+  emit(call, {
+    type: "approval",
+    id: a.id,
+    title: a.title,
+    waiting: a.waiting,
+    ...(a.by ? { agent: a.by.agent } : {}),
+  });
 }
 
 /** What the next reply should carry: finished work, and approvals, not yet told in a completed reply. */
@@ -224,8 +236,8 @@ export interface Pending {
   ids: string[];
   work: FinishedWork[];
   approvalIds: string[];
-  /** The titles of the approvals waiting, not yet told. */
-  waiting: string[];
+  /** The approvals waiting, not yet told. */
+  waiting: WaitingApproval[];
 }
 
 export function pendingWork(call: CallState): Pending {
@@ -239,7 +251,7 @@ export function pendingWork(call: CallState): Pending {
       result: t.result || "(no result)",
     })),
     approvalIds: untold.map((a) => a.id),
-    waiting: untold.map((a) => a.title),
+    waiting: untold.map((a) => ({ title: a.title, ...(a.by ? { by: a.by } : {}) })),
   };
 }
 
