@@ -568,7 +568,8 @@ function createFakeTools(deps: {
     self: FakeTools,
     space: SpaceRef,
     call: ToolCall,
-    forCall = false,
+    /** Set for a voice call's (`invokeForCall`): the tool sees it as `ctx.call`. */
+    forCall: ToolCallContext["call"] | null = null,
   ): Promise<ToolOutcome> {
     const handler = handlers.get(call.tool);
     if (handler) return handler(call, space);
@@ -600,6 +601,7 @@ function createFakeTools(deps: {
       callId: randomUUID(),
       space,
       origin: call.origin,
+      ...(forCall ? { call: forCall } : {}),
       signal: new AbortController().signal,
       idempotencyKey: call.idempotencyKey ?? randomUUID(),
       secrets: entry.secrets,
@@ -737,7 +739,12 @@ function createFakeTools(deps: {
         outcome = { status: "refused", reason: "grant", message: `A call may use read tools only; "${c.tool}" is not one.` };
       else if (!grants.includes(tool.name))
         outcome = { status: "refused", reason: "grant", message: `The tool "${tool.name}" is not granted.` };
-      else outcome = await run(self, space, call, true);
+      else
+        outcome = await run(self, space, call, {
+          callSessionId: c.callSessionId,
+          agentId: c.agentId,
+          credentialIds: [],
+        });
       self.calls.push({ space, call, outcome });
       self.callCalls.push({ space, call: c, outcome });
       return outcome;

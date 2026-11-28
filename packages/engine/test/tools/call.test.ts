@@ -199,6 +199,73 @@ describe("invokeForCall", () => {
   });
 });
 
+describe("invokeForCall: who the tool runs for", () => {
+  // A web search key as the composition root's key source holds them (apps/api/src/web-keys.ts): a
+  // space-wide key anyone may use, or a key granted to one agent, used only for that agent and only
+  // when its id is among the caller's granted credentials.
+  type Key = { id: string; value: string; agentId?: string };
+  const lookup = (stored: Key[], caller?: { agentId: string; credentialIds: readonly string[] }) =>
+    stored.find((k) => k.agentId && caller?.agentId === k.agentId && caller.credentialIds.includes(k.id))
+      ?.value ??
+    stored.find((k) => !k.agentId)?.value ??
+    "none";
+
+  function searchFor(stored: Key[]) {
+    const seen: unknown[] = [];
+    const search = tool("search", {
+      execute: (_i, ctx) => {
+        seen.push({ run: ctx.run, call: ctx.call });
+        return Promise.resolve({ output: { a: lookup(stored, ctx.call) } });
+      },
+    });
+    const f = fakes([search]);
+    // The agent's own grants, as `callGrantsFromDb` reads them: only agent-a holds the granted key.
+    f.deps.callGrants = (_s, via) =>
+      Promise.resolve({ tools: ["search"], credentials: via.agentId === "agent-a" ? ["key-a"] : [] });
+    return { tools: createToolPipeline(f.deps), seen };
+  }
+
+  it("tells the tool the call's agent and its granted credentials, so a key granted to that agent is found", async () => {
+    const { tools, seen } = searchFor([{ id: "key-a", value: "tvly-a", agentId: "agent-a" }]);
+    const a = await tools.invokeForCall(space, call("search", { agentId: "agent-a", callSessionId: "call-a" }));
+    expect(a).toMatchObject({ status: "ok", output: { a: "tvly-a" } });
+    expect(seen[0]).toEqual({
+      run: undefined,
+      call: { callSessionId: "call-a", agentId: "agent-a", credentialIds: ["key-a"] },
+    });
+    const b = await tools.invokeForCall(space, call("search", { agentId: "agent-b", callSessionId: "call-b" }));
+    expect(b).toMatchObject({ status: "ok", output: { a: "none" } });
+    expect(seen[1]).toEqual({
+      run: undefined,
+      call: { callSessionId: "call-b", agentId: "agent-b", credentialIds: [] },
+    });
+  });
+
+  it("finds a space-wide key for any agent on a call", async () => {
+    const { tools } = searchFor([
+      { id: "key-a", value: "tvly-a", agentId: "agent-a" },
+      { id: "key-space", value: "tvly-space" },
+    ]);
+    expect(await tools.invokeForCall(space, call("search", { agentId: "agent-a" }))).toMatchObject({
+      output: { a: "tvly-a" },
+    });
+    expect(await tools.invokeForCall(space, call("search", { agentId: "agent-b" }))).toMatchObject({
+      output: { a: "tvly-space" },
+    });
+  });
+
+  it("sets no call on an automation's call", async () => {
+    const { tools, seen } = searchFor([{ id: "key-space", value: "tvly-space" }]);
+    await tools.invoke(space, {
+      tool: "search",
+      input: { q: "x" },
+      origin: { kind: "owner", userId: "owner-1" },
+      grants: { tools: ["search"], credentials: [] },
+    });
+    expect(seen).toEqual([{ run: undefined, call: undefined }]);
+  });
+});
+
 describe("readToolsFor", () => {
   it("lists the agent's granted read tools on the agent surface, every-agent tools included, as model tools", async () => {
     const defs = [
