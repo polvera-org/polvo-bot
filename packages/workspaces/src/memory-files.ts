@@ -413,26 +413,29 @@ export function createMemoryFiles(core: WsCore) {
       if (!q) return { ok: true, hits: [], truncated: false };
       const p = parsePath(core, o.roots, rawPath);
       if ("ok" in p) return p;
-      // Where to look: one folder of one root, or every root.
-      const places: { root: MemoryFilesRoot; rel: string }[] = [];
-      if (!p.root) for (const root of o.roots) places.push({ root, rel: "" });
+      // Where to look, with its walk: one folder of one root, or every root.
+      const places: { root: MemoryFilesRoot; rel: string; dir: string; seen: Seen[]; partial: boolean }[] = [];
+      if (!p.root)
+        for (const root of o.roots) {
+          const dir = await rootDir(core, root);
+          if (dir) places.push({ root, rel: "", dir, ...(await walk(core, dir, o.runAs)) });
+        }
       else {
         const rel = p.names.join("/");
         const label = [p.root.name, ...p.names].join("/");
         const r = await resolve(o, p.root, rel, label);
         if ("ok" in r) return r;
         if (r.at !== "root" && r.at.type !== "d") return refused("not_a_folder", label);
-        places.push({ root: p.root, rel });
+        places.push({ root: p.root, rel, dir: r.dir, seen: r.seen, partial: r.partial });
       }
       const hits: MemoryFilesHit[] = [];
       let truncated = false;
       for (const place of places) {
-        const dir = await rootDir(core, place.root);
-        if (!dir) continue;
+        const { dir } = place;
         const left = cap - hits.length;
         const found = o.runAs
-          ? await grepAs(core, dir, place.rel, q, left + 1, o.runAs)
-          : await grepDirect(core, dir, place.rel, q, left + 1);
+          ? await grepAs(core, place, q, left + 1, o.runAs)
+          : await grepDirect(core, place, q, left + 1);
         truncated ||= found.partial;
         const taken: RawHit[] = [];
         for (const h of found.hits) {
@@ -470,73 +473,105 @@ interface RawHit {
   text: string;
 }
 
+/** Where a search looks: a folder (`rel`, "" for the root) of a root's real directory, and the root's walk. */
+interface Place {
+  dir: string;
+  rel: string;
+  seen: Seen[];
+  partial: boolean;
+}
+
+/** Argument bytes of one `grep`; past it the names go to the next one, far below the kernel's limit. */
+const GREP_ARG_BYTES = 64 * 1024;
+
 /**
  * The search as the run user: GNU `grep -r` (links met on the way are not followed), plain text,
  * any case (ASCII letters: the C locale), binary files skipped, dot-names left out, file names NUL-ended.
+ *
+ * It runs in the folder searched and is given the plain names the walk found right under it (its
+ * files and folders, never a link), not the folder's path: grep matches `--exclude-dir=.*` against
+ * every suffix of a path named on the command line, so a data directory under a dot-folder
+ * (`~/.polvo/...`) would exclude the folder itself and find nothing; `.` is excluded the same way.
  */
-async function grepAs(
-  core: WsCore,
-  dir: string,
-  rel: string,
-  q: string,
-  want: number,
-  runAs: RunAs,
-): Promise<{ hits: RawHit[]; partial: boolean }> {
+async function grepAs(core: WsCore, place: Place, q: string, want: number, runAs: RunAs): Promise<{ hits: RawHit[]; partial: boolean }> {
+  const { dir, rel, seen } = place;
   const start = rel ? path.join(dir, rel) : dir;
-  const res = await exec(
-    "/usr/bin/grep",
-    [
-      "-r",
-      "-n",
-      "-I",
-      "-F",
-      "-i",
-      "-Z",
-      "--no-messages",
-      `--max-count=${SEARCH_HITS_PER_FILE}`,
-      "--exclude=.*",
-      "--exclude-dir=.*",
-      "-e",
-      q,
-      "--",
-      start,
-    ],
-    {
-      cwd: "/",
-      env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
-      runAs,
-      launcher: core.launcher,
-      timeoutMs: MEMORY_FILES_TIMEOUT_MS,
-      maxOutputBytes: SEARCH_MAX_OUTPUT,
-    },
-  );
-  // 0: hits, 1: none, 2: an error somewhere (an unreadable file); what was found still counts.
-  const hits: RawHit[] = [];
-  const prefix = `${dir}/`;
-  for (const rec of res.stdout.split("\n")) {
-    const nul = rec.indexOf("\0");
-    if (nul < 0) continue;
-    const file = rec.slice(0, nul);
-    const rest = rec.slice(nul + 1);
-    const colon = rest.indexOf(":");
-    const line = Number(rest.slice(0, colon));
-    if (colon < 0 || !Number.isInteger(line) || !file.startsWith(prefix)) continue;
-    hits.push({ rel: file.slice(prefix.length), line, text: rest.slice(colon + 1) });
-    if (hits.length >= want) break;
+  const prefix = rel ? `${rel}/` : "";
+  const names = seen
+    .filter((s) => (s.type === "f" || s.type === "d") && s.rel.startsWith(prefix) && !s.rel.slice(prefix.length).includes("/"))
+    .map((s) => s.rel.slice(prefix.length))
+    .filter((n) => n && !n.startsWith("."))
+    .sort();
+  // Batches of names, each well inside the argument limit.
+  const batches: string[][] = [];
+  let bytes = Infinity;
+  for (const n of names) {
+    const b = Buffer.byteLength(n) + 1;
+    if (bytes + b > GREP_ARG_BYTES) {
+      batches.push([]);
+      bytes = 0;
+    }
+    batches.at(-1)!.push(n);
+    bytes += b;
   }
-  return { hits, partial: res.overflow || res.code === 2 || res.code === -1 };
+  const deadline = Date.now() + MEMORY_FILES_TIMEOUT_MS;
+  const hits: RawHit[] = [];
+  // A walk a bound stopped may not have named every file.
+  let partial = place.partial;
+  for (const batch of batches) {
+    const timeoutMs = deadline - Date.now();
+    if (timeoutMs <= 0) return { hits, partial: true };
+    const res = await exec(
+      "/usr/bin/grep",
+      [
+        "-r",
+        // With one name given, grep would print no file name.
+        "-H",
+        "-n",
+        "-I",
+        "-F",
+        "-i",
+        "-Z",
+        "--no-messages",
+        `--max-count=${SEARCH_HITS_PER_FILE}`,
+        "--exclude=.*",
+        "--exclude-dir=.*",
+        "-e",
+        q,
+        "--",
+        ...batch,
+      ],
+      {
+        // In the folder searched, which the walk found inside the root; the names are relative to it.
+        cwd: start,
+        env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
+        runAs,
+        launcher: core.launcher,
+        timeoutMs,
+        maxOutputBytes: SEARCH_MAX_OUTPUT,
+      },
+    );
+    // 0: hits, 1: none, 2: an error somewhere (an unreadable file); what was found still counts.
+    partial ||= res.overflow || res.code === 2 || res.code === -1;
+    for (const rec of res.stdout.split("\n")) {
+      const nul = rec.indexOf("\0");
+      if (nul < 0) continue;
+      const file = rec.slice(0, nul);
+      const rest = rec.slice(nul + 1);
+      const colon = rest.indexOf(":");
+      const line = Number(rest.slice(0, colon));
+      if (colon < 0 || !Number.isInteger(line) || !file || file.startsWith("/")) continue;
+      hits.push({ rel: `${prefix}${file}`, line, text: rest.slice(colon + 1) });
+      if (hits.length >= want) return { hits, partial };
+    }
+  }
+  return { hits, partial };
 }
 
 /** The search by the host: the walk's regular files under `rel`, each read with O_NOFOLLOW. */
-async function grepDirect(
-  core: WsCore,
-  dir: string,
-  rel: string,
-  q: string,
-  want: number,
-): Promise<{ hits: RawHit[]; partial: boolean }> {
+async function grepDirect(core: WsCore, place: Place, q: string, want: number): Promise<{ hits: RawHit[]; partial: boolean }> {
+  const { dir, rel, seen, partial } = place;
   const deadline = Date.now() + MEMORY_FILES_TIMEOUT_MS;
-  const { seen, partial } = await walkDirect(dir);
   const prefix = rel ? `${rel}/` : "";
   const needle = q.toLowerCase();
   const hits: RawHit[] = [];

@@ -290,6 +290,29 @@ describe("memory files, as the run user", () => {
     expect(await f.ws.readMemoryFile(o, "memory/image.png")).toMatchObject({ ok: false, reason: "binary" });
   });
 
+  // GNU grep matches --exclude-dir=.* against every suffix of a path it is given: a root under a
+  // dot-folder (a data directory at ~/.polvo) must still be searched (talker files review S3).
+  test.skipIf(process.platform !== "linux")("search finds files in a root under a dot-named folder", async () => {
+    const dotted = path.join(f.data, ".polvo", "memory", "space1", "ada");
+    mkdirSync(path.join(dotted, "sub"), { recursive: true });
+    mkdirSync(path.join(dotted, ".hid"));
+    writeFileSync(path.join(dotted, "a.md"), "Porto in May\n");
+    writeFileSync(path.join(dotted, "sub", "b.md"), "the porto train\n");
+    writeFileSync(path.join(dotted, ".hid", "c.md"), "porto, hidden\n");
+    const under: MemoryFilesInput = { roots: [{ name: "memory", dir: dotted }], runAs: o.runAs };
+    const all = await f.ws.searchMemoryFiles(under, "porto");
+    expect(all).toEqual({
+      ok: true,
+      truncated: false,
+      hits: [
+        { path: "memory/a.md", line: 1, text: "Porto in May" },
+        { path: "memory/sub/b.md", line: 1, text: "the porto train" },
+      ],
+    });
+    const sub = await f.ws.searchMemoryFiles(under, "porto", "memory/sub");
+    expect(sub.ok && sub.hits.map((h) => h.path)).toEqual(["memory/sub/b.md"]);
+  });
+
   // root reads a 000 file anyway.
   test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("a file the run user cannot read: unreadable", async () => {
     const file = path.join(f.data, "memory", "space1", "ada", "locked.md");
