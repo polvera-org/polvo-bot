@@ -89,6 +89,7 @@ pnpm licenses list --prod   # without development tools
 | katex | MIT |
 | mermaid | MIT |
 | leaflet | BSD-2-Clause |
+| @elevenlabs/client (the call screen's connection to ElevenLabs; added 2026-11-27) | MIT |
 | @fontsource-variable/figtree, @fontsource/dm-mono | OFL-1.1 |
 | vite (also used by the site kit to build pages) | MIT |
 
@@ -107,7 +108,7 @@ same date:
 
 | Licence | Packages |
 | --- | --- |
-| Apache-2.0 | chevrotain and the `@chevrotain/*` packages, `@opentelemetry/semantic-conventions`, expect-type, xml-name-validator |
+| Apache-2.0 | chevrotain and the `@chevrotain/*` packages, `@opentelemetry/semantic-conventions`, expect-type, xml-name-validator, livekit-client (brought in by `@elevenlabs/client`; read from its `package.json` on 2026-11-27, its own dependencies not listed again) |
 | BSD-2-Clause | entities, webidl-conversions |
 | BSD-3-Clause | highlight.js and others |
 | BlueOak-1.0.0 | glob, minimatch, minipass, lru-cache, jackspeak, path-scurry, `@isaacs/cliui`, package-json-from-dist |
