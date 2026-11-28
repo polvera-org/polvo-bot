@@ -88,14 +88,15 @@ function durationLabel(ms: number): string {
 
 /**
  * A hand-off's latest run as the call's task list says it. A run cancelled with reason `parent` was
- * stopped because the call (its parent session) ended.
+ * stopped because the call (its parent session) ended; with `user`, someone stopped it. A run
+ * cancelled for another reason, such as a shutdown, failed (as the engine's children read it).
  */
 function taskState(run: { status: string; endReason: string | null } | null): string {
   const status = run?.status;
   if (!status || status === "queued" || status === "running") return "still running";
   if (status === "succeeded") return "done";
-  if (status === "cancelled")
-    return run?.endReason === "parent" ? "stopped when the call ended, not finished" : "stopped before it finished";
+  if (status === "cancelled" && run?.endReason === "parent") return "stopped when the call ended, not finished";
+  if (status === "cancelled" && run?.endReason === "user") return "stopped before it finished";
   return "failed";
 }
 

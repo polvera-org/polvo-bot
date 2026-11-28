@@ -43,10 +43,21 @@ describe("callCardOf", () => {
 });
 
 describe("callTaskStateOf", () => {
-  it("a cancelled run is stopped; one that failed, ran out of time or hit a cap failed", () => {
-    expect(callTaskStateOf("cancelled")).toBe("stopped");
-    expect(["failed", "timed_out", "capped"].map(callTaskStateOf)).toEqual(["failed", "failed", "failed"]);
-    expect([null, "queued", "running"].map(callTaskStateOf)).toEqual(["running", "running", "running"]);
-    expect(callTaskStateOf("succeeded")).toBe("done");
+  it("a run someone stopped is stopped; one that failed, ran out of time or hit a cap failed", () => {
+    expect(callTaskStateOf("cancelled", "user")).toBe("stopped");
+    expect(callTaskStateOf("cancelled", "parent")).toBe("stopped");
+    expect(["failed", "timed_out", "capped"].map((s) => callTaskStateOf(s, null))).toEqual(["failed", "failed", "failed"]);
+    expect([null, "queued", "running"].map((s) => callTaskStateOf(s, null))).toEqual(["running", "running", "running"]);
+    expect(callTaskStateOf("succeeded", null)).toBe("done");
+  });
+
+  it("a run cancelled for another reason, such as a shutdown, failed: nobody asked for that stop", () => {
+    expect(["shutdown", "timeout", "budget", "error", null].map((r) => callTaskStateOf("cancelled", r))).toEqual([
+      "failed",
+      "failed",
+      "failed",
+      "failed",
+      "failed",
+    ]);
   });
 });

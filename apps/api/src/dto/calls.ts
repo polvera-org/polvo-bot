@@ -16,11 +16,15 @@ export const callCardKey = (callId: string) => `call:${callId}:card`;
 /** The longest `firstWords` of a row of the Calls list. */
 const FIRST_WORDS_CHARS = 120;
 
-/** A run's state as the call's task list says it: not finished yet, done, stopped, or failed. */
-export function callTaskStateOf(status: string | null | undefined): CallTaskState {
+/**
+ * A run's state as the call's task list says it: not finished yet, done, stopped, or failed. Only a
+ * stop someone asked for is "stopped" (reason `user`, or `parent`: the call ended), as the engine's
+ * own children read it; a run cancelled for another reason, such as a shutdown, failed.
+ */
+export function callTaskStateOf(status: string | null | undefined, endReason?: string | null): CallTaskState {
   if (!status || status === "queued" || status === "running") return "running";
   if (status === "succeeded") return "done";
-  return status === "cancelled" ? "stopped" : "failed";
+  return status === "cancelled" && (endReason === "user" || endReason === "parent") ? "stopped" : "failed";
 }
 
 /** The lines said in the call, in order: the owner's and the agent's, not the hang-up's transcript. */
@@ -47,7 +51,7 @@ export function callTasksOf(d: CallDetail): (CallTaskDto & { result: string; end
     return {
       sessionId: session.id,
       title: session.title || "Work from the call",
-      state: callTaskStateOf(run?.status),
+      state: callTaskStateOf(run?.status, run?.endReason),
       result: typeof report?.summary === "string" ? report.summary.trim() : "",
       endReason: run?.endReason ?? null,
     };

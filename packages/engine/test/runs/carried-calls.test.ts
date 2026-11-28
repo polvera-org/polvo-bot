@@ -119,6 +119,16 @@ describe("the carried transcript's cap and block", () => {
       "Work handed off in the call: Draft the reply (stopped when the call ended, not finished); Book it (stopped before it finished).",
     );
   });
+
+  it("work cancelled by a shutdown, not by someone, reads as failed", () => {
+    const at = new Date("2026-11-27T14:02:00.000Z");
+    const d = {
+      session: { createdAt: at, endedAt: at, lastActivityAt: at } as Session,
+      messages: [],
+      children: [{ session: { title: "Draft the reply" } as Session, run: { status: "cancelled", endReason: "shutdown" } as Run }],
+    } satisfies CallDetail;
+    expect(summaryText(d, "Short.", { timezone: "UTC" }).split("\n")[1]).toBe("Work handed off in the call: Draft the reply (failed).");
+  });
 });
 
 describe.skipIf(!reachable)("voice calls carried to the agent's next turn", () => {
