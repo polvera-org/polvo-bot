@@ -1,0 +1,111 @@
+/* The call bar (`CallBar`): "On a call with …" while the owner is away from the call screen.
+   Direction A, tokens only, printed on the page: paper, one hairline under it, no card. The words
+   lead back to the call (a link: the pointer lays the overlay over it, as on the chat rows); the
+   controls are the kit's small buttons. Sky is the conversation (the live status word), lime is
+   the one thing that waits on the owner ("Needs your OK"), flame is Hang up. */
+
+.call-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  padding: var(--polvo-space-1) var(--polvo-space-2);
+  background-color: var(--polvo-bg);
+  border-bottom: 1px solid var(--polvo-border);
+}
+/* the top of the window (a phone, a tablet screen that took the whole width): the bar takes the
+   status bar's room, and the screen under it does not (layout.css sets its top edge to 0) */
+.call-bar[data-place="top"] {
+  grid-area: call;
+  padding-top: var(--polvo-top-edge);
+}
+
+.call-bar__link {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--polvo-space-1) var(--polvo-space-2);
+  border-radius: var(--polvo-radius-lg);
+  color: var(--polvo-text);
+  text-decoration: none;
+}
+.call-bar__link:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.call-bar__link:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.call-bar__link:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: -2px;
+}
+.call-bar__avatar {
+  flex: none;
+}
+
+.call-bar__words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+/* the sidebar is narrow beside three controls: a long name wraps to a second line */
+.call-bar__title {
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
+  overflow-wrap: anywhere;
+}
+/* the status word and the time, in the call screen's mono label */
+.call-bar__meta {
+  display: flex;
+  gap: var(--polvo-space-2);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  line-height: 1.4;
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+.call-bar__status[data-status="Listening"],
+.call-bar__status[data-status="Thinking"],
+.call-bar__status[data-status="Speaking"] {
+  color: var(--polvo-sky-text);
+}
+.call-bar__time {
+  font-variant-numeric: tabular-nums;
+}
+
+.call-bar__notices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-1);
+}
+/* lime: something on the call waits on the owner. A lime fill under ink, held by its rim. */
+.call-bar__asks {
+  padding: 0 var(--polvo-space-2);
+  border-radius: var(--polvo-radius-pill);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: 1.6;
+  color: var(--polvo-on-lime);
+  background-color: var(--polvo-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+}
+/* sky words: the agent put something on screen (the conversation, not a decision) */
+.call-bar__fresh {
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: 1.6;
+  color: var(--polvo-sky-text);
+}
+
+.call-bar__controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--polvo-space-1);
+}

@@ -130,6 +130,8 @@ export interface CallVoiceStart {
 
 export interface CallVoiceLink {
   setMuted(muted: boolean): void;
+  /** The agent's voice in this page, 0 (silent) to 1. The conversation goes on either way. */
+  setVolume(volume: number): void;
   /** How loud the agent is right now, 0 to 1. */
   level(): number;
   /** Work handed off came back: let the agent say so (the talker reads it as nobody speaking). */

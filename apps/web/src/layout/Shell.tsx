@@ -6,9 +6,11 @@ import { Outlet, useLocation, useMatches, useNavigate } from "react-router";
 
 import { useKeepThreadsFresh, usePushPresence } from "../api";
 import { useNotificationClicks } from "../lib/push";
-import { useIsPhone } from "../lib/viewport";
+import { useViewport } from "../lib/viewport";
 import { BarSlot } from "./barSlot";
+import { CallBar, useCallBarShown } from "./CallBar";
 import { JumpSheet } from "./JumpSheet";
+import { LiveCallProvider } from "./LiveCall";
 import { MainDock, PlaceStrip } from "./MainDock";
 import { isRoot } from "./places";
 import { Roster } from "./Roster";
@@ -36,12 +38,28 @@ const wantsFocus = (handle: unknown): boolean =>
  *
  * Which pane shows at which width is CSS only (`layout.css`): both are always rendered, so the
  * list keeps its scroll position and its live states while you are somewhere else.
+ *
+ * A voice call lives here too (`LiveCallProvider`), above the routes, so it goes on wherever the
+ * owner goes; away from its screen the call bar shows at the top of the chat list, or at the top
+ * of the window where the list is not shown.
  */
 export function Shell() {
+  return (
+    <LiveCallProvider>
+      <Frame />
+    </LiveCallProvider>
+  );
+}
+
+function Frame() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const phone = useIsPhone();
+  const viewport = useViewport();
+  const phone = viewport === "phone";
   const focus = useMatches().some((m) => wantsFocus(m.handle));
+  // The call bar: in the chat list, or over everything where the list is hidden.
+  const calling = useCallBarShown();
+  const callOnTop = calling && (phone || (viewport === "tablet" && focus));
   // The jump sheet is open "at" a path: arriving anywhere else closes it without an effect.
   const [jumpAt, setJumpAt] = useState<string | null>(null);
   const jumping = jumpAt === pathname;
@@ -69,6 +87,7 @@ export function Shell() {
     pathname === "/" && "shell--home",
     isRoot(pathname) && "shell--root",
     focus && "shell--focus",
+    callOnTop && "shell--call-top",
   ]
     .filter(Boolean)
     .join(" ");
@@ -76,6 +95,7 @@ export function Shell() {
 
   return (
     <div className={cls}>
+      {callOnTop ? <CallBar place="top" /> : null}
       <aside className="shell__roster" aria-label="Chats">
         <header className="roster__bar">
           <SpaceSwitcher />
@@ -94,6 +114,7 @@ export function Shell() {
             />
           )}
         </header>
+        {calling && !callOnTop ? <CallBar place="side" /> : null}
         <div className="roster__scroll polvo-scroll">
           <Roster />
         </div>

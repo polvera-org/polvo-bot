@@ -23,10 +23,10 @@ and Postgres ([docs/dev.md](../../docs/dev.md)).
 | --- | --- |
 | `src/api/` | The only layer that talks to the network: `client.ts` (`request()`), `sse.ts` (`subscribeRun()`), `transport.ts` (real vs mock switch), `hooks.ts` (`useSpaceQuery`, `useInvalidateSpace`) and one file per domain |
 | `src/routes/<area>/` | One folder per feature area (`agents`, `auth`, `automations`, `call`, `chat`, `market`, `office`, `pages`, `plugins`, `review`, `settings`, `skills`, `team`): screens, area-only components, hooks, CSS, an `index.tsx` exporting `<area>Routes`, and a `DESIGN.md` where present |
-| `src/layout/` | The app shell, navigation strip/dock (`places.ts`, `MainDock.tsx`), Settings destinations (`destinations.ts`), run slot meter (`SlotMeter.tsx`) |
+| `src/layout/` | The app shell, navigation strip/dock (`places.ts`, `MainDock.tsx`), Settings destinations (`destinations.ts`), run slot meter (`SlotMeter.tsx`), the live voice call (`LiveCall.tsx`: the call above the routes, `useLiveCall()`) and its call bar (`CallBar.tsx`) |
 | `src/components/` | Shared app components (`PageScaffold`, `QueryView`, `BackButton` and friends) |
 | `src/lib/` | Shared helpers (viewport media queries, tab title, back navigation) |
-| `src/state/` | Client-side UI state (active space, theme) |
+| `src/state/` | Client-side UI state (active space, theme, the way to end the live call: `liveCall.ts`) |
 | `src/mock/` | In-browser mock server and fixtures ([src/mock/README.md](src/mock/README.md)) |
 | `src/router.tsx` | Central route table mounting every area's `<area>Routes` |
 | `public/sw.js` | Service worker for Web Push notifications |

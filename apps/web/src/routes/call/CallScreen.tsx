@@ -1,37 +1,35 @@
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
-import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
-import { MicrophoneSlashIcon } from "@phosphor-icons/react/dist/csr/MicrophoneSlash";
+import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { PhoneDisconnectIcon } from "@phosphor-icons/react/dist/csr/PhoneDisconnect";
 import { PhoneXIcon } from "@phosphor-icons/react/dist/csr/PhoneX";
 import {
   Button,
   EmptyState,
   Icon,
-  IconButton,
   ScrollArea,
   StatusPill,
   type StatusTone,
 } from "@polvo/ui";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useApproval } from "../../api";
 import { ApprovalCard } from "../../components/ApprovalCard";
 import { PageScaffold } from "../../components/PageScaffold";
-import { CallCharacter } from "./CallCharacter";
 import {
-  createCallController,
-  realCallDeps,
-  type CallApproval,
-  type CallController,
-  type CallTask,
-  type CallView,
-} from "./controller";
+  chatOfCall,
+  screenOfCall,
+  useLiveCallControl,
+  useSessionView,
+  type LiveSession,
+} from "../../layout/LiveCall";
+import { CallCharacter } from "./CallCharacter";
+import type { CallApproval, CallController, CallTask, CallView } from "./controller";
+import { MuteButtons } from "./MuteButtons";
 import { OnScreen } from "./OnScreen";
 import { canCallAgain, characterStateOf, problemWords, statusOf } from "./state";
 import { Transcript } from "./Transcript";
-import { startVoice } from "./voice";
 
 import "./call.css";
 
@@ -156,25 +154,24 @@ function Notes({ view, agentName }: { view: CallView; agentName: string }) {
   );
 }
 
-/** Mute and Hang up: the screen's bar at the bottom, the same place whatever is open above. */
-function Controls({ call, view }: { call: CallController; view: CallView }) {
-  const muted = view.now.muted;
+/** Mute, the voice and Hang up: the screen's bar at the bottom, the same place whatever is open above. */
+function Controls({
+  call,
+  view,
+  agentName,
+}: {
+  call: CallController;
+  view: CallView;
+  agentName: string;
+}) {
   return (
     <div className="call-controls" role="group" aria-label="Call controls">
-      <IconButton
-        variant="secondary"
-        className="call-mute"
-        icon={<Icon icon={muted ? MicrophoneSlashIcon : MicrophoneIcon} />}
-        aria-label={muted ? "Unmute" : "Mute"}
-        aria-pressed={muted}
-        disabled={view.phase === "starting"}
-        onClick={() => call.setMuted(!muted)}
-      />
+      <MuteButtons call={call} view={view} agentName={agentName} />
       <Button
         variant="danger"
         tone="solid"
         leadingIcon={<Icon icon={PhoneDisconnectIcon} />}
-        onClick={() => call.hangUp()}
+        onClick={() => void call.hangUp()}
       >
         Hang up
       </Button>
@@ -183,23 +180,16 @@ function Controls({ call, view }: { call: CallController; view: CallView }) {
 }
 
 /**
- * Keeps a call going while this screen is up: starts it on mount, and hangs it up when the screen
- * goes (leaving the route) or the tab closes (`pagehide`, sent with `keepalive`). The hang-up on
- * unmount waits a tick, so React's development double mount does not end the call it just made.
+ * Tells the shell's call provider the call screen is up, so the sidebar's call bar steps aside and
+ * what is on screen counts as seen. The call itself lives in the provider: leaving this screen
+ * does not end it.
  */
-function useCallLifetime(call: CallController) {
-  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+function useOnCallScreen() {
+  const { setOnCallScreen } = useLiveCallControl();
   useEffect(() => {
-    if (pending.current) clearTimeout(pending.current);
-    pending.current = null;
-    call.start();
-    const onPageHide = () => call.hangUp({ keepalive: true });
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      pending.current = setTimeout(() => call.hangUp({ keepalive: true }), 0);
-    };
-  }, [call]);
+    setOnCallScreen(true);
+    return () => setOnCallScreen(false);
+  }, [setOnCallScreen]);
 }
 
 function LiveCall({
@@ -215,7 +205,7 @@ function LiveCall({
 }) {
   const navigate = useNavigate();
   const view = useSyncExternalStore(call.subscribe, call.view);
-  useCallLifetime(call);
+  useOnCallScreen();
   const name = view.agent?.name ?? agentName;
 
   // Hung up by the owner: back to the chat it came from.
@@ -292,27 +282,23 @@ function LiveCall({
           onCloseAll={call.closeAll}
         />
         <Notes view={view} agentName={name} />
-        <Transcript lines={view.lines} agentName={name} />
+        <Transcript lines={view.lines} agentName={name} captions={view.voiceMuted} />
       </div>
     </div>
   );
 }
 
-/** One attempt at a call: its own controller, made once. "Call again" is a new one. */
+/** One attempt at a call: the provider's session, shown. "Call again" is a new session. */
 function CallSession({
-  agentId,
-  threadId,
+  session,
   backTo,
   onAgain,
 }: {
-  agentId: string;
-  threadId: string | null;
+  session: LiveSession;
   backTo: string;
   onAgain: () => void;
 }) {
-  const [call] = useState(() =>
-    createCallController({ agentId, threadId, deps: realCallDeps(startVoice) }),
-  );
+  const { call } = session;
   const view = useSyncExternalStore(call.subscribe, call.view);
   const name = view.agent?.name ?? "the agent";
   // While the call is on, the screen fits the window and nothing scrolls but its parts; the
@@ -326,27 +312,114 @@ function CallSession({
       back={backTo}
       width={on ? "full" : "wide"}
       padded={!on}
-      footer={on ? <Controls call={call} view={view} /> : undefined}
+      footer={on ? <Controls call={call} view={view} agentName={name} /> : undefined}
     >
       <LiveCall call={call} agentName={name} backTo={backTo} onAgain={onAgain} />
     </PageScaffold>
   );
 }
 
-/** `/call/:agentId?thread=<id>`: a voice call with an agent, from the chat's Call button. */
+/**
+ * A call with another agent is going: one call at a time, and the way to it. Once that call is
+ * over (`session` null), the call here waits for the owner to place it: it never starts on its own.
+ */
+function OtherCall({
+  session,
+  backTo,
+  onCall,
+}: {
+  session: LiveSession | null;
+  backTo: string;
+  onCall: () => void;
+}) {
+  const navigate = useNavigate();
+  const view = useSessionView(session);
+  const name = view?.agent?.name ?? "another agent";
+  return (
+    <PageScaffold title="Call" documentTitle="Call" back={backTo} className="call-screen">
+      <div className="call-screen__over" data-testid="call-busy" data-free={!session || undefined}>
+        {session ? (
+          <EmptyState
+            icon={<Icon icon={PhoneIcon} />}
+            title="You are already on a call"
+            description={`You are on a call with ${name}. One call at a time: hang up there first to call someone else.`}
+            action={
+              <Button variant="primary" onClick={() => void navigate(screenOfCall(session))}>
+                Go to the call
+              </Button>
+            }
+            secondaryAction={
+              <Button variant="ghost" onClick={() => void navigate(backTo)}>
+                Back
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            icon={<Icon icon={PhoneIcon} />}
+            title="The other call ended"
+            description="You can call now."
+            action={
+              <Button variant="sky" leadingIcon={<Icon icon={PhoneIcon} />} onClick={onCall}>
+                Call
+              </Button>
+            }
+            secondaryAction={
+              <Button variant="ghost" onClick={() => void navigate(backTo)}>
+                Back
+              </Button>
+            }
+          />
+        )}
+      </div>
+    </PageScaffold>
+  );
+}
+
+/**
+ * `/call/:agentId?thread=<id>`: a voice call with an agent, from the chat's Call button. The call
+ * is the shell's (`layout/LiveCall.tsx`): opening this for the agent of the live call shows it;
+ * with no call going it starts one; while a call with another agent goes on it says so, and the
+ * owner places this one once that one is over.
+ */
 export function CallScreen() {
   const { agentId = "" } = useParams();
   const [params] = useSearchParams();
   const threadId = params.get("thread");
-  const backTo = threadId ? `/chat/${threadId}` : `/chats/${agentId}`;
-  const [attempt, setAttempt] = useState(0);
+  const { session, start } = useLiveCallControl();
+  const view = useSessionView(session);
+  const other = session && session.agentId !== agentId && view?.phase !== "over" ? session : null;
+  const mine = session !== null && session.agentId === agentId ? session : null;
+  // Turned away once (another call was going): from then on the owner places the call.
+  const here = `${agentId}:${threadId ?? ""}`;
+  const [refused, setRefused] = useState<string | null>(null);
+  if (other && refused !== here) setRefused(here);
+  const waits = refused === here;
+
+  // No call with this agent yet: start one.
+  useEffect(() => {
+    if (!other && !mine && !waits) start(agentId, threadId);
+  }, [other, mine, waits, start, agentId, threadId]);
+
+  const back = threadId ? `/chat/${threadId}` : `/chats/${agentId}`;
+  if (!mine && (other || waits))
+    return (
+      <OtherCall
+        session={other}
+        backTo={back}
+        onCall={() => {
+          setRefused(null);
+          start(agentId, threadId);
+        }}
+      />
+    );
+  if (!mine) return null;
   return (
     <CallSession
-      key={`${agentId}:${threadId ?? ""}:${attempt}`}
-      agentId={agentId}
-      threadId={threadId}
-      backTo={backTo}
-      onAgain={() => setAttempt((n) => n + 1)}
+      key={mine.id}
+      session={mine}
+      backTo={chatOfCall(mine)}
+      onAgain={() => start(agentId, mine.threadId, { again: true })}
     />
   );
 }

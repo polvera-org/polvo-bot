@@ -84,6 +84,11 @@ export interface VoiceInput {
   transcribe: (audio: Blob) => Promise<string>;
   /** Opens the Voice calls plugin's settings. */
   openSettings: () => void;
+  /**
+   * Why the microphone cannot record now, in plain words (a voice call has it), or null. The
+   * button stays in the tab order and says why when pressed.
+   */
+  busy?: string | null;
 }
 
 /**
@@ -315,6 +320,10 @@ export function Composer({
   };
 
   const pressMic = () => {
+    if (mic === "idle" && voice.busy) {
+      toast({ id: "voice-input", title: voice.busy });
+      return;
+    }
     if (mic === "idle") void startMic();
     else if (mic === "recording") void finishMic();
   };
@@ -639,6 +648,9 @@ export function Composer({
             icon={<Icon icon={MicrophoneIcon} weight={mic === "recording" ? "fill" : undefined} />}
             aria-label="Voice input"
             aria-pressed={mic === "recording"}
+            {...(voice.busy && mic === "idle"
+              ? { "aria-disabled": true, title: voice.busy }
+              : {})}
             loading={mic === "starting" || mic === "writing"}
             onClick={pressMic}
           />

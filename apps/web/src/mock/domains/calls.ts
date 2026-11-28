@@ -822,6 +822,8 @@ export const startMockCallVoice: CallVoiceStarter = (given) => {
   };
   const link: CallVoiceLink = {
     setMuted: () => undefined,
+    // No audio on the mock: the screen's voice switch has nothing to turn down.
+    setVolume: () => undefined,
     // A voice-like loudness: syllables at about 5 a second, with a slower swell.
     level: () => {
       if (!call.speaking) return 0;

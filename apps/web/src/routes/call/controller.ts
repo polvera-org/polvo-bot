@@ -57,6 +57,10 @@ export interface CallView {
   deck: Deck;
   /** Why the call is over, when the owner did not hang up. */
   problem: CallProblem | null;
+  /** When the voice connected (`Date.now()`), for the time on the call; null before. */
+  connectedAt: number | null;
+  /** The owner silenced the agent's voice in this page (the call goes on; its words still come). */
+  voiceMuted: boolean;
 }
 
 export interface CallDeps {
@@ -77,6 +81,16 @@ export const realCallDeps = (voice: CallDeps["voice"]): CallDeps => ({
 });
 
 const QUIET: CallNow = { connected: false, speaking: false, thinking: false, muted: false };
+
+/**
+ * A mouth for a silenced voice: the browser may report no loudness once the volume is 0, so while
+ * the agent speaks the mouth moves to a voice-like beat instead (the mock's, syllables at about 5
+ * a second with a slower swell).
+ */
+function spokenBeat(): number {
+  const t = performance.now() / 1000;
+  return Math.max(0, 0.55 * Math.abs(Math.sin(t * 15)) + 0.25 * Math.sin(t * 2.3));
+}
 
 /** The words for a start the server turned down. */
 function startProblem(err: unknown): CallProblem {
@@ -100,8 +114,15 @@ export interface CallController {
   subscribe: (fn: () => void) => () => void;
   start: () => void;
   setMuted: (muted: boolean) => void;
-  /** The owner hangs up (`keepalive`: the tab is closing). A second time does nothing. */
-  hangUp: (o?: { keepalive?: boolean }) => void;
+  /** Silences the agent's voice in this page, or lets it be heard again. Nothing else changes. */
+  setVoiceMuted: (muted: boolean) => void;
+  /**
+   * The owner hangs up (`keepalive`: the tab is closing). A second time does nothing. Settles
+   * once the hang-up reached Polvo (or could not), so a sign-out can wait for it.
+   */
+  hangUp: (o?: { keepalive?: boolean }) => Promise<void>;
+  /** Settles once the call is over and Polvo was told (right away when Polvo ended it). */
+  whenEnded: () => Promise<void>;
   bringToFront: (cardId: string) => void;
   closeCard: (cardId: string) => void;
   closeAll: () => void;
@@ -126,6 +147,8 @@ export function createCallController(o: {
     approvals: [],
     deck: EMPTY_DECK,
     problem: null,
+    connectedAt: null,
+    voiceMuted: false,
   };
   const listeners = new Set<() => void>();
   let started: CallStarted | null = null;
@@ -135,6 +158,11 @@ export function createCallController(o: {
   let lineId = 0;
   let cardId = 0;
   let warnedId = false;
+  let ended: Promise<void> | null = null;
+  let endedNow: (() => void) | null = null;
+  const whenOver = new Promise<void>((resolve) => {
+    endedNow = resolve;
+  });
 
   const set = (patch: Partial<CallView>) => {
     view = { ...view, ...patch };
@@ -144,14 +172,18 @@ export function createCallController(o: {
   const over = () => view.phase === "over";
 
   /** Lets go of the voice and the stream. `tell`: hang up on the server too. */
-  function stop(tell: boolean, keepalive = false) {
+  function stop(tell: boolean, keepalive = false): Promise<void> {
     link?.end();
     unfollow?.();
     unfollow = null;
-    if (tell && started)
-      deps.end(started.callId, keepalive ? { keepalive: true } : {}).catch((err: unknown) => {
-        console.warn("[call] the hang-up did not reach Polvo:", err);
-      });
+    ended =
+      tell && started
+        ? deps.end(started.callId, keepalive ? { keepalive: true } : {}).catch((err: unknown) => {
+            console.warn("[call] the hang-up did not reach Polvo:", err);
+          })
+        : Promise.resolve();
+    void ended.then(() => endedNow?.());
+    return ended;
   }
 
   function finish(problem: CallProblem | null, tell = true) {
@@ -161,7 +193,7 @@ export function createCallController(o: {
       problem,
       now: { ...view.now, connected: false, speaking: false, thinking: false },
     });
-    stop(tell);
+    void stop(tell);
   }
 
   function onEvent(e: CallEvent) {
@@ -215,7 +247,7 @@ export function createCallController(o: {
     started = call;
     if (over()) {
       // Left while it was starting.
-      stop(true, true);
+      void stop(true, true);
       return;
     }
     set({ phase: "connecting", agent: call.agent });
@@ -246,7 +278,12 @@ export function createCallController(o: {
                 `[call] the voice service says this is conversation ${id}; Polvo started ${call.conversationId}, and Polvo's is the one that counts.`,
               );
             }
-            if (!over()) set({ phase: "live", now: { ...view.now, connected: true } });
+            if (!over())
+              set({
+                phase: "live",
+                now: { ...view.now, connected: true },
+                connectedAt: view.connectedAt ?? Date.now(),
+              });
           },
           onMode(mode) {
             if (over()) return;
@@ -275,6 +312,7 @@ export function createCallController(o: {
       return;
     }
     if (view.now.muted) link.setMuted(true);
+    if (view.voiceMuted) link.setVolume(0);
   }
 
   return {
@@ -293,11 +331,17 @@ export function createCallController(o: {
       link?.setMuted(muted);
       setNow({ muted });
     },
-    hangUp(h = {}) {
+    setVoiceMuted(muted) {
       if (over()) return;
-      set({ phase: "over", problem: null });
-      stop(true, h.keepalive === true);
+      link?.setVolume(muted ? 0 : 1);
+      set({ voiceMuted: muted });
     },
+    hangUp(h = {}) {
+      if (over()) return ended ?? Promise.resolve();
+      set({ phase: "over", problem: null });
+      return stop(true, h.keepalive === true);
+    },
+    whenEnded: () => whenOver,
     bringToFront(id) {
       set({ deck: { ...view.deck, front: id } });
     },
@@ -307,7 +351,11 @@ export function createCallController(o: {
     closeAll() {
       set({ deck: EMPTY_DECK });
     },
-    level: () => (link && view.now.speaking ? link.level() : 0),
+    level: () => {
+      if (!link || !view.now.speaking) return 0;
+      const heard = link.level();
+      return view.voiceMuted && heard < 0.01 ? spokenBeat() : heard;
+    },
     callId: () => started?.callId ?? null,
   };
 }

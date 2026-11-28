@@ -133,6 +133,33 @@ a.link {
   }
 }
 
+/* the call bar over everything, where the chat list is not shown (`CallBar place="top"`): a row
+   of its own at the top of the window. It takes the status bar's room (--polvo-top-edge), so the
+   bars under it do not. */
+.shell--call-top {
+  --shell-bar-h: 45px;
+}
+.shell--call-top > :not(.call-bar) {
+  --polvo-top-edge: 0px;
+}
+@media (min-width: 768px) and (max-width: 1099px) {
+  .shell--focus.shell--call-top {
+    grid-template:
+      "call" auto
+      "bar" var(--shell-bar-h)
+      "stage" minmax(0, 1fr)
+      / minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .shell--call-top {
+    grid-template: "call" auto "stage" minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .shell--call-top.shell--root {
+    grid-template: "call" auto "stage" minmax(0, 1fr) "dock" auto / minmax(0, 1fr);
+  }
+}
+
 /* ---- chat list pane ---- */
 
 /* same height and hairline as the kit's Screen bar, so the two bars read as one line */

@@ -1,7 +1,8 @@
 // The call screen (issue #64, voice calls plan §8) on the mock, with a fake call voice put in
 // through `setMockCallVoice`: the chat's Call button, the start and its refusals, the character's
-// state, the transcript sticking to the bottom, the screen tools' cards, mute, the hang-up (the
-// button, leaving the route, closing the tab) and each way a call stops. No network, no microphone.
+// state, the transcript sticking to the bottom, the screen tools' cards, mute (the microphone and
+// the agent's voice), the hang-up (the button, closing the tab) and each way a call stops. The call
+// going on away from its screen is `call-anywhere.test.tsx`. No network, no microphone.
 import {
   registerStyle,
   type CharacterHandle,
@@ -13,7 +14,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { spaceKey } from "../src/api/queryClient";
-import { CallVoiceError, type CallVoiceLink, type CallVoiceStart } from "../src/api/calls";
+import { CallVoiceError } from "../src/api/calls";
 import {
   askMockCallApproval,
   emitCall,
@@ -31,68 +32,9 @@ import {
   type Deck,
 } from "../src/routes/call/state";
 import { STICK_PX, Transcript, type CallLine } from "../src/routes/call/Transcript";
+import { CALL_PATH, THREAD, connect, ends, fakeVoice, openCall, sent } from "./call-helpers";
 import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
-
-const THREAD = threadOf(AGENT.caciShop);
-const CALL_PATH = `/call/${AGENT.caciShop}?thread=${THREAD}`;
-
-/** A voice that does what the test says, and records what the screen asked of it. */
-function fakeVoice(o: { fail?: CallVoiceError } = {}) {
-  const v = {
-    start: null as CallVoiceStart | null,
-    muted: [] as boolean[],
-    ended: 0,
-    nudges: 0,
-    level: 0,
-  };
-  setMockCallVoice((start) => {
-    v.start = start;
-    if (o.fail) return Promise.reject(o.fail);
-    const link: CallVoiceLink = {
-      setMuted: (m) => v.muted.push(m),
-      level: () => v.level,
-      nudge: () => {
-        v.nudges += 1;
-      },
-      end: () => {
-        v.ended += 1;
-      },
-    };
-    return Promise.resolve(link);
-  });
-  return v;
-}
-
-type Voice = ReturnType<typeof fakeVoice>;
-/** A spy on the mock server's `fetch`: every request the app made. */
-interface Requests {
-  mock: { calls: unknown[][] };
-}
-
-/** Requests with this method to a path containing `part`, with their init. */
-const sent = (requests: Requests, method: string, part: string) =>
-  (requests.mock.calls as [string, RequestInit | undefined][]).filter(
-    ([url, init]) => String(url).includes(part) && (init?.method ?? "GET") === method,
-  );
-
-/** Opens the call screen and waits until the voice was asked to join. */
-async function openCall(voice: Voice, path = CALL_PATH, spaceId = SPACE.caci) {
-  const app = renderApp(path, { spaceId });
-  const requests = vi.spyOn(app.server, "fetch");
-  await waitFor(() => expect(voice.start).not.toBeNull());
-  return { ...app, requests };
-}
-
-/** The voice connected and listening. */
-async function connect(voice: Voice) {
-  await act(async () => {
-    voice.start!.events.onConnect(voice.start!.conversationId);
-    voice.start!.events.onMode("listening");
-    await Promise.resolve();
-  });
-  await waitFor(() => expect(screen.getByTestId("call-status")).toHaveTextContent("Listening"));
-}
 
 const status = () => screen.getByTestId("call-status").textContent;
 /** The chat has what the Call button is decided from: the dictation answer and the agents. */
@@ -106,8 +48,6 @@ async function chatLoaded(app: ReturnType<typeof renderApp>) {
     await new Promise((r) => setTimeout(r, 20));
   });
 }
-
-const ends = (app: { requests: Requests }) => sent(app.requests, "POST", "/end");
 
 beforeEach(() => {
   setCallsMock("on");
@@ -362,17 +302,87 @@ describe("during a call", () => {
     const voice = fakeVoice();
     await openCall(voice);
     await connect(voice);
-    const mute = screen.getByRole("button", { name: "Mute" });
+    const mute = screen.getByRole("button", { name: "Mute your microphone" });
     expect(mute).toHaveAttribute("aria-pressed", "false");
     await user().click(mute);
     expect(voice.muted).toEqual([true]);
-    const unmute = screen.getByRole("button", { name: "Unmute" });
+    const unmute = screen.getByRole("button", { name: "Unmute your microphone" });
     expect(unmute).toHaveAttribute("aria-pressed", "true");
     expect(status()).toBe("Muted");
     expect(screen.getByTestId("call-character").dataset.state).toBe("idle");
     await user().click(unmute);
     expect(voice.muted).toEqual([true, false]);
     expect(status()).toBe("Listening");
+  });
+
+  it("the agent's voice: silenced in the page only, the call goes on and its words keep coming as captions", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    const mute = screen.getByRole("button", { name: "Mute Shop Assistant's voice" });
+    expect(mute).toHaveAttribute("aria-pressed", "false");
+    await user().click(mute);
+    expect(voice.volumes).toEqual([0]);
+    const unmute = screen.getByRole("button", { name: "Unmute Shop Assistant's voice" });
+    expect(unmute).toHaveAttribute("aria-pressed", "true");
+    // The microphone is not touched, and the call goes on: no hang-up, the voice not left.
+    expect(voice.muted).toEqual([]);
+    expect(voice.ended).toBe(0);
+    expect(ends(app)).toEqual([]);
+    // Turns still happen: the status says Speaking, the lines come, the newest agent line is set larger.
+    act(() => {
+      voice.start!.events.onLine("owner", "What is next?");
+      voice.start!.events.onMode("speaking");
+      voice.start!.events.onLine("agent", "The report, then the pull requests.");
+    });
+    expect(status()).toBe("Speaking");
+    const transcript = screen.getByTestId("call-transcript");
+    expect(transcript.dataset.captions).toBe("true");
+    const lines = within(transcript).getAllByTestId("call-line");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toHaveClass("call-line--latest");
+    expect(lines[0]).not.toHaveClass("call-line--latest");
+    act(() => voice.start!.events.onLine("agent", "Shall I start?"));
+    const after = within(transcript).getAllByTestId("call-line");
+    expect(after[2]).toHaveClass("call-line--latest");
+    expect(after[1]).not.toHaveClass("call-line--latest");
+
+    await user().click(unmute);
+    expect(voice.volumes).toEqual([0, 1]);
+    expect(transcript.dataset.captions).toBeUndefined();
+    expect(transcript.querySelector(".call-line--latest")).toBeNull();
+    expect(voice.ended).toBe(0);
+  });
+
+  it("the agent's voice silenced before the voice joins is silenced once it does", async () => {
+    const voice = fakeVoice();
+    const gate: { open?: () => void } = {};
+    // Hold the voice back until the test lets it join.
+    setMockCallVoice((start) => {
+      voice.start = start;
+      return new Promise((resolve) => {
+        gate.open = () =>
+          resolve({
+            setMuted: (m) => voice.muted.push(m),
+            setVolume: (n) => voice.volumes.push(n),
+            level: () => 0,
+            nudge: () => undefined,
+            end: () => {
+              voice.ended += 1;
+            },
+          });
+      });
+    });
+    await openCall(voice);
+    const mute = () => screen.getByRole("button", { name: "Mute Shop Assistant's voice" });
+    await waitFor(() => expect(mute()).toBeEnabled());
+    await user().click(mute());
+    expect(voice.volumes).toEqual([]);
+    await act(async () => {
+      gate.open?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(voice.volumes).toEqual([0]));
   });
 
   it("mute and hang-up are reachable from the keyboard; Escape does not hang up", async () => {
@@ -382,12 +392,13 @@ describe("during a call", () => {
     const controls = screen.getByRole("group", { name: "Call controls" });
     const buttons = within(controls).getAllByRole("button");
     expect(buttons.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
-      "Mute",
+      "Mute your microphone",
+      "Mute Shop Assistant's voice",
       "Hang up",
     ]);
     for (const b of buttons) expect(b).not.toHaveAttribute("tabindex", "-1");
     fireEvent.keyDown(document.body, { key: "Escape" });
-    fireEvent.keyDown(buttons[1]!, { key: "Escape" });
+    fireEvent.keyDown(buttons[2]!, { key: "Escape" });
     await new Promise((r) => setTimeout(r, 20));
     expect(ends(app)).toEqual([]);
     expect(voice.ended).toBe(0);
@@ -618,17 +629,6 @@ describe("hanging up", () => {
     expect(end![0]).toContain(`/calls/${voice.start!.callId}/end`);
   });
 
-  it("leaving the route hangs up", async () => {
-    const voice = fakeVoice();
-    const app = await openCall(voice);
-    await connect(voice);
-    await act(async () => {
-      await app.router.navigate("/");
-    });
-    await waitFor(() => expect(ends(app)).toHaveLength(1));
-    expect(ends(app)[0]![1]).toMatchObject({ keepalive: true });
-    expect(voice.ended).toBe(1);
-  });
 
   it("closing the tab hangs up with a request that outlives the page", async () => {
     const voice = fakeVoice();
