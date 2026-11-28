@@ -67,8 +67,11 @@ export {
   LAST_TOOL_ROUND_NOTE,
   MAX_OWNER_WORDS_CHARS,
   MAX_ROUNDS,
+  ENDING_LINE,
+  ENDING_STOPS_WORK_LINE,
   MAX_TOOL_ROUNDS,
   TOOL_ROUNDS_LINE,
+  endRefusedLine,
   ownerWordsOf,
 } from "./rounds.js";
 export { createResponsesWriter, type ResponsesWriter } from "./stream.js";
@@ -80,6 +83,8 @@ export {
   SKIP_TURN,
   STOP_WORK,
   STOP_WORK_TOOL,
+  END_CALL,
+  END_CALL_TOOL,
   TALKER_NAMES,
   TALKER_TOOLS,
   routeOf,

@@ -1,18 +1,21 @@
 // What the talker may do, fixed in code rather than in the prompt (voice calls plan §5): speak, call
-// the screen tools, hand work to the agent with `ask_agent`, stop that work with `stop_work`, and
-// use the agent's own `read` tools (`read-tools.ts`, resolved per call). Nothing else is offered to
+// the screen tools, hand work to the agent with `ask_agent`, stop that work with `stop_work`, end
+// the call with `end_call`, and use the agent's own `read` tools (`read-tools.ts`, resolved per
+// call). Nothing else is offered to
 // the model, whatever ElevenLabs sends in the request's `tools`.
 //
 // The screen tools are the spike's (`voice/tools.json`, its client tools). They run in the page:
 // the talker hands each call back to ElevenLabs as a Responses function call, ElevenLabs runs it as
 // a client tool in the page and calls the route again with the output. So every ElevenLabs agent is
-// sent them as client tools (`agentBody`). `ask_agent` and `stop_work` are the talker's own and
-// never leave Polvo: ElevenLabs is not told of them.
+// sent them as client tools (`agentBody`). `ask_agent`, `stop_work` and `end_call` are the talker's
+// own and never leave Polvo: ElevenLabs is not told of them. `end_call` ends the call through
+// Polvo's own hang-up (the page hears `ending`), not ElevenLabs' end-call system tool.
 import { isRecord } from "@polvo/base";
 import type { FastModelTool } from "@polvo/kernel";
 
 export const ASK_AGENT = "ask_agent";
 export const STOP_WORK = "stop_work";
+export const END_CALL = "end_call";
 /**
  * ElevenLabs' system tool for staying quiet: a function call by this name makes the agent say
  * nothing until the owner speaks. Never offered to the fast model: the talker calls it itself, in
@@ -100,8 +103,25 @@ export const STOP_WORK_TOOL: FastModelTool = {
   }),
 };
 
+/**
+ * Ends the call once the reply it is called in has been spoken. With work still running it ends
+ * nothing until `stop_running_work` is true: the model is told to say that ending stops it.
+ */
+export const END_CALL_TOOL: FastModelTool = {
+  name: END_CALL,
+  description:
+    "End the call, after a short goodbye in the same reply. Only when the owner clearly ends the conversation: they say goodbye, that's all, we're done, or ask you to hang up. Never on an ambiguous word like okay or thanks alone. The call ends once your reply has been spoken.",
+  parameters: obj([], {
+    stop_running_work: {
+      type: "boolean",
+      description:
+        "Set to true only when work you handed off is still running and the owner agreed that ending the call stops it, or already said to stop it.",
+    },
+  }),
+};
+
 /** The tools every call is offered; the agent's read tools come after them. */
-export const TALKER_TOOLS: readonly FastModelTool[] = [...SCREEN_TOOLS, ASK_AGENT_TOOL, STOP_WORK_TOOL];
+export const TALKER_TOOLS: readonly FastModelTool[] = [...SCREEN_TOOLS, ASK_AGENT_TOOL, STOP_WORK_TOOL, END_CALL_TOOL];
 
 /** Names the talker's own tools take: never offered again as a read tool. */
 export const TALKER_NAMES: ReadonlySet<string> = new Set(TALKER_TOOLS.map((t) => t.name));
@@ -109,16 +129,17 @@ export const TALKER_NAMES: ReadonlySet<string> = new Set(TALKER_TOOLS.map((t) =>
 const SCREEN_NAMES = new Set(SCREEN_TOOLS.map((t) => t.name));
 
 /**
- * Who runs a tool call: the page (through ElevenLabs), the talker (`ask_agent`, `stop_work`), the
- * kernel (one of the call's read tools, `read`), or nobody. A name not offered on this call is
- * nobody's.
+ * Who runs a tool call: the page (through ElevenLabs), the talker (`ask_agent`, `stop_work`,
+ * `end_call`), the kernel (one of the call's read tools, `read`), or nobody. A name not offered on
+ * this call is nobody's.
  */
 export function routeOf(
   name: string,
   read: ReadonlySet<string> = new Set(),
-): "screen" | "agent" | "stop" | "read" | "unknown" {
+): "screen" | "agent" | "stop" | "end" | "read" | "unknown" {
   if (name === ASK_AGENT) return "agent";
   if (name === STOP_WORK) return "stop";
+  if (name === END_CALL) return "end";
   if (SCREEN_NAMES.has(name)) return "screen";
   return read.has(name) ? "read" : "unknown";
 }

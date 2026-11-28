@@ -13,6 +13,9 @@
 //   - A model that cannot answer (no key, budget, failure) gets a plain spoken line, not a broken
 //     stream. A request ElevenLabs drops gets nothing more.
 //   - A finished result is marked reported only when a reply that carried it completes.
+//   - A turn where `end_call` took tells the page (`ending`) once its reply has all been sent,
+//     uncut: the page hangs up when the goodbye has been spoken. A cut turn (a retry, the owner
+//     speaking, ElevenLabs gone), a slow or failed one ends nothing.
 import { randomBytes } from "node:crypto";
 
 import { Redact, type FastModelMessage, type FastModelTool, type VoiceReply } from "@polvo/kernel";
@@ -169,6 +172,7 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
         usage: { inputTokens: 0, outputTokens: 0 },
         failure: "no_service",
         detail: "no fast model",
+        endCall: false,
       };
   guard.stop();
   if (t.stop.aborted) {
@@ -185,7 +189,10 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
     if (!t.writer.text) say(lineFor(outcome.failure!));
   }
   t.writer.complete(outcome.usage);
-  if (!failed && !guard.fired) markDelivered(i.call, pending);
+  if (!failed && !guard.fired) {
+    markDelivered(i.call, pending);
+    if (outcome.endCall && !i.call.ended) emit(i.call, { type: "ending" });
+  }
   const totalMs = Date.now() - t.started;
   emit(i.call, { type: "timing", ttftMs, totalMs });
   i.s.ctx.log.debug(
@@ -197,6 +204,7 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
       rounds: outcome.rounds,
       tools: outcome.tools,
       slow: guard.fired,
+      endCall: outcome.endCall,
     },
     "elevenlabs: call turn answered",
   );

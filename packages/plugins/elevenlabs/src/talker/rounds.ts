@@ -1,5 +1,5 @@
 // The model's rounds within one turn (ported from the spike's talker loop). Up to four model calls:
-// a round that ends in `ask_agent`, `stop_work`, one of the call's read tools (or a tool that does not exist) is
+// a round that ends in `ask_agent`, `stop_work`, `end_call`, one of the call's read tools (or a tool that does not exist) is
 // answered here and the model goes on; a round that calls a screen tool ends the turn with that
 // call handed back to ElevenLabs, which runs it in the page and calls the route again with the
 // output (read tools asked for in that round are not run). Tool calls asked for in the last round
@@ -12,6 +12,11 @@
 //     tool before saying anything this turn, the talker says LOOKUP_LINE first: a fixed line.
 //   - A round's read tools that take longer than READ_TOOL_TIMEOUT_MS end the turn with
 //     SLOW_TOOL_LINE; their late results are dropped.
+//
+// `end_call` ends nothing here: it marks the turn (`RoundsOutcome.endCall`), and the model goes on
+// to say its goodbye. Once that reply has all been sent, uncut, the turn tells the page (`turn.ts`).
+// With work still running and `stop_running_work` not set, it is refused with a line that says
+// ending stops the work and to ask the owner first.
 import { clip } from "@polvo/base";
 import type {
   FastModelMessage,
@@ -21,7 +26,7 @@ import type {
 } from "@polvo/kernel";
 
 import type { HandOff, Scope, StopWork } from "../scope.js";
-import { emit, handOffOnce, type CallState } from "./call.js";
+import { emit, handOffOnce, runningWork, type CallState } from "./call.js";
 import { POLVO_DONE_SAID } from "./convert.js";
 import type { TurnFailure } from "./lines.js";
 import { modelRound, type ModelSettings } from "./model.js";
@@ -62,6 +67,19 @@ export const MAX_TITLE_CHARS = 80;
 
 export const TOOL_ROUNDS_LINE = `This did not run: a turn may use tools in at most ${MAX_TOOL_ROUNDS} rounds. Answer the owner now with what you have.`;
 
+/** `end_call` took: what the model hears. */
+export const ENDING_LINE =
+  "The call ends once this reply has been spoken. If you have not said goodbye yet, say a short goodbye now, in a few words, and nothing else.";
+/** `end_call` took with work still running, which the call's end stops. */
+export const ENDING_STOPS_WORK_LINE =
+  "The call ends once this reply has been spoken, and the work still running stops with it. Say so in a few words, then a short goodbye.";
+
+/** `end_call` refused: work is still running and the owner has not agreed to stop it. */
+export const endRefusedLine = (running: readonly { ref: string; title: string }[]) =>
+  `The call was not ended: work you handed off is still running (${running
+    .map((w) => `${w.ref}: "${clip(w.title.replace(/\s+/g, " "), MAX_TITLE_CHARS)}"`)
+    .join(", ")}). Ending the call stops it. Tell the owner that in one sentence and ask whether to stop it and hang up. If they agree, or already said to stop it, call end_call again with stop_running_work set to true.`;
+
 export interface RoundsInput {
   s: Scope;
   call: CallState;
@@ -89,6 +107,8 @@ export interface RoundsOutcome {
   failure: TurnFailure | null;
   /** The model's `detail` for a failure: short and safe to log. */
   detail: string | null;
+  /** `end_call` took this turn: the call ends once the turn's reply has been spoken. */
+  endCall: boolean;
 }
 
 const text = (v: unknown, fallback: string) =>
@@ -132,14 +152,28 @@ async function stopWork(i: RoundsInput, call: FastModelToolCall): Promise<string
   }
 }
 
+/** `end_call`: marks the turn as the call's last, unless work still runs and the owner was not asked. */
+function endCall(i: RoundsInput, call: FastModelToolCall, out: RoundsOutcome): string {
+  const running = runningWork(i.call);
+  if (running.length && argsOf(call.arguments).stop_running_work !== true) return endRefusedLine(running);
+  if (!out.endCall) i.call.done.push("called end_call: the call ends after this reply");
+  out.endCall = true;
+  return running.length ? ENDING_STOPS_WORK_LINE : ENDING_LINE;
+}
+
 /** Runs the tools that are the talker's own; their results, as tool messages. */
-async function runOwn(i: RoundsInput, calls: FastModelToolCall[]): Promise<FastModelMessage[]> {
+async function runOwn(i: RoundsInput, calls: FastModelToolCall[], out: RoundsOutcome): Promise<FastModelMessage[]> {
   let asks = 0;
+  // Stops first: a stop and an end in one round end the call with nothing left running.
+  const stops = await Promise.all(
+    calls.map((c) => (routeOf(c.name) === "stop" ? stopWork(i, c) : Promise.resolve(null))),
+  );
   const answers = await Promise.all(
-    calls.map((c) => {
+    calls.map((c, n) => {
       const route = routeOf(c.name);
       if (route === "agent") return askAgent(i, c, asks++);
-      if (route === "stop") return stopWork(i, c);
+      if (route === "stop") return Promise.resolve(stops[n]!);
+      if (route === "end") return Promise.resolve(endCall(i, c, out));
       return Promise.resolve(`There is no tool called ${c.name} on a call.`);
     }),
   );
@@ -198,6 +232,7 @@ export async function converse(i: RoundsInput): Promise<RoundsOutcome> {
     usage: { inputTokens: 0, outputTokens: 0 },
     failure: null,
     detail: null,
+    endCall: false,
   };
   while (out.rounds < MAX_ROUNDS) {
     // A space between what was said before a tool and after it.
@@ -222,9 +257,9 @@ export async function converse(i: RoundsInput): Promise<RoundsOutcome> {
     const route = (c: FastModelToolCall) => routeOf(c.name, readNames);
     const screen = r.toolCalls.filter((c) => route(c) === "screen");
     const reads = r.toolCalls.filter((c) => route(c) === "read");
-    const own = r.toolCalls.filter((c) => route(c) === "agent" || route(c) === "stop" || route(c) === "unknown");
+    const own = r.toolCalls.filter((c) => ["agent", "stop", "end", "unknown"].includes(route(c)));
     out.tools.push(...own.map((c) => c.name));
-    const results = await runOwn(i, own);
+    const results = await runOwn(i, own, out);
     if (screen.length) {
       // ElevenLabs runs these and calls again with the output; it never hears of ours, already done.
       for (const c of screen) {
