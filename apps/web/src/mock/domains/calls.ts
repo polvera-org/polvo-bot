@@ -18,6 +18,7 @@ import {
   type CallVoice,
   type CallVoices,
   type DictationUnavailable,
+  type RunState,
   type VoiceAvailability,
 } from "@polvo/shared";
 
@@ -30,6 +31,7 @@ import {
 import type { RunEventSource } from "../../api/transport";
 import { HttpError, notFound, parse, route, type MockContext } from "../http";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow } from "../player";
+import { buildHelperScript } from "../scripts";
 import {
   T,
   type AgentRow,
@@ -40,7 +42,7 @@ import {
   type ThreadRow,
 } from "../types";
 import { isPaused } from "./agentProfile";
-import { newSession, type Svc } from "./chat";
+import { newSession, startRun, type Svc } from "./chat";
 import { getInSpace, inSpace } from "./util";
 
 /**
@@ -713,48 +715,67 @@ export function startMockCallTask(callId: string, title: string): string | null 
 
 /**
  * The mock hand-off's run hands work to another agent of the space (`delegation.started` on its
- * run). Answers the delegation's id, or null when the run, the call or another agent is missing.
+ * run). The helper gets a session and a run of its own that plays a few steps (`buildHelperScript`;
+ * `fails`: its run fails), as a real helper's would. Answers the delegation's id, or null when the
+ * run, the call or another agent is missing.
  */
 export function delegateInMockCallTask(
   callId: string,
   runId: string,
   task = MOCK_DELEGATION_TASK,
   agentId?: string,
+  fails = false,
 ): string | null {
   const call = live.get(callId);
   if (!call || call.ended) return null;
   const { svc } = call;
+  const agents = svc.db.table<AgentRow>(T.agents);
   // Whom the agent may hand work to on its team, else any other agent of the space.
   const to =
     agentId ??
     svc.db
       .table<EdgeRow>(T.edges)
       .find((e) => e.spaceId === call.spaceId && e.fromAgentId === call.agentId)?.toAgentId ??
-    svc.db
-      .table<AgentRow>(T.agents)
-      .find((a) => a.spaceId === call.spaceId && a.id !== call.agentId)?.id;
-  if (!to) return null;
+    agents.find((a) => a.spaceId === call.spaceId && a.id !== call.agentId)?.id;
+  const helper = to ? agents.get(to) : undefined;
+  if (!helper) return null;
+  const child = newSession(svc, {
+    agent: helper,
+    workspaceId: null,
+    title: `${helper.name}: ${task.split("\n")[0]!.slice(0, 40)}`,
+    pickedBy: "agent",
+    parentSessionId: call.callId,
+  });
+  const started = startRun(svc, child, task, {
+    author: "agent",
+    steps: buildHelperScript({ seed: child.id, id: svc.uuid, prompt: task, fails }),
+  });
   const delegationId = svc.uuid();
   const sent = svc.player.emit(call.spaceId, runId, {
     type: "delegation.started",
     delegationId,
-    toAgentId: to,
-    childSessionId: svc.uuid(),
-    childRunId: svc.uuid(),
+    toAgentId: helper.id,
+    childSessionId: child.id,
+    childRunId: started.run.id,
     task,
   });
   return sent ? delegationId : null;
 }
 
-/** The mock delegate finished (`delegation.finished` on the hand-off's run). */
-export function finishMockDelegation(callId: string, runId: string, delegationId: string): void {
+/** The mock delegate finished (`delegation.finished` on the hand-off's run), by default with success. */
+export function finishMockDelegation(
+  callId: string,
+  runId: string,
+  delegationId: string,
+  state: RunState = "succeeded",
+): void {
   const call = live.get(callId);
   if (!call) return;
   call.svc.player.emit(call.spaceId, runId, {
     type: "delegation.finished",
     delegationId,
-    state: "succeeded",
-    summary: "Done.",
+    state,
+    summary: state === "succeeded" ? "Done." : "It did not work.",
     costMicrousd: 0,
   });
 }
@@ -833,9 +854,10 @@ interface ScriptedCall {
   speaking: boolean;
   /** A short line the agent says: speaking now, listening after `ms`. */
   say(text: string, ms: number): void;
-  /** The background work's run, and the delegation it hands on, once started. */
+  /** The background work's run, and the delegations it hands on (one that fails), once started. */
   task: string | null;
   delegation: string | null;
+  failing: string | null;
 }
 
 const PAGE = [
@@ -875,10 +897,19 @@ const SCRIPT: Step[] = [
     },
   },
   {
-    // The work is handed on to another agent: its row shows on the call screen while it runs.
+    // The work is handed on to other agents: their rows show on the call screen and stay, each
+    // marked done or failed once it finishes.
     at: 7200,
     run: (c) => {
-      if (c.task) c.delegation = delegateInMockCallTask(c.start.callId, c.task);
+      if (!c.task) return;
+      c.delegation = delegateInMockCallTask(c.start.callId, c.task);
+      c.failing = delegateInMockCallTask(
+        c.start.callId,
+        c.task,
+        "Look up the payment terms of each overdue customer.",
+        undefined,
+        true,
+      );
     },
   },
   {
@@ -886,6 +917,12 @@ const SCRIPT: Step[] = [
     run: (c) => {
       if (!askMockCallApproval(c.start.callId)) return;
       c.say("One thing needs your OK on screen: an email to billing.", 2400);
+    },
+  },
+  {
+    at: 10500,
+    run: (c) => {
+      if (c.task && c.failing) finishMockDelegation(c.start.callId, c.task, c.failing, "failed");
     },
   },
   {
@@ -958,6 +995,7 @@ export const startMockCallVoice: CallVoiceStarter = (given) => {
     speaking: false,
     task: null,
     delegation: null,
+    failing: null,
     say(text, ms) {
       call.speaking = true;
       start.events.onMode("speaking");
