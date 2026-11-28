@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+### Voice: dictation and calls with an agent (new, off by default)
+
+- **The Voice calls plugin** (`elevenlabs`), off until you switch it on, with your ElevenLabs API
+  key. Tested against a fake ElevenLabs only; no real call has been made yet.
+  [docs/voice.md](docs/voice.md)
+- **Dictation.** The message box's microphone records, and when you stop, the words land in the box
+  for you to edit and send. One upload per recording, language detected, up to 10 MB or 5 minutes;
+  the audio is not stored. `GET`/`POST /api/dictation`. Without the plugin the button says so and
+  links to its settings, in place of "coming soon".
+- **Calls.** A Call button in an agent's chat. ElevenLabs does speech and turn-taking and calls
+  Polvo for every reply; a small fast model in the plugin (the talker, through the host's new
+  `FastModel` service on your OpenRouter key) answers, puts pages and links on screen, looks things
+  up with the agent's `read` tools, and hands real work to the agent's own harness (`ask_agent`) as
+  a run under the call. Approvals from that work show on the call screen. Hang-up posts the
+  transcript in the chat as a call card, and the agent reads it with your next message there.
+  A **Calls with <agent>** list in the chat's menu; deleting a call. `/api/calls` routes.
+  This is the one place Polvo runs a model turn itself.
+- **Setup:** API key, **Set up** (a voice key Polvo makes and stores on ElevenLabs as a workspace
+  secret; Polvo keeps only its hash), **Check**, then **Calls on**. **Regenerate key** revokes the
+  old key; switching the plugin off only pauses it.
+- **What it costs:** fast-model turns and lookups are spend of kind `voice` in the agent's week.
+  ElevenLabs' own minutes are not recorded.
+- **Each agent's voice and look:** "Its voice and look" in the agent editor: an ElevenLabs voice,
+  and **Drawn as** Polvo or **Portrait**, a dithered 3D bust loaded only when used. Lists and chats
+  still draw the octopus.
+- **New package** `@polvo/character`: the character engine moves out of `@polvo/ui` (which
+  re-exports it), with a style contract and the `dither` style. Its 3D mesh is derived from
+  MakeHuman's CC0 base mesh ([docs/licensing.md](docs/licensing.md#3d-assets)).
+- **The voice listener**, a second listener for ElevenLabs' one route (`POST /v1/responses`), on
+  **port 4440** (`POLVO_VOICE_PORT`), started only when **`POLVO_VOICE_URL`** (its public `https`
+  address) is set. Two locks: the voice key and a live call. On an install it is published on
+  `127.0.0.1:${POLVO_HOST_VOICE_PORT:-4440}` by the new `deploy/workspace/compose.voice.yaml`,
+  which `bin/polvo` and `pnpm dev:stack` add only while `POLVO_VOICE_URL` is set (`install.sh`
+  ships it, and checks port 4440 only then).
+  Forward it with a Tailscale Funnel or one hostname on your reverse proxy.
+  [docs/security.md](docs/security.md#voice-calls)
+- **Kernel:** services `FastModel`, `VoiceKeys` and `VoiceControl`; `Tools.readToolsFor` and
+  `invokeForCall`; `Sessions.createCall` and `endCall`; `Runs.start({ parentSessionId })`; the
+  event `agent.deleted`; the card kind `call`. Session kind `call`, spend kind `voice`.
+- Migration: three nullable columns on `agents` (`character_style`, `character_look`,
+  `voice_id`) and the new session and spend kinds (tenant `0030_voice`, SQLite `0006_voice`), on
+  both backends. They run on start.
+- **Upgrade note, SQLite:** the migrator now runs pending migrations with foreign keys off and
+  checks `PRAGMA foreign_key_check` before and after each file. A database that already holds a row
+  breaking a foreign key is **refused before any migration runs**, with the file, the first row and
+  the command to inspect it. Back up, fix or delete those rows, start again
+  ([packages/db](packages/db/README.md#running-migrations)).
+- New dependency: `@elevenlabs/client` 1.38.0 (MIT) in the web app. `POLVO_ELEVENLABS_API_BASE`
+  points the plugin at a fake ElevenLabs, for development and tests only.
+- **Not yet tested against real ElevenLabs:** the conversation id matching the call, Funnel
+  reachability, the 15-second first-word limit, the screen tools, and more:
+  [the list](docs/voice.md#not-yet-tested-against-real-elevenlabs). Known gaps: approvals from a
+  hand-off's own helpers do not reach the call screen; a call's web search uses the space's or the
+  server's key, not one granted only to the agent.
+
 ### Each harness run in a Sandcrab sandbox of its own (new, opt-in, Linux)
 
 - **`POLVO_ISOLATION=sandcrab`**: everything `users` is, and each harness run of a space (Claude
