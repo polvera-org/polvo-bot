@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
@@ -252,6 +253,30 @@ describe("the files", () => {
     assert.deepEqual(run("a/gone.ts").map((b) => b.key), ["a/gone.ts"]);
     assert.deepEqual(run("a/kept.ts"), []);
   });
+});
+
+// The script tests run with no node_modules (CI's scripts jobs install nothing), and
+// eslint.config.js imports its plugins. A package that is not installed loads as a stand-in with
+// the shape the config reads and no globs of its own: the `files` and `ignores` the guard reads are
+// the config's own either way. typescript-eslint's `config` keeps each block; an `extends` only
+// repeats its block's globs, which collect() reports once.
+const ESLINT_STANDINS = {
+  "@eslint/js": "export default { configs: { recommended: {} } };",
+  "typescript-eslint":
+    "export default { config: (...c) => c.flat(Infinity).map(({ extends: _, ...b }) => b), configs: { recommendedTypeChecked: [], disableTypeChecked: {} } };",
+  "eslint-plugin-react-hooks": "export default { configs: { recommended: { rules: {} } } };",
+  globals: "export default { browser: {}, node: {} };",
+};
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (e) {
+      const standIn = ESLINT_STANDINS[specifier];
+      if (e?.code !== "ERR_MODULE_NOT_FOUND" || standIn === undefined) throw e;
+      return { url: `data:text/javascript,${encodeURIComponent(standIn)}`, shortCircuit: true };
+    }
+  },
 });
 
 describe("this repository", () => {
