@@ -42,6 +42,10 @@ same seed gives the same face on every screen.
   (`StatusPill`), so the drawing is never the only signal.
 - Small avatars in lists stay still; larger ones breathe and blink. "Reduce motion" stops all of it
   and the state still shows.
+- An agent can be drawn in another style, picked in the agent editor (**Drawn as**): `polvo`, the
+  octopus, or `dither` (_Portrait_), a dithered bust in the agent's crayon and ink. Only the
+  editor's preview and the call screen draw the chosen style; lists and chats draw the octopus.
+  Styles implement one contract ([packages/character](../packages/character/README.md)).
 
 The old wizard-octopus character (`Polvera`) is no longer used in the app. The kit still exports it
 for older imports; new screens use `PolvoCharacter`, `PolvoIcon` and `PolvoWordmark`.

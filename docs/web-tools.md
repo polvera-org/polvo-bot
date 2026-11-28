@@ -22,7 +22,11 @@ Each tool looks for its key in this order:
 | Variable | Used by |
 | --- | --- |
 | `POLVO_TAVILY_API_KEY` | `search_web` |
-| `POLVO_OPENROUTER_API_KEY` | `ask_web`, and also the model router and the writing helpers |
+| `POLVO_OPENROUTER_API_KEY` | `ask_web`, and also the model router, the writing helpers and the voice calls' fast model |
+
+On a voice call the talker can run `search_web` (and any other read tool the agent is granted)
+without a run, so step 1 skips the keys granted to that agent: it uses a space-wide key or the
+server's ([voice.md](voice.md#known-gaps)). Its cost is spend of kind `voice` against the agent.
 
 With no key, the tool tells the agent web search is not set up, and the agent is told to say so and
 work from what it has. Keys only ever go in an Authorization header; they are never shown to an agent
