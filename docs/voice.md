@@ -257,12 +257,12 @@ When the call ends, Polvo writes it up once.
 - **The card.** The transcript, each line with its time and speaker, and the work started with its
   result (or "still running"), is posted in the chat the call came from as a **Voice call** card,
   with the summary above **Show transcript**. Each piece of work opens its own page. Because the
-  summary comes first, the card can take up to about 20 seconds to appear after the hang-up.
+  summary comes first, the card can take 20 seconds or a little more to appear after the hang-up.
 - **What the agent reads.** The card says "<agent> will read this summary with your next message"
   ("will read this" when there is no summary). The next message you send in that chat carries the
   call to the agent, once: the summary, with the call's date, length and work, and a note that only
-  what the summary attributes to your own lines is a request; anything else it confirms with you
-  first. A call with no summary carries the end of its transcript instead (up to 4,000 characters,
+  what the summary attributes to your own lines is a request, and that it should confirm anything
+  else with you first. A call with no summary carries the end of its transcript instead (up to 4,000 characters,
   the oldest lines dropped first). The full transcript stays for you: on the card and in the Calls
   list. Then the card says "<agent> has read this summary" (or "has read this").
 - **A message sent right after hanging up**, in the chat the call came from, waits for the
@@ -277,7 +277,7 @@ the write-up on its own.
 A call placed from a channel's chat opened in the app (a Slack thread) is carried into the next run
 started there, by you or by a channel message, and that run answers in the channel.
 
-The server also ends a call nobody follows any more: no call screen open for 30 seconds and no
+The server also ends a call nobody follows any more: no tab following it for 30 seconds and no
 turn from ElevenLabs for 60 seconds. A call ended by the server shutting down is written up
 without a summary, so the agent gets its transcript. Calls cut off by a crash or restart before
 their write-up are written up at the next start, in the background once the server is listening,
