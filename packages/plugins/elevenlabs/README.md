@@ -1,22 +1,26 @@
 # @polvo/plugin-elevenlabs
 
 The Voice calls plugin (id `elevenlabs`). It lets the owner call an agent and hear it answer, with
-ElevenLabs carrying the voice and Polvo writing every word. The plan is
-[docs/plans/polvo-voice-calls.md](../../../docs/plans/polvo-voice-calls.md); this package holds its
-ticket 4 (the skeleton) and ticket 5 (the talker).
+ElevenLabs carrying the voice and Polvo writing every word, and dictate into the message box. The
+owner's guide is [docs/voice.md](../../../docs/voice.md); the security notes are in
+[docs/security.md](../../../docs/security.md#voice-calls). The design was
+[docs/plans/polvo-voice-calls.md](../../../docs/plans/polvo-voice-calls.md) (build history: where
+it and this code disagree, the code wins).
 
-What is here now:
+What is here:
 
 - the settings and the three buttons (Set up, Regenerate key, Check);
 - the voice key the voice route checks (`VoiceKeys`), and the route's other side (`VoiceControl`);
 - one ElevenLabs agent per Polvo agent, created and updated through `ElevenLabsControl`;
 - the talker (`src/talker/`): a live call's turns, answered through the host's `FastModel`;
 - health in plain words, and a lock on "Calls on";
+- hand-offs (`ask_agent`) as real runs (`src/hand-off.ts`), and the call's transcript;
+- speech to text for dictation (`transcribe`);
 - a fake ElevenLabs in `@polvo/plugin-elevenlabs/testing`, with its side of a call's Responses
   exchange.
 
-The calls routes and the call screen (ticket 8) are in `apps/api/src/modules/calls/` and
-`apps/web/src/routes/call/`. Hand-offs (`ask_agent`) start real runs (see "Hand-offs" below).
+The calls and dictation routes are in `apps/api/src/modules/calls/`, the hang-up's write-up in
+`apps/api/src/call-write-up.ts`, and the call screen in `apps/web/src/routes/call/`.
 
 The plugin is off until the owner switches it on (`defaultEnabled: false`). It registers no tool,
 channel, step or harness, and it has no HTTP routes: the API's `apps/api/src/modules/calls/` reach

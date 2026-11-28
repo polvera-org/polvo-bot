@@ -54,3 +54,6 @@ What is never touched:
 - Anything outside the data folder: Claude Code's or Cursor's own conversation history, your git
   remotes and anything already pushed, published copies you downloaded.
 - `apps/api/.env` and the Postgres container.
+- Anything on your ElevenLabs account from the Voice calls plugin: the `Polvo: <name>` agents, the
+  `polvo_voice_key_<key id>` secret and ElevenLabs' own record of your calls. Delete them on
+  ElevenLabs. ([voice.md](voice.md))

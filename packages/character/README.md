@@ -7,10 +7,11 @@ a registry of styles: `polvo`, ported from the moodboard A prototype
 (`docs/design/moodboard-a/polvo-engine.js`), and `dither` (named _Portrait_), a dithered 3D bust
 drawn with WebGL, loaded only when an agent uses it.
 
-It depends on no workspace package. React is a peer dependency, as in `@polvo/ui`. Its consumer is
-`@polvo/ui`, which wraps it in `PolvoCharacter`, `PolvoIcon`, `PolvoWordmark` and `AgentAvatar`
-and re-exports the engine, so `apps/web` and `apps/www` keep importing everything from
-`@polvo/ui`. Usage and props: [PolvoCharacter USAGE.md](../ui/src/components/PolvoCharacter/USAGE.md).
+It depends on no workspace package. React is a peer dependency, as in `@polvo/ui`. Its main
+consumer is `@polvo/ui`, which wraps it in `PolvoCharacter`, `PolvoIcon`, `PolvoWordmark` and
+`AgentAvatar` and re-exports the engine, so `apps/www` and most of `apps/web` import everything
+from `@polvo/ui`. The web app's call screen imports `@polvo/character` directly, to mount the
+agent's style and drive its states and mouth (`apps/web/src/routes/call/CallCharacter.tsx`). Usage and props: [PolvoCharacter USAGE.md](../ui/src/components/PolvoCharacter/USAGE.md).
 
 ## Exports
 
