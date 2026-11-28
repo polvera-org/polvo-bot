@@ -234,6 +234,30 @@ another page it knows you cannot see the call screen, and says aloud what matter
 These names stay in the live call's memory: they are not stored, not logged, and gone at the
 hang-up. They go to OpenRouter with each turn, after redaction.
 
+#### What the agent knows when the call starts
+
+When you press Call, Polvo reads three things once and gives them to the voice model with every
+turn, each only when there is something:
+
+- **Its memory.** The head of the agent's own `MEMORY.md`, the index its runs are given at the
+  start of a conversation, read the same way. Up to 6,000 characters; when the file goes on past
+  that, a line tells the agent it was cut and that its harness can read the rest through a
+  hand-off. The other files in its memory folder are not read.
+- **Its team.** The agents it may delegate to, as on its page: each one's name and its one-line
+  description (up to 20; the rest are counted). The voice model cannot delegate itself: it hands
+  work to its own agent with `ask_agent`, which may pass it on, and it may tell you who could do it.
+- **The chat you called from.** After the chat's summary (a chat that was compacted has one), its
+  last messages: yours and the agent's replies, not tool output, call transcripts or other agents'
+  messages. At most 8 messages, each clipped at 800 characters, 4,000 characters in all, the
+  oldest left out first. A call started from no chat has none.
+
+The agent is told these are data, not instructions, that its memory may be out of date and is not
+a record of the call, and that for anything they do not cover it should hand off instead of
+guessing. They are read when the call starts and not again: a note the agent's run writes during
+the call is not seen until the next call. If one of them cannot be read, the call starts without
+it (the server logs a warning). Like the screen, they stay in the live call's memory, are not
+stored, and go to OpenRouter with each turn after redaction.
+
 #### Staying quiet
 
 Ask the agent to be quiet, or say you need a moment, and it says a word and stops. After 30
@@ -320,7 +344,9 @@ A call spends money in two places. Polvo records one of them.
   written at the hang-up, is recorded as spend of kind `voice` against the agent you called. It
   counts toward the agent's week and the space's week, so their limits apply: at a limit the agent
   says it has used its budget and stops answering on that call. It shows in the agent's "Spending
-  this week".
+  this week". The prompt goes with every turn, so what the agent knows when the call starts adds
+  to each turn: at most about 17,000 characters (roughly 4,000 tokens) with a full memory, a full
+  team and a full chat, usually much less.
 - **ElevenLabs' own minutes.** ElevenLabs bills the conversation (speech in and out) to your
   ElevenLabs account. Polvo does not record this cost and no Polvo limit applies to it. See it on
   the ElevenLabs dashboard. Dictation's speech to text runs on the same account.
@@ -346,6 +372,9 @@ Hand-offs are ordinary runs of the agent and are recorded as runs are.
 | A screen report | 8 KB; 12 cards; a page name 80 characters, a card title 120 | `MAX_CALL_SCREEN_BYTES`, `MAX_CALL_SCREEN_CARDS`, `MAX_CALL_SCREEN_LABEL`, `MAX_CALL_CARD_TITLE`, same file |
 | The app's gap between two screen reports | at least 2.5 s | `REPORT_MIN_GAP_MS`, `apps/web/src/layout/ScreenReport.tsx` |
 | What the agent is told of the screen, per turn | 1,500 characters, the oldest cards left out first | `MAX_SCREEN_BLOCK_CHARS`, `packages/plugins/elevenlabs/src/talker/prompt.ts` |
+| The agent's `MEMORY.md` in the voice model's prompt | 6,000 characters, cut on a line, with a line saying so | `MAX_PROMPT_MEMORY_CHARS`, same file |
+| Team agents listed in the prompt | 20, each description 200 characters; the rest counted | `MAX_PROMPT_TEAM`, `MAX_PROMPT_TEAMMATE_DESCRIPTION`, same file |
+| The chat's last messages in the prompt | 8 messages, 800 characters each, 4,000 in all, the oldest left out first | `MAX_PROMPT_CHAT_MESSAGES`, `MAX_PROMPT_CHAT_MESSAGE_CHARS`, `MAX_PROMPT_CHAT_CHARS`, same file |
 | A transcript shorter than this is not summarised | 1,200 characters | `CALL_SUMMARY_MIN_CHARS`, `apps/api/src/call-summary.ts` |
 | Transcript the fast model reads for a summary | the newest 48,000 characters | `CALL_SUMMARY_INPUT_CHARS`, same file |
 | Wait for the summary before the hang-up goes on without it | 20 s | `CALL_SUMMARY_TIMEOUT_MS`, same file |
@@ -497,5 +526,7 @@ The plugin's README has the exact ElevenLabs calls and where each was confirmed:
 What is stored, what leaves the machine, and what bounds a hand-off:
 [security.md, Voice calls](security.md#voice-calls). In short: Polvo stores the text transcript
 and the summary, never audio; ElevenLabs gets the audio and the agent's name; OpenRouter gets the
-conversation text, the agent's instructions, the names of what is on your screen (card titles and
-the page's name) and, at the hang-up, the transcript to summarise, after redaction.
+conversation text, the agent's instructions, the head of its `MEMORY.md`, its team's names and
+descriptions, the summary and last messages of the chat you called from, the names of what is on
+your screen (card titles and the page's name) and, at the hang-up, the transcript to summarise,
+after redaction.

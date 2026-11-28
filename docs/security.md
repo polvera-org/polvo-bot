@@ -784,6 +784,29 @@ call's 30 reports a minute.
 A card title can come from text the agent showed, so a page it read could put words there; the
 fence lowers the odds the model obeys them, as for hand-off results.
 
+### What the talker is told when a call starts
+
+`POST /api/calls` reads three things once (`apps/api/src/modules/calls/call-context.ts`) and hands
+them to the plugin with the chat's summary:
+
+- **The head of the agent's own `MEMORY.md`**, through `engine.memory.index`: read as the run user
+  with `readMemoryIndex`, as a run's context reads it, and redacted. Only the called agent's
+  folder, never another agent's or the space's `_shared/`.
+- **Its team**: the agents `listDelegates` returns for it (the `delegate` tool's list), name and
+  description only, never their instructions.
+- **The chat's last messages**, when the call was started from a chat: that chat's transcript, the
+  owner's messages and this agent's replies only. Not tool output, call transcripts, teammates' or
+  routines' messages, or anything hidden by `/clear`. The chat was already checked to be the called
+  agent's, in this space.
+
+Kept on the live call only: not stored, not logged, dropped at the hang-up. In the prompt each is
+masked by the redactor before it is capped (memory 6,000 characters, 20 agents, 8 messages and
+4,000 characters) and put in a nonce-fenced data block that calls it data, not instructions; the
+agent's name, instructions and the summary are masked piece by piece too, so no masking rule
+reaches a fence's tags. Memory and messages are text an agent wrote, perhaps from a page it read:
+the fence lowers the odds the model obeys them, it does not make that impossible. A part that
+cannot be read is logged and left out; the call starts without it.
+
 ### Turns of silence
 
 After 30 seconds of silence ElevenLabs asks for a turn with `...` as the owner's words. Polvo does
@@ -867,7 +890,8 @@ fixed one-line prompt. The agent's instructions are not sent there. What ElevenL
 for how long, is ElevenLabs' policy and your account's settings.
 
 Sent to **OpenRouter**, on each turn: the talker's prompt (fixed rules, the agent's name, its
-instructions, the summary of the chat the call came from), the conversation so far, tool results,
+instructions, the head of its `MEMORY.md`, its team's names and descriptions, the summary and last
+messages of the chat the call came from), the conversation so far, tool results,
 and what the app reported of your screen (the call screen's card titles and kinds, and the name and
 area of the page you are on). At the hang-up, the call's transcript (the newest 48,000
 characters), for the summary. Everything outgoing passes the secret redactor first.
