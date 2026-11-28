@@ -74,6 +74,18 @@ export {
   endRefusedLine,
   ownerWordsOf,
 } from "./rounds.js";
+export {
+  FILE_READ_LINES,
+  FILE_READ_MAX_LINES,
+  FILE_TOOLS,
+  FILE_TOOL_NAMES,
+  LIST_FILES,
+  MAX_FILE_HITS,
+  MAX_FILE_TEXT_CHARS,
+  MAX_LISTED_FILES,
+  READ_FILE,
+  SEARCH_FILES,
+} from "./file-tools.js";
 export { createResponsesWriter, type ResponsesWriter } from "./stream.js";
 export { MAX_LINE_CHARS, lineKey } from "./transcript.js";
 export {

@@ -17,15 +17,19 @@
 //     untrusted), masked again here and cut to MAX_TOOL_RESULT_CHARS.
 //   - Slow tools. A round's tools that take longer than READ_TOOL_TIMEOUT_MS are left for the
 //     turn (`rounds.ts` says SLOW_TOOL_LINE); a late result is dropped.
+//   - The file tools (`file-tools.ts`: list_files, read_file, search_files) are offered after them
+//     when the agent has a folder to read, and run here the same way, on the same budget, through
+//     the kernel's `AgentFiles` instead of `invokeForCall`.
 import { clip } from "@polvo/base";
 import { sha256Hex } from "@polvo/base/node";
 import { Redact, Tools, type FastModelTool, type ToolOutcome } from "@polvo/kernel";
 
 import type { Scope } from "../scope.js";
 import type { CallState } from "./call.js";
+import { FILE_TOOL_NAMES, resolveFileTools, runFileTool } from "./file-tools.js";
 import { argsOf } from "./tools.js";
 
-/** The most read tools offered on a call. */
+/** The most of the agent's read tools offered on a call (the file tools come on top). */
 export const MAX_READ_TOOLS = 12;
 /** Offered first when the agent is granted it. */
 export const PREFERRED_READ_TOOL = "search_web";
@@ -51,17 +55,27 @@ const ANSWERS_KEPT = 64;
 /** A tool's answer as the model reads it. */
 export type ReadAnswer = string;
 
-/** The read tools the talker may offer on this call; empty without a call session or `Tools`. */
+/**
+ * The read tools the talker may offer on this call: the agent's own (none without a call session
+ * or `Tools`), then the file tools when the agent has a folder to read.
+ */
 export async function resolveReadTools(
   s: Scope,
   call: CallState,
   reserved: ReadonlySet<string>,
 ): Promise<FastModelTool[]> {
+  const [own, files] = await Promise.all([hostReadTools(s, call, reserved), resolveFileTools(s, call)]);
+  return [...own, ...files];
+}
+
+async function hostReadTools(s: Scope, call: CallState, reserved: ReadonlySet<string>): Promise<FastModelTool[]> {
   const { sessionId, userId, agentId } = call.live;
   const tools = s.ctx.services.maybe(Tools);
   if (!tools || !sessionId || !userId) return [];
   try {
-    const all = (await tools.readToolsFor(call.space, agentId)).filter((t) => !reserved.has(t.name));
+    const all = (await tools.readToolsFor(call.space, agentId)).filter(
+      (t) => !reserved.has(t.name) && !FILE_TOOL_NAMES.has(t.name),
+    );
     const first = all.filter((t) => t.name === PREFERRED_READ_TOOL);
     return [...first, ...all.filter((t) => t.name !== PREFERRED_READ_TOOL)].slice(0, MAX_READ_TOOLS);
   } catch (err) {
@@ -110,6 +124,11 @@ async function start(
   input: Record<string, unknown>,
 ): Promise<ReadAnswer> {
   const { sessionId, userId, agentId, conversationId } = call.live;
+  if (FILE_TOOL_NAMES.has(name)) {
+    if (call.reads.count >= MAX_READ_CALLS_PER_CALL) return TOO_MANY_READS_LINE;
+    call.reads.count++;
+    return cut(await runFileTool(s, call, name, input));
+  }
   const tools = s.ctx.services.maybe(Tools);
   if (!tools || !sessionId || !userId) return READ_UNAVAILABLE;
   if (call.reads.count >= MAX_READ_CALLS_PER_CALL) return TOO_MANY_READS_LINE;
