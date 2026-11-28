@@ -122,6 +122,20 @@ describe("end_call", () => {
       expect(runs.cancelled).toEqual([{ runId: runs.started[0]!.run.runId, reason: "parent" }]);
     });
 
+    it("an ask_agent and an end_call in one round: the new work counts as running, so the end is refused", async () => {
+      const { fake, events, runs, talk } = await live();
+      fake.push(
+        { toolCalls: [{ name: "ask_agent", arguments: { title: "Book the table", brief: "For Friday" } }, { name: END_CALL, arguments: {} }] },
+        { text: "I'll have it booked. Should I stop it and hang up?" },
+      );
+      await talk.say("Book the table for Friday, thanks, bye.");
+      expect(runs.started).toHaveLength(1);
+      expect(toolResults(fake, 1).at(-1)).toBe(endRefusedLine([{ ref: "w1", title: "Book the table" }]));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(endings(events)).toEqual([]);
+      expect(runs.cancelled).toEqual([]);
+    });
+
     it("a stop_work and an end_call in one round: the work is stopped first, so the call ends", async () => {
       const { fake, events, runs, talk } = await live();
       fake.push(ask("Espresso research"), { text: "On it." });
