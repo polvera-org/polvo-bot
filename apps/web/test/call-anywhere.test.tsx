@@ -380,6 +380,59 @@ describe("a message sent while the call is written up", () => {
     );
   });
 
+  it("while it waits, closing or reloading the tab asks first; once it goes, nothing asks", async () => {
+    let done: () => void = () => undefined;
+    const writingUp = new Promise<void>((r) => {
+      done = r;
+    });
+    const onSend = vi.fn(() => Promise.resolve());
+    /** Whether leaving the page now would be asked about (the browser's leave prompt). */
+    const leaveAsks = () => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    render(
+      <ToastProvider>
+        <Composer
+          threadId={THREAD}
+          agentName="Shop Assistant"
+          running={false}
+          commands={{
+            running: false,
+            hasChanges: false,
+            hasKept: false,
+            canOpenPr: false,
+            hasConversation: false,
+            hasHistory: false,
+          }}
+          onSend={onSend}
+          onCommand={vi.fn()}
+          onStop={vi.fn()}
+          upload={() => Promise.reject(new Error("not in this test"))}
+          onUploadError={vi.fn()}
+          voice={{ status: null, transcribe: () => Promise.resolve(""), openSettings: vi.fn() }}
+          writingUp={writingUp}
+        />
+      </ToastProvider>,
+    );
+    expect(leaveAsks()).toBe(false);
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "Go ahead." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByTestId("writing-up");
+    expect(leaveAsks()).toBe(true);
+
+    await act(async () => {
+      done();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Go ahead.", []));
+    expect(screen.queryByTestId("writing-up")).toBeNull();
+    expect(leaveAsks()).toBe(false);
+  });
+
   it("waits at most WRITE_UP_WAIT_MS, then sends anyway", async () => {
     vi.useFakeTimers();
     try {

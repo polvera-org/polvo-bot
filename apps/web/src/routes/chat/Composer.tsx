@@ -424,6 +424,19 @@ export function Composer({
   // over them.
   const unsent = text.trim() !== "" || pictures.length > 0 || sending || mic !== "idle";
   useEffect(() => (unsent ? holdReload() : undefined), [unsent]);
+  // A message held for the call's write-up is only in memory (its draft was cleared when it was
+  // sent): closing or reloading the tab now asks first, with the browser's own leave prompt.
+  const holding = held !== null;
+  useEffect(() => {
+    if (!holding) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      // Older browsers show the prompt only for a set returnValue.
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [holding]);
 
   // Pick the form and the height for what the box holds. The question is always the same one,
   // "does this fit on one line of the one-row form?", so it is asked in that form: asked at the
