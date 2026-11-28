@@ -648,6 +648,159 @@ card for a file-tool write there.
   overlay file yet); a computer run in a sandbox. `polvo restore` of a SQLite backup is broken on
   both layouts (found during this work, not caused by it).
 
+## Voice calls
+
+The Voice calls plugin (`elevenlabs`, [voice.md](voice.md)) is off by default. Once
+`POLVO_VOICE_URL` is set and a Funnel or proxy forwards to it, one route of Polvo is reachable from
+the internet without a session. Everything below was tested against a fake ElevenLabs only; the
+full review is [docs/plans/voice.review.md](plans/voice.review.md).
+
+### The voice listener
+
+- **One route, its own listener.** `POST /v1/responses` on `POLVO_VOICE_PORT` (default 4440),
+  started only when `POLVO_VOICE_URL` is set (`createVoiceApp` in `apps/api/src/app.ts`). It has
+  no cookies, no sign-in, no CORS and no other path: anything else is the plain 404. The app's
+  guard, CSRF rule and public paths are not on it and are not changed by it.
+- **https only.** `POLVO_VOICE_URL` must be `https://` (http only for `localhost` and
+  `127.0.0.1`), because ElevenLabs sends the voice key on every request.
+- **Loopback on the host.** The container publishes the port on `127.0.0.1` only
+  (`compose.voice.yaml`); the Funnel or proxy is the public side. Run users cannot reach it:
+  `polvo.nft` lets pool uids out only to the ports it lists, and the entrypoint refuses an
+  ephemeral port range that holds 4440 while voice is on.
+- **Body.** Up to 1 MiB, read only after the key passed.
+- A Funnel or proxy hostname is not a secret. Assume strangers find it.
+
+### Two locks: the key and the live call
+
+1. **The voice key**, `Authorization: Bearer pvk_<key id>_<secret>`, checked before the body is
+   read. Set up makes it and hands it to ElevenLabs as a workspace secret; Polvo keeps only its
+   SHA-256 hash and compares in constant time (`checkVoiceKey`, `packages/kernel/src/points/voice.ts`).
+   The key is never shown, logged or stored in plain text: the logger drops the `authorization`
+   header, and the redactor masks the `pvk_` shape anywhere else. **Regenerate key** replaces it
+   and the old one fails on its next request. Switching the plugin off in a space only pauses the
+   key; switching it on brings the same key back.
+2. **A live call.** The request's `X-Conversation-Id` must name a call that this space started
+   through `POST /api/calls` (signed in, as the owner placing it) and that has not ended. The id is
+   read from the header, never from the body.
+
+Someone who holds the key **and** the id of a call in progress is treated as ElevenLabs for that
+call: their text reaches the talker as the owner's speech, and can lead to a hand-off. The key
+alone starts nothing and reads nothing. If you think the key leaked, press Regenerate key.
+
+Audit rows: `voice.key_created` and `voice.key_regenerated` (actor `system`: a settings button
+does not say who pressed it), `voice.key_used` once per key and conversation per minute,
+`call.started`, `call.ended` and `call.delete`.
+
+### What a 401 and a 404 tell a caller
+
+- **No key, or a wrong one: 401.** The plugin is bundled, so whenever the listener runs a 401 tells
+  a stranger that voice is on at this address. Accepted.
+- **A good key, but no header or no live call: 404**, the same 404 as any other path. A leaked key
+  alone does not learn whether a call is going.
+
+### Rate limits
+
+- Voice listener: 300 requests a minute in each of two buckets. The key is checked first; refused
+  keys count per client address, accepted ones per key. Behind a Funnel every caller can arrive from
+  the same address, so strangers share their bucket with each other, never with ElevenLabs' good
+  key. Over the limit: 429 with `retry-after`.
+- Dictation: 20 recordings a minute per account, 10 MB each. Calls: 2 live per space.
+
+### What the talker may do
+
+The talker is the one place Polvo runs a model turn itself (`apps/api/src/fast-model.ts`,
+`packages/plugins/elevenlabs/src/talker/`). What it may do is fixed in code:
+
+- Speak, and use three screen tools (`show_page`, `show_sources`, `close_card`). These run in the
+  call page as ElevenLabs client tools; pages are drawn through the app's Markdown component and
+  sources must be `http(s)` links.
+- `ask_agent` (below).
+- The agent's own `read` tools, through `Tools.invokeForCall`
+  (`packages/engine/src/tools/steps/call.ts`). The host resolves the agent's grants from the
+  database, never from the caller. Only a tool whose registered effect is `read` runs, checked in
+  the kernel's scoped services and again in the engine. The call must be a live call of that agent,
+  placed by the user named. A tool call that would need an approval is refused, not asked. The
+  usual pipeline runs: redaction, budget, an audit row naming the call, spend `voice`, and
+  untrusted output fenced as data.
+- Tools listed in ElevenLabs' request are ignored. The talker has no way to answer an approval.
+
+A tool's effect is declared by its own plugin. A plugin that labels a writing tool `read` makes it
+callable on a call without approval; plugins are trusted code
+([Plugins are trusted code](#plugins-are-trusted-code)), and in runs write tools do not ask
+either.
+
+### Hand-offs: the real bound is the agent's approval setting
+
+`ask_agent` starts a run of the called agent on its own harness, with owner origin (the owner who
+placed the call). To the engine that is the same as a message the owner typed: the same
+**Work without asking** switch applies, and with `POLVO_COMPUTER=on` it can be a
+[computer run](#the-agents-computer) with the GitHub token.
+
+But the brief is written by the fast voice model, possibly from text it has just read: a web
+result, a chat summary. A page can tell it what to hand off. What is done about that:
+
+- The run's prompt opens with a fixed line saying the voice model wrote the brief and the owner did
+  not type it, quotes the owner's own last words on the call (speech to text), and asks the agent
+  to ask before pushing, deleting, sending or spending. The brief follows in a nonce-fenced data
+  block (`handOffPrompt`, `packages/plugins/elevenlabs/src/hand-off.ts`).
+- A finished hand-off's result goes back to the talker fenced as data, so it cannot steer the next
+  `ask_agent`.
+- At most 8 hand-offs running and 30 per call. Each shows as a task on the call screen and on the
+  call card.
+
+A fence lowers the odds that a model obeys injected text; it does not stop it. So, plainly:
+
+- **Agent with Work without asking off:** every command the harness wants asks you, and the card
+  shows on the call screen. Existing controls bound it.
+- **Agent with Work without asking on:** the hand-off runs commands in its folder without asking,
+  and on a computer run it also has open internet and `git push`. Only Polvo's outward tools still
+  ask. Nothing else bounds it but the caps and you noticing the task.
+
+The real bound on what a call can cause is the called agent's own **Work without asking** switch.
+
+### Web search on a call
+
+A call's lookups leave the machine as a run's do: `search_web` sends a query the model chose to
+Tavily, on the space's key and budget. Neither path has `ask_web`'s risky-link check. On a call the
+search key is the space's or the server's, never a key granted only to that agent.
+
+### The transcript carried to the agent
+
+At hang-up the transcript is posted in the chat with a `call` card. The next run of that chat
+started by a person gets it once, in front of the prompt, in a nonce-fenced block that calls it a
+record, not instructions, and says the owner's lines are speech to text
+(`packages/engine/src/runs/carried.ts`). Only the host's own card for a call of that chat's agent is
+carried (any plugin can post a message with a `call` card), and the text carried is the call
+session's own transcript, never the chat message's text. Up to 12,000 characters per call. A
+call placed from a channel's chat (a Slack thread opened in the app) is carried into the next run
+started there, which may be started by a channel message and answers in the channel.
+
+### What is stored, and what leaves
+
+Stored by Polvo, in the space's database:
+
+- The **text** transcript: one message per line in the call session, then the whole transcript in
+  the call session and in the chat. **No audio**, from a call or from dictation, is stored or
+  logged.
+- The plugin's data: the voice key's hash, the ElevenLabs secret's id and name, the ElevenLabs
+  agent ids, the last check and when ElevenLabs last reached Polvo. The ElevenLabs API key is an
+  encrypted credential like any other.
+- Deleting a call removes its transcript and its work, but the chat's copy of the transcript stays
+  (the dialog says so).
+
+Sent to **ElevenLabs**: your voice during a call and every dictation recording; the agent's
+replies, to speak them; the voice key, as a workspace secret on your ElevenLabs account; for each
+agent you call, an ElevenLabs agent named `Polvo: <name>` with its voice, the voice address and a
+fixed one-line prompt. The agent's instructions are not sent there. What ElevenLabs keeps, and
+for how long, is ElevenLabs' policy and your account's settings.
+
+Sent to **OpenRouter**, on each turn: the talker's prompt (fixed rules, the agent's name, its
+instructions, the summary of the chat the call came from), the conversation so far, and tool
+results. Everything outgoing passes the secret redactor first.
+
+Not deleted with a space or when the plugin is switched off: the ElevenLabs agents and the secret
+on your ElevenLabs account.
+
 ## Known limits
 
 - **Sandcrab** (`POLVO_ISOLATION=sandcrab`): a shared kernel, a shared HOME per space, harness runs
@@ -688,6 +841,9 @@ card for a file-tool write there.
   or a fix PR into the PR's branch.
 - **`search_web` and `ask_web`** can still send question text from a network-off standard run to
   Tavily and Perplexity. An accepted risk, documented in [web-tools.md](web-tools.md).
+- **Voice calls.** A hand-off's brief is written by a fast model and bounded by the agent's Work
+  without asking switch, not by the fence around it. Approvals asked by a hand-off's own helpers or
+  children do not show on the call screen. See [Voice calls](#voice-calls).
 - **The agent's computer, slice 1.**
   - A Slack message queued behind a busy run loses its sender id across a restart. Started after
     the restart, it is not a computer run (fails closed).
@@ -743,6 +899,12 @@ stays here until someone checks it, then moves out with the date and the result.
   as working without asking (the test engines cannot pass the real gate). Not yet seen live: a
   real Claude Code run that works without asking calling `propose_pull_request` in a folder with
   the switch on, the pull request opening on GitHub, and the chat's note and audit rows after it.
+
+- **Voice calls against the real ElevenLabs.** Tested against a fake only. Not yet seen: the
+  conversation id from the token matching the `X-Conversation-Id` header, ElevenLabs reaching the
+  voice listener through a Funnel with the key from its secret, the screen tools as client tools,
+  and an approval from a hand-off answered on the call screen. The full list is in
+  [voice.md](voice.md#not-yet-tested-against-real-elevenlabs).
 
 Evidence for the first four: [the S7 and S8 spikes](research/workspace-container-spike-s7-s8.md).
 
