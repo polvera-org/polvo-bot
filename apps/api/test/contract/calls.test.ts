@@ -13,9 +13,9 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addMember, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
+import { addDelegationEdge, addMember, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
-import { Audit, FastModel, type SpaceRef } from "@polvo/kernel";
+import { Audit, FastModel, type Author, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
 import { DEFAULT_MODEL, createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
 import {
@@ -469,6 +469,43 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     // A second hang-up is fine, and the stream of an ended call is a 404.
     await web.endCall(call.callId);
     expect((await follow(m.api, m.spaceId, call.callId, m.c.cookie)).status).toBe(404);
+  });
+
+  it("starts with the agent's memory, its team and the chat's last messages for the talker; no chat, no messages; a failed memory read is left out", async () => {
+    const scout = agentSchema.parse(await agents.createAgent({ name: "Scout", job: "Finds things on the web" }));
+    await addDelegationEdge(space, agentId, scout.id);
+    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Porto" });
+    const userId = (await getSpace(m.spaceId))!.ownerUserId;
+    const post = (author: Author, text: string) =>
+      m.composed.engine.sessions.post(space, chat.sessionId, { author, text });
+    await post({ kind: "owner", userId }, "Book the train to Porto.");
+    await post({ kind: "agent", agentId }, "Booked, the 9:10.");
+    // A teammate's message in this chat is not this agent's or the owner's: left out.
+    await post({ kind: "agent", agentId: scout.id }, "A teammate's report.");
+    const memory = vi.spyOn(m.composed.engine.memory, "index");
+    try {
+      memory.mockResolvedValueOnce({ text: "# Memory\n- the owner drinks tea\n", truncated: false });
+      const call = started(await web.startCall({ agentId, threadId: chat.threadId }));
+      expect(memory).toHaveBeenLastCalledWith(expect.objectContaining({ id: space.id }), agentId, expect.any(Object));
+      const live = control().liveCall(space, call.conversationId)!;
+      expect(live.memory).toEqual({ text: "# Memory\n- the owner drinks tea\n", cut: false });
+      expect(live.team).toContainEqual({ name: "Scout", description: "Finds things on the web" });
+      expect(live.recentChat).toEqual([
+        { from: "owner", text: "Book the train to Porto." },
+        { from: "agent", text: "Booked, the 9:10." },
+      ]);
+      await web.endCall(call.callId);
+
+      // From no chat: no messages. A memory read that fails does not stop the call.
+      memory.mockRejectedValueOnce(new Error("EIO: the disk said no"));
+      const bare = started(await web.startCall({ agentId }));
+      const bareLive = control().liveCall(space, bare.conversationId)!;
+      expect(bareLive).toMatchObject({ memory: null, recentChat: [] });
+      expect(bareLive.team).toContainEqual({ name: "Scout", description: "Finds things on the web" });
+      await web.endCall(bare.callId);
+    } finally {
+      memory.mockRestore();
+    }
   });
 
   it("another member of the space can neither follow nor end someone else's call", async () => {

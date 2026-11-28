@@ -14,7 +14,9 @@
 //
 // A call is followed, ended and told about the screen only by the owner who placed it; anyone else
 // gets the same 404 as for a call that does not exist. The screen report goes to the plugin and
-// stays in the live call's memory: never stored, never logged, gone at the hang-up. Listing, reading and deleting a call are open to any member of
+// stays in the live call's memory: never stored, never logged, gone at the hang-up. So does what a
+// call starts with for the talker's prompt (`call-context.ts`): the agent's memory, its team and the
+// chat's last messages. Listing, reading and deleting a call are open to any member of
 // the space, as for chats (any member reads and deletes any chat). The transcript is written by the plugin's talker as the call
 // runs (it hears both sides), not sent by the page. A call the page lost (a closed tab) is ended
 // by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls. However a
@@ -54,6 +56,7 @@ import { ApiError, conflict, invalid, notFound } from "../../http/errors.js";
 import { createRateLimiter } from "../../http/rate-limit.js";
 import { streamEvents } from "../../http/sse.js";
 import { ELEVENLABS_PLUGIN_ID, isElevenLabsError, type ElevenLabsControlService } from "../../plugins/registry.js";
+import { callContextOf } from "./call-context.js";
 import { CALL_REAPER, createLiveCalls, type LiveCallEntry, type ReapReason } from "./live-calls.js";
 import { availabilityOf, controlOf, pluginErrorOf, refusal, type PluginWords } from "./voice-plugin.js";
 
@@ -259,6 +262,8 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
       if (!thread || thread.agentId !== agent.id) throw notFound("That chat");
       chatSummary = (await getCurrentSegment(space, thread.id))?.summary?.trim() || undefined;
     }
+    // The agent's memory, its team and the chat's last messages, for the talker's prompt.
+    const context = await callContextOf(deps, space, agent.id, req.body.threadId ?? null);
 
     const held = starting.get(space.id) ?? 0;
     if (live.countIn(space.id) + held >= MAX_LIVE_CALLS)
@@ -286,6 +291,7 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
         sessionId,
         userId: user.id,
         ...(chatSummary ? { chatSummary } : {}),
+        ...context,
       });
       conversationId = token.conversationId;
       live.add({

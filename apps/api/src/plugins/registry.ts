@@ -64,13 +64,17 @@ export {
 /**
  * The Voice calls plugin's process-wide service, for the calls routes (voice calls plan §8). The
  * voice route reads the kernel's `VoiceKeys` and `VoiceControl`, which the plugin also provides.
- * `modelSettings` reads the plugin's fast model from its settings, for the hang-up's summary.
+ * `modelSettings` reads the plugin's fast model from its settings, for the hang-up's summary. The
+ * prompt's caps size what a call start reads for the talker (`CallContext`).
  */
 export {
   ElevenLabsControl,
+  MAX_PROMPT_CHAT_MESSAGES,
+  MAX_PROMPT_MEMORY_CHARS,
   PLUGIN_ID as ELEVENLABS_PLUGIN_ID,
   isElevenLabsError,
   modelSettings as voiceModelSettings,
+  type CallContext,
   type ElevenLabsControlService,
   type ElevenLabsErrorCode,
   type EnsuredAgent,
