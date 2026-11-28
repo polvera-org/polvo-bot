@@ -240,7 +240,8 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
 - **Right after a call from this chat is hung up**, Polvo is still writing it up (the summary, then
   the card). A message sent then is held, shown under the field with "Writing up the call…", and
   goes once the hang-up is answered or after 25 s (`WRITE_UP_WAIT_MS`), so the agent reads the call
-  with it.
+  with it. The draft is already cleared, so the held message lives only in memory: closing or
+  reloading the tab meanwhile brings up the browser's own leave prompt (`beforeunload`).
 - **Lines of help** ("Polvo is working. What you send now waits its turn.", why sending is
   locked, what replaced `/new`) stand under the field and above the status line, so they never
   change the field's shape.
