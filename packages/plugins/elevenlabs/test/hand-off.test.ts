@@ -2,10 +2,16 @@
 // plugin's own hand-off, with the kernel's fake fast model, fake `Runs` and fake `Approvals`. A run
 // is started once per ask whatever the retries, reports back once it finishes, a refused start is
 // a spoken line, approvals reach the page and the talker (which cannot answer them), the caps
-// hold, and a run outlives the hang-up.
+// hold, `stop_work` stops the right run (and a stopped run is never news), and the call's end,
+// however it comes, stops what is still running and nothing else.
 import { CodedError } from "@polvo/base";
 import type { ApprovalDraft } from "@polvo/kernel";
-import { createFakeFastModel, type FakeFastModel, type FakeFastModelTurn } from "@polvo/kernel/testing";
+import {
+  createFakeFastModel,
+  type FakeFastModel,
+  type FakeFastModelTurn,
+  type FakeRuns,
+} from "@polvo/kernel/testing";
 import type { CallEvent } from "@polvo/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -15,11 +21,19 @@ import {
   MAX_OWNER_WORDS_CHARS,
   POLVO_DONE_SAID,
   MAX_RUNNING_HAND_OFFS,
+  NOTHING_RUNNING_LINE,
+  STOP_AT_END_MS,
+  STOP_WORK,
   TALKER_TOOLS,
   TOO_MANY_LINE,
   TOO_MANY_RUNNING_LINE,
+  VOICE_RULES,
+  alreadyLine,
+  notStoppedLine,
   ownerWordsOf,
+  screenClientTools,
   startedLine,
+  stoppedLine,
 } from "../src/index.js";
 import { createFakeConversation, bodyText } from "../src/testing/index.js";
 import { conversation, setup, type Env } from "./support.js";
@@ -75,7 +89,7 @@ describe("ask_agent starts a run under the call session", () => {
       model: "claude-sonnet",
       idempotencyKey: expect.stringMatching(new RegExp(`^call:${CONV}:ask:[0-9a-f]{16}:0$`)) as unknown,
     });
-    expect(fake.calls[1]!.messages).toContainEqual({ role: "tool", toolCallId: "call_a", content: startedLine("Espresso research") });
+    expect(fake.calls[1]!.messages).toContainEqual({ role: "tool", toolCallId: "call_a", content: startedLine("Espresso research", "w1") });
     await vi.waitFor(() =>
       expect(events).toContainEqual({ type: "task", id: run.runId, state: "running", title: "Espresso research" }),
     );
@@ -106,7 +120,7 @@ describe("ask_agent starts a run under the call session", () => {
     await talk.send().then(() => undefined);
     await vi.waitFor(() => expect(fake.calls).toHaveLength(4));
     expect(runs.started).toHaveLength(1);
-    expect(fake.calls[3]!.messages).toContainEqual(expect.objectContaining({ role: "tool", content: startedLine("Report") }));
+    expect(fake.calls[3]!.messages).toContainEqual(expect.objectContaining({ role: "tool", content: startedLine("Report", "w1") }));
     expect(key).toMatch(/:0$/);
   });
 
@@ -521,18 +535,206 @@ describe("the conversation's size", () => {
   });
 });
 
-describe("the call's end", () => {
-  it("a run still going at the hang-up keeps going", async () => {
-    const { fake, runs } = await live();
-    fake.push(ask("Long job"), { text: "On it." });
-    await conversation(env, CONV).say("Start the long job");
-    const runId = runs.started[0]!.run.runId;
-    expect(env.control.endCall(env.host.space, CONV)).toBe(true);
-    expect(runs.cancelled).toEqual([]);
-    // It finishes later: nothing breaks, nothing is cancelled.
-    runs.finish(runId, { summary: "Done late." });
+describe("stop_work", () => {
+  const stop = (work?: string, id?: string): FakeFastModelTurn => ({
+    toolCalls: [{ name: STOP_WORK, arguments: work === undefined ? {} : { work }, ...(id ? { id } : {}) }],
+  });
+  const SKIP = { type: "function", name: "skip_turn", description: "", parameters: { type: "object" } };
+
+  /**
+   * A live call with the given hand-offs started, one turn each; their run ids in order. `before`
+   * runs ahead of the first hand-off: the plugin's scoped `Runs` binds the fake's methods then, so a
+   * spy must be in place by that time.
+   */
+  async function started(titles: string[], before?: (runs: FakeRuns) => void) {
+    const l = await live();
+    before?.(l.runs);
+    const talk = conversation(env, CONV);
+    for (const title of titles) {
+      l.fake.push(ask(title), { text: "On it." });
+      await talk.say(`Start ${title}`);
+    }
+    return { ...l, talk, ids: l.runs.started.map((r) => r.run.runId) };
+  }
+
+  it("is offered to the model with the other talker tools, and never to ElevenLabs", () => {
+    expect(TALKER_TOOLS.map((t) => t.name)).toEqual(["show_page", "show_sources", "close_card", "ask_agent", "stop_work"]);
+    expect(screenClientTools().map((t) => t.name)).not.toContain(STOP_WORK);
+    expect(VOICE_RULES).toContain("When the owner says stop, cancel or never mind about work you handed off, or corrects what they asked for, stop it with stop_work");
+    expect(VOICE_RULES).toContain("never say work was stopped unless stop_work said so");
+  });
+
+  it("the work's id is in the started line and in each turn's note while it runs", async () => {
+    const { fake, talk } = await started(["Espresso research", "Grinder prices"]);
+    expect(toolResults(fake, 3)).toEqual([startedLine("Grinder prices", "w2")]);
+    fake.push({ text: "Both are going." });
+    await talk.say("How is it going?");
+    expect(lastNote(fake, 4)).toContain(
+      'Work you handed off that is still running, by the id stop_work takes:\n- w1: "Espresso research"\n- w2: "Grinder prices"',
+    );
+  });
+
+  it("with one running and no id: stops it as the owner asked, the page sees it stopped, and nothing more is said of it", async () => {
+    const { fake, events, runs, talk, ids } = await started(["Espresso research"]);
+    fake.push(stop(undefined, "call_stop"), { text: "Stopped." });
+    const [turn] = await talk.say("Never mind, stop that.");
+    expect(turn!.text).toBe("Stopped.");
+    expect(runs.cancelled).toEqual([{ runId: ids[0], reason: "user" }]);
+    expect(fake.calls[3]!.messages).toContainEqual({ role: "tool", toolCallId: "call_stop", content: stoppedLine("Espresso research") });
+    await vi.waitFor(() => expect(events).toContainEqual({ type: "task", id: ids[0], state: "stopped", title: "Espresso research" }));
+    // The fake engine ended the run (`run.finished`, cancelled): still stopped, never failed or done news.
     await new Promise((r) => setTimeout(r, 10));
+    expect(events.filter((e) => e.type === "task" && (e.state === "failed" || e.state === "done"))).toEqual([]);
+
+    // A turn of silence stays silent: a stopped hand-off is not news.
+    const before = fake.calls.length;
+    const quiet = createFakeConversation({
+      tools: [SKIP],
+      send: async (body) =>
+        bodyText((await env.control.respond({ space: env.host.space, conversationId: CONV, body, signal: new AbortController().signal }))!.body),
+    });
+    const [silent] = await quiet.say("...");
+    expect(silent!.functionCalls.map((c) => c.name)).toEqual(["skip_turn"]);
+    expect(fake.calls).toHaveLength(before);
+
+    // The next spoken turn does not hear of it as finished or failed, and no longer lists it as running.
+    fake.push({ text: "Sure." });
+    await talk.say("What now?");
+    const note = lastNote(fake, before);
+    expect(note).not.toContain("has finished");
+    expect(note).not.toContain("(it failed)");
+    expect(note).not.toContain("still running");
+    expect(note).toContain('stopped "Espresso research" with stop_work');
+  });
+
+  it("with several running: asks which without an id, then stops the one named by id or title", async () => {
+    const { fake, runs, talk, ids } = await started(["Espresso research", "Grinder prices", "Milk jugs"]);
+    fake.push(stop(), { text: "Which one?" });
+    await talk.say("Stop it.");
+    expect(toolResults(fake, 7).at(-1)).toMatch(
+      /^Several pieces of work are running: w1 "Espresso research", w2 "Grinder prices", w3 "Milk jugs"\. Nothing was stopped\. Ask the owner which one/,
+    );
     expect(runs.cancelled).toEqual([]);
+
+    fake.push(stop("w2"), { text: "Stopped the grinder prices." });
+    await talk.say("The grinder one.");
+    expect(runs.cancelled).toEqual([{ runId: ids[1], reason: "user" }]);
+    expect(toolResults(fake, 9).at(-1)).toBe(stoppedLine("Grinder prices"));
+
+    fake.push(stop("milk jugs"), { text: "Stopped." });
+    await talk.say("And the milk jugs.");
+    expect(runs.cancelled.at(-1)).toEqual({ runId: ids[2], reason: "user" });
+    // One left running: no id needed now.
+    fake.push(stop(), { text: "Stopped." });
+    await talk.say("And the last one.");
+    expect(runs.cancelled.at(-1)).toEqual({ runId: ids[0], reason: "user" });
+  });
+
+  it("an id or title it does not know: nothing is stopped, and the model hears what runs", async () => {
+    const { fake, runs, talk } = await started(["Espresso research"]);
+    fake.push(stop("w9"), { text: "I could not find that." });
+    await talk.say("Stop the other thing.");
+    expect(runs.cancelled).toEqual([]);
+    const said = toolResults(fake, 3).at(-1)!;
+    expect(said).toMatch(/^No work "w9" was found, so nothing was stopped\. Running now: w1 "Espresso research"\./);
+  });
+
+  it("work already finished, or nothing running: nothing is stopped, in a few words", async () => {
+    const { fake, runs, talk, ids, events } = await started(["Espresso research"]);
+    runs.finish(ids[0]!, { summary: "Buy the Gaggia." });
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: "task", state: "done" })));
+    fake.push(stop("w1"), { text: "It had finished already." });
+    await talk.say("Stop the espresso research.");
+    expect(toolResults(fake, 3).at(-1)).toBe(alreadyLine({ title: "Espresso research", state: "done" }));
+    fake.push(stop(), { text: "Nothing is running." });
+    await talk.say("Stop everything.");
+    expect(toolResults(fake, 5).at(-1)).toBe(NOTHING_RUNNING_LINE);
+    expect(runs.cancelled).toEqual([]);
+  });
+
+  it("an engine that refuses the stop: the model hears it is still running, and it stays running", async () => {
+    const { fake, talk, ids, events } = await started(["Espresso research"], (runs) => {
+      vi.spyOn(runs, "cancel").mockRejectedValueOnce(new Error("engine down"));
+    });
+    fake.push(stop(), { text: "It is still running." });
+    await talk.say("Stop it.");
+    expect(toolResults(fake, 3).at(-1)).toBe(notStoppedLine("Espresso research"));
+    expect(events.filter((e) => e.type === "task" && e.id === ids[0]).map((e) => e.type === "task" && e.state)).toEqual(["running"]);
+    expect(env.host.log.text()).toContain("could not be stopped");
+  });
+
+  it("a correction: stop the work, then hand it off again with the right brief, in one turn", async () => {
+    const { fake, runs, talk, ids } = await started(["Espresso research"]);
+    fake.push({ toolCalls: [...stop("w1").toolCalls!, ...ask("Grinder research").toolCalls!] }, { text: "Switched to grinders." });
+    await talk.say("No, I meant grinders, not espresso machines.");
+    expect(runs.cancelled).toEqual([{ runId: ids[0], reason: "user" }]);
+    expect(runs.started.map((r) => r.input.title)).toEqual(["Espresso research", "Grinder research"]);
+    expect(toolResults(fake, 3)).toEqual([stoppedLine("Espresso research"), startedLine("Grinder research", "w2")]);
+  });
+});
+
+describe("the call's end", () => {
+  /** A call with one hand-off still running and one finished; `before` as for `started` above. */
+  async function twoHandOffs(before?: (runs: FakeRuns) => void) {
+    const l = await live();
+    before?.(l.runs);
+    const talk = conversation(env, CONV);
+    l.fake.push(ask("Long job"), { text: "On it." });
+    await talk.say("Start the long job");
+    l.fake.push(ask("Quick job"), { text: "On it." });
+    await talk.say("Start the quick job");
+    const [long, quick] = l.runs.started.map((r) => r.run);
+    l.runs.finish(quick!.runId, { summary: "Done quickly." });
+    await vi.waitFor(() => expect(l.events).toContainEqual(expect.objectContaining({ id: quick!.runId, state: "done" })));
+    return { ...l, long: long!, quick: quick! };
+  }
+
+  it("the hang-up stops what is still running, with reason parent, and leaves finished work alone", async () => {
+    const { runs, long } = await twoHandOffs();
+    expect(env.control.endCall(env.host.space, CONV)).toBe(true);
+    expect(await env.control.hangUp(env.host.space, CONV)).toEqual({ stopped: [long.sessionId] });
+    expect(runs.cancelled).toEqual([{ runId: long.runId, reason: "parent" }]);
+  });
+
+  it("the plugin switched off in the space stops it too, though its scope is gone", async () => {
+    const { runs, long } = await twoHandOffs();
+    await env.host.kernel.disable(env.host.space.id, "elevenlabs");
+    await vi.waitFor(() => expect(runs.cancelled).toEqual([{ runId: long.runId, reason: "parent" }]));
+    expect(await env.control.hangUp(env.host.space, CONV)).toEqual({ stopped: [long.sessionId] });
+  });
+
+  it("the agent deleted stops it too", async () => {
+    const { runs, long, events } = await twoHandOffs();
+    env.host.kernel.events.emit("agent.deleted", { spaceId: env.host.space.id, agentId: "agent-1" });
+    await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: "ended" }));
+    await vi.waitFor(() => expect(runs.cancelled).toEqual([{ runId: long.runId, reason: "parent" }]));
+  });
+
+  it("a stop the engine refuses is logged, left out, and the hang-up still answers", async () => {
+    await twoHandOffs((runs) => {
+      vi.spyOn(runs, "cancel").mockRejectedValue(new Error("engine down"));
+    });
+    expect(await env.control.hangUp(env.host.space, CONV)).toEqual({ stopped: [] });
+    expect(env.host.log.text()).toContain("could not be stopped");
+  });
+
+  it(`a stop that does not end is waited for at most ${STOP_AT_END_MS / 1000} s`, async () => {
+    const { long } = await twoHandOffs((runs) => {
+      vi.spyOn(runs, "cancel").mockReturnValue(new Promise<void>(() => undefined));
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let answer: unknown;
+      const hung = env.control.hangUp(env.host.space, CONV).then((a) => (answer = a));
+      await vi.advanceTimersByTimeAsync(STOP_AT_END_MS - 100);
+      expect(answer).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(200);
+      await hung;
+      // Asked to stop and still ending: the write-up says it stopped.
+      expect(answer).toEqual({ stopped: [long.sessionId] });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a call whose agent is deleted ends", async () => {

@@ -1,16 +1,18 @@
 // What the talker may do, fixed in code rather than in the prompt (voice calls plan §5): speak, call
-// the screen tools, hand work to the agent with `ask_agent`, and use the agent's own `read` tools
-// (`read-tools.ts`, resolved per call). Nothing else is offered to the model, whatever ElevenLabs
-// sends in the request's `tools`.
+// the screen tools, hand work to the agent with `ask_agent`, stop that work with `stop_work`, and
+// use the agent's own `read` tools (`read-tools.ts`, resolved per call). Nothing else is offered to
+// the model, whatever ElevenLabs sends in the request's `tools`.
 //
 // The screen tools are the spike's (`voice/tools.json`, its client tools). They run in the page:
 // the talker hands each call back to ElevenLabs as a Responses function call, ElevenLabs runs it as
 // a client tool in the page and calls the route again with the output. So every ElevenLabs agent is
-// sent them as client tools (`agentBody`). `ask_agent` is the talker's own and never leaves Polvo.
+// sent them as client tools (`agentBody`). `ask_agent` and `stop_work` are the talker's own and
+// never leave Polvo: ElevenLabs is not told of them.
 import { isRecord } from "@polvo/base";
 import type { FastModelTool } from "@polvo/kernel";
 
 export const ASK_AGENT = "ask_agent";
+export const STOP_WORK = "stop_work";
 /**
  * ElevenLabs' system tool for staying quiet: a function call by this name makes the agent say
  * nothing until the owner speaks. Never offered to the fast model: the talker calls it itself, in
@@ -84,8 +86,22 @@ export const ASK_AGENT_TOOL: FastModelTool = {
   }),
 };
 
+/** Stops work handed off with `ask_agent`, and whatever it passed on. It answers in a few words. */
+export const STOP_WORK_TOOL: FastModelTool = {
+  name: STOP_WORK,
+  description:
+    "Stop work you handed off with ask_agent that is still running, with any work it passed on to other agents. Use it when the owner says stop, cancel or never mind, or corrects what they asked. Tells you whether it stopped.",
+  parameters: obj([], {
+    work: {
+      type: "string",
+      description:
+        "Which work: its id (w1, w2, ...) as you were told when it started, or its title. Leave it out when only one piece of work is running.",
+    },
+  }),
+};
+
 /** The tools every call is offered; the agent's read tools come after them. */
-export const TALKER_TOOLS: readonly FastModelTool[] = [...SCREEN_TOOLS, ASK_AGENT_TOOL];
+export const TALKER_TOOLS: readonly FastModelTool[] = [...SCREEN_TOOLS, ASK_AGENT_TOOL, STOP_WORK_TOOL];
 
 /** Names the talker's own tools take: never offered again as a read tool. */
 export const TALKER_NAMES: ReadonlySet<string> = new Set(TALKER_TOOLS.map((t) => t.name));
@@ -93,14 +109,16 @@ export const TALKER_NAMES: ReadonlySet<string> = new Set(TALKER_TOOLS.map((t) =>
 const SCREEN_NAMES = new Set(SCREEN_TOOLS.map((t) => t.name));
 
 /**
- * Who runs a tool call: the page (through ElevenLabs), the talker (`ask_agent`), the kernel (one of
- * the call's read tools, `read`), or nobody. A name not offered on this call is nobody's.
+ * Who runs a tool call: the page (through ElevenLabs), the talker (`ask_agent`, `stop_work`), the
+ * kernel (one of the call's read tools, `read`), or nobody. A name not offered on this call is
+ * nobody's.
  */
 export function routeOf(
   name: string,
   read: ReadonlySet<string> = new Set(),
-): "screen" | "agent" | "read" | "unknown" {
+): "screen" | "agent" | "stop" | "read" | "unknown" {
   if (name === ASK_AGENT) return "agent";
+  if (name === STOP_WORK) return "stop";
   if (SCREEN_NAMES.has(name)) return "screen";
   return read.has(name) ? "read" : "unknown";
 }

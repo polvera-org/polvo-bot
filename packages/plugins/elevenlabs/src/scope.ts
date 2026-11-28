@@ -1,7 +1,14 @@
 // What every action, health check and control call needs: the space's scope (its context, while
 // the plugin is on there), the process-wide state the services share, and `withApi`, the one way
 // to reach ElevenLabs. The API key is only ever touched inside `withApi`.
-import { FastModel, type FastModelService, type SpaceContext, type SpaceRef } from "@polvo/kernel";
+import {
+  FastModel,
+  type FastModelService,
+  type Logger,
+  type RunService,
+  type SpaceContext,
+  type SpaceRef,
+} from "@polvo/kernel";
 
 import { createElevenLabsApi, type ElevenLabsApi } from "./client.js";
 import type { CallState } from "./talker/call.js";
@@ -53,6 +60,13 @@ export interface HandOffRequest {
  */
 export type HandOff = (call: CallRef, req: HandOffRequest) => Promise<string>;
 
+/**
+ * Stops work handed off from a call (`stop_work`): `work` is the short id (`w1`) or the title the
+ * model gave, empty for "the one running". Answers what the model hears back, in a few words.
+ * Never throws: a failure is a sentence too.
+ */
+export type StopWork = (call: CallRef, req: { work: string }) => Promise<string>;
+
 export interface PluginDeps {
   env: () => ElevenLabsEnv;
   now: () => Date;
@@ -61,6 +75,7 @@ export interface PluginDeps {
   /** Replaces the host's `FastModel` (tests). Default: the service the host provides. */
   fastModel?: FastModelService;
   handOff: HandOff;
+  stopWork: StopWork;
 }
 
 export interface Scope {
@@ -117,19 +132,28 @@ export interface PluginState {
   /**
    * Calls that ended and the hang-up has not settled yet (`hangUp` in `control.ts`), by space id
    * then conversation id, with when they ended: the plugin ends some itself (switched off in the
-   * space, the agent deleted) before the calls routes hear of it.
+   * space, the agent deleted) before the calls routes hear of it. `stopping`: the call's work
+   * still running when it ended, being stopped (`stopCallWork`): the child sessions asked to stop.
    */
-  ended: Map<string, Map<string, { call: CallState; at: number }>>;
+  ended: Map<string, Map<string, { call: CallState; at: number; stopping: Promise<string[]> }>>;
   /** `ensureAgent` work in flight, by space id and agent id, so two calls make one agent. */
   inflight: Map<string, Promise<unknown>>;
   /** Runs handed off from a call and not finished yet, by run id (`hand-off.ts`). */
   runs: Map<string, HandOffRun>;
 }
 
-/** A run started from a call: the call's state (kept after the hang-up) and the work's title. */
+/**
+ * A run started from a call: the call's state (kept after the hang-up), the work's title, the
+ * `Runs` service and the log of the scope that started it (a stop still reaches it once the plugin
+ * is off in the space), and whether it was asked to stop.
+ */
 export interface HandOffRun {
   call: CallState;
   title: string;
+  runs: RunService;
+  log: Logger;
+  /** `stop_work` or the call's end asked for it to stop: its end is "stopped", never news. */
+  stopping: boolean;
 }
 
 export const createState = (): PluginState => ({

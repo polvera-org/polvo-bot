@@ -63,6 +63,7 @@ export {
   screenBlock,
   systemPrompt,
   type PromptParts,
+  type RunningWork,
   type WaitingApproval,
 } from "./prompt.js";
 export {
@@ -80,6 +81,8 @@ export {
   ASK_AGENT_TOOL,
   SCREEN_TOOLS,
   SKIP_TURN,
+  STOP_WORK,
+  STOP_WORK_TOOL,
   TALKER_NAMES,
   TALKER_TOOLS,
   routeOf,

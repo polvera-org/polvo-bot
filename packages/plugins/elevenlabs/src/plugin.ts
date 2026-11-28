@@ -21,7 +21,14 @@ import { removeAgent } from "./agents.js";
 import { CALLS_FIELD, callsLock, healthOf, runCheck } from "./check.js";
 import { DEFAULT_API_BASE, elevenLabsEnv, type ElevenLabsEnv } from "./env.js";
 import { createControl, ElevenLabsControl, retireCall } from "./control.js";
-import { createHandOff, endCallsOf, onApprovalRequested, onApprovalResolved, onRunFinished } from "./hand-off.js";
+import {
+  createHandOff,
+  createStopWork,
+  endCallsOf,
+  onApprovalRequested,
+  onApprovalResolved,
+  onRunFinished,
+} from "./hand-off.js";
 import { createKeyStore, indexKey, regenerate, setUp } from "./keys.js";
 import {
   API_KEY_SLOT,
@@ -87,6 +94,7 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
     now,
     agentOf: o.agentOf ?? agentFromDb,
     handOff: o.handOff ?? createHandOff(state),
+    stopWork: createStopWork(state),
     ...(o.fastModel ? { fastModel: o.fastModel } : {}),
     ...(o.fetch ? { fetch: o.fetch } : {}),
   };
@@ -170,11 +178,11 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
       host.services.provide(VoiceKeys, keys);
       host.services.provide(VoiceControl, control);
       host.services.provide(ElevenLabsControl, control);
-      // Switched off in a space: its live calls end with it.
       // Work handed off from a call: its end, and the approvals it asks for (`hand-off.ts`).
       host.events.on("run.finished", (e) => onRunFinished(state, e));
       host.events.on("approval.requested", (e) => onApprovalRequested(state, e));
       host.events.on("approval.resolved", (e) => onApprovalResolved(state, e));
+      // Switched off in a space: its live calls end with it, and their running work stops.
       host.events.on("plugin.disabled", (e) => {
         if (e.pluginId !== PLUGIN_ID) return;
         // Kept for the hang-up: the calls routes' reaper settles each and posts its transcript.
