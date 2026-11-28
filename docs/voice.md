@@ -175,6 +175,14 @@ hand-off, which runs as the agent does in a chat, with its own approval setting.
 ### On a call
 
 The call screen shows the agent, the transcript, what it puts on screen and the work it started.
+
+When a hand-off hands its work on to another agent, the call screen shows one row per agent still
+working on it, under the hand-offs: its avatar, its name and the first line of what it was asked.
+The arrow at the end opens the whole message (up to 2,000 characters) in a scrolling area, and
+closes it again. A row goes when that agent finishes or the hand-off ends. The message is read by
+the app from the hand-off's run, for your screen only: it is not sent to the voice model or to
+ElevenLabs.
+
 At the bottom:
 
 - **Mute your microphone**: the agent stops hearing you.
@@ -239,9 +247,12 @@ something to say. A silent turn makes no model call and leaves no line in the tr
 
 When a hand-off's run asks for your OK, the approval card appears on the call screen and you
 answer it there; the call bar says **Needs your OK** meanwhile. The agent is told it is waiting.
-Approvals asked by runs that the hand-off itself started do not show on the call screen or the
-bar: when the called agent hands the work on to another agent, that agent's approvals are only in
-the app's usual list. Answer them there.
+
+The same goes for a run the hand-off started in turn, such as another agent it handed the work on
+to. When another agent asks, the voice model is told its name and the hand-off it works on, and
+tells you once that something waits on screen and who asks. On the card, **Always allow** names
+the agent that asks, not the one on the call. Every one of these approvals is also in the app's
+usual list, and can be answered there.
 
 ### After the call
 
@@ -267,7 +278,11 @@ When the call ends, Polvo writes it up once.
   list. Then the card says "<agent> has read this summary" (or "has read this").
 - **A message sent right after hanging up**, in the chat the call came from, waits for the
   write-up, so the agent reads the call with it. The message box says "Writing up the call…"
-  meanwhile, for at most 25 seconds; then the message goes anyway.
+  meanwhile, for at most 25 seconds; then the message goes anyway. Closing or reloading the tab
+  while a message is held brings up the browser's leave prompt: the message is only in that tab.
+  The hold is kept by the tab that ran the call. A call ended by a reload has no hold in the
+  reloaded tab, so a message sent straight after can reach the agent before the card exists; the
+  call is then carried with the next message.
 - Work still running at the hang-up keeps running.
 - A call where nobody spoke leaves nothing behind.
 
@@ -433,7 +448,8 @@ These ran against a fake ElevenLabs only, and round 2's screens in a browser in 
 4. **The output level that moves the character's mouth.**
 5. **Interrupting, in the record**: the cut-off line is stored as far as it was streamed, and a
    pending report is kept.
-6. **An approval from a hand-off** showing on the call screen and answered there.
+6. **An approval from a hand-off** showing on the call screen and answered there, and one asked by
+   an agent the hand-off handed the work on to, with the agent naming who asks.
 7. **The reaper** never ending a call in use, and a real call staying well under the voice
    listener's 300 requests a minute per key.
 8. **Regenerate key during a call** costing at most one turn.
@@ -457,7 +473,8 @@ These ran against a fake ElevenLabs only, and round 2's screens in a browser in 
     false.
 13. **The rest of round 2 on a real call**: the call bar and moving around the app, muting the
     voice from the bar, what the agent knows of the screen, the summary and the wait after a
-    hang-up, the "not granted" refusal, and web search with a key granted to the called agent only.
+    hang-up, the "not granted" refusal, web search with a key granted to the called agent only,
+    and the rows for agents a hand-off handed work on to.
 14. **The API key's permissions.** The key check (`GET /v1/convai/agents?page_size=1`) and the
     secret and agent calls were written from ElevenLabs' SDK and an earlier prototype. Which
     permissions the key needs at the least is not confirmed.
