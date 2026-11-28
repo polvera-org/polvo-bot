@@ -456,6 +456,8 @@ export function CallScreen() {
         }}
       />
     );
+  // Call was pressed: the effect above starts it, so "No call going" does not flash for a frame.
+  if (!mine && asked) return null;
   if (!mine) return <NoCall agentId={agentId} backTo={back} onCall={() => start(agentId, threadId)} />;
   return (
     <CallSession

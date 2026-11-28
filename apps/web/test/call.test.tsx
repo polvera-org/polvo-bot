@@ -77,6 +77,21 @@ describe("the chat's Call button", () => {
     await waitFor(() => expect(voice.start).not.toBeNull());
   });
 
+  it("pressed, the call starts without \"No call going\" showing for a frame first", async () => {
+    const voice = fakeVoice();
+    renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    const button = await screen.findByTestId("call-button");
+    let flashed = false;
+    const seen = new MutationObserver(() => {
+      if (document.body.textContent?.includes("No call going")) flashed = true;
+    });
+    seen.observe(document.body, { childList: true, subtree: true, characterData: true });
+    await user().click(button);
+    await waitFor(() => expect(voice.start).not.toBeNull());
+    seen.disconnect();
+    expect(flashed).toBe(false);
+  });
+
   it("is not there while calls are off, or while the plugin cannot be reached", async () => {
     setCallsMock("off");
     const off = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
