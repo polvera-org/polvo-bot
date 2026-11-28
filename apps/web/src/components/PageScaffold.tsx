@@ -79,8 +79,9 @@ export function PageScaffold({
   const phone = useIsPhone();
   const navigate = useNavigate();
   const goBack = useGoBack(back ?? "/");
-  // The browser tab: "Skills · Polvo".
-  useTabTitle((documentTitle ?? (typeof title === "string" ? title : "")) || undefined);
+  // The browser tab: "Skills · Polvo". The heading, when it is words, is the screen's name too.
+  const tabName = (documentTitle ?? (typeof title === "string" ? title : "")) || undefined;
+  useTabTitle(tabName, typeof title === "string" && title.trim() ? title : tabName);
 
   const runPrimary = primaryAction
     ? () => {
