@@ -228,6 +228,9 @@ tried.
 
 ## A first real call
 
+The owner's guide, with the settings, limits and troubleshooting, is [voice.md](voice.md). This
+section is the development stack's part.
+
 A call needs ElevenLabs to reach the voice listener over public https. On the development stack
 that is a Tailscale Funnel to port 4440, which the stack publishes on `127.0.0.1` only while
 `POLVO_VOICE_URL` is set (`deploy/workspace/compose.voice.yaml`; unset, 4440 is left alone).

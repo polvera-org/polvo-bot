@@ -264,6 +264,13 @@ POST   /plugins/github/repos/:owner/:repo/pulls/:number/run
        (the review queue's "Review again": the size stop starts, the review cap stop is skipped again)
 GET    /market                       POST /market/:id/install
 
+GET    /dictation                    POST /dictation   (a fixed sentence after a short wait; the
+       localStorage key polvo.mock.dictation, off or no_api_key, plays a space without the plugin)
+GET    /calls/voices                 (polvo.mock.voices: empty, error or truncated)
+POST   /calls                        POST /calls/:id/end
+GET    /calls/:id/events?space=      (SSE: a scripted call with a hand-off and an approval; no ElevenLabs)
+GET    /calls                        GET /calls/:id            DELETE /calls/:id
+
 GET    /workspaces                   POST /workspaces
 PATCH  /workspaces/:id               DELETE /workspaces/:id
 POST   /workspaces/:id/check

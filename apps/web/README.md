@@ -22,7 +22,7 @@ and Postgres ([docs/dev.md](../../docs/dev.md)).
 | Folder | What lives there |
 | --- | --- |
 | `src/api/` | The only layer that talks to the network: `client.ts` (`request()`), `sse.ts` (`subscribeRun()`), `transport.ts` (real vs mock switch), `hooks.ts` (`useSpaceQuery`, `useInvalidateSpace`) and one file per domain |
-| `src/routes/<area>/` | One folder per feature area (`agents`, `auth`, `automations`, `chat`, `market`, `office`, `pages`, `plugins`, `review`, `settings`, `skills`, `team`): screens, area-only components, hooks, CSS, an `index.tsx` exporting `<area>Routes`, and a `DESIGN.md` where present |
+| `src/routes/<area>/` | One folder per feature area (`agents`, `auth`, `automations`, `call`, `chat`, `market`, `office`, `pages`, `plugins`, `review`, `settings`, `skills`, `team`): screens, area-only components, hooks, CSS, an `index.tsx` exporting `<area>Routes`, and a `DESIGN.md` where present |
 | `src/layout/` | The app shell, navigation strip/dock (`places.ts`, `MainDock.tsx`), Settings destinations (`destinations.ts`), run slot meter (`SlotMeter.tsx`) |
 | `src/components/` | Shared app components (`PageScaffold`, `QueryView`, `BackButton` and friends) |
 | `src/lib/` | Shared helpers (viewport media queries, tab title, back navigation) |
