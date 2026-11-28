@@ -300,7 +300,7 @@ steps:
     title: "Docs for round 2: the summary, the call bar, what the talker is told about the screen"
     depends_on: ["fixes-2", "live-check-2"]
     artifacts: ["docs/voice.md", "docs/security.md", "CHANGELOG.md"]
-    status: doing
+    status: done
 
   - id: delegate-approvals
     phase: implement
