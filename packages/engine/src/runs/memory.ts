@@ -4,7 +4,9 @@
 // voice call's talker gets the head of the agent's MEMORY.md, read as a run reads it (`index`), and
 // may read the agent's memory folder and the space's shared folder (`files`, the kernel's
 // `AgentFiles`): every path rule is `@polvo/workspaces`' (memory-files.ts); here the agent's two
-// folders are found, lines are cut and text is redacted.
+// folders are found, lines are cut and text is redacted. A file is redacted whole before any line
+// is cut from it (`redactLines`), so a secret that spans lines, such as a PEM key, is masked
+// whatever lines are asked for.
 import path from "node:path";
 
 import type {
@@ -21,6 +23,7 @@ import type { MemoryChanges, MemoryFilesInput, MemoryFolder, MemoryIndex, Worksp
 
 import type { Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
+import { REDACTED } from "../redact/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import { asEngineError } from "../sessions/errors.js";
 
@@ -71,6 +74,31 @@ export interface EngineMemory {
   /** Read-only access to the agent's memory folder and the space's shared folder, for a voice call. */
   files: AgentFilesService;
 }
+
+/**
+ * `text` redacted whole, with every line break kept: a masked span becomes `[redacted]` followed by
+ * the line breaks it held, so a masked key keeps its line count and line numbers stay true.
+ */
+function redactLines(redactor: Pick<SecretRedactor, "ranges">, text: string): string {
+  const rs = redactor.ranges(text);
+  if (!rs.length) return text;
+  let out = "";
+  let pos = 0;
+  for (const [s, e] of rs) {
+    out += text.slice(pos, s) + REDACTED + "\n".repeat(text.slice(s, e).split("\n").length - 1);
+    pos = e;
+  }
+  return out + text.slice(pos);
+}
+
+/**
+ * A line that is one long base64 or hex run, such as a line of a key's body: no shape matches it
+ * on its own, so a search hit on it is masked whole.
+ */
+const isKeyLikeLine = (line: string): boolean => {
+  const t = line.trim();
+  return /^[A-Za-z0-9+/_=-]{40,}$/.test(t) && /[0-9]/.test(t) && /[A-Za-z]/.test(t);
+};
 
 /** Lines one `files.read` answers when not told. */
 export const FILE_READ_LINES = 200;
@@ -166,7 +194,8 @@ export function createRunMemory(d: {
         throw asEngineError(err, redactor);
       }
       if (!r.ok) return r;
-      const lines = r.text.split("\n");
+      // Redacted whole first: a slice that starts inside a key has no BEGIN line to match.
+      const lines = redactLines(redactor, r.text).split("\n");
       // A last newline ends the last line; it starts no line of its own.
       if (lines.length > 1 && lines.at(-1) === "") lines.pop();
       // Cut at the byte cap: the last line may be partial, so it is left for a read from there.
@@ -178,7 +207,7 @@ export function createRunMemory(d: {
       return {
         ok: true,
         path: redactor.redact(r.path),
-        text: redactor.redact(slice.join("\n")),
+        text: slice.join("\n"),
         fromLine,
         toLine,
         totalLines: r.truncated ? null : lines.length,
@@ -190,7 +219,13 @@ export function createRunMemory(d: {
       const o = await filesOf(space, agentId);
       if (!o) return noAgent(q.path ?? "");
       try {
-        const r = await workspaces.searchMemoryFiles(o, query, q.path ?? "", q.maxHits);
+        // Each hit file is redacted whole, and a key-like line masked, before its lines are cut.
+        const mask = (text: string) =>
+          redactLines(redactor, text)
+            .split("\n")
+            .map((l) => (isKeyLikeLine(l) ? REDACTED : l))
+            .join("\n");
+        const r = await workspaces.searchMemoryFiles(o, query, q.path ?? "", q.maxHits, { mask });
         if (!r.ok) return r;
         return { ...r, hits: r.hits.map((h) => ({ path: redactor.redact(h.path), line: h.line, text: redactor.redact(h.text) })) };
       } catch (err) {

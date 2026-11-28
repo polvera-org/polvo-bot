@@ -207,6 +207,31 @@ describe("memory files, as the host", () => {
     expect(few.ok && few.hits).toHaveLength(3);
   });
 
+  test("search with a mask: the hit's file is masked whole, then the line is taken and cut", async () => {
+    const masked = path.join(dir, "masked");
+    mkdirSync(masked);
+    writeFileSync(path.join(masked, "block.md"), `before\n<<open\nbody one\nbody two\nclose>>\nafter body\n`);
+    writeFileSync(path.join(masked, "long.md"), `${"z".repeat(290)} TOKEN-0123456789abcdef\n`);
+    // A stand-in for the engine's redactor: a span over lines becomes one mark, its line breaks kept.
+    const mask = (t: string) =>
+      t
+        .replace(/<<open[\s\S]*?close>>/g, (m) => `[masked]${"\n".repeat(m.split("\n").length - 1)}`)
+        .replace(/TOKEN-[0-9a-f]+/g, "[masked]");
+    const r = await f.ws.searchMemoryFiles(o, "body", "memory/masked", undefined, { mask });
+    expect(r).toEqual({
+      ok: true,
+      truncated: false,
+      hits: [
+        { path: "memory/masked/block.md", line: 3, text: "" },
+        { path: "memory/masked/block.md", line: 4, text: "" },
+        { path: "memory/masked/block.md", line: 6, text: "after body" },
+      ],
+    });
+    const long = await f.ws.searchMemoryFiles(o, "zzz", "memory/masked", undefined, { mask });
+    expect(long.ok && long.hits[0]!.text).toMatch(/^z{290} \[masked/);
+    expect(JSON.stringify(long)).not.toContain("TOKEN");
+  });
+
   test("a root that does not exist yet: not found, and left out of the roots", async () => {
     const none: MemoryFilesInput = { roots: [{ name: "memory", dir: path.join(f.data, "memory", "space1", "nobody") }], runAs: null };
     expect(await f.ws.listMemoryFiles(none, "memory")).toMatchObject({ ok: false, reason: "not_found" });

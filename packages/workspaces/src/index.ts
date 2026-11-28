@@ -99,6 +99,7 @@ export type {
   MemoryFilesListing,
   MemoryFilesRefusal,
   MemoryFilesRoot,
+  MemorySearchOptions,
 } from "./memory-files.js";
 
 export {

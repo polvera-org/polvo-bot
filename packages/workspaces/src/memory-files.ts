@@ -112,6 +112,17 @@ export interface MemoryFilesHit {
 
 export type MemoryFilesHits = { ok: true; hits: MemoryFilesHit[]; truncated: boolean } | Refused;
 
+export interface MemorySearchOptions {
+  /**
+   * Masks a file's whole text before its hit lines are taken from it (the engine's redactor), so a
+   * secret that spans lines is found whatever line is hit, and before a line is cut, so a cut
+   * cannot leave a token's head unmatched. It must keep every line break. A hit past the part of
+   * the file read (MEMORY_FILE_MAX_BYTES), or in a file that cannot be read again, is masked as a
+   * line of its own.
+   */
+  mask?: (text: string) => string;
+}
+
 /** One entry of a walk, relative to its root. */
 interface Seen {
   rel: string;
@@ -287,6 +298,25 @@ function textOf(buf: Buffer, cut: boolean): string {
 const clipLine = (s: string) =>
   s.length > MEMORY_SEARCH_LINE_CHARS ? `${s.slice(0, MEMORY_SEARCH_LINE_CHARS - 1)}…` : s;
 
+/**
+ * The lines of `file` after `mask` saw its whole text, as the same reader as the search; null when
+ * it cannot be read again or is binary now. A cut last line is left out: it is masked on its own.
+ */
+async function maskedLines(
+  file: string,
+  runAs: RunAs | null,
+  core: WsCore,
+  mask: (text: string) => string,
+): Promise<string[] | null> {
+  const bound = MEMORY_FILE_MAX_BYTES + 1;
+  const buf = runAs ? await headAs(core, file, bound, runAs) : await headDirect(file, bound);
+  if (!buf || isBinary(buf)) return null;
+  const cut = buf.length > MEMORY_FILE_MAX_BYTES;
+  const lines = mask(textOf(cut ? buf.subarray(0, MEMORY_FILE_MAX_BYTES) : buf, cut)).split("\n");
+  if (cut) lines.pop();
+  return lines;
+}
+
 export function createMemoryFiles(core: WsCore) {
   /** The root and walk a parsed path is in, or a refusal; also the root's real directory. */
   async function resolve(
@@ -369,12 +399,14 @@ export function createMemoryFiles(core: WsCore) {
     /**
      * Lines that contain `query` (plain text, any case) in the text files under `rawPath` (empty:
      * every root), each with its path and line number; at most `maxHits` (MEMORY_SEARCH_MAX_HITS).
+     * With `mask`, each hit's line is taken from its file's masked text, then cut.
      */
     async searchMemoryFiles(
       o: MemoryFilesInput,
       query: string,
       rawPath = "",
       maxHits = MEMORY_SEARCH_MAX_HITS,
+      opts: MemorySearchOptions = {},
     ): Promise<MemoryFilesHits> {
       const q = String(query ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, MEMORY_SEARCH_MAX_QUERY);
       const cap = Math.max(1, Math.min(MEMORY_SEARCH_MAX_HITS, Math.floor(maxHits)));
@@ -402,13 +434,28 @@ export function createMemoryFiles(core: WsCore) {
           ? await grepAs(core, dir, place.rel, q, left + 1, o.runAs)
           : await grepDirect(core, dir, place.rel, q, left + 1);
         truncated ||= found.partial;
+        const taken: RawHit[] = [];
         for (const h of found.hits) {
           if (!shown(core, h.rel)) continue;
-          if (hits.length >= cap) {
+          if (hits.length + taken.length >= cap) {
             truncated = true;
             break;
           }
-          hits.push({ path: `${place.root.name}/${h.rel}`, line: h.line, text: clipLine(h.text) });
+          taken.push(h);
+        }
+        // Masked whole, file by file, then cut: a key's body line is masked with its BEGIN line.
+        const masked = new Map<string, string[] | null>();
+        if (opts.mask)
+          for (const rel of new Set(taken.map((h) => h.rel)))
+            masked.set(rel, await maskedLines(path.join(dir, rel), o.runAs, core, opts.mask));
+        for (const h of taken) {
+          const lines = masked.get(h.rel);
+          const line = !opts.mask
+            ? h.text
+            : lines && h.line <= lines.length
+              ? lines[h.line - 1]!.replace(/\r$/, "")
+              : opts.mask(h.text);
+          hits.push({ path: `${place.root.name}/${h.rel}`, line: h.line, text: clipLine(line) });
         }
         if (hits.length >= cap) break;
       }
