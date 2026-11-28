@@ -92,6 +92,8 @@ describe.skipIf(!reachable)("calls contract (web client against the composed ser
         // `ensureAgent` needs the voice address; the voice listener takes any free port.
         POLVO_VOICE_URL: "https://voice.example.test",
         POLVO_VOICE_PORT: "0",
+        // A token needs a fast-model key the agent may use (only looked up, never sent here).
+        POLVO_OPENROUTER_API_KEY: "sk-or-fake-contract-key",
         POLVO_LOG_LEVEL: "debug",
       },
       logDestination: logs,
