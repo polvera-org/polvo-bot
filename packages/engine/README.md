@@ -629,13 +629,17 @@ the API run the call.
   (checked first), the call session checked (a live call of that agent, placed by the user named),
   no approval (what would need one is refused), an audit row per call and spend `voice` against
   the agent. There is no run, so a tool sees no `ctx.run`.
-- **Carried transcripts** (`src/runs/carried.ts`): a run started by a person (owner or channel,
-  not a helper, not untrusted, in a thread) gets the chat's uncarried call transcripts in front of
-  its prompt, oldest first, each cut to `MAX_CARRIED_CALL_CHARS` (12 000) and fenced as a record.
-  Only the host's own card message (`call:<id>:card`) for a call of that chat's agent counts, and
-  the text is the call session's own transcript (`call:<id>:transcript`). The cards are marked
-  carried once the harness accepted the run. In the conversation record a message with a `call`
-  card is one line, not the agent's words.
+- **Carried calls** (`src/runs/carried.ts`): a run started by a person (owner or channel, not a
+  helper, not untrusted, in a thread) gets the chat's uncarried calls in front of its prompt, oldest
+  first, fenced as a record. Each call is its summary (the call session's `summary`, written by the
+  host's fast model at hang-up, cut to `MAX_CALL_SUMMARY_CHARS`, 2 000) with a line giving its
+  date, length and handed-off work and saying the full transcript is in the app. A call with no
+  summary is its transcript, cut to `MAX_CARRIED_CALL_CHARS` (4 000), oldest lines first. Only the
+  host's own card message (`call:<id>:card`) for a call of that chat's agent counts, and what is
+  carried is read from the call session, never the chat message. A call without its transcript
+  message (`call:<id>:transcript`, written last) waits. The cards are marked carried once the
+  harness accepted the run. In the conversation record a message with a `call` card is one line,
+  not the agent's words.
 
 ### Tools (`src/tools/`): the `Tools` key, the MCP proxy, held calls
 

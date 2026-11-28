@@ -260,8 +260,8 @@ export interface RequestInput {
   /** A helper in its caller's folder: the folder's remote is its caller's to set. */
   sharedWorkdir?: boolean;
   /**
-   * Voice calls of the chat not carried to the agent yet (`carried.ts`): their transcripts go in
-   * front of the prompt, in what the harness receives only.
+   * Voice calls of the chat not carried to the agent yet (`carried.ts`): their summaries (else
+   * their capped transcripts) go in front of the prompt, in what the harness receives only.
    */
   carried?: CarriedCalls | null;
   /**
