@@ -27,6 +27,7 @@ import { CallCharacter } from "../src/routes/call/CallCharacter";
 import {
   characterStateOf,
   screenTools,
+  START_CALL,
   statusOf,
   EMPTY_DECK,
   type Deck,
@@ -115,7 +116,7 @@ describe("starting a call", () => {
 
   it("refused: the space has its calls going, in plain words, with a way back and a way to call again", async () => {
     setCallsMock("busy");
-    const app = renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    const app = renderApp(CALL_PATH, { spaceId: SPACE.caci, state: START_CALL });
     const over = await screen.findByTestId("call-over");
     expect(over.dataset.problem).toBe("refused");
     expect(over).toHaveTextContent(/already has 2 calls going/);
@@ -126,7 +127,7 @@ describe("starting a call", () => {
 
   it("refused: a paused agent, without Call again", async () => {
     fakeVoice();
-    renderApp(`/call/${AGENT.museRelease}`, { spaceId: SPACE.muse });
+    renderApp(`/call/${AGENT.museRelease}`, { spaceId: SPACE.muse, state: START_CALL });
     const over = await screen.findByTestId("call-over");
     expect(over).toHaveTextContent(/Release Manager is paused/);
     expect(within(over).queryByRole("button", { name: "Call again" })).toBeNull();
@@ -136,7 +137,7 @@ describe("starting a call", () => {
   it("refused: calls off", async () => {
     fakeVoice();
     setCallsMock("off");
-    renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    renderApp(CALL_PATH, { spaceId: SPACE.caci, state: START_CALL });
     const over = await screen.findByTestId("call-over");
     expect(over.dataset.problem).toBe("refused");
     expect(over).toHaveTextContent(/Calls are off/);
@@ -145,7 +146,7 @@ describe("starting a call", () => {
   it("the token failed: says so, and calling again starts a new call", async () => {
     setCallsMock("token_error");
     const voice = fakeVoice();
-    renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    renderApp(CALL_PATH, { spaceId: SPACE.caci, state: START_CALL });
     const over = await screen.findByTestId("call-over");
     expect(over.dataset.problem).toBe("start_failed");
     expect(over).toHaveTextContent("The call did not start");
@@ -306,7 +307,9 @@ describe("during a call", () => {
     expect(mute).toHaveAttribute("aria-pressed", "false");
     await user().click(mute);
     expect(voice.muted).toEqual([true]);
-    const unmute = screen.getByRole("button", { name: "Unmute your microphone" });
+    // One label; only aria-pressed says it is on.
+    const unmute = screen.getByRole("button", { name: "Mute your microphone" });
+    expect(unmute).toBe(mute);
     expect(unmute).toHaveAttribute("aria-pressed", "true");
     expect(status()).toBe("Muted");
     expect(screen.getByTestId("call-character").dataset.state).toBe("idle");
@@ -323,7 +326,8 @@ describe("during a call", () => {
     expect(mute).toHaveAttribute("aria-pressed", "false");
     await user().click(mute);
     expect(voice.volumes).toEqual([0]);
-    const unmute = screen.getByRole("button", { name: "Unmute Shop Assistant's voice" });
+    const unmute = screen.getByRole("button", { name: "Mute Shop Assistant's voice" });
+    expect(unmute).toBe(mute);
     expect(unmute).toHaveAttribute("aria-pressed", "true");
     // The microphone is not touched, and the call goes on: no hang-up, the voice not left.
     expect(voice.muted).toEqual([]);

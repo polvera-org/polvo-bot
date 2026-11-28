@@ -64,7 +64,7 @@ import { createApp, createVoiceApp } from "./app.js";
 import type { App, CreateAppOptions } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
-import { writeUpLeftCalls } from "./call-write-up.js";
+import { callsLeft, writeUpCalls, type LeftCall } from "./call-write-up.js";
 import { harnessBuildPath } from "./compose/build-path.js";
 import { autoInstallHarnesses, createHarnessProbe, createHarnessServices } from "./compose/harness.js";
 import { dbPluginStore } from "./compose/plugin-store.js";
@@ -158,6 +158,8 @@ export interface Composed {
   buildPath: string[];
   /** Listens on the API port, the pages port and, with POLVO_VOICE_URL, the voice port. Resolves with the bound URLs. */
   start(): Promise<Listening>;
+  /** Settles once the calls a restart cut off are written up: `start` begins it, in the background. */
+  whenLeftCallsWrittenUp(): Promise<void>;
   /** Stops in reverse order. Safe to call twice. */
   stop(): Promise<void>;
 }
@@ -503,11 +505,17 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   const active = (await listSpaces()).map(spaceRefOf);
   await spaces.openAll(active);
   // No voice call outlives the process: a call session still open was cut off by the restart, and
-  // any call the last process did not write up is written up now (`call-write-up.ts`).
+  // ended now; any call the last process did not write up is listed now and written up once the
+  // server listens (`start`), in the background: a summary can take a while (`call-write-up.ts`).
+  const left: LeftCall[] = [];
   for (const space of active)
-    await writeUpLeftCalls(deps, space).catch((err: unknown) =>
-      log.warn({ err, spaceId: space.id }, "could not end or write up the calls a restart cut off"),
+    left.push(
+      ...(await callsLeft(deps, space).catch((err: unknown) => {
+        log.warn({ err, spaceId: space.id }, "could not end or list the calls a restart cut off");
+        return [];
+      })),
     );
+  let leftWrittenUp: Promise<void> = Promise.resolve();
   await pages.reconcile(active);
   automations.start();
 
@@ -571,6 +579,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     pages,
     auth,
     buildPath,
+    whenLeftCallsWrittenUp: () => leftWrittenUp,
     async start() {
       const api = await app.listen({ host: config.host, port: config.port });
       // Before pages: `stop` closes the voice app whether or not `start` got through.
@@ -579,6 +588,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       // Reported, not gating (W3): without the socket only `polvo verify` is lost.
       await opsSocket?.listen().catch((err: unknown) => log.error({ err }, "the ops socket for `polvo verify` did not open"));
       listening = true;
+      leftWrittenUp = writeUpCalls(deps, left.splice(0)).then(
+        () => undefined,
+        (err: unknown) => log.warn({ err }, "could not write up the calls a restart cut off"),
+      );
       autoInstallHarnesses(harnessInstaller, config.harnessAutoInstall ?? [], log);
       const host = config.host.includes(":") ? `[${config.host}]` : config.host;
       return { api, pages: `http://${host}:${pagesPort}`, mcp: mcpUrl, voice };

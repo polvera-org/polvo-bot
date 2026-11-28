@@ -102,11 +102,11 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
   const fastModel = fastModelOf(i.s);
   const [messages, readTools] = await Promise.all([messagesFor(i, items), readToolsOf(i.s, i.call)]);
   const pending = pendingWork(i.call);
-  // Card titles and page names are the owner's text too: masked like the prompt.
-  const screen = screenBlock(i.call.screen);
+  // Card titles and page names are the owner's text too: masked like the prompt, name by name.
   const redactor = i.s.ctx.services.maybe(Redact);
+  const screen = screenBlock(i.call.screen, redactor ? { redact: (t) => redactor.redact(t) } : {});
   const note = turnNote({
-    screen: screen && redactor ? redactor.redact(screen) : screen,
+    screen,
     done: i.call.done,
     finished: pending.work,
     waiting: pending.waiting,

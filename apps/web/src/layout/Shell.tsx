@@ -129,7 +129,8 @@ function Frame() {
       </aside>
       {phone ? <MainDock className="shell__dock" /> : <PlaceStrip className="shell__strip" />}
       {phone ? null : <TopBar contextRef={setBarSlot} />}
-      <main className="shell__stage" id="shell-stage">
+      {/* Focusable from code only: where focus goes when what held it is gone (the call bar). */}
+      <main className="shell__stage" id="shell-stage" tabIndex={-1}>
         <BarSlot.Provider value={phone ? null : barSlot}>
           <Outlet />
         </BarSlot.Provider>

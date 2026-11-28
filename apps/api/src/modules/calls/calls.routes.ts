@@ -186,7 +186,9 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
       deps.log.warn({ err, callId: e.callId }, "calls: the plugin could not settle a call's transcript");
     }
     try {
-      const done = await writeUpCall(deps, e, new Date());
+      // Shutting down: no summary is waited for (the stop has a grace period); the agent gets the
+      // transcript. The next start finds the call written up and adds nothing.
+      const done = await writeUpCall(deps, e, new Date(), { summarise: by !== "shutdown" });
       if (done.kind === "empty") {
         emptied.set(e.callId, e.userId);
         if (emptied.size > EMPTIED_KEPT) emptied.delete(emptied.keys().next().value!);

@@ -1,7 +1,8 @@
 // A restart has no live calls (review-core note 15), and a crash skips the routes' shutdown hook
 // that writes a call up. So the API, when it starts and before any request, ends a call session
-// the last process left open (at its last line) and writes up every call without its transcript
-// message, as a hang-up would (`call-write-up.ts`): the transcript in the call, the card in the
+// the last process left open (at its last line) and lists every call without its transcript
+// message; once it listens it writes them up in the background, as a hang-up would
+// (`call-write-up.ts`): the transcript in the call, the card in the
 // chat the call came from (kept in the session's origin), else the agent's main chat; a call
 // nobody spoke in is deleted. A write-up that failed between its two posts (the card in the chat,
 // then the transcript in the call) is finished too, with the card still posted once. The restart is `stop()` then `startStack()` over the same database
@@ -38,6 +39,7 @@ describe.skipIf(!reachable)("calls across a restart", () => {
   const restart = async () => {
     await stack.stop();
     stack = await startStack({ dbUrl: db.url, dataDir });
+    await stack.composed.whenLeftCallsWrittenUp();
   };
 
   it("writes up what the last process did not: the transcript, the card once in the chat the call came from, an empty call deleted", async () => {

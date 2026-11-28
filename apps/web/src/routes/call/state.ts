@@ -5,6 +5,18 @@ import type { CharacterState } from "@polvo/character";
 
 import type { CallClientTools, CallRefusal } from "../../api";
 
+/**
+ * The navigation state of a press on Call (the chat's Call button): only that starts a call when
+ * the call screen opens. A plain visit to `/call/:agentId` (an address typed, Back or forward, a
+ * reload) shows the Call button instead, so the microphone never opens on its own. The call
+ * screen clears it from the history entry once read: it starts one call, once.
+ */
+export const START_CALL = { startCall: true } as const;
+
+/** Whether a location's state is a press on Call. */
+export const asksToStartCall = (state: unknown): boolean =>
+  typeof state === "object" && state !== null && (state as { startCall?: unknown }).startCall === true;
+
 /** What the call is doing now, as the screen tracks it. */
 export interface CallNow {
   /** The voice is connected. */

@@ -1193,6 +1193,23 @@
   font-size: var(--polvo-text-xs);
   color: var(--polvo-text-muted);
 }
+/* a message sent right after a call, held until the call is written up: its words in ink on one
+   line, then why it waits, muted. */
+.composer__held {
+  display: flex;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.composer__held-text {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--polvo-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer__held-text + span {
+  flex: none;
+}
 /* the microphone while it records: one line under the box, so the box keeps its shape. Sky is
    work in motion (the microphone itself is the kit's sky button then); the words stay ink and
    muted, the time is counted in mono. The dot pulses only while something is recorded. */

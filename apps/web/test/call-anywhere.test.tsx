@@ -6,7 +6,7 @@
 // going, and `useLiveCall()`. No network, no microphone.
 import { ToastProvider } from "@polvo/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ import {
   setMockCallVoice,
 } from "../src/mock/domains/calls";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { Composer, WRITE_UP_WAIT_MS } from "../src/routes/chat/Composer";
 import { MIC_ON_CALL } from "../src/routes/chat/dictation";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import {
@@ -29,9 +30,10 @@ import {
   ends,
   fakeVoice,
   openCall,
+  sent,
 } from "./call-helpers";
 import { user } from "./chat-helpers";
-import { startMockServer } from "./helpers";
+import { renderApp, startMockServer } from "./helpers";
 
 type App = Awaited<ReturnType<typeof openCall>>;
 
@@ -55,6 +57,30 @@ async function callThenLeave(to = "/settings/general", o: { viewport?: "phone" }
   await waitFor(() => expect(bar()).not.toBeNull());
   return { voice, app };
 }
+
+/**
+ * The hang-up's answer waits until `release()`, as it does while Polvo summarises the call: the
+ * request is made (and recorded) at once, its 204 comes later.
+ */
+function holdEnds(app: App): () => void {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const through = app.server.fetch;
+  app.server.fetch = (url, init) =>
+    String(url).includes("/end")
+      ? through(url, init).then(async (res) => {
+          await gate;
+          return res;
+        })
+      : through(url, init);
+  return release;
+}
+
+/** The URLs the app asked for, in order. */
+const urlsOf = (app: App) =>
+  (app.requests.mock.calls as [string, RequestInit | undefined][]).map(([u]) => String(u));
 
 beforeEach(() => {
   setCallsMock("on");
@@ -116,6 +142,9 @@ describe("the call bar", () => {
     expect(within(b).getByTestId("call-bar-status")).toHaveTextContent("Speaking");
 
     const link = within(b).getByTestId("call-bar-link");
+    // Its name stays put: the clock and the notices are not read as part of it.
+    expect(within(b).getByRole("link", { name: "On a call with Shop Assistant: back to the call" })).toBe(link);
+    expect(within(b).getByTestId("call-bar-time")).toHaveAttribute("aria-hidden", "true");
     expect(link.getAttribute("href")).toBe(CALL_PATH);
     await user().click(link);
     await waitFor(() => expect(path(app)).toBe(`/call/${AGENT.caciShop}`));
@@ -134,7 +163,7 @@ describe("the call bar", () => {
     ]);
     await user().click(controls.getByRole("button", { name: "Mute your microphone" }));
     expect(voice.muted).toEqual([true]);
-    expect(controls.getByRole("button", { name: "Unmute your microphone" })).toHaveAttribute(
+    expect(controls.getByRole("button", { name: "Mute your microphone" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -144,11 +173,11 @@ describe("the call bar", () => {
 
     // The screen shows the same: both pressed.
     await go(app, CALL_PATH);
-    expect(screen.getByRole("button", { name: "Unmute your microphone" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Mute your microphone" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(screen.getByRole("button", { name: "Unmute Shop Assistant's voice" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Mute Shop Assistant's voice" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -262,10 +291,12 @@ describe("the microphone is let go on every way out", () => {
     expect(bar()).toBeNull();
   });
 
-  it("hang-up from the bar", async () => {
+  it("hang-up from the bar; focus lands on the main region, not the page's body", async () => {
     const { voice } = await callThenLeave();
     await user().click(within(screen.getByTestId("call-bar")).getByRole("button", { name: "Hang up" }));
     expect(voice.ended).toBe(1);
+    await waitFor(() => expect(bar()).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("main"));
   });
 
   it("switching space: the call ends first, its hang-up still in its own space", async () => {
@@ -278,6 +309,19 @@ describe("the microphone is let go on every way out", () => {
     expect(headers["x-space-id"]).toBe(SPACE.caci);
     await waitFor(() => expect(bar()).toBeNull());
   });
+
+  it("signing out waits at most 2 s for the call's write-up", async () => {
+    const { voice, app } = await callThenLeave("/settings/about");
+    // Polvo never answers the hang-up here.
+    holdEnds(app);
+    await user().click(await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(path(app)).toBe("/sign-in"), { timeout: 4_000 });
+    expect(voice.ended).toBe(1);
+    const urls = urlsOf(app);
+    const end = urls.findIndex((u) => u.includes(`/calls/${voice.start!.callId}/end`));
+    expect(end).toBeGreaterThanOrEqual(0);
+    expect(urls.findIndex((u) => u.includes("/auth/sign-out"))).toBeGreaterThan(end);
+  }, 10_000);
 
   it("signing out: the call ends before the session does", async () => {
     const { voice, app } = await callThenLeave("/settings/about");
@@ -301,6 +345,116 @@ describe("the composer's microphone while a call is going", () => {
     await user().click(mic);
     expect(await screen.findByText(MIC_ON_CALL)).toBeInTheDocument();
     expect(screen.queryByTestId("recording")).toBeNull();
+  });
+});
+
+describe("a message sent while the call is written up", () => {
+  it("waits in the call's chat until Polvo has the hang-up, then goes; typing goes on", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    act(() => voice.start!.events.onLine("owner", "Check the invoices, please."));
+    const release = holdEnds(app);
+    await user().click(screen.getByRole("button", { name: "Hang up" }));
+    await waitFor(() => expect(path(app)).toBe(`/chat/${THREAD}`));
+
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await user().type(box, "Go ahead with what we said.");
+    await user().click(screen.getByRole("button", { name: "Send" }));
+    const held = await screen.findByTestId("writing-up");
+    expect(held).toHaveTextContent("Go ahead with what we said.");
+    expect(held).toHaveTextContent("Writing up the call…");
+    await user().type(box, "And");
+    expect(box).toHaveValue("And");
+    expect(sent(app.requests, "POST", `/threads/${THREAD}/messages`)).toEqual([]);
+
+    await act(async () => {
+      release();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(sent(app.requests, "POST", `/threads/${THREAD}/messages`)).toHaveLength(1));
+    expect(screen.queryByTestId("writing-up")).toBeNull();
+    const urls = urlsOf(app);
+    expect(urls.findIndex((u) => u.includes(`/threads/${THREAD}/messages`))).toBeGreaterThan(
+      urls.findIndex((u) => u.includes("/end")),
+    );
+  });
+
+  it("waits at most WRITE_UP_WAIT_MS, then sends anyway", async () => {
+    vi.useFakeTimers();
+    try {
+      const onSend = vi.fn(() => Promise.resolve());
+      /** Time passes, and the promises it settles run. */
+      const pass = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+          for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        });
+      render(
+        <ToastProvider>
+          <Composer
+            threadId={THREAD}
+            agentName="Shop Assistant"
+            running={false}
+            commands={{
+              running: false,
+              hasChanges: false,
+              hasKept: false,
+              canOpenPr: false,
+              hasConversation: false,
+              hasHistory: false,
+            }}
+            onSend={onSend}
+            onCommand={vi.fn()}
+            onStop={vi.fn()}
+            upload={() => Promise.reject(new Error("not in this test"))}
+            onUploadError={vi.fn()}
+            voice={{ status: null, transcribe: () => Promise.resolve(""), openSettings: vi.fn() }}
+            writingUp={new Promise<void>(() => undefined)}
+          />
+        </ToastProvider>,
+      );
+      fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+        target: { value: "Go ahead." },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await pass(WRITE_UP_WAIT_MS - 1);
+      expect(onSend).not.toHaveBeenCalled();
+      expect(screen.getByTestId("writing-up")).toHaveTextContent("Writing up the call…");
+      await pass(1);
+      expect(onSend).toHaveBeenCalledWith("Go ahead.", []);
+      expect(screen.queryByTestId("writing-up")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("the call screen reached without a press on Call", () => {
+  it("by its address: the agent and a Call button, nothing started until it is pressed", async () => {
+    const voice = fakeVoice();
+    renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    const idle = await screen.findByTestId("call-idle");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Call with Shop Assistant" }),
+    ).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(voice.joins).toBe(0);
+    await user().click(within(idle).getByRole("button", { name: "Call" }));
+    await waitFor(() => expect(voice.joins).toBe(1));
+  });
+
+  it("by Back, after the call ended from the bar: the Call button, no new call", async () => {
+    const { voice, app } = await callThenLeave();
+    await user().click(within(screen.getByTestId("call-bar")).getByRole("button", { name: "Hang up" }));
+    await waitFor(() => expect(bar()).toBeNull());
+    await act(async () => {
+      await app.router.navigate(-1);
+    });
+    expect(await screen.findByTestId("call-idle")).toBeInTheDocument();
+    expect(path(app)).toBe(`/call/${AGENT.caciShop}`);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(voice.joins).toBe(1);
   });
 });
 

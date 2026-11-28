@@ -3,6 +3,7 @@ import { Icon, IconButton } from "@polvo/ui";
 import { useNavigate } from "react-router";
 
 import { useCallsOn } from "../../api";
+import { START_CALL } from "./state";
 
 /**
  * The chat header's Call button: there only while calls are on in the space (the dictation answer
@@ -32,7 +33,11 @@ export function CallButton({
       icon={<Icon icon={PhoneIcon} />}
       aria-label={`Call ${agentName}`}
       data-testid="call-button"
-      onClick={() => void navigate(`/call/${agentId}?thread=${encodeURIComponent(threadId)}`)}
+      onClick={() =>
+        void navigate(`/call/${agentId}?thread=${encodeURIComponent(threadId)}`, {
+          state: START_CALL,
+        })
+      }
     />
   );
 }

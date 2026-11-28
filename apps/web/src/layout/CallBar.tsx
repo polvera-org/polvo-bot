@@ -27,6 +27,14 @@ export function useCallBarShown(): boolean {
   return useIsOnCall() && !onCallScreen;
 }
 
+/**
+ * After Hang up in the bar, which goes with the call: focus lands on the main region, not on the
+ * page's body.
+ */
+function focusMain() {
+  document.getElementById("shell-stage")?.focus();
+}
+
 /** The time on the call, from the moment the voice connected, read again every second. */
 function useElapsed(since: number | null): string | null {
   const [now, setNow] = useState(() => Date.now());
@@ -63,7 +71,14 @@ function Bar({ session, place }: { session: LiveSession; place: "side" | "top" }
       data-testid="call-bar"
       data-asks={asks || undefined}
     >
-      <a className="call-bar__link" href={href} onClick={onClick} data-testid="call-bar-link">
+      {/* A name of its own: the ticking clock and the notices are not part of it. */}
+      <a
+        className="call-bar__link"
+        href={href}
+        onClick={onClick}
+        aria-label={`On a call with ${name}: back to the call`}
+        data-testid="call-bar-link"
+      >
         <AgentAvatar
           className="call-bar__avatar"
           seed={seed}
@@ -79,7 +94,7 @@ function Bar({ session, place }: { session: LiveSession; place: "side" | "top" }
               {status}
             </span>
             {elapsed ? (
-              <span className="call-bar__time" data-testid="call-bar-time">
+              <span className="call-bar__time" aria-hidden="true" data-testid="call-bar-time">
                 {elapsed}
               </span>
             ) : null}
@@ -99,7 +114,10 @@ function Bar({ session, place }: { session: LiveSession; place: "side" | "top" }
           className="call-bar__hang-up"
           icon={<Icon icon={PhoneDisconnectIcon} />}
           aria-label="Hang up"
-          onClick={() => void call.hangUp()}
+          onClick={() => {
+            void call.hangUp();
+            focusMain();
+          }}
         />
       </div>
     </section>
