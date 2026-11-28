@@ -111,6 +111,41 @@ describe("the row", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 
+  it("closed, its line is cut to one line; open, it shows whole (jsdom lays nothing out: the mark)", () => {
+    render(<Row />);
+    const words = screen.getByText("Reading Home.tsx");
+    expect(words).toHaveClass("helper-row__words");
+    expect(words).not.toHaveAttribute("data-full");
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByText("Reading Home.tsx")).toHaveAttribute("data-full");
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByText("Reading Home.tsx")).not.toHaveAttribute("data-full");
+  });
+
+  it("with nothing to open it is a still row: the same line, no button, no caret, no run", () => {
+    render(
+      <MemoryRouter>
+        <HelperRow
+          look={{ name: "Polvo", seed: "otto-lead" }}
+          state="working"
+          line="Check open invoices"
+          open
+          href="/chat/t/work/s"
+        >
+          <p>The run</p>
+        </HelperRow>
+      </MemoryRouter>,
+    );
+    const row = screen.getByTestId("helper-row");
+    expect(row.querySelector(".polvo-agent-avatar")).not.toBeNull();
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(row.querySelector(".helper-row__caret")).toBeNull();
+    expect(within(row).getByRole("group")).toHaveAccessibleName("Polvo, Working: Check open invoices.");
+    expect(row).not.toHaveAttribute("data-open");
+    expect(screen.queryByText("The run")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
   it("says each state in words in its name; no Open without a place to open", () => {
     render(<Row state="failed" href={null} />);
     const toggle = screen.getByRole("button");
