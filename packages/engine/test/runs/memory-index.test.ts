@@ -938,4 +938,35 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect(JSON.stringify(cut)).not.toContain("ghp_");
     expect(JSON.stringify(cut)).not.toContain("FAKE0TEST");
   });
+
+  it("engine.memory.files: a read masks 3 or more key-like lines in a row, never one or two (talker files re-check)", async () => {
+    const agent = await t.agent({ name: "Runs" });
+    const files = t.engine.memory.files;
+    // Obviously fake key material, made here: base64 of a plain sentence, numbered; fake hex hashes.
+    const body = Array.from(
+      { length: 4 },
+      (_, n) => `${Buffer.from(`not a real key, test line ${n} `.padEnd(45, "x")).toString("base64")}${String(n).padStart(4, "0")}`,
+    );
+    const hash = (n: number) => `${"0f1e2d3c".repeat(7)}${n}`;
+    keep(agent, {
+      // A key's body with no BEGIN line: lines 3-6.
+      "notes/body.md": `note 1\nnote 2\n${body.join("\n")}\nnote 7\n`,
+      "notes/hashes.md": ["one", hash(1), "two", hash(2), hash(3), "three", hash(4), hash(5), hash(6), "end"].join("\n"),
+    });
+    const leaks = (text: string) => body.some((b) => text.includes(b.slice(0, 16)) || text.includes(b.slice(-20)));
+    const R = "[redacted]";
+
+    // Read across the boundary: each slice holds part of the run, found on the whole file.
+    const head = await files.read(t.space, agent.id, "memory/notes/body.md", { fromLine: 1, maxLines: 3 });
+    const tail = await files.read(t.space, agent.id, "memory/notes/body.md", { fromLine: 5, maxLines: 3 });
+    expect(head).toMatchObject({ ok: true, text: `note 1\nnote 2\n${R}`, toLine: 3, totalLines: 7 });
+    expect(tail).toMatchObject({ ok: true, text: `${R}\n${R}\nnote 7`, fromLine: 5, toLine: 7 });
+    expect(leaks(JSON.stringify([head, tail]))).toBe(false);
+
+    // One hash line stays, two in a row stay, three in a row are masked; line counts are kept.
+    const hashes = await files.read(t.space, agent.id, "memory/notes/hashes.md");
+    if (!hashes.ok) throw new Error(hashes.reason);
+    expect(hashes.text.split("\n")).toEqual(["one", hash(1), "two", hash(2), hash(3), "three", R, R, R, "end"]);
+    expect(hashes.totalLines).toBe(10);
+  });
 });

@@ -93,12 +93,31 @@ function redactLines(redactor: Pick<SecretRedactor, "ranges">, text: string): st
 
 /**
  * A line that is one long base64 or hex run, such as a line of a key's body: no shape matches it
- * on its own, so a search hit on it is masked whole.
+ * on its own, so a search hit on it is masked whole, and a read masks a run of them (`maskKeyRuns`).
  */
 const isKeyLikeLine = (line: string): boolean => {
   const t = line.trim();
   return /^[A-Za-z0-9+/_=-]{40,}$/.test(t) && /[0-9]/.test(t) && /[A-Za-z]/.test(t);
 };
+
+/** Key-like lines in a row that `files.read` takes for a key's body and masks. */
+const KEY_RUN_LINES = 3;
+
+/**
+ * `lines` with every run of KEY_RUN_LINES or more key-like lines in a row masked line by line, so a
+ * key's body without its BEGIN line is masked and line counts are kept; one or two such lines (a
+ * hash, a commit id, one encoded value) stay readable.
+ */
+function maskKeyRuns(lines: string[]): string[] {
+  const out = [...lines];
+  let start = 0;
+  for (let i = 0; i <= lines.length; i++) {
+    if (i < lines.length && isKeyLikeLine(lines[i]!)) continue;
+    if (i - start >= KEY_RUN_LINES) out.fill(REDACTED, start, i);
+    start = i + 1;
+  }
+  return out;
+}
 
 /** Lines one `files.read` answers when not told. */
 export const FILE_READ_LINES = 200;
@@ -194,8 +213,9 @@ export function createRunMemory(d: {
         throw asEngineError(err, redactor);
       }
       if (!r.ok) return r;
-      // Redacted whole first: a slice that starts inside a key has no BEGIN line to match.
-      const lines = redactLines(redactor, r.text).split("\n");
+      // Redacted whole first: a slice that starts inside a key has no BEGIN line to match. A key's
+      // body with no BEGIN line is found as a run of key-like lines, on the whole file too.
+      const lines = maskKeyRuns(redactLines(redactor, r.text).split("\n"));
       // A last newline ends the last line; it starts no line of its own.
       if (lines.length > 1 && lines.at(-1) === "") lines.pop();
       // Cut at the byte cap: the last line may be partial, so it is left for a read from there.
