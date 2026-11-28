@@ -48,6 +48,8 @@ export {
 } from "./lines.js";
 export { DEFAULT_MODEL, modelSettings, type ModelSettings } from "./model.js";
 export {
+  MAX_NOTE_AGENT_NAME,
+  MAX_NOTE_TITLE,
   MAX_SCREEN_BLOCK_CHARS,
   VOICE_RULES,
   delegateWaitingLine,

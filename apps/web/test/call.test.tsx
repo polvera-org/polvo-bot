@@ -661,6 +661,42 @@ describe("who the call's work was handed on to", () => {
   });
 });
 
+describe("the hand-offs' run feeds", () => {
+  it("the hang-up closes every one of them", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    // Every run feed the screen opens, and whether it was closed.
+    const feeds: { url: string; closed: boolean }[] = [];
+    const open = app.server.openEventSource.bind(app.server);
+    vi.spyOn(app.server, "openEventSource").mockImplementation((url) => {
+      const source = open(url);
+      if (!url.includes("/runs/")) return source;
+      const feed = { url, closed: false };
+      feeds.push(feed);
+      const close = source.close.bind(source);
+      source.close = () => {
+        feed.closed = true;
+        close();
+      };
+      return source;
+    });
+    await connect(voice);
+    const callId = voice.start!.callId;
+    act(() => {
+      const first = startMockCallTask(callId, "Check open invoices")!;
+      const second = startMockCallTask(callId, "Count the stock")!;
+      delegateInMockCallTask(callId, first, MOCK_DELEGATION_TASK, AGENT.caciStock);
+      delegateInMockCallTask(callId, second, "Count the unread mail.", AGENT.caciStock);
+    });
+    await waitFor(() => expect(screen.queryAllByTestId("call-delegate")).toHaveLength(2));
+    expect(feeds.filter((f) => !f.closed)).toHaveLength(2);
+
+    await user().click(screen.getByRole("button", { name: "Hang up" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chat/${THREAD}`));
+    expect(feeds.filter((f) => !f.closed)).toEqual([]);
+  });
+});
+
 describe("an approval waiting on the call screen", () => {
   const live = () => screen.getByTestId("call-live");
 
