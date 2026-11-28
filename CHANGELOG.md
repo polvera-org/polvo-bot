@@ -16,13 +16,17 @@
   `FastModel` service on your OpenRouter key) answers, puts pages and links on screen, looks things
   up with the agent's `read` tools, and hands real work to the agent's own harness (`ask_agent`) as
   a run under the call. Approvals from that work show on the call screen. Hang-up posts the
-  transcript in the chat as a call card, and the agent reads it with your next message there.
+  transcript in the chat as a call card with a short summary of the call written by the fast
+  model, and the agent reads the summary (not the transcript) with your next message there. A
+  call too short to summarise, or whose summary could not be written, carries its transcript, cut
+  to 4,000 characters.
   A **Calls with <agent>** list in the chat's menu; deleting a call. `/api/calls` routes.
   This is the one place Polvo runs a model turn itself.
 - **Setup:** API key, **Set up** (a voice key Polvo makes and stores on ElevenLabs as a workspace
   secret; Polvo keeps only its hash), **Check**, then **Calls on**. **Regenerate key** revokes the
   old key; switching the plugin off only pauses it.
-- **What it costs:** fast-model turns and lookups are spend of kind `voice` in the agent's week.
+- **What it costs:** fast-model turns, lookups and call summaries are spend of kind `voice` in the
+  agent's week.
   ElevenLabs' own minutes are not recorded.
 - **Each agent's voice and look:** "Its voice and look" in the agent editor: an ElevenLabs voice,
   and **Drawn as** Polvo or **Portrait**, a dithered 3D bust loaded only when used. Lists and chats

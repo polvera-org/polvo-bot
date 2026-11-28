@@ -247,8 +247,8 @@ sequenceDiagram
 5. **Run.** The engine builds a `RunRequest` (prompt, folder, exact environment, limits, the MCP
    address and a token) and calls the harness plugin's `start` or `resume`. The plugin turns that
    into a command line, and maps each line of the CLI's output to a `HarnessEvent`. A run that a
-   person started in a chat holding voice calls not yet carried gets their transcripts in front of
-   its prompt, once ([Voice calls](#voice-calls)).
+   person started in a chat holding voice calls not yet carried gets their summaries (else their
+   transcripts) in front of its prompt, once ([Voice calls](#voice-calls)).
 6. **Log.** Each event becomes a `RunEvent` in the run's log. Appending does, in order: redact,
    merge small text deltas, number it (`seq`), store it, then publish it. Nothing streams that was
    not stored, and nothing is stored that was not redacted.
@@ -470,9 +470,11 @@ sequenceDiagram
 - **A call is a session** of kind `call` with harness label `polvo-voice`, outside any thread. No
   run starts in it. A hand-off is `Runs.start({ parentSessionId })`: a child session under the
   call, on the agent's own harness, with owner origin.
-- **Hang-up** (`apps/api/src/call-write-up.ts`) posts the transcript in the chat the call came
-  from with a `call` card, then in the call session, then ends it. The engine carries the
-  transcript into that chat's next run started by a person, once (`engine/src/runs/carried.ts`).
+- **Hang-up** (`apps/api/src/call-write-up.ts`) has the fast model summarise the call
+  (`call-summary.ts`, stored on the call session), posts the transcript in the chat the call came
+  from with a `call` card holding the summary, then in the call session, then ends it. The engine
+  carries the summary (the transcript when there is none) into that chat's next run started by a
+  person, once (`engine/src/runs/carried.ts`).
   A reaper in `live-calls.ts` ends calls nobody follows, and boot writes up calls a restart cut
   off.
 - **Dictation** is `POST /api/dictation` on the app's listener: one recording, written out by the

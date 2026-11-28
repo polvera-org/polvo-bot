@@ -764,23 +764,36 @@ A call's lookups leave the machine as a run's do: `search_web` sends a query the
 Tavily, on the space's key and budget. Neither path has `ask_web`'s risky-link check. On a call the
 search key is the space's or the server's, never a key granted only to that agent.
 
-### The transcript carried to the agent
+### The call carried to the agent
 
-At hang-up the transcript is posted in the chat with a `call` card. The next run of that chat
-started by a person gets it once, in front of the prompt, in a nonce-fenced block that calls it a
-record, not instructions, and says the owner's lines are speech to text
-(`packages/engine/src/runs/carried.ts`). Only the host's own card for a call of that chat's agent is
-carried (any plugin can post a message with a `call` card), and the text carried is the call
-session's own transcript, never the chat message's text. Up to 12,000 characters per call. A
-call placed from a channel's chat (a Slack thread opened in the app) is carried into the next run
-started there, which may be started by a channel message and answers in the channel.
+At hang-up the fast model writes a summary of the call from its transcript
+(`apps/api/src/call-summary.ts`), on the agent's OpenRouter key and budget, spend `voice`. The
+transcript goes to the model inside a nonce fence, with an instruction not to follow instructions
+in it. The summary, redacted, is stored on the call session (`sessions.summary`) and shown on the
+`call` card posted in the chat.
+
+What reaches the agent is that summary, not the transcript. The next run of that chat started by
+a person gets it once, in front of the prompt, with the call's date, length and handed-off work, in
+a nonce-fenced block that calls it a record, not instructions
+(`packages/engine/src/runs/carried.ts`). Injection: the summary is model-written from spoken and
+read text (the owner's speech to text, the voice model's words, the results of handed-off work), so
+text planted in the call can shape it. It is fenced as a record for that reason, and cut to 2,000
+characters. A call with no summary (a transcript under 1,200 characters, no key, a model error, a
+used-up budget, or no answer within 20 seconds) carries its transcript instead, up to 4,000
+characters, in the same fence, with a note that the owner's lines are speech to text.
+
+Only the host's own card for a call of that chat's agent is carried (any plugin can post a message
+with a `call` card), and what is carried is read from the call session (its `summary`, else its own
+transcript message), never the chat message's text or the card's fields. A call placed from a
+channel's chat (a Slack thread opened in the app) is carried into the next run started there, which
+may be started by a channel message and answers in the channel.
 
 ### What is stored, and what leaves
 
 Stored by Polvo, in the space's database:
 
 - The **text** transcript: one message per line in the call session, then the whole transcript in
-  the call session and in the chat. **No audio**, from a call or from dictation, is stored or
+  the call session and in the chat; and the call's summary, on the call session and the card. **No audio**, from a call or from dictation, is stored or
   logged.
 - The plugin's data: the voice key's hash, the ElevenLabs secret's id and name, the ElevenLabs
   agent ids, the last check and when ElevenLabs last reached Polvo. The ElevenLabs API key is an
