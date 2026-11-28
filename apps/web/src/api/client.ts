@@ -165,21 +165,21 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       parsed = undefined;
     }
   }
-  if (!res.ok) {
-    // No error body at all from a 5xx: the dev proxy (or a gateway) answered for an API that is
-    // down or restarting. Say so, rather than "request failed".
-    if (parsed === undefined && UNREACHABLE.has(res.status))
-      throw notify(new ApiError(res.status, "network_error", "Cannot reach the server"), path);
-    const err = parseErrorBody(res.status, parsed);
-    const retryAfterS = retryAfterOf(res);
-    throw notify(
-      retryAfterS === undefined
-        ? err
-        : new ApiError(err.status, err.code, err.message, err.details, { retryAfterS }),
-      path,
-    );
-  }
+  if (!res.ok) throw notify(failureOf(res, parsed), path);
   return parsed as T;
+}
+
+/** The error a failed response stands for, with the server's `retry-after` when it sent one. */
+function failureOf(res: Response, parsed: unknown): ApiError {
+  // No error body at all from a 5xx: the dev proxy (or a gateway) answered for an API that is
+  // down or restarting. Say so, rather than "request failed".
+  if (parsed === undefined && UNREACHABLE.has(res.status))
+    return new ApiError(res.status, "network_error", "Cannot reach the server");
+  const err = parseErrorBody(res.status, parsed);
+  const retryAfterS = retryAfterOf(res);
+  return retryAfterS === undefined
+    ? err
+    : new ApiError(err.status, err.code, err.message, err.details, { retryAfterS });
 }
 
 function notify(err: ApiError, path: string): ApiError {
