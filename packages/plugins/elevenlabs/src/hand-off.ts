@@ -29,7 +29,9 @@
 //     not name it. The run is cancelled through the host's `Runs.cancel`, as the app's Stop does,
 //     with reason `user`; the engine stops whatever the run delegated to first (the delegation
 //     extension's `onRunEnding`, reason `parent`) and cancels the approvals it waited on. Work
-//     stopped is "stopped" on the call screen and never news: the talker said so already.
+//     stopped is "stopped" on the call screen and never news: the talker said so already. Work
+//     that finished before the stop took hold was not stopped: the talker hears it had finished,
+//     and its result is news as usual.
 //   - The call's end stops what is still running (`stopCallWork`, from `retireCall`), whichever
 //     way the call ended, with reason `parent`: the call session is the run's parent. The hang-up
 //     waits for that at most STOP_AT_END_MS, and a stop that fails is logged; finished work is not
@@ -218,8 +220,10 @@ async function settle(state: PluginState, s: Scope, runId: string, timeoutMs: nu
   state.runs.delete(runId);
   // Hung up already: the task stays as the hang-up saw it; the Calls list reads the run itself.
   if (entry.call.ended) return;
-  // Stopped (asked for, or cancelled from elsewhere, such as its Stop in the app): never news.
-  if (entry.stopping || o.state === "cancelled") {
+  // Stopped (asked for, or cancelled from elsewhere, such as its Stop in the app): never news. The
+  // outcome decides, not the stop asked for: a run that finished while it was being stopped did
+  // its work, and its result is news like any other.
+  if (o.state === "cancelled") {
     reportTask(entry.call, { id: runId, title: entry.title, state: "stopped", result: STOPPED_RESULT, delivered: true });
     return;
   }
@@ -230,6 +234,8 @@ async function settle(state: PluginState, s: Scope, runId: string, timeoutMs: nu
     title: entry.title,
     state: ok ? "done" : "failed",
     result: clipResult(said || (ok ? "" : failureOf(o))),
+    // A stop reported a moment ago marked it told; this result is not.
+    delivered: false,
   });
 }
 
@@ -274,6 +280,17 @@ function taskNamed(tasks: readonly CallTask[], asked: string): CallTask | undefi
   return part.length === 1 ? part[0] : undefined;
 }
 
+/** Whether a hand-off's run has ended other than cancelled. Unreadable counts as not ended. */
+async function finishedUnstopped(entry: HandOffRun, runId: string): Promise<boolean> {
+  try {
+    const o = await entry.runs.wait(entry.call.space, runId, { timeoutMs: 0 });
+    return !!o && isTerminalRunState(o.state) && o.state !== "cancelled";
+  } catch (err) {
+    entry.log.debug({ err, runId }, "elevenlabs: a hand-off's state could not be read after stopping it");
+    return false;
+  }
+}
+
 /** `stop_work`: stops one hand-off of the call, the one named or the only one running. */
 export function createStopWork(state: PluginState): StopWork {
   return async (ref, req) => {
@@ -300,6 +317,9 @@ export function createStopWork(state: PluginState): StopWork {
       entry.log.debug({ err, runId: task.id }, "elevenlabs: a hand-off's state could not be read before stopping it");
     }
     if (!(await askToStop(entry, task.id, "user", STOP_WORK_WAIT_MS))) return notStoppedLine(task.title);
+    // `cancel` changes nothing for a run that has ended or is ending: one that finished on its own
+    // meanwhile is not stopped, and its result is reported as usual (`settle`).
+    if (await finishedUnstopped(entry, task.id)) return alreadyLine({ title: task.title, state: "done" });
     call.done.push(`stopped "${oneLine(task.title)}" with stop_work`);
     reportTask(call, { id: task.id, title: task.title, state: "stopped", result: STOPPED_RESULT, delivered: true });
     return stoppedLine(task.title);

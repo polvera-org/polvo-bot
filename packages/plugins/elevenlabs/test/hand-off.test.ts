@@ -24,6 +24,7 @@ import {
   NOTHING_RUNNING_LINE,
   STOP_AT_END_MS,
   STOP_WORK,
+  STOP_WORK_WAIT_MS,
   TALKER_TOOLS,
   TOO_MANY_LINE,
   TOO_MANY_RUNNING_LINE,
@@ -650,6 +651,52 @@ describe("stop_work", () => {
     await talk.say("Stop everything.");
     expect(toolResults(fake, 5).at(-1)).toBe(NOTHING_RUNNING_LINE);
     expect(runs.cancelled).toEqual([]);
+  });
+
+  it("work that finishes while the stop is asked: the model hears it had finished, and its result is news", async () => {
+    // The engine was already ending the run: `cancel` changes nothing and returns once it is done.
+    const { fake, talk, ids, events, runs } = await started(["Email the bank"], (r) => {
+      vi.spyOn(r, "cancel").mockImplementationOnce((_space, runId, reason) => {
+        r.cancelled.push({ runId, reason });
+        r.finish(runId, { summary: "Sent the email." });
+        return Promise.resolve();
+      });
+    });
+    fake.push(stop(), { text: "It had already finished." });
+    await talk.say("Never mind, stop that.");
+    expect(runs.cancelled).toEqual([{ runId: ids[0], reason: "user" }]);
+    expect(toolResults(fake, 3).at(-1)).toBe(alreadyLine({ title: "Email the bank", state: "done" }));
+    await vi.waitFor(() => expect(events).toContainEqual({ type: "task", id: ids[0], state: "done", title: "Email the bank" }));
+    expect(events.filter((e) => e.type === "task" && e.state === "stopped")).toEqual([]);
+
+    fake.push({ text: "The email went out." });
+    await talk.say("So what happened?");
+    const note = lastNote(fake, 4);
+    expect(note).toContain("Work you handed off has finished: Email the bank");
+    expect(note).toContain("Sent the email.");
+    expect(note).not.toContain("with stop_work");
+  });
+
+  it("work that finishes after the stop was answered: the screen shows done and the result is news", async () => {
+    // The stop took longer than the spoken turn waits; the run then finished on its own.
+    const { fake, talk, ids, events, runs } = await started(["Email the bank"], (r) => {
+      vi.spyOn(r, "cancel").mockImplementationOnce(() => new Promise<void>(() => undefined));
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fake.push(stop(), { text: "Stopped." });
+      const said = talk.say("Never mind, stop that.");
+      await vi.advanceTimersByTimeAsync(STOP_WORK_WAIT_MS + 100);
+      await said;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(toolResults(fake, 3).at(-1)).toBe(stoppedLine("Email the bank"));
+    runs.finish(ids[0]!, { summary: "Sent the email." });
+    await vi.waitFor(() => expect(events.filter((e) => e.type === "task").at(-1)).toEqual({ type: "task", id: ids[0], state: "done", title: "Email the bank" }));
+    fake.push({ text: "Actually, the email went out." });
+    await talk.say("So it is stopped?");
+    expect(lastNote(fake, 4)).toContain("Sent the email.");
   });
 
   it("an engine that refuses the stop: the model hears it is still running, and it stays running", async () => {
