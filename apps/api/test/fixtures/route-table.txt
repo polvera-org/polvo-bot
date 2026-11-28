@@ -186,4 +186,5 @@ POST /api/threads/:id/read private space -
 POST /api/threads/:id/reset private space -
 POST /api/workspaces private space -
 POST /api/workspaces/:id/check private space -
+PUT /api/calls/:id/screen private space -
 PUT /api/team/edges private space -

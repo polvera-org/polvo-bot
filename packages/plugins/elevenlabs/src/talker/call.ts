@@ -1,8 +1,9 @@
 // What the talker keeps on a live call, in memory: the agent and its prompt parts, work handed off
 // (each a run in a child session of the call) and its results, approvals that work waits on, what
 // the agent did that the transcript does not show, the turn in flight, the page's event listeners,
-// and how far the transcript is written (`transcript.ts`; the lines themselves go to the call
-// session).
+// how far the transcript is written (`transcript.ts`; the lines themselves go to the call
+// session), and the web app's latest report of what is on the owner's screen (cleared when the
+// call ends).
 //
 // Two rules from the voice calls plan §6 live here:
 //   - The same turn twice. ElevenLabs retries a turn whose first words are late, with the same
@@ -14,7 +15,7 @@
 //     An approval the work waits on is pending the same way, until a reply that said so completes.
 import { sha256Hex } from "@polvo/base/node";
 import type { FastModelTool, SpaceRef } from "@polvo/kernel";
-import type { CallEvent, CallTaskState } from "@polvo/shared";
+import type { CallEvent, CallScreen, CallTaskState } from "@polvo/shared";
 
 import type { LiveCall, VoiceAgent } from "../scope.js";
 import type { FinishedWork } from "./prompt.js";
@@ -79,6 +80,12 @@ export interface CallState {
   lastTurnKey: string | null;
   listeners: Set<Queue<CallEvent>>;
   transcript: TranscriptState;
+  /**
+   * What the web app last said is on the owner's screen (`PUT /api/calls/:id/screen`). Null until
+   * it reports, and again once the call ends. The plugin keeps no record of its own of the cards:
+   * the screen tools run in the page, so the page's report is the only truth.
+   */
+  screen: CallScreen | null;
   ended: boolean;
 }
 
@@ -99,6 +106,7 @@ export function createCallState(space: SpaceRef, live: LiveCall): CallState {
     lastTurnKey: null,
     listeners: new Set(),
     transcript: createTranscript(),
+    screen: null,
     ended: false,
   };
 }
@@ -247,8 +255,18 @@ export function markDelivered(call: CallState, p: Pick<Pending, "ids" | "approva
   }
 }
 
-/** The call is over: the turn in flight stops, and every listener hears `ended` and is closed. */
+/** The web app's report of the owner's screen; the next turn's prompt says it. */
+export function reportScreen(call: CallState, screen: CallScreen): void {
+  if (call.ended) return;
+  call.screen = screen;
+}
+
+/**
+ * The call is over: the turn in flight stops, every listener hears `ended` and is closed, and the
+ * screen report is forgotten.
+ */
 export function endCallState(call: CallState): void {
+  call.screen = null;
   if (call.ended) return;
   call.ended = true;
   call.attempt?.abort.abort();

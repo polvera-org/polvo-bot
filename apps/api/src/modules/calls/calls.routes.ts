@@ -9,9 +9,12 @@
 //   DELETE /api/calls/:id         deletes an ended call with its transcript and work
 //   GET    /api/calls/:id/events  the call screen's event stream (SSE of `CallEvent`, ends after `ended`)
 //   POST   /api/calls/:id/end     hang-up; a second one changes nothing
+//   PUT    /api/calls/:id/screen  what the owner sees now (the call screen or another page's name,
+//                                 the cards, the one in front), for the talker's next turn
 //
-// A call is followed and ended only by the owner who placed it; anyone else gets the same 404 as
-// for a call that does not exist. Listing, reading and deleting a call are open to any member of
+// A call is followed, ended and told about the screen only by the owner who placed it; anyone else
+// gets the same 404 as for a call that does not exist. The screen report goes to the plugin and
+// stays in the live call's memory: never stored, never logged, gone at the hang-up. Listing, reading and deleting a call are open to any member of
 // the space, as for chats (any member reads and deletes any chat). The transcript is written by the plugin's talker as the call
 // runs (it hears both sides), not sent by the page. A call the page lost (a closed tab) is ended
 // by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls. However a
@@ -23,8 +26,11 @@
 import { getAgent, getCurrentSegment, getPluginState, getSession, getThread } from "@polvo/db";
 import { Audit, type Author, type SpaceRef } from "@polvo/kernel";
 import {
+  CALL_SCREEN_REPORTS_PER_MINUTE,
+  MAX_CALL_SCREEN_BYTES,
   MAX_LIVE_CALLS,
   callDetailSchema,
+  callScreenSchema,
   callListQuery,
   callListSchema,
   callStartInput,
@@ -45,6 +51,7 @@ import { callOriginOf, writeUpCall } from "../../call-write-up.js";
 import { callDetailDto, callRowDto } from "../../dto/calls.js";
 import { spaceOf, userOf } from "../../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../../http/errors.js";
+import { createRateLimiter } from "../../http/rate-limit.js";
 import { streamEvents } from "../../http/sse.js";
 import { ELEVENLABS_PLUGIN_ID, isElevenLabsError, type ElevenLabsControlService } from "../../plugins/registry.js";
 import { CALL_REAPER, createLiveCalls, type LiveCallEntry, type ReapReason } from "./live-calls.js";
@@ -220,6 +227,8 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
   live.start();
   // Starts not yet live, per space, so two at once cannot both take the last place.
   const starting = new Map<string, number>();
+  // Screen reports, per call.
+  const screenLimit = createRateLimiter({ limit: CALL_SCREEN_REPORTS_PER_MINUTE, windowMs: 60_000 });
   app.addHook("onClose", async () => {
     live.stop();
     for (const e of live.all()) {
@@ -355,6 +364,30 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
     if (!session.endedAt) await deps.engine.sessions.endCall(space, session.id);
     return reply.code(204).send();
   });
+
+  app.put(
+    "/api/calls/:id/screen",
+    { bodyLimit: MAX_CALL_SCREEN_BYTES, schema: { params: idParam, body: callScreenSchema } },
+    async (req, reply) => {
+      const space = spaceOf(req);
+      const e = live.get(req.params.id);
+      if (!e || e.space.id !== space.id || e.userId !== userOf(req).id) throw new ApiError("not_found", NO_CALL);
+      const hit = screenLimit.hit(e.callId);
+      if (!hit.ok) {
+        void reply.header("retry-after", String(hit.retryAfterS));
+        throw new ApiError("rate_limited", "Too many screen updates in a minute. Send one when the screen changes.");
+      }
+      let kept = false;
+      try {
+        kept = controlOf(deps)?.setScreen(space, e.conversationId, req.body) ?? false;
+      } catch (err) {
+        // The plugin is off in the space: the call is not live there any more.
+        if (!isElevenLabsError(err, "off")) throw err;
+      }
+      if (!kept) throw new ApiError("not_found", NO_CALL);
+      return reply.code(204).send();
+    },
+  );
 
   app.get("/api/calls", { schema: { querystring: callListQuery, response: { 200: callListSchema } } }, async (req) => {
     const space = spaceOf(req);

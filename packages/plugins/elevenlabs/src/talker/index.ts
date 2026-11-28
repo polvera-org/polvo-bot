@@ -18,6 +18,7 @@ export {
   endCallState,
   listen,
   reportApproval,
+  reportScreen,
   reportTask,
   turnKeyOf,
   type CallApproval,
@@ -43,7 +44,13 @@ export {
   NO_MODEL_LINE,
 } from "./lines.js";
 export { DEFAULT_MODEL, modelSettings, type ModelSettings } from "./model.js";
-export { VOICE_RULES, systemPrompt, type PromptParts } from "./prompt.js";
+export {
+  MAX_SCREEN_BLOCK_CHARS,
+  VOICE_RULES,
+  screenBlock,
+  systemPrompt,
+  type PromptParts,
+} from "./prompt.js";
 export {
   LAST_TOOL_ROUND_NOTE,
   MAX_OWNER_WORDS_CHARS,

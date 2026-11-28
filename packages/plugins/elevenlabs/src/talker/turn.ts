@@ -4,8 +4,9 @@
 //   - The tools are the screen tools, `ask_agent` and the agent's read tools, the last resolved
 //     once per call (`read-tools.ts`).
 //   - The prompt is built for the call (`prompt.ts`), the input converted (`convert.ts`) and cut
-//     to its newest `MAX_INPUT_CHARS` characters, and a note added for finished work, and
-//     approvals the work waits on, not yet reported.
+//     to its newest `MAX_INPUT_CHARS` characters, and a note added for what is on the owner's
+//     screen (when the app reported it), finished work, and approvals the work waits on, not yet
+//     reported.
 //   - A retry of a turn (same key) cancels the attempt in flight; `ask_agent` runs once per key.
 //   - If the model says nothing for `SLOW_MODEL_MS`, the talker says a fixed line and ends the turn.
 //   - A model that cannot answer (no key, budget, failure) gets a plain spoken line, not a broken
@@ -29,7 +30,7 @@ import { capMessages, inputOf, lastUserText, toMessages } from "./convert.js";
 import { SLOW_MODEL_LINE, SLOW_MODEL_MS, startSlowGuard } from "./guard.js";
 import { LOST_LINE, lineFor } from "./lines.js";
 import { modelSettings, type ModelSettings } from "./model.js";
-import { systemPrompt, turnNote } from "./prompt.js";
+import { screenBlock, systemPrompt, turnNote } from "./prompt.js";
 import { resolveReadTools } from "./read-tools.js";
 import { converse, type RoundsOutcome } from "./rounds.js";
 import { createResponsesWriter, type ResponsesWriter } from "./stream.js";
@@ -100,7 +101,11 @@ async function run(i: TurnInput, t: TurnRun, items: Record<string, unknown>[]): 
   const fastModel = fastModelOf(i.s);
   const [messages, readTools] = await Promise.all([messagesFor(i, items), readToolsOf(i.s, i.call)]);
   const pending = pendingWork(i.call);
+  // Card titles and page names are the owner's text too: masked like the prompt.
+  const screen = screenBlock(i.call.screen);
+  const redactor = i.s.ctx.services.maybe(Redact);
   const note = turnNote({
+    screen: screen && redactor ? redactor.redact(screen) : screen,
     done: i.call.done,
     finished: pending.work,
     waiting: pending.waiting,
