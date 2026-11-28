@@ -1304,3 +1304,120 @@ Read the four commits and the code they rely on: `readMemoryIndex`, `pageThread`
 `listDelegates`, the message and author enums, run report building in `finalize.ts`, `dataFence`,
 `capMessages`, and the route's thread check. I did not build or run tests on the Mac (constraint).
 I relied on full check 20261128-061047-1804058 (green, pre-merge).
+
+## Stop work review
+
+Scope: merge fdad3835 (6f66e32e, ba2dfc06, 501aeeb4, 1385d44e, 75045f49, 6fe91266), issue #64.
+
+### Verdict
+
+**PASS** with two should-fixes. No blockers. Nothing here lets `stop_work` reach work outside the
+call it runs in.
+
+### Scope of `stop_work` (security)
+
+- The call is looked up by `ref.space.id` and `conversationId` (`hand-off.ts` `createStopWork`).
+  Candidates come only from that call's `call.tasks`, and the run comes only from `state.runs`.
+  Another call's work, or a run in another space, cannot be picked. The kernel's `cancel` checks
+  the space as well (`runner.ts:165`).
+- `call.tasks` is filled only by this plugin's hand-offs. `control.reportTask` has no caller
+  outside the plugin. A task id with no `state.runs` entry gets `notStoppedLine`.
+- Matching is **not exact**. `taskNamed` (`hand-off.ts`, near line 264) falls back to a substring
+  of the title when exactly one task contains the words. The fallback is still limited to this
+  call's list. Worst case: a prompt-injected read-tool result, or a misheard word, stops one of
+  this call's own pieces of work. The owner sees the row turn "Stopped". Nothing is lost that
+  cannot be started again. This is fine for a single-owner app, so I graded it a nit.
+- Refs are stable. `ref` is `w${size+1}` and `call.tasks` is never pruned (30 hand-offs at most).
+
+### Should-fix
+
+1. **A run that finished is reported "stopped", and its result is dropped.**
+   (`hand-off.ts` `settle`, the line `if (entry.stopping || o.state === "cancelled")`, and
+   `createStopWork` after `askToStop`.)
+   `Runs.cancel` returns without an error when the run is no longer active (`runner.ts:163-167`).
+   It also does nothing new to a run that is already finalising: `active` still holds it while
+   the end runs, and that can take seconds (merge, report). Scenario: the hand-off "email the
+   bank" finishes its harness turn. The owner says "never mind". `wait(0)` sees it not yet
+   terminal. `cancel` changes nothing, and `askToStop` returns true. The model says "stopped".
+   `settle` then sees `stopping` and reports `stopped` with the result thrown away, but the email
+   was sent. The owner was told it was stopped.
+   Fix: in `settle`, trust the outcome over the flag. Report `stopped` only when
+   `o.state === "cancelled"`. A `succeeded` or `failed` outcome is normal news, even if a stop was
+   asked for. In `createStopWork`, after `askToStop`, read `wait(timeoutMs: 0)` once more. If the
+   run is terminal and not `cancelled`, answer `alreadyLine(... "done")` and do not report it
+   stopped. Add a test: a fake `cancel` that resolves while `wait` later yields `succeeded`.
+2. **"stopped" covers cancellation for any reason, including `shutdown`.**
+   (`apps/api/src/dto/calls.ts` `callTaskStateOf`; `engine/src/runs/carried.ts` `taskState`.)
+   If the engine shuts down while work is running, that work is cancelled with reason
+   `shutdown` (`runner.ts:230`). The Calls list then shows it as "Stopped", and the write-up
+   says "stopped before it finished", as if someone had asked. Shutdown order makes this happen
+   in practice: if the engine's runner ends runs before the calls `onClose` loop reaches
+   `hangUp`, the call's work reads "stopped" instead of "stopped when the call ended".
+   The engine's own child mapping already narrows this (`orchestration/service.ts:381`: only
+   `user`/`parent` count as stopped). Fix: map `cancelled` to `stopped` only for `user` or
+   `parent` (pass `endReason` to `callTaskStateOf`), and treat anything else as `failed`, or
+   say "interrupted by a restart".
+
+### Nits
+
+- **Re-registering the same conversation id** (`control.ts` `registerCall`,
+  `if (before) endCallState(before)`): the replaced call is ended without `retireCall`. Its
+  running hand-offs are never stopped and never written up. Conversation ids come fresh from
+  each ElevenLabs token, so this does not happen in practice. Use `retireCall` there for
+  consistency.
+- **Call end while a `stop_work` is in flight:** `stopCallWork` skips entries with
+  `stopping === true`, so that run's session is not in `stopped`. If it is still ending when the
+  write-up runs, it reads "still running". Include `stopping` entries in the returned sessions
+  without cancelling them again.
+- **`askToStop` returns true after 1.5 s even if `cancel` rejects later.** The model was already
+  told "stopped" and the task row says stopped. The later rejection resets `stopping = false`, and
+  the run can then report done. In practice the kernel `cancel` never throws, so this is
+  harmless.
+- **Shutdown:** the calls `onClose` loop ends calls one by one. Each `hangUp` can wait up to 5 s,
+  so N calls with stuck work wait up to N×5 s within the shutdown grace. Usually N is 1, so this
+  is fine.
+- **Audit:** `stop_work` uses `Runs.cancel`, which writes no audit row. The app's Stop uses
+  `Runs.stop`, which writes `run.stop` with the owner as actor. The audit log is the owner's
+  record of who acted on what. Today the trail exists only in the run's `endReason: user` (which
+  credits the owner with a stop the talker chose) and in the call's `done` note and transcript.
+  For a single owner this is fine. If wanted, write `run.stop` with
+  `actor: {kind: "agent", ref: agentId}` and `detail: {via: "call", conversationId}`.
+
+### Checked and fine
+
+- **System prompt:** the only change is one fixed paragraph. Work ids appear only in `turnNote`
+  (per turn) and in the tool result, so the prompt is still byte-identical across turns. Running
+  titles go through `nameLine` (redacted, one line). `done` entries match the existing
+  `ask_agent` entries.
+- **Ways a call ends:** owner hang-up, reaper, plugin disabled (uses the captured `entry.runs`,
+  so it works with the scope gone), agent deleted, and shutdown all go through `retireCall` and
+  then `stopCallWork`. A run that starts while the call is ending is stopped in `createHandOff`
+  (`call.ended`). There is no ElevenLabs end webhook. On a crash nothing is cancelled; engine
+  recovery handles it.
+- **Approval waiting during a stop:** the engine's finalize cancels the approval and sends
+  `approval.resolved`. The live call clears it, and the approval service refuses a late answer.
+  A stop of the same work twice gets `alreadyLine`, because the first stop sets the task to
+  `stopped` synchronously.
+- **New `stopped` state outside calls:** `CallTaskState` and `callTaskStateOf` are used only by
+  calls code. Chat, routines and run states are untouched. Stored call cards: the kernel
+  `cardSchema` enum grew (old values still valid). `callCardOf` reads old and unknown states
+  leniently (anything unknown becomes `running`). The cards are JSON on both DBs, so no migration
+  is needed. The web `Record<CallTaskState,…>` maps include `stopped`. The page does not nudge
+  on `stopped`.
+- **5 s wait at hang-up:** it runs in parallel with `settleTranscript`. After it the write-up
+  marks the asked sessions "stopped when the call ended". The summary step follows unchanged.
+- **Tests:** the plugin tests cover a single stop, a stop by id or title, unknown work, finished
+  work, a refused stop, a correction in one turn, the hang-up, plugin off, agent deleted, a
+  refused stop at the end, and the 5 s cap. The engine test proves `cancel(user|parent)` passes
+  to the delegate. Missing: the finish-vs-stop race (should-fix 1) and a check that a second
+  call's work cannot be stopped.
+- **Module rules:** the plugin imports only `@polvo/kernel`, `@polvo/base` and `@polvo/shared`.
+  The API only consumes the exported `HungUp`.
+
+### What I verified
+
+I read the merge diff and the engine code it relies on: `runner.ts` `cancel`/`wait`/`stop`,
+`ctx.ts` reason→state, `execute.ts`, `orchestration/service.ts` `stateAfter`, the calls routes'
+`endLive`, the reaper and `onClose`, and `registerCall`. I did not build or run tests on the Mac
+(constraint). I relied on full check 20261128-075504-3391010 (green, pre-merge); the run on the
+merged head was still going.
