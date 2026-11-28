@@ -288,10 +288,12 @@ describe("a thread on the mock", () => {
   it("a handed-off task opens as read-only work, with the way back", async () => {
     const u = user();
     const { router } = renderApp(`/chat/${threadOf(AGENT.polLesson)}`, polvera);
-    const link = await screen.findByTestId("handoff-card");
-    expect(link).toHaveTextContent(/Lesson Writer asked Researcher/);
-    expect(link).toHaveAccessibleName("See Researcher's work");
-    await u.click(link);
+    const row = await screen.findByTestId("handoff-card");
+    expect(row).toHaveTextContent("Researcher");
+    const toggle = within(row).getAllByRole("button")[0]!;
+    expect(toggle).toHaveAccessibleName(/^Researcher, Done: /);
+    await u.click(toggle);
+    await u.click(within(row).getByRole("link", { name: "Open" }));
     expect(router.state.location.pathname).toMatch(/\/work\//);
     await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(0));
     expect(screenBar().getByRole("heading", { level: 1 })).toHaveTextContent("Researcher");
