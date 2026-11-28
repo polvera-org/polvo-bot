@@ -853,11 +853,16 @@ is in that one file.
   passes the host's redactor (in the engine and again in the plugin) and is put in a nonce-fenced
   block that says it is the contents of a file, not instructions. The engine redacts a file's
   whole text before it cuts any lines from it, keeping line breaks so line numbers stay true, so a
-  secret that spans lines (a private key) is masked whichever lines are read. For a search, each
+  secret that spans lines (a private key) is masked whichever lines are read. A read also masks
+  every run of 3 or more lines in a row that are each one long base64 or hex run (as below), found
+  on the whole file, so a key's body with no BEGIN line is masked; one or two such lines (a hash, a
+  commit id) stay readable. For a search, each
   file with a hit is read again and redacted whole, a hit line that is one long base64 or hex run
   (40 characters or more, as a line of a key's body) is masked as well, and only then is the line
-  cut at 300 characters. A file name shown outside the block (a header, a refusal, the next turn's
-  note) is one line, masked, its tags defused and quoted. A file an agent wrote may hold
+  cut at 300 characters. A hit whose masked line no longer holds the search text is left out and
+  counted with the matches left out, so repeated searches cannot spell out a masked secret. A file
+  name shown outside the block (a header, a refusal, the next turn's note) is one line, masked,
+  its tags defused and quoted. A file an agent wrote may hold
   text from a page it read; the fence lowers the odds the model obeys it, it does not rule it out,
   and the talker can still only read, show, hand off and end the call.
 - **Logs.** The path and tool name at debug level; never the contents.

@@ -99,8 +99,9 @@ export async function resolveFileTools(s: Scope, call: CallState): Promise<FastM
 
 const UNAVAILABLE = "Files cannot be read on this call. Tell the owner in one short sentence, and offer to hand it off.";
 
-/** A name outside a fence: one line, masked, capped, tags defused, quoted as data. */
-const quoted = (raw: string, mask: (t: string) => string, max = MAX_NAME) => `"${defuseTags(nameLine(raw, max, mask))}"`;
+/** A name outside a fence: one line, masked, capped, tags defused, quoted as data (a `"` in it escaped). */
+const quoted = (raw: string, mask: (t: string) => string, max = MAX_NAME) =>
+  `"${defuseTags(nameLine(raw, max, mask)).replace(/"/g, '\\"')}"`;
 
 /** A refusal as the model hears it: what happened and what to do instead. */
 function refusalLine(r: AgentFileRefused, mask: (t: string) => string): string {
