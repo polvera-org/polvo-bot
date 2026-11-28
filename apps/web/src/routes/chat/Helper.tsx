@@ -15,9 +15,9 @@ import "./chat.css";
 /**
  * A helper's run while it works, from its feed, for the line its row shows: one feed per run,
  * shared with every other row and opened run that follows it (`followRun`). Nothing is followed for
- * a helper that is done (`runId` null).
+ * a helper that is done (`runId` null). The call screen reads a hand-off's run with it too.
  */
-function useHelperRun(runId: string | null): RunView | null {
+export function useHelperRun(runId: string | null): RunView | null {
   const [view, setView] = useState<RunView | null>(null);
   useEffect(() => {
     if (!runId) return;

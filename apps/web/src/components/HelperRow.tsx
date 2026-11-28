@@ -47,7 +47,8 @@ export interface HelperRowProps {
   /** The one line of status: its last action while it works, how it ended after. */
   line: string;
   open: boolean;
-  onToggle: () => void;
+  /** Opens and closes its run; absent: a still row, its line only, with no caret and no run. */
+  onToggle?: () => void;
   /** The helper's work on a screen of its own ("Open"); null: no link. */
   href: string | null;
   /** The helper's run, drawn only while open. */
@@ -67,7 +68,9 @@ export interface HelperRowProps {
  * Another agent a run handed work to, printed as one plain line: its face wearing its state, its
  * name and one line of status, cut to fit; the caret opens its whole run under it, read-only, in a
  * scroll area of its own, with a quiet "Open" to its own screen. No box, no strip. Closed by
- * default; it never opens on its own. The chat and the call screen both draw it.
+ * default; it never opens on its own. Open, its line shows whole, wrapped onto as many lines as it
+ * needs. With no `onToggle` it is a still row: the same line, with nothing to open. The chat and the
+ * call screen both draw it.
  */
 export function HelperRow({
   look,
@@ -85,39 +88,54 @@ export function HelperRow({
 }: HelperRowProps) {
   const id = useId();
   const word = HELPER_WORD[state];
+  const sentence = `${look.name}, ${word}: ${asSentence(line)}`;
+  const shown = Boolean(open && onToggle);
+  const face = (
+    <>
+      <AgentAvatar
+        className="helper-row__face"
+        seed={look.seed}
+        size={24}
+        state={FACE[state]}
+        animated={false}
+      />
+      <span className="helper-row__name">{look.name}</span>
+      <span className="helper-row__line" data-tone={TONE[state]}>
+        {statusMark(TONE[state])}
+        <span className="helper-row__words" data-full={shown || undefined}>
+          {line}
+        </span>
+      </span>
+    </>
+  );
   return (
     <div
       className={["helper-row", className].filter(Boolean).join(" ")}
       data-testid={testId}
       data-state={state}
-      data-open={open || undefined}
+      data-open={shown || undefined}
       onFocus={onFocus}
       onBlur={onBlur}
     >
-      <Button
-        variant="ghost"
-        size="sm"
-        className="helper-row__toggle"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        aria-label={`${look.name}, ${word}: ${asSentence(line)} Its work${where ? `, ${where}` : ""}`}
-        onClick={onToggle}
-      >
-        <AgentAvatar
-          className="helper-row__face"
-          seed={look.seed}
-          size={24}
-          state={FACE[state]}
-          animated={false}
-        />
-        <span className="helper-row__name">{look.name}</span>
-        <span className="helper-row__line" data-tone={TONE[state]}>
-          {statusMark(TONE[state])}
-          <span className="helper-row__words">{line}</span>
-        </span>
-        <Icon icon={CaretRightIcon} size={14} className="helper-row__caret" />
-      </Button>
-      {open ? (
+      {onToggle ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="helper-row__toggle"
+          aria-expanded={shown}
+          aria-controls={shown ? id : undefined}
+          aria-label={`${sentence} Its work${where ? `, ${where}` : ""}`}
+          onClick={onToggle}
+        >
+          {face}
+          <Icon icon={CaretRightIcon} size={14} className="helper-row__caret" />
+        </Button>
+      ) : (
+        <div className="helper-row__toggle helper-row__still" role="group" aria-label={sentence}>
+          {face}
+        </div>
+      )}
+      {shown ? (
         <div id={id} className="helper-row__open">
           {href ? (
             <Link className="polvo-link helper-row__go" to={href}>

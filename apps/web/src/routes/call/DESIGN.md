@@ -15,9 +15,9 @@ are the only other controls. Nothing else on the screen asks for a decision.
 
 Top to bottom: the agent, large (its own character style, the look it wears everywhere, alive:
 idle, listening, thinking, talking with its mouth moving to its voice); the status word under it
-(_Connecting_, _Listening_, _Thinking_, _Speaking_, _Muted_); the notes: the work it took on in the
-background, one line each with its state, who that work was handed on to, and any approval that
-work waits on; the transcript; the
+(_Connecting_, _Listening_, _Thinking_, _Speaking_, _Muted_); the notes: the agents at work in the
+background, one flat row each (the agent itself for each hand-off, and whoever that work was handed
+on to), and any approval that work waits on; the transcript; the
 two mute switches and hang-up in the bar at the bottom, where a thumb reaches them.
 
 ## Layout
@@ -57,15 +57,15 @@ container query), not the window's, since the shell's side list takes part of th
 Printed on the page (`packages/ui/DESIGN-A.md`). Each colour does its one job and nothing else:
 
 - **Sky is the conversation.** The live status words (_Listening_, _Thinking_, _Speaking_) are sky
-  text, and work in motion is the sky _Working_ pill. "Call again" is sky: it starts a conversation,
+  text, and work in motion is a row's sky working dots. "Call again" is sky: it starts a conversation,
   the same job as Send.
 - **Ink is words and consent.** The transcript is ink on paper, who said it in the mono label above
   each line. _Connecting_ and _Muted_ are muted ink: nothing is happening in the conversation. Work
-  that finished is the ink _Done_ pill. "Back to the chat" is the ink button.
+  that finished is a row's ink check. "Back to the chat" is the ink button.
 - **Flame is "cannot be undone" and "it broke".** _Hang up_ is the solid flame button. That is a
   deliberate step outside the kit's note that solid danger lives in confirm dialogs: hanging up ends
   the conversation for good, it has no confirm (a phone does not ask), and it must be found without
-  looking. Work that failed is the flame _Didn't work_ pill. The states where the call stopped carry
+  looking. Work that failed is a row's flame words and cross. The states where the call stopped carry
   a crossed-out phone and plain words, not a flame block: nothing the owner did was wrong.
 - **Lime waits on the owner.** An approval that work handed off from the call asks for is the app's
   own approval card, _Needs your OK_ (lime, the same card as in the chat). The agent listening is
@@ -90,27 +90,37 @@ cut: see "Layout" for how the screen makes room, and how several waiting at once
 
 ## Handed on
 
-A hand-off can hand its work on to another agent (`delegation.started` on the hand-off's run). The
-notes show one row for it under that hand-off's line, set in by `--polvo-space-4`, oldest first
-(`useDelegates.ts` reads the run's own feed; the row is the chat's helper row, `HelperRow`). Closed,
-it is one line: the agent's face wearing its state (24 px), its name, and one line of status cut to
-fit, then a caret. While it works the line is its last action, read from its own run
-in the words the chat uses for a step ("Working on it…" before any); then the first line of its
-summary (else "Done."), "Couldn't finish.", or "Stopped before it finished." when the hand-off's run
-ended with no word from it. The toggle's name says the agent, the state and the line. Opened, its
-whole run shows under the row, read-only, the task first, in a scroll area of 14rem with a quiet
-**Open** to its own screen (when the call has a chat to go back to). No card, no strip. The call
-screen imports the chat's `Helper` (`routes/chat/Helper.tsx`) across route areas, an accepted
-exception: an opened row renders the chat's `Conversation`, which would otherwise have to move to
-`components/` with it.
+The notes list the agents at work on the call as one flat list (`call-rows`), every row the chat's
+helper row (`HelperRow`) at the transcript's left edge: no strip, no nesting, no indent (the chat
+sets its rows in under the answer; the call does not). Each hand-off is a row for the agent on the
+call: its line is its run's last action (`useHelperRun`, in the words below), else the hand-off's
+title; done, the title; failed, "Couldn't finish." It is a still row, with no caret: the call's
+task does not carry the session its run is in, so there is no run to open and no **Open**.
 
-A finished row stays in the notes for `DELEGATE_SEEN_MS` (one minute) of being seen: the call
-screen is the page in front and the tab is visible. Time away does not count, so a row that finished
-while the owner was elsewhere still shows for a full minute once they are back. An open row, or one
-with focus inside, stays until it is closed or left. The transcript keeps the same row, closed by
-default, after the line it came after, for the rest of the call: it is not a spoken line, has no name
-over it and is not read out as it changes. None of this reaches the talker, ElevenLabs or the
-call's transcript in the chat.
+A hand-off can hand its work on to another agent (`delegation.started` on the hand-off's run). Its
+row comes right after the hand-off's, oldest first (`useDelegates.ts` reads the run's own feed).
+While one of a hand-off's delegates works, the hand-off's own row steps aside (its run only waits on
+that agent: one piece of work, one working row), and it is back once none does. A row takes the
+column's width up to 28rem, 92% of it on a phone (767 px and under), never shrunk to its words; the
+name keeps its width and the line takes the rest. Closed, a delegate's row is one line: the agent's
+face wearing its state (24 px), its name, and one line of status cut to fit, then a caret. While it
+works the line is its last action, read from its own run in the words the chat uses for a step
+("Working on it…" before any); then the first line of its summary (else "Done."), "Couldn't
+finish.", or "Stopped before it finished." when the hand-off's run ended with no word from it. The
+toggle's name says the agent, the state and the line. Opened, the line shows whole, wrapped onto as
+many lines as it needs, and its whole run shows under the row, read-only, the task first, in a
+scroll area of 14rem with a quiet **Open** to its own screen (when the call has a chat to go back
+to). No card, no strip. The call screen imports the chat's `Helper` (`routes/chat/Helper.tsx`)
+across route areas, an accepted exception: an opened row renders the chat's `Conversation`, which
+would otherwise have to move to `components/` with it.
+
+A finished row, a hand-off's or a delegate's, stays in the notes for `DELEGATE_SEEN_MS` (one minute)
+of being seen: the call screen is the page in front and the tab is visible. Time away does not
+count, so a row that finished while the owner was elsewhere still shows for a full minute once they
+are back. An open row, or one with focus inside, stays until it is closed or left. The transcript
+keeps a delegate's row (not a hand-off's), closed by default, after the line it came after, for the
+rest of the call: it is not a spoken line, has no name over it and is not read out as it changes.
+None of this reaches the talker, ElevenLabs or the call's transcript in the chat.
 
 ## The cards
 

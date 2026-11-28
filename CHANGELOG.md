@@ -17,9 +17,11 @@
   `FastModel` service on your OpenRouter key) answers, puts pages and links on screen, looks things
   up with the agent's `read` tools, and hands real work to the agent's own harness (`ask_agent`) as
   a run under the call. Approvals from that work show on the call screen, also those asked by an
-  agent it delegated to, which the agent names on the call. Each such delegate gets a closed row on
-  the call screen under its hand-off (avatar, name, its last action or how it ended), which opens
-  to its whole run; a finished one leaves after a minute on screen and stays in the transcript.
+  agent it delegated to, which the agent names on the call. The call screen lists the agents at
+  work in one flat list of closed rows (avatar, name, its last action or how it ended): the agent's
+  own row for each hand-off, steps aside while an agent it handed the work on to is working, and that
+  agent's row right after it, which opens to its whole run. A finished row leaves after a minute on
+  screen; a delegate's stays in the transcript.
   That stays on the owner's screen and never reaches the voice model. Hang-up posts the
   transcript in the chat as a call card ("The summary", below). A **Calls with <agent>** list in
   the chat's menu; deleting a call. `/api/calls` routes.

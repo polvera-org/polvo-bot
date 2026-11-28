@@ -243,7 +243,7 @@ describe("during a call", () => {
     expect(status()).toBe("Listening");
   });
 
-  it("background work shows with its state, and a finished one lets a quiet agent say so", async () => {
+  it("background work shows as the agent's own row with its state, and a finished one lets a quiet agent say so", async () => {
     const voice = fakeVoice();
     await openCall(voice);
     await connect(voice);
@@ -255,8 +255,16 @@ describe("during a call", () => {
         title: "Check invoices",
       }),
     );
-    const task = await screen.findByTestId("call-task");
-    expect(task).toHaveTextContent("WorkingCheck invoices");
+    const task = await screen.findByTestId("call-handoff");
+    // The agent on the call, its face, its name and the work's title: no strip over it.
+    expect(task.dataset.state).toBe("working");
+    expect(task.querySelector(".polvo-agent-avatar")).not.toBeNull();
+    expect(task).toHaveTextContent("Shop AssistantCheck invoices");
+    expect(within(task).getByRole("group")).toHaveAccessibleName("Shop Assistant, Working: Check invoices.");
+    // Nothing to open: the call's task does not say which session its run is in.
+    expect(within(task).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Work in the background" })).toBeNull();
+    expect(document.querySelector(".call-handoffs, .call-task")).toBeNull();
     expect(voice.nudges).toBe(0);
     act(() =>
       emitCall(voice.start!.callId, {
@@ -266,9 +274,8 @@ describe("during a call", () => {
         title: "Check invoices",
       }),
     );
-    await waitFor(() =>
-      expect(screen.getByTestId("call-task")).toHaveTextContent("DoneCheck invoices"),
-    );
+    await waitFor(() => expect(screen.getByTestId("call-handoff").dataset.state).toBe("done"));
+    expect(screen.getByTestId("call-handoff")).toHaveTextContent("Shop AssistantCheck invoices");
     expect(voice.nudges).toBe(1);
   });
 
@@ -491,8 +498,8 @@ describe("the layout", () => {
     expect(within(stage).getByTestId("call-character")).toBeInTheDocument();
     expect(within(stage).getByTestId("call-status")).toBeInTheDocument();
     const notes = await screen.findByTestId("call-notes");
-    expect(within(notes).getByTestId("call-task")).toBeInTheDocument();
-    expect(stage).not.toContainElement(screen.getByTestId("call-task"));
+    expect(within(notes).getByTestId("call-handoff")).toBeInTheDocument();
+    expect(stage).not.toContainElement(screen.getByTestId("call-handoff"));
     // Order in the call area: the stage, the notes, then the transcript.
     const layout = live().firstElementChild!;
     const parts = [...layout.children].map(
@@ -600,7 +607,7 @@ describe("who the call's work was handed on to", () => {
     act(() => {
       run = startMockCallTask(callId, "Check open invoices")!;
     });
-    await screen.findByTestId("call-task");
+    await screen.findByTestId("call-handoff");
     // Running work handed on to nobody: no rows.
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
@@ -628,8 +635,12 @@ describe("who the call's work was handed on to", () => {
     expect(toggle(aside!)).toHaveAccessibleName(
       "Stock Checker, Working: Comparing what they say. Its work, in the transcript",
     );
-    // It sits under its hand-off's line.
-    expect(screen.getByTestId("call-task").parentElement).toContainElement(row!);
+    // One working row for one piece of work: the hand-off's own row steps aside while it waits.
+    expect(screen.queryByTestId("call-handoff")).toBeNull();
+    // Flat: the row's item holds no list, and its list sits in no item.
+    const item = row!.closest("li")!;
+    expect(item.querySelector("ul, ol")).toBeNull();
+    expect(item.parentElement!.closest("li")).toBeNull();
   });
 
   it("finished rows stay, marked done or failed, after the hand-off is done", async () => {
@@ -655,8 +666,19 @@ describe("who the call's work was handed on to", () => {
     expect(rows()[1]).toHaveTextContent("Couldn't finish.");
     expect(toggle(rows()[1]!)).toHaveAccessibleName(/^Stock Checker, Didn't work: Couldn't finish\./);
 
+    // None of its delegates works any more: the hand-off's own row is back, first, at the same level.
+    const handOff = await screen.findByTestId("call-handoff");
+    expect(handOff).toHaveTextContent("Shop Assistant");
+    const list = screen.getByRole("list", { name: "At work" });
+    expect([...list.children].map((li) => li.firstElementChild!.getAttribute("data-testid"))).toEqual([
+      "call-handoff",
+      "call-delegate",
+      "call-delegate",
+    ]);
+
     act(() => finishMockCallTask(callId, run, "Check open invoices"));
-    await waitFor(() => expect(screen.getByTestId("call-task")).toHaveTextContent("DoneCheck open invoices"));
+    await waitFor(() => expect(screen.getByTestId("call-handoff").dataset.state).toBe("done"));
+    expect(screen.getByTestId("call-handoff")).toHaveTextContent("Check open invoices");
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
@@ -693,8 +715,12 @@ describe("who the call's work was handed on to", () => {
     });
     await waitFor(() => expect(rows()).toHaveLength(2));
     const [first, second] = rows();
+    // Closed, its line is cut to one line; open, it shows whole (jsdom lays nothing out: the mark).
+    const words = () => first!.querySelector(".helper-row__words")!;
+    expect(words()).not.toHaveAttribute("data-full");
     await user().click(toggle(first!));
     expect(toggle(first!)).toHaveAttribute("aria-expanded", "true");
+    expect(words()).toHaveAttribute("data-full");
     const work = within(first!).getByRole("region", { name: "Stock Checker's work" });
     expect(work).toHaveClass("polvo-scroll", "helper-row__work");
     // The task as it was handed over, then the helper's work.
@@ -712,6 +738,7 @@ describe("who the call's work was handed on to", () => {
 
     await user().click(toggle(first!));
     expect(within(first!).queryByRole("region")).toBeNull();
+    expect(words()).not.toHaveAttribute("data-full");
   });
 
   it("a finished row leaves the live area after a minute on screen, not while open; the transcript keeps it", async () => {
@@ -740,8 +767,10 @@ describe("who the call's work was handed on to", () => {
       "call-transcript-helper",
       "call-line",
     ]);
-    // Not a line anybody said, and not read out as it changes.
+    // Not a line anybody said, and not read out as it changes. The hand-off's own row is not in it.
     expect(within(transcript).getAllByTestId("call-line")).toHaveLength(2);
+    expect(within(transcript).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(transcript).queryByTestId("call-handoff")).toBeNull();
     expect(asides()[0]!.closest("li")).toHaveAttribute("aria-live", "off");
 
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -793,22 +822,73 @@ describe("who the call's work was handed on to", () => {
     }
   });
 
-  it("with two hand-offs, each one's rows sit under its own line, oldest first", async () => {
+  it("with two hand-offs, each one's rows follow its own in one flat list, oldest first", async () => {
     const voice = fakeVoice();
     await openCall(voice);
     await connect(voice);
     const callId = voice.start!.callId;
+    let second = "";
+    let shelves = "";
     act(() => {
       const first = startMockCallTask(callId, "Check open invoices")!;
-      const second = startMockCallTask(callId, "Count the stock")!;
-      delegateInMockCallTask(callId, second, "Count the shelves.", AGENT.caciStock);
+      second = startMockCallTask(callId, "Count the stock")!;
+      shelves = delegateInMockCallTask(callId, second, "Count the shelves.", AGENT.caciStock)!;
       delegateInMockCallTask(callId, first, MOCK_DELEGATION_TASK, AGENT.caciStock);
       delegateInMockCallTask(callId, first, "Count the unread mail.", AGENT.caciStock);
     });
     await waitFor(() => expect(rows()).toHaveLength(3));
-    const [invoices, stock] = screen.getAllByTestId("call-task").map((t) => t.parentElement!);
-    expect(within(invoices!).getAllByTestId("call-delegate")).toHaveLength(2);
-    expect(within(stock!).getAllByTestId("call-delegate")).toHaveLength(1);
+    const list = screen.getByRole("list", { name: "At work" });
+    // Both hand-offs wait on their delegates: their own rows step aside.
+    expect(screen.queryAllByTestId("call-handoff")).toEqual([]);
+    expect(list.querySelector("li ul, li ol")).toBeNull();
+    expect(rows()).toHaveLength(3);
+    // The stock count's delegate finishes: its hand-off's row is back, in its place, before it.
+    act(() => finishMockDelegation(callId, second, shelves));
+    await waitFor(() => expect(screen.queryAllByTestId("call-handoff")).toHaveLength(1));
+    expect(screen.getByTestId("call-handoff")).toHaveTextContent("Count the stock");
+    expect([...list.children].map((li) => li.firstElementChild!.getAttribute("data-testid"))).toEqual([
+      "call-delegate",
+      "call-delegate",
+      "call-handoff",
+      "call-delegate",
+    ]);
+  });
+
+  it("a hand-off handed on to nobody is one row, and leaves after a minute on screen once done", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    const callId = voice.start!.callId;
+    act(() => voice.start!.events.onLine("owner", "Count the stock."));
+    let run = "";
+    act(() => {
+      run = startMockCallTask(callId, "Count the stock")!;
+    });
+    const handOff = await screen.findByTestId("call-handoff");
+    expect(handOff).toHaveTextContent("Shop AssistantCount the stock");
+    expect(screen.getByRole("list", { name: "At work" }).children).toHaveLength(1);
+    expect(rows()).toEqual([]);
+    // Not an entry of the transcript.
+    expect(within(screen.getByTestId("call-transcript")).getAllByRole("listitem")).toHaveLength(1);
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      act(() => finishMockCallTask(callId, run, "Count the stock"));
+      await waitFor(() => expect(screen.getByTestId("call-handoff").dataset.state).toBe("done"));
+      act(() => {
+        vi.advanceTimersByTime(DELEGATE_SEEN_MS - 1_000);
+      });
+      expect(screen.getByTestId("call-handoff")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(screen.queryByTestId("call-handoff")).toBeNull();
+      // Nothing left at work and nothing waiting: no notes at all.
+      expect(screen.queryByTestId("call-notes")).toBeNull();
+      expect(within(screen.getByTestId("call-transcript")).getAllByRole("listitem")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("six rows on a phone: the notes scroll, the transcript keeps its place", async () => {
@@ -850,7 +930,7 @@ describe("who the call's work was handed on to", () => {
     act(() => {
       startMockCallTask(callId, "Count the stock");
     });
-    await screen.findByTestId("call-task");
+    await screen.findByTestId("call-handoff");
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });

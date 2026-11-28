@@ -762,12 +762,16 @@ export function delegateInMockCallTask(
   return sent ? delegationId : null;
 }
 
-/** The mock delegate finished (`delegation.finished` on the hand-off's run), by default with success. */
+/**
+ * The mock delegate finished (`delegation.finished` on the hand-off's run), by default with success
+ * and the summary "Done.".
+ */
 export function finishMockDelegation(
   callId: string,
   runId: string,
   delegationId: string,
   state: RunState = "succeeded",
+  summary = state === "succeeded" ? "Done." : "It did not work.",
 ): void {
   const call = live.get(callId);
   if (!call) return;
@@ -775,8 +779,21 @@ export function finishMockDelegation(
     type: "delegation.finished",
     delegationId,
     state,
-    summary: state === "succeeded" ? "Done." : "It did not work.",
+    summary,
     costMicrousd: 0,
+  });
+}
+
+/** The mock hand-off's run takes a step of its own (a tool it uses), as its row's last action. */
+export function stepInMockCallTask(callId: string, runId: string, summary: string): void {
+  const call = live.get(callId);
+  if (!call) return;
+  call.svc.player.emit(call.spaceId, runId, {
+    type: "tool.started",
+    toolCallId: call.svc.uuid(),
+    name: "search",
+    origin: "app",
+    summary,
   });
 }
 
@@ -858,6 +875,8 @@ interface ScriptedCall {
   task: string | null;
   delegation: string | null;
   failing: string | null;
+  /** A second piece of work, handed on to nobody: only the agent's own row shows for it. */
+  lunch: string | null;
 }
 
 const PAGE = [
@@ -873,6 +892,13 @@ const PAGE = [
 ].join("\n");
 
 const INVOICES = "Check open invoices";
+const LUNCH = "Find a place for Friday's team lunch";
+/** The invoices helper's summary: a first line long enough that its row cuts it to fit. */
+const INVOICES_DONE = [
+  "Two invoices are overdue, 1042 for 12 days and 1057 for 3 days, together 4,180.00 open; one more looked late but a payment that came in on Tuesday covers it in full.",
+  "",
+  "The full list is below.",
+].join("\n");
 
 const SCRIPT: Step[] = [
   { at: 900, run: (c) => c.start.events.onLine("owner", "Hi. What is on for this week?") },
@@ -928,7 +954,8 @@ const SCRIPT: Step[] = [
   {
     at: 12000,
     run: (c) => {
-      if (c.task && c.delegation) finishMockDelegation(c.start.callId, c.task, c.delegation);
+      if (c.task && c.delegation)
+        finishMockDelegation(c.start.callId, c.task, c.delegation, "succeeded", INVOICES_DONE);
       if (c.task) finishMockCallTask(c.start.callId, c.task, INVOICES);
       emitCall(c.start.callId, { type: "thinking" });
     },
@@ -952,6 +979,36 @@ const SCRIPT: Step[] = [
           },
         ],
       });
+    },
+  },
+  {
+    at: 16800,
+    run: (c) => c.start.events.onLine("owner", "And find somewhere for the team lunch on Friday."),
+  },
+  {
+    // Work the agent does itself, handed on to nobody: its own row, with its last action.
+    at: 17500,
+    run: (c) => {
+      c.say("I will look for a place now.", 1800);
+      c.lunch = startMockCallTask(c.start.callId, LUNCH);
+    },
+  },
+  {
+    at: 18500,
+    run: (c) => {
+      if (c.lunch) stepInMockCallTask(c.start.callId, c.lunch, "Reading the team's calendar");
+    },
+  },
+  {
+    at: 20500,
+    run: (c) => {
+      if (c.lunch) stepInMockCallTask(c.start.callId, c.lunch, "Comparing three places near the office");
+    },
+  },
+  {
+    at: 23000,
+    run: (c) => {
+      if (c.lunch) finishMockCallTask(c.start.callId, c.lunch, LUNCH);
     },
   },
 ];
@@ -996,6 +1053,7 @@ export const startMockCallVoice: CallVoiceStarter = (given) => {
     task: null,
     delegation: null,
     failing: null,
+    lunch: null,
     say(text, ms) {
       call.speaking = true;
       start.events.onMode("speaking");

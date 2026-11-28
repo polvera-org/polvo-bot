@@ -4,13 +4,16 @@
 .helper-row {
   /* How tall the open run may grow before it scrolls; the call screen sets a lower one. */
   --helper-work-max: 20rem;
+  /* The face's size (HelperRow draws it at 24): the open run and a wrapped line line up on it. */
+  --helper-face: 24px;
   display: grid;
   justify-items: start;
   width: 100%;
   max-width: 36rem;
   min-width: 0;
 }
-.helper-row__toggle.polvo-button {
+.helper-row__toggle.polvo-button,
+.helper-row__still {
   display: flex;
   width: 100%;
   max-width: 100%;
@@ -22,12 +25,23 @@
   color: var(--polvo-text);
   text-align: start;
 }
+/* A still row (nothing to open): the toggle's box and type, with no hover and no caret. */
+.helper-row__still {
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--polvo-control-h-sm);
+  border: var(--polvo-control-border) solid transparent;
+  font-size: var(--polvo-text-sm);
+  line-height: 1;
+}
 .helper-row__face {
   flex: none;
 }
 .helper-row__name {
   flex: none;
   font-weight: var(--polvo-weight-semibold);
+  white-space: nowrap;
 }
 .helper-row__line {
   display: flex;
@@ -58,6 +72,37 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Open: the line shows whole, wrapped onto as many lines as it needs after the name; the face, the
+   name, the mark and the caret stay on its first line. Closed again: one line, cut to fit. */
+.helper-row[data-open] .helper-row__toggle.polvo-button {
+  height: auto;
+  min-height: var(--polvo-control-h-sm);
+  align-items: flex-start;
+  padding-block: calc((var(--polvo-control-h-sm) - var(--helper-face)) / 2);
+  border-radius: var(--polvo-radius-control);
+  white-space: normal;
+}
+.helper-row[data-open] .helper-row__name {
+  line-height: var(--helper-face);
+}
+.helper-row[data-open] .helper-row__line {
+  align-items: flex-start;
+}
+.helper-row[data-open] .helper-row__line > svg,
+.helper-row[data-open] .helper-row__caret {
+  margin-block: calc((var(--helper-face) - 14px) / 2);
+}
+.helper-row[data-open] .helper-row__line > .polvo-typing {
+  align-self: flex-start;
+  min-height: var(--helper-face);
+  align-items: center;
+}
+.helper-row__words[data-full] {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: var(--helper-face);
+}
 .helper-row__caret {
   flex: none;
   color: var(--polvo-text-subtle);
@@ -77,7 +122,7 @@
   gap: var(--polvo-space-1);
   width: 100%;
   min-width: 0;
-  padding-inline-start: calc(24px + var(--polvo-space-2));
+  padding-inline-start: calc(var(--helper-face) + var(--polvo-space-2));
   box-sizing: border-box;
 }
 .helper-row__go {
