@@ -252,7 +252,9 @@ The same goes for a run the hand-off started in turn, such as another agent it h
 to. When another agent asks, the voice model is told its name and the hand-off it works on, and
 tells you once that something waits on screen and who asks. On the card, **Always allow** names
 the agent that asks, not the one on the call. Every one of these approvals is also in the app's
-usual list, and can be answered there.
+usual list, and can be answered there. One exception: an agent that asks after the hand-off's own run has
+finished (it handed the work on and ended first) is not shown on the call; that approval is only in
+the app's usual list.
 
 ### After the call
 
