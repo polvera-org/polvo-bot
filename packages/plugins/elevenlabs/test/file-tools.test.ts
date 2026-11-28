@@ -185,6 +185,32 @@ describe("search_files", () => {
     expect(said).toContain("More matches were left out");
   });
 
+  it("30 long matches are fitted before they are fenced: the fence closes and the note after it stays", async () => {
+    const line = (n: number) => `needle ${String(n).padStart(2, "0")} ${"w".repeat(290)}`;
+    const fake = await live({ files: { "memory/long.md": `${Array.from({ length: 40 }, (_, n) => line(n)).join("\n")}\n` } });
+    const said = await ask(fake, SEARCH_FILES, { query: "needle" });
+    expect(said.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
+    expect(said.match(/<\/?file-matches-[0-9a-f]{16}>/g)).toHaveLength(2);
+    const shown = fenced(said, "file-matches")!.split("\n");
+    expect(shown.length).toBeLessThan(MAX_FILE_HITS);
+    // Whole matches only, in order.
+    shown.forEach((m, n) => expect(m).toBe(`memory/long.md:${n + 1}: ${line(n)}`));
+    expect(said.split("\n").at(-1)).toBe(
+      `${MAX_FILE_HITS - shown.length} more matches were left out, and there may be more: search one folder with path, or a longer text. Read a file with read_file.`,
+    );
+  });
+
+  it("a long listing is fitted the same way and counts what it left out", async () => {
+    const files = Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`memory/${String(n).padStart(3, "0")}-${"n".repeat(150)}.md`, "x\n"]));
+    const fake = await live({ files });
+    const said = await ask(fake, LIST_FILES, { path: "memory" });
+    expect(said.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
+    expect(said.match(/<\/?file-list-[0-9a-f]{16}>/g)).toHaveLength(2);
+    const shown = fenced(said, "file-list")!.split("\n").length;
+    expect(shown).toBeLessThan(100);
+    expect(said.split("\n").at(-1)).toBe(`${100 - shown} more not listed: list a folder inside, or use search_files.`);
+  });
+
   it("nothing found, and no query", async () => {
     const fake = await live({ files: { "memory/a.md": "tea\n" } });
     expect(await ask(fake, SEARCH_FILES, { query: "coffee" })).toBe('No line contains "coffee".');

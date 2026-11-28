@@ -14,7 +14,8 @@
 //     model writes fresh call ids on every attempt, so a call is known by its turn key, tool name
 //     and arguments.
 //   - The answer is the pipeline's text (redacted there, outside content already wrapped as
-//     untrusted), masked again here and cut to MAX_TOOL_RESULT_CHARS.
+//     untrusted), masked again here and cut to MAX_TOOL_RESULT_CHARS. A file tool's answer is
+//     fitted to that budget by `file-tools.ts` itself, before it is fenced, and not cut here.
 //   - Slow tools. A round's tools that take longer than READ_TOOL_TIMEOUT_MS are left for the
 //     turn (`rounds.ts` says SLOW_TOOL_LINE); a late result is dropped.
 //   - The file tools (`file-tools.ts`: list_files, read_file, search_files) are offered after them
@@ -127,7 +128,8 @@ async function start(
   if (FILE_TOOL_NAMES.has(name)) {
     if (call.reads.count >= MAX_READ_CALLS_PER_CALL) return TOO_MANY_READS_LINE;
     call.reads.count++;
-    return cut(await runFileTool(s, call, name, input));
+    // Fitted to the budget before it is fenced (file-tools.ts): cut here, a fence would lose its end.
+    return await runFileTool(s, call, name, input, MAX_TOOL_RESULT_CHARS);
   }
   const tools = s.ctx.services.maybe(Tools);
   if (!tools || !sessionId || !userId) return READ_UNAVAILABLE;
