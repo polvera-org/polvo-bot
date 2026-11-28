@@ -262,8 +262,6 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
       if (!thread || thread.agentId !== agent.id) throw notFound("That chat");
       chatSummary = (await getCurrentSegment(space, thread.id))?.summary?.trim() || undefined;
     }
-    // The agent's memory, its team and the chat's last messages, for the talker's prompt.
-    const context = await callContextOf(deps, space, agent.id, req.body.threadId ?? null);
 
     const held = starting.get(space.id) ?? 0;
     if (live.countIn(space.id) + held >= MAX_LIVE_CALLS)
@@ -275,6 +273,9 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
     let sessionId: string | null = null;
     let conversationId: string | null = null;
     try {
+      // The agent's memory, its team and the chat's last messages, for the talker's prompt: read
+      // only once the start has its place, so a refused start reads nothing.
+      const context = await callContextOf(deps, space, agent.id, req.body.threadId ?? null);
       let token: { token: string; conversationId: string };
       try {
         token = await control.conversationToken(space, agent.id);

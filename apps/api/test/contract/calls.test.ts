@@ -539,7 +539,14 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     const calls = [];
     for (let i = 0; i < MAX_LIVE_CALLS; i++) calls.push(started(await web.startCall({ agentId })));
     const tokens = fake.tokens.length;
-    expect((await refusedFor(web.startCall({ agentId }), "too_many_calls")).message).toMatch(/Hang up/);
+    // A refused start reads none of the talker's context.
+    const memory = vi.spyOn(m.composed.engine.memory, "index");
+    try {
+      expect((await refusedFor(web.startCall({ agentId }), "too_many_calls")).message).toMatch(/Hang up/);
+      expect(memory).not.toHaveBeenCalled();
+    } finally {
+      memory.mockRestore();
+    }
     expect(fake.tokens.length).toBe(tokens);
     await web.endCall(calls[0]!.callId);
     calls.push(started(await web.startCall({ agentId })));
