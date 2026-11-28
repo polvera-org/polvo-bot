@@ -528,6 +528,37 @@ describe("the prompt", () => {
     expect(at("# Your team")).toBeLessThan(at("We were planning the launch."));
     expect(at("We were planning the launch.")).toBeLessThan(at("Owner: Can you book Porto?"));
   });
+
+  it("is the same string on every turn of a call, for the provider's prompt cache; another call has its own fences", async () => {
+    const context: CallContext = {
+      memory: { text: "- the owner drinks tea", cut: false },
+      team: [{ name: "Scout", description: "Finds things on the web" }],
+      recentChat: [{ from: "owner", text: "Can you book Porto?" }],
+    };
+    const { fake } = await live({ chatSummary: "We were planning the launch.", context });
+    env.agents.set("agent-1", { id: "agent-1", name: "Ori", voiceId: null, instructions: "Be brief." });
+    fake.push({ text: "Hi." }, { text: "Sure." }, { text: "Hello." });
+    const c = conversation(env, CONV);
+    await c.say("Hi");
+    // Read once: an edit to the agent mid-call reaches the next call, not this one.
+    env.agents.set("agent-1", { id: "agent-1", name: "Ori", voiceId: null, instructions: "Be long." });
+    await c.say("Book it");
+    const first = String(fake.calls[0]!.messages[0]!.content);
+    expect(fake.calls[1]!.messages[0]!.content).toBe(first);
+    expect(first).toContain("Be brief.");
+
+    env.control.registerCall(env.host.space, {
+      conversationId: "conv_other",
+      agentId: "agent-1",
+      chatSummary: "We were planning the launch.",
+      ...context,
+    });
+    await conversation(env, "conv_other").say("Hi");
+    const other = String(fake.calls[2]!.messages[0]!.content);
+    const tags = (p: string) => p.match(/<(?:memory|team|chat-messages)-[0-9a-f]{16}>/g) ?? [];
+    expect(tags(first)).toHaveLength(3);
+    for (const tag of tags(first)) expect(other).not.toContain(tag);
+  });
 });
 
 describe("the call", () => {

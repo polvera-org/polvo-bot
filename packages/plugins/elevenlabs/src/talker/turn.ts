@@ -3,10 +3,10 @@
 //
 //   - The tools are the screen tools, `ask_agent` and the agent's read tools, the last resolved
 //     once per call (`read-tools.ts`).
-//   - The prompt is built for the call (`prompt.ts`), the input converted (`convert.ts`) and cut
-//     to its newest `MAX_INPUT_CHARS` characters, and a note added for what is on the owner's
-//     screen (when the app reported it), finished work, and approvals the work waits on, not yet
-//     reported.
+//   - The prompt is built once per call, on its first turn, and sent the same on every turn
+//     (`prompt.ts`); the input converted (`convert.ts`) and cut to its newest `MAX_INPUT_CHARS`
+//     characters, and a note added for what is on the owner's screen (when the app reported it),
+//     finished work, and approvals the work waits on, not yet reported.
 //   - A retry of a turn (same key) cancels the attempt in flight; `ask_agent` runs once per key.
 //   - If the model says nothing for `SLOW_MODEL_MS`, the talker says a fixed line and ends the turn.
 //   - A model that cannot answer (no key, budget, failure) gets a plain spoken line, not a broken
@@ -71,24 +71,35 @@ export function readToolsOf(s: Scope, call: CallState): Promise<FastModelTool[]>
   return call.readTools;
 }
 
+/**
+ * The call's system prompt, built once on its first turn from the agent as read then and what the
+ * host gathered at `registerCall`, and the same string on every turn after it: the provider's prompt
+ * cache matches it whole. Only the turn's note is new each turn.
+ */
+function promptOf(i: TurnInput): Promise<string> {
+  i.call.prompt ??= agentOf(i).then((agent) => {
+    // Instructions, summaries, memory and messages are the owner's or an agent's text: a secret
+    // pasted there is masked all the same, piece by piece, before memory, team and messages are fenced.
+    const redactor = i.s.ctx.services.maybe(Redact);
+    const live = i.call.live;
+    return systemPrompt({
+      agentName: agent?.name ?? UNKNOWN_AGENT,
+      instructions: agent?.instructions ?? "",
+      chatSummary: live.chatSummary,
+      memory: live.memory,
+      team: live.team,
+      recentChat: live.recentChat,
+      ...(redactor ? { redact: (t: string) => redactor.redact(t) } : {}),
+    });
+  });
+  return i.call.prompt;
+}
+
 async function messagesFor(
   i: TurnInput,
   items: Record<string, unknown>[],
 ): Promise<FastModelMessage[]> {
-  const agent = await agentOf(i);
-  // Instructions, summaries, memory and messages are the owner's or an agent's text: a secret
-  // pasted there is masked all the same, piece by piece, before memory, team and messages are fenced.
-  const redactor = i.s.ctx.services.maybe(Redact);
-  const live = i.call.live;
-  const prompt = systemPrompt({
-    agentName: agent?.name ?? UNKNOWN_AGENT,
-    instructions: agent?.instructions ?? "",
-    chatSummary: live.chatSummary,
-    memory: live.memory,
-    team: live.team,
-    recentChat: live.recentChat,
-    ...(redactor ? { redact: (t: string) => redactor.redact(t) } : {}),
-  });
+  const prompt = await promptOf(i);
   return [{ role: "system", content: prompt }, ...capMessages(toMessages(items))];
 }
 
