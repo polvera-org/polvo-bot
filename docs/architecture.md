@@ -433,7 +433,7 @@ talker answers through the host's `FastModel`. Real work goes to the agent's har
 
 ```mermaid
 sequenceDiagram
-  participant W as Call screen
+  participant W as Web app (LiveCall)
   participant A as API
   participant X as ElevenLabs
   participant V as Voice listener
@@ -452,10 +452,18 @@ sequenceDiagram
   T->>E: Tools.invokeForCall (read tools) or Runs.start (ask_agent)
   T-->>X: the reply as a Responses stream
   X-->>W: speech, and screen tools as client tools
+  W->>A: PUT /api/calls/:id/screen (on each change)
+  A->>T: ElevenLabsControl.setScreen (memory only, read by the next turn)
   W->>A: POST /api/calls/:id/end
-  A->>E: transcript in the chat with a call card, then in the call session
+  A->>F: summarise the transcript (call-summary.ts)
+  A->>E: summary on the call session, card in the chat, transcript in the call session
 ```
 
+- **The call lives in the shell.** `apps/web/src/layout/LiveCall.tsx`, mounted by the shell above
+  the routes, holds the call, so it goes on while the owner moves around the app; the call screen
+  (`routes/call/`) and the call bar (`layout/CallBar.tsx`) are two views of it. A reload, closing
+  the tab, a space switch or sign-out hangs it up. `layout/ScreenReport.tsx` sends what the owner
+  sees (names only) to `PUT /api/calls/:id/screen`.
 - **Two listeners, two kinds of auth.** The app's calls routes (`apps/api/src/modules/calls/`)
   are signed in and space-scoped like every other. The voice listener (`createVoiceApp`, port
   `POLVO_VOICE_PORT`) serves only `POST /v1/responses`, with a voice key and a live call instead of
@@ -473,12 +481,15 @@ sequenceDiagram
   run starts in it. A hand-off is `Runs.start({ parentSessionId })`: a child session under the
   call, on the agent's own harness, with owner origin.
 - **Hang-up** (`apps/api/src/call-write-up.ts`) has the fast model summarise the call
-  (`call-summary.ts`, stored on the call session), posts the transcript in the chat the call came
-  from with a `call` card holding the summary, then in the call session, then ends it. The engine
-  carries the summary (the transcript when there is none) into that chat's next run started by a
-  person, once (`engine/src/runs/carried.ts`).
-  A reaper in `live-calls.ts` ends calls nobody follows, and boot writes up calls a restart cut
-  off.
+  (`call-summary.ts`, up to 20 s, stored on the call session), posts the transcript in the chat the
+  call came from with a `call` card holding the summary, then in the call session, then ends it.
+  The engine carries the summary (the end of the transcript when there is none) into that chat's
+  next run started by a person, once (`engine/src/runs/carried.ts`). The chat holds a message sent
+  right after the hang-up until that answer comes (at most 25 s), so the run finds the card.
+  A reaper in `live-calls.ts` ends calls nobody follows. A call ended by shutdown is written up
+  without a summary; calls a crash or restart cut off are written up once the server listens.
+- **Silence turns** (`talker/silence.ts`): ElevenLabs' `...` after 30 s of silence is answered in
+  code, with `skip_turn` or an empty reply, unless news waits. No model call.
 - **Dictation** is `POST /api/dictation` on the app's listener: one recording, written out by the
   plugin with ElevenLabs speech to text. It needs neither the voice listener nor the talker.
 
