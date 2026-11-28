@@ -652,7 +652,8 @@ card for a file-tool write there.
 
 The Voice calls plugin (`elevenlabs`, [voice.md](voice.md)) is off by default. Once
 `POLVO_VOICE_URL` is set and a Funnel or proxy forwards to it, one route of Polvo is reachable from
-the internet without a session. Everything below was tested against a fake ElevenLabs only; the
+the internet without a session. The owner has made real calls ([voice.md](voice.md#proven-on-a-real-call)
+lists what was reported working); the checks below were tested against a fake ElevenLabs only. The
 full review is [docs/plans/voice.review.md](plans/voice.review.md).
 
 ### The voice listener
@@ -764,20 +765,33 @@ The real bound on what a call can cause is the called agent's own **Work without
 While a call is live the app reports what you see (`PUT /api/calls/:id/screen`): whether the call
 screen is in front, the area of the app and the name of the page you are on, the call screen's
 card titles and kinds, and the card in front. Only the owner who placed the call can send it, for
-that live call. Never a page's contents. The report is a strict schema (a closed list of areas and
-card kinds, at most 12 cards, names capped at 80 and 120 characters), kept in the live call's
-memory only: not stored, not logged, dropped at the hang-up. Each turn's prompt says it in a block
-of at most 1,500 characters, with every name on one line inside a nonce-fenced data block that
-calls them names, not instructions. A card title can come from text the agent showed, so a page it
-read could put words there; the fence lowers the odds the model obeys them, as for hand-off
-results.
+that live call; the owner and space are checked before the rate limit, so nobody else can use up a
+call's 30 reports a minute.
+
+- **Names only.** The page's name is the one its tab shows: an agent's name, a chat's title (set or
+  accepted by the owner, or a channel thread's title), the title of a published page, an
+  automation or a skill (written by the owner or an agent), a marketplace entry's name (third
+  party), or a fixed screen name. Never a message's text, a page's contents or an address: the
+  path becomes one of a closed list of areas in the browser.
+- **Bounded.** A strict schema: a closed list of areas and card kinds, at most 12 cards, names
+  capped at 80 and 120 characters, 8 KB a report.
+- **Memory only.** Kept on the live call, not stored, not logged, dropped at the hang-up.
+- **To OpenRouter.** Each turn's prompt says it in a block of at most 1,500 characters: every name
+  on one line, masked by the redactor one name at a time, then put in a nonce-fenced data block
+  that calls them names, not instructions. Masking each name before fencing means a name that looks
+  like a secret cannot eat the fence's closing tag.
+
+A card title can come from text the agent showed, so a page it read could put words there; the
+fence lowers the odds the model obeys them, as for hand-off results.
 
 ### Turns of silence
 
 After 30 seconds of silence ElevenLabs asks for a turn with `...` as the owner's words. Polvo does
 not treat that as speech: no line in the transcript, no model call, and it never becomes the
 owner's words quoted in a hand-off. It answers with silence (ElevenLabs' `skip_turn`, or an empty
-reply), or reports finished work as the page's nudge does.
+reply), or reports finished work or a waiting approval as the page's nudge does. A silence turn
+calls no model and records no spend, so a stream of `...` from someone holding the voice key and a
+live call's id costs nothing.
 
 ### Web search on a call
 
@@ -785,6 +799,17 @@ A call's lookups leave the machine as a run's do: `search_web` sends a query the
 Tavily, on the space's key and budget. Neither path has `ask_web`'s risky-link check. On a call the
 search key is found as for the agent's runs: a key granted to that agent, else the space's, else the
 server's ([web-tools.md](web-tools.md#keys)).
+
+How the tool knows the agent: there is no run on a call, so `Tools.invokeForCall` sets `ctx.call`
+(the call session, the agent, and the credential ids granted to it) instead of `ctx.run`. The host
+builds it from the database on each invocation, after checking that the session is a live call of
+that agent placed by that owner; a plugin cannot pass or widen it, and a revoked grant drops out at
+once. The two are never set together.
+
+The fast-model key check has one more caller shape, `{ anyAgent: true }`: "could some agent use an
+OpenRouter key?", for the Check button and the plugin's health only. It answers yes or no and
+never hands over a key. A call itself uses only the keys the called agent may use, and is refused
+(409 `no_key`) before anything starts when there is none.
 
 ### The call carried to the agent
 
@@ -797,12 +822,23 @@ in it. The summary, redacted, is stored on the call session (`sessions.summary`)
 What reaches the agent is that summary, not the transcript. The next run of that chat started by
 a person gets it once, in front of the prompt, with the call's date, length and handed-off work, in
 a nonce-fenced block that calls it a record, not instructions
-(`packages/engine/src/runs/carried.ts`). Injection: the summary is model-written from spoken and
-read text (the owner's speech to text, the voice model's words, the results of handed-off work), so
-text planted in the call can shape it. It is fenced as a record for that reason, and cut to 2,000
-characters. A call with no summary (a transcript under 1,200 characters, no key, a model error, a
-used-up budget, or no answer within 20 seconds) carries its transcript instead, up to 4,000
-characters, in the same fence, with a note that the owner's lines are speech to text.
+(`packages/engine/src/runs/carried.ts`).
+
+Injection: the summary is model-written from spoken and read text (the owner's speech to text, the
+voice model's words, the results of handed-off work), so text planted in the call, for example by a
+web page a hand-off read, can shape it. The agent then reads it in a run with owner origin and full
+grants. What is done about that:
+
+- It is fenced as a record and cut to 2,000 characters.
+- Who said what: the summariser is told to attribute to the owner only what the owner's own lines
+  say, and to say where any other request came from. The carried block tells the agent that only
+  what the summary attributes to the owner's own lines is a request, and to confirm with the owner
+  before acting on anything else in it. Both are instructions to a model, not a guarantee.
+- A call with no summary (a transcript under 1,200 characters, no key, a model error, a used-up
+  budget, no answer within 20 seconds, or a call ended by the server shutting down) carries its
+  transcript instead: the newest lines, up to 4,000 characters, in the same fence, with a note that
+  the owner's lines are speech to text. That fallback still puts transcript text, hand-off results
+  included, in front of the agent, under the speaker labels it was said with.
 
 Only the host's own card for a call of that chat's agent is carried (any plugin can post a message
 with a `call` card), and what is carried is read from the call session (its `summary`, else its own
@@ -815,8 +851,9 @@ may be started by a channel message and answers in the channel.
 Stored by Polvo, in the space's database:
 
 - The **text** transcript: one message per line in the call session, then the whole transcript in
-  the call session and in the chat; and the call's summary, on the call session and the card. **No audio**, from a call or from dictation, is stored or
-  logged.
+  the call session and in the chat; and the call's summary, on the call session and the card.
+  **No audio**, from a call or from dictation, is stored or logged. What the app reports of your
+  screen is not stored either.
 - The plugin's data: the voice key's hash, the ElevenLabs secret's id and name, the ElevenLabs
   agent ids, the last check and when ElevenLabs last reached Polvo. The ElevenLabs API key is an
   encrypted credential like any other.
@@ -832,7 +869,8 @@ for how long, is ElevenLabs' policy and your account's settings.
 Sent to **OpenRouter**, on each turn: the talker's prompt (fixed rules, the agent's name, its
 instructions, the summary of the chat the call came from), the conversation so far, tool results,
 and what the app reported of your screen (the call screen's card titles and kinds, and the name and
-area of the page you are on). Everything outgoing passes the secret redactor first.
+area of the page you are on). At the hang-up, the call's transcript (the newest 48,000
+characters), for the summary. Everything outgoing passes the secret redactor first.
 
 Not deleted with a space or when the plugin is switched off: the ElevenLabs agents and the secret
 on your ElevenLabs account.
