@@ -276,6 +276,8 @@ function createFakeApprovals(events?: EventBus): FakeApprovals {
       approval.consumedAt = now();
       return true;
     },
+    // A draft may carry `runId` and `rootRunId` (cast in a test): they are kept as given, so a
+    // test can stand for an approval asked by a run, or by a run something delegated to.
     request(space, draft: ApprovalDraft) {
       const { expiresInMs, ...rest } = draft;
       const approval: Approval = {

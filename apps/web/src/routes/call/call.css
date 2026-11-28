@@ -249,6 +249,54 @@
   color: var(--polvo-text);
 }
 
+/* Who the running work was handed on to: plain rows, no box. The message's start is cut to one
+   line; opened, the whole message scrolls past a height. */
+.call-delegates {
+  display: grid;
+  gap: var(--polvo-space-1);
+  width: 100%;
+  max-width: 30rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-delegate {
+  display: grid;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  font-size: var(--polvo-text-sm);
+}
+.call-delegate__line {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.call-delegate__avatar {
+  flex: none;
+}
+.call-delegate__name {
+  flex: none;
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-semibold);
+}
+.call-delegate__start {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--polvo-text-muted);
+}
+.call-delegate__task {
+  max-height: 12rem;
+  margin-inline-start: calc(20px + var(--polvo-space-2));
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--polvo-text);
+}
+
 /* What the agent put on screen: the main room while it is open. One card, or tabs over several;
    the card is as tall as it needs up to the room it has, then scrolls inside. */
 .call-screen__deck {

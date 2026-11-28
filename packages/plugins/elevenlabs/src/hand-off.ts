@@ -19,9 +19,11 @@
 //   - Report-back. `run.finished` for a run started here reads its outcome (`Runs.wait`; the
 //     summary is already redacted) and reports the task done or failed. The talker says it at the
 //     next quiet moment (the page nudges); an interrupted reply keeps it pending (`call.ts`).
-//   - Approvals. An approval asked by one of these runs (`approval.requested`, matched by its run)
-//     is told to the page (the approval card) and to the talker (a pending note). The talker has
-//     no way to answer it; the owner answers on screen through the app's approval routes.
+//   - Approvals. An approval asked by one of these runs, or by a run an agent delegated to from one
+//     (`approval.requested`, matched by its run or its run's root, `rootRunId`), is told to the
+//     page (the approval card) and to the talker (a pending note; a delegate's names it and the
+//     hand-off it works on). The talker has no way to answer it; the owner answers on screen
+//     through the app's approval routes.
 //   - A run still going at the hang-up keeps going: nothing here cancels it. Its task stays
 //     `running` in the call's state for the hang-up's transcript.
 import { isCodedError } from "@polvo/base";
@@ -178,7 +180,10 @@ export function onRunFinished(state: PluginState, e: { spaceId: string; runId: s
 const hasWorkIn = (state: PluginState, spaceId: string) =>
   [...state.runs.values()].some((r) => r.call.space.id === spaceId && !r.call.ended);
 
-/** `approval.requested`: if one of a live call's runs asked, the page and the talker are told. */
+/**
+ * `approval.requested`: if one of a live call's runs asked, or a run delegated from one (its root
+ * run is the hand-off's), the page and the talker are told; a delegate's by name.
+ */
 export async function onApprovalRequested(state: PluginState, e: { spaceId: string; approvalId: string }): Promise<void> {
   if (!hasWorkIn(state, e.spaceId)) return;
   const s = state.scopes.get(e.spaceId);
@@ -186,9 +191,18 @@ export async function onApprovalRequested(state: PluginState, e: { spaceId: stri
   if (!s || !approvals) return;
   try {
     const a = await approvals.get(s.space, e.approvalId);
-    const entry = a.runId ? state.runs.get(a.runId) : undefined;
+    const entry = (a.runId ? state.runs.get(a.runId) : undefined) ?? (a.rootRunId ? state.runs.get(a.rootRunId) : undefined);
     if (!entry || entry.call.ended || a.status !== "pending") return;
-    reportApproval(entry.call, { id: a.id, title: a.action, waiting: true });
+    // A run the hand-off delegated to: the page and the talker hear who asks, unless it is the call's own agent.
+    const delegated = typeof a.runId === "string" && !state.runs.has(a.runId);
+    const asker = delegated && a.agentId && a.agentId !== entry.call.live.agentId ? await s.deps.agentOf(s.space, a.agentId) : null;
+    if (entry.call.ended) return;
+    reportApproval(entry.call, {
+      id: a.id,
+      title: a.action,
+      waiting: true,
+      ...(asker ? { by: { agent: asker.name, task: entry.title } } : {}),
+    });
   } catch (err) {
     s.ctx.log.warn({ err, approvalId: e.approvalId }, "elevenlabs: an approval could not be read for a call");
   }
@@ -198,7 +212,7 @@ export async function onApprovalRequested(state: PluginState, e: { spaceId: stri
 export function onApprovalResolved(state: PluginState, e: { spaceId: string; approvalId: string }): void {
   for (const call of state.calls.get(e.spaceId)?.values() ?? []) {
     const a = call.approvals.get(e.approvalId);
-    if (a) reportApproval(call, { id: a.id, title: a.title, waiting: false });
+    if (a) reportApproval(call, { id: a.id, title: a.title, waiting: false, ...(a.by ? { by: a.by } : {}) });
   }
 }
 

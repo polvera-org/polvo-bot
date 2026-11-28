@@ -16,7 +16,8 @@
   Polvo for every reply; a small fast model in the plugin (the talker, through the host's new
   `FastModel` service on your OpenRouter key) answers, puts pages and links on screen, looks things
   up with the agent's `read` tools, and hands real work to the agent's own harness (`ask_agent`) as
-  a run under the call. Approvals from that work show on the call screen. Hang-up posts the
+  a run under the call. Approvals from that work show on the call screen, also those asked by an
+  agent it delegated to, which the agent names on the call. Hang-up posts the
   transcript in the chat as a call card ("The summary", below). A **Calls with <agent>** list in the chat's menu; deleting a call. `/api/calls` routes.
   This is the one place Polvo runs a model turn itself.
 - **The call goes on across the app.** Move to another chat, Settings or any page and keep
@@ -73,7 +74,7 @@
   ships it, and checks port 4440 only then).
   Forward it with a Tailscale Funnel or one hostname on your reverse proxy.
   [docs/security.md](docs/security.md#voice-calls)
-- **Kernel:** services `FastModel`, `VoiceKeys` and `VoiceControl`; `Tools.readToolsFor` and
+- **Kernel:** `Approval.rootRunId`, the root of the run that asked. Services `FastModel`, `VoiceKeys` and `VoiceControl`; `Tools.readToolsFor` and
   `invokeForCall`; `Sessions.createCall` and `endCall`; `Runs.start({ parentSessionId })`; the
   event `agent.deleted`; the card kind `call`. Session kind `call`, spend kind `voice`.
 - Migration: three nullable columns on `agents` (`character_style`, `character_look`,

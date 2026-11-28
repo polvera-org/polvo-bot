@@ -50,9 +50,11 @@ export { DEFAULT_MODEL, modelSettings, type ModelSettings } from "./model.js";
 export {
   MAX_SCREEN_BLOCK_CHARS,
   VOICE_RULES,
+  delegateWaitingLine,
   screenBlock,
   systemPrompt,
   type PromptParts,
+  type WaitingApproval,
 } from "./prompt.js";
 export {
   LAST_TOOL_ROUND_NOTE,

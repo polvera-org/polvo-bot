@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Approvals } from "@polvo/kernel";
 import type { ApprovalDraft, Origin } from "@polvo/kernel";
 import { createFakeHarness } from "@polvo/kernel/testing";
-import { createAutomation, fireAutomation } from "@polvo/db";
+import { createAutomation, createRun, createSession, fireAutomation } from "@polvo/db";
 
 import type { ApprovalView } from "../../src/index.js";
 import { startEngine } from "../support/engine.js";
@@ -89,6 +89,50 @@ describe.skipIf(!reachable)("approvals", () => {
     expect(listed.map((x) => x.id)).toContain(approvalId);
     await t.engine.approvals.cancel(t.space, [approvalId]);
     expect((await t.engine.approvals.get(t.space, approvalId)).status).toBe("cancelled");
+  });
+
+  it("names the root of the run that asked: a helper's approval names its lead's run", async () => {
+    const agent = await t.agent({ name: "Lead" });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const insert = async (sessionId: string, parent: string | null) => {
+      const r = await createRun(t.space, {
+        sessionId,
+        agentId: agent.id,
+        harness: "fake",
+        parentRunId: parent,
+        rootRunId: parent,
+        depth: parent ? 1 : 0,
+      });
+      if (!r.ok) throw new Error("could not insert the run");
+      return r.run.id;
+    };
+    const lead = await insert(ref.sessionId, null);
+    const child = await createSession(t.space, {
+      agentId: agent.id,
+      parentSessionId: ref.sessionId,
+      rootSessionId: ref.sessionId,
+      depth: 1,
+      originKind: "delegation",
+      originRef: { kind: "delegation", parentRunId: lead },
+    });
+    const helper = await insert(child.id, lead);
+    const asked = (runId: string) =>
+      t.engine.approvals.requestForRun(
+        t.space,
+        draft({ origin: { kind: "delegation", parentRunId: lead }, sessionId: child.id }),
+        { runId, threadId: null },
+      );
+    const own = await asked(lead);
+    const helpers = await asked(helper);
+    expect(own).toMatchObject({ runId: lead, rootRunId: lead });
+    expect(helpers).toMatchObject({ runId: helper, rootRunId: lead });
+    // Read again (no cache once settled): the same root.
+    await t.engine.approvals.cancel(t.space, [own.id, helpers.id]);
+    expect((await t.engine.approvals.get(t.space, helpers.id)).rootRunId).toBe(lead);
+    // An approval no run asked for has no root.
+    const { approvalId } = await t.engine.approvals.request(t.space, draft());
+    expect((await t.engine.approvals.get(t.space, approvalId)).rootRunId).toBeNull();
+    await t.engine.approvals.cancel(t.space, [approvalId]);
   });
 
   it("idle() waits for the listeners of a decision, so what they write is there after it", async () => {

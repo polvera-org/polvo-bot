@@ -17,10 +17,15 @@ import { spaceKey } from "../src/api/queryClient";
 import { CallVoiceError } from "../src/api/calls";
 import {
   askMockCallApproval,
+  delegateInMockCallTask,
   emitCall,
+  finishMockCallTask,
+  finishMockDelegation,
+  MOCK_DELEGATION_TASK,
   setCallsMock,
   setDictationMock,
   setMockCallVoice,
+  startMockCallTask,
 } from "../src/mock/domains/calls";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { CallCharacter } from "../src/routes/call/CallCharacter";
@@ -75,6 +80,39 @@ describe("the chat's Call button", () => {
     await waitFor(() => expect(app.router.state.location.pathname).toBe(`/call/${AGENT.caciShop}`));
     expect(app.router.state.location.search).toBe(`?thread=${THREAD}`);
     await waitFor(() => expect(voice.start).not.toBeNull());
+  });
+
+  // The real button, not the START_CALL state put in by hand: a button that lost the state would
+  // open the screen and never start a call.
+  it("pressed in the chat's header, starts the call on the server and the call screen follows it", async () => {
+    const voice = fakeVoice();
+    const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    const requests = vi.spyOn(app.server, "fetch");
+    await user().click(await screen.findByTestId("call-button"));
+    await waitFor(() => expect(voice.start).not.toBeNull());
+    expect(voice.start).toMatchObject({ token: "mock-conversation-token" });
+    expect(sent(requests, "POST", "/calls").filter(([url]) => /\/calls(\?|$)/.test(String(url)))).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1, name: "Call with Shop Assistant" })).toBeInTheDocument();
+    expect(status()).toBe("Connecting");
+    await connect(voice);
+    // The press is taken off the history entry: nothing starts a second call.
+    expect(app.router.state.location.state).toBeNull();
+    expect(voice.joins).toBe(1);
+  });
+
+  it("pressed, the call starts without \"No call going\" showing for a frame first", async () => {
+    const voice = fakeVoice();
+    renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    const button = await screen.findByTestId("call-button");
+    let flashed = false;
+    const seen = new MutationObserver(() => {
+      if (document.body.textContent?.includes("No call going")) flashed = true;
+    });
+    seen.observe(document.body, { childList: true, subtree: true, characterData: true });
+    await user().click(button);
+    await waitFor(() => expect(voice.start).not.toBeNull());
+    seen.disconnect();
+    expect(flashed).toBe(false);
   });
 
   it("is not there while calls are off, or while the plugin cannot be reached", async () => {
@@ -504,6 +542,22 @@ describe("an approval from work handed off", () => {
     expect(sent(app.requests, "POST", `/approvals/${id}/decision`)).toHaveLength(1);
   });
 
+  it("an approval another agent asks for (one the hand-off delegated to) names that agent in \"Always allow\"", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    let id = "";
+    act(() => {
+      id = askMockCallApproval(voice.start!.callId)!;
+      emitCall(voice.start!.callId, { type: "approval", id, title: "Send an email", waiting: true, agent: "Pixel" });
+    });
+    const card = await screen.findByTestId("approval-card");
+    expect(within(card).getByRole("button", { name: "Always allow" })).toHaveAttribute(
+      "title",
+      "Allow it, and let Pixel do this again without asking",
+    );
+  });
+
   it("an approval the server says is settled is read again and shows how it ended", async () => {
     const voice = fakeVoice();
     await openCall(voice);
@@ -528,6 +582,82 @@ describe("an approval from work handed off", () => {
     );
     // The mock still has it pending (nobody answered): the card stays as it is.
     expect(screen.getByTestId("approval-card")).toHaveTextContent("Needs your OK");
+  });
+});
+
+describe("who the call's work was handed on to", () => {
+  const rows = () => screen.queryAllByTestId("call-delegate");
+
+  it("one row per delegate still working: its avatar, its name and the start of what it was asked", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    const callId = voice.start!.callId;
+    let run = "";
+    act(() => {
+      run = startMockCallTask(callId, "Check open invoices")!;
+    });
+    await screen.findByTestId("call-task");
+    // Running work handed on to nobody: no rows.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(rows()).toEqual([]);
+
+    let stock = "";
+    act(() => {
+      stock = delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.caciStock)!;
+      delegateInMockCallTask(callId, run, "Count the unread mail.\n\nOnly today's.", AGENT.caciStock);
+    });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const [first, second] = rows();
+    expect(first!.querySelector(".polvo-agent-avatar")).not.toBeNull();
+    expect(first).toHaveTextContent("Stock Checker");
+    expect(within(first!).getByText(MOCK_DELEGATION_TASK.split("\n")[0]!)).toHaveClass("call-delegate__start");
+    expect(second).toHaveTextContent("Count the unread mail.");
+    expect(second).not.toHaveTextContent("Only today's.");
+
+    // It finished: its row goes; the other stays.
+    act(() => finishMockDelegation(callId, run, stock));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0]).toHaveTextContent("Count the unread mail.");
+
+    // The hand-off finished: nothing is left.
+    act(() => finishMockCallTask(callId, run, "Check open invoices"));
+    await waitFor(() => expect(rows()).toEqual([]));
+  });
+
+  it("opens to the whole message in a scrolling region, and closes again; each row on its own", async () => {
+    const voice = fakeVoice();
+    await openCall(voice);
+    await connect(voice);
+    const callId = voice.start!.callId;
+    let run = "";
+    act(() => {
+      run = startMockCallTask(callId, "Check open invoices")!;
+    });
+    act(() => {
+      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.caciStock);
+      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.caciStock);
+    });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const [first, second] = rows();
+    const toggle = within(first!).getByRole("button", { name: "Show what Stock Checker was asked" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(first!).queryByRole("region")).toBeNull();
+
+    await user().click(toggle);
+    const whole = within(first!).getByRole("region", { name: "What Stock Checker was asked" });
+    expect(whole.textContent).toBe(MOCK_DELEGATION_TASK);
+    expect(whole).toHaveClass("polvo-scroll", "call-delegate__task");
+    const hide = within(first!).getByRole("button", { name: "Hide what Stock Checker was asked" });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
+    expect(hide).toHaveAttribute("aria-controls", whole.id);
+    // The other row stays closed.
+    expect(within(second!).queryByRole("region")).toBeNull();
+
+    await user().click(hide);
+    expect(within(first!).queryByRole("region")).toBeNull();
   });
 });
 

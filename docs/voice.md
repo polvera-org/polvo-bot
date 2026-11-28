@@ -467,8 +467,6 @@ The plugin's README has the exact ElevenLabs calls and where each was confirmed:
 
 ## Known gaps
 
-- Approvals asked by a run the hand-off handed on (the called agent asks another agent) do not show
-  on the call screen or the call bar. They are in the app's usual list.
 - A Portrait agent is drawn as the Portrait only in the agent editor and on the call screen; lists
   and chats still draw the octopus (issue #85).
 - Building a page during a call fails under Sandcrab isolation (`POLVO_ISOLATION=sandcrab`): runs
