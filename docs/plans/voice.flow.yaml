@@ -252,7 +252,7 @@ steps:
     title: "The talker knows what is on the owner's screen: the cards it has shown, the one in front, and which page of the app is open (its name, never its contents)"
     depends_on: ["first-call"]
     artifacts: ["packages/shared/src/calls.ts", "apps/api/src/modules/calls/calls.routes.ts", "packages/plugins/elevenlabs/src/talker/prompt.ts"]
-    status: doing
+    status: done
 
   - id: screen-context-web
     phase: implement
