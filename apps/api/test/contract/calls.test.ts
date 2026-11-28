@@ -13,7 +13,7 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addDelegationEdge, addMember, clearThread, createRun, finishRun, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
+import { addDelegationEdge, addMember, clearThread, createRun, finishRun, getRun, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
 import { Audit, FastModel, type Author, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
@@ -721,6 +721,67 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
     const read = callDetailSchema.parse(await web.getCall(call.callId));
     expect(read.tasks).toEqual([{ sessionId: child.session.id, title: "Open invoices", state: "done" }]);
     expect(read.taskCount).toBe(1);
+  });
+
+  /** A call with one hand-off whose run keeps going until it is stopped; the run's id. */
+  async function longHandOff(title: string) {
+    const call = callStartSchema.parse(await web.startCall({ agentId }));
+    const stream = await follow(m.api, m.spaceId, call.callId, m.c.cookie);
+    const talk = createFakeConversation({ send: overHttp({ url: m.voice!, key: voiceKey, conversationId: call.conversationId }) });
+    m.fake!.script(fakeScripts.hang());
+    fastModel.push({ toolCalls: [{ name: "ask_agent", arguments: { title, brief: `Do this: ${title}` } }] }, { text: "I'm on it." });
+    await talk.say(`Please ${title}.`);
+    const child = await vi.waitFor(async () => {
+      const read = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+      expect(read.children[0]?.run?.status).toBe("running");
+      return read.children[0]!;
+    });
+    await vi.waitFor(() => expect(m.fake!.runs.some((r) => r.runId === child.run!.id)).toBe(true));
+    return { call, stream, talk, child, runId: child.run!.id };
+  }
+
+  it("stop_work stops a hand-off still running: its run is cancelled, the page sees it stopped, a turn of silence stays silent", async () => {
+    const { call, stream, talk, child, runId } = await longHandOff("Draft the newsletter");
+    fastModel.push({ toolCalls: [{ name: "stop_work", arguments: {} }] }, { text: "Stopped it." });
+    const [turn] = await talk.say("Never mind the newsletter.");
+    expect(turn!.text).toBe("Stopped it.");
+    expect(fastModel.calls.at(-1)!.messages.filter((msg) => msg.role === "tool").map((msg) => msg.content)).toEqual([
+      'Stopped "Draft the newsletter", with any work it had passed on. Say in a few words that it is stopped.',
+    ]);
+    await vi.waitFor(async () => expect(await getRun(space, runId)).toMatchObject({ status: "cancelled", endReason: "user" }));
+    await vi.waitFor(() =>
+      expect(stream.events).toContainEqual({ type: "task", id: runId, state: "stopped", title: "Draft the newsletter" }),
+    );
+    // Never news: no "failed" or "done" for it, and a turn of silence asks the model nothing.
+    expect(stream.events.filter((e) => e.type === "task" && (e.state === "failed" || e.state === "done"))).toEqual([]);
+    const before = fastModel.calls.length;
+    const [quiet] = await talk.say("...");
+    expect(quiet!.text).toBe("");
+    expect(fastModel.calls).toHaveLength(before);
+
+    await web.endCall(call.callId);
+    await stream.closed;
+    const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+    expect(d.messages.at(-1)!.text.split("\n").at(-1)).toMatch(/^- Draft the newsletter: stopped before it finished\./);
+    const read = callDetailSchema.parse(await web.getCall(call.callId));
+    expect(read.tasks).toEqual([{ sessionId: child.session.id, title: "Draft the newsletter", state: "stopped" }]);
+  });
+
+  it("hanging up stops a hand-off still running; the write-up says it stopped when the call ended, not finished", async () => {
+    const { call, stream, child, runId } = await longHandOff("Count the stock");
+    await web.endCall(call.callId);
+    await stream.closed;
+    await vi.waitFor(async () => expect(await getRun(space, runId)).toMatchObject({ status: "cancelled", endReason: "parent" }));
+    const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
+    expect(d.messages.at(-1)!.text.split("\n").slice(-2)).toEqual([
+      "Work started in the call:",
+      expect.stringMatching(/^- Count the stock: stopped when the call ended, not finished\./) as unknown,
+    ]);
+    const main = await m.composed.engine.sessions.agentThread(space, agentId);
+    const card = (await listSessionMessages(space, main.sessionId))
+      .map((msg) => msg.card as CallCard | null)
+      .find((c) => c?.kind === "call" && c.callSessionId === call.callId)!;
+    expect(card.tasks).toEqual([{ title: "Count the stock", state: "stopped", sessionId: child.session.id }]);
   });
 });
 
