@@ -228,7 +228,7 @@ steps:
     title: "The health check finds an OpenRouter key that is granted to agents only; calling an agent that may not use it says so"
     depends_on: ["first-call"]
     artifacts: ["apps/api/src/fast-model.ts", "apps/api/src/web-keys.ts", "packages/plugins/elevenlabs/src/check.ts"]
-    status: doing
+    status: done
 
   - id: call-summary
     phase: implement
