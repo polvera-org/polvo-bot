@@ -13,7 +13,7 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addDelegationEdge, addMember, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
+import { addDelegationEdge, addMember, createRun, finishRun, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
 import { Audit, FastModel, type Author, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
@@ -506,6 +506,23 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     } finally {
       memory.mockRestore();
     }
+  });
+
+  it("the chat's last messages take a finished run's answer only from the called agent", async () => {
+    const helper = agentSchema.parse(await agents.createAgent({ name: "Helper", job: "Helps out" }));
+    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Lisbon" });
+    const answer = async (by: string, summary: string) => {
+      const created = await createRun(space, { sessionId: chat.sessionId, agentId: by, harness: "fake" });
+      if (!created.ok) throw new Error("no run");
+      await finishRun(space, created.run.id, { status: "succeeded", report: { summary } });
+    };
+    await answer(helper.id, "Another agent's answer.");
+    await answer(agentId, "The called agent's answer.");
+    const call = started(await web.startCall({ agentId, threadId: chat.threadId }));
+    expect(control().liveCall(space, call.conversationId)!.recentChat).toEqual([
+      { from: "agent", text: "The called agent's answer." },
+    ]);
+    await web.endCall(call.callId);
   });
 
   it("another member of the space can neither follow nor end someone else's call", async () => {

@@ -24,13 +24,14 @@ const isCallCard = (card: unknown) => !!card && typeof card === "object" && (car
 
 /**
  * A transcript item as a chat message the talker may read, or null: the owner's sent messages, the
- * agent's own messages, and a finished run's answer. Never a tool's output, a call's transcript, a
+ * agent's own messages, and the answer of a finished run of this agent. Never a tool's output, a call's transcript, a
  * teammate's or a routine's message, or the app's own notices.
  */
 function chatMessageOf(item: ThreadItem, agentId: string): ChatMessage | null {
   if (item.kind === "run") {
     const report = item.run.report as { summary?: unknown } | null;
-    const text = item.run.status === "succeeded" && typeof report?.summary === "string" ? report.summary.trim() : "";
+    const answered = item.run.status === "succeeded" && item.run.agentId === agentId;
+    const text = answered && typeof report?.summary === "string" ? report.summary.trim() : "";
     return text ? { from: "agent", text } : null;
   }
   const m = item.message;
