@@ -656,11 +656,16 @@ export type FastModelEvent =
     };
 
 export interface FastModelService {
-  /** For a plugin's health: whether a key is there for this agent, without calling the model. */
+  /**
+   * Whether a key is there, without calling the model. With `agentId`: a key that agent's turn
+   * would use (its own granted keys, then space-wide, then the env). Without: whether any agent
+   * could talk (a plugin's health): a space-wide or env key, or a saved key granted to at least one
+   * agent; `someAgentsOnly` when only the latter was found.
+   */
   ready(
     space: SpaceRef,
     q: { agentId?: string },
-  ): Promise<{ ok: true } | { ok: false; code: "no_key"; message: string }>;
+  ): Promise<{ ok: true; someAgentsOnly?: boolean } | { ok: false; code: "no_key"; message: string }>;
   /** Streams one reply. Synchronous: the budget check and the key lookup run on the first read. */
   stream(space: SpaceRef, req: FastModelRequest): AsyncIterable<FastModelEvent>;
 }

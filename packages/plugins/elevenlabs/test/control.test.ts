@@ -29,6 +29,17 @@ describe("ElevenLabsControl", () => {
     expect(env.fake.calls("GET", "/v1/convai/conversation/token")[0]!.query).toEqual({ agent_id: handed.agentId });
   });
 
+  it("refuses the token, asking ElevenLabs nothing, when no fast-model key this agent may use is found", async () => {
+    const said = "The OpenRouter key under Keys & logins is not granted to this agent.";
+    const fastModel = { ...createFakeFastModel(), ready: () => Promise.resolve({ ok: false as const, code: "no_key" as const, message: said }) };
+    env = await setup({ over: { fastModel } });
+    await env.action("setUp");
+    const err: unknown = await env.control.conversationToken(env.host.space, "agent-2").catch((e: unknown) => e);
+    expect(isElevenLabsError(err, "no_fast_model_key")).toBe(true);
+    expect((err as Error).message).toBe(said);
+    expect(env.fake.tokens).toEqual([]);
+  });
+
   it("lists the account's voices, page by page, up to its limit", async () => {
     env = await setup();
     env.fake.voices = Array.from({ length: 150 }, (_, i) => ({ voice_id: `v${i}`, name: `Voice ${i}` }));

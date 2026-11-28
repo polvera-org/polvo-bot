@@ -395,6 +395,18 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     expect(fake.tokens).toEqual([]);
   });
 
+  it("refuses an agent with no fast-model key it may use, in the fast model's words, before ElevenLabs is asked", async () => {
+    const said = "The OpenRouter key under Keys & logins is not granted to this agent. Grant it to this agent on the agent's page, or call an agent that has it.";
+    fastModel.setReady(said);
+    try {
+      expect((await refusedFor(web.startCall({ agentId }), "no_key")).message).toBe(said);
+    } finally {
+      fastModel.setReady(true);
+    }
+    expect(fake.tokens).toEqual([]);
+    expect(await listAudit(space, { action: "call.started", limit: 10 })).toEqual([]);
+  });
+
   it("a full call: start, a turn through the real voice route, its events on the stream, the transcript, hang-up", async () => {
     const call = started(await web.startCall({ agentId }));
     expect(call.agent).toMatchObject({ id: agentId, name: "Caller" });

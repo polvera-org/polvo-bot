@@ -180,10 +180,11 @@ export type CallStarted = z.infer<typeof callStartSchema>;
 
 /**
  * Why `POST /api/calls` refused (409 `conflict`, `details.reason`): calls are not on in this space
- * (`calls_off`), the agent takes no direct chat or is paused, or the space already has
- * {@link MAX_LIVE_CALLS} live calls (`too_many_calls`). The message says it in plain words.
+ * (`calls_off`), the agent takes no direct chat or is paused, the space already has
+ * {@link MAX_LIVE_CALLS} live calls (`too_many_calls`), or no fast-model key this agent may use is
+ * found (`no_key`). The message says it in plain words.
  */
-export const CALL_REFUSALS = ["calls_off", "no_direct_chat", "paused", "too_many_calls"] as const;
+export const CALL_REFUSALS = ["calls_off", "no_direct_chat", "paused", "too_many_calls", "no_key"] as const;
 export const callRefusalSchema = z.object({ reason: z.enum(CALL_REFUSALS) });
 export type CallRefusal = z.infer<typeof callRefusalSchema>["reason"];
 
