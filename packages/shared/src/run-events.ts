@@ -118,7 +118,7 @@ export interface FinalReport {
 export interface CallCardTask {
   title: string;
   /** As it was when the card was posted; the app reads the live state when it draws the card. */
-  state: "running" | "done" | "failed";
+  state: "running" | "done" | "failed" | "stopped";
   /** The child session of the call the work runs in. */
   sessionId: string;
 }

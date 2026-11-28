@@ -70,8 +70,11 @@ export const isDictationType = (contentType: string | null | undefined): boolean
 // calls, and the page runs them through ElevenLabs' client tools. `tool` only says one was handed
 // back, for the screen's "using a tool" state.
 
-/** A finished or running hand-off, as the call screen shows it. */
-export const CALL_TASK_STATES = ["running", "done", "failed"] as const;
+/**
+ * A hand-off as the call screen shows it: running, done, failed, or stopped before it finished
+ * (the talker's `stop_work`, the call ending, or the owner's Stop on its run).
+ */
+export const CALL_TASK_STATES = ["running", "done", "failed", "stopped"] as const;
 export const callTaskState = z.enum(CALL_TASK_STATES);
 export type CallTaskState = z.infer<typeof callTaskState>;
 
@@ -80,7 +83,7 @@ export const callEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thinking") }),
   /** A screen tool was handed back to ElevenLabs for the page to run. */
   z.object({ type: z.literal("tool"), callId: z.string(), name: z.string() }),
-  /** Work handed to the agent started, finished or failed. */
+  /** Work handed to the agent started, finished, failed or was stopped. */
   z.object({ type: z.literal("task"), id: z.string(), state: callTaskState, title: z.string() }),
   /**
    * Work handed off from the call asks for the owner's OK (`waiting`): the call screen shows the

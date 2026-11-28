@@ -36,6 +36,7 @@ const TASK_STATE: Record<CallTask["state"], HelperState> = {
   running: "working",
   done: "done",
   failed: "failed",
+  stopped: "stopped",
 };
 
 /** A delegate's state as its row shows it. */
@@ -102,7 +103,7 @@ function HeldDelegate({
 /**
  * A hand-off itself, as a row for the agent on the call: its face and name, and while it works its
  * run's last action in the words a helper's row uses, else the hand-off's title; done, the title;
- * failed, the helper's words for it. A still row: the call's task does not say which session the
+ * failed or stopped, the helper's words for it. A still row: the call's task does not say which session the
  * run is in, so there is no run to open and no "Open".
  */
 function HandOff({ task, agentId }: { task: CallTask; agentId: string }) {

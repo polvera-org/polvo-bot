@@ -9,6 +9,7 @@ const TASK_WORDS: Record<CallTaskState, { label: string; tone: StatusTone }> = {
   running: { label: "Working on it", tone: "working" },
   done: { label: "Done", tone: "done" },
   failed: { label: "Couldn't finish", tone: "failed" },
+  stopped: { label: "Stopped", tone: "quiet" },
 };
 
 /**
