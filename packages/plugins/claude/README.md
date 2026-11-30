@@ -140,12 +140,16 @@ default stays `cli`, whose code is unchanged.
   the MCP headers on argv), `strictMcpConfig: true`, `tools`/`allowedTools`/`disallowedTools` from
   `claudeRules` (exactly what `buildClaudeArgs` puts on the CLI's argv), `settings` from
   `claudeSettings` inline (bypass always disabled), `maxTurns`, `maxBudgetUsd` (the cap alone:
-  the SDK counts this process only), `model`, and `plugins` with the skills folder (`<runDir>/claude-plugin`,
-  written before the run and removed before its exit).
+  the SDK counts this process only), and `plugins` with the skills folder (`<runDir>/claude-plugin`,
+  written before the run and removed before its exit). No `model`: started with
+  `model: "claude-fable-5-2"`, adapter 0.112.0 listed Fable under that id only and would not take
+  it back through `set_config_option` (probed 2026-11-30, no network).
 - **Hardening** (by `@polvo/acp`): mode `acceptEdits` for an edit run, `default` otherwise;
-  `auto` and `bypassPermissions` are fatal. The model is set by the adapter's alias
-  (`claude-haiku-5-5` → `haiku`: the adapter lists the current models under their aliases and
-  echoes the alias), every time, so a loaded session does not keep its transcript's model.
+  `auto` and `bypassPermissions` are fatal. The model is set once, through `set_config_option`,
+  by the adapter's alias (`claude-haiku-5-5` → `haiku`: the adapter lists the current models
+  under their aliases and echoes the alias), every time, so a loaded session does not keep its
+  transcript's model. An echo of the alias or the full id of the model asked passes
+  (`claudeSameModel`); any other model is fatal.
 - **Events.** polvo's tools by `_meta.claudeCode.toolName` (`mcp__polvo__<tool>` → `origin:
   "app"`); card tool names are the CLI's (`Bash`, `Edit`), so rules made on `cli` keep matching;
   cost from `usage_update.cost` (exact; cumulative per process and from zero after a resume in a
