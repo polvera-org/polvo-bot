@@ -141,7 +141,7 @@ export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
 export interface RunLimits {
   timeoutMs: number;
-  /** No event for this long ends the run. Paused while the proxy holds a tool call for the run. */
+  /** No event for this long ends the run. Stands still while a tool call is in flight or held. */
   idleTimeoutMs: number;
   maxTurns: number;
   maxCostMicrousd: number;

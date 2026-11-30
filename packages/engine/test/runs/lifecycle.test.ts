@@ -276,6 +276,36 @@ describe.skipIf(!reachable)("run limits", () => {
     }
   });
 
+  it("does not end a run idle while a tool call runs: the wall clock ends it", async () => {
+    const fake = createFakeHarness();
+    const t = await startEngine({
+      space: await db.space(),
+      harnesses: [fake],
+      config: {
+        limits: { ...DEFAULT_RUN_LIMITS, timeoutMs: 900, idleTimeoutMs: 150, killGraceMs: 200 },
+      },
+    });
+    try {
+      fake.script([
+        {
+          emit: {
+            kind: "tool",
+            callId: "t1",
+            name: "Bash",
+            phase: "start",
+            origin: "harness",
+            summary: "pnpm check",
+          },
+        },
+        { hang: true },
+      ]);
+      const sent = await begin(t, (await t.agent()).id);
+      expect(await t.done(sent.runId)).toMatchObject({ state: "timed_out", endReason: "timeout" });
+    } finally {
+      await t.dispose();
+    }
+  });
+
   it("ends active runs with shutdown and refuses new ones", async () => {
     const fake = createFakeHarness();
     const t = await startEngine({ space: await db.space(), harnesses: [fake] });

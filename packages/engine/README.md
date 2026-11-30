@@ -403,7 +403,7 @@ Ending. The first caller of `end()` wins; every ending runs the same `finalize`:
 | The harness reported failure, or died without a result                         | `failed` / `error`                         |
 | Owner pressed Stop (`stop`, audited)                                           | `cancelled` / `user`                       |
 | `shutdown()` (after a `restart` notice) or `closeSpace`                        | `cancelled` / `shutdown`                   |
-| Wall clock, or no event for `idleTimeoutMs` (paused while a tool call is held) | `timed_out` / `timeout`, `idle`            |
+| Wall clock, or no event for `idleTimeoutMs` while no tool call runs or is held | `timed_out` / `timeout`, `idle`            |
 | Turn limit                                                                     | `capped` / `turns`                         |
 | Run cap, agent week or space week crossed, at start or mid-run                 | `capped` / `budget`                        |
 | The app restarted                                                              | `failed` / `restart` (written by recovery) |

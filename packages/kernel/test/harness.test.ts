@@ -537,6 +537,53 @@ describe("createRunWatchdog", () => {
     expect(fired).toEqual([]);
     expect(w.expired).toBeNull();
   });
+
+  const tool = (callId: string, phase: "start" | "end") =>
+    ({ kind: "tool", callId, name: "Bash", phase, origin: "harness", summary: "x" }) as const;
+
+  it("does not count idle time while tool calls are in flight, and restarts after the last ends", () => {
+    const fired: string[] = [];
+    const w = createRunWatchdog({ timeoutMs: 10_000, idleTimeoutMs: 50 }, (r) => fired.push(r));
+    w.touch(tool("a", "start"));
+    w.touch(tool("b", "start")); // parallel calls
+    wait(500);
+    w.touch({ kind: "turn", n: 2 }); // another event while they run arms nothing
+    wait(500);
+    w.touch(tool("a", "end"));
+    wait(500);
+    expect(fired).toEqual([]); // b still runs
+    w.touch(tool("b", "end"));
+    wait(49);
+    expect(fired).toEqual([]);
+    wait(1);
+    expect(fired).toEqual(["idle"]);
+  });
+
+  it("bounds a tool call whose end never comes by the wall clock only", () => {
+    const fired: string[] = [];
+    const w = createRunWatchdog({ timeoutMs: 1000, idleTimeoutMs: 50 }, (r) => fired.push(r));
+    w.touch(tool("a", "start"));
+    w.touch(tool("x", "end")); // an end of a call it never saw changes nothing
+    wait(999);
+    expect(fired).toEqual([]);
+    wait(1);
+    expect(fired).toEqual(["timeout"]);
+  });
+
+  it("closes every call in flight on a result, and keeps the hold count apart", () => {
+    const fired: string[] = [];
+    const w = createRunWatchdog({ timeoutMs: 10_000, idleTimeoutMs: 50 }, (r) => fired.push(r));
+    w.touch(tool("a", "start"));
+    w.pause();
+    w.touch(tool("a", "end"));
+    wait(200);
+    expect(fired).toEqual([]); // still held
+    w.resume();
+    w.touch(tool("b", "start"));
+    w.touch({ kind: "result", ok: true, text: "", stopReason: "end_turn" });
+    wait(50);
+    expect(fired).toEqual(["idle"]);
+  });
 });
 
 describe("a process adapter built on runHarnessProcess", () => {

@@ -484,7 +484,7 @@ export function createExecuteOps(
         log.warn({ runId: a.run.id, harness: harness.id }, "dropped a malformed harness event");
         continue;
       }
-      a.watchdog?.touch();
+      a.watchdog?.touch(parsed.data);
       c.ops.onEvent(a, parsed.data);
     }
     return { exit: await handle.exit };
