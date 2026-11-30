@@ -566,6 +566,7 @@ export function createRequestOps(
             carrySummary: conversationId === null,
             record,
             ...indexes,
+            ...(computer ? { computer: true } : {}),
           });
       return { req, closeNetwork, autonomy, refused: null, computerReason };
     } catch (err) {

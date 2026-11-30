@@ -2,8 +2,14 @@
 // exactly what it was before.
 import { describe, expect, it } from "vitest";
 
+import { COMPUTER_HIDDEN_TOOLS } from "../../src/computer/tools.js";
 import { leadGuide } from "../../src/orchestration/guide.js";
-import { COMPUTER_LINES, runInstructions } from "../../src/runs/instructions.js";
+import {
+  COMPUTER_LINES,
+  COMPUTER_RUN_LINE,
+  runContext,
+  runInstructions,
+} from "../../src/runs/instructions.js";
 
 const base = {
   agent: { name: "Ada", slug: "ada", instructions: "Be brief." },
@@ -61,6 +67,42 @@ describe("a standard run's instructions are as before", () => {
     expect(before).toContain("never with shell commands");
     expect(before).toContain("Do not use curl");
     expect(before).not.toContain("This is your computer.");
+  });
+});
+
+describe("a computer run's context", () => {
+  // A chat can start with standard runs (the pull request tools offered and their guide given) and
+  // go on with computer runs; the instructions of the later runs say nothing about tools the
+  // history still shows, so the context, fresh on every run, says it.
+  it("says, on every run, that pull requests go out with git push and gh pr create", () => {
+    const resumed = runContext({ ...base, computer: true });
+    expect(resumed).toContain(COMPUTER_RUN_LINE);
+    expect(runContext({ ...base, carrySummary: true, computer: true })).toContain(COMPUTER_RUN_LINE);
+    expect(COMPUTER_RUN_LINE).toContain("git push and gh pr create (as a draft)");
+    expect(COMPUTER_RUN_LINE).toContain("Never hand a pull request back to the owner");
+  });
+
+  it("names only tools a computer run is really not offered", () => {
+    const named = COMPUTER_RUN_LINE.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [];
+    expect(named).toEqual([
+      "propose_pull_request",
+      "update_pull_request",
+      "withdraw_pull_request",
+      "list_pull_requests",
+      "git_status",
+    ]);
+    for (const name of named) expect(COMPUTER_HIDDEN_TOOLS.has(name)).toBe(true);
+  });
+
+  it("a standard run's context is as before", () => {
+    const before = runContext(base);
+    expect(runContext({ ...base, computer: false })).toBe(before);
+    expect(before).not.toContain(COMPUTER_RUN_LINE);
+  });
+
+  it("the line is not in the instructions, which stay the same bytes on every run", () => {
+    expect(runInstructions({ ...base, computer: true })).not.toContain(COMPUTER_RUN_LINE);
+    expect(runInstructions(base)).not.toContain(COMPUTER_RUN_LINE);
   });
 });
 
