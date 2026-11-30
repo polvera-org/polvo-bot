@@ -236,7 +236,13 @@ describe("a thread on the mock", () => {
     renderApp(`/chat/${threadOf(AGENT.polResearch)}`, { ...polvera, resume: false });
     const input = await box();
     await waitFor(async () => expect(await stopButton()).toBeInTheDocument());
-    expect(screen.getByTestId("composer")).toHaveTextContent(/What you send now waits its turn/);
+    expect(input).toHaveAttribute(
+      "placeholder",
+      expect.stringMatching(/is working\. What you send now waits its turn\./),
+    );
+    expect(screen.getByTestId("composer")).not.toHaveTextContent(
+      /What you send now waits its turn/,
+    );
 
     await u.type(input, "And the dates{Enter}");
     await waitFor(() =>

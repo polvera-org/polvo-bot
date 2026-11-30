@@ -169,6 +169,8 @@ export interface ComposerProps {
  * the conversation as "Waiting its turn" and can be removed) and goes to the agent when the
  * current task ends. Send and Stop are one button: Stop while a run is going and the box holds
  * nothing, Send as soon as there is something to send. `/stop` and "+" stop a run at any time.
+ * The box says so in its placeholder ("<Agent> is working. What you send now waits its turn.")
+ * instead of a line under it, unless another line of help is showing.
  *
  * Two forms, one set of elements. A short line is one row: "+", the words, then the microphone
  * and Send (or Stop). Words that need a second line (or pictures) take the full width, and the
@@ -691,7 +693,11 @@ export function Composer({
           ref={box}
           className="composer__box"
           aria-label="Message"
-          placeholder={`Message ${agentName}`}
+          placeholder={
+            running && held === null && !locked && !newHint
+              ? `${agentName} is working. What you send now waits its turn.`
+              : `Message ${agentName}`
+          }
           autosize
           rows={1}
           value={text}
@@ -787,10 +793,6 @@ export function Composer({
       ) : newHint ? (
         <p className="composer__hint" role="status" data-testid="new-hint">
           {NEW_HINT}
-        </p>
-      ) : running ? (
-        <p className="composer__hint">
-          {agentName} is working. What you send now waits its turn.
         </p>
       ) : null}
       <FilePicker

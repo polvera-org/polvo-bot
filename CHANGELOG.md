@@ -235,6 +235,8 @@
 
 ### The chat: one status line
 
+- **"<Agent> is working. What you send now waits its turn."** is now the message box's
+  placeholder while the agent works, not a line under the box.
 - **One line under the message box** replaces the folder picker, the worktree indicator and the
   Work and pull request strips above it: the branch, where it goes, "2 commits behind, 2 commits
   ahead of dev", uncommitted files with added and removed lines in green and red, and the open

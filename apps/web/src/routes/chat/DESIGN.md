@@ -242,9 +242,12 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   goes once the hang-up is answered or after 25 s (`WRITE_UP_WAIT_MS`), so the agent reads the call
   with it. The draft is already cleared, so the held message lives only in memory: closing or
   reloading the tab meanwhile brings up the browser's own leave prompt (`beforeunload`).
-- **Lines of help** ("Polvo is working. What you send now waits its turn.", why sending is
-  locked, what replaced `/new`) stand under the field and above the status line, so they never
-  change the field's shape.
+- **While the agent works**, the box's placeholder reads "Polvo is working. What you send now
+  waits its turn." in place of "Message Polvo". It is not a line under the field. While a line of
+  help shows below (a held message, why sending is locked, what replaced `/new`), the placeholder
+  stays "Message Polvo".
+- **Lines of help** (why sending is locked, what replaced `/new`) stand under the field and above
+  the status line, so they never change the field's shape.
 - **The slash list** opens on top inside the field, which takes the rounded rectangle while it is
   open. A long name in the placeholder is cut with an ellipsis.
 
