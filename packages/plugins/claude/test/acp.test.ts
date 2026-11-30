@@ -44,6 +44,7 @@ import {
   claudeAcpProfile,
   claudeAppTool,
   claudeModelValue,
+  claudeSameModel,
   NODE_BIN,
   type ClaudeAcpProfileOptions,
 } from "../src/acp.js";
@@ -109,13 +110,16 @@ function harness(over: Partial<ClaudeAcpHarnessOptions> = {}): Harness {
   });
 }
 
+/** The `model` values adapter 0.112.0 lists for a session started without one (probed 2026-11-30). */
+const ADAPTER_MODELS = ["default", "sonnet", "fable", "opus", "haiku"];
+
 function request(o: { turn?: unknown[]; request?: Partial<RunRequest>; script?: Record<string, unknown> } = {}) {
   return fakeAcpRequest({
     profile: PROFILE,
     turn: o.turn ?? FAKE_ACP_TURNS.reply,
     made,
     request: { mcp: MCP, ...o.request },
-    ...(o.script ? { script: o.script } : {}),
+    script: { models: ADAPTER_MODELS, ...o.script },
   });
 }
 
@@ -189,7 +193,46 @@ describe("the session claude-agent-acp gets", () => {
     await run(harness(), req);
     expect(sent(req, "session/set_mode")[0]).toMatchObject({ modeId: "acceptEdits" });
     expect(sent(req, "session/set_config_option")[0]).toMatchObject({ configId: "model", value: "haiku" });
-    expect(optionsSent(req)).toMatchObject({ model: "claude-haiku-5-5" });
+    expect(optionsSent(req)).not.toHaveProperty("model");
+  });
+
+  describe("Fable (the adapter would not take it back once started with its full id)", () => {
+    const fable = (script: Record<string, unknown> = {}) => request({ request: { model: "claude-fable-5-2" }, script });
+
+    it("puts no model in the session's options, sets the alias and runs", async () => {
+      const req = fable();
+      const { events } = await run(harness(), req);
+      expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      expect(optionsSent(req)).not.toHaveProperty("model");
+      expect(sent(req, "session/set_config_option")).toEqual([{ sessionId: "sess-1", configId: "model", value: "fable" }]);
+    });
+
+    it("the full id echoed for the alias sent passes", async () => {
+      const req = fable({ configEcho: { fable: "claude-fable-5-2" } });
+      const { events } = await run(harness(), req);
+      expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    });
+
+    it("a session that lists Fable under its full id only gets the full id; the alias echoed passes", async () => {
+      const req = fable({ models: ["default", "opus", "claude-fable-5-2", "sonnet", "haiku"], configEcho: { "claude-fable-5-2": "fable" } });
+      const { events } = await run(harness(), req);
+      expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      expect(sent(req, "session/set_config_option")[0]).toMatchObject({ configId: "model", value: "claude-fable-5-2" });
+    });
+
+    it("another model echoed is fatal and nothing is prompted", async () => {
+      for (const echoed of ["default", "opus"]) {
+        const req = fable({ configEcho: { fable: echoed } });
+        const { events } = await run(harness(), req);
+        expect(events.at(-1)).toEqual({
+          kind: "error",
+          message: 'Claude Code did not accept the model "fable" polvo set, so the run was not started.',
+          fatal: true,
+          retry: false,
+        });
+        expect(sent(req, "session/prompt")).toEqual([]);
+      }
+    });
   });
 
   it("a resumed session gets the options, the model again and the same system prompt; context in the prompt", async () => {
@@ -314,6 +357,23 @@ describe("the profile's small parts", () => {
     expect(claudeModelValue("claude-fable-5-2")).toBe("fable");
     expect(claudeModelValue("claude-opus-4-8")).toBe("claude-opus-4-8");
     expect(claudeModelValue("sonnet")).toBe("sonnet");
+  });
+
+  it("takes an alias and its full id as the same model, never two models", () => {
+    expect(claudeSameModel("fable", "claude-fable-5-2")).toBe(true);
+    expect(claudeSameModel("claude-fable-5-2", "fable")).toBe(true);
+    expect(claudeSameModel("claude-opus-4-8", "claude-opus-4-8")).toBe(true);
+    expect(claudeSameModel("opus", "claude-fable-5-2")).toBe(false);
+    expect(claudeSameModel("default", "fable")).toBe(false);
+    expect(claudeSameModel("constructor", "fable")).toBe(false);
+  });
+
+  it("claudeAcpOptions never names the model, the summary purpose included", () => {
+    for (const purpose of ["turn", "summary"] as const) {
+      const req = tempRunRequest({ model: "claude-fable-5-2", purpose });
+      made.push(req);
+      expect(claudeAcpOptions(req, PROFILE_OPTIONS)).not.toHaveProperty("model");
+    }
   });
 
   it("knows polvo's tools by the CLI's tool name", () => {
