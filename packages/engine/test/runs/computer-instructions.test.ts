@@ -38,9 +38,20 @@ describe("a computer run's instructions", () => {
   it("say the run's commands stop when its turn ends: foreground only, no promise to report later", () => {
     const text = runInstructions({ ...base, computer: true });
     expect(COMPUTER_LINES).toContain(`\n- ${RUN_ENDS_LINE}\n`);
-    expect(RUN_ENDS_LINE).toContain("Nothing wakes you later.");
-    expect(RUN_ENDS_LINE).toContain("in the foreground and wait for them to finish");
+    expect(RUN_ENDS_LINE).toContain("Every shell command you start is stopped when your turn ends");
+    expect(RUN_ENDS_LINE).toContain("in the foreground and wait for them");
     expect(text.split(RUN_ENDS_LINE)).toHaveLength(2); // once
+  });
+
+  // A lead's run gets the lead guide after its instructions (request.ts joins them): the line is
+  // about shell commands only, so it cannot contradict "you are woken when children report".
+  it.each([false, true])("leave a lead woken by its children (computer: %s)", (computer) => {
+    const text = [runInstructions({ ...base, computer }), leadGuide({ computer })].join("\n\n");
+    expect(text).toContain(RUN_ENDS_LINE);
+    expect(text).toContain("You are woken when they report.");
+    expect(text).toContain("you are woken when children report");
+    expect(text).not.toContain("Nothing wakes you");
+    expect(text).not.toContain("never tell the owner something is running");
   });
 
   it("drop the lines that no longer hold: uncommitted changes, file tools only, no curl", () => {

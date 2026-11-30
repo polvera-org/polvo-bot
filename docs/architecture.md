@@ -255,10 +255,11 @@ sequenceDiagram
    merge small text deltas, number it (`seq`), store it, then publish it. Nothing streams that was
    not stored, and nothing is stored that was not redacted.
 7. **Finish.** The run ends with a `report` event and a terminal `run.status`. Cost is recorded;
-   memory changes are committed; the slot is freed; queued messages go next. Whatever the run
-   started stops with it (its process group), and nothing starts the agent again for it: Claude
-   Code's background commands are off (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`), and the run's
-   instructions tell the agent to run long commands in the foreground.
+   memory changes are committed; the slot is freed; queued messages go next. Every shell command
+   the run started stops with it (its process group), and no shell command starts the agent
+   again (a lead is still woken by its children's reports): Claude Code's background commands
+   are off (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`), and the run's instructions tell the agent to
+   run long commands in the foreground.
 8. **Stop and restart.** On SIGTERM (every deploy) the engine ends each active run as
    `cancelled` / `shutdown`. It first writes a `restart` notice ("The app restarted while this
    run was active. Your work is kept on branch …", or "… Files in the working folder are kept."),

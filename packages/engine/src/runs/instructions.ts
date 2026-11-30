@@ -319,11 +319,12 @@ export function untrustedInstructions(p: {
 
 /**
  * A run's processes are stopped when its turn ends (the harness's process group), and nothing
- * starts the agent again for a command it left running: so no background commands, and no promise
- * to report on one.
+ * starts the agent again for a shell command it left running: so no background commands, and no
+ * promise to report on one. About shell commands only: a lead is woken by its children's reports
+ * (the lead guide), and both texts reach the same run.
  */
 export const RUN_ENDS_LINE =
-  "Your run ends when your turn ends, and every command you started is stopped then. Nothing wakes you later. Run long commands (tests, builds, checks) in the foreground and wait for them to finish, and never tell the owner something is running and will be reported later.";
+  "Every shell command you start is stopped when your turn ends, and nothing wakes you for one. Run long commands (tests, builds, checks) in the foreground and wait for them, and never say a command is still running and will be reported later.";
 
 /**
  * A computer run's lines (agent's computer design 7.1, spike notes of section 20). They describe
