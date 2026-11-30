@@ -120,6 +120,7 @@ describe("claude plugin", () => {
           "DISABLE_UPDATES",
           "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
           "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+          "BASH_DEFAULT_TIMEOUT_MS",
           ...Object.keys(sandboxCacheEnv(req)),
         ]),
       ].sort(),
