@@ -266,6 +266,37 @@ describe("a thread on the mock", () => {
     expect(lastTurn()).toHaveTextContent(/Stopped after|You stopped this/);
   });
 
+  it("while the agent works, another line of help keeps the placeholder plain until it goes", async () => {
+    const u = user();
+    const waits = /is working\. What you send now waits its turn\./;
+    renderApp(`/chat/${threadOf(AGENT.polResearch)}`, { ...polvera, resume: false });
+    const input = await box();
+    await waitFor(async () => expect(await stopButton()).toBeInTheDocument());
+    expect(input).toHaveAttribute("placeholder", expect.stringMatching(waits));
+
+    // The retired `/new` brings up its own line: the box does not also say a message would wait.
+    await u.type(input, "/new{Enter}");
+    expect(await screen.findByTestId("new-hint")).toBeInTheDocument();
+    expect(await stopButton()).toBeInTheDocument();
+    expect(input).toHaveAttribute("placeholder", "Message Researcher");
+    expect(input).not.toHaveAttribute("placeholder", expect.stringMatching(waits));
+
+    // Typing clears that line; with the run still going, the working placeholder comes back.
+    await u.type(input, "a");
+    await waitFor(() => expect(screen.queryByTestId("new-hint")).toBeNull());
+    await u.clear(input);
+    expect(await stopButton()).toBeInTheDocument();
+    expect(input).toHaveAttribute("placeholder", expect.stringMatching(waits));
+    expect(input).toHaveAttribute(
+      "placeholder",
+      "Researcher is working. What you send now waits its turn.",
+    );
+
+    // Nothing was sent, so Stop is not held back: it stops at once.
+    await u.click((await stopButton())!);
+    await idle();
+  });
+
   it("a routine's thread shows its runs and offers Run now instead of a message box", async () => {
     const u = user();
     const { router } = renderApp(`/chat/${routineThread(AUTOMATION.digest)}`, polvera);
