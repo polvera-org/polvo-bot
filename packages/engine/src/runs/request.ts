@@ -566,7 +566,8 @@ export function createRequestOps(
             carrySummary: conversationId === null,
             record,
             ...indexes,
-            ...(computer ? { computer: true } : {}),
+            // On the box grant, as the tools it says are not offered (`hiddenFromComputer`).
+            ...(computer?.box ? { computer: true } : {}),
           });
       return { req, closeNetwork, autonomy, refused: null, computerReason };
     } catch (err) {

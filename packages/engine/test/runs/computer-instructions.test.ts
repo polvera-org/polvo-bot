@@ -78,7 +78,7 @@ describe("a computer run's context", () => {
     const resumed = runContext({ ...base, computer: true });
     expect(resumed).toContain(COMPUTER_RUN_LINE);
     expect(runContext({ ...base, carrySummary: true, computer: true })).toContain(COMPUTER_RUN_LINE);
-    expect(COMPUTER_RUN_LINE).toContain("git push and gh pr create (as a draft)");
+    expect(COMPUTER_RUN_LINE).toContain("git push and gh pr create (as a draft until the tests pass)");
     expect(COMPUTER_RUN_LINE).toContain("Never hand a pull request back to the owner");
   });
 
