@@ -167,6 +167,7 @@ describe("the session claude-agent-acp gets", () => {
     expect(first.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe("false");
     expect(first.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKEN);
     expect(first.env.DISABLE_UPDATES).toBe("1");
+    expect(first.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
     const opened = sent(req, "session/new")[0]!;
     expect(opened.mcpServers).toEqual([
       { type: "http", name: "polvo", url: MCP.url, headers: [{ name: "Authorization", value: `Bearer ${MCP_TOKEN}` }] },

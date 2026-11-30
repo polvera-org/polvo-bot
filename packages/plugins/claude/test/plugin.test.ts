@@ -119,6 +119,7 @@ describe("claude plugin", () => {
           "DISABLE_AUTOUPDATER",
           "DISABLE_UPDATES",
           "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+          "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
           ...Object.keys(sandboxCacheEnv(req)),
         ]),
       ].sort(),

@@ -88,7 +88,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   [--append-system-prompt-file <runDir>/claude-instructions.md] [--plugin-dir <runDir>/claude-plugin]
 ```
 
-Prompt and attachment paths go on stdin, behind the run's context (`req.context`: the time, the agent's `MEMORY.md` and the space's `INDEX.md` on a fresh conversation, a carried summary, the record) in a nonce-tagged `<polvo-context-N>` block and the message in `<owner-message-N>`; the instructions file holds `req.instructions` alone, the same bytes every run of a session. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
+Prompt and attachment paths go on stdin, behind the run's context (`req.context`: the time, the agent's `MEMORY.md` and the space's `INDEX.md` on a fresh conversation, a carried summary, the record) in a nonce-tagged `<polvo-context-N>` block and the message in `<owner-message-N>`; the instructions file holds `req.instructions` alone, the same bytes every run of a session. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` (`req.env` wins over these; the last keeps every shell command in the foreground, since a run's processes are stopped when it ends), and `POLVO_BUILD_PATH` in front of the run's PATH.
 
 `--settings` applies even with `--setting-sources ""`; it is the only settings layer a run sees. It always holds `autoMemoryEnabled: false`, and `permissions.disableBypassPermissionsMode: "disable"` on every run except one the engine's gate let work without asking (`RunRequest.autonomy`, see below). Verified: with both off switches, `system/init` lists no memory paths; through a logging CONNECT proxy only `api.anthropic.com` was reached (nonessential traffic on, a telemetry host was reached too).
 
@@ -125,8 +125,9 @@ default stays `cli`, whose code is unchanged.
   (`CLAUDE_CODE_OAUTH_TOKEN`/`ANTHROPIC_API_KEY`, or the proxy's `ANTHROPIC_BASE_URL` and run
   token), then the adapter variables the run's env does not set (`MCP_TOOL_TIMEOUT`,
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
-  `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES`), `CLAUDE_CODE_EXECUTABLE=<polvo's pinned CLI>` (never
-  the CLI the adapter bundles), `CLAUDE_CODE_THINKING_DISPLAY=summarized` and
+  `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`),
+  `CLAUDE_CODE_EXECUTABLE=<polvo's pinned CLI>` (never the CLI the adapter bundles),
+  `CLAUDE_CODE_THINKING_DISPLAY=summarized` and
   `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai account connectors, no
   `mcp-proxy.anthropic.com` egress; spike 3). `IS_SANDBOX` is
   removed. A missing adapter, CLI or node refuses the run (`retry: false`).

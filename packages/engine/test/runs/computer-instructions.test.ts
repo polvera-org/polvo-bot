@@ -7,6 +7,7 @@ import { leadGuide } from "../../src/orchestration/guide.js";
 import {
   COMPUTER_LINES,
   COMPUTER_RUN_LINE,
+  RUN_ENDS_LINE,
   runContext,
   runInstructions,
 } from "../../src/runs/instructions.js";
@@ -32,6 +33,14 @@ describe("a computer run's instructions", () => {
     expect(text).toContain("pnpm approve-builds");
     expect(text).toContain("/opt/polvo/agent/README.md");
     expect(text).toContain('on branch agent/fix-login');
+  });
+
+  it("say the run's commands stop when its turn ends: foreground only, no promise to report later", () => {
+    const text = runInstructions({ ...base, computer: true });
+    expect(COMPUTER_LINES).toContain(`\n- ${RUN_ENDS_LINE}\n`);
+    expect(RUN_ENDS_LINE).toContain("Nothing wakes you later.");
+    expect(RUN_ENDS_LINE).toContain("in the foreground and wait for them to finish");
+    expect(text.split(RUN_ENDS_LINE)).toHaveLength(2); // once
   });
 
   it("drop the lines that no longer hold: uncommitted changes, file tools only, no curl", () => {
@@ -67,6 +76,8 @@ describe("a standard run's instructions are as before", () => {
     expect(before).toContain("never with shell commands");
     expect(before).toContain("Do not use curl");
     expect(before).not.toContain("This is your computer.");
+    // A standard edit run has a shell too: its commands stop with the turn as well.
+    expect(before).toContain(`approving.\n${RUN_ENDS_LINE}\n`);
   });
 });
 

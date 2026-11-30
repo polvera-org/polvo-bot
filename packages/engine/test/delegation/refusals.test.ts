@@ -204,11 +204,13 @@ describe.skipIf(!reachable)("delegation refusals", () => {
     t.script(poor, handOff(wren, "with five cents left"));
     const first = await t.ask(poor);
     await settled(first.runId);
+    // What is left is the cap less the run's estimate so far, which grows with its instructions.
     expect(refusalOf(t.result("with five cents left"))).toEqual({
       status: "refused",
       reason: "budget",
-      message:
-        "You have $0.05 left of this run's budget, and handing work to a helper needs at least $0.10. Finish what you can yourself and tell the owner the budget is nearly used up.",
+      message: expect.stringMatching(
+        /^You have \$0\.0[1-5] left of this run's budget, and handing work to a helper needs at least \$0\.10\. Finish what you can yourself and tell the owner the budget is nearly used up\.$/,
+      ),
     });
 
     t.script(lead, [
