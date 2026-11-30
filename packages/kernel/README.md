@@ -775,6 +775,7 @@ The queue is first in, first out, and a script is taken when a run starts. If a 
   "modeReply": "update",                    // set_mode answers {} then sends current_mode_update; "none": no update
   "models": ["fast", "deep"],               // configOptions "model"; set_config_option echoes currentValue
   "modelAfterLoad": "deep",
+  "configEcho": { "claude-deep-1": "deep" },  // set_config_option stores (and echoes) that value for the one sent
   "stringIds": false,                       // its own requests (request_permission) use string ids
   "turn": [ /* steps, played on session/prompt */ ]
 }

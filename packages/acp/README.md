@@ -58,8 +58,10 @@ One process per run; a run is one `session/prompt`.
    within 5 s) must be that one and not in `forbiddenModes`. A profile with `modeReport:
    "changes"` (Codex, Antigravity: they report only a change) takes set_mode's bare answer when
    the session itself just reported the wanted mode; from any other mode the report is required. Then `session/set_config_option` for the model (`profile.modelValue` when
-   the agent lists it under another value) and `profile.modelOptions`;
-   each answer must echo the value. Any mismatch, error or timeout kills the agent with a fatal
+   the agent lists it under another value, but the id itself when the session's `model` option
+   lists the id and not that value) and `profile.modelOptions`;
+   each answer must echo the value, or for the model another name of the same model when the
+   profile says so (`profile.sameModel`). Any mismatch, error or timeout kills the agent with a fatal
    `retry: false` error, before any prompt. A mode reported later in the turn that is not the one
    set kills the run.
 5. `session/prompt` with `req.context` first, in a nonce-tagged frame (`withRunContext`; per-run

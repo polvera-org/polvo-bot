@@ -146,9 +146,16 @@ export interface AcpProfile {
   /**
    * The `model` config value for a polvo model id, when the agent lists it under another value
    * (Claude: `claude-haiku-5-5` is the option `haiku`, and the agent echoes `haiku`). Default: the
-   * id itself. Hardening checks the echo against this value.
+   * id itself. When the session's `model` option lists the id itself but not this value, the id
+   * is sent instead. Hardening checks the echo against what was sent (and `sameModel`).
    */
   modelValue?(model: string): string;
+  /**
+   * True when two `model` values name the same model (Claude: `fable` and `claude-fable-5-2`), so
+   * an agent that echoes another name of the model sent still passes hardening. Never true for two
+   * different models. Absent: the echo must be the value sent.
+   */
+  sameModel?(a: string, b: string): boolean;
 
   /** session/new|load|resume `_meta`, built per run (Claude's options, Antigravity's persona). */
   sessionMeta(i: SessionInput): Record<string, unknown> | undefined;

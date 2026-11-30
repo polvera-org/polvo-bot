@@ -3,9 +3,9 @@
 // next turn starts a new process and resumes by session id.
 //
 // Hardening fails closed, on every new and resumed session alike: the mode polvo sets must be the
-// one the agent then reports, never a forbidden one, and the model must be the one sent. Anything
-// else ends the run before the prompt is sent. A forbidden or other mode reported later in the
-// turn kills the agent. Nothing here sees a process, a pid or a file: only the transport.
+// one the agent then reports, never a forbidden one, and the model must be the one sent (or another
+// name of it, per the profile's `sameModel`). Anything else ends the run before the prompt is
+// sent. A forbidden or other mode reported later in the turn kills the agent. Nothing here sees a process, a pid or a file: only the transport.
 import { isRecord } from "@polvo/base";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
 import { withRunContext, type HarnessTransport } from "@polvo/kernel/harness";
@@ -54,6 +54,8 @@ interface Ctx extends DriveInput {
   current: string | null;
   /** The mode ids session/new, load or resume offered (`availableModes`), when it listed them. */
   offered: string[] | null;
+  /** The `model` values session/new, load or resume offered (its `model` config option), when listed. */
+  offeredModels: string[] | null;
   wanted: string | null;
   hardened: boolean;
   modeWaiters: ((mode: string) => void)[];
@@ -215,6 +217,15 @@ const offeredModesOf = (value: Record<string, unknown>): string[] | null => {
   return modes.availableModes.flatMap((m) => (isRecord(m) && typeof m.id === "string" ? [m.id] : []));
 };
 
+/** The values of the `model` config option (flat or grouped `options`), or null when not listed. */
+const offeredModelsOf = (value: Record<string, unknown>): string[] | null => {
+  const options: unknown[] = Array.isArray(value.configOptions) ? value.configOptions : [];
+  const model = options.find((o) => isRecord(o) && o.id === "model");
+  if (!isRecord(model) || !Array.isArray(model.options)) return null;
+  const entries = model.options.flatMap((o: unknown) => (isRecord(o) && Array.isArray(o.options) ? o.options : [o]));
+  return entries.flatMap((o: unknown) => (isRecord(o) && typeof o.value === "string" ? [o.value] : []));
+};
+
 /**
  * The `std` persona (design §2): the same on new, resume and load. `req.instructions` is the same
  * bytes on every run of a session, so resending it keeps the agent's system prompt, and the
@@ -237,6 +248,7 @@ async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> 
     ctx.sessionId = r.value.sessionId;
     ctx.current = currentModeOf(r.value);
     ctx.offered = offeredModesOf(r.value);
+    ctx.offeredModels = offeredModelsOf(r.value);
     return true;
   }
   const sessionId = req.conversationId!;
@@ -250,6 +262,7 @@ async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> 
   ctx.sessionId = sessionId;
   ctx.current = currentModeOf(r.value);
   ctx.offered = offeredModesOf(r.value);
+  ctx.offeredModels = offeredModelsOf(r.value);
   return true;
 }
 
@@ -264,8 +277,26 @@ async function setOption(ctx: Ctx, configId: string, value: string): Promise<boo
   if (!r.ok) return r.kind === "closed" ? false : hardeningFailed(ctx, `${configId} "${value}"`);
   const options: unknown[] = Array.isArray(r.value.configOptions) ? r.value.configOptions : [];
   const echoed = options.find((o) => isRecord(o) && o.id === configId);
-  if (!isRecord(echoed) || echoed.currentValue !== value) return hardeningFailed(ctx, `${configId} "${value}"`);
+  if (!isRecord(echoed) || !sameValue(ctx, configId, echoed.currentValue, value))
+    return hardeningFailed(ctx, `${configId} "${value}"`);
   return true;
+}
+
+/** The echo is the value sent, or for `model` another name of the same model (`sameModel`). */
+function sameValue(ctx: Ctx, configId: string, echoed: unknown, value: string): boolean {
+  if (echoed === value) return true;
+  return configId === "model" && typeof echoed === "string" && ctx.profile.sameModel?.(echoed, value) === true;
+}
+
+/**
+ * The `model` value to send: the profile's (`modelValue`), or the id itself when the session lists
+ * the id but not that value (Claude's adapter, given a full id at start, lists it in place of its
+ * alias).
+ */
+function modelValueFor(ctx: Ctx, model: string): string {
+  const value = ctx.profile.modelValue?.(model) ?? model;
+  const offered = ctx.offeredModels;
+  return offered && !offered.includes(value) && offered.includes(model) ? model : value;
 }
 
 async function harden(ctx: Ctx): Promise<boolean> {
@@ -285,7 +316,7 @@ async function harden(ctx: Ctx): Promise<boolean> {
   if (mode !== null) ctx.current = mode;
   if (mode !== wanted || profile.forbiddenModes.includes(mode)) return hardeningFailed(ctx, "permission mode");
   const options = [
-    ...(req.model ? [{ configId: "model", value: profile.modelValue?.(req.model) ?? req.model }] : []),
+    ...(req.model ? [{ configId: "model", value: modelValueFor(ctx, req.model) }] : []),
     ...profile.modelOptions(req.model),
   ];
   for (const o of options) if (!(await setOption(ctx, o.configId, o.value))) return false;
@@ -361,6 +392,7 @@ export function createAcpDriver(input: DriveInput): AcpDriver {
         sessionId: null,
         current: null,
         offered: null,
+        offeredModels: null,
         wanted: null,
         hardened: false,
         modeWaiters: [],
