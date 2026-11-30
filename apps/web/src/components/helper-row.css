@@ -7,6 +7,9 @@
   /* The face's size (HelperRow draws it at 24): the open run and a wrapped line line up on it. */
   --helper-face: 24px;
   display: grid;
+  /* One column as wide as the row, never its words: an auto column would grow to the line's whole
+     unbroken width and push the row and its caret off the screen. */
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   width: 100%;
   max-width: 36rem;
@@ -17,6 +20,8 @@
   display: flex;
   width: 100%;
   max-width: 100%;
+  /* The kit's button is as wide as its words at least; here the line is cut to fit instead. */
+  min-width: 0;
   justify-content: flex-start;
   gap: var(--polvo-space-2);
   padding: 0 var(--polvo-space-2);
@@ -29,7 +34,6 @@
 .helper-row__still {
   align-items: center;
   box-sizing: border-box;
-  min-width: 0;
   height: var(--polvo-control-h-sm);
   border: var(--polvo-control-border) solid transparent;
   font-size: var(--polvo-text-sm);

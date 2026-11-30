@@ -1,6 +1,9 @@
 // A helper's row (`HelperRow`, `helperLine`): one closed line in the chat and on the call screen;
 // its words while it works are its last action so far, in the words the chat uses for a step, and
 // they change as it goes; after, how it ended.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { RunEvent } from "@polvo/shared";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
@@ -67,14 +70,18 @@ describe("the line a helper shows", () => {
   });
 });
 
-function Row({ state = "working" as HelperState, href = "/chat/t/work/s" as string | null }) {
+function Row({
+  state = "working" as HelperState,
+  href = "/chat/t/work/s" as string | null,
+  line = "Reading Home.tsx",
+}) {
   const [open, setOpen] = useState(false);
   return (
     <MemoryRouter>
       <HelperRow
         look={{ name: "Researcher", seed: "researcher" }}
         state={state}
-        line="Reading Home.tsx"
+        line={line}
         open={open}
         onToggle={() => setOpen((o) => !o)}
         href={href}
@@ -171,5 +178,47 @@ describe("the row", () => {
     expect(screen.getByRole("button")).toHaveAccessibleName(
       "Researcher, Done: Three sources found. Its work, in the transcript",
     );
+  });
+});
+
+/*
+ * A long first line may not widen the row past the room it has (a 163-character one ran off the
+ * screen and took the caret with it). jsdom lays nothing out, so the rules that keep it in are read
+ * from the stylesheet, and the long line is drawn to check it lands in the words those rules cut.
+ */
+const css = readFileSync(join(import.meta.dirname, "../src/components/helper-row.css"), "utf8").replace(
+  /\/\*[\s\S]*?\*\//g,
+  "",
+);
+
+/** The declarations of every rule whose selector list is exactly `selector`. */
+function rule(selector: string): string {
+  const out: string[] = [];
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+    if (m[1]!.trim().replace(/\s+/g, " ") === selector) out.push(m[2]!);
+  expect(out, `no rule for ${selector}`).not.toHaveLength(0);
+  return out.join("\n");
+}
+
+describe("a long first line", () => {
+  const LONG = `Checked the invoices for ${"every single customer account ".repeat(5)}and found three`;
+
+  it("lands in the words, closed and open", () => {
+    expect(LONG.length).toBeGreaterThan(160);
+    render(<Row line={LONG} />);
+    const words = screen.getByText(LONG);
+    expect(words).toHaveClass("helper-row__words");
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByText(LONG)).toHaveAttribute("data-full");
+  });
+
+  it("cannot widen the row: its one column takes the width it is given, and the line is cut", () => {
+    expect(rule(".helper-row")).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\)/);
+    expect(rule(".helper-row__toggle.polvo-button, .helper-row__still")).toMatch(/min-width:\s*0/);
+    expect(rule(".helper-row__line")).toMatch(/min-width:\s*0/);
+    const words = rule(".helper-row__words");
+    expect(words).toMatch(/min-width:\s*0/);
+    expect(words).toMatch(/text-overflow:\s*ellipsis/);
+    expect(rule(".helper-row__words[data-full]")).toMatch(/overflow-wrap:\s*anywhere/);
   });
 });
