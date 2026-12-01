@@ -117,6 +117,18 @@ describe("exportSiteKit", () => {
     }
   });
 
+  it("refuses the link back to the package's source that `pnpm deploy` leaves deep in .pnpm", async () => {
+    const source = imageExport();
+    const scope = path.join(source, "kit", "node_modules", ".pnpm", "node_modules", "@polvo");
+    mkdirSync(scope, { recursive: true });
+    symlinkSync(path.join("..", "..", "..", "..", "..", "..", "current", "packages", "site-kit"), path.join(scope, "site-kit"));
+    const harnessRoot = temp("polvo-harness-");
+    await expect(exportSiteKit({ source, harnessRoot })).rejects.toThrow(
+      /node_modules\/\.pnpm\/node_modules\/@polvo\/site-kit links to .* outside the exported kit/,
+    );
+    expect(readdirSync(path.join(harnessRoot, "polvo-site"))).toEqual([]);
+  });
+
   it("says what is missing when the image has no export, and touches nothing", async () => {
     const harnessRoot = temp("polvo-harness-");
     const nowhere = path.join(temp("polvo-kit-src-"), "missing");

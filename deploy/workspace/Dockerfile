@@ -89,7 +89,10 @@ FROM node AS prod
 ENV CI=true
 COPY --from=build /out /opt/polvo/current
 WORKDIR /opt/polvo/current
+# The `rm`: pnpm deploy links the package back to its own source in .pnpm/node_modules; nothing in
+# the kit imports it, and that link leaves kit/.
 RUN pnpm --filter @polvo/site-kit deploy --legacy --prod --config.store-dir=/tmp/pnpm-store /opt/polvo/site-kit/kit </dev/null \
+ && rm -f /opt/polvo/site-kit/kit/node_modules/.pnpm/node_modules/@polvo/site-kit \
  && bad=$(find /opt/polvo/site-kit/kit -type l -exec sh -c 'for l; do case "$(realpath -m "$l")" in /opt/polvo/site-kit/kit/*) ;; *) echo "$l";; esac; done' sh {} +) \
  && if [ -n "$bad" ]; then echo "links that leave /opt/polvo/site-kit/kit: $bad" >&2; exit 1; fi \
  && chmod -R a+rX,go-w /opt/polvo/site-kit \
