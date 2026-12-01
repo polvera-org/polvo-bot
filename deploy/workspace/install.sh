@@ -41,14 +41,28 @@ set -euo pipefail
 umask 077
 
 # ── Settings a release or the owner changes ─────────────────────────────────────────────────
-# The version a release installs, the image digest it pins and the sha256 of the eight other
-# files it fetches: a release's install.sh has all three stamped in by release-assets.sh (run by
+# The version a release installs, the image digest it pins and the sha256 of every other file it
+# ships: a release's install.sh has all three stamped in by release-assets.sh (run by
 # .github/workflows/image.yml). In a clone they stay as below, and API_VERSION in
 # apps/api/src/compose.ts is the version.
 DEFAULT_VERSION=0.1.0
 DEFAULT_DIGEST=
 RELEASE_SUMS=""
 DEFAULT_IMAGE=ghcr.io/polvera-org/polvo
+# For a sandboxed install (issue #73), also stamped by release-assets.sh and empty in a clone: the
+# sandbox template image's digest (the `base` stage of Dockerfile, linux/amd64, published by the
+# same workflow), and the Sandcrab release it runs on, from deploy/sandcrab/sandcrab.pin (x86_64
+# Linux only). SANDCRAB_FILES are the Sandcrab files a release ships, as
+# <asset name>=<path in deploy/sandcrab/>; RELEASE_SUMS and SHA256SUMS cover them too.
+# shellcheck disable=SC2034 # read by the server mode and by `polvo upgrade` (#73), not yet here
+{
+DEFAULT_SANDBOX_IMAGE=ghcr.io/polvera-org/polvo-isolation
+DEFAULT_SANDBOX_DIGEST=
+SANDCRAB_VERSION=
+SANDCRAB_ARCHIVE=
+SANDCRAB_SHA256=
+SANDCRAB_FILES="sandcrab-server.toml=server.toml sandcrab-server.service=sandcrab-server.service sandcrab-polvo.conf=polvo.conf sandcrab-template.toml=templates/polvo/sandcrab.toml"
+}
 # Release assets live at <base>/v<version>/<file>, with SHA256SUMS and its signature bundle
 # SHA256SUMS.sigstore.json beside them (a GitHub artifact attestation made by the workflow below,
 # on the tag v<version>). With the GitHub CLI (gh) present the signature is checked; without it the
@@ -80,7 +94,7 @@ INSTALL_LABEL=org.polvera.polvo.install
 # gone (--delete-orphan-volumes).
 DIR_LABEL=org.polvera.polvo.dir
 # What an install dir holds, and where each comes from in a clone.
-SHIPPED_FILES="compose.yaml compose.postgres.yaml compose.voice.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
+SHIPPED_FILES="compose.yaml compose.postgres.yaml compose.sandcrab.yaml compose.voice.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
 
 # ── Output ──────────────────────────────────────────────────────────────────────────────────
 JSON=0

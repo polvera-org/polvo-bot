@@ -1,0 +1,12 @@
+# The Sandcrab release a sandboxed polvo install uses (issue #73). Read, never run, by
+# deploy/workspace/release-assets.sh, which stamps these three values into a release's install.sh.
+# The installer downloads SANDCRAB_ARCHIVE from Sandcrab's release v<SANDCRAB_VERSION> and installs
+# it only when its sha256 equals SANDCRAB_SHA256; Sandcrab's own SHA256SUMS is not used, and its
+# install script is never run.
+#
+# x86_64 Linux only: the sandboxed path is refused on Linux arm64 for now, which runs `users`
+# isolation instead. To change the pin, read the new release, hash the archive yourself and check
+# it against the release's SHA256SUMS, then change all three lines in one reviewed commit.
+SANDCRAB_VERSION=0.1.0
+SANDCRAB_ARCHIVE=sandcrab-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+SANDCRAB_SHA256=7a39f8df9f3ecd7ce7a2063da31f9031919282d8eba9b10faf3b33e0149fe63a

@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -864,20 +865,30 @@ test("no release yet: fetching from the release URL fails clearly", () => {
 // ── M3: release mode ────────────────────────────────────────────────────────────────────────
 
 const DIGEST = `sha256:${"e".repeat(64)}`;
+const SANDBOX_DIGEST = `sha256:${"f".repeat(64)}`;
 const RELEASE_ENV = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
+/** release-assets.sh of the clone at <root> (default this one), run with <args>. */
+function releaseAssets(args, root = ROOT) {
+  return spawnSync("/bin/bash", [path.join(root, "deploy/workspace/release-assets.sh"), ...args], {
+    encoding: "utf8",
+  });
+}
 /** A release of 0.1.0 as image.yml makes it, served by the stub curl; returns its folder. */
 function release(w) {
   const out = path.join(w.state, "release", "v0.1.0");
   mkdirSync(path.dirname(out), { recursive: true });
-  const r = spawnSync(
-    "/bin/bash",
-    [path.join(ROOT, "deploy/workspace/release-assets.sh"), "0.1.0", DIGEST, out],
-    {
-      encoding: "utf8",
-    },
-  );
+  const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, out]);
   assert.equal(r.status, 0, r.stderr);
   return out;
+}
+/** KEY=VALUE lines of a file (comments and blank lines skipped). */
+function keyValues(file) {
+  const kv = {};
+  for (const l of readFileSync(file, "utf8").split("\n")) {
+    const m = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(l);
+    if (m) kv[m[1]] = m[2];
+  }
+  return kv;
 }
 /** One file changed, and SHA256SUMS made to match it (what a swapped release would do). */
 function tamper(dir, file) {
@@ -908,7 +919,7 @@ test("M3: a release's own install.sh pins its digest, checks its built-in sums a
   const rel = release(w);
   const stamped = readFileSync(path.join(rel, "install.sh"), "utf8");
   assert.match(stamped, new RegExp(`^DEFAULT_DIGEST=${DIGEST}$`, "m"));
-  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){9}[0-9a-f]{64}:\S+"$/m);
+  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){14}[0-9a-f]{64}:\S+"$/m);
   const [p1, p2] = await ports();
   const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)], {
     cmd: path.join(rel, "install.sh"),
@@ -1050,6 +1061,153 @@ test("N5: another version's files (an upgrade) are checked against the sums stam
   );
 });
 
+// ── #73 S1: the release's stamps and pins ───────────────────────────────────────────────────
+
+/** The Sandcrab files a release ships, by asset name, and where each is in a clone. */
+const SANDCRAB_ASSETS = {
+  "sandcrab-server.toml": "deploy/sandcrab/server.toml",
+  "sandcrab-server.service": "deploy/sandcrab/sandcrab-server.service",
+  "sandcrab-polvo.conf": "deploy/sandcrab/polvo.conf",
+  "sandcrab-template.toml": "deploy/sandcrab/templates/polvo/sandcrab.toml",
+};
+/** The files release-assets.sh reads, copied into a clone of its own; returns its root. */
+function releaseClone(w) {
+  const root = path.join(w.state, "clone");
+  cpSync(path.join(ROOT, "deploy/workspace"), path.join(root, "deploy/workspace"), {
+    recursive: true,
+  });
+  cpSync(path.join(ROOT, "deploy/sandcrab"), path.join(root, "deploy/sandcrab"), {
+    recursive: true,
+  });
+  mkdirSync(path.join(root, "apps/api/src"), { recursive: true });
+  cpSync(path.join(ROOT, "apps/api/src/compose.ts"), path.join(root, "apps/api/src/compose.ts"));
+  return root;
+}
+
+test("S1: the Sandcrab pin is 0.1.0's x86_64 Linux archive, with a sha256", () => {
+  const pin = keyValues(path.join(ROOT, "deploy/sandcrab/sandcrab.pin"));
+  assert.deepEqual(Object.keys(pin).sort(), [
+    "SANDCRAB_ARCHIVE",
+    "SANDCRAB_SHA256",
+    "SANDCRAB_VERSION",
+  ]);
+  assert.equal(pin.SANDCRAB_VERSION, "0.1.0");
+  assert.equal(pin.SANDCRAB_ARCHIVE, "sandcrab-0.1.0-x86_64-unknown-linux-gnu.tar.gz");
+  assert.match(pin.SANDCRAB_SHA256, /^[0-9a-f]{64}$/);
+});
+
+test("S1: a clone's install.sh carries the settings empty; only a release's is stamped", () => {
+  const s = keyValues(INSTALL);
+  assert.equal(s.DEFAULT_SANDBOX_IMAGE, "ghcr.io/polvera-org/polvo-isolation");
+  for (const k of [
+    "DEFAULT_DIGEST",
+    "DEFAULT_SANDBOX_DIGEST",
+    "SANDCRAB_VERSION",
+    "SANDCRAB_ARCHIVE",
+    "SANDCRAB_SHA256",
+  ]) {
+    assert.equal(s[k], "", k);
+  }
+  assert.match(s.SHIPPED_FILES, /(^"| )compose\.sandcrab\.yaml( |"$)/);
+});
+
+test("S1: release-assets stamps all eight values, ships compose.sandcrab.yaml and the Sandcrab files, and SHA256SUMS covers every file", () => {
+  const w = world();
+  const rel = release(w);
+  const pin = keyValues(path.join(ROOT, "deploy/sandcrab/sandcrab.pin"));
+  const stamped = keyValues(path.join(rel, "install.sh"));
+  assert.equal(stamped.DEFAULT_VERSION, "0.1.0");
+  assert.equal(stamped.DEFAULT_DIGEST, DIGEST);
+  assert.equal(stamped.DEFAULT_SANDBOX_IMAGE, "ghcr.io/polvera-org/polvo-isolation");
+  assert.equal(stamped.DEFAULT_SANDBOX_DIGEST, SANDBOX_DIGEST);
+  assert.equal(stamped.SANDCRAB_VERSION, pin.SANDCRAB_VERSION);
+  assert.equal(stamped.SANDCRAB_ARCHIVE, pin.SANDCRAB_ARCHIVE);
+  assert.equal(stamped.SANDCRAB_SHA256, pin.SANDCRAB_SHA256);
+
+  // The Sandcrab files, byte for byte, under their flat asset names; the pin itself is not shipped.
+  for (const [asset, src] of Object.entries(SANDCRAB_ASSETS)) {
+    assert.deepEqual(readFileSync(path.join(rel, asset)), readFileSync(path.join(ROOT, src)), asset);
+  }
+  assert.ok(existsSync(path.join(rel, "compose.sandcrab.yaml")));
+  assert.ok(!existsSync(path.join(rel, "sandcrab.pin")));
+
+  // RELEASE_SUMS: every file but install.sh and SHA256SUMS, each with its real sum.
+  const files = readdirSync(rel).sort();
+  const others = files.filter((f) => f !== "install.sh" && f !== "SHA256SUMS");
+  const sums = Object.fromEntries(
+    stamped.RELEASE_SUMS.replace(/^"|"$/g, "")
+      .split(" ")
+      .map((e) => [e.slice(65), e.slice(0, 64)]),
+  );
+  assert.deepEqual(Object.keys(sums).sort(), others);
+  for (const f of others) assert.equal(sums[f], sha(path.join(rel, f)), f);
+
+  // SHA256SUMS: every other file in the release, the stamped install.sh among them.
+  const listed = readFileSync(path.join(rel, "SHA256SUMS"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => l.split(/\s+/));
+  assert.deepEqual(listed.map(([, f]) => f).sort(), files.filter((f) => f !== "SHA256SUMS"));
+  for (const [sum, f] of listed) assert.equal(sum, sha(path.join(rel, f)), f);
+
+  // The clone's install.sh is untouched; the stamped one still parses.
+  assert.equal(keyValues(INSTALL).DEFAULT_SANDBOX_DIGEST, "");
+  assert.equal(spawnSync("/bin/bash", ["-n", path.join(rel, "install.sh")]).status, 0);
+});
+
+test("S1: release-assets refuses a missing or malformed sandbox digest, and makes no folder", () => {
+  const w = world();
+  const out = path.join(w.state, "out");
+  let r = releaseAssets(["0.1.0", DIGEST, out]);
+  assert.notEqual(r.status, 0);
+  assert.match(
+    r.stderr,
+    /usage: release-assets\.sh <version> <sha256:digest> <sha256:sandbox digest> <out dir>/,
+  );
+  r = releaseAssets(["0.1.0", DIGEST, "sha256:abc", out]);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /"sha256:abc" is not sha256:<64 hex>/);
+  assert.ok(!existsSync(out));
+});
+
+test("S1: release-assets refuses a Sandcrab pin that is incomplete, malformed or not the x86_64 archive", () => {
+  const w = world();
+  const root = releaseClone(w);
+  const pinFile = path.join(root, "deploy/sandcrab/sandcrab.pin");
+  const good = readFileSync(pinFile, "utf8");
+  const cases = [
+    [good.replace(/^SANDCRAB_SHA256=.*\n/m, ""), /SANDCRAB_SHA256/],
+    [good.replace(/^SANDCRAB_SHA256=.*$/m, "SANDCRAB_SHA256=xyz"), /SANDCRAB_SHA256/],
+    [good.replace(/^SANDCRAB_VERSION=.*$/m, "SANDCRAB_VERSION=latest"), /SANDCRAB_VERSION/],
+    [good.replace(/x86_64-unknown-linux-gnu/, "aarch64-unknown-linux-gnu"), /SANDCRAB_ARCHIVE/],
+    [`${good}SANDCRAB_VERSION=0.2.0\n`, /SANDCRAB_VERSION/],
+  ];
+  for (const [i, [pin, why]] of cases.entries()) {
+    writeFileSync(pinFile, pin);
+    const out = path.join(w.state, `out${i}`);
+    const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, out], root);
+    assert.notEqual(r.status, 0, `case ${i}: ${r.stdout}`);
+    assert.match(r.stderr, /sandcrab\.pin/, `case ${i}`);
+    assert.match(r.stderr, why, `case ${i}`);
+    assert.ok(!existsSync(out), `case ${i}`);
+  }
+  // The fake clone itself is fine: with the pin as committed it builds.
+  writeFileSync(pinFile, good);
+  const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, path.join(w.state, "ok")], root);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test("S1: release-assets fails when a Sandcrab file it ships is missing from the clone", () => {
+  const w = world();
+  const root = releaseClone(w);
+  rmSync(path.join(root, "deploy/sandcrab/polvo.conf"));
+  const out = path.join(w.state, "out");
+  const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, out], root);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /deploy\/sandcrab\/polvo\.conf/);
+  assert.ok(!existsSync(out));
+});
+
 // ── Hostile input, root, test hooks (m2, m3, m4, m8, m9, m12) ───────────────────────────────
 
 test("m3, N7: --version, --image, --subnet, --dir and --digest are checked before anything runs", () => {
@@ -1170,6 +1328,7 @@ function fakeClone(root, installSh = INSTALL) {
     ...[
       "compose.yaml",
       "compose.postgres.yaml",
+      "compose.sandcrab.yaml",
       "compose.voice.yaml",
       "seccomp.json",
       "env.example",
