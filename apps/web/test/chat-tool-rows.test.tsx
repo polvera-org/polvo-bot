@@ -241,6 +241,15 @@ describe("a turn in order", () => {
     expect(screen.getByTestId("queue-line")).toHaveAttribute("aria-hidden", "true");
   });
 
+  it("the queue line sits on the foot's line, in sky: work in motion", () => {
+    const rule = /\.turn-foot__queue\s*\{([^}]*)\}/.exec(css("../src/routes/chat/chat.css"))?.[1] ?? "";
+    expect(rule).toMatch(/margin:\s*0;/);
+    expect(rule).toMatch(/display:\s*inline-flex;/);
+    expect(rule).toMatch(/align-items:\s*center;/);
+    expect(rule).toMatch(/gap:\s*var\(--polvo-space-2\);/);
+    expect(rule).toMatch(/color:\s*var\(--polvo-sky-text\);/);
+  });
+
   it("opens and closes a row from the keyboard", async () => {
     const u = userEvent.setup();
     const view = reduce([ev(1, { type: "run.status", status: "running" }), ...read(2, "a", "site/src/lib/date.ts")]);
