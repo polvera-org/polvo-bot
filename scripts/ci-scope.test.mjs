@@ -154,16 +154,21 @@ describe("decide: changed packages only", () => {
       "package.json",
       ".dockerignore",
       ".github/workflows/ci.yml",
-      // The kit's workspace dependencies: `pnpm deploy` lays them out by their manifests.
+      // The kit's workspace dependencies: `pnpm deploy --prod` lays out their production output,
+      // and the smoke step builds a page from it. Their manifests, sources and assets.
       "packages/ui/package.json",
       "packages/character/package.json",
       "packages/base/package.json",
+      "packages/ui/src/index.ts",
+      "packages/character/src/index.ts",
+      "packages/character/assets/dither-mesh.json",
+      "packages/base/src/index.ts",
     ])
       assert.equal(run([f]).image, true, f);
     for (const f of [
       "apps/api/src/compose/site-kit-export.ts",
       "apps/web/src/App.tsx",
-      "packages/ui/src/index.ts",
+      "apps/www/package.json",
       "packages/engine/package.json",
       "apps/api/package.json",
       "deploy/agent/bin/gh",

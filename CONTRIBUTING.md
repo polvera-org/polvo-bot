@@ -321,7 +321,7 @@ another user, and the suites themselves), and on every run that checks everythin
 required yet: its time is still being measured. Another, `image (prod)`, builds the app image's
 `prod` stage (`deploy/workspace/Dockerfile`, linux/amd64) when a path in `IMAGE_PATHS`
 (`scripts/ci-scope.mjs`: the Dockerfile's folder, `.dockerignore`, the install's root files, the
-page kit and its workspace dependencies' manifests, and `ci.yml`) changed, and on every run that
+page kit and its workspace dependencies, and `ci.yml`) changed, and on every run that
 checks everything; [docs/dev.md](docs/dev.md#ci-on-github) lists the paths. Deploys are not part
 of it; they stay manual ([deploy/workspace/README.md](deploy/workspace/README.md#upgrade)).
 

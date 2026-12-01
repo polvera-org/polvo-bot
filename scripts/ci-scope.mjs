@@ -98,8 +98,10 @@ export const ISOLATION = pathsRegex(ISOLATION_PATHS);
  * runs when one of these changed. Not every source file the build stage compiles: the static job
  * builds those the same way. These are what only an image build exercises: the Dockerfile, its
  * context allowlist, the install's root files, and the page kit its smoke step deploys and builds
- * (@polvo/site-kit, and the manifests of its workspace dependencies, which `pnpm deploy` lays out
- * by their `files` and dependencies). Plus this workflow. Same form as ISOLATION_PATHS.
+ * (@polvo/site-kit, and its workspace dependencies @polvo/ui, @polvo/character and @polvo/base:
+ * `pnpm deploy --prod` lays them out by their `files` with production dependencies only, and the
+ * smoke step builds a page from that production output, which no other job does). Plus this
+ * workflow. Same form as ISOLATION_PATHS.
  */
 export const IMAGE_PATHS = [
   "deploy/workspace/",
@@ -108,9 +110,9 @@ export const IMAGE_PATHS = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "packages/site-kit/",
-  "packages/ui/package.json",
-  "packages/character/package.json",
-  "packages/base/package.json",
+  "packages/ui/",
+  "packages/character/",
+  "packages/base/",
   ".github/workflows/ci.yml",
 ];
 /** IMAGE_PATHS as one regex. */
