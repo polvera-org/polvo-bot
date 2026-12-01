@@ -261,7 +261,11 @@ jobs:
             while [ "$1" != -- ]; do a+=("$1"); shift; done; shift
             docker "${a[@]}" "$CANDIDATE" "$@"
           }
-          probe='echo "started as $(id -un) POLVO_WORKSPACE=$POLVO_WORKSPACE"'
+          # Expanded inside the container, past the entrypoint: nothing expands here.
+          probe=$(cat <<'EOF'
+          echo "started as $(id -un) POLVO_WORKSPACE=$POLVO_WORKSPACE"
+          EOF
+          )
           failed=0
           check() { # name, want-exit (0 or nonzero), pattern, output, exit
             local ok=1
@@ -707,7 +711,7 @@ jobs:
           {
             echo "### Draft release v$VERSION"
             echo
-            echo "Files: $(cd "$dir" && ls | tr '\n' ' ')"
+            echo "Files: $(cd "$dir" && printf '%s ' *)"
             echo
             echo "Read it, then publish it on GitHub. install.sh --source release fetches nothing from a draft."
           } >> "$GITHUB_STEP_SUMMARY"
