@@ -110,6 +110,8 @@ export const isolationReportSchema = z.object({
       backend: z.string().nullable(),
       selftestOk: z.boolean().nullable(),
       reason: z.string().nullable(),
+      /** `polvo-site --help` in a sandbox at start (issue #84). Absent until the check ran. */
+      polvoSite: z.object({ ok: z.boolean(), reason: z.string().nullable() }).optional(),
     })
     .optional(),
 });

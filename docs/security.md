@@ -576,7 +576,7 @@ nothing else of the host's files:
 | The git mirror of the workdir and of each extra folder | read-only |
 | The agent's own memory folder and the space's `_shared` folder: two mounts, never the memory root. Trusted runs only | read-write |
 | The space's HOME (`agent-home/<hex>`, or an untrusted run's own), the run's folder, the harness state folder when the plugin uses one | read-write |
-| The harness CLIs, `/opt/polvo-harness` | read-only |
+| The harness CLIs and the page toolchain, `/opt/polvo-harness` | read-only |
 
 The adapter refuses, before a sandbox is made: a folder outside the mount roots, a symlink in a
 mount path, a folder that is a whole mount root, read-write under a read-only root, and a fifth

@@ -30,6 +30,7 @@ import {
   createIsolationSelfTest,
   isolationProof,
   createSecretRedactor,
+  HARNESS_ROOT,
   isSensitivePath,
 } from "@polvo/engine";
 import type {
@@ -69,6 +70,7 @@ import { harnessBuildPath } from "./compose/build-path.js";
 import { autoInstallHarnesses, createHarnessProbe, createHarnessServices } from "./compose/harness.js";
 import { dbPluginStore } from "./compose/plugin-store.js";
 import { routerHook } from "./compose/router-hook.js";
+import { siteKitForSandcrab } from "./compose/site-kit-export.js";
 import { createSpaceOpener } from "./compose/spaces.js";
 import { ConfigError, createReader, engineConfigOf, harnessBins, pluginHostEnv, sidePortsFrom } from "./config.js";
 import type { ApiConfig, SidePorts } from "./config.js";
@@ -136,6 +138,8 @@ export interface ComposeOptions {
   harnessLogin?: HarnessLogin;
   /** Replaces the connection to the Sandcrab server with `POLVO_ISOLATION=sandcrab` (tests: a fake client). */
   sandcrabOpen?: StartSandcrabOptions["open"];
+  /** Where the page toolchain is exported from and to with `POLVO_ISOLATION=sandcrab` (tests: temporary folders). */
+  siteKitExport?: { source: string; harnessRoot: string };
 }
 
 export interface Listening {
@@ -318,7 +322,12 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // a failed re-run shuts "Work without asking" and the computer at once.
   launcher.prove(() => isolationProof(engineConfig, isolation));
 
-  const buildPath = harnessBuildPath(config, dataDir);
+  // POLVO_ISOLATION=sandcrab: a run's sandbox has neither the app tree nor the data folder's
+  // tools/, so the page toolchain goes to the harness root, which every sandbox mounts, and
+  // `polvo-site --help` is tried in a sandbox (issue #84). Reported (log, `polvo verify`), not gating.
+  const sandcrabKit = sandcrab ? await siteKitForSandcrab({ harnessRoot: HARNESS_ROOT, ...opts.siteKitExport, log }) : undefined;
+  const buildPath = harnessBuildPath(config, dataDir, sandcrabKit);
+  if (sandcrab && sandcrabKit) await sandcrab.checkPolvoSite({ buildPath, problem: sandcrabKit.problem });
 
   let spaceStates: Engine["internals"]["spaces"] | null = null;
   const { harnessInstaller, managedBins, harnessLogin, loginRecipes } = createHarnessServices({

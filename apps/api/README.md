@@ -127,7 +127,7 @@ with code 3, "polvo could not start".
 | Variable | Type and default | Bad value |
 | --- | --- | --- |
 | `POLVO_<ID>_BIN` | path of a harness CLI, by installer recipe id upper-cased, `-` as `_`: `POLVO_CLAUDE_BIN`, `POLVO_CLAUDE_ACP_BIN` (the Claude Code ACP adapter's entry), `POLVO_CURSOR_BIN`, `POLVO_CODEX_BIN` (the Codex ACP adapter's `dist/index.js`), `POLVO_ANTIGRAVITY_BIN` (`agy`). Read by name, so a new harness needs no change here. Unset: the installed one in the container, else the plugin's default on `PATH` | |
-| `POLVO_BUILD_PATH` | directories, separated by `:`, put first on every run's `PATH`. Unset: derived from node, pnpm, npm and git | |
+| `POLVO_BUILD_PATH` | directories, separated by `:`, put first on every run's `PATH` (after `polvo-site`'s). Unset: derived from node, pnpm, npm and git. With `POLVO_ISOLATION=sandcrab` they must exist in the sandbox image too | |
 | `POLVO_HARNESS_AUTO_INSTALL` | harness recipe ids, comma-separated: `claude`, `claude-acp`, `cursor`, `codex`, `antigravity`. Container only | not an id's shape: problem. An id no recipe has: warning at start |
 | `POLVO_SANDBOX_DOMAINS` | passed to the plugins as written (the Claude plugin parses it) | |
 | `POLVO_PLUGIN_STRICT` | `1`: a plugin's undeclared service use is refused, not only audited | not `1`/`0`: warning, off |
