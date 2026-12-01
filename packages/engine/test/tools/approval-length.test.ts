@@ -6,12 +6,12 @@ import type { FakeHarness } from "@polvo/kernel/testing";
 import type { Agent } from "@polvo/db";
 
 import { MAX_APPROVAL_CHARS, describePermission, tooLongForCard } from "../../src/index.js";
-
-const redact = (text: string) => text;
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
+
+const redact = (text: string) => text;
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);

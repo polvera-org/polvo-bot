@@ -6,11 +6,11 @@ import { addDelegatedCost, checkpointRunUsage, updateSession } from "@polvo/db";
 
 import { isSubscription } from "../budget/index.js";
 import { MAX_ANSWER } from "./ctx.js";
+import type { Active, RunCtx, RunOps } from "./ctx.js";
 
 // A memory bound only, twice the answer's: `finalize` redacts the text whole and cuts it to
 // `MAX_ANSWER` after, so this cut, before redaction, falls past anything that is kept.
 const MAX_LAST_TEXT = 2 * MAX_ANSWER;
-import type { Active, RunCtx, RunOps } from "./ctx.js";
 
 export function createStreamOps(
   c: RunCtx,
