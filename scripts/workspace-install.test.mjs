@@ -2358,9 +2358,14 @@ exit 0
 `;
 
 /** A release of 0.1.0 built from a copy of this clone whose polvo is the stand-in. */
-function serverRelease(w) {
+function serverRelease(w, { sandcrabSha } = {}) {
   const root = releaseClone(w);
   writeFileSync(path.join(root, "deploy/workspace/polvo"), POLVO_STANDIN, { mode: 0o755 });
+  // A test archive's sha256 in place of the real Sandcrab's, for a release polvo can install.
+  if (sandcrabSha) {
+    const pin = path.join(root, "deploy/sandcrab/sandcrab.pin");
+    writeFileSync(pin, readFileSync(pin, "utf8").replace(/^SANDCRAB_SHA256=.*$/m, `SANDCRAB_SHA256=${sandcrabSha}`));
+  }
   const out = path.join(w.state, "release", "v0.1.0");
   mkdirSync(path.dirname(out), { recursive: true });
   const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, out], root);
@@ -2383,6 +2388,7 @@ function serverWorld({
   systemd = true,
   cgroup2 = true,
   dns = { "polvo.example.com": "198.51.100.7", "pages.polvo.example.com": "198.51.100.7" },
+  sandcrabSha,
 } = {}) {
   const w = world({ runtime: docker ? "docker" : "none", os: "Linux", mode: "engine" });
   const root = path.join(w.base, "root");
@@ -2411,7 +2417,7 @@ function serverWorld({
     writeFileSync(path.join(w.bin, name), body, { mode: 0o755 });
   w.root = root;
   w.dir = path.join(root, "opt/polvo");
-  w.rel = serverRelease(w);
+  w.rel = serverRelease(w, { sandcrabSha });
   return w;
 }
 /** The release's own install.sh, run as root on the server world. */
@@ -3049,6 +3055,210 @@ test("S5: uninstall on a server removes polvo's link to the command, and no othe
   assert.match(r.all, /\/usr\/local\/bin\/polvo is there and is not polvo's link; left alone/);
   srv(w, ["--uninstall"]);
   assert.equal(readFileSync(link, "utf8"), "#!/bin/sh\n");
+});
+
+test("S5: a server install from a clone: the Sandcrab files under their asset names, install.sh without pins, users isolation", async () => {
+  const w = serverWorld();
+  // The test's copy of the clone, whose polvo is the stand-in (the real one checks the real
+  // /var/lib/polvo), run as that clone's own install.sh.
+  const clone = path.join(w.state, "clone");
+  const r = run(w, await portArgs(), {
+    cmd: path.join(clone, "deploy/workspace/install.sh"),
+    extraEnv: { POLVO_SERVER_ROOT: w.root },
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /from the clone at /);
+  assert.deepEqual(readdirSync(path.join(w.dir, "sandcrab")).sort(), Object.keys(SANDCRAB_ASSETS).sort());
+  for (const [asset, src] of Object.entries(SANDCRAB_ASSETS))
+    assert.deepEqual(readFileSync(path.join(w.dir, "sandcrab", asset)), readFileSync(path.join(ROOT, src)), asset);
+  // The clone's install.sh, as it is: its pins are empty, so polvo sandbox on refuses here too.
+  const pins = keyValues(path.join(w.dir, "install.sh"));
+  assert.equal(pins.DEFAULT_SANDBOX_DIGEST, "");
+  assert.equal(pins.SANDCRAB_SHA256, "");
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
+  assert.doesNotMatch(log(w), /sandbox (check|on)/);
+});
+
+// ── With S4's polvo (feat/polvo-sandbox-command) ─────────────────────────────────────────────
+// The stand-in answers for polvo above. Here the repository's own polvo turns the sandbox on in
+// an install this script made, against stubs for systemd, Docker and a fake Sandcrab archive (the
+// same shapes as scripts/workspace-sandbox.test.mjs's). It runs once deploy/workspace/polvo has
+// `polvo sandbox` (S4 integrated); before that it is skipped, saying so.
+const REPO_POLVO = path.join(ROOT, "deploy/workspace/polvo");
+const S4_POLVO = readFileSync(REPO_POLVO, "utf8").includes("cmd_sandbox_check");
+const S4_DOCKER = String.raw`#!/bin/bash
+S=$STUB_STATE
+printf 'docker %s\n' "$*" >>"$S/log"
+key() { printf '%s' "$*" | tr -c 'A-Za-z0-9._-' '_'; }
+case $1 in
+  info)
+    case "$*" in
+      *SecurityOptions*) echo '["name=seccomp,profile=builtin","name=cgroupns"]' ;;
+      *) echo "Docker Engine" ;;
+    esac
+    exit 0 ;;
+  image) [ -f "$S/img-$(key "$3")" ]; exit ;;
+  pull) touch "$S/img-$(key "$2")"; exit 0 ;;
+  compose)
+    shift
+    dir=""
+    while [ $# -gt 0 ]; do case $1 in --project-directory) dir=$2; shift 2 ;; -f | -p) shift 2 ;; *) break ;; esac; done
+    iso=$(sed -n 's/^POLVO_ISOLATION=//p' "$dir/.env" | tail -n 1)
+    case $1 in
+      up)
+        if [ "$iso" = sandcrab ] && [ ! -e "$STUB_ROOT/run/sandcrab-server/server.sock" ]; then exit 1; fi
+        printf '%s' "${"${iso:-users}"}" >"$S/up"; exit 0 ;;
+      stop | down) rm -f "$S/up"; exit 0 ;;
+      exec)
+        case "$*" in
+          *verify*)
+            [ -f "$S/up" ] || exit 2
+            echo "Isolation self-test passed, as uid 60998 at now."
+            if [ "$(cat "$S/up")" = sandcrab ]; then
+              echo "Sandcrab: reachable, self-test passed (docker; /run/sandcrab-server/server.sock, template polvo)."
+            fi
+            exit 0 ;;
+        esac
+        exit 0 ;;
+      *) exit 0 ;;
+    esac ;;
+  *) exit 0 ;;
+esac
+`;
+const S4_SYSTEMCTL = String.raw`#!/bin/bash
+S=$STUB_STATE
+printf 'systemctl %s\n' "$*" >>"$S/log"
+sock=$STUB_ROOT/run/sandcrab-server/server.sock
+start() { touch "$S/svc-active"; mkdir -p "$(dirname "$sock")"; touch "$sock"; }
+case "$*" in
+  "daemon-reload") exit 0 ;;
+  "is-active --quiet sandcrab-server") [ -f "$S/svc-active" ]; exit ;;
+  "is-enabled --quiet sandcrab-server") [ -f "$S/svc-enabled" ]; exit ;;
+  "enable --now sandcrab-server") start; touch "$S/svc-enabled"; exit 0 ;;
+  "enable sandcrab-server") touch "$S/svc-enabled"; exit 0 ;;
+  "restart sandcrab-server") start; exit ;;
+  "disable --now sandcrab-server") rm -f "$S/svc-active" "$S/svc-enabled"; exit 0 ;;
+esac
+echo "stub systemctl: $* not expected" >&2
+exit 99
+`;
+const S4_SANDCRAB = String.raw`#!/bin/bash
+S=$STUB_STATE
+printf 'sandcrab %s\n' "$*" >>"$S/log"
+tpl=$STUB_ROOT/etc/sandcrab/templates/polvo/sandcrab.toml
+tv() { sed -n "s/^$1 = \"\(.*\)\"$/\1/p" "$tpl" 2>/dev/null | head -n 1; }
+case "$*" in
+  *"template pin polvo")
+    mkdir -p "$SANDCRAB_HOME/template-pins"
+    printf '%s' "$(tv image)" >"$SANDCRAB_HOME/template-pins/polvo-$(tv version)"
+    exit 0 ;;
+  "--json doctor --server-config "*)
+    cfg=$4
+    checks=""
+    add() {
+      checks="$checks${"${checks:+,}"}
+    {\"name\": \"$1\", \"status\": \"$2\", \"detail\": \"$3\"}"
+    }
+    add crabd ok "static, x86_64"
+    add docker ok "Docker 29.1.3 {rootful}"
+    pin=$(cat "$SANDCRAB_HOME/template-pins/polvo-$(tv version)" 2>/dev/null || true)
+    if [ -n "$pin" ] && [ "$pin" = "$(tv image)" ]; then add template:polvo ok "pinned"; else add template:polvo warn "not pinned"; fi
+    add server:config ok "$cfg"
+    add server:allow_uids ok "[60999]"
+    for p in $(sed -n 's/^path = "\(.*\)"$/\1/p' "$cfg"); do add "server:mount_root:$p" ok "exists"; done
+    add server:backend ok docker
+    add server:template:polvo ok "default template"
+    printf '{\n  "ok": true,\n  "checks": [%s\n  ]\n}\n' "$checks"
+    exit 0 ;;
+esac
+echo "stub sandcrab: $* not expected" >&2
+exit 99
+`;
+const S4_CURL = String.raw`#!/bin/bash
+printf 'curl %s\n' "$*" >>"$STUB_STATE/log"
+out=""
+url=""
+while [ $# -gt 0 ]; do
+  case $1 in -o) out=$2; shift ;; --proto | --max-time) shift ;; -*) ;; *) url=$1 ;; esac
+  shift
+done
+case $url in
+  */health) [ -f "$STUB_STATE/up" ]; exit ;;
+  https://example.test/sandcrab/*)
+    f="$STUB_STATE/www/${"${url#https://example.test/}"}"
+    [ -f "$f" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+    cp "$f" "$out"; exit 0 ;;
+  *) echo "curl: (6) not in these tests: $url" >&2; exit 6 ;;
+esac
+`;
+/** A Sandcrab 0.1.0 archive holding the fake sandcrab, crabd and crabd.sha256; returns its file. */
+function sandcrabArchive() {
+  const name = "sandcrab-0.1.0-x86_64-unknown-linux-gnu";
+  const src = mkdtempSync(path.join(TMP, "sc-"));
+  const top = path.join(src, name);
+  mkdirSync(top);
+  writeFileSync(path.join(top, "sandcrab"), S4_SANDCRAB, { mode: 0o755 });
+  writeFileSync(path.join(top, "crabd"), "crabd 0.1.0\n", { mode: 0o755 });
+  writeFileSync(path.join(top, "crabd.sha256"), `${sha(path.join(top, "crabd"))}  crabd\n`);
+  const file = path.join(src, `${name}.tar.gz`);
+  const r = spawnSync("tar", ["-czf", file, "-C", src, name], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return file;
+}
+
+test("S5 with S4's polvo: on an install this script made, polvo sandbox check passes and sandbox on --yes switches it to Sandcrab", { skip: !S4_POLVO && "waits for S4 (deploy/workspace/polvo without polvo sandbox)" }, async () => {
+  const archive = sandcrabArchive();
+  const w = serverWorld({ sandcrabSha: sha(archive) });
+  const r = srv(w, ["--sandbox", "no", ...(await portArgs())]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
+  // The install's polvo becomes the repository's; the host gets systemd, Docker and Sandcrab.
+  writeFileSync(path.join(w.dir, "bin/polvo"), readFileSync(REPO_POLVO), { mode: 0o755 });
+  rmSync(path.join(w.bin, "docker"));
+  for (const [name, body] of Object.entries({ docker: S4_DOCKER, systemctl: S4_SYSTEMCTL, curl: S4_CURL }))
+    writeFileSync(path.join(w.bin, name), body, { mode: 0o755 });
+  writeFileSync(path.join(w.bin, "chown"), `#!/bin/bash\nprintf 'chown %s\\n' "$*" >>"$STUB_STATE/log"\n`, { mode: 0o755 });
+  const served = path.join(w.state, "www/sandcrab/v0.1.0", path.basename(archive));
+  mkdirSync(path.dirname(served), { recursive: true });
+  cpSync(archive, served);
+  writeFileSync(path.join(w.state, "up"), "users");
+  // What Polvo makes in its host folders on its first real start (the stand-in's start does not).
+  for (const d of ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "runs", "untrusted"])
+    mkdirSync(path.join(w.root, "var/lib/polvo", d), { recursive: true });
+  const polvo = (args) => {
+    const p = spawnSync("/bin/bash", [path.join(w.dir, "bin/polvo"), ...args], {
+      env: {
+        PATH: `${w.bin}:${realTools()}`,
+        HOME: w.home,
+        TMPDIR: w.base,
+        LANG: "C",
+        STUB_STATE: w.state,
+        STUB_ROOT: w.root,
+        POLVO_INSTALL_TEST: "1",
+        POLVO_NONINTERACTIVE: "1",
+        POLVO_SANDBOX_ROOT: w.root,
+        POLVO_SANDCRAB_WAIT: "2",
+        POLVO_SANDCRAB_BASE_URL: "https://example.test/sandcrab",
+      },
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    return { code: p.status, out: p.stdout, all: p.stdout + p.stderr };
+  };
+  const check = polvo(["sandbox", "check"]);
+  assert.equal(check.code, 0, check.all);
+  const on = polvo(["sandbox", "on", "--yes"]);
+  assert.equal(on.code, 0, on.all);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.POLVO_ISOLATION, "sandcrab");
+  assert.equal(env.POLVO_SANDBOX_DIGEST, SANDBOX_DIGEST, "polvo read the pins from the installed install.sh");
+  assert.equal(env.POLVO_SANDCRAB_VERSION, "0.1.0");
+  // polvo took the Sandcrab files from where this script put them.
+  assert.deepEqual(
+    readFileSync(path.join(w.root, "etc/sandcrab/server.toml")),
+    readFileSync(path.join(w.dir, "sandcrab/sandcrab-server.toml")),
+  );
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
 });
 
 test("S5: the user install is unchanged: the server flags are refused there, and root on macOS is still refused", () => {
