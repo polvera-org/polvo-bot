@@ -57,6 +57,24 @@ describe.skipIf(!reachable)("delegation", () => {
     );
   });
 
+  it("redacts the task whole before it cuts it to the child's title and the started event", async () => {
+    const lead = await t.member("Lead");
+    const mid = await t.member("Mid");
+    await t.line(lead, mid);
+    // An obviously fake key across the title's 80-character cut, another across the event's 2000.
+    const sk = "sk-fake-not-a-real-key-0000";
+    const task = `${"a".repeat(70)} ${sk}\n${"b".repeat(1891)} ${sk} and the rest`;
+    t.script(lead, handOff(mid, task));
+    t.script(mid, fakeScripts.reply("done"));
+    const sent = await t.ask(lead);
+    expect((await t.done(sent.runId)).state).toBe("succeeded");
+    const [midRun] = await listChildRuns(t.space, sent.runId);
+    const child = await getSession(t.space, midRun!.sessionId);
+    expect(child?.title).not.toContain("sk-fake");
+    const [started] = ofType(await t.events(sent.runId), "delegation.started");
+    expect(started!.task).not.toContain("sk-fake");
+  });
+
   it("hands a task down two levels and rolls the cost up to every ancestor", async () => {
     const lead = await t.member("Lead");
     const mid = await t.member("Mid");
