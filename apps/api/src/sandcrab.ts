@@ -237,7 +237,7 @@ export async function startSandcrab(o: StartSandcrabOptions): Promise<SandcrabRu
           : "there is no agent pool to run it as");
       polvoSite = { ok: reason === null, reason };
       if (reason === null) log.info("sandcrab: polvo-site runs in a sandbox");
-      else log.error({ reason }, `sandcrab: polvo-site cannot run in a sandbox, so agents cannot build pages: ${reason}`);
+      else log.error({ reason }, "sandcrab: polvo-site cannot run in a sandbox, so agents cannot build pages");
       return polvoSite;
     },
     close() {
