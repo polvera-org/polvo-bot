@@ -2,7 +2,7 @@
 // functions: the RunLog applies them to every producer's events, so every harness gets the same
 // caps. Text is redacted whole before any cut (the RunLog passes its redactor), so a cut never
 // leaves part of a secret that no longer matches; the RunLog redacts the whole event again after.
-import { isRecord } from "@polvo/base";
+import { clip, isRecord } from "@polvo/base";
 import type { HarnessDiff, ToolDiff, ToolOutput } from "@polvo/kernel";
 
 /** Lines kept around a change. */
@@ -13,6 +13,10 @@ export const MAX_DIFF_SIDE = 24_000;
 export const MAX_DIFF_TOTAL = 64_000;
 /** Files kept per diff; the run's report still lists every file. */
 export const MAX_DIFF_FILES = 50;
+/** Longest path kept for a diff entry; every kept path counts against the call's total. */
+export const MAX_DIFF_PATH = 1_024;
+/** Longest summary a call's row keeps, as ACP clips a title. */
+export const MAX_TOOL_SUMMARY = 200;
 /** Output read before redaction: the last 64 KiB. */
 export const MAX_OUTPUT_RAW = 65_536;
 /** Output kept: the last 4096 characters. */
@@ -53,8 +57,9 @@ function trimmed(path: string, oldText: string, newText: string): TextDiff {
  * A call's diff as a tool row keeps it, entry by entry: a sensitive path or a binary text keeps
  * its path only, an edit is redacted side by side and then trimmed to its change, and a side over
  * 24 000 characters or one past the call's 64 000 character total is too large. Redacting before
- * the trim keeps a private key's armour line with its body. `keptBefore` is what the call already
- * kept; `kept` the new total, for its next update.
+ * the trim keeps a private key's armour line with its body. Every path is clipped to 1 KB and
+ * counts against the total, an omitted entry's too. `keptBefore` is what the call already kept;
+ * `kept` the new total, for its next update.
  */
 export function boundDiff(
   raw: readonly (HarnessDiff | ToolDiff)[],
@@ -65,31 +70,38 @@ export function boundDiff(
   const diff: ToolDiff[] = [];
   let kept = keptBefore;
   for (const d of raw.slice(0, MAX_DIFF_FILES)) {
+    const path = clip(redact(d.path), MAX_DIFF_PATH);
+    kept += path.length;
     if ("omitted" in d) {
-      diff.push({ path: d.path, omitted: d.omitted });
+      diff.push({ path, omitted: d.omitted });
       continue;
     }
     if (isSensitive(d.path)) {
-      diff.push({ path: d.path, omitted: "sensitive" });
+      diff.push({ path, omitted: "sensitive" });
       continue;
     }
     if (d.newText.includes("\u0000") || d.oldText?.includes("\u0000")) {
-      diff.push({ path: d.path, omitted: "binary" });
+      diff.push({ path, omitted: "binary" });
       continue;
     }
     const newText = redact(d.newText);
     const entry: TextDiff =
-      d.oldText === undefined ? { path: d.path, newText } : trimmed(d.path, redact(d.oldText), newText);
+      d.oldText === undefined ? { path, newText } : trimmed(path, redact(d.oldText), newText);
     const oldSize = entry.oldText?.length ?? 0;
     const newSize = entry.newText.length;
     if (oldSize > MAX_DIFF_SIDE || newSize > MAX_DIFF_SIDE || kept + oldSize + newSize > MAX_DIFF_TOTAL) {
-      diff.push({ path: d.path, omitted: "too_large" });
+      diff.push({ path, omitted: "too_large" });
       continue;
     }
     kept += oldSize + newSize;
     diff.push(entry);
   }
   return { diff, kept };
+}
+
+/** A call's summary as its row keeps it: redacted whole, then clipped to 200 characters. */
+export function boundSummary(summary: string, redact: (s: string) => string): string {
+  return clip(redact(summary), MAX_TOOL_SUMMARY);
 }
 
 /** The one file an input names (`file_path` or `path`), or null. */

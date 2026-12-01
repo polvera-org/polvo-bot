@@ -91,6 +91,26 @@ describe("RunLog: tool.updated", () => {
   });
 });
 
+describe("RunLog: a call's summary", () => {
+  it("is clipped to 200 characters on start and on update, after it is redacted", async () => {
+    const t = testLog();
+    const huge = "s".repeat(200_000);
+    await t.append(
+      started("t1", { summary: huge }),
+      ...Array.from({ length: 20 }, () => ({ type: "tool.updated" as const, toolCallId: "t1", summary: huge })),
+      // Cut first, the secret's first half would be kept and no longer match.
+      started("t2", { summary: `${"a".repeat(185)}${SECRET}` }),
+      { type: "tool.updated", toolCallId: "t2", summary: "Running tests" },
+    );
+    const summaries = [...t.of("tool.started"), ...t.of("tool.updated")].map((e) => e.summary as string);
+    expect(summaries).toHaveLength(23);
+    for (const s of summaries) expect(s.length).toBeLessThanOrEqual(200);
+    expect(JSON.stringify(t.stored).length).toBeLessThan(20_000);
+    expect(JSON.stringify(t.stored)).not.toContain(SECRET.slice(0, 10));
+    expect(t.of("tool.updated").at(-1)!.summary).toBe("Running tests");
+  });
+});
+
 describe("RunLog: diffs and sensitive edits", () => {
   it("bounds a diff on start and on update, the 64 000 character total across both", async () => {
     const t = testLog();

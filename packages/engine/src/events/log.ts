@@ -13,7 +13,7 @@ import type { FinalReport, RunEvent, RunEventBody, RunEventOf, StepKind, ToolDif
 import { canonicalJson, eventData, eventFromParts } from "../core/canonical.js";
 import { createStreamRedactor } from "../redact/index.js";
 import type { SecretRedactor, StreamRedactor } from "../redact/index.js";
-import { boundDiff, boundOutput, pathOnly, touchesSensitive } from "./tool-payload.js";
+import { boundDiff, boundOutput, boundSummary, pathOnly, touchesSensitive } from "./tool-payload.js";
 
 export interface StoredEvent {
   seq: number;
@@ -125,13 +125,17 @@ export class RunLog {
       if (this.openTools.has(body.toolCallId)) return;
       const tool = openTool(body.name, body.kind ?? null);
       this.openTools.set(body.toolCallId, tool);
-      body = { ...body, ...this.toolPayload(body.input, body.diff, tool) };
+      body = { ...body, summary: this.toolSummary(body.summary), ...this.toolPayload(body.input, body.diff, tool) };
     } else if (body.type === "tool.updated") {
       const tool = this.openTools.get(body.toolCallId);
       if (!tool || tool.updates >= MAX_TOOL_UPDATES) return;
       tool.updates += 1;
       if (body.kind) tool.kind = body.kind;
-      body = { ...body, ...this.toolPayload(body.input, body.diff, tool) };
+      body = {
+        ...body,
+        ...(body.summary !== undefined ? { summary: this.toolSummary(body.summary) } : {}),
+        ...this.toolPayload(body.input, body.diff, tool),
+      };
     } else if (body.type === "tool.finished") {
       const tool = this.openTools.get(body.toolCallId);
       if (!tool) return;
@@ -241,6 +245,11 @@ export class RunLog {
     if (touchesSensitive(input, diff, isSensitive)) tool.sensitive = true;
     if (input !== undefined) out.input = this.boundedInput(tool.sensitive ? pathOnly(input) : input);
     return out;
+  }
+
+  /** A start's or update's summary: a plugin's can be any length. */
+  private toolSummary(summary: string): string {
+    return boundSummary(summary, (s) => this.o.redactor.redact(s));
   }
 
   /** A finish's output: a redacted tail for a terminal call, nothing for any other. */

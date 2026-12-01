@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { REDACTED, createSecretRedactor, isSensitivePath } from "../../src/index.js";
 import {
   MAX_DIFF_FILES,
+  MAX_DIFF_PATH,
+  MAX_DIFF_TOTAL,
   MAX_OUTPUT_TAIL,
   boundDiff,
   boundOutput,
@@ -27,7 +29,8 @@ describe("boundDiff", () => {
   it("keeps a new file's text as it is, with no start line", () => {
     expect(boundDiff([{ path: "a.ts", newText: "export {};\n" }], isSensitivePath, redact)).toEqual({
       diff: [{ path: "a.ts", newText: "export {};\n" }],
-      kept: 11,
+      // Its path counts too.
+      kept: 15,
     });
   });
 
@@ -100,12 +103,32 @@ describe("boundDiff", () => {
       "kept",
       "too_large",
     ]);
-    expect(first.kept).toBe(60_000);
+    // Three texts and four paths: a path is kept, so counted, even beside a text that is not.
+    expect(first.kept).toBe(60_008);
     // The total carries over to the call's next update.
-    expect(boundDiff([{ path: "g", newText: "w".repeat(4_001) }], isSensitivePath, redact, first.kept).diff).toEqual([
+    expect(boundDiff([{ path: "g", newText: "w".repeat(3_992) }], isSensitivePath, redact, first.kept).diff).toEqual([
       { path: "g", omitted: "too_large" },
     ]);
-    expect(boundDiff([{ path: "g", newText: "w".repeat(4_000) }], isSensitivePath, redact, first.kept).kept).toBe(64_000);
+    expect(boundDiff([{ path: "g", newText: "w".repeat(3_991) }], isSensitivePath, redact, first.kept).kept).toBe(
+      MAX_DIFF_TOTAL,
+    );
+  });
+
+  it("clips a path to 1 KB and counts every path against the total, an omitted file's too", () => {
+    const long = (n: number) => `${"p".repeat(100_000)}${n}`;
+    const raw = Array.from({ length: MAX_DIFF_FILES }, (_, i) => ({ path: long(i), omitted: "binary" as const }));
+    const omitted = boundDiff(raw, isSensitivePath, redact);
+    for (const d of omitted.diff) expect(d.path.length).toBeLessThanOrEqual(MAX_DIFF_PATH);
+    expect(omitted.kept).toBe(MAX_DIFF_FILES * MAX_DIFF_PATH);
+    expect(JSON.stringify(omitted.diff).length).toBeLessThan(MAX_DIFF_FILES * (MAX_DIFF_PATH + 100));
+    // A kept file: its clipped path and its text, against the same total.
+    const kept = boundDiff([{ path: long(0), newText: "x" }], isSensitivePath, redact);
+    expect(kept.diff[0]!.path.length).toBe(MAX_DIFF_PATH);
+    expect(kept.kept).toBe(MAX_DIFF_PATH + 1);
+    // A sensitive one keeps its path, clipped.
+    const [secret] = boundDiff([{ path: `${"d/".repeat(60_000)}.env`, newText: "A=1" }], isSensitivePath, redact).diff;
+    expect(secret).toMatchObject({ omitted: "sensitive" });
+    expect(secret!.path).toBe(`${"d/".repeat(511)}d…`);
   });
 
   it("redacts each side whole before trimming, so a key's body never loses its armour", () => {
