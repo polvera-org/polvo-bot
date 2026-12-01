@@ -22,7 +22,6 @@ import { isAbsolute, relative } from "node:path";
 import { MCP_SERVER_NAME, type HarnessEvent } from "@polvo/kernel";
 
 const APP_TOOL_PREFIX = `mcp__${MCP_SERVER_NAME}__`;
-const MAX_SUMMARY = 80;
 
 export interface CursorStreamState {
   /** Reported already (known before the first byte on resume, else from system/init). */
@@ -73,9 +72,12 @@ const obj = (v: unknown): Rec | null =>
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-function shorten(text: string): string {
-  const oneLine = text.split("\n")[0]!.trim();
-  return oneLine.length > MAX_SUMMARY ? `${oneLine.slice(0, MAX_SUMMARY - 1)}…` : oneLine;
+/**
+ * The first line, never cut: the run log redacts a summary whole and then cuts it, and a cut here,
+ * before redaction, could split a secret so its shape no longer matches.
+ */
+function firstLine(text: string): string {
+  return text.split("\n")[0]!.trim();
 }
 
 const TOOL_NAMES: Record<string, string> = {
@@ -156,7 +158,7 @@ export function toolSummary(name: string, input: unknown, workdir?: string | nul
     if (rel && !rel.startsWith("..") && !isAbsolute(rel)) arg = rel;
   }
   const shown = name.startsWith(APP_TOOL_PREFIX) ? name.slice(APP_TOOL_PREFIX.length) : name;
-  return shorten(arg ? `${shown} ${arg}` : shown);
+  return firstLine(arg ? `${shown} ${arg}` : shown);
 }
 
 const originOf = (name: string): "app" | "harness" =>

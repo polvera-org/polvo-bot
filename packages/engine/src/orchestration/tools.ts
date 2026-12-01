@@ -130,7 +130,8 @@ export function spawnTools(ctx: Ctx): HostTool[] {
         .join("\n");
       return `Starts a child that works on a task in a copy of your folder, or with no folder. You can spawn:\n${list}\n${HOW}`;
     },
-    summarize: (input) => `Spawning: ${firstLine((input as SpawnInput).task, 80)}`,
+    // Uncut: the run log redacts a summary whole, then cuts it.
+    summarize: (input) => `Spawning: ${firstLine((input as SpawnInput).task, Infinity)}`,
     call: (input, hctx) => spawnCall(ctx, input as SpawnInput, hctx),
   };
 

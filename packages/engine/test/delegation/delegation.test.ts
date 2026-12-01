@@ -49,6 +49,14 @@ describe.skipIf(!reachable)("delegation", () => {
     await db?.cleanup();
   });
 
+  it("names the task's first line whole: the run log redacts the summary, then cuts it", () => {
+    // An obviously fake key across the old 80-character cut stays whole for the redactor.
+    const task = `${"x".repeat(70)} sk-fake-not-a-real-key-0000\nmore`;
+    expect(t.delegation.hostTools![0]!.summarize!({ task })).toBe(
+      `Handing off: ${"x".repeat(70)} sk-fake-not-a-real-key-0000`,
+    );
+  });
+
   it("hands a task down two levels and rolls the cost up to every ancestor", async () => {
     const lead = await t.member("Lead");
     const mid = await t.member("Mid");

@@ -323,12 +323,17 @@ describe("stream mapping", () => {
     expect(mapClaudeMessage(assistant, state)).toEqual([]);
   });
 
-  it("summaries are short and relative to the workdir", () => {
+  it("summaries are one line, relative to the workdir, and never cut (the run log redacts, then cuts)", () => {
     expect(toolSummary("Read", { file_path: "/work/wt/src/a.ts" }, "/work/wt")).toBe(
       "Read src/a.ts",
     );
     expect(toolSummary("Read", { file_path: "/etc/hosts" }, "/work/wt")).toBe("Read /etc/hosts");
-    expect(toolSummary("Bash", { command: `echo ${"x".repeat(200)}\nsecond` }).length).toBe(80);
+    expect(toolSummary("Bash", { command: `echo ${"x".repeat(200)}\nsecond` })).toBe(
+      `Bash echo ${"x".repeat(200)}`,
+    );
+    // An obviously fake key across the old 80-character cut stays whole for the redactor.
+    const secret = "sk-fake-not-a-real-key-0000";
+    expect(toolSummary("Bash", { command: `echo ${"x".repeat(60)} ${secret}` })).toContain(secret);
     expect(toolSummary("mcp__polvo__page_publish", { page: "x" })).toBe("page_publish");
   });
 });

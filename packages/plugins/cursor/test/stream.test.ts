@@ -185,6 +185,14 @@ describe("edge cases", () => {
     expect(toolOf({ somethingElse: {} })).toBeNull();
   });
 
+  it("a summary is one line and never cut: the run log redacts it whole, then cuts", () => {
+    // An obviously fake key across the old 80-character cut stays whole for the redactor.
+    const secret = "sk-fake-not-a-real-key-0000";
+    expect(toolSummary("Shell", { command: `echo ${"x".repeat(60)} ${secret}\nsecond` })).toBe(
+      `Shell echo ${"x".repeat(60)} ${secret}`,
+    );
+  });
+
   it("tool outcome: success yes, a failure case no, nothing known yes", () => {
     expect(toolOk({ success: {} })).toBe(true);
     expect(toolOk({ timeout: {} })).toBe(false);

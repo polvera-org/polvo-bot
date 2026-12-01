@@ -197,6 +197,13 @@ describe.skipIf(!reachable)("the review queue", () => {
     );
   });
 
+  it("spawn names the task's first line whole: the run log redacts the summary, then cuts it", () => {
+    // An obviously fake key across the old 80-character cut stays whole for the redactor.
+    const task = `${"x".repeat(70)} sk-fake-not-a-real-key-0000\nmore`;
+    const spawn = t.orch.extension.hostTools!.find((h) => h.name === "spawn")!;
+    expect(spawn.summarize!({ task })).toBe(`Spawning: ${"x".repeat(70)} sk-fake-not-a-real-key-0000`);
+  });
+
   it("approve while the lead runs is queued, and merges when the lead goes idle", async () => {
     const { f, item } = await inReview(t);
     const h = hangScript();

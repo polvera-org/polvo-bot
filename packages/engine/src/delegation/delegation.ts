@@ -545,7 +545,8 @@ export function createDelegation(
     name: DELEGATE_TOOL,
     description: describeDelegate(null),
     input: delegateInput,
-    summarize: (input) => `Handing off: ${firstLine((input as DelegateInput).task, 80)}`,
+    // Uncut: the run log redacts a summary whole, then cuts it.
+    summarize: (input) => `Handing off: ${firstLine((input as DelegateInput).task, Infinity)}`,
     async available(scope) {
       return (await delegatesOf(scope)).length > 0;
     },

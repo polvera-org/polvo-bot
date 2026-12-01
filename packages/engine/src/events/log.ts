@@ -154,6 +154,7 @@ export class RunLog {
       if (!tool) return;
       this.openTools.delete(body.toolCallId);
       body = this.toolOutput(body, tool);
+      if (body.summary !== undefined) body = { ...body, summary: this.toolSummary(body.summary) };
     } else if (body.type === "tool.progress") {
       if (!this.openTools.has(body.toolCallId)) return;
     }
@@ -261,7 +262,7 @@ export class RunLog {
     return out;
   }
 
-  /** A start's or update's summary: a plugin's can be any length. */
+  /** A start's, update's or finish's summary: a producer sends it whole, of any length. */
   private toolSummary(summary: string): string {
     return boundSummary(summary, (s) => this.o.redactor.redact(s));
   }
