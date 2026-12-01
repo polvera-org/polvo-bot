@@ -31,8 +31,9 @@ e2e/.auth/
 .idea/
 .vscode/
 
-# agent worktrees
-.claude/worktrees/
+# each maintainer's own Claude Code setup (agents, skills, worktrees, local instructions)
+.claude/
+CLAUDE.local.md
 
 # web live-check screenshots
 apps/web/test/screenshots/
