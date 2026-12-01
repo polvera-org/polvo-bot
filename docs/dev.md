@@ -395,6 +395,14 @@ SQLite. The full guide is
   packages runs the script tests. The full suite only when someone runs the workflow by hand with
   "Check everything". **Docs only** (root Markdown, `docs/` except `docs/design/`): CI does not
   run. Drafts and the `dev` to `main` PR are skipped.
+- **The app image:** the `image (prod)` job builds `deploy/workspace/Dockerfile` to its `prod`
+  stage for linux/amd64 (the build, the production install, and the page kit with its smoke step),
+  no layer cache, when a PR or push changes a path in `IMAGE_PATHS` (`scripts/ci-scope.mjs`):
+  `deploy/workspace/`, `.dockerignore`, the root `package.json`, `pnpm-lock.yaml`,
+  `pnpm-workspace.yaml`, `packages/site-kit/`, `packages/ui/`, `packages/character/` and
+  `packages/base/` (the kit's workspace dependencies: the smoke step builds a page from their
+  production output, which no other job does), and `ci.yml` itself; and on every run that checks everything. Otherwise it shows as skipped. The same build by
+  hand: `docker build --target prod -f deploy/workspace/Dockerfile .` from the repository root.
 - **Postgres in CI** is a `pgvector/pgvector:0.8.0-pg17` container on `127.0.0.1:5440`, with
   `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. The SQLite leg sets `POLVO_TEST_DB=sqlite`
   and starts no container. Locally the database suites skip when
