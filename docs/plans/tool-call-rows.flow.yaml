@@ -51,7 +51,7 @@ steps:
     title: Owner approves the mockup and the open questions
     depends_on: [design-data, design-visual]
   - id: impl-contract
-    status: doing
+    status: done
     phase: implement
     agent: ayan
     title: The shared contract (tool.updated, kind, diff and output fields) and its contract tests
@@ -62,6 +62,7 @@ steps:
       - packages/shared/src/run-events.ts
     notes: Section 2.1-2.2 of docs/plans/tool-call-rows.design.md. After it the two slices share no file.
   - id: impl-events
+    status: doing
     phase: implement
     agent: ayan
     title: Tool events carry the command, the kind and the diff (ACP and cli transports)
@@ -76,6 +77,7 @@ steps:
       - packages/engine/src/tools/permission.ts
     notes: Exact file list in section 4 of the design document.
   - id: impl-web-model
+    status: doing
     phase: implement
     agent: ayan
     title: The web run view reads the new fields and folds the duplicate "allowed" row into its step
