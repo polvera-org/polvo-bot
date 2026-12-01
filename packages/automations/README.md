@@ -302,7 +302,8 @@ stays off.
 In a bundled graph an agent is written by key (`"agentId": "agent:research/editor"`). On install
 the keys become ids through `deps.bundleDeps`, which `apps/api` provides to install the bundled
 agents and skills the automation lists. Without it, agents already in the space are matched by
-their source key.
+their source key. `previewUpdate` installs nothing: it only matches agents already in the space
+by source key, so a missing or deleted agent stays a key in the incoming graph.
 
 Switching a plugin off switches off the automations that need it, with a `disabledReason`
 sentence. Switching it on again does not switch them back on.
