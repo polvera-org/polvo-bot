@@ -100,7 +100,7 @@ describe("the run reducer", () => {
     expect(activityOf(run)).toBeNull();
     // Whatever was still streaming is closed with the run.
     expect(run.parts.find((p) => p.kind === "text")).toMatchObject({ done: true });
-    expect(workLine(run)).toBe("Worked 42s · 1 step");
+    expect(workLine(run)).toBe("Worked 42s");
   });
 
   it("carries what a turn needs to explain itself: the pick, the new conversation, how it ended", () => {
@@ -143,7 +143,7 @@ describe("the run reducer", () => {
     expect(isRunning(restarted)).toBe(false);
     expect(restarted.steps).toMatchObject([{ ok: false }]);
     expect(restarted.parts).toMatchObject([{ kind: "notice", code: "restart", message: NOTICE }]);
-    expect(workLine(restarted)).toBe("Ended by a restart after 9s · 1 step");
+    expect(workLine(restarted)).toBe("Ended by a restart after 9s");
     expect(stoppedLine(restarted)).toBeNull();
 
     const stopped = reduce([
@@ -151,7 +151,7 @@ describe("the run reducer", () => {
       ev(3, { type: "tool.finished", toolCallId: "t1", name: "Bash", ok: false }, t(9)),
       ev(4, { type: "run.status", status: "cancelled", endReason: "user" }, t(9)),
     ]);
-    expect(workLine(stopped)).toBe("Stopped after 9s · 1 step");
+    expect(workLine(stopped)).toBe("Stopped after 9s");
 
     // No steps: the line under the turn says who stopped it.
     const quiet = (endReason: string, notice: boolean) =>
@@ -275,7 +275,7 @@ describe("a tool call as a row", () => {
       { id: "t1", summary: "Running the tests", allowed: NOTE },
       { id: "r:6", kind: "terminal", summary: "Ran a command: ls", allowed: "Run a command: Scout wants to run: ls" },
     ]);
-    expect(workLine(run)).toBe("Worked 7s · 2 steps");
+    expect(workLine(run)).toBe("Worked 7s");
 
     // Live, the note can come before the call it names: it folds once the call starts.
     const early = reduce([

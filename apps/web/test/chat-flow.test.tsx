@@ -19,8 +19,8 @@ const screenBar = () => within(main().querySelector<HTMLElement>(".polvo-screen_
 
 /**
  * A thread end to end on the mock: open it from the chat list, send, watch the reply arrive with
- * its work folded into one line, approve, then "reload" (fresh query cache, same mock data) and
- * see the same scroll replayed.
+ * its tool calls as rows between its words, approve, then "reload" (fresh query cache, same mock
+ * data) and see the same scroll replayed.
  */
 describe("a thread on the mock", () => {
   it("opens from the chat list, at the newest message, and reading it clears the count", async () => {
@@ -36,30 +36,38 @@ describe("a thread on the mock", () => {
     );
   });
 
-  it("sends, shows the work as one line, waits for an OK, and replays the same after reload", async () => {
+  it("sends, shows each tool call as a row in order, waits for an OK, and replays the same after reload", async () => {
     const u = user();
     const { unmount } = renderApp(copywriter, caci);
     await say(u, "Install the dependencies and run the test suite");
     expect(await box()).toHaveValue("");
 
-    // The run stops at an approval. What it did so far is one line, not a list of tool calls.
+    // The run stops at an approval. What it did so far is in the turn, a row per call, between
+    // its words; no activity line at the foot.
     const card = await screen.findByTestId("approval-card");
     const live = screen.getByTestId("live-turn");
-    expect(within(live).getByTestId("activity")).toHaveTextContent("Needs your OK");
-    expect(within(live).queryAllByTestId("work-step")).toHaveLength(0);
+    const before = within(live).getAllByTestId("tool-row");
+    expect(before).toHaveLength(1);
+    expect(before[0]).toHaveTextContent("Reading package.json");
+    expect(before[0]).toHaveAttribute("data-state", "done");
+    expect(within(live).queryByTestId("activity")).toBeNull();
+    expect(within(live).queryByTestId("work-line")).toBeNull();
+    // The row sits between the two things the agent said, in order.
+    const order = [...live.querySelectorAll('[data-testid="reply"], [data-testid="tool-row"]')];
+    expect(order.map((el) => el.getAttribute("data-testid"))).toEqual(["reply", "tool-row", "reply"]);
     expect(await stopButton()).toBeInTheDocument();
-    // One tap away: every step.
-    await u.click(within(live).getByTestId("activity"));
-    expect(within(live).getAllByTestId("work-step").length).toBeGreaterThan(0);
 
     await u.click(within(card).getByRole("button", { name: "Allow" }));
-    // Run over: the live turn folds into history, and its steps fold away again.
+    // Run over: the rows stay, closed, one line each; the foot is the receipt.
     await idle();
     expect(await stopButton()).toBeNull();
     const done = lastTurn();
     expect(done).toHaveTextContent(/finished cleanly/);
-    expect(within(done).queryAllByTestId("work-step")).toHaveLength(0);
-    expect(within(done).getByTestId("work-line")).toHaveTextContent(/^Worked .* · \d+ steps/);
+    const rows = within(done).getAllByTestId("tool-row");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(within(row).getByRole("button")).toHaveAttribute("aria-expanded", "false");
+    expect(within(done).getByTestId("work-line")).toHaveTextContent(/^Worked \S+/);
+    expect(within(done).getByTestId("work-line")).not.toHaveTextContent(/steps?/);
     expect(within(done).getByTestId("approval-card")).toHaveTextContent("You said yes");
     unmount();
 
@@ -67,12 +75,15 @@ describe("a thread on the mock", () => {
     await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(1));
     const again = lastTurn();
     expect(again).toHaveTextContent(/finished cleanly/);
+    const steps = within(again).getAllByTestId("tool-row");
+    expect(steps).toHaveLength(2);
+    // A row opens to what it really did; the tool's own name is only there.
+    expect(again).not.toHaveTextContent("read_file");
+    await u.click(within(steps[0]!).getByRole("button"));
+    expect(within(steps[0]!).getByTestId("tool-facts")).toHaveTextContent("read_file");
+    // The receipt opens what the run took.
     await u.click(within(again).getByTestId("work-line"));
-    const steps = within(again).getAllByTestId("work-step");
-    expect(steps.length).toBeGreaterThanOrEqual(2);
-    // A step opens to what was asked and what came back.
-    await u.click(steps[0]!.querySelector("button")!);
-    expect(within(again).getByText("Tool")).toBeInTheDocument();
+    expect(within(again).getByTestId("work-details")).toHaveTextContent(/^Took /);
   });
 
   it("the top bar says what the agent is doing; dividers explain themselves", async () => {

@@ -39,6 +39,8 @@ export interface ApprovalPart {
   kind: "approval";
   id: string;
   seq: number;
+  /** The tool call that asked, when the run named it. */
+  toolCallId: string | null;
   action: string;
   summary: string;
   details: ApprovalDetail[];
@@ -441,6 +443,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
           kind: "approval",
           id: e.approvalId,
           seq: e.seq,
+          toolCallId: e.toolCallId ?? null,
           action: e.action,
           summary: e.summary,
           details: e.details ?? [],
@@ -804,19 +807,21 @@ export function turnItems(view: RunView): TurnItem[] {
   return items.sort((a, b) => a.seq - b.seq);
 }
 
-/** The quiet line a finished run leaves where its work was: "Worked 42s · 6 steps". */
+/**
+ * The receipt a finished run leaves at its foot, when it did any work: "Worked 42s". Its steps are
+ * rows in the turn already, so they are not counted again here. Null: no work to account for.
+ */
 export function workLine(view: RunView): string | null {
-  const count = workRows(view).length;
-  if (count === 0) return null;
+  if (workRows(view).length === 0) return null;
   const ms = runDurationMs(view);
-  const steps = `${count} ${count === 1 ? "step" : "steps"}`;
   const verb =
     view.status !== "cancelled"
       ? "Worked"
       : view.endReason === "shutdown"
         ? "Ended by a restart after"
         : "Stopped after";
-  return ms === null ? steps : `${verb} ${formatDuration(ms)} · ${steps}`;
+  if (ms !== null) return `${verb} ${formatDuration(ms)}`;
+  return view.status === "cancelled" ? "Stopped" : "Worked";
 }
 
 /**
