@@ -12,7 +12,7 @@ import { getDatabaseUrl } from "./pool.js";
 import { SCHEMA_NAME_RE, schemaNameForSpace } from "../tenant.js";
 
 /**
- * Migration runner, ported from `dex:packages/db/src/migrate.ts`. Two drizzle-kit folders:
+ * Migration runner, ported from `ref-a:packages/db/src/migrate.ts`. Two drizzle-kit folders:
  * `drizzle/landlord` (applied to `public`, bookkeeping in `drizzle.__drizzle_migrations`)
  * and `drizzle/tenant` (applied inside each `space_<hex>` schema, bookkeeping in that
  * schema, so dropping a space drops its history with it).

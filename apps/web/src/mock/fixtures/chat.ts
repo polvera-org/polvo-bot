@@ -492,15 +492,15 @@ export function chat(): ChatSeed {
     playback: [],
   };
 
-  /* ---- CACI ---- */
+  /* ---- COBU ---- */
   past(
     {
       n: 101,
-      spaceId: SPACE.caci,
-      agentId: AGENT.caciShop,
+      spaceId: SPACE.cobu,
+      agentId: AGENT.cobuShop,
       agentName: "Shop Assistant",
       title: "Listings for the new mugs",
-      workspaceId: WORKSPACE.caciSite,
+      workspaceId: WORKSPACE.cobuSite,
       workspaceName: "shop-site",
       canOpenPr: true,
       harness: "claude",
@@ -517,8 +517,8 @@ export function chat(): ChatSeed {
   past(
     {
       n: 102,
-      spaceId: SPACE.caci,
-      agentId: AGENT.caciCopy,
+      spaceId: SPACE.cobu,
+      agentId: AGENT.cobuCopy,
       agentName: "Copywriter",
       title: "Spring newsletter ideas",
       workspaceId: null,
@@ -668,16 +668,16 @@ export function chat(): ChatSeed {
     out,
   );
 
-  /* ---- Muse ---- */
+  /* ---- Mavu ---- */
   past(
     {
       n: 302,
-      spaceId: SPACE.muse,
-      agentId: AGENT.museBuilder,
+      spaceId: SPACE.mavu,
+      agentId: AGENT.mavuBuilder,
       agentName: "Builder",
       title: "Deploy the preview build",
-      workspaceId: WORKSPACE.museApp,
-      workspaceName: "muse-app",
+      workspaceId: WORKSPACE.mavuApp,
+      workspaceName: "mavu-app",
       harness: "cursor",
       model: "auto",
       pickedBy: "owner",
@@ -689,12 +689,12 @@ export function chat(): ChatSeed {
   past(
     {
       n: 301,
-      spaceId: SPACE.muse,
-      agentId: AGENT.museBuilder,
+      spaceId: SPACE.mavu,
+      agentId: AGENT.mavuBuilder,
       agentName: "Builder",
       title: "Fix date formatting on history",
-      workspaceId: WORKSPACE.museApp,
-      workspaceName: "muse-app",
+      workspaceId: WORKSPACE.mavuApp,
+      workspaceName: "mavu-app",
       harness: "cursor",
       model: "auto",
       pickedBy: "owner",

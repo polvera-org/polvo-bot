@@ -88,7 +88,7 @@ plugin is on), and a first message longer than 160 characters makes it pick the 
 
 Where each one is reachable by hand:
 
-- **Shop Assistant** (CACI) has a workspace that was added by URL and two helpers, so every script
+- **Shop Assistant** (COBU) has a workspace that was added by URL and two helpers, so every script
   runs there, and its changes can become a pull request.
 - **Zine Editor** and **Lesson Writer** (polvera) work in a local folder: changes can be kept or
   discarded, there is no pull request to offer.
@@ -154,9 +154,9 @@ What the fixtures show, in the space the demo opens on (polvera):
 | Reviewer                 | delegate-only: has a thread, but the chat list hides it            |
 | Morning research digest  | **routine** with run cards, unread                                 |
 
-Other spaces add a thread whose changes can become a pull request (CACI, Shop Assistant), a
-segment with unsaved changes that makes `/new` ask first (Muse, Builder) and never-used threads
-with suggested first messages (Muse).
+Other spaces add a thread whose changes can become a pull request (COBU, Shop Assistant), a
+segment with unsaved changes that makes `/new` ask first (Mavu, Builder) and never-used threads
+with suggested first messages (Mavu).
 
 After a change to the fixtures, data saved earlier in the browser is stale: use "Reset demo data".
 

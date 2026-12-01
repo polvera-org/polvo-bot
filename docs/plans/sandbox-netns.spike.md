@@ -1,6 +1,6 @@
 # Spike: sandbox slot in a user+net namespace (sandbox-netns)
 
-Run 2026-11-23 on private-mesh.cloud (kernel 7.0.0-38, `apparmor_restrict_unprivileged_userns=1`).
+Run 2026-11-23 on the server (kernel 7.0.0-38, `apparmor_restrict_unprivileged_userns=1`).
 Throwaway containers `spike-netns-*` from `polvo-local:b6317921d338` (+ a committed copy with
 `bubblewrap iproute2` for tool tests), same caps as live (`cap_drop ALL`, add SETUID SETGID SETPCAP
 KILL CHOWN NET_ADMIN), `no-new-privileges:true`, seccomp = copy of `/opt/polvo/stack/seccomp.json`

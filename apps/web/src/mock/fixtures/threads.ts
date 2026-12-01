@@ -13,7 +13,7 @@ const READ_AT: Record<string, string> = {
   // this morning's digest has not been looked at: one unread run card
   [routineThread(AUTOMATION.digest)]: ago(0, 12),
   // answered three hours ago: one unread
-  [threadOf(AGENT.caciCopy)]: ago(0, 5),
+  [threadOf(AGENT.cobuCopy)]: ago(0, 5),
 };
 
 /**

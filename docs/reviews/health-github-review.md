@@ -8,7 +8,7 @@
 - **Judged against:** `health-github.plan.mdx` (later sections win), `health-github.design.md`, `health-github.contract.md`, `security-review.md` (S-01 to S-09), `codebase-health.md`, and the handover notes.
 - **Method:** a read of the code at the cited lines; every suite run three times in full (`pnpm turbo run test --force`), then typecheck and lint. No code was changed. The dev stack, the owner's `polvo` database and the main checkout were not touched. Nothing ran on Linux: every users-mode claim below is from reading the code, and says so.
 
-**Priority for tonight:** the homelab deploy (Ubuntu 26.04, `POLVO_ISOLATION=users`, behind Caddy at `https://local.polvo.work`), with the GitHub plugin on its own repo.
+**Priority for tonight:** the homelab deploy (Ubuntu 26.04, `POLVO_ISOLATION=users`, behind Caddy at `https://app.example`), with the GitHub plugin on its own repo.
 
 ## Summary
 
@@ -255,7 +255,7 @@ Auto review alone can ship tonight once R-02 is fixed and R-03 has been checked.
   - that pnpm is present for slots (R-04).
 
   Add those three.
-- **Caddy:** with `local.polvo.work`, set `POLVO_PUBLIC_URL=https://local.polvo.work` and `POLVO_PAGES_URL=https://pages.local.polvo.work`. The wildcard certificate covers `pages.` through DNS-01. Nothing else is needed for S-04 and S-07.
+- **Caddy:** with `app.example`, set `POLVO_PUBLIC_URL=https://app.example` and `POLVO_PAGES_URL=https://pages.app.example`. The wildcard certificate covers `pages.` through DNS-01. Nothing else is needed for S-04 and S-07.
 
 ## Tests
 

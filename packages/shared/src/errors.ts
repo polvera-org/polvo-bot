@@ -1,4 +1,4 @@
-/** Ported from dex `packages/shared/src/errors.ts`. */
+/** Ported from ref-a `packages/shared/src/errors.ts`. */
 
 /** Error code -> HTTP status. Source of truth for the API error contract. */
 export const API_ERROR_STATUS = {

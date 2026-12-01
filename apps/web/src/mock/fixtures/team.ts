@@ -12,19 +12,19 @@ const edge = (n: number, spaceId: string, fromAgentId: string, toAgentId: string
 
 /**
  * Who may delegate to whom, per fixture space:
- * - CACI: the Shop Assistant asks the Stock Checker (helper only) and the Copywriter.
+ * - COBU: the Shop Assistant asks the Stock Checker (helper only) and the Copywriter.
  * - polvera: Lesson Writer asks Researcher and Reviewer; Researcher asks Reviewer (helper only).
  *   Zine Editor has no lines, so "nobody asks it, it asks nobody" shows too.
- * - Muse: a chain of two, Release Manager → Builder → Code Reviewer.
+ * - Mavu: a chain of two, Release Manager → Builder → Code Reviewer.
  */
 export const edges = (): EdgeRow[] => [
-  edge(101, SPACE.caci, AGENT.caciShop, AGENT.caciStock),
-  edge(102, SPACE.caci, AGENT.caciShop, AGENT.caciCopy),
+  edge(101, SPACE.cobu, AGENT.cobuShop, AGENT.cobuStock),
+  edge(102, SPACE.cobu, AGENT.cobuShop, AGENT.cobuCopy),
   edge(201, SPACE.polvera, AGENT.polLesson, AGENT.polResearch),
   edge(202, SPACE.polvera, AGENT.polLesson, AGENT.polReview),
   edge(203, SPACE.polvera, AGENT.polResearch, AGENT.polReview),
-  edge(301, SPACE.muse, AGENT.museBuilder, AGENT.museReviewer),
-  edge(302, SPACE.muse, AGENT.museRelease, AGENT.museBuilder),
+  edge(301, SPACE.mavu, AGENT.mavuBuilder, AGENT.mavuReviewer),
+  edge(302, SPACE.mavu, AGENT.mavuRelease, AGENT.mavuBuilder),
 ];
 
 /**

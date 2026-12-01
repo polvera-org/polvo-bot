@@ -1,5 +1,5 @@
 /**
- * File type rules for a deploy (PAGE-2), ported from dex `validate.ts` and `scan.ts`: an
+ * File type rules for a deploy (PAGE-2), ported from ref-a `validate.ts` and `scan.ts`: an
  * extension allowlist, magic-number sniffing for binary types, refusal of executables, strict
  * UTF-8 for text, valid JSON, and a secret scan. The serving side maps the same extensions to
  * content types, so a file is served as what it was checked to be.

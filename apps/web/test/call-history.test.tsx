@@ -13,7 +13,7 @@ import { START_CALL } from "../src/routes/call/state";
 import { say, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
-const THREAD = threadOf(AGENT.caciShop);
+const THREAD = threadOf(AGENT.cobuShop);
 const NAME = "Shop Assistant";
 
 /** A voice that does what the test says. */
@@ -36,7 +36,7 @@ function fakeVoice() {
 /** A call from the chat: connected, the lines said, the work reported, then hung up. */
 async function callAndHangUp(o: { lines?: [("owner" | "agent"), string][]; task?: boolean } = {}) {
   const voice = fakeVoice();
-  const app = renderApp(`/call/${AGENT.caciShop}?thread=${THREAD}`, { spaceId: SPACE.caci, state: START_CALL });
+  const app = renderApp(`/call/${AGENT.cobuShop}?thread=${THREAD}`, { spaceId: SPACE.cobu, state: START_CALL });
   await waitFor(() => expect(voice.start).not.toBeNull());
   const start = voice.start!;
   await act(async () => {
@@ -118,7 +118,7 @@ describe("the call card in the chat", () => {
   it("the work started in a call is not a top-level session, like the API", async () => {
     const { app, callId } = await callAndHangUp({ lines: [["owner", "Check the invoices"]], task: true });
     await screen.findByTestId("call-card");
-    const res = await app.server.fetch("/api/sessions", { headers: { "x-space-id": SPACE.caci } });
+    const res = await app.server.fetch("/api/sessions", { headers: { "x-space-id": SPACE.cobu } });
     const { items } = (await res.json()) as { items: { parentSessionId: string | null }[] };
     expect(items.length).toBeGreaterThan(0);
     expect(items.some((s) => s.parentSessionId === callId)).toBe(false);
@@ -147,7 +147,7 @@ describe("the Calls list", () => {
     // The chat's menu leads to the calls with this agent.
     await user().click(screen.getAllByRole("button", { name: "Chat options" })[0]!);
     await user().click(await screen.findByRole("menuitem", { name: `Calls with ${NAME}` }));
-    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chats/${AGENT.caciShop}/calls`));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chats/${AGENT.cobuShop}/calls`));
     const row = await screen.findByTestId("call-row");
     expect(row).toHaveTextContent("Plan the week with me");
     expect(row).toHaveTextContent("1 piece of work");
@@ -161,7 +161,7 @@ describe("the Calls list", () => {
     await user().click(screen.getByTestId("delete-call"));
     const dialog = await screen.findByRole("dialog", { name: "Delete this call?" });
     await user().click(within(dialog).getByRole("button", { name: "Delete call" }));
-    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chats/${AGENT.caciShop}/calls`));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chats/${AGENT.cobuShop}/calls`));
     await screen.findByText("No calls yet");
 
     await act(async () => {

@@ -1,5 +1,5 @@
 // The live side of a run's event log, and the join between "stored" and "live" for a consumer
-// that arrives at any moment (architecture 5.4, ported from dex's run hub). Because a batch is
+// that arrives at any moment (architecture 5.4, ported from ref-a's run hub). Because a batch is
 // stored before it is published, joining keeps nothing in memory but the subscribers:
 //
 //   1. subscribe to the live feed and buffer what arrives

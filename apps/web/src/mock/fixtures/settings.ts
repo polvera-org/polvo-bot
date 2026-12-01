@@ -4,10 +4,10 @@ import { ago, AGENT, K, SPACE, WORKSPACE } from "./ids";
 
 export const workspaces = (): WorkspaceRow[] => [
   {
-    id: WORKSPACE.caciSite,
-    spaceId: SPACE.caci,
+    id: WORKSPACE.cobuSite,
+    spaceId: SPACE.cobu,
     name: "shop-site",
-    source: { kind: "clone", url: "https://git.example.com/caci/shop-site.git" },
+    source: { kind: "clone", url: "https://git.example.com/cobu/shop-site.git" },
     defaultBranch: "main",
     status: "ready",
     createdAt: ago(40),
@@ -35,20 +35,20 @@ export const workspaces = (): WorkspaceRow[] => [
     updatedAt: ago(3),
   },
   {
-    id: WORKSPACE.museApp,
-    spaceId: SPACE.muse,
-    name: "muse-app",
-    source: { kind: "path", path: "~/work/muse-app" },
+    id: WORKSPACE.mavuApp,
+    spaceId: SPACE.mavu,
+    name: "mavu-app",
+    source: { kind: "path", path: "~/work/mavu-app" },
     defaultBranch: "main",
     status: "ready",
     createdAt: ago(20),
     updatedAt: ago(1),
   },
   {
-    id: WORKSPACE.museDocs,
-    spaceId: SPACE.muse,
-    name: "muse-docs",
-    source: { kind: "clone", url: "https://git.example.com/muse/docs.git" },
+    id: WORKSPACE.mavuDocs,
+    spaceId: SPACE.mavu,
+    name: "mavu-docs",
+    source: { kind: "clone", url: "https://git.example.com/mavu/docs.git" },
     defaultBranch: "main",
     status: "cloning",
     createdAt: ago(0, 1),
@@ -63,7 +63,7 @@ export const workspaces = (): WorkspaceRow[] => [
 export const credentials = (): CredentialRow[] => [
   {
     id: fid(K.credential, 101),
-    spaceId: SPACE.caci,
+    spaceId: SPACE.cobu,
     name: "Slack (shop team)",
     type: "bearer",
     allowedHosts: ["slack.com"],
@@ -85,7 +85,7 @@ export const credentials = (): CredentialRow[] => [
   },
   {
     id: fid(K.credential, 301),
-    spaceId: SPACE.muse,
+    spaceId: SPACE.mavu,
     name: "Package registry",
     type: "bearer",
     allowedHosts: ["registry.example.com"],
@@ -105,21 +105,21 @@ export const monthlySpendUsd: Record<string, number> = {
   [AGENT.polResearch]: 17.85,
   [AGENT.polReview]: 3.2,
   [AGENT.polZine]: 6.1,
-  [AGENT.caciShop]: 4.75,
-  [AGENT.caciCopy]: 2.3,
-  [AGENT.museBuilder]: 21.6,
-  [AGENT.museReviewer]: 5.9,
+  [AGENT.cobuShop]: 4.75,
+  [AGENT.cobuCopy]: 2.3,
+  [AGENT.mavuBuilder]: 21.6,
+  [AGENT.mavuReviewer]: 5.9,
 };
 
 /** Time zone each space's schedules read in. */
 export const spaceTimezones: Record<string, string> = {
   [SPACE.polvera]: "America/Sao_Paulo",
-  [SPACE.caci]: "America/Sao_Paulo",
-  [SPACE.muse]: "Europe/Lisbon",
+  [SPACE.cobu]: "America/Sao_Paulo",
+  [SPACE.mavu]: "Europe/Lisbon",
 };
 
-/** Spending limits per space. Muse has none set, so its budget screen starts empty. */
+/** Spending limits per space. Mavu has none set, so its budget screen starts empty. */
 export const budgets = (): BudgetRow[] => [
   { id: SPACE.polvera, spaceId: SPACE.polvera, monthlyLimitUsd: 60, perRunLimitUsd: 4 },
-  { id: SPACE.caci, spaceId: SPACE.caci, monthlyLimitUsd: 25, perRunLimitUsd: null },
+  { id: SPACE.cobu, spaceId: SPACE.cobu, monthlyLimitUsd: 25, perRunLimitUsd: null },
 ];

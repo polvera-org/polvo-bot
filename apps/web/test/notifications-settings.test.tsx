@@ -155,8 +155,8 @@ describe("Settings › Notifications", () => {
 
 describe("a notification's link", () => {
   it("opens in the space it names, then drops the parameter", async () => {
-    const { router } = renderApp(`/settings?space=${SPACE.muse}`, polvera);
-    await waitFor(() => expect(getActiveSpaceId()).toBe(SPACE.muse));
+    const { router } = renderApp(`/settings?space=${SPACE.mavu}`, polvera);
+    await waitFor(() => expect(getActiveSpaceId()).toBe(SPACE.mavu));
     await waitFor(() => expect(router.state.location.search).toBe(""));
     expect(router.state.location.pathname).toBe("/settings");
   });

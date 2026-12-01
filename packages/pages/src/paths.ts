@@ -1,5 +1,5 @@
 /**
- * Path rules for a deploy (PAGE-2), ported from dex `validate.ts`. Every entry path from an
+ * Path rules for a deploy (PAGE-2), ported from ref-a `validate.ts`. Every entry path from an
  * archive or a directory walk passes through here before anything is stored.
  */
 import { FatalIssue, shown, type DeployIssue, type DeployIssueReason } from "./errors.js";

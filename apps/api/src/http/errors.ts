@@ -1,6 +1,6 @@
 // The API error contract: every error answers `{ error: { code, message, details? } }` with the
 // status from shared's `API_ERROR_STATUS`. Package errors are mapped here and nowhere else, so a
-// route only throws. Ported from dex `lib/errors.ts` and the error handler of `app.ts`.
+// route only throws. Ported from ref-a `lib/errors.ts` and the error handler of `app.ts`.
 import { AutomationError } from "@polvo/automations";
 import { CodedError } from "@polvo/base";
 import { EngineError, HarnessLoginError } from "@polvo/engine";

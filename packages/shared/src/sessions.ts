@@ -9,7 +9,7 @@ import {
 } from "./run-events.js";
 
 /**
- * PROVISIONAL (frozen at `contract-freeze`). Replaces dex's chats.
+ * PROVISIONAL (frozen at `contract-freeze`). Replaces ref-a's chats.
  *
  * A session is the engine's unit: one harness conversation with one agent in one workspace. Its
  * harness and model are pinned at the first prompt (by the owner or the router) and never change.

@@ -403,6 +403,6 @@ Remaining differences, all metadata:
   to 18:42. It was not copied beforehand, so whether this spike's CLI calls or Docker Desktop
   rewrote it cannot be told.
 
-Scratch: `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/s3/`
+Scratch: `<scratchpad>/s3/`
 (`state/` holds the snapshots, plus `run-s1.sh`, `snap.sh`, `seccomp-nouserns.json`, the run
 logs, and the web sources in `web/`).

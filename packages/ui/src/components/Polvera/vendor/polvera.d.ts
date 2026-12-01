@@ -2,7 +2,7 @@
  * Types for the vendored polvera character engine (the subset the kit calls).
  *
  * polvera.js is a byte-for-byte copy of
- *   polvera-org/company-in-a-box  packages/engine/polvera.js  (commit b6da1df, 2026-11-09)
+ *   a private polvera-org repository  packages/engine/polvera.js  (commit b6da1df, 2026-11-09)
  *   sha256 c2839c54f9df0028bf2739d877bea1ff4718ab1a44d3af9dbb5a4bf39ff2ff74
  * Do not edit it here. Change the engine at its source and copy it again.
  */

@@ -440,7 +440,7 @@ smallest fix). The other new findings are Minor or Notes.
   to `checkShape`, which only walks the mount.
 - **Fix:** in `dev-stack-check.mjs`, read `/proc/self/mountinfo`. Fail on any mount whose source
   sits under the host checkout or the host HOME and is neither the tree nor a manifest bind. The
-  sources are visible there (observed: `/nicolas/workspace/...`).
+  sources are visible there (observed: `/<user>/workspace/...`).
 
 **N4 (Minor): the service user, and the CLIs it runs, still use the shared 1777 /tmp**
 

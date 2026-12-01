@@ -1,5 +1,5 @@
 /**
- * The deploy store (PAGE-3, PAGE-4), after dex `store.ts`. A local directory the API process
+ * The deploy store (PAGE-3, PAGE-4), after ref-a `store.ts`. A local directory the API process
  * owns. Layout under `root`:
  *
  *   staging/<random>/…                               in-flight only; removed on failure and at boot

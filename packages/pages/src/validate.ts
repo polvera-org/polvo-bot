@@ -1,5 +1,5 @@
 /**
- * Deploy validation (PAGE-2), after dex `validate.ts`. One pass over the entries of a build
+ * Deploy validation (PAGE-2), after ref-a `validate.ts`. One pass over the entries of a build
  * output, from an archive (`readTar`) or a directory walk (`readDirectory`):
  *
  *   path rules → counts and sizes → type, sniff, UTF-8, JSON → markup scan → secret scan

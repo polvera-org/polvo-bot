@@ -1,5 +1,5 @@
 /**
- * Bounded streaming tar reader, ported from dex `apps/api/src/services/sites/tar.ts`. Nothing
+ * Bounded streaming tar reader, ported from ref-a `apps/api/src/services/sites/tar.ts`. Nothing
  * runs `tar -x`: an uploaded archive is parsed here entry by entry, every header is checked
  * before its body is read, and nothing touches the filesystem until validation passes. This
  * keeps macOS (bsdtar) and Linux (GNU tar) behaviour identical, needs no tar binary, and adds no

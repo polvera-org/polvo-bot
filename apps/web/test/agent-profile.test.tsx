@@ -8,7 +8,7 @@ import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { renderApp } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
-const muse = { spaceId: SPACE.muse };
+const mavu = { spaceId: SPACE.mavu };
 
 const api = (server: MockServer, path: string, init: RequestInit = {}, space = SPACE.polvera) =>
   server.fetch(`/api${path}`, {
@@ -51,8 +51,8 @@ describe("agent profile: the mock API", () => {
   });
 
   it("explains why an agent cannot work: its program is not signed in", async () => {
-    const { server } = renderApp("/agents", muse);
-    const p = await profile(server, AGENT.museBuilder, SPACE.muse);
+    const { server } = renderApp("/agents", mavu);
+    const p = await profile(server, AGENT.mavuBuilder, SPACE.mavu);
     expect(p.readiness).toEqual(
       expect.objectContaining({
         status: "blocked",
@@ -81,7 +81,7 @@ describe("agent profile: the mock API", () => {
 
   it("answers 404 for an agent of another space", async () => {
     const { server } = renderApp("/agents", polvera);
-    const res = await api(server, `/agents/${AGENT.museBuilder}/profile`);
+    const res = await api(server, `/agents/${AGENT.mavuBuilder}/profile`);
     expect(res.status).toBe(404);
   });
 });
@@ -114,7 +114,7 @@ describe("agents list", () => {
   });
 
   it("says Paused and Can't start on the tiles that cannot work", async () => {
-    renderApp("/agents", muse);
+    renderApp("/agents", mavu);
     expect(await screen.findByRole("link", { name: /Release Manager.*Paused/s })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Builder.*Can't start/s })).toBeTruthy();
   });
@@ -171,7 +171,7 @@ describe("agent profile screen", () => {
   });
 
   it("says why an agent cannot work and how to fix it", async () => {
-    const { router } = renderApp(`/agents/${AGENT.museBuilder}`, muse);
+    const { router } = renderApp(`/agents/${AGENT.mavuBuilder}`, mavu);
     expect(await screen.findByText("Its program, Cursor, isn't signed in.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Open Cursor" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/plugins/cursor"));

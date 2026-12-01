@@ -260,30 +260,30 @@ describe("agent editor: editing", () => {
 
   it("several folders: ticks them, marks one default, saves both", async () => {
     const user = userEvent.setup();
-    const muse = { spaceId: SPACE.muse };
-    const { server } = renderApp(`/agents/${AGENT.museReviewer}/edit`, muse);
+    const mavu = { spaceId: SPACE.mavu };
+    const { server } = renderApp(`/agents/${AGENT.mavuReviewer}/edit`, mavu);
     await screen.findByRole("heading", { level: 1, name: "Edit Code Reviewer" });
     await user.click(screen.getByRole("button", { name: /Advanced/ }));
     const folders = await screen.findByRole("group", { name: "Folders" });
     // The saved folder is ticked and the default; no native select for it.
-    expect(within(folders).getByRole("checkbox", { name: "muse-app" })).toBeChecked();
+    expect(within(folders).getByRole("checkbox", { name: "mavu-app" })).toBeChecked();
     expect(within(folders).getByText("Default")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Folder" })).toBeNull();
 
-    await user.click(within(folders).getByRole("checkbox", { name: "muse-docs" }));
-    await user.click(within(folders).getByRole("button", { name: "Make muse-docs the default" }));
+    await user.click(within(folders).getByRole("checkbox", { name: "mavu-docs" }));
+    await user.click(within(folders).getByRole("button", { name: "Make mavu-docs the default" }));
     expect(
-      within(folders).getByRole("button", { name: "Make muse-app the default" }),
+      within(folders).getByRole("button", { name: "Make mavu-app the default" }),
     ).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: /1 change/ }));
     const sheet = await screen.findByRole("dialog", { name: "What you changed" });
-    expect(within(sheet).getByText("muse-docs (default) and muse-app")).toBeInTheDocument();
+    expect(within(sheet).getByText("mavu-docs (default) and mavu-app")).toBeInTheDocument();
     await user.click(within(sheet).getByRole("button", { name: "Back to editing" }));
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(async () => {
-      const res = await server.fetch(`/api/agents/${AGENT.museReviewer}`, {
-        headers: { "x-space-id": SPACE.muse },
+      const res = await server.fetch(`/api/agents/${AGENT.mavuReviewer}`, {
+        headers: { "x-space-id": SPACE.mavu },
       });
       expect(await res.json()).toMatchObject({
         defaultWorkspaceId: expect.any(String),
@@ -291,8 +291,8 @@ describe("agent editor: editing", () => {
       });
     });
     const saved = (await (
-      await server.fetch(`/api/agents/${AGENT.museReviewer}`, {
-        headers: { "x-space-id": SPACE.muse },
+      await server.fetch(`/api/agents/${AGENT.mavuReviewer}`, {
+        headers: { "x-space-id": SPACE.mavu },
       })
     ).json()) as { defaultWorkspaceId: string; workspaceIds: string[] };
     expect(saved.workspaceIds[0]).toBe(saved.defaultWorkspaceId);
@@ -300,26 +300,26 @@ describe("agent editor: editing", () => {
 
   it("Scratch is always there and can be the default beside other folders", async () => {
     const user = userEvent.setup();
-    const muse = { spaceId: SPACE.muse };
-    const { server } = renderApp(`/agents/${AGENT.museReviewer}/edit`, muse);
+    const mavu = { spaceId: SPACE.mavu };
+    const { server } = renderApp(`/agents/${AGENT.mavuReviewer}/edit`, mavu);
     await screen.findByRole("heading", { level: 1, name: "Edit Code Reviewer" });
     await user.click(screen.getByRole("button", { name: /Advanced/ }));
     const folders = await screen.findByRole("group", { name: "Folders" });
     expect(within(folders).getByRole("checkbox", { name: /Scratch/ })).toBeChecked();
 
-    await user.click(within(folders).getByRole("checkbox", { name: "muse-docs" }));
+    await user.click(within(folders).getByRole("checkbox", { name: "mavu-docs" }));
     await user.click(within(folders).getByRole("button", { name: "Make Scratch the default" }));
-    expect(within(folders).getByRole("checkbox", { name: "muse-app" })).toBeChecked();
-    expect(within(folders).getByRole("checkbox", { name: "muse-docs" })).toBeChecked();
+    expect(within(folders).getByRole("checkbox", { name: "mavu-app" })).toBeChecked();
+    expect(within(folders).getByRole("checkbox", { name: "mavu-docs" })).toBeChecked();
     await user.click(await screen.findByRole("button", { name: /1 change/ }));
     const sheet = await screen.findByRole("dialog", { name: "What you changed" });
-    expect(within(sheet).getByText("Scratch (default), muse-app and muse-docs")).toBeInTheDocument();
+    expect(within(sheet).getByText("Scratch (default), mavu-app and mavu-docs")).toBeInTheDocument();
     await user.click(within(sheet).getByRole("button", { name: "Back to editing" }));
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(async () => {
-      const res = await server.fetch(`/api/agents/${AGENT.museReviewer}`, {
-        headers: { "x-space-id": SPACE.muse },
+      const res = await server.fetch(`/api/agents/${AGENT.mavuReviewer}`, {
+        headers: { "x-space-id": SPACE.mavu },
       });
       expect(await res.json()).toMatchObject({
         defaultWorkspaceId: null,
@@ -330,12 +330,12 @@ describe("agent editor: editing", () => {
 
   it("says a harness that cannot reach more folders works in the default one only", async () => {
     const user = userEvent.setup();
-    renderApp(`/agents/${AGENT.museBuilder}/edit`, { spaceId: SPACE.muse });
+    renderApp(`/agents/${AGENT.mavuBuilder}/edit`, { spaceId: SPACE.mavu });
     await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
     await user.click(screen.getByRole("button", { name: /Advanced/ }));
     const folders = await screen.findByRole("group", { name: "Folders" });
     expect(screen.queryByText(/works in the default folder only/)).toBeNull();
-    await user.click(within(folders).getByRole("checkbox", { name: "muse-docs" }));
+    await user.click(within(folders).getByRole("checkbox", { name: "mavu-docs" }));
     expect(await screen.findByText(/Cursor works in the default folder only/)).toBeInTheDocument();
   });
 
@@ -401,7 +401,7 @@ describe("agent editor: work without asking", () => {
 
   it("is off and unavailable on a Cursor agent, and says why", async () => {
     const user = userEvent.setup();
-    renderApp(`/agents/${AGENT.museBuilder}/edit`, { spaceId: SPACE.muse });
+    renderApp(`/agents/${AGENT.mavuBuilder}/edit`, { spaceId: SPACE.mavu });
     await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
     await user.click(screen.getByRole("button", { name: /Advanced/ }));
     const toggle = await screen.findByRole("switch", { name: /Work without asking/ });

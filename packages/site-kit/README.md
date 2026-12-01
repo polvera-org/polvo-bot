@@ -36,7 +36,7 @@ polvo does this itself: a `polvo-site` wrapper first on every run's `PATH`. Unde
 
 `template/` is copied by `new`: `polvo.site.json`, `theme.css` (token overrides, loaded after the blocks' CSS), `src/site.ts`, `src/pages/Home.tsx`, `public/favicon.svg`.
 
-## Not ported from dex
+## Not ported from ref-a
 
 The font picker and the sharp image pipeline. Images are used as given; `Image` never resizes.
 

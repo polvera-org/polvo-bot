@@ -11,9 +11,9 @@ import { renderApp } from "./helpers";
 describe("a folder's target branch", () => {
   it("is shown, changed in the dialog and kept; a bad name cannot be saved", async () => {
     const u = user();
-    const { server } = renderApp("/settings/workspaces", { spaceId: SPACE.caci });
+    const { server } = renderApp("/settings/workspaces", { spaceId: SPACE.cobu });
     const row = () =>
-      server.db.table<{ id: string; name: string; defaultBranch: string }>(T.workspaces).get(WORKSPACE.caciSite)!;
+      server.db.table<{ id: string; name: string; defaultBranch: string }>(T.workspaces).get(WORKSPACE.cobuSite)!;
     const name = row().name;
     /** The folder's own row: the space has more than one folder. */
     const line = async () => {

@@ -310,9 +310,9 @@ describe("team: the screen", () => {
 describe("team: few agents", () => {
   it("says so warmly with one agent", async () => {
     const server = startMockServer();
-    for (const id of [AGENT.museBuilder, AGENT.museReviewer])
-      await api(server, `/agents/${id}`, { method: "DELETE" }, SPACE.muse);
-    setActiveSpaceId(SPACE.muse);
+    for (const id of [AGENT.mavuBuilder, AGENT.mavuReviewer])
+      await api(server, `/agents/${id}`, { method: "DELETE" }, SPACE.mavu);
+    setActiveSpaceId(SPACE.mavu);
     mountApp("/team");
     expect(await screen.findByText("Release Manager is on its own for now")).toBeInTheDocument();
   });
@@ -320,9 +320,9 @@ describe("team: few agents", () => {
   it("with no agents, leads to making one", async () => {
     const user = userEvent.setup();
     const server = startMockServer();
-    for (const id of [AGENT.museBuilder, AGENT.museReviewer, AGENT.museRelease])
-      await api(server, `/agents/${id}`, { method: "DELETE" }, SPACE.muse);
-    setActiveSpaceId(SPACE.muse);
+    for (const id of [AGENT.mavuBuilder, AGENT.mavuReviewer, AGENT.mavuRelease])
+      await api(server, `/agents/${id}`, { method: "DELETE" }, SPACE.mavu);
+    setActiveSpaceId(SPACE.mavu);
     const { router } = mountApp("/team");
     const empty = (await screen.findByText("No agents yet")).closest<HTMLElement>(".polvo-empty")!;
     expect(screen.queryByRole("button", { name: "Add a helper" })).toBeNull();

@@ -10,7 +10,7 @@ import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
 /** A short thread (one earlier exchange): quick to draw. Its agent's main chat. */
-const CHAT_ID = threadOf(AGENT.caciCopy);
+const CHAT_ID = threadOf(AGENT.cobuCopy);
 const stub = vi.hoisted(() => ({ canDelete: true }));
 
 vi.mock("../src/api", async (importOriginal) => {
@@ -46,7 +46,7 @@ const opened = () => screen.findByText(/was deleted\. This chat stays here to re
 describe("a deleted agent's chat", () => {
   it("offers only Delete chat in its menu, which asks before deleting", async () => {
     const u = user();
-    renderApp(`/chat/${CHAT_ID}`, { spaceId: SPACE.caci });
+    renderApp(`/chat/${CHAT_ID}`, { spaceId: SPACE.cobu });
     await opened();
     await u.click(await screen.findByRole("button", { name: "Chat options" }));
     const menu = await screen.findByRole("menu");
@@ -61,7 +61,7 @@ describe("a deleted agent's chat", () => {
 
   it("has no menu when the server does not allow deleting it", async () => {
     stub.canDelete = false;
-    renderApp(`/chat/${CHAT_ID}`, { spaceId: SPACE.caci });
+    renderApp(`/chat/${CHAT_ID}`, { spaceId: SPACE.cobu });
     await opened();
     expect(screen.queryAllByRole("button", { name: "Chat options" })).toEqual([]);
   });

@@ -132,7 +132,7 @@ describe("the agent ends the call", () => {
 describe("the mock's end_self script", () => {
   it("says goodbye after the first exchange and ends the call itself, back in the chat", async () => {
     setCallsMock("end_self");
-    const app = renderApp(CALL_PATH, { spaceId: SPACE.caci, state: START_CALL });
+    const app = renderApp(CALL_PATH, { spaceId: SPACE.cobu, state: START_CALL });
     const requests = vi.spyOn(app.server, "fetch");
     const hangUps = () => ends({ requests });
     for (let i = 0; i < 20 && !hangUps().length; i++) await tick(1_000);

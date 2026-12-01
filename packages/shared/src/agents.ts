@@ -4,7 +4,7 @@ import { actorKind, isoDate, SLUG_RE } from "./common.js";
 
 /**
  * Agent definitions: single source for API validation and web types.
- * Ported from dex `packages/shared/src/definitions.ts` (split from skills, one file per domain).
+ * Ported from ref-a `packages/shared/src/definitions.ts` (split from skills, one file per domain).
  *
  * PROVISIONAL additions (frozen at `contract-freeze`): `job`, `defaultWorkspaceId`, `harness`,
  * and `model` becoming nullable (null = the router picks per segment from the first prompt).

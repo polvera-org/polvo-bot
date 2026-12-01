@@ -831,12 +831,12 @@ export function defaultRuntime(spaceId: string, pluginId: string): PluginRuntime
     return spaceId === SPACE.polvera
       ? { ...base, scenario: "ok", secretsSet: ["token"] }
       : { ...base, scenario: "no_token", secretsSet: [] };
-  if (spaceId === SPACE.caci && pluginId === "slack")
+  if (spaceId === SPACE.cobu && pluginId === "slack")
     return { ...base, scenario: "connection_lost", secretsSet: ["botToken", "appToken"] };
   // Voice calls has its key in the demo space only.
   if (pluginId === "elevenlabs")
     return { ...base, scenario: "ok", secretsSet: spaceId === SPACE.polvera ? ["apiKey"] : [] };
-  if (spaceId === SPACE.muse && pluginId === "cursor")
+  if (spaceId === SPACE.mavu && pluginId === "cursor")
     return { ...base, scenario: "not_signed_in", secretsSet: [] };
   return { ...base, scenario: "ok", secretsSet: [] };
 }
@@ -856,13 +856,13 @@ const state = (
 });
 
 export const pluginStates = (): PluginStateRow[] => [
-  state(SPACE.caci, "claude", true),
-  state(SPACE.caci, "slack", true, { ownerUserId: "U02K8R4TQ1Z", mirrorReplies: true }),
+  state(SPACE.cobu, "claude", true),
+  state(SPACE.cobu, "slack", true, { ownerUserId: "U02K8R4TQ1Z", mirrorReplies: true }),
   state(SPACE.polvera, "claude", true),
   state(SPACE.polvera, "research", true),
   state(SPACE.polvera, "github", true),
   // The voice picker's default (`GET /api/calls/voices`, mock/domains/calls.ts).
   state(SPACE.polvera, "elevenlabs", true, { defaultVoice: "mock_voice_rachel" }),
-  state(SPACE.muse, "claude", true),
-  state(SPACE.muse, "cursor", true),
+  state(SPACE.mavu, "claude", true),
+  state(SPACE.mavu, "cursor", true),
 ];

@@ -1,6 +1,6 @@
-// The global `onRequest` guard (architecture 12.1). Ported from dex `plugins/api-guard.ts`:
+// The global `onRequest` guard (architecture 12.1). Ported from ref-a `plugins/api-guard.ts`:
 // normal-form path check, public list on the decoded path, CSRF by origin, session, then the
-// `x-space-id` rule. Dex's bearer tokens and `?access_token=` are dropped (one cookie client).
+// `x-space-id` rule. Ref-a's bearer tokens and `?access_token=` are dropped (one cookie client).
 import { getMemberSpace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { isAllowedHost } from "@polvo/pages";

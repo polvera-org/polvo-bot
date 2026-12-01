@@ -151,7 +151,7 @@ describe("VAPID (RFC 8292)", () => {
 });
 
 describe("the sender", () => {
-  const vapid = { ...generateVapidKeys(), subject: "https://local.polvo.work" };
+  const vapid = { ...generateVapidKeys(), subject: "https://app.example" };
   const ua = createECDH("prime256v1");
   ua.generateKeys();
   const target = {
@@ -250,9 +250,9 @@ describe("VAPID configuration", () => {
       ...base,
       POLVO_VAPID_PUBLIC_KEY: pair.publicKey,
       POLVO_VAPID_PRIVATE_KEY: pair.privateKey,
-      POLVO_VAPID_SUBJECT: "https://local.polvo.work",
+      POLVO_VAPID_SUBJECT: "https://app.example",
     });
-    expect(c.vapid).toEqual({ ...pair, subject: "https://local.polvo.work" });
+    expect(c.vapid).toEqual({ ...pair, subject: "https://app.example" });
   });
 
   it("some but not all, a broken pair or a bad subject fail at boot", () => {

@@ -41,7 +41,7 @@ const pageName = (card: HTMLElement) =>
   card.querySelector<HTMLAnchorElement>("a.page-thumb")!.getAttribute("href")!.split("/").pop()!;
 
 /** The Shop Assistant has a code project with somewhere to send a pull request, and helpers. */
-const shop = () => renderApp(`/chat/${threadOf(AGENT.caciShop)}`, { spaceId: SPACE.caci });
+const shop = () => renderApp(`/chat/${threadOf(AGENT.cobuShop)}`, { spaceId: SPACE.cobu });
 
 describe("the composer", () => {
   it("offers the commands on a slash, filters them, and works with arrows, Enter and Escape", async () => {
@@ -149,7 +149,7 @@ describe("the composer", () => {
     await idle();
     unmount();
 
-    renderApp(`/chat/${threadOf(AGENT.caciShop)}`, { spaceId: SPACE.caci, viewport: "phone" });
+    renderApp(`/chat/${threadOf(AGENT.cobuShop)}`, { spaceId: SPACE.cobu, viewport: "phone" });
     const phone = await box();
     await u.type(phone, "first{Enter}second");
     expect(phone).toHaveValue("first\nsecond");
@@ -381,7 +381,7 @@ describe("cards in the conversation", () => {
     const { server } = shop();
     // The summary carries the agent's name: make it look like markdown.
     const name = "**Shop** [bot](https://evil.example)";
-    server.db.table<{ id: string; name: string }>(T.agents).update(AGENT.caciShop, { name });
+    server.db.table<{ id: string; name: string }>(T.agents).update(AGENT.cobuShop, { name });
     await say(u, "Install the dependencies");
     const card = await screen.findByTestId("approval-card");
     const summary = card.querySelector(".chat-card__literal")!;
@@ -399,7 +399,7 @@ describe("cards in the conversation", () => {
     await screen.findByTestId("approval-card");
     const pending = server.db
       .table<ApprovalDto & { spaceId: string }>(APPROVALS)
-      .find((a) => a.status === "pending" && a.threadId === threadOf(AGENT.caciShop))!;
+      .find((a) => a.status === "pending" && a.threadId === threadOf(AGENT.cobuShop))!;
     server.player.expire(pending.runId!, pending.id);
     await idle();
     const card = within(lastTurn()).getByTestId("approval-card");
@@ -663,7 +663,7 @@ describe("cards in the conversation", () => {
     expect(live).toHaveTextContent("Live");
     expect(within(live).getByRole("status")).toHaveTextContent(/^It's live\./);
     const res = await server.fetch(`/api/pages/${pageName(live)}`, {
-      headers: { "x-space-id": SPACE.caci },
+      headers: { "x-space-id": SPACE.cobu },
     });
     const { page } = (await res.json()) as { page: { liveUrl: string } };
     expect(within(live).getByTestId("page-live-link")).toHaveAttribute("href", page.liveUrl);
@@ -682,7 +682,7 @@ describe("cards in the conversation", () => {
     // The agent asks to put it live (what its page_publish tool does on the server).
     const asked = await server.fetch(`/api/pages/${name}/publish`, {
       method: "POST",
-      headers: { "x-space-id": SPACE.caci, "content-type": "application/json" },
+      headers: { "x-space-id": SPACE.cobu, "content-type": "application/json" },
       body: JSON.stringify({ version: 1 }),
     });
     expect(((await asked.json()) as { status: string }).status).toBe("needs_approval");
@@ -709,7 +709,7 @@ describe("cards in the conversation", () => {
     const call = (body: unknown) =>
       server.fetch(`/api/pages/${name}/publish`, {
         method: "POST",
-        headers: { "x-space-id": SPACE.caci, "content-type": "application/json" },
+        headers: { "x-space-id": SPACE.cobu, "content-type": "application/json" },
         body: JSON.stringify(body),
       });
     // Published behind the card's back (approved in another window; the agent may even have
@@ -717,7 +717,7 @@ describe("cards in the conversation", () => {
     const { approvalId } = (await (await call({ version: 1 })).json()) as { approvalId: string };
     await server.fetch(`/api/approvals/${approvalId}/decision`, {
       method: "POST",
-      headers: { "x-space-id": SPACE.caci, "content-type": "application/json" },
+      headers: { "x-space-id": SPACE.cobu, "content-type": "application/json" },
       body: JSON.stringify({ decision: "approve" }),
     });
     await call({ version: 1, approvalId });
@@ -756,7 +756,7 @@ describe("cards in the conversation", () => {
     await u.click(toggle);
     await u.click(within(row).getByRole("link", { name: "Open" }));
     expect(router.state.location.pathname).toMatch(
-      new RegExp(`^/chat/${threadOf(AGENT.caciShop)}/work/`),
+      new RegExp(`^/chat/${threadOf(AGENT.cobuShop)}/work/`),
     );
     expect(await screen.findByText("Shop Assistant asked")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();

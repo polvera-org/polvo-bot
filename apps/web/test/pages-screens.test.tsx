@@ -74,7 +74,7 @@ describe("pages list", () => {
 
   it("has nothing to show in a space with no pages, and points to where to get a skill", async () => {
     const user = userEvent.setup();
-    const { router } = renderApp("/pages", { spaceId: SPACE.caci });
+    const { router } = renderApp("/pages", { spaceId: SPACE.cobu });
     expect(await screen.findByText("No pages yet")).toBeInTheDocument();
     expect(screen.getByText(/Agents make pages, in a chat/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Find a page skill" }));

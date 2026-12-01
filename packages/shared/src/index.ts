@@ -2,7 +2,7 @@
 //
 // One file per domain, so steps that run in parallel each touch only their own.
 //
-// Ported from dex: errors, spaces, agents, skills, credentials, run events, pages (from sites).
+// Ported from ref-a: errors, spaces, agents, skills, credentials, run events, pages (from sites).
 // New and PROVISIONAL until the `contract-freeze` step: auth, workspaces, sessions, threads,
 // plugins, market, team, automations, settings, and the additions marked in each ported file.
 

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** Building blocks shared by every DTO module. Same validation approach as dex: zod schemas, types inferred. */
+/** Building blocks shared by every DTO module. Same validation approach as ref-a: zod schemas, types inferred. */
 
 export const isoDate = z.iso.datetime({ offset: true });
 

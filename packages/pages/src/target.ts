@@ -3,7 +3,7 @@
  * extension point: it becomes one when a second target is built by something else.
  *
  * v1 ships `local`: the app serves the page itself on the pages listener (127.0.0.1:4430, on
- * the tailnet as :8443), behind the owner's sign-in. `domain` (dex's wildcard-domain publisher)
+ * the tailnet as :8443), behind the owner's sign-in. `domain` (ref-a's wildcard-domain publisher)
  * and `external` are declared so pages and the UI can name them; both refuse every call.
  */
 import { PagesError } from "./errors.js";

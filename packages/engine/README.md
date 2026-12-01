@@ -98,7 +98,7 @@ kernel.services.provide(Budget, budget);
 
 AES-256-GCM under a per-space key derived by HKDF-SHA256 from `CREDENTIALS_MASTER_KEY` (64 hex,
 host env only). AAD is `<space id>:<credential id>`, so a ciphertext moved to another space or
-row does not decrypt. Ported from dex's `credentials/crypto.ts`.
+row does not decrypt. Ported from ref-a's `credentials/crypto.ts`.
 
 ```ts
 interface CredentialStore {

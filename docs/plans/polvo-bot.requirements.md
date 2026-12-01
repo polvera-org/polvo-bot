@@ -6,12 +6,12 @@ Input: `polvo-bot.brief.md` (decisions 1 to 11 are settled), `PIVOT.md`. Output 
 This document says **what** must be true, not how. Where a requirement rests on an item from the brief's "Proposed, not yet decided" list, it is tagged **[P]**. If Nicolas rejects that proposal, the tagged requirement must be revisited.
 
 Source paths are abbreviated:
-- `dex:` = `/Users/nicolas/workspace/code/dex/dex-assistant/`
-- `cib:` = `/Users/nicolas/workspace/code/polvera-org/company-in-a-box/`
+- `ref-a:` = an earlier assistant app (private reference repository)
+- `cib:` = an earlier Polvera repository (private reference repository)
 
 ## 0. Problem statement
 
-Nicolas runs work for several companies (caci, polvera, muse) through coding agents. Today that runs through a Slack bot (agentd) with one harness, config in YAML and no place to see or shape agents, skills, schedules or pages. He wants one chat app where he defines and plans the work, and agents carry it out on Claude Code or Cursor. The app owns everything around the agent loop: who the agents are, what they may touch, how they hand off work, when they run and where their output goes. It does not run the loop itself.
+Nicolas runs work for several companies (polvera and others) through coding agents. Today that runs through a Slack bot (agentd) with one harness, config in YAML and no place to see or shape agents, skills, schedules or pages. He wants one chat app where he defines and plans the work, and agents carry it out on Claude Code or Cursor. The app owns everything around the agent loop: who the agents are, what they may touch, how they hand off work, when they run and where their output goes. It does not run the loop itself.
 
 Success for v1 means Nicolas uses it daily from his phone and desktop on his own homelab, for real work on the polvera brand repo, with no Slack bot needed.
 
@@ -26,20 +26,20 @@ Success for v1 means Nicolas uses it daily from his phone and desktop on his own
 
 ## 2. Spaces and single-owner auth (AUTH)
 
-**Stories.** As the owner I sign in once per device and stay signed in. I switch between caci, polvera and muse in one tap. I create, rename and archive spaces.
+**Stories.** As the owner I sign in once per device and stay signed in. I switch between polvera and my other companies in one tap. I create, rename and archive spaces.
 
 **Acceptance criteria**
 - **AUTH-1** Given a fresh install with no users, when the owner opens the app, then a one-time setup creates the owner account and a first space. After that, the setup route returns 404 or redirects to sign-in.
 - **AUTH-2** Given an owner exists, when anyone tries to sign up through the UI or the API, then the request is refused (4xx) and no user row is created.
 - **AUTH-3** Unauthenticated requests to any `/api/*` route except sign-in, health and the static PWA shell return 401.
-- **AUTH-4** The membership and invitation tables from `dex:packages/db/src/schema/landlord.ts` exist in the schema. No UI shows members or invitations, and no API route creates an invitation.
+- **AUTH-4** The membership and invitation tables from `ref-a:packages/db/src/schema/landlord.ts` exist in the schema. No UI shows members or invitations, and no API route creates an invitation.
 - **AUTH-5** The owner can create a space (name, slug), rename it, and archive it. An archived space disappears from the switcher. Its data stays in the database, and no automation in it fires.
 - **AUTH-6** The space switcher shows every non-archived space. Switching changes every list in the app (chats, agents, skills, automations, pages, plugins) without a full page reload.
 - **AUTH-7** A sign-in session survives an app restart and lasts at least 30 days on a device unless the owner signs out.
 
 **Out of v1:** teammates, roles, invitations UI, SSO, password reset by email (a CLI reset command is enough), deleting a space permanently.
 
-**Open question.** How does the owner reset a lost password on a homelab? *Default:* a CLI command on the host (`dex:apps/api/src/ops/cli.ts` has the pattern).
+**Open question.** How does the owner reset a lost password on a homelab? *Default:* a CLI command on the host (`ref-a:apps/api/src/ops/cli.ts` has the pattern).
 
 ---
 
@@ -78,9 +78,9 @@ Success for v1 means Nicolas uses it daily from his phone and desktop on his own
 ### 4.2 Streaming, replay and resume
 
 - **CHAT-8** While a run is active, the transcript shows streamed assistant text, tool activity (name plus a short summary, start and end, success or failure), turn count, elapsed time and running cost. These map from the `HarnessEvent` kinds in `cib:apps/agentd/src/types.ts`.
-- **CHAT-9** Every run event is stored with a per-run sequence number before it is shown, as `run_events` in `dex:packages/db/src/schema/tenant.ts`.
-- **CHAT-10** Given a run is in progress, when the owner reloads the page or opens the chat on another device, then the transcript shows every event so far in order, with no gaps or duplicates, and continues live. Resumption uses `Last-Event-ID` or `?after=` as in `dex:apps/api/src/routes/chats.ts:223`.
-- **CHAT-11** Given a finished run, when the chat is reopened, then the transcript matches what was shown live. Consecutive text deltas may be merged into one stored row (`dex:apps/api/src/services/runs.ts:68`).
+- **CHAT-9** Every run event is stored with a per-run sequence number before it is shown, as `run_events` in `ref-a:packages/db/src/schema/tenant.ts`.
+- **CHAT-10** Given a run is in progress, when the owner reloads the page or opens the chat on another device, then the transcript shows every event so far in order, with no gaps or duplicates, and continues live. Resumption uses `Last-Event-ID` or `?after=` as in `ref-a:apps/api/src/routes/chats.ts:223`.
+- **CHAT-11** Given a finished run, when the chat is reopened, then the transcript matches what was shown live. Consecutive text deltas may be merged into one stored row (`ref-a:apps/api/src/services/runs.ts:68`).
 - **CHAT-12** Given a session with a finished run, when the owner sends a follow-up, then the same harness conversation resumes (harness `resume` with the stored conversation id) in the same worktree.
 - **CHAT-13** Given a run is active, when the owner sends another message, then it is queued and shown as queued. It starts after the current run ends. Only one run per session is active at a time (`Store.createRun` throws `ACTIVE_RUN` in agentd).
 - **CHAT-14** Given a run is active, when the owner taps Stop, then the harness process tree is terminated within the kill grace (default 10 s), the run ends as `cancelled` with reason `user`, and the worktree keeps whatever changes were made.
@@ -90,7 +90,7 @@ Success for v1 means Nicolas uses it daily from his phone and desktop on his own
 ### 4.3 Approvals
 
 - **CHAT-17** Given an agent calls an app-provided tool marked as needing approval (an outward action, G-3), then the run pauses on that call and an approval card shows what will happen and its exact target (for example the page name and URL, the Slack channel and message text).
-- **CHAT-18** Approve runs the action exactly as described on the card (the binding the card showed, as `ConfirmRequest.binding` in `dex:packages/tools/src/tool.ts`). Deny returns a refusal to the agent, and the run continues.
+- **CHAT-18** Approve runs the action exactly as described on the card (the binding the card showed, as `ConfirmRequest.binding` in `ref-a:packages/tools/src/tool.ts`). Deny returns a refusal to the agent, and the run continues.
 - **CHAT-19** The first decision wins. A second decision on the same card, from any device, is ignored and the card shows the decision already made.
 - **CHAT-20** Given no decision within the timeout (default 15 min), then the card expires, the agent gets a refusal and the card reads "expired".
 - **CHAT-21** Approvals cover only tools the app provides through the MCP proxy. A harness's own built-in tools (shell, file edits) are bounded by the worktree, the OS user and the network policy, not by per-call approval (brief, key assumption 2). The UI must not suggest otherwise.
@@ -125,7 +125,7 @@ These port the agentd commands (`COMMANDS` in `cib:apps/agentd/src/types.ts`, ha
 - **HAR-6** Given the harness binary is missing, not logged in, or the wrong version, then the plugin's settings panel shows that state and the router excludes it. A run on it fails with an actionable message.
 - **HAR-7** The harness runs as a separate OS user when one is configured (`RunAs` in agentd) and cannot read the app's data directory, the per-run MCP config directory, or other spaces' worktrees.
 
-**Out of v1:** dex's in-process loop as a third harness, Codex or other CLIs, mid-session harness switch.
+**Out of v1:** ref-a's in-process loop as a third harness, Codex or other CLIs, mid-session harness switch.
 
 ---
 
@@ -133,7 +133,7 @@ These port the agentd commands (`COMMANDS` in `cib:apps/agentd/src/types.ts`, ha
 
 **Stories.** As the owner I create an agent in under two minutes: name it, shuffle an octopus I like, pick traits, describe its job in a sentence and let AI draft the instructions. I set its default workspace, its budget and what it may use. It remembers things across sessions.
 
-- **AGT-1** The owner can create, edit, duplicate and delete agents in a space. Fields: name, slug (derived and editable), description (one line, shown to the router and in the picker), instructions, avatar seed, default workspace, default harness and model (used when the router is skipped), budget, grants, attached skills, "offered in chat" flag (as `directChat` in `dex:packages/db/src/schema/tenant.ts`).
+- **AGT-1** The owner can create, edit, duplicate and delete agents in a space. Fields: name, slug (derived and editable), description (one line, shown to the router and in the picker), instructions, avatar seed, default workspace, default harness and model (used when the router is skipped), budget, grants, attached skills, "offered in chat" flag (as `directChat` in `ref-a:packages/db/src/schema/tenant.ts`).
 - **AGT-2** **Avatar.** The avatar is a plain minimal octopus generated from the seed. The same seed gives the same octopus on every device. A shuffle button changes the seed. No agent avatar has a wizard hat or round glasses (those are polvera's only). Subtle idle animation respects `prefers-reduced-motion`.
 - **AGT-3** **Trait composer.** The owner picks from a short fixed set of trait groups (see UX-4). Picking traits writes or updates a clearly delimited traits block in the instructions, which the owner can still edit as text. Removing a trait removes its line.
 - **AGT-4** **AI help in instructions.** From a one-line description plus traits, "Draft with AI" proposes full instructions. A short selection can be rewritten ("tighten", "expand"). The proposal is shown as a suggestion the owner accepts or rejects. It never overwrites text without acceptance. The AI help sees no secrets and no workspace content.
@@ -152,7 +152,7 @@ These port the agentd commands (`COMMANDS` in `cib:apps/agentd/src/types.ts`, ha
 
 **Stories.** As the owner I write a skill as a markdown file with a name and description, or let a wizard walk me through it. I attach skills to agents. The agent uses them on either harness.
 
-- **SKL-1** The owner can create, edit and delete skills in a space. A skill is a `SKILL.md`: frontmatter `name` (space-unique) and `description`, plus a markdown body, as `skills` in dex's tenant schema. Bundled skills may also carry supporting files.
+- **SKL-1** The owner can create, edit and delete skills in a space. A skill is a `SKILL.md`: frontmatter `name` (space-unique) and `description`, plus a markdown body, as `skills` in ref-a's tenant schema. Bundled skills may also carry supporting files.
 - **SKL-2** The editor validates the frontmatter as the owner types: name format, uniqueness, description present and under a length limit.
 - **SKL-3** **Wizard (optional).** A "Help me write it" entry runs a short guided flow: what the skill is for, when it should trigger, steps, examples, what to avoid. It produces a draft in the editor. The wizard can be closed at any step, and the draft so far stays. The plain editor is the default view (UX-5).
 - **SKL-4** The owner can attach and detach skills on an agent's page and see which agents use a skill on its page.
@@ -220,7 +220,7 @@ Terms used here: an **automation** is a saved graph of nodes. A **routine** is a
 - **AUTO-8** Each action node has a retry policy: number of attempts (default 0 for Prompt agent, 2 for Call tool) and a fixed backoff. Given all attempts fail, then the node's failure mode applies: **stop** (default; downstream nodes are `skipped`, run is `failed`) or **continue** (downstream nodes that depend on it are `skipped`, other paths go on, run ends `partial`). This mirrors pulse, where a failed stage is recorded and the run goes on (`cib:apps/pulse/src/pipeline.ts:3`).
 - **AUTO-9** The owner can retry a failed run from its failed node. Upstream outputs are reused, not recomputed.
 - **AUTO-10** The owner can cancel a running run. Running agent sessions in it are stopped (CHAT-14).
-- **AUTO-11** A run waiting for approval survives an app restart: the approval card is still answerable afterwards. *(Unlike dex chat confirmations, which die with the process: `dex:apps/api/src/services/runs.ts:70`.)* Approvals expire after a per-node timeout (default 24 h), which ends the path as denied.
+- **AUTO-11** A run waiting for approval survives an app restart: the approval card is still answerable afterwards. *(Unlike ref-a chat confirmations, which die with the process: `ref-a:apps/api/src/services/runs.ts:70`.)* Approvals expire after a per-node timeout (default 24 h), which ends the path as denied.
 - **AUTO-12** Given the app restarts while a node is `running`, then that node is marked `failed` with reason `restart` and the retry policy applies (AUTO-8).
 - **AUTO-13** Every run checks budgets before each Prompt agent and paid Call tool node. Given a cap is reached, then the node fails with reason `budget` and no further paid nodes run (SAFE-10). An automation-level daily cap exists (default from the space, as `ScheduleCaps` in agentd).
 
@@ -261,7 +261,7 @@ The research routine ships with the Research plugin as data (PLG-5). Its shape, 
 - **PLG-3** Given a plugin is turned off and automations in the space use its nodes, then those automations are switched off and marked "needs <plugin>". Given it is turned back on, then they stay off until the owner switches them on.
 - **PLG-4** Only first-party plugins, bundled with the app, can be loaded. There is no install-from-URL and no online registry. The API refuses any plugin id not in the bundled manifest list.
 - **PLG-5** A plugin may bundle content as data: agents, skills and automations. The Research plugin bundles its automation and skills (AUTO-19).
-- **PLG-6** The marketplace lists bundled catalog entries (agents, skills, automations) from the plugins and from the core bundle (the agents and skills in our Claude workspace, flow step `bundles`). "Add to space" creates an editable copy marked bundled with its version (`isBundled`, `bundledVersion` in dex's schema and `dex:packages/db/src/seed/bundled.ts`).
+- **PLG-6** The marketplace lists bundled catalog entries (agents, skills, automations) from the plugins and from the core bundle (the agents and skills in our Claude workspace, flow step `bundles`). "Add to space" creates an editable copy marked bundled with its version (`isBundled`, `bundledVersion` in ref-a's schema and `ref-a:packages/db/src/seed/bundled.ts`).
 - **PLG-7** **Edited copies.** Given the owner edited a bundled copy, then a newer bundle version never overwrites it. The entry shows "update available", with a choice to keep, or to replace after seeing the difference.
 - **PLG-8** **Uninstall.** Disabling a plugin keeps copies of its content. Unedited copies of its content can be removed in one step with the owner's confirmation. Edited copies are never removed automatically. They become plain user content.
 - **PLG-9** Plugin settings (for example Slack tokens, Cursor binary path) are entered in the plugin's settings panel. Secret fields are stored as credentials (SAFE-1) and never shown again after saving.
@@ -292,14 +292,14 @@ The research routine ships with the Research plugin as data (PLG-5). Its shape, 
 
 **Stories.** As the owner I ask an agent for a page. It builds it in its worktree from site-kit. I preview it, publish it privately to my network with one approval, and roll back if it is wrong.
 
-- **PAGE-1** An agent builds a page inside its session worktree from `site-kit` (`dex:packages/site-kit`, `USAGE.md`). The app provides a tool that packages the build output and submits it for publishing.
-- **PAGE-2** Submitted output is validated before any deploy: size quota, file types, path safety, HTML scan and an accessibility check, as `dex:apps/api/src/services/sites/validate.ts`, `scan.ts`, `html-scan.ts`, `a11y.ts`. Given validation fails, then nothing is deployed and the agent gets the reasons.
+- **PAGE-1** An agent builds a page inside its session worktree from `site-kit` (`ref-a:packages/site-kit`, `USAGE.md`). The app provides a tool that packages the build output and submits it for publishing.
+- **PAGE-2** Submitted output is validated before any deploy: size quota, file types, path safety, HTML scan and an accessibility check, as `ref-a:apps/api/src/services/sites/validate.ts`, `scan.ts`, `html-scan.ts`, `a11y.ts`. Given validation fails, then nothing is deployed and the agent gets the reasons.
 - **PAGE-3** Each publish writes a new immutable `deploy/<id>`. A deploy is never modified after it is written.
 - **PAGE-4** Going live switches the page's pointer to the new deploy atomically: a request during the switch gets either the old or the new version in full, never a mix.
 - **PAGE-5** Rollback moves the pointer to any earlier deploy of the same page, in one action, without rebuilding.
 - **PAGE-6** Every publish (first publish, update, rollback) is an outward action and needs an approval card showing the page name, target URL and deploy size. *(Default: yes even for local private publish; see question N-7.)*
 - **PAGE-7** The default publish target is local: the app itself serves pages on the LAN or tailnet, behind the owner's sign-in. A page is not reachable from the public internet unless the owner configures a tunnel outside the app.
-- **PAGE-8** **[P: extension points]** The publish target is a provider. v1 ships the local provider. dex's wildcard-domain publisher is a second provider for the dual-VPS deploy (not required to work in v1, only to fit the interface).
+- **PAGE-8** **[P: extension points]** The publish target is a provider. v1 ships the local provider. ref-a's wildcard-domain publisher is a second provider for the dual-VPS deploy (not required to work in v1, only to fit the interface).
 - **PAGE-9** The pages list shows each page: name, current deploy, published time, URL, and its deploy history with rollback. Unpublish takes the page offline and keeps its deploys.
 - **PAGE-10** Preview: the owner can open a deploy before it goes live, at a URL that is not the live one.
 
@@ -309,7 +309,7 @@ The research routine ships with the Research plugin as data (PLG-5). Its shape, 
 
 ## 13. Safety (SAFE)
 
-- **SAFE-1** Secrets (API keys, tokens, SSH keys, Slack tokens) are stored encrypted at rest (as `credentials` in dex's tenant schema). The encryption key is in the host env, not in the database.
+- **SAFE-1** Secrets (API keys, tokens, SSH keys, Slack tokens) are stored encrypted at rest (as `credentials` in ref-a's tenant schema). The encryption key is in the host env, not in the database.
 - **SAFE-2** No secret value reaches model context: not in prompts, instructions, skills, tool results, the router call or harness env. Tools that need a key read it host-side (pattern: `cib:apps/agentd/src/tools/research.ts:1-3`).
 - **SAFE-3** No secret value appears in logs, `run_events`, automation node outputs, error messages, test fixtures or any git commit. All stored text and log lines pass through the redactor (`cib:packages/redact`), which also scans `.env*` values in workspaces.
 - **SAFE-4** Test: seed a known fake secret into a credential and into a workspace `.env`, run a session that tries to print it, read it and commit it. The secret string appears nowhere in the database, logs, transcript, diff or commit.
@@ -404,8 +404,8 @@ Each has a default. Work proceeds on the default if there is no answer.
 ## 19. Out of scope for v1 (consolidated)
 
 - Teammates, roles, invitations UI, SSO, email password reset.
-- Task surface and task trackers. dex CRM, finance, voice, geo.
-- dex's in-process loop as a harness. Harnesses other than Claude Code and Cursor CLI. Switching harness mid-session.
+- Task surface and task trackers. ref-a CRM, finance, voice, geo.
+- ref-a's in-process loop as a harness. Harnesses other than Claude Code and Cursor CLI. Switching harness mid-session.
 - Non-git workspaces, remote workspaces, automatic base sync, merging branches or resolving conflicts in the app.
 - Third-party plugins, an online registry, paid plugins.
 - Automation loops, for-each, code nodes, sub-flows, webhook, email and file triggers, multiple triggers per automation, overlapping runs, automation versioning, cross-space sharing.

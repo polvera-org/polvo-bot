@@ -123,7 +123,7 @@ describe("automations list", () => {
 
   it("teaches when there is nothing yet", async () => {
     const user = userEvent.setup();
-    const { router } = renderApp("/automations", { spaceId: SPACE.muse });
+    const { router } = renderApp("/automations", { spaceId: SPACE.mavu });
     expect(await screen.findByText("Nothing runs by itself yet")).toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "New automation" })[0]!);
     await waitFor(() => expect(router.state.location.pathname).toBe("/automations/new"));

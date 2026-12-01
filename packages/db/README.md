@@ -2,7 +2,7 @@
 
 The only package that touches the database. It opens it (Postgres or SQLite), migrates it,
 and exposes repositories and usecases; no handle, query, table object or driver leaves it.
-Postgres layout follows dex: a landlord in `public` and one schema per space,
+Postgres layout follows ref-a: a landlord in `public` and one schema per space,
 `space_<32 hex of the space id>`. SQLite: `<dir>/polvo.db` is the landlord and
 `<dir>/spaces/<schema_name>.db` one file per space. SQLite is the default; Postgres is opt-in.
 
@@ -70,7 +70,7 @@ The tables are defined by the migrations: `drizzle/landlord` and `drizzle/tenant
 
 | Table                                        | What                                                                                                                         |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `user`, `session`, `account`, `verification` | BetterAuth's tables, unchanged from dex                                                                                      |
+| `user`, `session`, `account`, `verification` | BetterAuth's tables, unchanged from ref-a                                                                                    |
 | `bootstrap`                                  | Singleton claimed by the first sign-up (AUTH-1). `user_email` at claim, `owner_user_id` once created                         |
 | `spaces`                                     | `id`, `name`, `slug`, `schema_name`, `owner_user_id`, `timezone`, `harness_uid`, `harness_gid`, `archived_at`                |
 | `space_members`, `invitations`               | Kept, unused by v1 (AUTH-4)                                                                                                  |

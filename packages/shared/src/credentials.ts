@@ -3,7 +3,7 @@ import { z } from "zod";
 import { isoDate } from "./common.js";
 
 /**
- * Credentials (Settings › Credentials). A trimmed port of dex `credentials.ts`: the DTO carries
+ * Credentials (Settings › Credentials). A trimmed port of ref-a `credentials.ts`: the DTO carries
  * metadata only, never a secret value. Secrets go in on create/update and never come back out.
  *
  * PROVISIONAL (frozen at `contract-freeze`): the type list and the `pluginId` link.

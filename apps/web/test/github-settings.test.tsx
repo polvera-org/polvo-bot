@@ -295,7 +295,7 @@ describe("github settings: the mock speaks the contract", () => {
 
   it("asks for the plugin to be switched on first", async () => {
     const { server } = renderApp("/", polvera);
-    expect((await api(server, "/overview", {}, SPACE.caci)).status).toBe(409);
+    expect((await api(server, "/overview", {}, SPACE.cobu)).status).toBe(409);
   });
 });
 
@@ -516,7 +516,7 @@ describe("github settings: the screen", () => {
   });
 
   it("asks to switch the plugin on where it is off", async () => {
-    renderApp("/settings/github", { spaceId: SPACE.caci });
+    renderApp("/settings/github", { spaceId: SPACE.cobu });
     expect(await screen.findByText("The GitHub plugin is switched off")).toBeInTheDocument();
   });
 });

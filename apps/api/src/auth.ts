@@ -1,4 +1,4 @@
-// BetterAuth over the landlord tables (AUTH-1 to AUTH-7). Ported from dex `auth.ts`, cut down to
+// BetterAuth over the landlord tables (AUTH-1 to AUTH-7). Ported from ref-a `auth.ts`, cut down to
 // one owner: no invitations, no bearer tokens. Sign-up is closed at the source: a user row can
 // only be created for the email that `POST /api/setup` has just claimed in the bootstrap
 // singleton, and only while that claim has no owner yet.
