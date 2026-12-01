@@ -127,6 +127,7 @@ export async function checkPolvoSite(
   o: { buildPath: readonly string[]; as: RunAs; timeoutMs?: number },
 ): Promise<string | null> {
   const PATH = [...o.buildPath, "/usr/bin", "/bin"].join(":");
+  const timeoutMs = o.timeoutMs ?? 60_000;
   let r: ExecOutcome;
   try {
     r = await sandbox.exec({
@@ -135,7 +136,10 @@ export async function checkPolvoSite(
       env: { PATH },
       cwd: "/",
       as: runIdentity(o.as, POLVO_SITE_CHECK),
-      timeoutMs: o.timeoutMs ?? 60_000,
+      timeoutMs,
+      // `timeoutMs` counts from the sandbox's start; the signal also bounds its creation, which
+      // the API's start awaits.
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
     return `polvo-site could not be started in a sandbox: ${errorMessage(err)}`;
@@ -144,7 +148,7 @@ export async function checkPolvoSite(
   const where = `in a sandbox as uid ${o.as.uid}`;
   if (r.unavailable) return `the Sandcrab server did not make a sandbox to run polvo-site in (as uid ${o.as.uid}); try again once it answers`;
   if (r.spawnError) return `polvo-site could not be started ${where}: ${r.spawnError}`;
-  if (r.timedOut) return `polvo-site --help did not finish ${where} within ${o.timeoutMs ?? 60_000} ms`;
+  if (r.timedOut || r.aborted) return `polvo-site --help did not finish ${where} within ${timeoutMs} ms`;
   const said = firstLine(r.stderr);
   if (r.code === 127)
     return `polvo-site is not on a run's PATH ${where} (exit 127${said ? `: ${said}` : ""}). PATH: ${PATH}`;

@@ -211,6 +211,7 @@ describe("checkPolvoSite (issue #84)", () => {
       cwd: "/",
       as: { kind: "run", runAs: AS, group: "check:polvo-site" },
     });
+    expect(specs[0]!.signal).toBeInstanceOf(AbortSignal);
     expect(specs[0]!.folders).toBeUndefined();
   });
 
@@ -227,6 +228,7 @@ describe("checkPolvoSite (issue #84)", () => {
       "polvo-site could not be started in a sandbox as uid 61000: sandcrab: POLICY_UNENFORCEABLE: uid",
     );
     expect(await say({ code: null, timedOut: true, signal: "SIGKILL" })).toBe("polvo-site --help did not finish in a sandbox as uid 61000 within 60000 ms");
+    expect(await say({ code: null, aborted: true })).toBe("polvo-site --help did not finish in a sandbox as uid 61000 within 60000 ms");
     const refused = recording("sandcrab");
     refused.exec = () => Promise.reject(new Error("mount /x does not exist"));
     expect(await checkPolvoSite(refused, { buildPath: PATH, as: AS })).toBe("polvo-site could not be started in a sandbox: mount /x does not exist");
@@ -358,6 +360,21 @@ describe("startSandcrab's polvo-site check", () => {
     expect(calls.creates[0]).toMatchObject({ user: { uid: 61000, gid: 61000 }, labels: { "polvo.owner": "polvo-test", "polvo.group": "check:polvo-site" }, network: "disabled" });
     expect(l.error).toHaveBeenCalledWith({ reason: r.reason }, expect.stringContaining("agents cannot build pages"));
     expect(await runs.status()).toMatchObject({ reachable: true, reason: null, polvoSite: r });
+    await runs.close();
+  });
+
+  it("bounds the sandbox's creation too: a server that never makes it does not hold the start", async () => {
+    const { client } = fakeClient();
+    const stalled = { signal: undefined as AbortSignal | undefined };
+    (client as unknown as { createSandbox: (s: unknown, o?: { signal?: AbortSignal }) => Promise<never> }).createSandbox = (_s, o = {}) =>
+      new Promise((_, reject) => {
+        stalled.signal = o.signal;
+        o.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { code: "ABORTED" })));
+      });
+    const runs = await startSandcrab({ settings: SETTINGS, dataDir: "/var/lib/polvo", local: createLocalLauncher(), agentPool: POOL, log: log(), startedAt: new Date(), open: () => Promise.resolve({ client }) });
+    const r = await checkPolvoSite(runs.launcher, { buildPath: ["/usr/local/bin"], as: { uid: 61000, gid: 61000 }, timeoutMs: 50 });
+    expect(stalled.signal?.aborted).toBe(true);
+    expect(r).toBe("polvo-site --help did not finish in a sandbox as uid 61000 within 50 ms");
     await runs.close();
   });
 
