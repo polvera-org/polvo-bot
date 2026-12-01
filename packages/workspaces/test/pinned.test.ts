@@ -1,6 +1,6 @@
 // G3(b) and design §6.1.7: a checkout of a pull request pinned to one commit, with no way back to
 // the remote, no credentials, and no agent configuration from the repository.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -195,5 +195,47 @@ describe("createPinnedCheckout", () => {
     expect(diff).toContain("+export const two = 2;");
     expect(diff).not.toContain("only on dev");
     await f.ws.removePinnedCheckout({ mirrorPath, checkoutPath: r.checkoutPath, pinRef: r.pinRef, runAs: null });
+  });
+
+  test("read: a symbolic link the PR adds is a small file holding its target, and the diff still shows the link", async () => {
+    // One link out of the checkout, one to a file inside it, one to a folder above it.
+    sh(f.owner, "checkout", "-q", "-b", "pr3", "main");
+    symlinkSync("/etc/passwd", path.join(f.owner, "escape"));
+    symlinkSync("src/app.ts", path.join(f.owner, "inside"));
+    symlinkSync("../..", path.join(f.owner, "src", "up"));
+    sh(f.owner, "add", "-A");
+    sh(f.owner, "commit", "-q", "-m", "links");
+    const pr3 = sh(f.owner, "rev-parse", "HEAD");
+    sh(f.owner, "checkout", "-q", "main");
+    sh(f.owner, "push", "-q", f.remote, `${pr3}:refs/pull/3/head`);
+
+    const r = await f.ws.createPinnedCheckout({
+      mirrorPath,
+      checkoutPath: target(),
+      fetchRef: "refs/pull/3/head",
+      sha: pr3,
+      mode: "read",
+      baseBranch: "main",
+      runAs: null,
+    });
+    const c = r.checkoutPath;
+    for (const [rel, to] of [["escape", "/etc/passwd"], ["inside", "src/app.ts"], ["src/up", "../.."]] as const) {
+      const st = lstatSync(path.join(c, rel));
+      expect(st.isSymbolicLink(), rel).toBe(false);
+      expect(st.isFile(), rel).toBe(true);
+      expect(readFileSync(path.join(c, rel), "utf8")).toBe(to);
+    }
+    // Nowhere in the checkout, outside git's own folder.
+    const links = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.name === ".git" ? [] : e.isSymbolicLink() ? [path.join(dir, e.name)] : e.isDirectory() ? links(path.join(dir, e.name)) : [],
+      );
+    expect(links(c)).toEqual([]);
+    // The reviewer still sees that the PR adds links, and where they point.
+    const diff = readFileSync(path.join(c, ".polvo", "pr", "diff.patch"), "utf8");
+    expect(diff).toMatch(/diff --git a\/escape b\/escape\nnew file mode 120000/);
+    expect(diff).toContain("+/etc/passwd");
+    expect(diff).toMatch(/diff --git a\/inside b\/inside\nnew file mode 120000/);
+    await f.ws.removePinnedCheckout({ mirrorPath, checkoutPath: c, pinRef: r.pinRef, runAs: null });
   });
 });

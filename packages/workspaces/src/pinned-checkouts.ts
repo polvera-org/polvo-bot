@@ -42,7 +42,8 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
      * 1. `fetchRef` is fetched host-side into the mirror as `refs/polvo/pin/<name>` (credentials at
      *    command scope only); 2. its tip must equal `sha`, else `stale`; 3. `edit` creates
      *    `refs/heads/<branch>` at `sha`; 4. a shared clone is checked out as the harness user with
-     *    hooks, submodules and filters off (no global config, so no LFS smudge); 5. the clone's
+     *    hooks, submodules and filters off (no global config, so no LFS smudge), and for `read`
+     *    symbolic links as plain files holding their targets (`core.symlinks=false`); 5. the clone's
      *    `origin` and any `credential.*` are removed; 6. agent configuration is stripped
      *    (`pinned.ts`) and, for `edit`, recorded so snapshots and commits never see it as deleted.
      * The PR's diff against `baseBranch` is written to `.polvo/pr/diff.patch` with `meta.json`.
@@ -199,10 +200,13 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
         const { gitDir } = await checkoutGitDir(ref);
         const G = agentGit(ref, gitDir, mirror);
         const inTree = { workTree: target, timeoutMs: 300_000 };
+        // A read checkout holds no symbolic link: each one is checked out as a small file holding
+        // its target, so nothing in it leads out of the folder. Command scope beats any config,
+        // and no file in the tree can set it. The diff still shows the link (mode 120000).
         await G(
           branch
             ? ["checkout", "-q", "--no-recurse-submodules", "-b", branch, o.sha]
-            : ["checkout", "-q", "--no-recurse-submodules", "--detach", o.sha],
+            : ["-c", "core.symlinks=false", "checkout", "-q", "--no-recurse-submodules", "--detach", o.sha],
           inTree,
         );
         await G(["remote", "remove", "origin"], { ok: [0, 2, 128] });
