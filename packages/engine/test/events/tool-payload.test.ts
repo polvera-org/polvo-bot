@@ -206,6 +206,15 @@ describe("boundOutput", () => {
     expect(boundOutput("y".repeat(70_000), redact)).toEqual({ text: "y".repeat(MAX_OUTPUT_TAIL), truncated: true });
   });
 
+  it("one long line with a final newline is kept from where the window starts, not dropped", () => {
+    // `curl … | jq -c` or `cat app.min.js`: the window's only line break is the last character.
+    const raw = `{"a":"v${"x".repeat(70_000)}"}\n`;
+    expect(boundOutput(raw, redact)).toEqual({ text: raw.slice(-MAX_OUTPUT_TAIL), truncated: true });
+    // Only whitespace after the break: the cut line is still kept.
+    const spaced = `${"z".repeat(70_000)}\n  \r\n`;
+    expect(boundOutput(spaced, redact)).toEqual({ text: spaced.slice(-MAX_OUTPUT_TAIL), truncated: true });
+  });
+
   /** `count` made-up private keys of 48 lines: armour around filler lines that are no key at all. */
   const keyFile = (count: number, eol: string) =>
     Array.from({ length: count }, (_, k) =>

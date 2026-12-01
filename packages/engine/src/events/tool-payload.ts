@@ -136,14 +136,15 @@ const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 const PEM_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/;
 
 /**
- * The last 64 KiB of an output, made safe to redact: started at its first whole line, and, when
- * the cut fell inside a private key (an END line before any BEGIN), started after that key's END
- * line. The redactor needs a key's BEGIN line to find it; a key without one would be kept as is.
+ * The last 64 KiB of an output, made safe to redact: started at its first whole line (unless only
+ * whitespace follows it, as after one long line, which is then kept as cut), and, when the cut fell
+ * inside a private key (an END line before any BEGIN), started after that key's END line. The
+ * redactor needs a key's BEGIN line to find it; a key without one would be kept as is.
  */
 function outputWindow(raw: string): string {
   let window = raw.slice(-MAX_OUTPUT_RAW);
   const nl = window.indexOf("\n");
-  if (nl !== -1) window = window.slice(nl + 1);
+  if (nl !== -1 && /\S/.test(window.slice(nl + 1))) window = window.slice(nl + 1);
   const end = PEM_END.exec(window);
   if (!end) return window;
   const begin = PEM_BEGIN.exec(window);
