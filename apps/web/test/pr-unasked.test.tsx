@@ -11,7 +11,7 @@ import { PR_NOT_SENT, PR_UNASKED_TOAST } from "../src/routes/chat/ThreadScreen";
 import { box, idle, say, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
-const api = (server: MockServer, path: string, init: RequestInit = {}, space = SPACE.caci) =>
+const api = (server: MockServer, path: string, init: RequestInit = {}, space = SPACE.cobu) =>
   server.fetch(`/api${path}`, {
     ...init,
     headers: { "x-space-id": space, "content-type": "application/json" },
@@ -29,15 +29,15 @@ const changes = () => screen.getByTestId("status-open");
 const unasked = (server: MockServer) =>
   server.db
     .table<{ id: string; openPrsUnasked?: boolean }>(T.workspaces)
-    .update(WORKSPACE.caciSite, { openPrsUnasked: true });
+    .update(WORKSPACE.cobuSite, { openPrsUnasked: true });
 
 /** The Shop Assistant's folder has somewhere to send a pull request. */
-const shop = () => renderApp(`/chat/${threadOf(AGENT.caciShop)}`, { spaceId: SPACE.caci });
+const shop = () => renderApp(`/chat/${threadOf(AGENT.cobuShop)}`, { spaceId: SPACE.cobu });
 
 describe("open pull requests without asking", () => {
   it("the mock keeps the folder's switch, off by default, like the API", async () => {
     const { server } = shop();
-    const id = WORKSPACE.caciSite;
+    const id = WORKSPACE.cobuSite;
     const list = (await (await api(server, "/workspaces")).json()).items as {
       id: string;
       openPrsUnasked?: boolean;

@@ -146,7 +146,7 @@ describe("a request allowed without asking", () => {
 });
 
 describe("a turn on the mock", () => {
-  const shop = () => renderApp(`/chat/${threadOf(AGENT.caciShop)}`, { spaceId: SPACE.caci });
+  const shop = () => renderApp(`/chat/${threadOf(AGENT.cobuShop)}`, { spaceId: SPACE.cobu });
 
   it("shows the answer, and what the run may do behind one mark at its foot", async () => {
     const u = user();

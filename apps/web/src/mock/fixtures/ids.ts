@@ -22,36 +22,36 @@ export const K = {
   note: 18,
 } as const;
 
-export const SPACE = { caci: fid(K.space, 1), polvera: fid(K.space, 2), muse: fid(K.space, 3) };
+export const SPACE = { cobu: fid(K.space, 1), polvera: fid(K.space, 2), mavu: fid(K.space, 3) };
 
 export const AGENT = {
-  caciShop: fid(K.agent, 101),
-  caciCopy: fid(K.agent, 102),
-  caciStock: fid(K.agent, 103),
+  cobuShop: fid(K.agent, 101),
+  cobuCopy: fid(K.agent, 102),
+  cobuStock: fid(K.agent, 103),
   polLesson: fid(K.agent, 201),
   polResearch: fid(K.agent, 202),
   polReview: fid(K.agent, 203),
   polZine: fid(K.agent, 204),
-  museBuilder: fid(K.agent, 301),
-  museReviewer: fid(K.agent, 302),
-  museRelease: fid(K.agent, 303),
+  mavuBuilder: fid(K.agent, 301),
+  mavuReviewer: fid(K.agent, 302),
+  mavuRelease: fid(K.agent, 303),
 };
 
 export const SKILL = {
-  caciListing: fid(K.skill, 101),
-  caciVoice: fid(K.skill, 102),
+  cobuListing: fid(K.skill, 101),
+  cobuVoice: fid(K.skill, 102),
   polOutline: fid(K.skill, 201),
   polFactCheck: fid(K.skill, 202),
   polDigest: fid(K.skill, 203),
-  museReview: fid(K.skill, 301),
-  museNotes: fid(K.skill, 302),
+  mavuReview: fid(K.skill, 301),
+  mavuNotes: fid(K.skill, 302),
 };
 
 export const WORKSPACE = {
-  caciSite: fid(K.workspace, 101),
+  cobuSite: fid(K.workspace, 101),
   polBook: fid(K.workspace, 201),
-  museApp: fid(K.workspace, 301),
-  museDocs: fid(K.workspace, 302),
+  mavuApp: fid(K.workspace, 301),
+  mavuDocs: fid(K.workspace, 302),
 };
 
 /** Thread of a fixture agent: same row number as the agent, so the two ids read alike. */

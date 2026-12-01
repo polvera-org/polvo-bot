@@ -10,8 +10,8 @@ import { AGENT, ago, AUTOMATION, K, SPACE } from "./ids";
  *
  * - polvera: the Research plugin's morning digest (a routine: installed and on), a hand-made weekly
  *   review that is off, and a half-finished "publish the zine" draft that still has a problem.
- * - CACI: a hand-made Slack flow, off.
- * - Muse: none, so the empty state shows.
+ * - COBU: a hand-made Slack flow, off.
+ * - Mavu: none, so the empty state shows.
  */
 
 const node = (
@@ -244,7 +244,7 @@ export const automations = (): AutomationRow[] => [
   },
   {
     id: AUTOMATION.slackAsk,
-    spaceId: SPACE.caci,
+    spaceId: SPACE.cobu,
     name: "Answer shop questions from Slack",
     description: "When the team asks in Slack, the Shop Assistant answers in the thread.",
     enabled: false,
@@ -254,7 +254,7 @@ export const automations = (): AutomationRow[] => [
         "ask",
         "core.prompt_agent",
         "Ask Shop Assistant",
-        { agentId: AGENT.caciShop, prompt: "{{trigger.text}}" },
+        { agentId: AGENT.cobuShop, prompt: "{{trigger.text}}" },
         140,
       ),
       node(

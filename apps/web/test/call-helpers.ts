@@ -11,8 +11,8 @@ import type { MockServer } from "../src/mock";
 import { START_CALL } from "../src/routes/call/state";
 import { renderApp, type MountedApp } from "./helpers";
 
-export const THREAD = threadOf(AGENT.caciShop);
-export const CALL_PATH = `/call/${AGENT.caciShop}?thread=${THREAD}`;
+export const THREAD = threadOf(AGENT.cobuShop);
+export const CALL_PATH = `/call/${AGENT.cobuShop}?thread=${THREAD}`;
 
 /** A voice that does what the test says, and records what the page asked of it. */
 export function fakeVoice(o: { fail?: CallVoiceError } = {}) {
@@ -70,7 +70,7 @@ export type CallApp = MountedApp & { server: MockServer; requests: Requests };
 export async function openCall(
   voice: Voice,
   path = CALL_PATH,
-  spaceId = SPACE.caci,
+  spaceId = SPACE.cobu,
   viewport?: "phone",
 ): Promise<CallApp> {
   const app = renderApp(path, { spaceId, state: START_CALL, ...(viewport ? { viewport } : {}) });

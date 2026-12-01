@@ -14,9 +14,9 @@ import { ago, AGENT, K, SPACE, threadOf, WORKSPACE } from "./ids";
  * | `newsletter-welcome`   | never published; a publish waits for the owner's OK                |
  * | `about-polvera`        | never published; the owner said no to publishing version 2         |
  * | `spring-sale`          | taken down: published once, offline now                            |
- * | `changelog` (Muse)     | never published, one version                                       |
+ * | `changelog` (Mavu)     | never published, one version                                       |
  *
- * CACI has no pages, which is the empty state. After a change here, "Reset demo data".
+ * COBU has no pages, which is the empty state. After a change here, "Reset demo data".
  */
 type Version = {
   n: number;
@@ -287,10 +287,10 @@ export const pages = (): PageRow[] => [
   row(
     {
       n: 301,
-      space: SPACE.muse,
-      workspace: WORKSPACE.museDocs,
+      space: SPACE.mavu,
+      workspace: WORKSPACE.mavuDocs,
       name: "changelog",
-      title: "Muse changelog",
+      title: "Mavu changelog",
       created: [2, 0],
       status: "draft",
       live: null,
@@ -334,7 +334,7 @@ const BLURBS: Record<string, string> = {
   "about-polvera":
     "polvera teaches adults how AI works and how to practise agentic engineering, visually and without the noise.",
   "spring-sale": "Three zine bundles, one weekend, until the pile runs out.",
-  changelog: "What changed in Muse, newest first.",
+  changelog: "What changed in Mavu, newest first.",
 };
 
 /**

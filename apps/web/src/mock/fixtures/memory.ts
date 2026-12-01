@@ -105,9 +105,9 @@ export function memory(runs: RunRow[]): MemorySeed {
     },
     {
       id: rid(101, 0),
-      spaceId: SPACE.caci,
+      spaceId: SPACE.cobu,
       runId: rid(101, 0),
-      agentId: AGENT.caciShop,
+      agentId: AGENT.cobuShop,
       sha: sha("d4"),
       folder: "shop-assistant",
       files: [
@@ -154,8 +154,8 @@ export function memory(runs: RunRow[]): MemorySeed {
         truncated: false,
       },
       {
-        id: AGENT.caciShop,
-        spaceId: SPACE.caci,
+        id: AGENT.cobuShop,
+        spaceId: SPACE.cobu,
         files: [f("MEMORY.md", 96, 26)],
         truncated: false,
       },

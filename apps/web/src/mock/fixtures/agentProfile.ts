@@ -50,4 +50,4 @@ export const profileExtras = (): Record<string, ProfileExtra> => ({
 });
 
 /** Agents that start paused in the demo, so the paused state is there to look at. */
-export const startPaused = (): string[] => [AGENT.museRelease];
+export const startPaused = (): string[] => [AGENT.mavuRelease];

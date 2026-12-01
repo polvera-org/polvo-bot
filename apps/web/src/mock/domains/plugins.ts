@@ -436,8 +436,8 @@ function healthOf(
     return {
       status: "ok",
       message: "Working. Connected to Slack as polvo-bot.",
-      detail: { workspace: "caci-co" },
-      checks: [...base, check("connected", "Connected to Slack", "ok", "In the caci-co workspace")],
+      detail: { workspace: "cobu-co" },
+      checks: [...base, check("connected", "Connected to Slack", "ok", "In the cobu-co workspace")],
     };
   }
   if (m.id === "github") {

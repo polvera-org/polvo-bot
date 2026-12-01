@@ -398,8 +398,8 @@ describe("what streams is what replays", () => {
     "%s: the live view equals the replayed history",
     async (kind) => {
       startMockServer();
-      setActiveSpaceId(SPACE.caci);
-      const threadId = threadOf(AGENT.caciShop);
+      setActiveSpaceId(SPACE.cobu);
+      const threadId = threadOf(AGENT.cobuShop);
       const sent = await sendThreadMessage(threadId, PROMPTS[kind]);
       const run = sent.run!;
       const live = await follow(run.id, (id) => void decideApproval(id, "approve"));
@@ -448,8 +448,8 @@ describe("what streams is what replays", () => {
 
   it("an approval is a resource: listed while it waits, answered once", async () => {
     startMockServer();
-    setActiveSpaceId(SPACE.caci);
-    const sent = await sendThreadMessage(threadOf(AGENT.caciShop), PROMPTS.approval);
+    setActiveSpaceId(SPACE.cobu);
+    const sent = await sendThreadMessage(threadOf(AGENT.cobuShop), PROMPTS.approval);
     const done = follow(sent.run!.id, (id) => {
       void (async () => {
         const waiting = await listApprovals("pending");

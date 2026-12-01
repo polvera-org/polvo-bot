@@ -48,8 +48,8 @@ const status = () => screen.getByTestId("call-status").textContent;
 /** The chat has what the Call button is decided from: the dictation answer and the agents. */
 async function chatLoaded(app: ReturnType<typeof renderApp>) {
   await waitFor(() => {
-    expect(app.queryClient.getQueryData(spaceKey(SPACE.caci, "dictation"))).toBeDefined();
-    expect(app.queryClient.getQueryData(spaceKey(SPACE.caci, "agents"))).toBeDefined();
+    expect(app.queryClient.getQueryData(spaceKey(SPACE.cobu, "dictation"))).toBeDefined();
+    expect(app.queryClient.getQueryData(spaceKey(SPACE.cobu, "agents"))).toBeDefined();
   });
   // One more turn for the header to draw from them.
   await act(async () => {
@@ -75,11 +75,11 @@ afterEach(async () => {
 describe("the chat's Call button", () => {
   it("is there while calls are on, and opens the call with the chat it came from", async () => {
     const voice = fakeVoice();
-    const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.cobu });
     const button = await screen.findByTestId("call-button");
     expect(button).toHaveAccessibleName("Call Shop Assistant");
     await user().click(button);
-    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/call/${AGENT.caciShop}`));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/call/${AGENT.cobuShop}`));
     expect(app.router.state.location.search).toBe(`?thread=${THREAD}`);
     await waitFor(() => expect(voice.start).not.toBeNull());
   });
@@ -88,7 +88,7 @@ describe("the chat's Call button", () => {
   // open the screen and never start a call.
   it("pressed in the chat's header, starts the call on the server and the call screen follows it", async () => {
     const voice = fakeVoice();
-    const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.cobu });
     const requests = vi.spyOn(app.server, "fetch");
     await user().click(await screen.findByTestId("call-button"));
     await waitFor(() => expect(voice.start).not.toBeNull());
@@ -104,7 +104,7 @@ describe("the chat's Call button", () => {
 
   it("pressed, the call starts without \"No call going\" showing for a frame first", async () => {
     const voice = fakeVoice();
-    renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    renderApp(`/chat/${THREAD}`, { spaceId: SPACE.cobu });
     const button = await screen.findByTestId("call-button");
     let flashed = false;
     const seen = new MutationObserver(() => {
@@ -119,19 +119,19 @@ describe("the chat's Call button", () => {
 
   it("is not there while calls are off, or while the plugin cannot be reached", async () => {
     setCallsMock("off");
-    const off = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+    const off = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.cobu });
     await chatLoaded(off);
     expect(screen.queryByTestId("call-button")).toBeNull();
     off.unmount();
 
     setCallsMock("on");
     setDictationMock("off");
-    await chatLoaded(renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci }));
+    await chatLoaded(renderApp(`/chat/${THREAD}`, { spaceId: SPACE.cobu }));
     expect(screen.queryByTestId("call-button")).toBeNull();
   });
 
   it("is not there for an agent that only takes work from other agents", async () => {
-    await chatLoaded(renderApp(`/chat/${threadOf(AGENT.caciStock)}`, { spaceId: SPACE.caci }));
+    await chatLoaded(renderApp(`/chat/${threadOf(AGENT.cobuStock)}`, { spaceId: SPACE.cobu }));
     expect(screen.queryByTestId("call-button")).toBeNull();
   });
 });
@@ -156,7 +156,7 @@ describe("starting a call", () => {
 
   it("refused: the space has its calls going, in plain words, with a way back and a way to call again", async () => {
     setCallsMock("busy");
-    const app = renderApp(CALL_PATH, { spaceId: SPACE.caci, state: START_CALL });
+    const app = renderApp(CALL_PATH, { spaceId: SPACE.cobu, state: START_CALL });
     const over = await screen.findByTestId("call-over");
     expect(over.dataset.problem).toBe("refused");
     expect(over).toHaveTextContent(/already has 2 calls going/);
@@ -167,7 +167,7 @@ describe("starting a call", () => {
 
   it("refused: a paused agent, without Call again", async () => {
     fakeVoice();
-    renderApp(`/call/${AGENT.museRelease}`, { spaceId: SPACE.muse, state: START_CALL });
+    renderApp(`/call/${AGENT.mavuRelease}`, { spaceId: SPACE.mavu, state: START_CALL });
     const over = await screen.findByTestId("call-over");
     expect(over).toHaveTextContent(/Release Manager is paused/);
     expect(within(over).queryByRole("button", { name: "Call again" })).toBeNull();
@@ -177,7 +177,7 @@ describe("starting a call", () => {
   it("refused: calls off", async () => {
     fakeVoice();
     setCallsMock("off");
-    renderApp(CALL_PATH, { spaceId: SPACE.caci, state: START_CALL });
+    renderApp(CALL_PATH, { spaceId: SPACE.cobu, state: START_CALL });
     const over = await screen.findByTestId("call-over");
     expect(over.dataset.problem).toBe("refused");
     expect(over).toHaveTextContent(/Calls are off/);
@@ -186,7 +186,7 @@ describe("starting a call", () => {
   it("the token failed: says so, and calling again starts a new call", async () => {
     setCallsMock("token_error");
     const voice = fakeVoice();
-    renderApp(CALL_PATH, { spaceId: SPACE.caci, state: START_CALL });
+    renderApp(CALL_PATH, { spaceId: SPACE.cobu, state: START_CALL });
     const over = await screen.findByTestId("call-over");
     expect(over.dataset.problem).toBe("start_failed");
     expect(over).toHaveTextContent("The call did not start");
@@ -634,7 +634,7 @@ describe("who the call's work was handed on to", () => {
     expect(rows()).toEqual([]);
 
     act(() => {
-      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.caciStock);
+      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock);
     });
     await waitFor(() => expect(rows()).toHaveLength(1));
     const [row] = rows();
@@ -672,8 +672,8 @@ describe("who the call's work was handed on to", () => {
     let mail = "";
     act(() => {
       run = startMockCallTask(callId, "Check open invoices")!;
-      stock = delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.caciStock)!;
-      mail = delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.caciStock, true)!;
+      stock = delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock)!;
+      mail = delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock, true)!;
     });
     await waitFor(() => expect(rows()).toHaveLength(2));
     act(() => {
@@ -714,7 +714,7 @@ describe("who the call's work was handed on to", () => {
       run = startMockCallTask(callId, "Check open invoices")!;
     });
     act(() => {
-      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.caciStock);
+      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock);
     });
     await waitFor(() => expect(rows()).toHaveLength(1));
     act(() => finishMockCallTask(callId, run, "Check open invoices"));
@@ -729,8 +729,8 @@ describe("who the call's work was handed on to", () => {
     const callId = voice.start!.callId;
     act(() => {
       const run = startMockCallTask(callId, "Check open invoices")!;
-      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.caciStock);
-      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.caciStock);
+      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock);
+      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock);
     });
     await waitFor(() => expect(rows()).toHaveLength(2));
     const [first, second] = rows();
@@ -771,8 +771,8 @@ describe("who the call's work was handed on to", () => {
     act(() => voice.start!.events.onLine("owner", "Check the invoices."));
     act(() => {
       run = startMockCallTask(callId, "Check open invoices")!;
-      stock = delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.caciStock)!;
-      mail = delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.caciStock)!;
+      stock = delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock)!;
+      mail = delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock)!;
     });
     await waitFor(() => expect(rows()).toHaveLength(2));
     act(() => voice.start!.events.onLine("agent", "On it."));
@@ -827,7 +827,7 @@ describe("who the call's work was handed on to", () => {
     const callId = voice.start!.callId;
     act(() => {
       const run = startMockCallTask(callId, "Check open invoices")!;
-      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.caciStock);
+      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock);
     });
     await waitFor(() => expect(rows()).toHaveLength(1));
     await user().click(screen.getByRole("button", { name: "Hang up" }));
@@ -851,9 +851,9 @@ describe("who the call's work was handed on to", () => {
     act(() => {
       const first = startMockCallTask(callId, "Check open invoices")!;
       second = startMockCallTask(callId, "Count the stock")!;
-      shelves = delegateInMockCallTask(callId, second, "Count the shelves.", AGENT.caciStock)!;
-      delegateInMockCallTask(callId, first, MOCK_DELEGATION_TASK, AGENT.caciStock);
-      delegateInMockCallTask(callId, first, "Count the unread mail.", AGENT.caciStock);
+      shelves = delegateInMockCallTask(callId, second, "Count the shelves.", AGENT.cobuStock)!;
+      delegateInMockCallTask(callId, first, MOCK_DELEGATION_TASK, AGENT.cobuStock);
+      delegateInMockCallTask(callId, first, "Count the unread mail.", AGENT.cobuStock);
     });
     await waitFor(() => expect(rows()).toHaveLength(3));
     const list = screen.getByRole("list", { name: "At work" });
@@ -912,12 +912,12 @@ describe("who the call's work was handed on to", () => {
 
   it("six rows on a phone: the notes scroll, the transcript keeps its place", async () => {
     const voice = fakeVoice();
-    await openCall(voice, CALL_PATH, SPACE.caci, "phone");
+    await openCall(voice, CALL_PATH, SPACE.cobu, "phone");
     await connect(voice);
     const callId = voice.start!.callId;
     act(() => {
       const run = startMockCallTask(callId, "Check open invoices")!;
-      for (let i = 0; i < 6; i++) delegateInMockCallTask(callId, run, `Job ${i}.`, AGENT.caciStock);
+      for (let i = 0; i < 6; i++) delegateInMockCallTask(callId, run, `Job ${i}.`, AGENT.cobuStock);
     });
     await waitFor(() => expect(rows()).toHaveLength(6));
     // jsdom lays nothing out: what holds is that every row is inside the notes' own scroll area,
@@ -935,7 +935,7 @@ describe("who the call's work was handed on to", () => {
     let callId = voice.start!.callId;
     act(() => {
       const run = startMockCallTask(callId, "Check open invoices")!;
-      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.caciStock);
+      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock);
     });
     await waitFor(() => expect(rows()).toHaveLength(1));
 
@@ -984,8 +984,8 @@ describe("the hand-offs' run feeds", () => {
       const first = startMockCallTask(callId, "Check open invoices")!;
       const second = startMockCallTask(callId, "Count the stock")!;
       handOffs.push(first, second);
-      delegateInMockCallTask(callId, first, MOCK_DELEGATION_TASK, AGENT.caciStock);
-      delegateInMockCallTask(callId, second, "Count the unread mail.", AGENT.caciStock);
+      delegateInMockCallTask(callId, first, MOCK_DELEGATION_TASK, AGENT.cobuStock);
+      delegateInMockCallTask(callId, second, "Count the unread mail.", AGENT.cobuStock);
     });
     await waitFor(() => expect(screen.queryAllByTestId("call-delegate")).toHaveLength(2));
     // One per running hand-off (the helpers' own runs are followed too, for their rows' line).
@@ -1019,7 +1019,7 @@ describe("the hand-offs' run feeds", () => {
     let handOff = "";
     act(() => {
       handOff = startMockCallTask(callId, "Check open invoices")!;
-      delegateInMockCallTask(callId, handOff, MOCK_DELEGATION_TASK, AGENT.caciStock);
+      delegateInMockCallTask(callId, handOff, MOCK_DELEGATION_TASK, AGENT.cobuStock);
     });
     // Closed in the live area and in the transcript: one feed on the helper's run.
     const live = await screen.findByTestId("call-delegate");
@@ -1236,7 +1236,7 @@ describe("the rules underneath", () => {
     };
     registerStyle(fake);
     const agent: CallAgent = {
-      id: AGENT.caciShop,
+      id: AGENT.cobuShop,
       name: "Shop Assistant",
       avatarSeed: "shop",
       characterStyle: "test-fake",
@@ -1288,7 +1288,7 @@ describe("the rules underneath", () => {
       }),
     });
     const agent: CallAgent = {
-      id: AGENT.caciShop,
+      id: AGENT.cobuShop,
       name: "Shop Assistant",
       avatarSeed: "shop",
       characterStyle: "test-resize",

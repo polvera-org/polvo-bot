@@ -88,7 +88,7 @@ describe("the mock's memory routes", () => {
       server,
       `/runs/${SHOP_CONFLICT}/memory/undo`,
       { method: "POST" },
-      SPACE.caci,
+      SPACE.cobu,
     );
     expect(((await conflict.json()) as { error: { details: unknown } }).error.details).toEqual({
       reason: "memory_conflict",
@@ -215,7 +215,7 @@ describe("the memory sheet", () => {
   });
 
   it("names the files when the undo would conflict", async () => {
-    sheet(SHOP_CONFLICT, { space: SPACE.caci });
+    sheet(SHOP_CONFLICT, { space: SPACE.cobu });
     await undo();
     expect(await screen.findByTestId("memory-refused")).toHaveTextContent(
       "can't be undone cleanly: MEMORY.md. Nothing was changed.",
@@ -297,7 +297,7 @@ describe("the memory sheet", () => {
 describe("the memory line in a chat", () => {
   it("stands under the turn whose run changed memory, and opens the sheet", async () => {
     const u = user();
-    renderApp(`/chat/${threadOf(AGENT.caciShop)}`, { spaceId: SPACE.caci, resume: false });
+    renderApp(`/chat/${threadOf(AGENT.cobuShop)}`, { spaceId: SPACE.cobu, resume: false });
     const line = await screen.findByTestId("memory-line", {}, { timeout: 3000 });
     expect(line).toHaveTextContent("Memory: 1 file changed");
     expect(screen.getAllByTestId("memory-line")).toHaveLength(1);

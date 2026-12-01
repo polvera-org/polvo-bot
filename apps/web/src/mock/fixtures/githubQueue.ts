@@ -5,7 +5,7 @@ import { K, SPACE } from "./ids";
 
 /**
  * What the GitHub plugin's review loop leaves for the owner on GitHub (github-autofix design 2.6),
- * as the review queue lists it in the Muse space: one entry per row of the design's table, in the
+ * as the review queue lists it in the Mavu space: one entry per row of the design's table, in the
  * engine's words (`packages/engine/src/queue/github.ts`). Each opens its page on GitHub; the
  * question can also be answered here (`answer`, `POST /plugins/github/questions/:id/answer`), and
  * the two whose review was skipped for a limit can be reviewed again (`retry`, `POST
@@ -15,8 +15,8 @@ import { K, SPACE } from "./ids";
  * that empty them) are as they were.
  */
 const g = (n: number) => fid(K.misc, 7_400_000 + n);
-const REPO = "muse-studio/player";
-const AUTOMATION = "Review and fix issues · muse-studio/player";
+const REPO = "mavu-studio/player";
+const AUTOMATION = "Review and fix issues · mavu-studio/player";
 const pr = (n: number) => `https://github.com/${REPO}/pull/${n}`;
 const repo = (n: number) => ({ label: "Repository", value: `${REPO}#${n}` });
 
@@ -159,7 +159,7 @@ const ROWS: Row[] = [
 ];
 
 /** The space these entries are in. */
-export const GITHUB_QUEUE_SPACE = SPACE.muse;
+export const GITHUB_QUEUE_SPACE = SPACE.mavu;
 
 /** The question's id: the one entry that can be answered here. */
 export const GITHUB_QUESTION_ID = g(1);

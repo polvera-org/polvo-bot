@@ -59,12 +59,12 @@ describe("the area of a path", () => {
     ["/", "home"],
     [`/chat/${THREAD}`, "chat"],
     [`/chat/${THREAD}/work/s1`, "chat"],
-    [`/chats/${AGENT.caciShop}`, "chat"],
-    [`/chats/${AGENT.caciShop}/calls`, "call"],
-    [`/call/${AGENT.caciShop}`, "call"],
+    [`/chats/${AGENT.cobuShop}`, "chat"],
+    [`/chats/${AGENT.cobuShop}/calls`, "call"],
+    [`/call/${AGENT.cobuShop}`, "call"],
     ["/calls/c1", "call"],
     ["/agents", "agents"],
-    [`/agents/${AGENT.caciCopy}`, "agents"],
+    [`/agents/${AGENT.cobuCopy}`, "agents"],
     ["/team", "team"],
     ["/office", "office"],
     ["/review", "review"],
@@ -300,7 +300,7 @@ describe("the app reports the screen of a live call", () => {
   }
 
   it("sends nothing while no call is going, nor while one connects", async () => {
-    const app = renderApp("/settings", { spaceId: SPACE.caci });
+    const app = renderApp("/settings", { spaceId: SPACE.cobu });
     const requests = vi.spyOn(app.server, "fetch");
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(sent(requests, "PUT", "/screen")).toEqual([]);
@@ -390,7 +390,7 @@ describe("the app reports the screen of a live call", () => {
       }),
     );
 
-    await go(app, `/agents/${AGENT.caciCopy}`);
+    await go(app, `/agents/${AGENT.cobuCopy}`);
     await until(() =>
       expect(last()).toMatchObject({
         onCallScreen: false,
@@ -410,14 +410,14 @@ describe("the app reports the screen of a live call", () => {
       const body = typeof init?.body === "string" ? init.body : "";
       expect(body).toContain('"page"');
       expect(body).not.toContain(THREAD);
-      expect(body).not.toContain(AGENT.caciCopy);
+      expect(body).not.toContain(AGENT.cobuCopy);
       expect(body).not.toContain("# Plan");
     }
   });
 
   it("waits the server's retry-after when it answers 429, then sends the latest", async () => {
     const voice = fakeVoice();
-    const app = renderApp(CALL_PATH, { spaceId: SPACE.caci, state: START_CALL });
+    const app = renderApp(CALL_PATH, { spaceId: SPACE.cobu, state: START_CALL });
     const real = app.server.fetch.bind(app.server);
     let limited = false;
     const requests = vi.spyOn(app.server, "fetch").mockImplementation((url, init) => {

@@ -295,7 +295,7 @@ describe("shell: the chat list", () => {
     const { router } = renderApp("/settings", polvera);
     await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
     await user.click(screen.getByRole("button", { name: /Space: polvera/ }));
-    await user.click(await screen.findByRole("menuitem", { name: "CACI" }));
+    await user.click(await screen.findByRole("menuitem", { name: "COBU" }));
     expect(path(router)).toBe("/");
     expect(
       await within(await roster()).findByRole("link", { name: /^Shop Assistant/ }),

@@ -10,7 +10,7 @@ const SOURCE = "**Bold claim**\n\n| Item | Amount |\n|---|---:|\n| Open | 5 |\n\
 describe("messages render markdown as rich text", () => {
   it("shows bold, a table and math as elements, and no raw syntax in the sidebar preview", async () => {
     const u = user();
-    renderApp(`/chat/${threadOf(AGENT.caciShop)}`, { spaceId: SPACE.caci });
+    renderApp(`/chat/${threadOf(AGENT.cobuShop)}`, { spaceId: SPACE.cobu });
     const input = await box();
     await u.click(input);
     await u.paste(SOURCE);

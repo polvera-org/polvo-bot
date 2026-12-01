@@ -8,9 +8,9 @@ import { box, composer, idle, lastTurn, say, sendButton, stopButton, user } from
 import { mountApp, renderApp } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
-const caci = { spaceId: SPACE.caci };
+const cobu = { spaceId: SPACE.cobu };
 /** A short thread (one earlier exchange, no folder): quick to draw, so quick to test. */
-const copywriter = `/chat/${threadOf(AGENT.caciCopy)}`;
+const copywriter = `/chat/${threadOf(AGENT.cobuCopy)}`;
 const main = () => screen.getByRole("main");
 /** The chat's own controls (its status, folder, "…" menu): at the end of the shell's top bar. */
 const bar = () => within(document.querySelector<HTMLElement>(".shell-bar__context")!);
@@ -38,7 +38,7 @@ describe("a thread on the mock", () => {
 
   it("sends, shows each tool call as a row in order, waits for an OK, and replays the same after reload", async () => {
     const u = user();
-    const { unmount } = renderApp(copywriter, caci);
+    const { unmount } = renderApp(copywriter, cobu);
     await say(u, "Install the dependencies and run the test suite");
     expect(await box()).toHaveValue("");
 
@@ -120,7 +120,7 @@ describe("a thread on the mock", () => {
   // `/new` is gone (orchestration): another conversation is another chat, from New chat.
   it("/new typed in the box sends nothing and points to New chat, which opens a fresh chat", async () => {
     const u = user();
-    const { router } = renderApp(copywriter, caci);
+    const { router } = renderApp(copywriter, cobu);
     const input = await box();
     const dividers = screen.queryAllByTestId("divider").length;
     const messages = screen.getAllByTestId("message").length;
@@ -177,7 +177,7 @@ describe("a thread on the mock", () => {
 
   it("clearing asks first and says what happens, then leaves a marker where the messages were", async () => {
     const u = user();
-    renderApp(copywriter, caci);
+    renderApp(copywriter, cobu);
     await box();
     await u.click(bar().getByRole("button", { name: "Chat options" }));
     await u.click(await screen.findByRole("menuitem", { name: "Clear this chat…" }));
@@ -216,7 +216,7 @@ describe("a thread on the mock", () => {
 
   it("a thread nobody wrote in yet offers a few first messages from the agent's job", async () => {
     const u = user();
-    renderApp(`/chat/${threadOf(AGENT.museReviewer)}`, { spaceId: SPACE.muse });
+    renderApp(`/chat/${threadOf(AGENT.mavuReviewer)}`, { spaceId: SPACE.mavu });
     expect(await screen.findByText("Say hello to Code Reviewer")).toBeInTheDocument();
     const starters = within(screen.getByRole("list", { name: "Ways to start" })).getAllByRole(
       "button",
@@ -235,18 +235,18 @@ describe("a thread on the mock", () => {
 
   it("what you were typing stays with its thread", async () => {
     const u = user();
-    const { unmount } = renderApp(copywriter, caci);
+    const { unmount } = renderApp(copywriter, cobu);
     await u.type(await box(), "half a thought");
     unmount();
 
-    const { router } = mountApp(`/chat/${threadOf(AGENT.caciShop)}`);
+    const { router } = mountApp(`/chat/${threadOf(AGENT.cobuShop)}`);
     expect(await box()).toHaveValue("");
     await router.navigate(copywriter);
     await waitFor(async () => expect(await box()).toHaveValue("half a thought"));
     // Sending it uses it up.
     await u.click(await sendButton());
     await waitFor(async () => expect(await box()).toHaveValue(""));
-    expect(localStorage.getItem(`polvo.draft.${threadOf(AGENT.caciCopy)}`)).toBeNull();
+    expect(localStorage.getItem(`polvo.draft.${threadOf(AGENT.cobuCopy)}`)).toBeNull();
   });
 
   it("while the agent works, what you send waits its turn and can be taken back", async () => {
@@ -362,7 +362,7 @@ describe("a thread on the mock", () => {
 
   it("a paused agent says so above the box, and resumes from there", async () => {
     const u = user();
-    const { server } = renderApp(`/chat/${threadOf(AGENT.museRelease)}`, { spaceId: SPACE.muse });
+    const { server } = renderApp(`/chat/${threadOf(AGENT.mavuRelease)}`, { spaceId: SPACE.mavu });
     const note = await screen.findByTestId("thread-paused");
     expect(note).toHaveTextContent("Release Manager is paused");
     expect(note).toHaveTextContent("It takes no new work until you resume it.");
@@ -371,20 +371,20 @@ describe("a thread on the mock", () => {
     await u.click(within(note).getByRole("button", { name: "Resume" }));
     await waitFor(() => expect(screen.queryByTestId("thread-paused")).toBeNull());
     expect(await screen.findByText("Release Manager is back at work.")).toBeInTheDocument();
-    const res = await server.fetch("/api/agent-status", { headers: { "x-space-id": SPACE.muse } });
+    const res = await server.fetch("/api/agent-status", { headers: { "x-space-id": SPACE.mavu } });
     const { items } = (await res.json()) as { items: { agentId: string; paused: boolean }[] };
-    expect(items.find((s) => s.agentId === AGENT.museRelease)?.paused).toBe(false);
+    expect(items.find((s) => s.agentId === AGENT.mavuRelease)?.paused).toBe(false);
   });
 
   it("reading the end of a thread keeps it read: a reply seen as it lands is not counted", async () => {
     const u = user();
-    const { server } = renderApp(copywriter, caci);
+    const { server } = renderApp(copywriter, cobu);
     await say(u, "Write a tagline for the mugs");
     await idle();
     await waitFor(async () => {
-      const res = await server.fetch("/api/threads", { headers: { "x-space-id": SPACE.caci } });
+      const res = await server.fetch("/api/threads", { headers: { "x-space-id": SPACE.cobu } });
       const { items } = (await res.json()) as { items: { id: string; unreadCount: number }[] };
-      expect(items.find((t) => t.id === threadOf(AGENT.caciCopy))?.unreadCount).toBe(0);
+      expect(items.find((t) => t.id === threadOf(AGENT.cobuCopy))?.unreadCount).toBe(0);
     });
   });
 });

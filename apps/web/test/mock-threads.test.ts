@@ -63,8 +63,8 @@ describe("mock threads", () => {
     });
     const times = threads.map((t) => t.updatedAt);
     expect(times).toEqual([...times].sort().reverse());
-    // CACI's only automation is switched off, so it has no thread.
-    expect((await list(SPACE.caci)).every((t) => t.kind === "agent")).toBe(true);
+    // COBU's only automation is switched off, so it has no thread.
+    expect((await list(SPACE.cobu)).every((t) => t.kind === "agent")).toBe(true);
   });
 
   it("shows the fixture states: mid-run, waiting for approval, unread, never used", async () => {
@@ -148,22 +148,22 @@ describe("mock threads", () => {
 
   it("the first message opens the segment's session; the answer is unread until opened", async () => {
     start(true);
-    const id = threadOf(AGENT.museReviewer);
-    const before = (await call<ThreadDto>("GET", `/threads/${id}`, SPACE.muse)).body;
+    const id = threadOf(AGENT.mavuReviewer);
+    const before = (await call<ThreadDto>("GET", `/threads/${id}`, SPACE.mavu)).body;
     expect(before.segment.sessionId).toBeNull();
 
-    const sent = await call<MessageCreateResult>("POST", `/threads/${id}/messages`, SPACE.muse, {
+    const sent = await call<MessageCreateResult>("POST", `/threads/${id}/messages`, SPACE.mavu, {
       text: "Say hello",
     });
     expect(sent.status).toBe(201);
     expect(sent.body.message.text).toBe("Say hello");
 
-    const after = await settled(SPACE.muse, id);
+    const after = await settled(SPACE.mavu, id);
     expect(after.segment.sessionId).toBe(sent.body.run?.sessionId);
     expect(after.lastMessage?.from).toBe("agent");
     expect(after.unreadCount).toBe(1);
 
-    const read = (await call<ThreadDto>("POST", `/threads/${id}/read`, SPACE.muse)).body;
+    const read = (await call<ThreadDto>("POST", `/threads/${id}/read`, SPACE.mavu)).body;
     expect(read.unreadCount).toBe(0);
   });
 
@@ -192,11 +192,11 @@ describe("mock threads", () => {
 
   it("a queued message starts its run when the one before it ends", async () => {
     start(true);
-    const id = threadOf(AGENT.museReviewer);
+    const id = threadOf(AGENT.mavuReviewer);
     const scroll = async () =>
-      (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.muse)).body;
+      (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.mavu)).body;
     // The first run stops at an approval, so it is certainly still going when the second arrives.
-    const first = await call<MessageCreateResult>("POST", `/threads/${id}/messages`, SPACE.muse, {
+    const first = await call<MessageCreateResult>("POST", `/threads/${id}/messages`, SPACE.mavu, {
       text: "Install the dependencies",
     });
     expect(first.body.run).not.toBeNull();
@@ -205,24 +205,24 @@ describe("mock threads", () => {
       await new Promise((r) => setTimeout(r, 5));
       page = await scroll();
     }
-    const second = await call<MessageCreateResult>("POST", `/threads/${id}/messages`, SPACE.muse, {
+    const second = await call<MessageCreateResult>("POST", `/threads/${id}/messages`, SPACE.mavu, {
       text: "And then say goodbye",
     });
     expect(second.body.run).toBeNull();
     expect(second.body.message.status).toBe("queued");
 
-    const answered = await call("POST", `/approvals/${page.approvals[0]!.id}/decision`, SPACE.muse, {
+    const answered = await call("POST", `/approvals/${page.approvals[0]!.id}/decision`, SPACE.mavu, {
       decision: "approve",
     });
     expect(answered.status).toBe(200);
-    await settled(SPACE.muse, id);
+    await settled(SPACE.mavu, id);
     page = await scroll();
     const messages = page.items.flatMap((i) => (i.kind === "message" ? [i.message] : []));
     expect(messages.map((m) => m.status)).toEqual(["sent", "sent"]);
     expect(messages[1]?.runId).not.toBeNull();
     expect(page.runs.map((r) => r.status)).toEqual(["succeeded", "succeeded"]);
     // A message that was sent can no longer be taken back.
-    const late = await call("DELETE", `/threads/${id}/messages/${messages[1]!.id}`, SPACE.muse);
+    const late = await call("DELETE", `/threads/${id}/messages/${messages[1]!.id}`, SPACE.mavu);
     expect(late.status).toBe(409);
   });
 
@@ -280,23 +280,23 @@ describe("mock threads", () => {
 
   it("thinks with another model from the next message; another program starts a new conversation", async () => {
     start(true);
-    const id = threadOf(AGENT.museReviewer);
+    const id = threadOf(AGENT.mavuReviewer);
     // Before anything is said, the choice is remembered for the first message.
-    const planned = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.muse, {
+    const planned = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.mavu, {
       harness: "claude",
       model: "haiku",
     });
     expect(planned.body.segment).toMatchObject({ sessionId: null, harness: "claude", model: "haiku" });
-    await call("POST", `/threads/${id}/messages`, SPACE.muse, { text: "Say hello" });
-    const before = await settled(SPACE.muse, id);
+    await call("POST", `/threads/${id}/messages`, SPACE.mavu, { text: "Say hello" });
+    const before = await settled(SPACE.mavu, id);
     expect(before.segment).toMatchObject({ harness: "claude", model: "haiku" });
     expect(before.segment.sessionId).not.toBeNull();
 
-    const same = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.muse, { model: "opus" });
+    const same = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.mavu, { model: "opus" });
     expect(same.body.segment).toMatchObject({ index: before.segment.index, model: "opus" });
     expect(same.body.segment.sessionId).toBe(before.segment.sessionId);
 
-    const other = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.muse, {
+    const other = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.mavu, {
       harness: "cursor",
       model: "auto",
     });
@@ -306,28 +306,28 @@ describe("mock threads", () => {
       harness: "cursor",
       model: "auto",
     });
-    const items = (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.muse)).body
+    const items = (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.mavu)).body
       .items;
     expect(items.at(-1)).toMatchObject({ kind: "divider", reason: "new" });
     // A program that is not switched on in this space is refused.
     expect(
-      (await call("PATCH", `/threads/${threadOf(AGENT.caciCopy)}`, SPACE.caci, { harness: "cursor" }))
+      (await call("PATCH", `/threads/${threadOf(AGENT.cobuCopy)}`, SPACE.cobu, { harness: "cursor" }))
         .status,
     ).toBe(400);
   });
 
   it("/clear hides the earlier messages; /new is gone", async () => {
     start(true);
-    const id = threadOf(AGENT.caciCopy);
+    const id = threadOf(AGENT.cobuCopy);
     const scroll = async () =>
-      (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.caci)).body;
+      (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.cobu)).body;
     expect((await scroll()).items).toHaveLength(1);
 
     // Another conversation is a new chat now (web-proto); the reset only clears or compacts.
-    const fresh = await call("POST", `/threads/${id}/reset`, SPACE.caci, { mode: "new" });
+    const fresh = await call("POST", `/threads/${id}/reset`, SPACE.cobu, { mode: "new" });
     expect(fresh.status).toBe(400);
 
-    const cleared = await call<ThreadDto>("POST", `/threads/${id}/reset`, SPACE.caci, {
+    const cleared = await call<ThreadDto>("POST", `/threads/${id}/reset`, SPACE.cobu, {
       mode: "clear",
     });
     expect(cleared.body).toMatchObject({ lastMessage: null, unreadCount: 0 });
@@ -349,8 +349,8 @@ describe("mock threads", () => {
     // The Builder's last run left an uncommitted diff.
     const dirty = await call<{ error: { message: string; details: unknown } }>(
       "POST",
-      `/threads/${threadOf(AGENT.museBuilder)}/reset`,
-      SPACE.muse,
+      `/threads/${threadOf(AGENT.mavuBuilder)}/reset`,
+      SPACE.mavu,
       { mode: "clear" },
     );
     expect(dirty.status).toBe(409);
@@ -361,13 +361,13 @@ describe("mock threads", () => {
       options: ["commit", "discard"],
     });
     expect(
-      (await call("POST", `/threads/${threadOf(AGENT.museBuilder)}/reset`, SPACE.muse, {})).status,
+      (await call("POST", `/threads/${threadOf(AGENT.mavuBuilder)}/reset`, SPACE.mavu, {})).status,
     ).toBe(400);
     // Asked and answered: the same call with the decision goes through.
     const kept = await call<{ segment: { index: number } }>(
       "POST",
-      `/threads/${threadOf(AGENT.museBuilder)}/reset`,
-      SPACE.muse,
+      `/threads/${threadOf(AGENT.mavuBuilder)}/reset`,
+      SPACE.mavu,
       { mode: "clear", decision: "commit", commitMessage: "Keep it" },
     );
     expect(kept.status).toBe(200);
@@ -375,13 +375,13 @@ describe("mock threads", () => {
 
   it("a new agent gets a thread; a deleted one takes its thread with it", async () => {
     start();
-    const made = await call<{ id: string }>("POST", "/agents", SPACE.caci, { name: "Packer" });
-    const threads = await list(SPACE.caci);
+    const made = await call<{ id: string }>("POST", "/agents", SPACE.cobu, { name: "Packer" });
+    const threads = await list(SPACE.cobu);
     const mine = threads.find((t) => t.agentId === made.body.id);
     expect(mine).toMatchObject({ title: "Packer", lastMessage: null, state: "idle" });
-    await call("DELETE", `/agents/${made.body.id}`, SPACE.caci);
-    expect((await list(SPACE.caci)).some((t) => t.agentId === made.body.id)).toBe(false);
-    expect((await call("GET", `/threads/${mine?.id}`, SPACE.caci)).status).toBe(404);
+    await call("DELETE", `/agents/${made.body.id}`, SPACE.cobu);
+    expect((await list(SPACE.cobu)).some((t) => t.agentId === made.body.id)).toBe(false);
+    expect((await call("GET", `/threads/${mine?.id}`, SPACE.cobu)).status).toBe(404);
   });
 
   it("deletes a chat the owner made; a main chat and a chat Slack keeps answer 409", async () => {
@@ -409,7 +409,7 @@ describe("mock threads", () => {
 
   it("threads of another space are invisible", async () => {
     start();
-    expect((await call("GET", `/threads/${threadOf(AGENT.polZine)}`, SPACE.caci)).status).toBe(404);
+    expect((await call("GET", `/threads/${threadOf(AGENT.polZine)}`, SPACE.cobu)).status).toBe(404);
     expect((await call("GET", "/threads", null)).status).toBe(403);
   });
 });

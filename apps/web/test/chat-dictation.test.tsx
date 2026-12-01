@@ -18,8 +18,8 @@ import { readDraft } from "../src/routes/chat/drafts";
 import { box, composer, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
-const THREAD = threadOf(AGENT.caciShop);
-const OTHER = threadOf(AGENT.caciCopy);
+const THREAD = threadOf(AGENT.cobuShop);
+const OTHER = threadOf(AGENT.cobuCopy);
 
 /** A `MediaRecorder` that records nothing and hands over `FakeRecorder.audio` when stopped. */
 class FakeRecorder {
@@ -69,12 +69,12 @@ afterEach(() => {
 
 /** The Shop Assistant's chat, with the dictation answer known, and a spy on every request. */
 async function open() {
-  const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.caci });
+  const app = renderApp(`/chat/${THREAD}`, { spaceId: SPACE.cobu });
   const real = app.server.fetch;
   const requests = vi.spyOn(app.server, "fetch");
   const input = await box();
   await waitFor(() =>
-    expect(app.queryClient.getQueryData(spaceKey(SPACE.caci, "dictation"))).toBeDefined(),
+    expect(app.queryClient.getQueryData(spaceKey(SPACE.cobu, "dictation"))).toBeDefined(),
   );
   return { ...app, input: input as HTMLTextAreaElement, requests, real };
 }
@@ -251,7 +251,7 @@ describe("the composer's microphone", () => {
     expect(input).toHaveValue("draft");
     // Known now: the next press says so at once, without the microphone.
     await waitFor(() =>
-      expect(queryClient.getQueryData(spaceKey(SPACE.caci, "dictation"))).toEqual({
+      expect(queryClient.getQueryData(spaceKey(SPACE.cobu, "dictation"))).toEqual({
         available: false,
         reason: "no_api_key",
         calls: false,

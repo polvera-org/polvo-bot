@@ -16,8 +16,8 @@ import { setActiveSpaceId } from "../src/state/activeSpace";
 import { mountApp, renderApp, startMockServer } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
-const caci = { spaceId: SPACE.caci };
-const muse = { spaceId: SPACE.muse };
+const cobu = { spaceId: SPACE.cobu };
+const mavu = { spaceId: SPACE.mavu };
 
 interface PluginRow {
   id: string;
@@ -58,8 +58,8 @@ describe("plugins list", () => {
     expect(router.state.location.pathname).toBe("/plugins/claude");
   });
 
-  it("marks a lost Slack connection in CACI", async () => {
-    renderApp("/plugins", caci);
+  it("marks a lost Slack connection in COBU", async () => {
+    renderApp("/plugins", cobu);
     const row = await screen.findByRole("link", { name: /Slack/ });
     expect(row).toHaveTextContent("Needs attention");
     expect(row).toHaveTextContent(/lost its connection/);
@@ -101,7 +101,7 @@ describe("plugin page", () => {
   });
 
   it("says plainly when the program is not signed in, with the fix", async () => {
-    renderApp("/plugins/cursor", muse);
+    renderApp("/plugins/cursor", mavu);
     expect(await screen.findByText("Cursor is installed but not signed in.")).toBeInTheDocument();
     expect(screen.getAllByText("cursor-agent login").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { level: 1 }).parentElement).toHaveTextContent(
@@ -435,7 +435,7 @@ describe("switching", () => {
 
   it("switching off something nobody relies on is instant, with Undo", async () => {
     const user = userEvent.setup();
-    renderApp("/plugins/slack", caci);
+    renderApp("/plugins/slack", cobu);
     await user.click(await screen.findByRole("switch", { name: "Slack" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(screen.getByRole("switch", { name: "Slack" })).not.toBeChecked());

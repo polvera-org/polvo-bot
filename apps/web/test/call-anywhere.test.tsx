@@ -50,7 +50,7 @@ async function go(app: App, to: string) {
 /** A call, connected, with a line said (so its chat gets a card), and the owner gone elsewhere. */
 async function callThenLeave(to = "/settings/general", o: { viewport?: "phone" } = {}) {
   const voice = fakeVoice();
-  const app = await openCall(voice, CALL_PATH, SPACE.caci, o.viewport);
+  const app = await openCall(voice, CALL_PATH, SPACE.cobu, o.viewport);
   await connect(voice);
   act(() => voice.start!.events.onLine("owner", "Check the invoices, please."));
   await go(app, to);
@@ -104,7 +104,7 @@ describe("the call goes on away from its screen", () => {
       voice.start!.clientTools.show_page!({ title: "This week", markdown: "# Three things" });
     });
     await go(app, "/settings/general");
-    await go(app, `/chat/${threadOf(AGENT.caciCopy)}`);
+    await go(app, `/chat/${threadOf(AGENT.cobuCopy)}`);
     // Still on the call: nothing ended, and what happens keeps coming in.
     expect(voice.ended).toBe(0);
     expect(ends(app)).toEqual([]);
@@ -147,7 +147,7 @@ describe("the call bar", () => {
     expect(within(b).getByTestId("call-bar-time")).toHaveAttribute("aria-hidden", "true");
     expect(link.getAttribute("href")).toBe(CALL_PATH);
     await user().click(link);
-    await waitFor(() => expect(path(app)).toBe(`/call/${AGENT.caciShop}`));
+    await waitFor(() => expect(path(app)).toBe(`/call/${AGENT.cobuShop}`));
     expect(bar()).toBeNull();
     expect(voice.ended).toBe(0);
   });
@@ -239,7 +239,7 @@ describe("one call at a time", () => {
     const voice = fakeVoice();
     const app = await openCall(voice);
     await connect(voice);
-    const other = `/call/${AGENT.caciCopy}?thread=${threadOf(AGENT.caciCopy)}`;
+    const other = `/call/${AGENT.cobuCopy}?thread=${threadOf(AGENT.cobuCopy)}`;
     await go(app, other);
     const busy = await screen.findByTestId("call-busy");
     expect(busy).toHaveTextContent("You are already on a call");
@@ -251,7 +251,7 @@ describe("one call at a time", () => {
     expect(bar()).not.toBeNull();
 
     await user().click(within(busy).getByRole("button", { name: "Go to the call" }));
-    await waitFor(() => expect(path(app)).toBe(`/call/${AGENT.caciShop}`));
+    await waitFor(() => expect(path(app)).toBe(`/call/${AGENT.cobuShop}`));
     expect(screen.getByTestId("call-status")).toHaveTextContent("Listening");
   });
 });
@@ -306,7 +306,7 @@ describe("the microphone is let go on every way out", () => {
     expect(voice.ended).toBe(1);
     await waitFor(() => expect(ends(app)).toHaveLength(1));
     const headers = ends(app)[0]![1]!.headers as Record<string, string>;
-    expect(headers["x-space-id"]).toBe(SPACE.caci);
+    expect(headers["x-space-id"]).toBe(SPACE.cobu);
     await waitFor(() => expect(bar()).toBeNull());
   });
 
@@ -486,7 +486,7 @@ describe("a message sent while the call is written up", () => {
 describe("the call screen reached without a press on Call", () => {
   it("by its address: the agent and a Call button, nothing started until it is pressed", async () => {
     const voice = fakeVoice();
-    renderApp(CALL_PATH, { spaceId: SPACE.caci });
+    renderApp(CALL_PATH, { spaceId: SPACE.cobu });
     const idle = await screen.findByTestId("call-idle");
     expect(
       await screen.findByRole("heading", { level: 1, name: "Call with Shop Assistant" }),
@@ -505,7 +505,7 @@ describe("the call screen reached without a press on Call", () => {
       await app.router.navigate(-1);
     });
     expect(await screen.findByTestId("call-idle")).toBeInTheDocument();
-    expect(path(app)).toBe(`/call/${AGENT.caciShop}`);
+    expect(path(app)).toBe(`/call/${AGENT.cobuShop}`);
     await new Promise((r) => setTimeout(r, 20));
     expect(voice.joins).toBe(1);
   });
@@ -516,7 +516,7 @@ describe("useLiveCall()", () => {
     const { start } = useLiveCallControl();
     const live = useLiveCall();
     useEffect(() => {
-      start(AGENT.caciShop, THREAD);
+      start(AGENT.cobuShop, THREAD);
     }, [start]);
     return <pre data-testid="live">{JSON.stringify(live)}</pre>;
   }
@@ -524,7 +524,7 @@ describe("useLiveCall()", () => {
   it("is the call, read-only: its id, agent, state, mutes, cards and the card in front", async () => {
     const voice = fakeVoice();
     startMockServer();
-    setActiveSpaceId(SPACE.caci);
+    setActiveSpaceId(SPACE.cobu);
     const router = createMemoryRouter([
       {
         path: "*",
@@ -551,7 +551,7 @@ describe("useLiveCall()", () => {
     });
     expect(live()).toEqual({
       callId: voice.start!.callId,
-      agentId: AGENT.caciShop,
+      agentId: AGENT.cobuShop,
       state: "Listening",
       muted: false,
       voiceMuted: false,
