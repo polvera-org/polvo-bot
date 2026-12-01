@@ -164,6 +164,15 @@ function pairs(dark: boolean): Pair[] {
       for (const bg of ["bg", "surface"]) add(fg, bg, 4.5, overlay, state);
     }
   }
+  // a diff's lines: ink words on each tint; the sign in its colour is a glyph (3:1), and every
+  // line also says "Added" or "Removed" to a screen reader
+  for (const [sign, tint] of [
+    ["diff-add", "diff-add-bg"],
+    ["diff-del", "diff-del-bg"],
+  ] as const) {
+    add("text", tint, 4.5);
+    add(sign, tint, 3);
+  }
   // code blocks sit on surface-2
   for (const s of ["comment", "keyword", "string", "number", "title", "attr", "variable"]) {
     add(`syntax-${s}`, "surface-2", 4.5);

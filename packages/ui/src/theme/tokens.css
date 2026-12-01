@@ -78,6 +78,11 @@
        enough to be words there, also under the pointer. Not a status: done stays ink. */
     --polvo-diff-add: #2d6e47;
     --polvo-diff-del: #a84028;
+    /* a diff's lines (the Diff view, on the sunken tone): an added line is diff-add at 14% over
+       surface-2, a removed one danger-subtle at 80% over it. Ink reads on both; the sign carries
+       the meaning, the tint only helps. */
+    --polvo-diff-add-bg: #caddcb;
+    --polvo-diff-del-bg: #f6e5da;
 
     /* interaction overlays: ink blended over a surface, so hover and pressed work on any fill */
     --polvo-hover-overlay: rgb(37 36 34 / 0.06);
@@ -360,6 +365,8 @@
       --polvo-danger-contrast: #252422;
       --polvo-diff-add: #9bd6a3;
       --polvo-diff-del: #f2a08a;
+      --polvo-diff-add-bg: #2d342c;
+      --polvo-diff-del-bg: #412820;
       --polvo-rule-strength: 45%;
       --polvo-hover-overlay: rgb(241 250 238 / 0.06);
       --polvo-active-overlay: rgb(241 250 238 / 0.11);
@@ -416,6 +423,8 @@
     --polvo-danger-contrast: #252422;
     --polvo-diff-add: #9bd6a3;
     --polvo-diff-del: #f2a08a;
+    --polvo-diff-add-bg: #2d342c;
+    --polvo-diff-del-bg: #412820;
     --polvo-rule-strength: 45%;
     --polvo-hover-overlay: rgb(241 250 238 / 0.06);
     --polvo-active-overlay: rgb(241 250 238 / 0.11);

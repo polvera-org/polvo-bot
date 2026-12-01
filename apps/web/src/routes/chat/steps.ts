@@ -1,3 +1,5 @@
+import type { StepKind } from "@polvo/shared";
+
 import { skillTitle } from "../../lib/skills";
 
 /**
@@ -7,6 +9,10 @@ import { skillTitle } from "../../lib/skills";
  * build-a-page", "Write site/src/pages/Home.tsx"). The owner reads "Building the site", "Using its
  * skill: Build a page", "Writing Home.tsx". The exact name and what was asked for stay one tap
  * away, in the step's details.
+ *
+ * The server says what kind of work a call is (`kind`), whatever the program names its tools
+ * ("Bash", "Terminal", "shell"). A run stored before kinds has none: its words come from the name,
+ * exactly as they always did.
  */
 
 interface RawStep {
@@ -14,6 +20,46 @@ interface RawStep {
   origin: "harness" | "app";
   summary: string;
   input?: unknown;
+  /** The kind the server gave. Absent: a run stored before kinds, worded by the name. */
+  kind?: StepKind;
+}
+
+/** Claude's tool names (cli and ACP), lowercased, by kind. */
+const CLAUDE_KINDS: Readonly<Record<string, StepKind>> = {
+  bash: "terminal",
+  bashoutput: "terminal",
+  killshell: "terminal",
+  killbash: "terminal",
+  edit: "edit",
+  multiedit: "edit",
+  write: "edit",
+  notebookedit: "edit",
+  read: "read",
+  glob: "search",
+  grep: "search",
+  ls: "search",
+  webfetch: "web",
+  websearch: "web",
+  skill: "skill",
+};
+
+/** Other harnesses' names, and ACP's own kinds, by kind. */
+const OTHER_KINDS: Readonly<Record<string, StepKind>> = {
+  shell: "terminal",
+  execute: "terminal",
+  terminal: "terminal",
+  fetch: "web",
+  search: "search",
+};
+
+/**
+ * The kind of a call stored before the server said it, from its name: polvo's own tools are `app`,
+ * then Claude's names, then a few others. Anything else is `other`.
+ */
+export function legacyKind(name: string, origin: "harness" | "app"): StepKind {
+  if (origin === "app" || name.startsWith("mcp__")) return "app";
+  const key = name.toLowerCase();
+  return CLAUDE_KINDS[key] ?? OTHER_KINDS[key] ?? "other";
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -105,55 +151,117 @@ const isRaw = (step: RawStep): boolean => {
   return s === "" || s === step.name || s.startsWith(`${step.name} `);
 };
 
+const pathOf = (input: Record<string, unknown>): string =>
+  text(input.file_path) || text(input.path) || text(input.notebook_path);
+
+/** The skill a step uses: its input, else the argument on the program's raw line. */
+function skillWords(step: RawStep, input: Record<string, unknown>): string {
+  const said = isRaw(step) ? step.summary.slice(step.name.length).trim() : "";
+  const skill = text(input.skill) || said;
+  return skill ? `Using its skill: ${skillTitle(skill.replace(/^.*:/, ""))}` : "Using a skill";
+}
+
+function readWords(path: string): string {
+  if (!path) return "Reading a file";
+  if (isNotes(path)) return "Reading its notes";
+  const skill = skillOfPath(path);
+  if (skill) return `Reading its skill: ${skillTitle(skill)}`;
+  return `Reading ${fileName(path)}`;
+}
+
+function writeWords(path: string): string {
+  if (!path) return "Writing a file";
+  return isNotes(path) ? "Writing in its notes" : `Writing ${fileName(path)}`;
+}
+
+const grepWords = (pattern: string): string =>
+  pattern ? `Searching the files for “${clip(pattern, 40)}”` : "Searching the files";
+
+const fetchWords = (url: string): string => (url ? `Reading ${hostOf(url)}` : "Reading a web page");
+
+const webSearchWords = (query: string): string =>
+  query ? `Searching the web for “${clip(query, 40)}”` : "Searching the web";
+
+/** polvo's own tools and MCP tools: polvo's words, the tool's title, else its name. */
+function appWords(step: RawStep): string {
+  const known = APP_TOOLS[step.name.replace(/^mcp__[^_]+__/, "")];
+  if (known) return known;
+  return isRaw(step) ? fromName(step.name) : step.summary;
+}
+
+/**
+ * The words of a step the server gave a kind. They come from what was asked for (the canonical
+ * input keys `command`, `file_path`, `url`, `query`), never from the program's own title, which
+ * over ACP is the raw command or path. The real command stays in the input, for the details.
+ */
+function kindWords(step: RawStep & { kind: StepKind }): string {
+  const input = isRecord(step.input) ? step.input : {};
+  switch (step.kind) {
+    case "terminal":
+      return commandWords(input);
+    case "edit":
+      return writeWords(pathOf(input));
+    case "read":
+      return readWords(pathOf(input));
+    case "search": {
+      const name = step.name.toLowerCase();
+      if (name === "glob" || name === "ls") return "Looking through the files";
+      const what = text(input.pattern) || text(input.query);
+      return what ? grepWords(what) : "Looking through the files";
+    }
+    case "web": {
+      const url = text(input.url);
+      if (url) return fetchWords(url);
+      const query = text(input.query);
+      if (query || step.name.toLowerCase() === "websearch") return webSearchWords(query);
+      return fetchWords("");
+    }
+    case "skill":
+      return skillWords(step, input);
+    case "app":
+      return appWords(step);
+    case "other":
+      return nameWords(step);
+  }
+}
+
 /** The one line a step shows: what the agent is doing, in plain words. */
 export function stepWords(step: RawStep): string {
+  const { kind } = step;
+  return kind ? kindWords({ ...step, kind }) : nameWords(step);
+}
+
+/** A step's words from its tool's name: every run stored before kinds, and kind `other`. */
+function nameWords(step: RawStep): string {
   const bare = step.name.replace(/^mcp__[^_]+__/, "");
-  if (step.origin === "app" || bare !== step.name) {
-    const known = APP_TOOLS[bare];
-    if (known) return known;
-    return isRaw(step) ? fromName(step.name) : step.summary;
-  }
+  if (step.origin === "app" || bare !== step.name) return appWords(step);
   if (!isRaw(step)) return step.summary;
 
   const input = isRecord(step.input) ? step.input : {};
-  const path = text(input.file_path) || text(input.path) || text(input.notebook_path);
+  const path = pathOf(input);
   switch (step.name.toLowerCase()) {
-    case "skill": {
-      const skill = text(input.skill) || step.summary.slice(step.name.length).trim();
-      return skill ? `Using its skill: ${skillTitle(skill.replace(/^.*:/, ""))}` : "Using a skill";
-    }
-    case "read": {
-      if (!path) return "Reading a file";
-      if (isNotes(path)) return "Reading its notes";
-      const skill = skillOfPath(path);
-      if (skill) return `Reading its skill: ${skillTitle(skill)}`;
-      return `Reading ${fileName(path)}`;
-    }
+    case "skill":
+      return skillWords(step, input);
+    case "read":
+      return readWords(path);
     case "write":
     case "edit":
     case "multiedit":
     case "notebookedit":
-      if (!path) return "Writing a file";
-      return isNotes(path) ? "Writing in its notes" : `Writing ${fileName(path)}`;
+      return writeWords(path);
     case "glob":
     case "ls":
       return "Looking through the files";
-    case "grep": {
-      const what = text(input.pattern);
-      return what ? `Searching the files for “${clip(what, 40)}”` : "Searching the files";
-    }
+    case "grep":
+      return grepWords(text(input.pattern));
     case "bash":
     case "bashoutput":
     case "killshell":
       return commandWords(input);
-    case "webfetch": {
-      const url = text(input.url);
-      return url ? `Reading ${hostOf(url)}` : "Reading a web page";
-    }
-    case "websearch": {
-      const query = text(input.query);
-      return query ? `Searching the web for “${clip(query, 40)}”` : "Searching the web";
-    }
+    case "webfetch":
+      return fetchWords(text(input.url));
+    case "websearch":
+      return webSearchWords(text(input.query));
     case "todowrite":
       return "Planning the steps";
     case "task":

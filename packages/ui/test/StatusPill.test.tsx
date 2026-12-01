@@ -37,6 +37,20 @@ describe("StatusPill", () => {
     expect(screen.getByText("Didn't work")).toBeInTheDocument();
   });
 
+  it("comes at 12px for a dense row, its mark 12px too", () => {
+    const { container, rerender } = render(<StatusPill tone="failed">Didn't work</StatusPill>);
+    const el = () => container.querySelector(".polvo-status")!;
+    expect(el()).not.toHaveClass("polvo-status--xs");
+    expect(el().querySelector("svg")).toHaveAttribute("width", "14");
+    rerender(
+      <StatusPill tone="needs" size="xs">
+        Needs your OK
+      </StatusPill>,
+    );
+    expect(el()).toHaveClass("polvo-status--needs", "polvo-status--xs");
+    expect(el().querySelector("svg")).toHaveAttribute("width", "12");
+  });
+
   it("keeps its size on a narrow screen and never breaks a word", () => {
     const css = readFileSync(
       join(import.meta.dirname, "../src/components/StatusPill/StatusPill.css"),

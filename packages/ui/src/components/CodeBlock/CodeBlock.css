@@ -1,0 +1,52 @@
+@layer polvo.components {
+  .polvo-code-block {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+  }
+  .polvo-code-block__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--polvo-space-2);
+    min-height: 24px;
+  }
+  .polvo-code-block__copy.polvo-button {
+    --_fg: var(--polvo-text-muted);
+    height: 28px;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-semibold);
+  }
+  /* Long lines wrap inside the box, breaking anywhere: it scrolls up and down, never sideways. */
+  .polvo-code-block__box {
+    max-width: 100%;
+    max-height: 12rem;
+    margin: 0;
+    padding: 10px 12px;
+    overflow: hidden auto;
+    font-family: var(--polvo-font-mono);
+    font-size: var(--polvo-text-xs);
+    line-height: 1.6;
+    color: var(--polvo-text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background-color: var(--polvo-surface-2);
+    border-radius: var(--polvo-radius-md);
+  }
+  .polvo-code-block__box--command {
+    max-height: 18rem;
+  }
+  .polvo-code-block__box--output {
+    max-height: 16rem;
+  }
+  .polvo-code-block__box:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 2px;
+  }
+  .polvo-code-block__skip {
+    color: var(--polvo-text-subtle);
+  }
+}

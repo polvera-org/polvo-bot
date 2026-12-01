@@ -2,7 +2,7 @@ import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 import type { CompactionNumbers } from "@polvo/shared";
 import type { AgentAvatarState } from "@polvo/ui";
 import { AgentAvatar, Button, Icon, Markdown } from "@polvo/ui";
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 import type { HelperState } from "../../components/HelperRow";
 import { relativeDay } from "../../lib/dates";
@@ -23,6 +23,8 @@ import { Helper } from "./Helper";
 import type { Row } from "./history";
 import { MemoryLine } from "./Memory";
 import { isRunning, pendingApproval, stoppedLine, type RunPart, type RunView } from "./run";
+import { ToolCallRows, useOpenRows } from "./ToolCalls";
+import { turnBlocks } from "./toolRows";
 import { clock, compactionNumbers, dividerWords, type DividerKind } from "./words";
 
 /** A line across the conversation. Tap it for the one sentence that explains it. */
@@ -248,10 +250,10 @@ function avatarState(run: RunView): AgentAvatarState {
 type TurnRowData = Extract<Row, { kind: "turn" }>;
 
 /**
- * One turn of the agent: what it said and showed, in order, then how the run ended, then the one
- * line that stands for all the work behind it. What it says is printed on the page, not in a
- * bubble; its face sits at the head of the turn, follows a long answer down the screen, and moves
- * only while the run is going.
+ * One turn of the agent: what it said and showed and the tool calls it made, as rows between its
+ * words, all in the order they happened; then how the run ended, then the receipt at its foot. What
+ * it says is printed on the page, not in a bubble; its face sits at the head of the turn, follows a
+ * long answer down the screen, and moves only while the run is going.
  */
 interface TurnProps {
   row: TurnRowData;
@@ -276,6 +278,8 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
   const { run } = row;
   const running = isRunning(run);
   const stopped = stoppedLine(run);
+  const blocks = useMemo(() => turnBlocks(run), [run]);
+  const openRows = useOpenRows();
   const pick = run.pick ? env.thinksWith(run.pick.harness, run.pick.model) : null;
   const pickLine = pick
     ? `Using ${pick}${env.workspaceName ? ` · in ${env.workspaceName}` : ""}`
@@ -309,15 +313,19 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
             </p>
           )
         ) : null}
-        {run.parts.map((part, i) => (
-          <Part
-            key={`${part.kind}:${part.id}`}
-            part={part}
-            first={run.parts[i - 1]?.kind !== "text"}
-            last={run.parts[i + 1]?.kind !== "text"}
-            runEnded={!running}
-          />
-        ))}
+        {blocks.map((b) =>
+          b.kind === "rows" ? (
+            <ToolCallRows key={`rows:${b.id}`} rows={b.rows} open={openRows} />
+          ) : (
+            <Part
+              key={`${b.part.kind}:${b.part.id}`}
+              part={b.part}
+              first={b.first}
+              last={b.last}
+              runEnded={!running}
+            />
+          ),
+        )}
         {run.report && run.report.files.length > 0 ? (
           <ChangesCard run={run} actionable={actionable} />
         ) : null}

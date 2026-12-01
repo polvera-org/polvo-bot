@@ -1,0 +1,191 @@
+@layer polvo.components {
+  /* Tool calls as lines of the page. One column as wide as the turn, never its longest line: a
+     closed row's words are one unbroken line (a long command) and an `auto` column would grow to
+     it and push the conversation sideways. */
+  .polvo-tool-rows {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-self: stretch;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .polvo-tool-row {
+    min-width: 0;
+  }
+
+  /* The head is the kit's ghost Button (sm), given up as a line: its hover box reaches 8px past
+     the words each side, so the icon sits on the text's left edge. Hover and pressed are overlays
+     laid on as an image, so an open row (a fill) still reads open under the pointer. */
+  .polvo-tool-row__head.polvo-button {
+    --_fg: var(--polvo-text-muted);
+    --_bg-hover: var(--_bg);
+    --_bg-active: var(--_bg);
+    justify-content: flex-start;
+    width: calc(100% + 2 * var(--polvo-space-2));
+    max-width: none;
+    min-width: 0;
+    height: auto;
+    min-height: 32px;
+    margin-inline: calc(-1 * var(--polvo-space-2));
+    padding: 0 var(--polvo-space-2);
+    gap: var(--polvo-space-2);
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-regular);
+    line-height: var(--polvo-leading-tight);
+    text-align: left;
+    white-space: normal;
+    border-radius: var(--polvo-radius-md);
+  }
+  .polvo-tool-row__head.polvo-button:active:not(:disabled) {
+    transform: none;
+  }
+  /* a still row (nothing to open) is not a dimmed button: it is the same line */
+  .polvo-tool-row__head.polvo-button:disabled {
+    opacity: 1;
+    cursor: default;
+  }
+  .polvo-tool-row__head[aria-expanded="true"] {
+    --_bg: var(--polvo-surface-2);
+    --_fg: var(--polvo-text);
+  }
+  .polvo-tool-row__head:hover:not(:disabled) {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-tool-row__head:active:not(:disabled) {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-tool-row__icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--polvo-text-subtle);
+  }
+  .polvo-tool-row__words {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .polvo-tool-row__meta {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--polvo-font-mono);
+    font-size: var(--polvo-text-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--polvo-text-subtle);
+  }
+  .polvo-tool-row__meta--live {
+    color: var(--polvo-sky-text);
+  }
+  .polvo-tool-row__caret {
+    display: inline-flex;
+    flex: none;
+    color: var(--polvo-text-subtle);
+    opacity: 0;
+    transition:
+      transform var(--polvo-duration-fast) var(--polvo-ease-standard),
+      opacity var(--polvo-duration-fast) var(--polvo-ease-standard);
+  }
+  .polvo-tool-row__head:hover .polvo-tool-row__caret,
+  .polvo-tool-row__head:focus-visible .polvo-tool-row__caret,
+  .polvo-tool-row__head[aria-expanded="true"] .polvo-tool-row__caret {
+    opacity: 1;
+  }
+  .polvo-tool-row__head[aria-expanded="true"] .polvo-tool-row__caret {
+    transform: rotate(90deg);
+  }
+  /* open: the words show whole and wrap, breaking anywhere when there is no space */
+  .polvo-tool-row__head[aria-expanded="true"] {
+    align-items: flex-start;
+    padding-block: 7px;
+  }
+  .polvo-tool-row__head[aria-expanded="true"] .polvo-tool-row__words {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* states: colour plus words (the pill, or the screen reader's line) */
+  .polvo-tool-row[data-state="running"] > .polvo-tool-row__head {
+    --_fg: var(--polvo-sky-text);
+    font-weight: var(--polvo-weight-medium);
+  }
+  .polvo-tool-row[data-state="running"] > .polvo-tool-row__head .polvo-tool-row__icon {
+    color: var(--polvo-sky-text);
+  }
+  .polvo-tool-row[data-state="failed"] > .polvo-tool-row__head {
+    --_fg: var(--polvo-danger);
+  }
+  .polvo-tool-row[data-state="failed"] > .polvo-tool-row__head .polvo-tool-row__icon {
+    color: var(--polvo-danger);
+  }
+  .polvo-tool-row[data-state="needs"] > .polvo-tool-row__head {
+    --_fg: var(--polvo-text);
+    font-weight: var(--polvo-weight-semibold);
+  }
+  .polvo-tool-row[data-state="needs"] > .polvo-tool-row__head .polvo-tool-row__icon {
+    color: var(--polvo-lime-text);
+  }
+  .polvo-tool-row__meta .polvo-status {
+    font-family: var(--polvo-font-sans);
+  }
+  /* failed: what went wrong, one line under the words, without a tap */
+  .polvo-tool-row__why {
+    margin: -2px 0 var(--polvo-space-1);
+    padding-left: calc(16px + var(--polvo-space-2));
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  /* the details: printed under the words, set in to them, no card */
+  .polvo-tool-row__more {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--polvo-space-2);
+    min-width: 0;
+    padding: var(--polvo-space-2) 0 var(--polvo-space-4) calc(16px + var(--polvo-space-2));
+  }
+  /* a folded run: its rows under it, on a 2px rule */
+  .polvo-tool-row--group > .polvo-tool-row__more {
+    display: block;
+    margin: 2px 0 var(--polvo-space-2) 7px;
+    padding: 0 0 0 calc(var(--polvo-space-3) - 1px);
+    border-left: 2px solid var(--polvo-border);
+  }
+
+  /* phone: a taller line (the Button's own hit area takes it to 44px), the caret always shown */
+  @media (max-width: 767px) {
+    .polvo-tool-row__head.polvo-button {
+      min-height: 40px;
+    }
+    .polvo-tool-row__caret {
+      opacity: 1;
+    }
+    .polvo-tool-row__more {
+      padding-left: var(--polvo-space-1);
+    }
+    .polvo-tool-row--group > .polvo-tool-row__more {
+      padding-left: calc(var(--polvo-space-3) - 1px);
+    }
+  }
+  @media (hover: none) {
+    .polvo-tool-row__caret {
+      opacity: 1;
+    }
+  }
+  @media (pointer: coarse) {
+    .polvo-tool-row__head.polvo-button {
+      min-height: 44px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-tool-row__caret {
+      transition: none;
+    }
+  }
+}

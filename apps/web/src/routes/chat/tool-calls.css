@@ -1,0 +1,78 @@
+/* ---- a turn's tool calls: rows from the kit (ToolRow), details by kind ----
+   The row itself, its states, the code box and the diff are the kit's; what is here is the
+   details' own small print. Tokens only. */
+
+/* a name of a fact over its value: the kit's mono label, the value under it */
+.tool-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-width: 0;
+}
+.tool-field__value {
+  min-width: 0;
+}
+.tool-said {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.tool-said--long {
+  white-space: pre-wrap;
+}
+.tool-said strong {
+  color: var(--polvo-text);
+}
+.tool-q {
+  padding: 1px 5px;
+  font-family: var(--polvo-font-mono);
+  font-size: 0.8125rem;
+  color: var(--polvo-text);
+  background-color: var(--polvo-surface-2);
+  border-radius: var(--polvo-radius-sm);
+  overflow-wrap: anywhere;
+}
+.tool-url {
+  overflow-wrap: anywhere;
+}
+.tool-url:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--polvo-radius-sm);
+}
+.tool-diffs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+/* the last line: how it ended, how long, where, and the tool's own name (only here) */
+.tool-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--polvo-space-2);
+  min-width: 0;
+  margin: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--polvo-text-subtle);
+}
+.tool-facts > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tool-facts code {
+  font-family: inherit;
+}
+.tool-facts__bad {
+  color: var(--polvo-danger);
+}
+
+/* a folded run's time drops on a phone: the count is enough there */
+@media (max-width: 767px) {
+  .tool-fold__time {
+    display: none;
+  }
+}

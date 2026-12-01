@@ -44,6 +44,9 @@
 @import "./components/MapView/MapView.css";
 @import "./components/CountBadge/CountBadge.css";
 @import "./components/TypingDots/TypingDots.css";
+@import "./components/ToolRow/ToolRow.css";
+@import "./components/CodeBlock/CodeBlock.css";
+@import "./components/Diff/Diff.css";
 @import "./components/Screen/Screen.css";
 @import "./components/Sheet/Sheet.css";
 @import "./components/Fab/Fab.css";
