@@ -97,7 +97,7 @@ steps:
       - apps/web/src/routes/chat/work.css
       - packages/ui/src/components
   - id: verify
-    status: doing
+    status: done
     phase: verify
     agent: vero
     title: Review, checks on the check box, and a live run seen in light, dark and phone width
@@ -105,6 +105,7 @@ steps:
     artifacts:
       - docs/reviews/tool-call-rows.md
   - id: document
+    status: doing
     phase: document
     agent: mila
     title: Update the chat design doc, the architecture note and the changelog
