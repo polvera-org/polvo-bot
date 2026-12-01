@@ -5,7 +5,11 @@ import type { HarnessEvent } from "@polvo/kernel";
 import { addDelegatedCost, checkpointRunUsage, updateSession } from "@polvo/db";
 
 import { isSubscription } from "../budget/index.js";
-import { MAX_SUMMARY } from "./ctx.js";
+import { MAX_ANSWER } from "./ctx.js";
+
+// A memory bound only, twice the answer's: `finalize` redacts the text whole and cuts it to
+// `MAX_ANSWER` after, so this cut, before redaction, falls past anything that is kept.
+const MAX_LAST_TEXT = 2 * MAX_ANSWER;
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 
 export function createStreamOps(
@@ -45,12 +49,12 @@ export function createStreamOps(
           if (a.openMessage !== ev.messageId) a.lastText = "";
           a.deltaSeen.add(ev.messageId);
           a.openMessage = ev.messageId;
-          a.lastText = clip(a.lastText + ev.text, MAX_SUMMARY);
+          a.lastText = clip(a.lastText + ev.text, MAX_LAST_TEXT);
           a.log.append({ type: "text.delta", messageId: ev.messageId, text: ev.text });
         } else {
           // The whole message. If its deltas were already streamed, this only closes it.
           if (!a.deltaSeen.has(ev.messageId)) {
-            a.lastText = clip(ev.text, MAX_SUMMARY);
+            a.lastText = clip(ev.text, MAX_LAST_TEXT);
             a.log.append({ type: "text.delta", messageId: ev.messageId, text: ev.text });
           }
           a.openMessage = ev.messageId;

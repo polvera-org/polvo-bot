@@ -239,6 +239,19 @@ describe.skipIf(!available)("github.review", () => {
     expect(w.gh.reviews(REPO)).toHaveLength(0);
   });
 
+  it("parses the whole answer, not the summary the engine clips", async () => {
+    await setup();
+    const answer = `${"I read every file. ".repeat(450)}\n\n${findingsMessage([minor()])}`;
+    const summary = `${answer.slice(0, 7999)}…`;
+    expect(answer.length).toBeGreaterThan(8000);
+    const first = await startReview(w.scope, w.fakes.services, req());
+    if (first.kind === "done") throw new Error("expected the review to start");
+    w.fakes.runs.finish(first.row.runId!, { summary, answer });
+    const done = await finishReview(w.scope, w.fakes.services, first.row.id);
+    expect(done.row).toMatchObject({ state: "posted", minor: 1 });
+    expect(w.gh.reviews(REPO)).toHaveLength(1);
+  });
+
   it("says when GitHub refuses the token", async () => {
     await setup();
     w.secrets.set("token", "github_pat_not_known_to_github_000000");

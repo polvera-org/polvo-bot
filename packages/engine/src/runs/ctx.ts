@@ -154,6 +154,11 @@ export const STATE_OF_REASON: Record<EndReason, RunState> = {
 };
 
 export const MAX_SUMMARY = 8000;
+/**
+ * The final answer kept whole for a caller that parses it (`RunOutcome.answer`); only a bound on
+ * the stored row. The report's `summary` is its first `MAX_SUMMARY` characters.
+ */
+export const MAX_ANSWER = 200_000;
 
 /** A run's estimator: its models, with the harness's estimate factor (`Harness.billing`). */
 export const estimatorOf = (
@@ -189,7 +194,8 @@ export function outcomeOf(
   run: Run,
   session: Pick<Session, "threadId" | "segmentIndex">,
 ): RunOutcome {
-  const report = run.report as { summary?: unknown } | null;
+  const report = run.report as { summary?: unknown; answer?: unknown } | null;
+  const summary = typeof report?.summary === "string" ? report.summary : "";
   return {
     runId: run.id,
     sessionId: run.sessionId,
@@ -197,7 +203,9 @@ export function outcomeOf(
     segmentIndex: session.segmentIndex,
     state: run.status as RunState,
     endReason: (run.endReason as EndReason | null) ?? null,
-    summary: typeof report?.summary === "string" ? report.summary : "",
+    summary,
+    // Stored only when the summary is clipped from it.
+    answer: typeof report?.answer === "string" ? report.answer : summary,
     costMicrousd: run.costMicrousd + run.toolCostMicrousd + run.delegatedCostMicrousd,
     estimated: run.costEstimated,
   };

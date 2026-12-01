@@ -136,8 +136,14 @@ export interface RunOutcome {
   segmentIndex: number | null;
   state: RunState;
   endReason: EndReason | null;
-  /** The final report text, redacted. */
+  /** The final report text, redacted, clipped to 8000 characters for display. */
   summary: string;
+  /**
+   * The final report text whole (up to 200 000 characters), redacted: what a caller parses a
+   * structured block out of. The engine always sets it; an outcome made elsewhere (a fake) may
+   * leave it out, so read `answer ?? summary`.
+   */
+  answer?: string;
   costMicrousd: number;
   estimated: boolean;
 }
