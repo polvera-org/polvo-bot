@@ -411,6 +411,25 @@ describe.skipIf(!reachable)("chat", () => {
     expect((await call("GET", `/api/runs/${sent.run!.id}`)).statusCode).toBe(404);
   });
 
+  it("the sidebar lists a deleted agent's chat only when it has messages; an empty one is still found by id", async () => {
+    const talked = await agentThread();
+    const quiet = await agentThread();
+    w.harness.script(fakeScripts.reply("Noted"));
+    const sent = messageCreateResult.parse((await call("POST", `/api/threads/${talked.thread.id}/messages`, { text: "hi" })).json());
+    await finished(sent.run!.id);
+    const sidebar = async () => (await call("GET", "/api/threads")).json<{ items: ThreadDto[] }>().items;
+    const mine = (items: ThreadDto[]) => items.filter((x) => x.agentId === talked.agentId || x.agentId === quiet.agentId).map((x) => x.id);
+    expect(new Set(mine(await sidebar()))).toEqual(new Set([talked.thread.id, quiet.thread.id]));
+
+    for (const a of [talked, quiet]) expect((await call("DELETE", `/api/agents/${a.agentId}`)).statusCode).toBe(204);
+    const after = await sidebar();
+    expect(mine(after)).toEqual([talked.thread.id]);
+    expect(after.find((x) => x.id === talked.thread.id)).toMatchObject({ agentDeleted: true, lastMessage: { text: "Noted" } });
+    const empty = await call("GET", `/api/threads/${quiet.thread.id}`);
+    expect(empty.statusCode).toBe(200);
+    expect(threadSchema.parse(empty.json())).toMatchObject({ agentDeleted: true, lastMessage: null });
+  });
+
   it("saves a picture into the chat of the URL, not the agent's default chat", async () => {
     const { agentId, thread: main } = await agentThread();
     const other = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, {})).json());

@@ -71,11 +71,12 @@ async function chatFacts(
 /**
  * The sidebar: per agent the default chat (with `otherChats`) and its five newest other chats
  * that are not archived and not children; then routines; a deleted agent's default chat is
- * archived with it but stays readable, so it is listed, marked. Newest activity first.
+ * archived with it but stays readable, so it is listed, marked, when it has messages (one with
+ * none has nothing to read; `GET /api/threads/:id` still finds it). Newest activity first.
  */
 export async function loadThreads(space: SpaceRef): Promise<ThreadDto[]> {
-  const items = (await listThreads(space, { limit: 500, includeArchived: true })).filter(
-    (i) => !i.thread.archivedAt || Boolean(i.agent?.deletedAt),
+  const items = (await listThreads(space, { limit: 500, includeArchived: true })).filter((i) =>
+    i.agent?.deletedAt ? i.thread.lastMessageAt !== null : !i.thread.archivedAt,
   );
   return mapThreadItems(space, items);
 }
