@@ -125,9 +125,11 @@ describe("a thread on the mock", () => {
     const dividers = screen.queryAllByTestId("divider").length;
     const messages = screen.getAllByTestId("message").length;
     await u.type(input, "/new{Enter}");
-    expect(await screen.findByTestId("new-hint")).toHaveTextContent(
-      "Use New chat to start another conversation. /clear resets this one.",
-    );
+    // The box says what replaced it: shortly in its placeholder, so it fits on a phone, and the
+    // whole sentence aloud for a screen reader.
+    const hint = "Use New chat to start another conversation. /clear resets this one.";
+    await waitFor(() => expect(input).toHaveAttribute("placeholder", "New chat, or /clear to reset."));
+    expect(screen.getByTestId("composer-status")).toHaveTextContent(hint);
     expect(input).toHaveValue("");
     expect(screen.getAllByTestId("message")).toHaveLength(messages);
     expect(screen.queryAllByTestId("divider")).toHaveLength(dividers);
@@ -282,31 +284,31 @@ describe("a thread on the mock", () => {
     expect(lastTurn()).toHaveTextContent(/Stopped after|You stopped this/);
   });
 
-  it("while the agent works, another line of help keeps the placeholder plain until it goes", async () => {
+  it("the box says one thing at a time: what replaced /new first, then that the agent works", async () => {
     const u = user();
-    const waits = /is working\. What you send now waits its turn\./;
+    const waits = "Researcher is working. What you send now waits its turn.";
+    const hint = "Use New chat to start another conversation. /clear resets this one.";
     renderApp(`/chat/${threadOf(AGENT.polResearch)}`, { ...polvera, resume: false });
     const input = await box();
     await waitFor(async () => expect(await stopButton()).toBeInTheDocument());
-    expect(input).toHaveAttribute("placeholder", expect.stringMatching(waits));
+    expect(input).toHaveAttribute("placeholder", waits);
+    // That the agent works is not read out: only the placeholder says it.
+    expect(screen.getByTestId("composer-status")).toBeEmptyDOMElement();
 
-    // The retired `/new` brings up its own line: the box does not also say a message would wait.
+    // The retired `/new` takes the placeholder: the box does not also say a message would wait.
     await u.type(input, "/new{Enter}");
-    expect(await screen.findByTestId("new-hint")).toBeInTheDocument();
+    await waitFor(() => expect(input).toHaveAttribute("placeholder", "New chat, or /clear to reset."));
+    expect(screen.getByTestId("composer-status")).toHaveTextContent(hint);
     expect(await stopButton()).toBeInTheDocument();
-    expect(input).toHaveAttribute("placeholder", "Message Researcher");
-    expect(input).not.toHaveAttribute("placeholder", expect.stringMatching(waits));
+    // No status is a line under the box any more.
+    expect(document.querySelector(".composer__hint")).toBeNull();
 
-    // Typing clears that line; with the run still going, the working placeholder comes back.
+    // Typing ends that; with the run still going, the working placeholder comes back.
     await u.type(input, "a");
-    await waitFor(() => expect(screen.queryByTestId("new-hint")).toBeNull());
     await u.clear(input);
     expect(await stopButton()).toBeInTheDocument();
-    expect(input).toHaveAttribute("placeholder", expect.stringMatching(waits));
-    expect(input).toHaveAttribute(
-      "placeholder",
-      "Researcher is working. What you send now waits its turn.",
-    );
+    expect(input).toHaveAttribute("placeholder", waits);
+    expect(screen.getByTestId("composer-status")).toBeEmptyDOMElement();
 
     // Nothing was sent, so Stop is not held back: it stops at once.
     await u.click((await stopButton())!);

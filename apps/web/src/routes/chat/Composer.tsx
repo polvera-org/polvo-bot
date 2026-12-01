@@ -36,12 +36,17 @@ import {
   commandState,
   isRetiredNew,
   matchCommands,
-  NEW_HINT,
   parseCommand,
   type Command,
   type CommandContext,
   type CommandId,
 } from "./commands";
+import {
+  composerPlaceholder,
+  composerStatus,
+  type ComposerLock,
+  type ComposerState,
+} from "./composerStatus";
 import {
   elapsedLabel,
   insertWords,
@@ -139,8 +144,11 @@ export interface ComposerProps {
   agentName: string;
   /** A run is going: sending queues, and the empty box's button is Stop. */
   running: boolean;
-  /** Why nothing can be sent right now (a compaction), or null. The box stays typeable. */
-  locked?: string | null;
+  /**
+   * Why nothing can be sent right now (a compaction), or null. The box stays typeable and says
+   * why in its placeholder (the short version) and aloud (the full one).
+   */
+  locked?: ComposerLock | null;
   commands: CommandContext;
   /** Send a message. Rejects when it could not be sent (the text stays in the box). */
   onSend: (text: string, attachmentIds: string[]) => Promise<void>;
@@ -169,8 +177,12 @@ export interface ComposerProps {
  * the conversation as "Waiting its turn" and can be removed) and goes to the agent when the
  * current task ends. Send and Stop are one button: Stop while a run is going and the box holds
  * nothing, Send as soon as there is something to send. `/stop` and "+" stop a run at any time.
- * The box says so in its placeholder ("<Agent> is working. What you send now waits its turn.")
- * instead of a line under it, unless another line of help is showing.
+ *
+ * The box's short statuses (why sending is locked, what replaced `/new`, a recording being
+ * written out, the agent working) are its placeholder, one at a time, never a line under it:
+ * `composerStatus` picks the sentence, with a short version for the placeholder where the full
+ * one, which a screen reader hears, would be cut at phone width. Under the box stand only the two things that are more than
+ * a sentence: the recording's controls and a held message's words.
  *
  * Two forms, one set of elements. A short line is one row: "+", the words, then the microphone
  * and Send (or Stop). Words that need a second line (or pictures) take the full width, and the
@@ -598,6 +610,16 @@ export function Composer({
 
   const activeId = menuOpen ? `${listId}-${matches[activeIndex]?.id}` : undefined;
 
+  const state: ComposerState = {
+    agentName,
+    holding,
+    locked,
+    newHint,
+    writingOut: mic === "writing",
+    running,
+  };
+  const status = composerStatus(state);
+
   return (
     <form
       className="composer"
@@ -693,11 +715,7 @@ export function Composer({
           ref={box}
           className="composer__box"
           aria-label="Message"
-          placeholder={
-            running && held === null && !locked && !newHint
-              ? `${agentName} is working. What you send now waits its turn.`
-              : `Message ${agentName}`
-          }
+          placeholder={composerPlaceholder(state)}
           autosize
           rows={1}
           value={text}
@@ -751,15 +769,18 @@ export function Composer({
               icon={<Icon icon={PaperPlaneRightIcon} weight="fill" />}
               aria-label="Send"
               disabled={!!locked || (!canSend && !parseCommand(text))}
+              // With words in the box the placeholder is out of sight: the button says why too.
+              title={locked?.reason}
             />
           )}
         </div>
       </div>
-      <span className="chat-sr" role="status">
+      {/* A placeholder is not read out when it changes: this says the status aloud. */}
+      <span className="chat-sr" role="status" data-testid="composer-status">
         {mic === "recording"
           ? "Recording. Press Voice input again to add the words to your message."
-          : mic === "writing"
-            ? "Writing out the recording."
+          : status?.announced
+            ? status.words
             : ""}
       </span>
       {mic === "recording" ? (
@@ -776,23 +797,11 @@ export function Composer({
             Cancel
           </Button>
         </div>
-      ) : mic === "writing" ? (
-        <p className="composer__hint" data-testid="writing-out">
-          Writing out what you said. You can keep typing.
-        </p>
       ) : null}
       {held !== null ? (
         <p className="composer__hint composer__held" role="status" data-testid="writing-up">
           {held ? <span className="composer__held-text">{held}</span> : null}
           <span>Writing up the call…</span>
-        </p>
-      ) : locked ? (
-        <p className="composer__hint" role="status">
-          {locked}
-        </p>
-      ) : newHint ? (
-        <p className="composer__hint" role="status" data-testid="new-hint">
-          {NEW_HINT}
         </p>
       ) : null}
       <FilePicker

@@ -13,6 +13,7 @@ import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { MOCK_TRANSCRIPT, setDictationMock } from "../src/mock/domains/calls";
 import { Composer, NOTHING_HEARD, VOICE_UNAVAILABLE } from "../src/routes/chat/Composer";
 import { MIC_ON_CALL, MIC_PROBLEMS, VOICE_PLUGIN_PATH } from "../src/routes/chat/dictation";
+import { WRITING_OUT } from "../src/routes/chat/composerStatus";
 import { readDraft } from "../src/routes/chat/drafts";
 import { box, composer, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
@@ -140,7 +141,10 @@ describe("the composer's microphone", () => {
     await u.click(button);
     await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
     expect(screen.queryByTestId("recording")).toBeNull();
-    expect(screen.getByTestId("writing-out")).toBeInTheDocument();
+    // It says so in the box's placeholder, not in a line under it, and aloud for a screen reader.
+    expect(input).toHaveAttribute("placeholder", WRITING_OUT);
+    expect(screen.queryByText(WRITING_OUT, { ignore: ".chat-sr" })).toBeNull();
+    expect(screen.getByTestId("composer-status")).toHaveTextContent(WRITING_OUT);
     expect(track.stop).toHaveBeenCalled();
     expect(input).toBeEnabled();
     await u.type(input, " see");
@@ -344,7 +348,7 @@ describe("the composer's microphone", () => {
     await screen.findByTestId("recording");
     const release = holdUpload(requests, real);
     await u.click(await mic());
-    await screen.findByTestId("writing-out");
+    await waitFor(() => expect(screen.getByTestId("composer-status")).toHaveTextContent(WRITING_OUT));
 
     await act(() => router.navigate(`/chat/${OTHER}`));
     const input = (await box()) as HTMLTextAreaElement;
@@ -354,7 +358,8 @@ describe("the composer's microphone", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(input).toHaveValue("");
-    expect(screen.queryByTestId("writing-out")).toBeNull();
+    expect(input).not.toHaveAttribute("placeholder", WRITING_OUT);
+    expect(screen.getByTestId("composer-status")).toBeEmptyDOMElement();
     expect(readDraft(THREAD)).not.toContain(MOCK_TRANSCRIPT);
     expect(readDraft(OTHER)).not.toContain(MOCK_TRANSCRIPT);
   });
@@ -434,5 +439,70 @@ describe("the composer's microphone when its chat changes under it", () => {
     });
     expect(input).toHaveValue("");
     expect(await mic()).not.toHaveAttribute("aria-busy");
+  });
+});
+
+describe("the composer's microphone while a message waits for the call's write-up", () => {
+  it("says it is writing out, in the placeholder and aloud, beside the held message", async () => {
+    const u = user();
+    let writtenUp!: () => void;
+    const writingUp = new Promise<void>((r) => (writtenUp = r));
+    let answer!: (words: string) => void;
+    const transcribe = vi.fn(() => new Promise<string>((r) => (answer = r)));
+    const onSend = vi.fn(() => Promise.resolve());
+    render(
+      <ToastProvider>
+        <Composer
+          threadId="thread-dictation-held"
+          agentName="Shop Assistant"
+          running={false}
+          commands={{
+            running: false,
+            hasChanges: false,
+            hasKept: false,
+            canOpenPr: false,
+            hasConversation: false,
+            hasHistory: false,
+          }}
+          onSend={onSend}
+          onCommand={vi.fn()}
+          onStop={vi.fn()}
+          upload={() => Promise.reject(new Error("not in this test"))}
+          onUploadError={vi.fn()}
+          voice={{ status: null, transcribe, openSettings: vi.fn() }}
+          writingUp={writingUp}
+        />
+      </ToastProvider>,
+    );
+    const input = (await box()) as HTMLTextAreaElement;
+    await u.type(input, "Go ahead.{Enter}");
+    await screen.findByTestId("writing-up");
+    expect(onSend).not.toHaveBeenCalled();
+
+    // The message is held; the microphone is free, and the recording is written out meanwhile.
+    await u.click(await mic());
+    await screen.findByTestId("recording");
+    await u.click(await mic());
+    await waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("writing-up")).toBeInTheDocument();
+    expect(input).toHaveAttribute("placeholder", WRITING_OUT);
+    expect(screen.getByTestId("composer-status")).toHaveTextContent(WRITING_OUT);
+
+    // Written out: the words are in the box, and the box has nothing more to say.
+    await act(async () => {
+      answer(MOCK_TRANSCRIPT);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(input).toHaveValue(MOCK_TRANSCRIPT));
+    expect(input).toHaveAttribute("placeholder", "Message Shop Assistant");
+    expect(screen.getByTestId("composer-status")).toBeEmptyDOMElement();
+
+    // The call is written up: the held message goes, and the dictated words stay in the box.
+    await act(async () => {
+      writtenUp();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Go ahead.", []));
+    expect(input).toHaveValue(MOCK_TRANSCRIPT);
   });
 });
