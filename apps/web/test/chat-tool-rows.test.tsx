@@ -7,7 +7,7 @@ import type { RunEvent } from "@polvo/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { UNKNOWN_AGENT } from "../src/lib/agents";
 import { TurnFoot } from "../src/routes/chat/Activity";
@@ -412,6 +412,77 @@ describe("a terminal call's details", () => {
     expect(facts.textContent).toBe("Didn't work·18s·in polvo-bot·Bash");
     expect(within(facts).getByText("Didn't work")).toHaveClass("tool-facts__bad");
     expect(within(row).getByLabelText("What went wrong")).toHaveTextContent("it broke");
+  });
+});
+
+describe("a call allowed without asking", () => {
+  const COMMAND = "pnpm test && pnpm typecheck";
+  const allowed = (seq: number, id: string | null, message: string) =>
+    ev(seq, { type: "notice", code: "auto_approved", message, ...(id ? { toolCallId: id } : {}) });
+  const openRow = () => {
+    const row = screen.getByTestId("tool-row");
+    fireEvent.click(within(row).getAllByRole("button")[0]!);
+    return row;
+  };
+
+  it("an open terminal row shows the command once, and says it was allowed in its facts", () => {
+    const view = reduce([
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      start(2, "a", "Bash", { command: COMMAND }, "terminal"),
+      allowed(3, "a", `Run a command: Scout wants to run: ${COMMAND}`),
+    ]);
+    render(<Rows view={view} />);
+    const row = openRow();
+    expect(row).not.toHaveTextContent("wants to run");
+    expect(within(row).queryByText("Allowed without asking", { selector: ".polvo-label" })).toBeNull();
+    expect(within(row).getByLabelText("Command")).toBeInTheDocument();
+    expect(within(row).getByTestId("tool-facts")).toHaveTextContent("Allowed without asking");
+  });
+
+  it("an edit with its diff says it in its facts too", () => {
+    const view = reduce([
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      {
+        ...start(2, "e", "Edit", { file_path: "src/a.ts" }, "edit"),
+        diff: [{ path: "src/a.ts", startLine: 1, oldText: "a", newText: "b" }],
+      } as RunEvent,
+      allowed(3, "e", "Change a file: Scout wants to edit: src/a.ts"),
+      finish(4, "e"),
+    ]);
+    render(<Rows view={view} />);
+    const row = openRow();
+    expect(row).not.toHaveTextContent("wants to edit");
+    expect(within(row).getByTestId("tool-facts")).toHaveTextContent("Allowed without asking");
+  });
+
+  it("a row of its own keeps the request's whole text", () => {
+    const view = reduce([
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      allowed(2, null, "Run a command: Scout wants to run: ls -la"),
+      ev(3, { type: "run.status", status: "succeeded" }),
+    ]);
+    render(<Rows view={view} />);
+    const row = openRow();
+    expect(within(row).getByText("Allowed without asking", { selector: ".polvo-label" })).toBeInTheDocument();
+    expect(row).toHaveTextContent("Run a command: Scout wants to run: ls -la");
+  });
+});
+
+describe("copying a command", () => {
+  it("copies it exactly as it ran, its spaces and newline kept", () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const command = "  pnpm test\n";
+    const view = reduce([
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      start(2, "a", "Bash", { command }, "terminal"),
+      finish(3, "a"),
+    ]);
+    render(<Rows view={view} />);
+    const row = screen.getByTestId("tool-row");
+    fireEvent.click(within(row).getAllByRole("button")[0]!);
+    fireEvent.click(within(row).getByRole("button", { name: "Copy command" }));
+    expect(writeText).toHaveBeenCalledWith(command);
   });
 });
 

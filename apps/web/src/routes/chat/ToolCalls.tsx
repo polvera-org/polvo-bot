@@ -69,10 +69,13 @@ const iconOf = (step: WorkStep): IconGlyph =>
     : KIND_ICON[step.kind];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
-const field = (step: WorkStep, key: string): string => {
+/** An input's string as it was sent: what Copy gives. */
+const exactField = (step: WorkStep, key: string): string => {
   const v = isRecord(step.input) ? step.input[key] : undefined;
-  return typeof v === "string" ? v.trim() : "";
+  return typeof v === "string" ? v : "";
 };
+/** An input's string to show, its outer whitespace dropped. */
+const field = (step: WorkStep, key: string): string => exactField(step, key).trim();
 
 /** What was asked for, readable: a string as it is, anything else as JSON, cut at 2,000. */
 function printable(value: unknown): string {
@@ -139,13 +142,21 @@ function timeFact(step: WorkStep, state: RowState, now: number) {
   return step.durationMs === null ? null : ([stepTime(step.durationMs)] as const);
 }
 
+/**
+ * A request the host allowed without asking, in full: only on a row of its own (no tool call
+ * stands for it). A call's row already shows what the request names (its command, its diff, its
+ * file), so there it is one fact (`allowedFact`).
+ */
 function Allowed({ step }: { step: WorkStep }) {
-  return step.allowed === undefined ? null : (
+  return step.allowed === undefined || step.name ? null : (
     <Field label="Allowed without asking">
       <p className="tool-said">{step.allowed}</p>
     </Field>
   );
 }
+
+const allowedFact = (step: WorkStep) =>
+  step.allowed !== undefined && step.name ? (["Allowed without asking"] as const) : null;
 
 /** The words a harness uses for a non-zero exit: already said by "Exit N" in the facts line. */
 const EXIT_WORDS = /^exit(?:ed)?(?: with)?(?: code)? \d+\.?$/i;
@@ -184,8 +195,7 @@ function TerminalDetails({ step, state, now }: { step: WorkStep; state: RowState
             : (["Didn't work", true] as const);
   return (
     <>
-      <Allowed step={step} />
-      <CodeBlock label="Command" size="command" copyText={command}>
+      <CodeBlock label="Command" size="command" copyText={exactField(step, "command")}>
         {layoutCommand(command)}
       </CodeBlock>
       <Progress step={step} state={state} />
@@ -205,6 +215,7 @@ function TerminalDetails({ step, state, now }: { step: WorkStep; state: RowState
           ended,
           timeFact(step, state, now),
           env.workspaceName ? [`in ${env.workspaceName}`] : null,
+          allowedFact(step),
           toolName(step),
         ]}
       />
@@ -218,7 +229,6 @@ function EditDetails({ step, state, now }: { step: WorkStep; state: RowState; no
   const path = pathOf(step);
   return (
     <>
-      <Allowed step={step} />
       {files.length > 0 ? (
         <div className="tool-diffs">
           {files.map((f) => (
@@ -243,6 +253,7 @@ function EditDetails({ step, state, now }: { step: WorkStep; state: RowState; no
         items={[
           files.length > 1 ? [`${files.length} files`] : null,
           timeFact(step, state, now),
+          allowedFact(step),
           toolName(step),
         ]}
       />
@@ -354,6 +365,7 @@ function PlainDetails({ step, state, now }: { step: WorkStep; state: RowState; n
           result && isShort(result) ? [result] : null,
           step.ok === null && state !== "running" ? ["Stopped"] : null,
           timeFact(step, state, now),
+          allowedFact(step),
           toolName(step),
         ]}
       />
