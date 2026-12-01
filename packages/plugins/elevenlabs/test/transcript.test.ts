@@ -76,6 +76,18 @@ describe("the call's transcript", () => {
     expect(written[1]!.text.startsWith("word word")).toBe(true);
   });
 
+  it("redacts a line whole before it cuts it to its limit", async () => {
+    const fake = await live();
+    fake.push({ text: "Noted." });
+    // An obviously fake key across the line's cut: cut first, its first part would be kept.
+    const secret = "fake-spoken-key-not-real-000000";
+    env.host.fakes.redact.addSecret(secret);
+    await conversation(env, CONV).say(`${"a".repeat(MAX_LINE_CHARS - 10)} ${secret}`);
+    const owner = (await lines()).find((l) => l.author.kind === "owner")!;
+    expect(owner.text).not.toContain("fake-spo");
+    expect(owner.text.length).toBeLessThanOrEqual(MAX_LINE_CHARS);
+  });
+
   it("writes no line for ElevenLabs' `...` after a silence, and none for the silent reply", async () => {
     const fake = await live();
     fake.push({ text: "Sure." });

@@ -11,7 +11,7 @@
 //     neither is ElevenLabs' `...` after a silence (`isSilenceText`).
 //   - Agent: what the talker said in one attempt, written when it ends. A reply the owner
 //     interrupted is written as far as it was streamed, which can be more than was heard.
-import { Sessions, type Author } from "@polvo/kernel";
+import { Redact, Sessions, type Author } from "@polvo/kernel";
 
 import type { Scope } from "../scope.js";
 import type { CallState } from "./call.js";
@@ -44,7 +44,11 @@ export const lineKey = (sessionId: string, n: number) => `call:${sessionId}:line
 function write(s: Scope, call: CallState, author: Author, raw: string): void {
   const sessionId = call.live.sessionId;
   if (!sessionId || call.transcript.closed) return;
-  const text = raw.replace(/\s+/g, " ").trim().slice(0, MAX_LINE_CHARS);
+  // Redacted whole before the cut: a cut first can split a secret past matching (the session
+  // redacts the line again when it stores it).
+  const redactor = s.ctx.services.maybe(Redact);
+  const masked = redactor ? redactor.redact(raw) : raw;
+  const text = masked.replace(/\s+/g, " ").trim().slice(0, MAX_LINE_CHARS);
   if (!text) return;
   const sessions = s.ctx.services.maybe(Sessions);
   if (!sessions) return;
