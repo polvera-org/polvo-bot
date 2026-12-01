@@ -167,6 +167,15 @@ describe.skipIf(!reachable)("checks", () => {
     expect(out.tail).not.toContain(SECRET);
   });
 
+  it("redacts a long line whole before it cuts it", async () => {
+    // The known secret starts 9 characters before the 4000-character cut of a line: cut first,
+    // `chk-secre` would be kept, which no longer matches the whole value.
+    await setCommand(`head -c 3990 /dev/zero | tr '\\0' x; echo " ${SECRET}"`);
+    const out = await run();
+    expect(out.tail.startsWith("xxx")).toBe(true);
+    expect(out.tail).not.toContain(SECRET.slice(0, 8));
+  });
+
   it("keeps the last 200 lines", async () => {
     await setCommand("seq 1 500");
     const out = await run();
