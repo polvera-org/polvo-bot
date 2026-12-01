@@ -105,7 +105,7 @@ steps:
     artifacts:
       - docs/reviews/tool-call-rows.md
   - id: document
-    status: doing
+    status: done
     phase: document
     agent: mila
     title: Update the chat design doc, the architecture note and the changelog
