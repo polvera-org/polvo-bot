@@ -538,8 +538,21 @@ describe("createRunWatchdog", () => {
     expect(w.expired).toBeNull();
   });
 
-  const tool = (callId: string, phase: "start" | "end") =>
+  const tool = (callId: string, phase: "start" | "update" | "end") =>
     ({ kind: "tool", callId, name: "Bash", phase, origin: "harness", summary: "x" }) as const;
+
+  it("keeps a call in flight through its updates: only its end lets the idle timer run", () => {
+    const fired: string[] = [];
+    const w = createRunWatchdog({ timeoutMs: 10_000, idleTimeoutMs: 50 }, (r) => fired.push(r));
+    w.touch(tool("a", "start"));
+    w.touch(tool("a", "update")); // the command arrives after the start
+    wait(500);
+    expect(fired).toEqual([]); // a long command says nothing while it runs
+    w.touch(tool("x", "update")); // an update of a call it never saw opens nothing
+    w.touch(tool("a", "end"));
+    wait(50);
+    expect(fired).toEqual(["idle"]);
+  });
 
   it("does not count idle time while tool calls are in flight, and restarts after the last ends", () => {
     const fired: string[] = [];

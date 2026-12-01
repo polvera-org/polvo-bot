@@ -62,7 +62,7 @@ export function createRunWatchdog(
     touch(event) {
       if (event?.kind === "tool") {
         if (event.phase === "start") inFlight.add(event.callId);
-        else inFlight.delete(event.callId);
+        else if (event.phase === "end") inFlight.delete(event.callId);
       } else if (event?.kind === "result") inFlight.clear();
       armIdle();
     },
