@@ -5,6 +5,8 @@ import {
   applyGithubRepoPatch,
   githubAutomationParams,
   githubConnectInput,
+  GITHUB_DEFAULT_CAPS,
+  GITHUB_MAX_CAPS,
   githubConnectionSchema,
   githubEscalateNodeConfig,
   githubFindingsSchema,
@@ -214,6 +216,19 @@ describe("github nodes", () => {
     ).toBe("standard");
     expect(githubEscalateNodeConfig.parse({ reviewId: ID }).label).toBe("needs-human");
     expect(githubEscalateNodeConfig.safeParse({ reviewId: ID, extra: 1 }).success).toBe(false);
+  });
+
+  it("pull requests from forks: skipped unless the trigger says review, under a cap of their own (#116)", () => {
+    // A trigger saved before the setting existed has no `forks`: it reads as skip.
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b" }).forks).toBe("skip");
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b", events: ["opened", "answered"], answerers: [] }).forks).toBe("skip");
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b", forks: "review" }).forks).toBe("review");
+    expect(githubPullRequestTriggerConfig.safeParse({ repo: "a/b", forks: "fix" }).success).toBe(false);
+    const base = { repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" };
+    expect(GITHUB_DEFAULT_CAPS.forkReviewsPerDay).toBe(3);
+    expect(githubReviewNodeConfig.parse(base)).toMatchObject({ reviewsPerDay: 20, forkReviewsPerDay: 3 });
+    expect(githubReviewNodeConfig.parse({ ...base, forkReviewsPerDay: 0 }).forkReviewsPerDay).toBe(0);
+    expect(githubReviewNodeConfig.safeParse({ ...base, forkReviewsPerDay: GITHUB_MAX_CAPS.forkReviewsPerDay + 1 }).success).toBe(false);
   });
 
   it("the size limit is off unless a number is stored, and a stored number round-trips", () => {

@@ -220,6 +220,7 @@ export function buildTools(scopeOf: ScopeOf): ToolDef[] {
         harness: b.harness,
         reviewsPerDay: GITHUB_DEFAULT_CAPS.reviewsPerDay,
         reviewsPerPr: GITHUB_DEFAULT_CAPS.reviewsPerPr,
+        forkReviewsPerDay: GITHUB_DEFAULT_CAPS.forkReviewsPerDay,
         origin: ctx.origin,
         idempotencyKey: ctx.idempotencyKey,
         allowDraft: true,

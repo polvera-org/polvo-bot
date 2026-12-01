@@ -152,6 +152,31 @@ describe.skipIf(!available)("github.review", () => {
     expect(w.fakes.runs.started).toHaveLength(1);
   });
 
+  it("counts a fork's review against a daily cap of its own, never the owner's; at it, skips quietly (#116)", async () => {
+    await setup();
+    const fork = (n: number, c: string) =>
+      w.gh.pull(REPO, { number: n, sha: sha(c), head: { ref: `patch-${n}`, sha: sha(c), repo: { full_name: "outsider/app" } }, files: [{ filename: "src/a.ts", patch: PATCH }] });
+    fork(5, "5");
+    fork(6, "6");
+    // The owner's cap is 0 today: a fork's review does not need it.
+    expect(await review({ prNumber: 5, headSha: sha("5"), reviewsPerDay: 0, forkReviewsPerDay: 1 })).toMatchObject({ state: "escalated", fromFork: true });
+    expect(await getGhDaily(w.space, REPO, "2026-11-10")).toMatchObject({ reviews: 0, forkReviews: 1 });
+    // The fork cap is used: the next fork is skipped with a ledger row only, nothing on GitHub.
+    const capped = await review({ prNumber: 6, headSha: sha("6"), forkReviewsPerDay: 1 });
+    expect(capped).toMatchObject({ state: "skipped", reason: "daily_cap", fromFork: true });
+    expect(capped.message).toBe("Today's 1 reviews of pull requests from forks for this repo are used. More tomorrow.");
+    expect(w.gh.state.repos[REPO]!.comments[6] ?? []).toEqual([]);
+    expect(w.gh.reviews(REPO).map((r) => r.path)).toEqual([`/repos/${REPO}/pulls/5/reviews`]);
+    // The owner's own pull request still has its whole cap.
+    expect(await review({ reviewsPerDay: 1, forkReviewsPerDay: 1 })).toMatchObject({ state: "escalated", fromFork: false });
+    expect(await getGhDaily(w.space, REPO, "2026-11-10")).toMatchObject({ reviews: 1, forkReviews: 1 });
+    // Absent, the fork cap is the default, 3.
+    for (const [n, c] of [[7, "7"], [8, "8"], [9, "9"]] as const) fork(n, c);
+    expect(await review({ prNumber: 7, headSha: sha("7") })).toMatchObject({ state: "escalated" });
+    expect(await review({ prNumber: 8, headSha: sha("8") })).toMatchObject({ state: "escalated" });
+    expect(await review({ prNumber: 9, headSha: sha("9") })).toMatchObject({ state: "skipped", reason: "daily_cap" });
+  });
+
   it("has no size limit unless one is set", async () => {
     await setup();
     w.gh.pull(REPO, { number: 3, sha: sha("d"), additions: 90_000, files: [{ filename: "src/a.ts", patch: PATCH }] });

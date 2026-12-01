@@ -135,6 +135,7 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
         ...(ctx.config.model ? { model: ctx.config.model } : {}),
         reviewsPerDay: ctx.config.reviewsPerDay,
         reviewsPerPr: ctx.config.reviewsPerPr,
+        forkReviewsPerDay: ctx.config.forkReviewsPerDay,
         // Absent: no size limit (the switch "Skip large pull requests" is off).
         ...(ctx.config.maxDiffLines !== undefined ? { maxDiffLines: ctx.config.maxDiffLines } : {}),
         origin: automationOrigin(ctx),

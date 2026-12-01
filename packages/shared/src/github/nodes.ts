@@ -64,6 +64,13 @@ export const GITHUB_PR_HEAD_EVENTS = ["opened", "new_commit", "ready_for_review"
  */
 export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered", "ci_failed", "base_sync", "ci_resumed"] as const;
 
+/**
+ * Pull requests from forks: `skip` (the default) fires nothing for them; `review` fires their head
+ * changes like any other, reviewed under a daily cap of their own (`forkReviewsPerDay` on the
+ * review step). Fixes, syncs, CI reactions and question threads never act on a fork either way.
+ */
+export const GITHUB_FORK_PRS = ["skip", "review"] as const;
+
 /** `github.pull_request` (trigger). Polls the repo's open PRs through the kernel poller. */
 export const githubPullRequestTriggerConfig = z.strictObject({
   repo: repoField,
@@ -79,6 +86,16 @@ export const githubPullRequestTriggerConfig = z.strictObject({
     advanced: true,
   }),
   includeDrafts: z.boolean().default(false).meta({ title: "Include drafts", advanced: true }),
+  /**
+   * #116: absent in an automation saved before the setting existed, which then reads as `skip`
+   * when it is armed, with no edit.
+   */
+  forks: z.enum(GITHUB_FORK_PRS).default("skip").meta({
+    title: "Pull requests from forks",
+    description:
+      "Skip: anyone outside the repository can open one, so none is reviewed. Review: reviewed under their own daily cap, never fixed.",
+    advanced: true,
+  }),
   /** A head commit must have been seen this long before it fires. */
   debounceMinutes: z.number().int().min(1).max(60).default(3).meta({
     title: "Wait for pushes to settle (minutes)",
@@ -166,6 +183,18 @@ export const githubReviewNodeConfig = z.strictObject({
     .max(GITHUB_MAX_CAPS.reviewsPerPr)
     .default(GITHUB_DEFAULT_CAPS.reviewsPerPr)
     .meta({ title: "Reviews per pull request", advanced: true }),
+  /** Reviews a day of pull requests from forks: counted apart, never against `reviewsPerDay`. */
+  forkReviewsPerDay: z
+    .number()
+    .int()
+    .min(0)
+    .max(GITHUB_MAX_CAPS.forkReviewsPerDay)
+    .default(GITHUB_DEFAULT_CAPS.forkReviewsPerDay)
+    .meta({
+      title: "Reviews a day of pull requests from forks",
+      description: "Only when the trigger reviews forks. Counted apart from the reviews above.",
+      advanced: true,
+    }),
   /**
    * Absent: no limit, every pull request is reviewed whatever its size. A number: a pull request
    * with more changed lines is skipped (`too_large`). Before the limit was optional, absent meant

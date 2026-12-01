@@ -514,11 +514,13 @@ export const getGhDaily = async (db: Db, fullName: string, d: string): Promise<G
   (await DAILY.one(
     db,
     sql`SELECT * FROM gh_daily WHERE full_name = ${fullName} AND day = ${d}`,
-  )) ?? { fullName, day: d, reviews: 0, fixes: 0 };
+  )) ?? { fullName, day: d, reviews: 0, fixes: 0, forkReviews: 0 };
 
 /**
  * Takes one review (or fix) from the repo's daily counter and the PR's counter, each under its
- * cap. Returns which cap refused, or null when both were taken. Run it in a transaction and roll
+ * cap. A `fork_review` (a pull request from a fork) takes from the repo's daily count of fork
+ * reviews, never the owner's `reviews`, and from the PR's reviews. Returns which cap refused, or
+ * null when both were taken. Run it in a transaction and roll
  * back when it answers a cap: the daily count may already have gone up. Both rows are locked by
  * the writes, so two takers serialize.
  */
@@ -528,13 +530,13 @@ export const takeGhQuota = async (
     fullName: string;
     prNumber: number;
     day: string;
-    kind: "review" | "fix";
+    kind: "review" | "fork_review" | "fix";
     perDay: number;
     perPr: number;
   },
 ): Promise<"daily_cap" | "pr_cap" | null> => {
-  const col = sql.id(q.kind === "review" ? "reviews" : "fixes");
-  const prCol = sql.id(q.kind === "review" ? "reviews" : "fix_prs");
+  const col = sql.id(q.kind === "review" ? "reviews" : q.kind === "fork_review" ? "fork_reviews" : "fixes");
+  const prCol = sql.id(q.kind === "fix" ? "fix_prs" : "reviews");
   if (q.perDay <= 0) return "daily_cap";
   if (q.perPr <= 0) return "pr_cap";
   const daily = await db.all(sql`

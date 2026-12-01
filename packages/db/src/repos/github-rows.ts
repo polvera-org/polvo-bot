@@ -107,8 +107,11 @@ export type GhNewRun = Pick<GhRun, GhRunRequired> & Partial<Omit<GhRun, GhRunReq
 export interface GhDaily {
   fullName: string;
   day: string;
+  /** Reviews of pull requests from the repository itself: the owner's daily cap. */
   reviews: number;
   fixes: number;
+  /** Reviews of pull requests from forks: a cap of their own (#116). */
+  forkReviews: number;
 }
 
 export interface GhIdentity {
@@ -254,6 +257,7 @@ export const DAILY = table<GhDaily>("gh_daily", {
   day: ["day", day],
   reviews: "reviews",
   fixes: "fixes",
+  forkReviews: "fork_reviews",
 });
 
 export const IDENTITY = table<GhIdentity>("gh_identity", {

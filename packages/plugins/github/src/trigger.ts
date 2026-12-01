@@ -124,8 +124,14 @@ async function own(s: Scope, pr: GhPr, bot: number | null): Promise<boolean> {
   return mine;
 }
 
+/**
+ * Whether a head fires the review. A pull request from a fork only where the trigger reviews forks
+ * (`forks: review`, #116): by default (`skip`, also an automation saved before the setting) anyone
+ * outside the repository could open one, so it fires nothing, quietly, not even a retry.
+ */
 function wanted(pr: GhPr, config: GithubPullRequestTriggerConfig, now: Date): boolean {
   if (!(config.events as readonly string[]).includes(pr.event)) return false;
+  if (pr.fromFork && config.forks !== "review") return false;
   if (config.baseBranch && pr.baseRef !== config.baseBranch) return false;
   if (pr.draft && !config.includeDrafts) return false;
   return now.getTime() - pr.firstSeenHeadAt.getTime() >= config.debounceMinutes * 60_000;

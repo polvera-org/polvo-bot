@@ -104,7 +104,7 @@ describe.skipIf(!available)("github.pull_request", () => {
     // The fix branch: polvo's own by name, under the old prefix (#4) and the new one (#9).
     w.gh.pull(REPO, { number: 4, sha: sha("4"), head: { ref: "agent/fix-1-abcdef123456", sha: sha("4"), repo: { full_name: REPO } } });
     w.gh.pull(REPO, { number: 9, sha: sha("9"), head: { ref: "polvo/fix-1-abcdef123456", sha: sha("9"), repo: { full_name: REPO } } });
-    // A fork: reviewed.
+    // A fork, on a trigger that reviews forks: reviewed.
     w.gh.pull(REPO, { number: 5, sha: sha("5"), head: { ref: "patch-1", sha: sha("5"), repo: { full_name: "stranger/app" } } });
     // The bot's account AND a valid mark on its parent: polvo's own.
     w.gh.pull(REPO, { number: 6, sha: sha("6") }, { message: marked(sha("e")), authorId: BOT.id, parents: [sha("e")] });
@@ -112,7 +112,7 @@ describe.skipIf(!available)("github.pull_request", () => {
     w.gh.pull(REPO, { number: 7, sha: sha("7") }, { message: marked(sha("e")), authorId: 7, committerId: 7, parents: [sha("e")] });
     // The bot's account with a mark copied onto another parent: reviewed.
     w.gh.pull(REPO, { number: 8, sha: sha("8") }, { message: marked(sha("e")), authorId: BOT.id, parents: [sha("f")] });
-    const t = trigger();
+    const t = trigger({ forks: "review" });
     await t.poll();
     later(61_000);
     await t.poll();
@@ -124,6 +124,37 @@ describe.skipIf(!available)("github.pull_request", () => {
     // The commit itself, not its CI (check runs and statuses, read by the CI watch).
     const commitReads = w.gh.state.requests.filter((r) => /\/commits\/[^/]+$/.test(r.path));
     expect(commitReads).toHaveLength(6); // every PR but #4 and #9, known by their branch names
+  });
+
+  it("skips pull requests from forks by default, quietly and for good; `forks: review` fires them (#116)", async () => {
+    w = await world(db);
+    const fork = (n: number) =>
+      w.gh.pull(REPO, { number: n, sha: sha(String(n)), head: { ref: `patch-${n}`, sha: sha(String(n)), repo: { full_name: `outsider${n}/app` } } });
+    fork(5);
+    fork(6);
+    w.gh.pull(REPO, { number: 7, sha: sha("7") });
+    // The default, and a trigger stored before the setting existed (no `forks` key): skip.
+    const stored = trigger();
+    expect(stored.tctx.config.forks).toBe("skip");
+    for (let i = 0; i < 3; i++) {
+      await stored.poll();
+      later(61_000);
+    }
+    expect(stored.fired.map((f) => f.key)).toEqual([`${REPO}#7@${sha("7")}`]);
+    // A new head on a fork is skipped too, the next day as well: no retry, no comment.
+    w.gh.pull(REPO, { number: 6, sha: sha("e"), head: { ref: "patch-6", sha: sha("e"), repo: { full_name: "outsider6/app" } } });
+    w.clock.now = new Date(w.clock.now.getTime() + 86_400_000);
+    for (let i = 0; i < 2; i++) {
+      await stored.poll();
+      later(61_000);
+    }
+    expect(stored.fired).toHaveLength(1);
+    expect(w.gh.state.writes.filter((x) => x.path.includes("/comments"))).toEqual([]);
+    // Set to review: the forks fire like any other pull request.
+    const reviewing = trigger({ forks: "review" });
+    await reviewing.poll();
+    expect(new Set(reviewing.fired.map((f) => f.key))).toEqual(new Set([`${REPO}#5@${sha("5")}`, `${REPO}#6@${sha("e")}`, `${REPO}#7@${sha("7")}`]));
+    expect(reviewing.fired.find((f) => f.key.includes("#5@"))!.payload).toMatchObject({ fromFork: true });
   });
 
   it("leaves drafts and other base branches alone unless asked", async () => {

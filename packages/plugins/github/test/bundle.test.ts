@@ -150,6 +150,24 @@ describe("bundle", () => {
       for (const n of g.nodes.filter((x) => x.type === "github.fix")) expect(n.config).not.toHaveProperty("landFixes");
   });
 
+  it("an installed automation skips forks and keeps their cap with no edit and no new version (#116)", () => {
+    // The graphs never name `forks` or `forkReviewsPerDay`: the trigger and the review step read
+    // the schema defaults each time they are armed or run, as for a copy installed before.
+    const tools = buildTools(() => null);
+    const nodes = new Map(buildNodes(() => null, new Map(tools.map((t) => [t.name, t]))).map((n) => [n.type, n]));
+    for (const g of [reviewPrsGraph, reviewFixPrsGraph, reviewResolvePrsGraph]) {
+      const { graph } = renderParams(g, paramsOf("acme/app", all));
+      const when = graph.nodes.find((n) => n.type === "github.pull_request")!;
+      expect(when.config).not.toHaveProperty("forks");
+      expect(nodes.get("github.pull_request")!.config.parse(when.config)).toMatchObject({ forks: "skip" });
+      const review = graph.nodes.find((n) => n.type === "github.review")!;
+      expect(review.config).not.toHaveProperty("forkReviewsPerDay");
+      const filled = { ...(review.config as object), prNumber: 1, headSha: "a".repeat(40), repo: "acme/app", agentId: AGENT };
+      expect(nodes.get("github.review")!.config.parse(filled)).toMatchObject({ forkReviewsPerDay: 3 });
+    }
+    expect([reviewPrs.version, reviewFixPrs.version, reviewResolvePrs.version]).toEqual([2, 2, 5]);
+  });
+
   it("installs nothing on enable", () => {
     for (const a of bundle.automations ?? []) expect(a.installOnEnable).toBeFalsy();
   });
