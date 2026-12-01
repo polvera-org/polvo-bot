@@ -7,6 +7,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 
 | Doc | What it covers |
 | --- | --- |
+| [Install on a server](install.md) | Polvo on a Linux server, used from your phone: the one command and its questions, a reverse proxy with TLS (Caddy, nginx), the private option with Tailscale, claiming it, the app on your phone, the sandbox, upgrade, rollback, uninstall, troubleshooting |
 | [Running it locally](dev.md) | The one-command development stack on a Mac: start, stop, status, reset, ports, logs, and what development mode does and does not protect |
 | [First run](onboarding.md) | Setup: your account, your main agent, its team, your first space |
 | [Web tools](web-tools.md) | `search_web` and `ask_web`: keys, costs, limits, the accepted risk |
@@ -18,6 +19,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Voice](voice.md) | Dictation and voice calls with an agent through the Voice calls plugin: what it needs, the public address (Tailscale Funnel or a reverse proxy), the settings in order, each agent's voice and look, what the agent can do on a call, hang-up and the call card, costs, limits, troubleshooting, what is not yet tested |
 | [Notifications](notifications.md) | Notifications on your phone or computer: turning them on (iPhone: Home Screen first), what notifies, the test; for admins, the VAPID keys |
 | [Deleting data](deleting-data.md) | Deleting a space or the whole account, and what is left behind |
+
 ## Working on Polvo
 
 | Doc | What it covers |

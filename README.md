@@ -69,6 +69,18 @@ flowchart LR
 
 [docs/architecture.md](docs/architecture.md) has the full picture.
 
+## Install on a server
+
+To run Polvo on a Linux server and use it from your phone, one command installs it, as root:
+
+```sh
+curl -fsSL https://github.com/polvera-org/polvo-bot/releases/latest/download/install.sh | sudo bash
+```
+
+No release with this install is published yet, so the command fails until then.
+[docs/install.md](docs/install.md) has what you need, the questions it asks, the reverse proxy or
+Tailscale in front of it, and claiming your Polvo.
+
 ## Quick start
 
 This is the development setup. It has been run on macOS. See [Status](#status) for what has not
@@ -181,6 +193,7 @@ Found a security problem? Please report it privately. [SECURITY.md](SECURITY.md)
 ## Docs
 
 - [Every doc, in one list](docs/README.md)
+- [Install on a server](docs/install.md)
 - [Running it locally](docs/dev.md)
 - [First run: your main agent and its team](docs/onboarding.md)
 - [Architecture](docs/architecture.md)
