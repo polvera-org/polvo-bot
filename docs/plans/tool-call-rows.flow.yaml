@@ -62,7 +62,7 @@ steps:
       - packages/shared/src/run-events.ts
     notes: Section 2.1-2.2 of docs/plans/tool-call-rows.design.md. After it the two slices share no file.
   - id: impl-events
-    status: doing
+    status: done
     phase: implement
     agent: ayan
     title: Tool events carry the command, the kind and the diff (ACP and cli transports)
