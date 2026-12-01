@@ -22,7 +22,9 @@ import {
   pendingApproval,
   replayRun,
   stoppedLine,
+  turnItems,
   workLine,
+  workRows,
   type RunView,
 } from "../src/routes/chat/run";
 import { setActiveSpaceId } from "../src/state/activeSpace";
@@ -205,6 +207,142 @@ describe("the run reducer", () => {
     );
     expect(costLine(usageOf({ apiEquivalentMicrousd: 0 }))).toBe("Subscription");
     for (const u of [sub, withTools]) expect(costLine(u)).not.toMatch(/spent/i);
+  });
+});
+
+describe("a tool call as a row", () => {
+  const started = (seq: number, body: Record<string, unknown> = {}) =>
+    ev(seq, { type: "tool.started", toolCallId: "t1", name: "Terminal", origin: "harness", summary: "Terminal", kind: "terminal", ...body }, t(seq));
+  const updated = (seq: number, body: Record<string, unknown>) =>
+    ev(seq, { type: "tool.updated", toolCallId: "t1", ...body }, t(seq));
+
+  it("fills in what a call learns late: its command, its words, its kind and its diff", () => {
+    let run = reduce([ev(1, { type: "run.status", status: "running" }, t(0)), started(2)]);
+    expect(run.steps).toMatchObject([
+      { id: "t1", kind: "terminal", input: null, summary: "Running a command", diff: null, output: null },
+    ]);
+
+    run = applyRunEvent(run, updated(3, { summary: "`pnpm test`", input: { command: "pnpm test" } }));
+    expect(run.steps).toMatchObject([
+      { id: "t1", seq: 2, name: "Terminal", kind: "terminal", input: { command: "pnpm test" }, summary: "Running the tests", ok: null },
+    ]);
+    expect(activityOf(run)).toEqual({ tone: "working", label: "Running the tests" });
+
+    // A field the update leaves out stays as it was.
+    run = applyRunEvent(run, updated(4, { kind: "other" }));
+    expect(run.steps[0]).toMatchObject({ kind: "other", input: { command: "pnpm test" } });
+    const diff = [{ path: "src/a.ts", oldText: "a\n", newText: "b\n", startLine: 3 }];
+    run = applyRunEvent(run, updated(5, { kind: "edit", input: { file_path: "src/a.ts" }, diff }));
+    expect(run.steps[0]).toMatchObject({ kind: "edit", summary: "Writing a.ts", diff });
+
+    // An update of a call nobody started changes nothing.
+    const before = run;
+    run = applyRunEvent(run, ev(6, { type: "tool.updated", toolCallId: "nope", input: { command: "ls" } }));
+    expect(run.steps).toBe(before.steps);
+    expect(run.lastSeq).toBe(6);
+  });
+
+  it("keeps a terminal call's output and exit code, and an edit's diff from its start", () => {
+    const output = { text: "24 passed\n", truncated: true, exitCode: 0 };
+    const diff = [{ path: ".env", omitted: "sensitive" }];
+    const run = reduce([
+      started(1, { input: { command: "pnpm test" } }),
+      ev(2, { type: "tool.finished", toolCallId: "t1", name: "Terminal", ok: true, output }, t(4)),
+      ev(3, { type: "tool.started", toolCallId: "t2", name: "Edit", origin: "harness", summary: "Edit .env", kind: "edit", input: { file_path: ".env" }, diff }, t(5)),
+      ev(4, { type: "tool.finished", toolCallId: "t2", name: "Edit", ok: true }, t(6)),
+    ]);
+    expect(run.steps).toMatchObject([
+      { id: "t1", output, ok: true, durationMs: 3000 },
+      { id: "t2", kind: "edit", diff, output: null, summary: "Writing .env" },
+    ]);
+  });
+
+  it("folds a request allowed without asking into the call it names", () => {
+    const NOTE = "Run a command: Scout wants to run: pnpm test";
+    const events = [
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      started(2),
+      ev(3, { type: "notice", code: "auto_approved", message: NOTE, toolCallId: "t1" }, t(2)),
+      updated(4, { input: { command: "pnpm test" } }),
+      ev(5, { type: "tool.finished", toolCallId: "t1", name: "Terminal", ok: true }, t(5)),
+      // Names a call that never started, and no step says it: a row of its own.
+      ev(6, { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: ls", toolCallId: "t9" }, t(6)),
+      ev(7, { type: "run.status", status: "succeeded" }, t(7)),
+    ];
+    const run = reduce(events);
+    expect(run.allowed).toMatchObject([{ toolCallId: "t1" }, { toolCallId: "t9" }]);
+    expect(workRows(run)).toMatchObject([
+      { id: "t1", summary: "Running the tests", allowed: NOTE },
+      { id: "r:6", kind: "terminal", summary: "Ran a command: ls", allowed: "Run a command: Scout wants to run: ls" },
+    ]);
+    expect(workLine(run)).toBe("Worked 7s · 2 steps");
+
+    // Live, the note can come before the call it names: it folds once the call starts.
+    const early = reduce([
+      ev(1, { type: "notice", code: "auto_approved", message: NOTE, toolCallId: "t1" }, t(0)),
+    ]);
+    expect(workRows(early)).toMatchObject([{ id: "r:1", summary: "Ran a command: pnpm test" }]);
+    expect(workRows(applyRunEvent(early, started(2)))).toMatchObject([
+      { id: "t1", allowed: NOTE },
+    ]);
+  });
+
+  it("replays a run stored before kinds exactly as before", () => {
+    const run = reduce([
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      ev(2, { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: gh auth status" }, t(1)),
+      ev(3, { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: git status --short" }, t(1)),
+      ev(4, { type: "tool.started", toolCallId: "t1", name: "Bash", origin: "harness", summary: "Bash git status --short", input: { command: "git status --short" } }, t(2)),
+      ev(5, { type: "tool.finished", toolCallId: "t1", name: "Bash", ok: true, summary: "2 files" }, t(3)),
+      ev(6, { type: "tool.started", toolCallId: "t2", name: "read_file", origin: "harness", summary: "Reading the brief", input: { path: "brief.md" } }, t(4)),
+      ev(7, { type: "tool.finished", toolCallId: "t2", name: "read_file", ok: false, error: "Not found" }, t(5)),
+      ev(8, { type: "tool.started", toolCallId: "t3", name: "page_deploy", origin: "app", summary: "Deploy page" }, t(6)),
+      ev(9, { type: "tool.finished", toolCallId: "t3", name: "page_deploy", ok: true, durationMs: 800 }, t(7)),
+      ev(10, { type: "run.status", status: "succeeded" }, t(8)),
+    ]);
+    const step = { progress: null, result: null, error: null, diff: null, output: null };
+    expect(run.steps).toEqual([
+      { ...step, id: "t1", seq: 4, name: "Bash", origin: "harness", kind: "terminal", title: "Bash git status --short", summary: "Checking what changed", input: { command: "git status --short" }, ok: true, result: "2 files", startedAt: t(2), durationMs: 1000 },
+      { ...step, id: "t2", seq: 6, name: "read_file", origin: "harness", kind: "other", title: "Reading the brief", summary: "Reading the brief", input: { path: "brief.md" }, ok: false, error: "Not found", startedAt: t(4), durationMs: 1000 },
+      { ...step, id: "t3", seq: 8, name: "page_deploy", origin: "app", kind: "app", title: "Deploy page", summary: "Deploying the page", input: null, ok: true, startedAt: t(6), durationMs: 800 },
+    ]);
+    // The text match still decides which allowed requests are rows of their own.
+    expect(workRows(run).map((s) => [s.summary, s.allowed])).toEqual([
+      ["Ran a command: gh auth status", "Run a command: Scout wants to run: gh auth status"],
+      ["Checking what changed", undefined],
+      ["Reading the brief", undefined],
+      ["Deploying the page", undefined],
+    ]);
+    expect(run.allowed.map((n) => n.toolCallId)).toEqual([null, null]);
+  });
+
+  it("puts the agent's words and its steps in the order they happened", () => {
+    const run = reduce([
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      ev(2, { type: "text.delta", messageId: "m1", text: "Let me " }, t(1)),
+      ev(3, { type: "text.delta", messageId: "m1", text: "look." }, t(1)),
+      ev(4, { type: "text.done", messageId: "m1" }, t(1)),
+      started(5, { toolCallId: "a" }),
+      ev(6, { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: gh auth status" }, t(6)),
+      ev(7, { type: "tool.finished", toolCallId: "a", name: "Terminal", ok: true }, t(7)),
+      ev(8, { type: "text.delta", messageId: "m2", text: "Found it." }, t(8)),
+      started(9, { toolCallId: "b" }),
+      ev(10, { type: "card", card: { kind: "link", title: "Docs", url: "https://example.com" } }, t(10)),
+      ev(11, { type: "text.delta", messageId: "m2", text: " Done." }, t(11)),
+    ]);
+    expect(run.parts.map((p) => [p.kind, p.seq])).toEqual([
+      ["text", 2],
+      ["text", 8],
+      ["card", 10],
+    ]);
+    expect(turnItems(run).map((i) => (i.kind === "step" ? `step:${i.step.id}` : `${i.part.kind}:${i.seq}`))).toEqual([
+      "text:2",
+      "step:a",
+      "step:r:6",
+      "text:8",
+      "step:b",
+      "card:10",
+    ]);
   });
 });
 
