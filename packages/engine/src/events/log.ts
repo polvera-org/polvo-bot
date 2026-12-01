@@ -50,8 +50,8 @@ interface OpenTool {
   /** Set by its start or an update; null for a call adopted after a restart. */
   kind: StepKind | null;
   updates: number;
-  /** Diff text kept so far, against the call's total cap. */
-  diffChars: number;
+  /** Diff text kept so far per path, the latest charge of each; their sum is against the cap. */
+  diffSizes: Map<string, number>;
   /** Once the call named a sensitive file, every input it sends keeps that file's path only. */
   sensitive: boolean;
 }
@@ -60,7 +60,7 @@ const openTool = (name: string, kind: StepKind | null): OpenTool => ({
   name,
   kind,
   updates: 0,
-  diffChars: 0,
+  diffSizes: new Map(),
   sensitive: false,
 });
 
@@ -227,8 +227,8 @@ export class RunLog {
   // --- tool rows -------------------------------------------------------------------------------
 
   /**
-   * A start's or update's input and diff, bounded: a diff entry by entry against the call's total,
-   * and the input cut to its file's path once the call has named a sensitive file.
+   * A start's or update's input and diff, bounded: a diff entry by entry against the call's total
+   * (a file sent again replaces its earlier charge), and the input cut to its file's path once the call has named a sensitive file.
    */
   private toolPayload(
     input: unknown,
@@ -238,8 +238,8 @@ export class RunLog {
     const isSensitive = (path: string) => this.o.redactor.isSensitivePath(path);
     const out: { input?: unknown; diff?: ToolDiff[] } = {};
     if (diff) {
-      const bounded = boundDiff(diff, isSensitive, (s) => this.o.redactor.redact(s), tool.diffChars);
-      tool.diffChars = bounded.kept;
+      const bounded = boundDiff(diff, isSensitive, (s) => this.o.redactor.redact(s), tool.diffSizes);
+      tool.diffSizes = bounded.sizes;
       out.diff = bounded.diff;
     }
     if (touchesSensitive(input, diff, isSensitive)) tool.sensitive = true;

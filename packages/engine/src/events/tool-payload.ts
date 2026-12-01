@@ -58,20 +58,37 @@ function trimmed(path: string, oldText: string, newText: string): TextDiff {
  * its path only, an edit is redacted side by side and then trimmed to its change, and a side over
  * 24 000 characters or one past the call's 64 000 character total is too large. Redacting before
  * the trim keeps a private key's armour line with its body. Every path is clipped to 1 KB and
- * counts against the total, an omitted entry's too. `keptBefore` is what the call already kept;
- * `kept` the new total, for its next update.
+ * counts against the total, an omitted entry's too.
+ *
+ * The total is the sum of the latest size per path: an agent sends every file of a call again on
+ * each update (ACP: the latest text per path), so a file sent again replaces its earlier charge
+ * instead of adding to it. `before` is what the call kept so far, per path; `sizes` the same after
+ * this diff, for its next update, and `kept` their sum. A path twice in one diff counts twice.
  */
 export function boundDiff(
   raw: readonly (HarnessDiff | ToolDiff)[],
   isSensitive: (path: string) => boolean,
   redact: (s: string) => string,
-  keptBefore = 0,
-): { diff: ToolDiff[]; kept: number } {
+  before: ReadonlyMap<string, number> = new Map(),
+): { diff: ToolDiff[]; kept: number; sizes: Map<string, number> } {
   const diff: ToolDiff[] = [];
-  let kept = keptBefore;
+  const sizes = new Map(before);
+  let kept = 0;
+  for (const size of sizes.values()) kept += size;
+  const seen = new Set<string>();
   for (const d of raw.slice(0, MAX_DIFF_FILES)) {
     const path = clip(redact(d.path), MAX_DIFF_PATH);
-    kept += path.length;
+    if (!seen.has(path)) {
+      // Sent again: its earlier charge goes, the new one below replaces it.
+      seen.add(path);
+      kept -= sizes.get(path) ?? 0;
+      sizes.delete(path);
+    }
+    const charge = (n: number) => {
+      kept += n;
+      sizes.set(path, (sizes.get(path) ?? 0) + n);
+    };
+    charge(path.length);
     if ("omitted" in d) {
       diff.push({ path, omitted: d.omitted });
       continue;
@@ -93,10 +110,10 @@ export function boundDiff(
       diff.push({ path, omitted: "too_large" });
       continue;
     }
-    kept += oldSize + newSize;
+    charge(oldSize + newSize);
     diff.push(entry);
   }
-  return { diff, kept };
+  return { diff, kept, sizes };
 }
 
 /** A call's summary as its row keeps it: redacted whole, then clipped to 200 characters. */

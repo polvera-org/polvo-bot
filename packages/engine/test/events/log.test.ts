@@ -138,6 +138,36 @@ describe("RunLog: diffs and sensitive edits", () => {
     ]);
   });
 
+  it("a file sent again replaces its earlier charge against the total", async () => {
+    // ACP sends every file of the call on each update, the latest text per path.
+    const t = testLog();
+    const side = (c: string) => c.repeat(20_000);
+    await t.append(
+      started("t1", { name: "Edit", kind: "edit", diff: [{ path: "a.ts", newText: side("a") }, { path: "b.ts", newText: side("b") }] }),
+      { type: "tool.updated", toolCallId: "t1", diff: [{ path: "a.ts", newText: side("A") }, { path: "b.ts", newText: side("b") }] },
+      { type: "tool.updated", toolCallId: "t1", diff: [{ path: "a.ts", newText: side("x") }, { path: "b.ts", newText: side("b") }] },
+    );
+    for (const update of t.of("tool.updated"))
+      for (const d of update.diff as { path: string; omitted?: string }[]) expect(d).not.toHaveProperty("omitted");
+    // A third file still counts beside the two kept: 40 008 + 20 004 fits, a fourth does not.
+    await t.append({
+      type: "tool.updated",
+      toolCallId: "t1",
+      diff: [
+        { path: "a.ts", newText: side("a") },
+        { path: "b.ts", newText: side("b") },
+        { path: "c.ts", newText: side("c") },
+        { path: "d.ts", newText: side("d") },
+      ],
+    });
+    expect((t.of("tool.updated").at(-1)!.diff as { omitted?: string }[]).map((d) => d.omitted ?? "kept")).toEqual([
+      "kept",
+      "kept",
+      "kept",
+      "too_large",
+    ]);
+  });
+
   it("an edit of a sensitive file keeps its path only, in the diff and in the input", async () => {
     const t = testLog();
     await t.append(

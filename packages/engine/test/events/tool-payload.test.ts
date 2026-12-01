@@ -32,6 +32,7 @@ describe("boundDiff", () => {
       diff: [{ path: "a.ts", newText: "export {};\n" }],
       // Its path counts too.
       kept: 15,
+      sizes: new Map([["a.ts", 15]]),
     });
   });
 
@@ -107,12 +108,45 @@ describe("boundDiff", () => {
     // Three texts and four paths: a path is kept, so counted, even beside a text that is not.
     expect(first.kept).toBe(60_008);
     // The total carries over to the call's next update.
-    expect(boundDiff([{ path: "g", newText: "w".repeat(3_992) }], isSensitivePath, redact, first.kept).diff).toEqual([
+    expect(boundDiff([{ path: "g", newText: "w".repeat(3_992) }], isSensitivePath, redact, first.sizes).diff).toEqual([
       { path: "g", omitted: "too_large" },
     ]);
-    expect(boundDiff([{ path: "g", newText: "w".repeat(3_991) }], isSensitivePath, redact, first.kept).kept).toBe(
+    expect(boundDiff([{ path: "g", newText: "w".repeat(3_991) }], isSensitivePath, redact, first.sizes).kept).toBe(
       MAX_DIFF_TOTAL,
     );
+  });
+
+  it("a file sent again replaces its earlier charge; the same path twice in one diff counts twice", () => {
+    const side = "z".repeat(20_000);
+    const first = boundDiff(
+      [{ path: "a", newText: side }, { path: "b", newText: side }],
+      isSensitivePath,
+      redact,
+    );
+    expect(first.kept).toBe(40_002);
+    // An update sends both again, one of them changed: each replaces its own charge.
+    const again = boundDiff(
+      [{ path: "a", newText: "y".repeat(20_000) }, { path: "b", newText: side }],
+      isSensitivePath,
+      redact,
+      first.sizes,
+    );
+    expect(again.diff.every((d) => !("omitted" in d))).toBe(true);
+    expect(again.kept).toBe(40_002);
+    // One file that shrank frees room for another.
+    const shrunk = boundDiff([{ path: "a", newText: "y" }], isSensitivePath, redact, again.sizes);
+    expect(shrunk.kept).toBe(20_003);
+    expect(boundDiff([{ path: "c", newText: "x".repeat(23_000) }], isSensitivePath, redact, shrunk.sizes).diff).toEqual([
+      { path: "c", newText: "x".repeat(23_000) },
+    ]);
+    // Within one diff a repeated path is not a re-send: both texts are kept, so both count.
+    const twice = boundDiff(
+      [1, 2, 3, 4].map(() => ({ path: "a", newText: side })),
+      isSensitivePath,
+      redact,
+    );
+    expect(twice.diff.map((d) => ("omitted" in d ? d.omitted : "kept"))).toEqual(["kept", "kept", "kept", "too_large"]);
+    expect(twice.kept).toBe(60_004);
   });
 
   it("clips a path to 1 KB and counts every path against the total, an omitted file's too", () => {
