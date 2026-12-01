@@ -18,6 +18,11 @@
 #   polvo rollback                 back to the version before the last upgrade, then verify
 #   polvo backup [file] [--include-secrets]
 #   polvo restore <file> [--force] [--yes]
+#   polvo sandbox check|on|off|repin|status
+#                                  each agent run in a Sandcrab sandbox of its own (root, Linux
+#                                  x86_64, a server install): check (exit 0, or 10 and why not),
+#                                  on [--yes] (install, pin, start, switch, verify; 11: failed,
+#                                  back on users), off, repin (this release's pins), status
 #   polvo uninstall [--delete-data] [--yes]
 #
 # Every call addresses the runtime install.sh recorded in .env (POLVO_DOCKER_CONTEXT or
@@ -69,6 +74,54 @@ kv_get() {
   [ -f "$1" ] || return 0
   sed -n "s/^$2=//p" "$1" | tail -n 1
 }
+# kv_set <file> <key> <value>: replace the key's line or append it, by rename; never for secrets.
+kv_set() {
+  local tmp=$1.tmp.$$
+  case $3 in *[[:cntrl:]]*) die "refusing to write $2 with a control character into $1" ;; esac
+  awk -v k="$2" -v v="$3" 'index($0, k "=") == 1 { if (!d) { print k "=" v; d = 1 }; next } { print } END { if (!d) print k "=" v }' "$1" >"$tmp"
+  chmod 0600 "$tmp"
+  mv "$tmp" "$1"
+}
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+# version_newer <a> <b>: a is a later version than b, the way releases are ordered:
+# 1.2.10 > 1.2.9, 1.2.3 > 1.2.3-rc.2 > 1.2.3-rc.1. A leading v and +build are ignored.
+version_newer() {
+  local a=${1#v} b=${2#v} i x y pa pb
+  a=${a%%+*}
+  b=${b%%+*}
+  [ "$a" != "$b" ] || return 1
+  for i in 1 2 3; do
+    x=$(printf '%s' "${a%%-*}" | cut -d. -f"$i")
+    y=$(printf '%s' "${b%%-*}" | cut -d. -f"$i")
+    x=${x:-0}
+    y=${y:-0}
+    case $x$y in *[!0-9]*) return 1 ;; esac
+    [ "$x" -gt "$y" ] && return 0
+    [ "$x" -lt "$y" ] && return 1
+  done
+  pa="" pb=""
+  case $a in *-*) pa=${a#*-} ;; esac
+  case $b in *-*) pb=${b#*-} ;; esac
+  [ -n "$pa" ] || { [ -n "$pb" ] && return 0; return 1; }
+  [ -n "$pb" ] || return 1
+  # Dot by dot: numbers as numbers and below words, words in ASCII order, a longer list later.
+  while :; do
+    x=${pa%%.*}
+    y=${pb%%.*}
+    if [ "$x" != "$y" ]; then
+      case $x in
+        *[!0-9]* | "") case $y in *[!0-9]* | "") [[ $x > $y ]]; return ;; *) return 0 ;; esac ;;
+        *) case $y in *[!0-9]* | "") return 1 ;; *) [ "$x" -gt "$y" ]; return ;; esac ;;
+      esac
+    fi
+    [ "$pa" != "$x" ] || return 1
+    [ "$pb" != "$y" ] || return 0
+    pa=${pa#*.}
+    pb=${pb#*.}
+  done
+}
 
 load_cfg() {
   PROJECT=$(kv_get "$ENV_FILE" COMPOSE_PROJECT_NAME)
@@ -117,7 +170,7 @@ run_rt() {
     -u POLVO_HOST_PAGES_PORT -u POLVO_HOST_VOICE_PORT -u POLVO_NET_SUBNET -u POLVO_NET_GATEWAY -u POLVO_TRUSTED_PROXY
     -u POLVO_MEMORY -u POLVO_CPUS -u POLVO_CONFIG_DIR -u POLVO_DATA_VOLUME
     -u POLVO_HARNESS_VOLUME -u POLVO_PG_VOLUME -u POLVO_PG_IMAGE -u POLVO_PG_PORT
-    -u POLVO_INSTALL_ID -u POLVO_INSTALL_LEGACY)
+    -u POLVO_INSTALL_ID -u POLVO_INSTALL_LEGACY -u POLVO_ISOLATION)
   if [ -n "$RT_HOST" ]; then
     a+=(-u DOCKER_CONTEXT "DOCKER_HOST=$RT_HOST" "CONTAINER_HOST=$RT_HOST")
   elif [ -n "$RT_CONTEXT" ]; then
@@ -713,6 +766,7 @@ cmd_uninstall() {
   say "stopping and removing the containers and the network of project $PROJECT"
   dc down --remove-orphans
   say "containers and network removed"
+  sb_uninstall
   if [ "$delete" -eq 0 ] && [ "$yes" -eq 0 ] && tty_ok; then
     printf 'Also delete all of polvo'"'"'s data? [y/N] ' >&2
     read -r answer <"$TTY" || answer=""
@@ -779,6 +833,572 @@ EOF
   esac
 }
 
+# ── The sandbox: each agent run in a Sandcrab sandbox of its own (issue #73) ─────────────────
+# deploy/sandcrab/README.md is the runbook these steps follow. What to install comes from this
+# release's install.sh in the install dir, read and never run: DEFAULT_SANDBOX_IMAGE and
+# DEFAULT_SANDBOX_DIGEST (the template image), SANDCRAB_VERSION, SANDCRAB_ARCHIVE and SANDCRAB_SHA256
+# (Sandcrab's release archive, x86_64 Linux), all stamped by release-assets.sh; the files come from
+# sandcrab/ in the install dir (the release's, checked by install.sh). What is installed on the
+# host is recorded in .env: POLVO_SANDCRAB_VERSION and POLVO_SANDCRAB_SHA256 (the archive),
+# POLVO_SANDBOX_IMAGE, POLVO_SANDBOX_DIGEST and POLVO_PREVIOUS_SANDBOX_DIGEST (the template image);
+# POLVO_SANDCRAB_OWNED=1 means polvo installed Sandcrab, and only then does it touch or remove it.
+#
+# Every step compares before it acts, so a second run changes nothing, or repairs what is missing.
+# POLVO_SANDBOX_ROOT (the folder the host paths are under) and POLVO_SANDCRAB_WAIT are hooks for
+# the tests and count only with POLVO_INSTALL_TEST=1.
+HOST_ROOT=""
+SB_WAIT=30
+if [ "${POLVO_INSTALL_TEST:-}" = 1 ]; then
+  HOST_ROOT=${POLVO_SANDBOX_ROOT:-}
+  SB_WAIT=${POLVO_SANDCRAB_WAIT:-30}
+fi
+SC_BIN=$HOST_ROOT/usr/local/bin/sandcrab
+SC_LIB=$HOST_ROOT/usr/local/lib/sandcrab
+SC_ETC=$HOST_ROOT/etc/sandcrab
+SC_HOME=$HOST_ROOT/var/lib/sandcrab
+SC_SCRATCH=$HOST_ROOT/srv/sandcrab-scratch
+SC_UNIT=$HOST_ROOT/etc/systemd/system/sandcrab-server.service
+SC_DROPIN=$SC_UNIT.d/polvo.conf
+SC_RUN=$HOST_ROOT/run/sandcrab-server
+SC_TEMPLATE=$SC_ETC/templates/polvo/sandcrab.toml
+SC_SOCKET_SHOWN=/run/sandcrab-server/server.sock
+# Sandcrab's own releases; the archive is installed only when its sha256 is the one this release
+# pins, so a mirror (or the tests) may serve it.
+SC_RELEASES=${POLVO_SANDCRAB_BASE_URL:-https://github.com/polvera-org/sandcrab/releases/download}
+POLVO_SANDBOX_UID=60999
+# The release's Sandcrab files in sandcrab/ (asset names of release-assets.sh).
+SANDCRAB_ASSETS="sandcrab-server.toml sandcrab-server.service sandcrab-polvo.conf sandcrab-template.toml"
+SB_TAIL=", so each agent run will use users isolation instead: its own user inside Polvo's container."
+
+sb_owned() { [ "$(kv_get "$ENV_FILE" POLVO_SANDCRAB_OWNED)" = 1 ]; }
+sb_isolation() { kv_get "$ENV_FILE" POLVO_ISOLATION; }
+
+# sb_why_not: prints why this host cannot run polvo's sandboxes and succeeds; fails (prints
+# nothing) when it can. In the order of the design: the first "no" is the one said.
+sb_why_not() {
+  local arch libc v so unit
+  if [ "$(uname -s)" != Linux ] || [ "$(id -u)" != 0 ]; then
+    echo "Sandboxes need a root install (sudo)"
+    return 0
+  fi
+  arch=$(uname -m)
+  case $arch in
+    x86_64 | amd64) ;;
+    aarch64 | arm64)
+      echo "Sandboxes are not offered on Linux arm64 yet"
+      return 0
+      ;;
+    *)
+      echo "Sandboxes are not offered on the $arch processor"
+      return 0
+      ;;
+  esac
+  libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
+  v=${libc#glibc }
+  if [ "${libc%% *}" != glibc ] || [ -z "$v" ]; then
+    echo "This system's C library is not glibc and Sandcrab needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13 or later)"
+    return 0
+  fi
+  if version_newer 2.39 "$v"; then
+    echo "This system's C library is $v and Sandcrab needs 2.39 or newer (Ubuntu 24.04, Debian 13 or later)"
+    return 0
+  fi
+  if [ ! -d "$HOST_ROOT/run/systemd/system" ]; then
+    echo "Sandcrab runs as a systemd service and this system has no systemd"
+    return 0
+  fi
+  if [ "$RT_CLI" = podman ] || [ "$RT_KIND" = podman ]; then
+    echo "Sandcrab needs rootful Docker"
+    return 0
+  fi
+  if ! so=$(rt info --format '{{json .SecurityOptions}}' 2>/dev/null); then
+    echo "Sandcrab needs rootful Docker, and Docker does not answer here"
+    return 0
+  fi
+  case $so in
+    *rootless*)
+      echo "Sandcrab needs rootful Docker"
+      return 0
+      ;;
+  esac
+  if [ ! -f "$HOST_ROOT/sys/fs/cgroup/cgroup.controllers" ]; then
+    echo "Sandcrab needs cgroup v2"
+    return 0
+  fi
+  if ! sb_owned; then
+    for unit in "$SC_BIN" "$SC_UNIT" "$HOST_ROOT/lib/systemd/system/sandcrab-server.service" "$HOST_ROOT/usr/lib/systemd/system/sandcrab-server.service"; do
+      if [ -e "$unit" ]; then
+        echo "A Sandcrab that Polvo did not install is already here; Polvo leaves it alone"
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+# The release's pins, from install.sh in the install dir. SB_WHY says what is wrong when one is
+# missing or malformed (an install from a clone has none).
+SB_IMAGE="" SB_DIGEST="" SC_WANT_VERSION="" SC_WANT_ARCHIVE="" SC_WANT_SHA=""
+release_pin() { sed -n "s/^$1=//p" "$DIR/install.sh" 2>/dev/null | head -n 1 | sed 's/^"\(.*\)"$/\1/'; }
+sb_load_pins() {
+  SB_IMAGE=$(release_pin DEFAULT_SANDBOX_IMAGE)
+  SB_DIGEST=$(release_pin DEFAULT_SANDBOX_DIGEST)
+  SC_WANT_VERSION=$(release_pin SANDCRAB_VERSION)
+  SC_WANT_ARCHIVE=$(release_pin SANDCRAB_ARCHIVE)
+  SC_WANT_SHA=$(release_pin SANDCRAB_SHA256)
+  if [[ ! $SB_IMAGE =~ ^[a-z0-9][a-z0-9./-]*$ ]] || [[ ! $SB_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] ||
+    [[ ! $SC_WANT_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+    [ "$SC_WANT_ARCHIVE" != "sandcrab-$SC_WANT_VERSION-x86_64-unknown-linux-gnu.tar.gz" ] ||
+    [[ ! $SC_WANT_SHA =~ ^[0-9a-f]{64}$ ]]; then
+    SB_WHY="this install has no Sandcrab pin: $DIR/install.sh is not a release's (DEFAULT_SANDBOX_DIGEST, SANDCRAB_VERSION, SANDCRAB_ARCHIVE and SANDCRAB_SHA256 are stamped into a release's install.sh). Install or upgrade from a release"
+    return 1
+  fi
+}
+
+# State of one run of sandcrab_converge.
+SB_WHY=""      # the failing step and its first line, when one failed
+SB_CHANGED=0   # the binary, a config file or the template changed: the server must restart
+SB_RELOAD=0    # the unit or its drop-in changed: systemctl daemon-reload
+SB_STARTED=0   # this run started the service (it was not running)
+SB_PINNED=0    # this run ran `template pin`
+sb_fail() {
+  SB_WHY=$1
+  return 1
+}
+first_line() { printf '%s\n' "$1" | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' | head -n 1; }
+
+# put_file <src> <dst> <mode>: writes dst by rename when its content differs (PUT=1), else only
+# sets its mode (PUT=0).
+PUT=0
+put_file() {
+  PUT=0
+  if [ -f "$2" ] && cmp -s "$1" "$2"; then
+    chmod "$3" "$2"
+    return 0
+  fi
+  if cp "$1" "$2.polvo-new.$$" && chmod "$3" "$2.polvo-new.$$" && mv "$2.polvo-new.$$" "$2"; then
+    PUT=1
+    return 0
+  fi
+  rm -f -- "$2.polvo-new.$$"
+  return 1
+}
+
+# 1. The archive: Sandcrab's release archive whose sha256 is this release's pin, its crabd checked
+# against the crabd.sha256 inside; sandcrab and crabd only. Skipped when that archive is installed.
+# Sandcrab is never downgraded: a newer one installed stays (a rollback keeps it).
+sb_archive() {
+  local have_v have_sha tmp rc=0
+  have_v=$(kv_get "$ENV_FILE" POLVO_SANDCRAB_VERSION)
+  have_sha=$(kv_get "$ENV_FILE" POLVO_SANDCRAB_SHA256)
+  if sb_owned && [ -x "$SC_BIN" ] && [ -x "$SC_LIB/crabd" ] && [ -n "$have_sha" ]; then
+    [ "$have_sha" != "$SC_WANT_SHA" ] || return 0
+    if version_newer "$have_v" "$SC_WANT_VERSION"; then
+      say "Sandcrab $have_v stays: this release pins $SC_WANT_VERSION, and polvo never downgrades Sandcrab"
+      return 0
+    fi
+  fi
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/polvo-sandcrab.XXXXXX") || sb_fail "no temporary folder for the Sandcrab archive" || return 1
+  sb_archive_in "$tmp" || rc=$?
+  rm -rf -- "$tmp"
+  return "$rc"
+}
+sb_archive_in() {
+  local tmp=$1 url top want
+  url=$SC_RELEASES/v$SC_WANT_VERSION/$SC_WANT_ARCHIVE
+  say "downloading Sandcrab $SC_WANT_VERSION: $url"
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp/$SC_WANT_ARCHIVE" "$url" ||
+    sb_fail "the Sandcrab archive could not be downloaded from $url" || return 1
+  [ "$(sha256_of "$tmp/$SC_WANT_ARCHIVE")" = "$SC_WANT_SHA" ] ||
+    sb_fail "the Sandcrab archive does not match the sha256 this release pins; not installed" || return 1
+  mkdir "$tmp/x"
+  tar -xzf "$tmp/$SC_WANT_ARCHIVE" --no-same-owner -C "$tmp/x" ||
+    sb_fail "the Sandcrab archive could not be unpacked" || return 1
+  top=$tmp/x/${SC_WANT_ARCHIVE%.tar.gz}
+  [ -f "$top/sandcrab" ] && [ -f "$top/crabd" ] && [ -f "$top/crabd.sha256" ] ||
+    sb_fail "the Sandcrab archive has no sandcrab, crabd and crabd.sha256 in ${SC_WANT_ARCHIVE%.tar.gz}/; not installed" || return 1
+  want=$(awk '$2 == "crabd" || $2 == "*crabd" { print $1; exit }' "$top/crabd.sha256")
+  [ -n "$want" ] && [ "$want" = "$(sha256_of "$top/crabd")" ] ||
+    sb_fail "crabd does not match the crabd.sha256 inside the Sandcrab archive; not installed" || return 1
+  # Recorded first: from here the binaries are polvo's, whatever happens next.
+  kv_set "$ENV_FILE" POLVO_SANDCRAB_OWNED 1
+  mkdir -p "$(dirname "$SC_BIN")" "$SC_LIB"
+  chmod 0755 "$SC_LIB"
+  put_file "$top/sandcrab" "$SC_BIN" 0755 && put_file "$top/crabd" "$SC_LIB/crabd" 0755 ||
+    sb_fail "sandcrab and crabd could not be installed into $(dirname "$SC_BIN") and $SC_LIB" || return 1
+  kv_set "$ENV_FILE" POLVO_SANDCRAB_VERSION "$SC_WANT_VERSION"
+  kv_set "$ENV_FILE" POLVO_SANDCRAB_SHA256 "$SC_WANT_SHA"
+  say "installed Sandcrab $SC_WANT_VERSION (sandcrab, crabd)"
+  SB_CHANGED=1
+}
+
+# mount_roots <server.toml>: "<path> <mode>" for each [[mount_roots]].
+mount_roots() {
+  awk '
+    /^\[\[mount_roots\]\]/ { inside = 1; n++; next }
+    /^\[/ { inside = 0 }
+    inside && /^path[[:space:]]*=/ { v = $0; sub(/^[^"]*"/, "", v); sub(/".*$/, "", v); p[n] = v }
+    inside && /^mode[[:space:]]*=/ { v = $0; sub(/^[^"]*"/, "", v); sub(/".*$/, "", v); m[n] = v }
+    END { for (i = 1; i <= n; i++) print p[i], m[i] }
+  ' "$1"
+}
+
+# 2 and 3. The configuration, from the release's files in sandcrab/: server.toml, the unit and its
+# drop-in, after the data folders the drop-in names are found (the unit does not start without
+# them); the scratch root and the state folder.
+sb_config() {
+  local src=$DIR/sandcrab f p
+  for f in $SANDCRAB_ASSETS; do
+    [ -f "$src/$f" ] || sb_fail "$src/$f is missing (run install.sh again to repair the install)" || return 1
+  done
+  while read -r p _; do
+    [ "$p" != /srv/sandcrab-scratch ] || continue
+    [ -d "$HOST_ROOT$p" ] ||
+      sb_fail "$p is missing: Polvo has not started on its host folders yet (polvo start)" || return 1
+  done < <(mount_roots "$src/sandcrab-server.toml")
+  mkdir -p "$SC_ETC/templates/polvo" "$(dirname "$SC_DROPIN")" ||
+    sb_fail "$SC_ETC and $(dirname "$SC_DROPIN") could not be made (as root: sudo polvo sandbox on)" || return 1
+  chmod 0755 "$SC_ETC" "$SC_ETC/templates" "$SC_ETC/templates/polvo" "$(dirname "$SC_DROPIN")"
+  put_file "$src/sandcrab-server.toml" "$SC_ETC/server.toml" 0644 || sb_fail "$SC_ETC/server.toml could not be written" || return 1
+  [ "$PUT" -eq 0 ] || SB_CHANGED=1
+  put_file "$src/sandcrab-server.service" "$SC_UNIT" 0644 || sb_fail "$SC_UNIT could not be written" || return 1
+  [ "$PUT" -eq 0 ] || SB_CHANGED=1 SB_RELOAD=1
+  put_file "$src/sandcrab-polvo.conf" "$SC_DROPIN" 0644 || sb_fail "$SC_DROPIN could not be written" || return 1
+  [ "$PUT" -eq 0 ] || SB_CHANGED=1 SB_RELOAD=1
+  mkdir -p "$SC_SCRATCH" "$SC_HOME" || sb_fail "$SC_SCRATCH or $SC_HOME could not be made" || return 1
+  chown "$POLVO_SANDBOX_UID:$POLVO_SANDBOX_UID" "$SC_SCRATCH" || sb_fail "$SC_SCRATCH could not be given to uid $POLVO_SANDBOX_UID" || return 1
+  chmod 0711 "$SC_SCRATCH"
+  chmod 0700 "$SC_HOME"
+}
+
+# bump <x.y.z>: x.y.(z+1).
+bump() {
+  local v=${1%%-*}
+  case $v in
+    *.*.*) ;;
+    *) v=$v.0.0 ;;
+  esac
+  printf '%s.%s' "${v%.*}" "$((${v##*.} + 1))"
+}
+
+# 4. The template: the release's image, pulled by digest, written into the template with its
+# version raised whenever the file changes (pins are kept per version, so the image before keeps
+# its pin), then pinned. The digest in use goes into .env.
+sb_template() {
+  local ref=$SB_IMAGE@$SB_DIGEST src=$DIR/sandcrab/sandcrab-template.toml cur_v ship_v v out tmp old
+  if ! rt image inspect "$ref" >/dev/null 2>&1; then
+    say "pulling the sandbox template image $ref"
+    out=$(rt pull "$ref" 2>&1) || sb_fail "the template image $ref could not be pulled: $(first_line "$out")" || return 1
+  fi
+  [ "$(grep -c '^image = "@IMAGE@"$' "$src")" = 1 ] || sb_fail "$src has no single image = \"@IMAGE@\" line" || return 1
+  ship_v=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$src" | head -n 1)
+  [[ $ship_v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || sb_fail "$src has no version = \"x.y.z\" line" || return 1
+  cur_v=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SC_TEMPLATE" 2>/dev/null || true)
+  [[ $cur_v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || cur_v=""
+  v=${cur_v:-$ship_v}
+  tmp=$SC_TEMPLATE.polvo-render.$$
+  sed -e "s|^image = \"@IMAGE@\"$|image = \"$ref\"|" -e "s|^version = \".*\"$|version = \"$v\"|" "$src" >"$tmp"
+  if [ -n "$cur_v" ] && ! cmp -s "$tmp" "$SC_TEMPLATE"; then
+    v=$(bump "$cur_v")
+    ! version_newer "$ship_v" "$v" || v=$ship_v
+    sed -e "s|^image = \"@IMAGE@\"$|image = \"$ref\"|" -e "s|^version = \".*\"$|version = \"$v\"|" "$src" >"$tmp"
+  fi
+  put_file "$tmp" "$SC_TEMPLATE" 0644 || {
+    rm -f -- "$tmp"
+    sb_fail "$SC_TEMPLATE could not be written"
+    return 1
+  }
+  rm -f -- "$tmp"
+  if [ "$PUT" -eq 1 ]; then
+    say "template polvo $v: $ref"
+    SB_CHANGED=1
+    sb_pin || return 1
+  fi
+  old=$(kv_get "$ENV_FILE" POLVO_SANDBOX_DIGEST)
+  if [ "$old" != "$SB_DIGEST" ]; then
+    [ -z "$old" ] || kv_set "$ENV_FILE" POLVO_PREVIOUS_SANDBOX_DIGEST "$old"
+    kv_set "$ENV_FILE" POLVO_SANDBOX_DIGEST "$SB_DIGEST"
+  fi
+  [ "$(kv_get "$ENV_FILE" POLVO_SANDBOX_IMAGE)" = "$SB_IMAGE" ] || kv_set "$ENV_FILE" POLVO_SANDBOX_IMAGE "$SB_IMAGE"
+}
+
+# Pins the template for the service: SANDCRAB_HOME, as the unit sets it (the pins follow it).
+sb_pin() {
+  local out
+  SB_PINNED=1
+  out=$(SANDCRAB_HOME=$SC_HOME "$SC_BIN" --templates-dir "$SC_ETC/templates" template pin polvo 2>&1) ||
+    sb_fail "sandcrab template pin polvo failed: $(first_line "$out")" || return 1
+}
+
+# doctor_checks: "<name>\t<status>\t<detail>" for each object of the JSON on stdin that has string
+# keys name and status (`sandcrab --json doctor` prints {"ok", "checks": [{name, status, detail}]}).
+# A small reader of JSON strings and braces, for hosts with no jq.
+doctor_checks() {
+  awk '
+    { s = s $0 "\n" }
+    END {
+      n = length(s); d = 0; isval = 0; key = ""; last = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\"") {
+          t = ""
+          for (i++; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (c == "\\") {
+              i++; e = substr(s, i, 1)
+              if (e == "n" || e == "t" || e == "r") t = t " "
+              else if (e == "u") { t = t "?"; i += 4 }
+              else t = t e
+              continue
+            }
+            if (c == "\"") break
+            if (c == "\t") c = " "
+            t = t c
+          }
+          if (isval) { if (key == "name") nm[d] = t; else if (key == "status") st[d] = t; else if (key == "detail") dt[d] = t; isval = 0 }
+          else last = t
+        } else if (c == ":") { key = last; isval = 1 }
+        else if (c == "{") { d++; nm[d] = ""; st[d] = ""; dt[d] = ""; isval = 0 }
+        else if (c == "}") { if (d > 0 && nm[d] != "" && st[d] != "") print nm[d] "\t" st[d] "\t" dt[d]; d--; isval = 0 }
+        else if (c == "," || c == "[" || c == "]") isval = 0
+      }
+    }
+  '
+}
+
+# 5a. The doctor, with the service's environment. Its exit code is not the gate (an unpinned
+# template is only a warning, yet the server refuses every spawn from it): each line polvo needs
+# must say ok. Fails with the first that does not.
+sb_doctor() {
+  local out checks name p line st
+  out=$(SANDCRAB_HOME=$SC_HOME SANDCRAB_CRABD=$SC_LIB/crabd "$SC_BIN" --json doctor --server-config "$SC_ETC/server.toml" 2>&1) || true
+  checks=$(printf '%s\n' "$out" | doctor_checks)
+  [ -n "$checks" ] || sb_fail "sandcrab doctor reported no checks: $(first_line "$out")" || return 1
+  for name in crabd docker template:polvo server:config server:allow_uids \
+    $(while read -r p _; do printf 'server:mount_root:%s\n' "$p"; done < <(mount_roots "$SC_ETC/server.toml")) \
+    server:backend server:template:polvo; do
+    line=$(printf '%s\n' "$checks" | awk -F '\t' -v n="$name" '$1 == n && !f { print; f = 1 }')
+    [ -n "$line" ] || sb_fail "sandcrab doctor did not report $name" || return 1
+    st=$(printf '%s' "$line" | cut -f2)
+    [ "$st" = ok ] || sb_fail "sandcrab doctor: $name is $st ($(printf '%s' "$line" | cut -f3))" || return 1
+  done
+}
+
+# 5b. The service: daemon-reload after a unit change; started (and enabled) when it is not
+# running, restarted when something it reads changed; then its socket within SB_WAIT seconds.
+sb_service() {
+  local out i=0
+  if [ "$SB_RELOAD" -eq 1 ]; then
+    out=$(systemctl daemon-reload 2>&1) || sb_fail "systemctl daemon-reload failed: $(first_line "$out")" || return 1
+  fi
+  if ! systemctl is-active --quiet sandcrab-server; then
+    say "starting sandcrab-server"
+    SB_STARTED=1
+    out=$(systemctl enable --now sandcrab-server 2>&1) ||
+      sb_fail "systemctl enable --now sandcrab-server failed: $(first_line "$out")" || return 1
+  else
+    if ! systemctl is-enabled --quiet sandcrab-server; then
+      systemctl enable sandcrab-server >/dev/null 2>&1 || warn "sandcrab-server could not be enabled: it will not start at boot (systemctl enable sandcrab-server)"
+    fi
+    if [ "$SB_CHANGED" -eq 1 ]; then
+      say "restarting sandcrab-server (its sandboxes end)"
+      out=$(systemctl restart sandcrab-server 2>&1) ||
+        sb_fail "systemctl restart sandcrab-server failed: $(first_line "$out")" || return 1
+    fi
+  fi
+  while [ ! -e "$SC_RUN/server.sock" ]; do
+    [ "$i" -lt "$SB_WAIT" ] ||
+      sb_fail "sandcrab-server did not make its socket $SC_SOCKET_SHOWN within $SB_WAIT s (journalctl -u sandcrab-server)" || return 1
+    sleep 1
+    i=$((i + 1))
+  done
+}
+
+# Everything Sandcrab needs on the host, in the design's order, for this release's pins. Leaves polvo
+# alone. Fails with SB_WHY.
+sandcrab_converge() {
+  SB_WHY="" SB_CHANGED=0 SB_RELOAD=0 SB_STARTED=0 SB_PINNED=0
+  sb_archive || return 1
+  sb_config || return 1
+  sb_template || return 1
+  if ! sb_doctor; then
+    # A pin lost or never made shows here first: pin once, then the doctor must agree.
+    [ "$SB_PINNED" -eq 0 ] || return 1
+    sb_pin || return 1
+    SB_CHANGED=1
+    sb_doctor || return 1
+  fi
+  sb_service
+}
+
+# Undoes the service start of this run, when the run started it; the files stay.
+sb_unstart() {
+  [ "$SB_STARTED" -eq 1 ] || return 0
+  systemctl disable --now sandcrab-server >/dev/null 2>&1 || warn "sandcrab-server could not be stopped: systemctl disable --now sandcrab-server"
+}
+
+# polvo verify, which must pass and name the Sandcrab server as reachable with its self-test passed.
+sb_verify_sandcrab() {
+  local out rc=0 bad
+  out=$(cmd_verify 2>&1) || rc=$?
+  printf '%s\n' "$out"
+  case $out in
+    *"Sandcrab: reachable, self-test passed"*) [ "$rc" -ne 0 ] || return 0 ;;
+  esac
+  bad=$(printf '%s\n' "$out" | awk '/FAIL|NOT / { sub(/^[[:space:]]+/, ""); print; exit }')
+  sb_fail "polvo verify did not pass with the sandbox: ${bad:-it exited $rc}"
+}
+
+# sb_fall_back <head> <isolation now>: back to users. When polvo ran with the sandbox it is
+# switched, restarted and verified; then the one sentence. Exit 11, or 1 when users fails too.
+sb_fall_back() {
+  local why=${SB_WHY%.}
+  sb_unstart
+  if [ "$2" = sandcrab ]; then
+    kv_set "$ENV_FILE" POLVO_ISOLATION users
+    if ! (cmd_restart) || ! cmd_verify; then
+      printf '%s: %s. Polvo did not come back on users isolation either: polvo logs workspace; polvo doctor\n' "$1" "$why"
+      exit 1
+    fi
+  fi
+  printf '%s: %s. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on\n' "$1" "$why"
+  exit 11
+}
+
+cmd_sandbox_check() {
+  local why
+  if why=$(sb_why_not); then
+    printf '%s%s\n' "$why" "$SB_TAIL"
+    exit 10
+  fi
+  echo "Sandboxes are supported on this server: each agent run can start in a Sandcrab sandbox of its own."
+}
+
+cmd_sandbox_on() {
+  local yes=0 why answer was
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes | -y) yes=1 ;;
+      *) die "usage: polvo sandbox on [--yes]" ;;
+    esac
+    shift
+  done
+  if why=$(sb_why_not); then
+    printf '%s%s\n' "$why" "$SB_TAIL"
+    exit 10
+  fi
+  [ "$SAME_PATH" -eq 1 ] ||
+    die "the sandbox needs polvo's data in host folders ($SAME_PATH_DATA, $SAME_PATH_HARNESS: a server install, compose.sandcrab.yaml); this install keeps it in volumes. Nothing changed"
+  sb_load_pins || die "$SB_WHY. Nothing changed"
+  if [ "$yes" -eq 0 ] && ! { sb_owned && [ -x "$SC_BIN" ]; }; then
+    tty_ok || die "turning the sandbox on installs Sandcrab $SC_WANT_VERSION as a root service: give --yes, or run it in a terminal to confirm. Nothing changed"
+    printf 'Install Sandcrab %s (/usr/local/bin/sandcrab, /etc/sandcrab, /var/lib/sandcrab, /srv/sandcrab-scratch, the systemd service sandcrab-server) and run each agent run in a sandbox of its own? [Y/n] ' "$SC_WANT_VERSION" >&2
+    read -r answer <"$TTY" || answer=""
+    case $answer in "" | y | Y | yes) ;; *) die "cancelled; nothing changed" ;; esac
+  fi
+  ensure_runtime
+  take_lock
+  require_own
+  was=$(sb_isolation)
+  [ "$was" = sandcrab ] || was=users
+  say "turning the sandbox on: Sandcrab $SC_WANT_VERSION, template $SB_IMAGE@$SB_DIGEST"
+  sandcrab_converge || sb_fall_back "The sandbox could not be turned on" "$was"
+  if [ "$was" != sandcrab ] || [ "$SB_CHANGED" -eq 1 ]; then
+    kv_set "$ENV_FILE" POLVO_ISOLATION sandcrab
+    if ! (cmd_restart); then
+      SB_WHY="Polvo did not start with the sandbox (polvo logs workspace)"
+      sb_fall_back "The sandbox could not be turned on" sandcrab
+    fi
+  fi
+  sb_verify_sandcrab || sb_fall_back "The sandbox could not be turned on" sandcrab
+  say "the sandbox is on: each agent run starts in a Sandcrab sandbox of its own"
+}
+
+cmd_sandbox_off() {
+  [ $# -eq 0 ] || die "usage: polvo sandbox off"
+  ensure_runtime
+  take_lock
+  require_own
+  kv_set "$ENV_FILE" POLVO_ISOLATION users
+  cmd_restart
+  verify_or_stop "turning the sandbox off"
+  say "the sandbox is off: each agent run uses its own user inside polvo's container. sandcrab-server stays installed (sudo polvo sandbox on turns it on again)"
+}
+
+cmd_sandbox_repin() {
+  [ $# -eq 0 ] || die "usage: polvo sandbox repin"
+  if [ "$(sb_isolation)" != sandcrab ]; then
+    say "the sandbox is off; nothing to re-pin (sudo polvo sandbox on turns it on)"
+    return 0
+  fi
+  sb_load_pins || die "$SB_WHY. Nothing changed"
+  ensure_runtime
+  take_lock
+  require_own
+  say "stopping polvo to bring the sandbox to this release's pins"
+  dc stop || warn "polvo could not be stopped; runs in flight may be cut short"
+  sandcrab_converge || sb_fall_back "The sandbox could not be re-pinned" sandcrab
+  if ! (cmd_restart); then
+    SB_WHY="Polvo did not start with the sandbox (polvo logs workspace)"
+    sb_fall_back "The sandbox could not be re-pinned" sandcrab
+  fi
+  sb_verify_sandcrab || sb_fall_back "The sandbox could not be re-pinned" sandcrab
+  say "the sandbox is on this release's pins: template $SB_IMAGE@$SB_DIGEST"
+}
+
+cmd_sandbox_status() {
+  local state=off supported=yes sc=none tpl=none d
+  [ $# -eq 0 ] || die "usage: polvo sandbox status"
+  [ "$(sb_isolation)" != sandcrab ] || state=on
+  if sb_why_not >/dev/null; then supported=no; fi
+  if sb_owned && [ -n "$(kv_get "$ENV_FILE" POLVO_SANDCRAB_VERSION)" ]; then sc=$(kv_get "$ENV_FILE" POLVO_SANDCRAB_VERSION); fi
+  d=$(sed -n 's/^image = ".*@\(sha256:[0-9a-f]\{64\}\)"$/\1/p' "$SC_TEMPLATE" 2>/dev/null || true)
+  d=${d%%[[:space:]]*}
+  [ -z "$d" ] || tpl=$d
+  printf 'state=%s supported=%s sandcrab=%s template=%s\n' "$state" "$supported" "$sc" "$tpl"
+}
+
+# polvo uninstall: the Sandcrab service and its files go only when polvo installed them, by the
+# runbook's steps (deploy/sandcrab/README.md, "Uninstall"); polvo's data and the template image
+# stay. A Sandcrab polvo did not install is left alone.
+sb_uninstall() {
+  local p
+  if ! sb_owned; then
+    for p in "$SC_BIN" "$SC_UNIT"; do
+      if [ -e "$p" ]; then
+        say "Sandcrab on this server was not installed by polvo; it is left alone"
+        return 0
+      fi
+    done
+    return 0
+  fi
+  if [ "$(id -u)" != 0 ]; then
+    warn "polvo installed Sandcrab here, and only root can remove it: sudo polvo uninstall"
+    return 0
+  fi
+  say "removing Sandcrab, which polvo installed: the service sandcrab-server and its files"
+  systemctl disable --now sandcrab-server >/dev/null 2>&1 || warn "sandcrab-server could not be stopped (systemctl disable --now sandcrab-server)"
+  rm -rf -- "$SC_UNIT" "$SC_UNIT.d"
+  systemctl daemon-reload >/dev/null 2>&1 || warn "systemctl daemon-reload failed"
+  rm -rf -- "$SC_ETC" "$SC_HOME" "$SC_RUN" "$SC_BIN" "$SC_LIB" "$SC_SCRATCH"
+  kv_set "$ENV_FILE" POLVO_ISOLATION users
+  for p in POLVO_SANDCRAB_OWNED POLVO_SANDCRAB_VERSION POLVO_SANDCRAB_SHA256; do kv_set "$ENV_FILE" "$p" ""; done
+  say "Sandcrab removed; polvo's settings say users isolation (the template image stays in Docker)"
+}
+
+cmd_sandbox() {
+  local sub=${1:-}
+  [ $# -eq 0 ] || shift
+  case $sub in
+    check) cmd_sandbox_check ;;
+    on) cmd_sandbox_on "$@" ;;
+    off) cmd_sandbox_off "$@" ;;
+    repin) cmd_sandbox_repin "$@" ;;
+    status) cmd_sandbox_status "$@" ;;
+    *) die "usage: polvo sandbox check|on [--yes]|off|repin|status" ;;
+  esac
+}
+
 usage() {
   sed -n '2,/^#   polvo uninstall/p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
@@ -801,6 +1421,7 @@ case $cmd in
   backup) cmd_backup "$@" ;;
   restore) cmd_restore "$@" ;;
   uninstall) cmd_uninstall "$@" ;;
+  sandbox) cmd_sandbox "$@" ;;
   -h | --help | help | "") usage ;;
   *) die "unknown command $cmd (polvo help)" ;;
 esac
