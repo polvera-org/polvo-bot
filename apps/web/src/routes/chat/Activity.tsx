@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 
 import { useRunEgress } from "../../api";
 import { connectsWords, hostPort, networkSummary, refusalWords } from "../../lib/work";
+import { useChatEnv } from "./env";
 import {
   activityOf,
   costLine,
@@ -106,52 +107,70 @@ function AboutRun({ notes }: { notes: readonly RunNote[] }) {
  * its place ("Queued, 2 ahead"). When it is over, the receipt: "✓ Worked 1 min · 14:02". The
  * receipt opens what the run took (rounds, cost, where its network went). Last on the line, when the
  * run said what it may do: the "About this run" mark, in the same place while the run goes and after.
+ *
+ * For a screen reader the running run has one live line, unseen: what it does now ("Thinking…",
+ * "Needs your OK", "Waiting for" a helper, its place in the queue). It is there for the whole
+ * run, so each change is read once; it holds words only, never a running time.
  */
 export function TurnFoot({ run }: { run: RunView }) {
+  const env = useChatEnv();
   const [open, setOpen] = useState(false);
   const id = useId();
   const running = isRunning(run);
   const done = running ? null : workLine(run);
   const at = running ? null : (run.finishedAt ?? run.startedAt);
-  const queued = run.status === "queued" ? activityOf(run)?.label : undefined;
-  if (!done && !at && !queued && run.about.length === 0) return null;
+  const now = running ? activityOf(run, (agentId) => env.lookOf(agentId).name) : null;
+  const queued = run.status === "queued" ? now?.label : undefined;
+  const live = running ? (
+    <span className="chat-sr" role="status" aria-live="polite">
+      {now?.label}
+    </span>
+  ) : null;
+  const foot = Boolean(done || at || queued || run.about.length > 0);
+  // One shape whatever shows, so the live line is never remounted (queued → running) and missed.
   return (
-    <div className="turn-foot">
-      <div className="turn-foot__line">
-        {queued ? (
-          <p className="turn-foot__queue" role="status" data-testid="queue-line">
-            <TypingDots label="" />
-            <span>{queued}</span>
-          </p>
-        ) : null}
-        {done ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="turn-receipt chat-plain"
-            aria-expanded={open}
-            aria-controls={open ? id : undefined}
-            data-testid="work-line"
-            onClick={() => setOpen((v) => !v)}
-          >
-            {run.status === "succeeded" ? <Icon icon={CheckIcon} size={14} /> : null}
-            <span className="turn-receipt__label">{done}</span>
-            <span className="chat-sr">. What it took</span>
-          </Button>
-        ) : null}
-        {done && at ? (
-          <span className="turn-foot__dot" aria-hidden="true">
-            ·
-          </span>
-        ) : null}
-        {at ? (
-          <time className="turn-foot__time" dateTime={at}>
-            {clock(at)}
-          </time>
-        ) : null}
-        {run.about.length > 0 ? <AboutRun notes={run.about} /> : null}
-      </div>
-      {open && done ? <RunFacts run={run} id={id} /> : null}
-    </div>
+    <>
+      {live}
+      {foot ? (
+        <div className="turn-foot">
+          <div className="turn-foot__line">
+            {queued ? (
+              // The live line above says it; this is the same words to see.
+              <p className="turn-foot__queue" aria-hidden="true" data-testid="queue-line">
+                <TypingDots label="" />
+                <span>{queued}</span>
+              </p>
+            ) : null}
+            {done ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="turn-receipt chat-plain"
+                aria-expanded={open}
+                aria-controls={open ? id : undefined}
+                data-testid="work-line"
+                onClick={() => setOpen((v) => !v)}
+              >
+                {run.status === "succeeded" ? <Icon icon={CheckIcon} size={14} /> : null}
+                <span className="turn-receipt__label">{done}</span>
+                <span className="chat-sr">. What it took</span>
+              </Button>
+            ) : null}
+            {done && at ? (
+              <span className="turn-foot__dot" aria-hidden="true">
+                ·
+              </span>
+            ) : null}
+            {at ? (
+              <time className="turn-foot__time" dateTime={at}>
+                {clock(at)}
+              </time>
+            ) : null}
+            {run.about.length > 0 ? <AboutRun notes={run.about} /> : null}
+          </div>
+          {open && done ? <RunFacts run={run} id={id} /> : null}
+        </div>
+      ) : null}
+    </>
   );
 }

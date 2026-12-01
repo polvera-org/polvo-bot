@@ -156,7 +156,10 @@ worded by its tool's name, as it always was.
   "Getting ready…"). When the run ends, the receipt: "✓ Worked 11s · 00:56" ("Stopped after …" or
   "Ended by a restart after …" for a run that was cancelled; the check only when it succeeded). It
   opens what the run took (how long, how many rounds, what it cost) and where its network went. The
-  "About this run" mark stays last on the line.
+  "About this run" mark stays last on the line. For a screen reader, a running run keeps one
+  unseen live line (polite) at its foot with what it does now ("Thinking…", "Needs your OK",
+  "Waiting for" its helper, its place in the queue), read once per change, never with
+  a running time. The visible queue line is hidden from it, so the place is not read twice.
 - **A helper's run**, opened from its hand-off line, has the same rows.
 
 The message box's last button is Stop for as long as anything runs and the box is empty.

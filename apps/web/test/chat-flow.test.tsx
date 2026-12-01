@@ -52,6 +52,11 @@ describe("a thread on the mock", () => {
     expect(before[0]).toHaveAttribute("data-state", "done");
     expect(within(live).queryByTestId("activity")).toBeNull();
     expect(within(live).queryByTestId("work-line")).toBeNull();
+    // No line to see, but a screen reader is told the run stopped for the owner.
+    const status = within(live).getByRole("status");
+    expect(status).toHaveTextContent("Needs your OK");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).toHaveClass("chat-sr");
     // The row sits between the two things the agent said, in order.
     const order = [...live.querySelectorAll('[data-testid="reply"], [data-testid="tool-row"]')];
     expect(order.map((el) => el.getAttribute("data-testid"))).toEqual(["reply", "tool-row", "reply"]);

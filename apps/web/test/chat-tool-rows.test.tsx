@@ -206,7 +206,9 @@ describe("a turn in order", () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <Rows view={running} />
-        <TurnFoot run={running} />
+        <ChatEnvContext.Provider value={env}>
+          <TurnFoot run={running} />
+        </ChatEnvContext.Provider>
       </QueryClientProvider>,
     );
     const row = screen.getByTestId("tool-row");
@@ -216,16 +218,27 @@ describe("a turn in order", () => {
     expect(screen.queryByTestId("activity")).toBeNull();
     expect(screen.queryByTestId("work-line")).toBeNull();
     expect(screen.queryByTestId("queue-line")).toBeNull();
+    // A screen reader still hears what it does, once per change, not with every tick of the time.
+    const status = screen.getByRole("status");
+    expect(status).toHaveClass("chat-sr");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status.textContent).toBe(running.steps[0]!.summary);
+    expect(status.textContent).not.toMatch(/\d:\d\d/);
   });
 
   it("says its place while it waits for a slot, with no row to say it yet", () => {
     const queued = reduce([ev(1, { type: "run.status", status: "queued" }), ev(2, { type: "run.queue", ahead: 2 })]);
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <TurnFoot run={queued} />
+        <ChatEnvContext.Provider value={env}>
+          <TurnFoot run={queued} />
+        </ChatEnvContext.Provider>
       </QueryClientProvider>,
     );
+    // Said once: one status region, the visible line beside it is not read twice.
     expect(screen.getByRole("status")).toHaveTextContent("Queued, 2 ahead");
+    expect(screen.getByTestId("queue-line")).toHaveTextContent("Queued, 2 ahead");
+    expect(screen.getByTestId("queue-line")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("opens and closes a row from the keyboard", async () => {
