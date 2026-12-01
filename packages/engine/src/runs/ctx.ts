@@ -159,6 +159,8 @@ export const MAX_SUMMARY = 8000;
  * the stored row. The report's `summary` is its first `MAX_SUMMARY` characters.
  */
 export const MAX_ANSWER = 200_000;
+/** A run's error as stored and shown, cut after it is redacted. */
+export const MAX_ERROR = 1000;
 
 /** A run's estimator: its models, with the harness's estimate factor (`Harness.billing`). */
 export const estimatorOf = (

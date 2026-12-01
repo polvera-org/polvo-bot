@@ -2,7 +2,6 @@
 // harness played to its end. A run that resumes the session's conversation and fails before it
 // said or did anything starts over once, as a fresh conversation that carries the record of the
 // turns (`freshRetryAllowed`).
-import { clip } from "@polvo/base";
 import { harnessEventSchema } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { Grants, Harness, RunHandle, RunRequest } from "@polvo/kernel";
@@ -435,17 +434,16 @@ export function createExecuteOps(
       return c.ops.end(a, {
         state: "failed",
         endReason: "error",
-        error: clip(a.resultText || "The harness reported a failure.", 1000),
+        error: a.resultText || "The harness reported a failure.",
       });
     const tail = exit.stderrTail.trim().split("\n").slice(-3).join(" ");
+    // Whole here: `finalize` redacts the error, then cuts it to `MAX_ERROR`.
     c.ops.end(a, {
       state: "failed",
       endReason: "error",
-      error: clip(
+      error:
         a.fatal ??
-          `The harness ended without a result (exit ${exit.code ?? exit.signal ?? "unknown"}).${tail ? ` ${tail}` : ""}`,
-        1000,
-      ),
+        `The harness ended without a result (exit ${exit.code ?? exit.signal ?? "unknown"}).${tail ? ` ${tail}` : ""}`,
     });
   }
 

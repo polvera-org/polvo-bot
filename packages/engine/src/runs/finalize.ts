@@ -23,7 +23,7 @@ import type { CheckoutRef } from "@polvo/workspaces";
 import { firstLine, raceTimeout } from "../core/util.js";
 import { WorkWatcherService } from "../work/watcher.js";
 import { adoptAtRunEnd, commitsAtRunEnd } from "./computer.js";
-import { MAX_ANSWER, MAX_SUMMARY, outcomeOf } from "./ctx.js";
+import { MAX_ANSWER, MAX_ERROR, MAX_SUMMARY, outcomeOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 import { recordRunMemory } from "./memory.js";
 import { removeRunDir } from "./run-dir.js";
@@ -229,7 +229,7 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
     const summary = clip(answer, MAX_SUMMARY);
     // The row keeps the whole answer beside the summary only when the summary is clipped from it.
     const clipped = summary !== answer;
-    const error = e.error ? redactor.redact(e.error) : undefined;
+    const error = e.error ? clip(redactor.redact(e.error), MAX_ERROR) : undefined;
     const report: FinalReport = redactor.redactJson({
       state: e.state,
       endReason: e.endReason,

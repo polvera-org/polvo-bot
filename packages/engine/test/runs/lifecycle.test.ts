@@ -150,6 +150,21 @@ describe.skipIf(!reachable)("runs", () => {
     expect(events.some((e) => e.type === "error")).toBe(true);
   });
 
+  it("redacts a harness's failure whole before it cuts it to the stored error", async () => {
+    const agent = await t.agent();
+    // An obviously fake key across the 1000-character cut: cut first, `sk-fake-` would be kept.
+    const failure = `${"x".repeat(990)} sk-fake-not-a-real-key-0000 and more`;
+    fake.script([
+      { emit: { kind: "result", ok: false, text: failure, stopReason: "error", numTurns: 1, durationMs: 5 } },
+    ]);
+    const sent = await begin(t, agent.id);
+    expect((await t.done(sent.runId)).state).toBe("failed");
+    const run = await getRun(t.space, sent.runId);
+    expect(run?.errorMessage?.length).toBeLessThanOrEqual(1000);
+    expect(run?.errorMessage).not.toContain("sk-fake");
+    expect(status(await t.events(sent.runId))?.error).not.toContain("sk-fake");
+  });
+
   it("folds the agent's own commits back into uncommitted changes, under the lease", async () => {
     const workspace = await t.workspace();
     const agent = await t.agent({ defaultWorkspaceId: workspace.id });
