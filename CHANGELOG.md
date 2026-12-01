@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+### Install on a server, with a Sandcrab sandbox per agent run (#73)
+
+- **One command, as root on Linux**, installs Polvo as the server's service:
+  `curl -fsSL https://github.com/polvera-org/polvo-bot/releases/latest/download/install.sh | sudo bash`.
+  Three questions (the URL, the pages URL, the sandbox), one summary and one `Go ahead?`; with no
+  terminal, the defaults and the flags `--public-url`, `--pages-url` and `--sandbox`. The install
+  is `/opt/polvo`, the command is linked as `/usr/local/bin/polvo`, and the data is in the host
+  folders `/var/lib/polvo` and `/opt/polvo-harness`, on SQLite. Polvo still listens on
+  `127.0.0.1` only: the reverse proxy (Caddy, nginx) or Tailscale is yours to set up. It ends with
+  a warning until Polvo is claimed, the claim URL, the setup code (only to a terminal) and the
+  next steps. Web Push keys are made once when the URL is `https://`. A second run repairs,
+  applies a changed flag, or upgrades to a newer release. The guide: [docs/install.md](docs/install.md).
+  An install as yourself (`~/.polvo`) works as before; the server flags are refused there.
+- **`polvo sandbox check|on|off|repin|status`** on a server install: `on` installs Sandcrab at the
+  release's pin (the archive by sha256, the template image by digest), starts `sandcrab-server`,
+  switches Polvo to `POLVO_ISOLATION=sandcrab`, restarts it and checks it; any failure goes back to
+  `users` and says which step failed. The installer turns it on by default where the server
+  supports it: x86_64, glibc 2.39 or newer, systemd, rootful Docker, cgroup v2, about 4 GB of
+  memory or more (the line is 3.5 GiB as the kernel reports it). arm64 servers run `users`.
+  `polvo uninstall` removes a Sandcrab that Polvo installed, and no other.
+- **`polvo upgrade` with no version** takes the newest published release, pinned by the digest in
+  that release's `install.sh`. With the sandbox on, an upgrade or a rollback brings Sandcrab and
+  the template to the release's pins (Sandcrab is never downgraded). When that fails, the upgrade
+  still finishes, on `users`, with a warning and exit 0: check `polvo sandbox status`.
+- **The sandbox template image in each release**: `image.yml` builds the `base` stage for
+  `linux/amd64`, pushes `ghcr.io/polvera-org/polvo-isolation` by digest and tests it before the
+  release is drafted. A release's `install.sh` carries that digest and the Sandcrab pin
+  (`deploy/sandcrab/sandcrab.pin`: Sandcrab 0.1.0 and its archive's sha256), and the release
+  ships the four Sandcrab files (sixteen files in `SHA256SUMS`).
+- **Sandcrab 0.1.0**: the service files in [deploy/sandcrab](deploy/sandcrab/README.md) follow
+  Sandcrab's first release instead of a build from source, and the vendored SDK was checked to
+  match it (server API 1.0).
+- **Not published yet**, so the command fails until the first release with it. The server install
+  and `polvo sandbox` have run against stubs only, not on a real server yet.
+
 ### GitHub: input from outside the repository is not the owner's (#116)
 
 - **Comments in a review**: Wren reads only comments by the pull request's author, the bot
@@ -233,8 +268,8 @@
 - **Same path for Sandcrab**: `deploy/workspace/compose.sandcrab.yaml`, turned on by the
   `COMPOSE_FILE` line in `.env`, puts polvo's data and harness CLIs in host folders at
   `/var/lib/polvo` and `/opt/polvo-harness` instead of volumes; the move and the way back are in
-  [deploy/workspace](deploy/workspace/README.md#same-path-for-sandcrab). `install.sh` does not ship
-  the file yet: copy it by hand.
+  [deploy/workspace](deploy/workspace/README.md#same-path-for-sandcrab). `install.sh` ships the
+  file, and a server install runs on it from the start (above).
 - **The Sandcrab service** as a root systemd unit, its config and the `polvo` template:
   [deploy/sandcrab](deploy/sandcrab/README.md).
 - **Back to `users`** is one line in `.env` and a restart.
@@ -244,8 +279,8 @@
 - **New package** `@polvo/launcher-sandcrab`, the only one that imports the Sandcrab SDK (a lint
   rule holds it). The SDK is a vendored tarball, `vendor/sandcrab-pilot/`, with its SHA-256 and
   source commit. [packages/launcher-sandcrab](packages/launcher-sandcrab/README.md)
-- **Not tested**: a host reboot, Postgres with the same-path overlay, `install.sh` on a same-path
-  install. Found on the way, not caused by this: `polvo restore` of a SQLite backup fails on
+- **Not tested**: a host reboot, Postgres with the same-path overlay, the server install on a real
+  server. Found on the way, not caused by this: `polvo restore` of a SQLite backup fails on
   volumes and on host folders alike.
 
 ### Agent memory: MEMORY.md in context, a shared folder (new)
