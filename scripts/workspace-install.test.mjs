@@ -16,6 +16,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -35,7 +36,8 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 // ── Stubs ───────────────────────────────────────────────────────────────────────────────────
 
 const ENGINE = String.raw`#!/bin/bash
-# docker and podman. $S/mode: running | stopped | colima | podman
+# docker and podman. $S/mode: running | stopped | colima | podman | engine (Docker Engine on a
+# Linux server, #73)
 me=$(basename "$0")
 S=$STUB_STATE
 printf '%s %s\n' "$me" "$*" >>"$S/log"
@@ -43,7 +45,7 @@ printf '%s %s DOCKER_HOST=%s DOCKER_CONTEXT=%s CONTAINER_HOST=%s\n' "$me" "$1" "
 mode=$(cat "$S/mode" 2>/dev/null || echo running)
 reachable() {
   case $mode in
-    running) return 0 ;;
+    running | engine) return 0 ;;
     stopped) return 1 ;;
     colima) [ -f "$S/colima-up" ] && [ "${"${DOCKER_HOST-}"}" = "unix://$HOME/.colima/polvo/docker.sock" ] ;;
     podman) [ "${"${DOCKER_HOST-}${CONTAINER_HOST-}"}" != "" ] && [ -f "$S/podman-up" ] ;;
@@ -68,7 +70,9 @@ case $1 in
   machine) if [ -f "$S/podman-up" ]; then echo "running|$S/podman.sock"; else echo "stopped|$S/podman.sock"; fi; exit 0 ;;
   info)
     reachable || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+    case "$*" in *DockerRootDir*) echo /var/lib/docker; exit 0 ;; esac
     case $mode in
+      engine) echo "Ubuntu 24.04.1 LTS|vps|29.1.3|8217731072|4|[name=seccomp,profile=builtin name=cgroupns]" ;;
       colima) echo "Ubuntu 24.04.4 LTS|colima-polvo|29.0.0|4294967296|2|[name=seccomp,profile=builtin name=cgroupns]" ;;
       podman) if [ "$me" = podman ]; then echo "fedora|localhost|6.2.0|4294967296|2|false"; else echo "fedora|localhost|6.2.0|4294967296|2|[name=seccomp,profile=default]"; fi ;;
       *) echo "Docker Desktop|docker-desktop|29.1.3|8217731072|8|[name=seccomp,profile=builtin name=cgroupns]" ;;
@@ -195,6 +199,12 @@ case $1 in
     exit 0 ;;
   run)
     case "$*" in
+      *vapid-keys*)
+        # The image's polvo.mjs vapid-keys (a server install with an https URL, #73).
+        echo "POLVO_VAPID_PUBLIC_KEY=BStubPublicKeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        echo "POLVO_VAPID_PRIVATE_KEY=StubPrivateKeyBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        echo "POLVO_VAPID_SUBJECT=mailto:you@example.com"
+        exit 0 ;;
       *"-C /var/lib/polvo/tmp/db-backup."*)
         # What polvo db-backup leaves in the volume's tmp/, as tar streams it out.
         d="$S/sqlite-copy"; rm -rf "$d"; mkdir -p "$d/spaces"
@@ -227,7 +237,14 @@ while [ $# -gt 0 ]; do
 done
 case $url in
   */health) [ -f "$STUB_STATE/health-fail" ] && exit 7; exit 0 ;;
-  https://get.docker.com) printf '#!/bin/sh\necho "get-docker $*" >>"%s/getdocker.log"\n' "$STUB_STATE" >"$out"; exit 0 ;;
+  */api/setup) if [ -f "$STUB_STATE/claimed" ]; then echo '{"needed":false}'; else echo '{"needed":true}'; fi; exit 0 ;;
+  # A server install's reachability check (#73): any answer counts; $STUB_STATE/unreachable-<host> is none.
+  https://ghcr.io/ | https://example.test/ | https://github.com/)
+    h=$(printf '%s' "$url" | sed -e 's|^https://||' -e 's|/$||')
+    [ -f "$STUB_STATE/unreachable-$h" ] && { echo "curl: (6) Could not resolve host: $h" >&2; exit 6; }
+    exit 0 ;;
+  # The script, when it runs, "installs" Docker: the engine stub joins the PATH.
+  https://get.docker.com) printf '#!/bin/sh\necho "get-docker $*" >>"%s/getdocker.log"\nln -sf "$STUB_ENGINE" "$STUB_BIN/docker"\n' "$STUB_STATE" >"$out"; exit 0 ;;
   https://example.test/rel/*)
     f="$STUB_STATE/release/${"${url#https://example.test/rel/}"}"
     [ -f "$f" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
@@ -264,7 +281,7 @@ exit 0
   "xdg-open": `#!/bin/bash\nprintf 'xdg-open %s\\n' "$*" >>"$STUB_STATE/log"\n`,
   sudo: `#!/bin/bash\nprintf 'sudo %s\\n' "$*" >>"$STUB_STATE/log"\n`,
   uname: String.raw`#!/bin/bash
-case $1 in -s) cat "$STUB_STATE/os" 2>/dev/null || echo Darwin ;; -m) echo arm64 ;; *) echo Darwin ;; esac
+case $1 in -s) cat "$STUB_STATE/os" 2>/dev/null || echo Darwin ;; -m) cat "$STUB_STATE/arch" 2>/dev/null || echo arm64 ;; *) echo Darwin ;; esac
 `,
   sysctl: String.raw`#!/bin/bash
 case $2 in hw.memsize) echo 17179869184 ;; hw.ncpu) echo 8 ;; esac
@@ -1275,7 +1292,8 @@ test("m12: an answer file in POLVO_TTY is not consent outside the tests", () => 
   let r = run(w, ["--no-open"], { tty: "y\n", extraEnv: { POLVO_INSTALL_TEST: "" } });
   assert.equal(r.code, 3, r.all);
   assert.doesNotMatch(log(w), /^(curl|sudo)/m);
-  r = run(w, ["--no-open"], { tty: "y\n" });
+  // Two questions, two answers: install Docker, then run its script.
+  r = run(w, ["--no-open"], { tty: "y\ny\n" });
   assert.equal(r.code, 4, r.all);
   assert.match(log(w), /^sudo sh /m);
 });
@@ -2294,4 +2312,755 @@ test("uninstall: containers go, volumes stay; --delete-data --yes deletes exactl
   assert.match(r.all, /the database: every account/);
   for (const v of ["polvo-ws_data", "polvo-ws_pgdata", "polvo-ws_harness"])
     assert.match(log(w), new RegExp(`^docker volume rm ${v}$`, "m"));
+});
+
+// ── #73 S5: the server mode and its wizard ──────────────────────────────────────────────────
+// Root on Linux. Every server path is under a test folder (POLVO_SERVER_ROOT, honoured only with
+// POLVO_INSTALL_TEST=1). The installed `polvo` is a stand-in: `polvo sandbox on|off` is step S4's,
+// not built yet, and the real polvo's host-folder checks read the real /var/lib/polvo. So these
+// tests check what the installer does and in which order; the stand-in logs each call. It answers
+// as step S4's polvo does (feat/polvo-sandbox-command): `sandbox check` exit 0, or 10 with one
+// sentence; `sandbox on` exit 0, 10, 11 (the reason on its last line) or 1. The real polvo's
+// sandbox, against stubbed systemd and Sandcrab, is scripts/workspace-sandbox.test.mjs's.
+
+const POLVO_STANDIN = String.raw`#!/bin/bash
+# polvo, as the server-mode tests need it. $STUB_STATE files decide each outcome.
+S=$STUB_STATE
+d=$POLVO_HOME
+[ -n "$d" ] || d=$(cd "$(dirname "$0")/.." && pwd)
+printf 'polvo %s\n' "$*" >>"$S/log"
+[ -n "$POLVO_SANDBOX_ROOT" ] || { echo "POLVO_SANDBOX_ROOT not passed on" >&2; exit 98; }
+iso() { sed "s/^POLVO_ISOLATION=.*/POLVO_ISOLATION=$1/" "$d/.env" >"$d/.env.x" && mv "$d/.env.x" "$d/.env"; }
+case $1 in
+  pull)
+    if [ -f "$S/pull-interrupt" ]; then rm -f "$S/pull-interrupt"; kill -KILL "$(cat "$d/.polvo.lock/pid")"; exit 1; fi
+    [ -f "$S/pull-fail" ] && { echo "denied" >&2; exit 1; }
+    exit 0 ;;
+  verify) echo "ok  every wall"; exit 0 ;;
+  sandbox)
+    case $2 in
+      check)
+        # Its install folder: the installed one, or the temp one install.sh made for the check.
+        printf '%s\n' "$d" >"$S/check-home"
+        cp "$0" "$S/check-polvo"
+        rc=$(cat "$S/sandbox-check-rc" 2>/dev/null || echo 0)
+        if [ "$rc" = 0 ]; then echo "Sandboxes are supported on this server: each agent run can start in a Sandcrab sandbox of its own."; exit 0; fi
+        cat "$S/sandbox-check-out"; exit "$rc" ;;
+      on)
+        rc=$(cat "$S/sandbox-on-rc" 2>/dev/null || echo 0)
+        if [ "$rc" = 0 ]; then iso sandcrab; echo "Sandcrab: reachable, self-test passed (docker; /run/sandcrab-server/server.sock, template polvo)."; exit 0; fi
+        cat "$S/sandbox-on-out" 2>/dev/null
+        exit "$rc" ;;
+      off) iso users; exit 0 ;;
+    esac ;;
+esac
+exit 0
+`;
+
+/** A release of 0.1.0 built from a copy of this clone whose polvo is the stand-in. */
+function serverRelease(w) {
+  const root = releaseClone(w);
+  writeFileSync(path.join(root, "deploy/workspace/polvo"), POLVO_STANDIN, { mode: 0o755 });
+  const out = path.join(w.state, "release", "v0.1.0");
+  mkdirSync(path.dirname(out), { recursive: true });
+  const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, out], root);
+  assert.equal(r.status, 0, r.stderr);
+  return out;
+}
+
+const GiB = 1048576; // in kB, as /proc/meminfo and df -k count
+/**
+ * A Linux server, run as root, its paths under w.root. Defaults: x86_64, glibc 2.39, systemd,
+ * cgroup v2, 8 GiB of memory, 100 GB free, Docker Engine present, DNS of polvo.example.com and
+ * pages.polvo.example.com pointing at this server (198.51.100.7).
+ */
+function serverWorld({
+  arch = "x86_64",
+  glibc = "glibc 2.39",
+  memKb = 8 * GiB,
+  freeKb = 100 * GiB,
+  docker = true,
+  systemd = true,
+  cgroup2 = true,
+  dns = { "polvo.example.com": "198.51.100.7", "pages.polvo.example.com": "198.51.100.7" },
+} = {}) {
+  const w = world({ runtime: docker ? "docker" : "none", os: "Linux", mode: "engine" });
+  const root = path.join(w.base, "root");
+  for (const d of ["proc", "usr/local/bin", "var/lib", "opt"]) mkdirSync(path.join(root, d), { recursive: true });
+  writeFileSync(path.join(root, "proc/meminfo"), `MemTotal:       ${memKb} kB\nMemFree:  1 kB\n`);
+  if (systemd) mkdirSync(path.join(root, "run/systemd/system"), { recursive: true });
+  if (cgroup2) {
+    mkdirSync(path.join(root, "sys/fs/cgroup"), { recursive: true });
+    writeFileSync(path.join(root, "sys/fs/cgroup/cgroup.controllers"), "cpu memory pids\n");
+  }
+  writeFileSync(path.join(w.state, "arch"), arch);
+  writeFileSync(path.join(w.state, "glibc"), glibc);
+  writeFileSync(path.join(w.state, "df-kb"), String(freeKb));
+  writeFileSync(path.join(w.state, "addrs"), "198.51.100.7 10.0.0.5 \n");
+  mkdirSync(path.join(w.state, "dns"));
+  for (const [name, addr] of Object.entries(dns))
+    writeFileSync(path.join(w.state, "dns", name), `${addr}  STREAM ${name}\n${addr}  DGRAM\n`);
+  const stubs = {
+    id: `#!/bin/bash\ncase $1 in -u) echo 0 ;; -un) echo root ;; *) echo "uid=0(root)" ;; esac\n`,
+    getconf: `#!/bin/bash\n[ "$1" = GNU_LIBC_VERSION ] && cat "$STUB_STATE/glibc"\n`,
+    hostname: `#!/bin/bash\n[ "$1" = -I ] && cat "$STUB_STATE/addrs"\n`,
+    getent: `#!/bin/bash\nprintf 'getent %s\\n' "$*" >>"$STUB_STATE/log"\n[ -f "$STUB_STATE/dns/$2" ] || exit 2\ncat "$STUB_STATE/dns/$2"\n`,
+    df: `#!/bin/bash\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "/dev/vda1 209715200 1 $(cat "$STUB_STATE/df-kb") 1% /"\n`,
+  };
+  for (const [name, body] of Object.entries(stubs))
+    writeFileSync(path.join(w.bin, name), body, { mode: 0o755 });
+  w.root = root;
+  w.dir = path.join(root, "opt/polvo");
+  w.rel = serverRelease(w);
+  return w;
+}
+/** The release's own install.sh, run as root on the server world. */
+function srv(w, args, { extraEnv = {}, ...opts } = {}) {
+  return run(w, args, {
+    cmd: path.join(w.rel, "install.sh"),
+    ...opts,
+    extraEnv: { ...RELEASE_ENV, POLVO_SERVER_ROOT: w.root, ...extraEnv },
+  });
+}
+/** Every secret the install made; none may reach the output or a command line. */
+function secretsOf(w) {
+  const pe = envOf(path.join(w.dir, "polvo.env"));
+  const tpg = envOf(path.join(w.dir, "test-postgres.env")).POSTGRES_PASSWORD;
+  return {
+    token: pe.POLVO_SETUP_TOKEN,
+    others: [pe.CREDENTIALS_MASTER_KEY, pe.BETTER_AUTH_SECRET, tpg, pe.POLVO_VAPID_PRIVATE_KEY].filter(Boolean),
+  };
+}
+function assertNoSecrets(w, r, { tokenShown = false } = {}) {
+  const { token, others } = secretsOf(w);
+  for (const s of others) {
+    assert.ok(!r.all.includes(s), "a secret was printed");
+    assert.ok(!log(w).includes(s), "a secret reached a command line");
+  }
+  assert.match(token, /^[0-9a-f]{32}$/);
+  assert.ok(!log(w).includes(token), "the setup code reached a command line");
+  assert.ok(!r.err.includes(token), "the setup code went to stderr");
+  assert.equal(r.out.split(token).length - 1, tokenShown ? 1 : 0, "the setup code was printed wrongly");
+}
+const final = (r) => r.out.slice(r.out.indexOf("Polvo 0.1.0 is running."));
+
+test("S5: no terminal takes every default: localhost, the sandbox (supported here), the layout on disk; the setup code is not printed", async () => {
+  const w = serverWorld();
+  const [p1, p2] = await ports();
+  const r = srv(w, ["--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(r.err, /\[Y\/n\]|\[y\/N\]/, "a question was asked without a terminal");
+  // The install folder, its settings and its secrets.
+  assert.equal(mode(w.dir), 0o700);
+  for (const f of [".env", "polvo.env", "test-postgres.env"]) assert.equal(mode(path.join(w.dir, f)), 0o600, f);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.COMPOSE_FILE, "compose.yaml:compose.sandcrab.yaml");
+  assert.equal(env.POLVO_LAYOUT, "host-folders");
+  assert.equal(env.POLVO_ISOLATION, "sandcrab", "the stand-in's sandbox on switched it");
+  // What is installed for the sandbox is polvo's to record, not the installer's.
+  for (const k of ["POLVO_SANDBOX_IMAGE", "POLVO_SANDBOX_DIGEST", "POLVO_PREVIOUS_SANDBOX_DIGEST", "POLVO_SANDCRAB_VERSION", "POLVO_SANDCRAB_SHA256", "POLVO_SANDCRAB_OWNED"])
+    assert.equal(env[k], undefined, k);
+  assert.equal(env.POLVO_SOURCE, "release");
+  assert.equal(env.POLVO_IMAGE_DIGEST, DIGEST);
+  assert.ok(!existsSync(path.join(w.dir, "postgres.env")), "SQLite only");
+  const pe = envOf(path.join(w.dir, "polvo.env"));
+  assert.equal(pe.POLVO_PUBLIC_URL, `http://localhost:${p1}`);
+  assert.equal(pe.POLVO_PAGES_URL, `http://localhost:${p2}`);
+  assert.equal(pe.POLVO_ALLOWED_HOSTS, "");
+  assert.equal(pe.POLVO_VAPID_PUBLIC_KEY, "", "no Web Push keys for an http URL");
+  // 8 GiB: polvo gets 6g, and 2 GB a sandbox leaves room for one run at once.
+  assert.equal(env.POLVO_MEMORY, "6g");
+  assert.equal(pe.POLVO_MAX_RUNS, "1");
+  // The Sandcrab files under their asset names, and the release's stamped install.sh, whose pins
+  // polvo reads as text.
+  assert.deepEqual(readdirSync(path.join(w.dir, "sandcrab")).sort(), Object.keys(SANDCRAB_ASSETS).sort());
+  for (const asset of Object.keys(SANDCRAB_ASSETS))
+    assert.deepEqual(readFileSync(path.join(w.dir, "sandcrab", asset)), readFileSync(path.join(w.rel, asset)), asset);
+  assert.deepEqual(readFileSync(path.join(w.dir, "install.sh")), readFileSync(path.join(w.rel, "install.sh")));
+  assert.equal(keyValues(path.join(w.dir, "install.sh")).DEFAULT_SANDBOX_DIGEST, SANDBOX_DIGEST);
+  // The preflight ran the release's own polvo (checked against the stamped sums) in a temp
+  // install folder, which is gone.
+  assert.deepEqual(readFileSync(path.join(w.state, "check-polvo")), readFileSync(path.join(w.rel, "polvo")));
+  const checkHome = readFileSync(path.join(w.state, "check-home"), "utf8").trim();
+  assert.notEqual(checkHome, w.dir);
+  assert.ok(!existsSync(checkHome), "the check's temp folder was left");
+  // Data in host folders, made root 0755; the command on the PATH.
+  for (const d of ["var/lib/polvo", "opt/polvo-harness"]) assert.equal(mode(path.join(w.root, d)), 0o755, d);
+  assert.equal(readlinkSync(path.join(w.root, "usr/local/bin/polvo")), path.join(w.dir, "bin/polvo"));
+  // No volumes for data and harness; the order: pull, start, verify, then the sandbox.
+  const l = log(w);
+  assert.doesNotMatch(l, /volume create/);
+  assert.ok(l.indexOf("polvo sandbox check\n") >= 0 && l.indexOf("polvo sandbox check\n") < l.indexOf("polvo pull\n"), l);
+  const order = ["polvo pull", "polvo start", "polvo verify", "polvo sandbox on --yes"].map((c) =>
+    l.indexOf(`${c}\n`),
+  );
+  assert.ok(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), l);
+  assert.doesNotMatch(l, /^sudo /m);
+  // The end: the localhost form, the claim warning, and only the command to read the code.
+  assert.match(final(r), /^ {2}Isolation {2}Sandcrab: each agent run starts in a sandbox of its own$/m);
+  assert.match(final(r), /^ {2}Setup code {4}not printed without a terminal; read it with:\n {16}sudo grep '\^POLVO_SETUP_TOKEN=' \/opt\/polvo\/polvo\.env$/m);
+  assertNoSecrets(w, r, { tokenShown: false });
+});
+
+test("S5: on a terminal the wizard asks the URL, the pages URL and the sandbox, shows the summary, then ends with the design's block word for word", async () => {
+  const w = serverWorld();
+  const [p1, p2] = await ports();
+  const r = srv(w, ["--port", String(p1), "--pages-port", String(p2)], {
+    tty: "polvo.example.com\n\n\n\n",
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.ok(
+    r.err.includes(
+      "What URL should your Polvo be reachable from? (example: localhost, or polvo.example.com) [localhost] ",
+    ),
+    r.err,
+  );
+  assert.ok(
+    r.err.includes(
+      "Published pages need an address of their own. Pages URL: [https://pages.polvo.example.com] ",
+    ),
+  );
+  assert.ok(r.err.includes("Run each agent run in its own Sandcrab sandbox? [Y/n] "));
+  assert.ok(r.err.includes("Go ahead? [Y/n] "));
+  // The summary, before anything changes.
+  assert.match(r.out, /^Polvo 0\.1\.0 will be installed:$/m);
+  assert.match(r.out, new RegExp(`^ {2}URL {9}https://polvo\\.example\\.com {7}-> 127\\.0\\.0\\.1:${p1} on this server$`, "m"));
+  assert.match(r.out, new RegExp(`^ {2}Pages {7}https://pages\\.polvo\\.example\\.com -> 127\\.0\\.0\\.1:${p2}$`, "m"));
+  assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes \(one per agent run\)$/m);
+  assert.match(r.out, /^ {2}Files {7}\/opt\/polvo \(settings and secrets, readable by root only\)$/m);
+  assert.match(r.out, /^ {2}Data {8}\/var\/lib\/polvo, \/opt\/polvo-harness$/m);
+  assert.match(r.out, /^ {2}Sandcrab {4}0\.1\.0: \/usr\/local\/bin\/sandcrab, \/etc\/sandcrab, \/var\/lib\/sandcrab,$/m);
+  assert.ok(r.out.indexOf("will be installed:") < r.out.indexOf("==> Fetching the files"));
+  const pe = envOf(path.join(w.dir, "polvo.env"));
+  assert.equal(pe.POLVO_PUBLIC_URL, "https://polvo.example.com");
+  assert.equal(pe.POLVO_PAGES_URL, "https://pages.polvo.example.com");
+  // Web Push keys, made once by the image with no network, for the https URL.
+  assert.match(pe.POLVO_VAPID_PUBLIC_KEY, /^BStubPublicKey/);
+  assert.match(pe.POLVO_VAPID_PRIVATE_KEY, /^StubPrivateKey/);
+  assert.equal(pe.POLVO_VAPID_SUBJECT, "https://polvo.example.com");
+  assert.match(log(w), /^docker run --rm --network none --cap-drop ALL --user 60999:60999 --entrypoint node ghcr\.io\/polvera-org\/polvo:0\.1\.0@sha256:e{64} \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs vapid-keys$/m);
+  assert.ok(!r.all.includes("BStubPublicKey") && !r.all.includes("StubPrivateKey"), "a Web Push key was printed");
+  const { token } = secretsOf(w);
+  assert.equal(
+    final(r),
+    `Polvo 0.1.0 is running.
+
+  URL        https://polvo.example.com          (served by Polvo on 127.0.0.1:${p1})
+  Pages      https://pages.polvo.example.com    (127.0.0.1:${p2})
+  Isolation  Sandcrab: each agent run starts in a sandbox of its own
+  Install    /opt/polvo   (the command: polvo)
+
+WARNING: this Polvo is not claimed yet.
+Until you claim it, anyone who can reach https://polvo.example.com can open its
+setup page, and whoever enters the setup code becomes its owner. Claim it as
+soon as the address works.
+
+  Claim it at   https://polvo.example.com/welcome
+  Setup code    ${token}
+                (later: sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env)
+
+Next:
+  1. Put a reverse proxy with TLS in front of the two ports above:
+     https://github.com/polvera-org/polvo-bot/blob/v0.1.0/docs/install.md#reverse-proxy-and-tls
+     To keep Polvo private instead, use Tailscale:
+     https://github.com/polvera-org/polvo-bot/blob/v0.1.0/docs/install.md#private-with-tailscale
+  2. Open the claim URL and enter the setup code.
+  3. On your phone, open https://polvo.example.com and add it to the Home Screen
+     (iPhone: Share, Add to Home Screen; Android: Install app).
+`,
+  );
+  assertNoSecrets(w, r, { tokenShown: true });
+  // A second run with a new pages answer keeps the Web Push keys: made once.
+  const keys = [pe.POLVO_VAPID_PUBLIC_KEY, pe.POLVO_VAPID_PRIVATE_KEY];
+  const r2 = srv(w, ["--pages-url", "https://site.example.com"]);
+  assert.equal(r2.code, 0, r2.all);
+  const pe2 = envOf(path.join(w.dir, "polvo.env"));
+  assert.deepEqual([pe2.POLVO_VAPID_PUBLIC_KEY, pe2.POLVO_VAPID_PRIVATE_KEY], keys);
+  assert.equal(log(w).match(/vapid-keys/g).length, 1);
+});
+
+test("S5: localhost on a terminal: the tunnel instead of the proxy, the warning names the port", async () => {
+  const w = serverWorld();
+  const [p1, p2] = await ports();
+  const r = srv(w, ["--public-url", "localhost", "--sandbox", "no", "--port", String(p1), "--pages-port", String(p2)], {
+    tty: "\n\n",
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(r.err, /What URL should/, "--public-url answers the question");
+  assert.doesNotMatch(log(w), /polvo sandbox/, "--sandbox no: no check, no sandbox");
+  const { token } = secretsOf(w);
+  const url = `http://localhost:${p1}`;
+  const pages = `http://localhost:${p2}`;
+  assert.equal(
+    final(r),
+    `Polvo 0.1.0 is running.
+
+  URL        ${url.padEnd(33)}  (on this server only)
+  Pages      ${pages.padEnd(33)}  (127.0.0.1:${p2})
+  Isolation  users: each agent run has its own user inside Polvo's container
+  Install    /opt/polvo   (the command: polvo)
+
+WARNING: this Polvo is not claimed yet.
+Until you claim it, anyone who can reach port ${p1} on this server can open its
+setup page, and whoever enters the setup code becomes its owner. Claim it as
+soon as the address works.
+
+  Claim it at   ${url}/welcome
+  Setup code    ${token}
+                (later: sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env)
+
+Next:
+  1. From your computer: ssh -L ${p1}:127.0.0.1:${p1} -L ${p2}:127.0.0.1:${p2} <you>@<this server>, then open ${url}/welcome
+  2. Open the claim URL and enter the setup code.
+`,
+  );
+  assertNoSecrets(w, r, { tokenShown: true });
+});
+
+test("S5: answering no at Go ahead changes nothing", async () => {
+  const w = serverWorld({ docker: true });
+  const r = srv(w, await portArgs(), { tty: "\n\n\nn\n" });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /stopped at your answer; nothing was changed/);
+  assert.ok(!existsSync(w.dir));
+  assert.ok(!existsSync(path.join(w.root, "var/lib/polvo")));
+  assert.ok(!existsSync(path.join(w.root, "usr/local/bin/polvo")));
+  assert.doesNotMatch(log(w), MUTATING);
+  // polvo ran only its read-only check, from a temp folder.
+  assert.deepEqual(log(w).match(/^polvo .*$/gm), ["polvo sandbox check"]);
+});
+
+test("S5: the URL rules: a bare name is https, localhost is http on the app's port, *.ts.net and IP addresses put pages on 8443", async () => {
+  const pa = await portArgs();
+  const cases = [
+    [["--public-url", "Polvo.Example.COM/"], "https://polvo.example.com", "https://pages.polvo.example.com"],
+    [["--public-url", "https://polvo.example.com:8443"], "https://polvo.example.com:8443", "https://pages.polvo.example.com:8443"],
+    [["--public-url", "https://polvo.example.com:443"], "https://polvo.example.com", "https://pages.polvo.example.com"],
+    [["--public-url", "box.tail1234.ts.net"], "https://box.tail1234.ts.net", "https://box.tail1234.ts.net:8443"],
+    [["--public-url", "203.0.113.9"], "https://203.0.113.9", "https://203.0.113.9:8443"],
+    [["--public-url", "http://localhost"], `http://localhost:${pa[1]}`, `http://localhost:${pa[3]}`],
+    [["--public-url", "127.0.0.1"], `http://127.0.0.1:${pa[1]}`, `http://127.0.0.1:${pa[3]}`],
+    [["--public-url", "polvo.example.com", "--pages-url", "site.example.com"], "https://polvo.example.com", "https://site.example.com"],
+  ];
+  for (const [args, url, pages] of cases) {
+    const w = serverWorld();
+    const r = srv(w, ["--dry-run", ...pa, ...args]);
+    assert.equal(r.code, 0, `${args}: ${r.all}`);
+    assert.match(r.out, new RegExp(`^ {2}URL {9}${url.replace(/\./g, "\\.")} +-> `, "m"), `${args}`);
+    assert.match(r.out, new RegExp(`^ {2}Pages {7}${pages.replace(/\./g, "\\.")} +-> `, "m"), `${args}`);
+    assert.match(r.all, /dry run: nothing was changed/);
+    assert.ok(!existsSync(w.dir), `${args}: the install dir was created`);
+    assert.doesNotMatch(log(w), MUTATING);
+  }
+  const ip = srv(serverWorld(), ["--dry-run", ...pa, "--public-url", "203.0.113.9"]);
+  assert.match(ip.all, /WARN: 203\.0\.113\.9 is an IP address: most proxies need a domain name to get a certificate/);
+});
+
+test("S5: refused addresses: http:// on a public name (the design's sentence), the same origin twice, a path, a bad port, another scheme", async () => {
+  const pa = await portArgs();
+  const cases = [
+    [["--public-url", "http://polvo.example.com"], "--public-url: http://polvo.example.com would not work: sign-in needs https on any address other than localhost. Give the https address your proxy will serve, like https://polvo.example.com."],
+    [["--public-url", "polvo.example.com", "--pages-url", "http://pages.polvo.example.com"], "would not work: sign-in needs https on any address other than localhost"],
+    [["--public-url", "polvo.example.com", "--pages-url", "https://polvo.example.com/"], "--pages-url: Pages need an origin of their own: another name, or another port."],
+    [["--public-url", "localhost", "--pages-url", `localhost:${pa[1]}`], "Pages need an origin of their own"],
+    [["--public-url", "https://polvo.example.com/app"], "give the address only"],
+    [["--public-url", "polvo example.com"], "is not an address"],
+    [["--public-url", "polvo.example.com:99999"], "the port must be 1-65535"],
+    [["--public-url", "ftp://polvo.example.com"], "starts with https://"],
+    [["--public-url", "polvo_.example.com"], "is not a host name"],
+    [["--public-url", "300.1.2.3"], "is not an IPv4 address"],
+  ];
+  for (const [args, why] of cases) {
+    const w = serverWorld();
+    const r = srv(w, [...pa, ...args]);
+    assert.equal(r.code, 2, `${args}: ${r.all}`);
+    assert.ok(r.all.includes(why), `${args}: ${r.all}`);
+    assert.ok(!existsSync(w.dir));
+    assert.doesNotMatch(log(w), MUTATING);
+  }
+  // On a terminal a refused answer is explained and asked again.
+  const w = serverWorld();
+  const r = srv(w, ["--dry-run", ...pa], { tty: "http://polvo.example.com\npolvo.example.com\n\n\n\n" });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /http:\/\/polvo\.example\.com would not work: sign-in needs https/);
+  assert.match(r.out, /^ {2}URL {9}https:\/\/polvo\.example\.com /m);
+});
+
+test("S5: DNS is a warning, never a refusal: no record, a record elsewhere, a record here", async () => {
+  const pa = await portArgs();
+  let w = serverWorld({ dns: {} });
+  let r = srv(w, ["--dry-run", ...pa, "--public-url", "polvo.example.com"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /WARN: polvo\.example\.com has no DNS record yet\. Add one pointing at this server before you set up the proxy, or it cannot get a certificate\./);
+  assert.match(r.all, /WARN: pages\.polvo\.example\.com has no DNS record yet/);
+  w = serverWorld({ dns: { "polvo.example.com": "203.0.113.9", "pages.polvo.example.com": "198.51.100.7" } });
+  r = srv(w, ["--dry-run", ...pa, "--public-url", "polvo.example.com"]);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(
+    r.all.includes(
+      "polvo.example.com points at 203.0.113.9; this server's own addresses are 10.0.0.5, 198.51.100.7. If your provider maps a public address to this server, that can be right; otherwise fix the record.",
+    ),
+    r.all,
+  );
+  assert.doesNotMatch(r.all, /pages\.polvo\.example\.com (points at|has no)/);
+  w = serverWorld();
+  r = srv(w, ["--dry-run", ...pa, "--public-url", "polvo.example.com"]);
+  assert.doesNotMatch(r.all, /DNS record|points at/);
+  // localhost is never looked up.
+  w = serverWorld();
+  srv(w, ["--dry-run", ...pa]);
+  assert.doesNotMatch(log(w), /^getent /m);
+});
+
+const TAIL = ", so each agent run will use users isolation instead: its own user inside Polvo's container.";
+/** polvo sandbox check will say no, with this sentence. */
+function checkSays(w, why) {
+  writeFileSync(path.join(w.state, "sandbox-check-rc"), "10");
+  writeFileSync(path.join(w.state, "sandbox-check-out"), `${why}${TAIL}\n`);
+}
+test("S5: where polvo sandbox check says no, its one sentence is shown and the install uses users; --sandbox yes there is refused before any change", async () => {
+  const pa = await portArgs();
+  for (const why of [
+    "Sandboxes are not offered on Linux arm64 yet",
+    "This system's C library is 2.35 and Sandcrab needs 2.39 or newer (Ubuntu 24.04, Debian 13 or later)",
+  ]) {
+    const w = serverWorld();
+    checkSays(w, why);
+    const r = srv(w, ["--dry-run", ...pa]);
+    assert.equal(r.code, 0, `${why}: ${r.all}`);
+    assert.ok(r.out.includes(`${why}${TAIL}`), `${why}: ${r.out}`);
+    assert.equal(r.out.split(why).length - 1, 1, "said once");
+    assert.match(r.out, /^ {2}Isolation {3}users /m);
+    const y = srv(w, [...pa, "--sandbox", "yes"]);
+    assert.equal(y.code, 1, y.all);
+    assert.ok(y.all.includes(`--sandbox yes, but: ${why}. Nothing was changed.`), y.all);
+    assert.ok(!existsSync(w.dir));
+    assert.doesNotMatch(log(w), MUTATING);
+  }
+  // A changed polvo in the release is refused before it runs.
+  let w = serverWorld();
+  writeFileSync(path.join(w.rel, "polvo"), "#!/bin/bash\ntouch \"$STUB_STATE/ran\"\n");
+  rehash(w.rel);
+  let r = srv(w, pa);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /polvo does not match the checksum built into this install\.sh/);
+  assert.ok(!existsSync(path.join(w.state, "ran")));
+  // A clone has no published template image: no sandbox from a clone, and no check is run.
+  w = serverWorld();
+  r = run(w, ["--dry-run", ...pa], { extraEnv: { POLVO_SERVER_ROOT: w.root } });
+  assert.equal(r.code, 0, r.all);
+  assert.ok(r.out.includes(`An install from a clone has no published sandbox template image${TAIL}`), r.out);
+  assert.doesNotMatch(log(w), /sandbox check/);
+});
+
+test("S5: under 4 GB of memory the sandbox defaults to no, with one sentence; it can still be chosen", async () => {
+  const pa = await portArgs();
+  const w = serverWorld({ memKb: 3 * GiB });
+  let r = srv(w, ["--dry-run", ...pa]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /This server has 3 GB of memory and each sandbox takes 2 GB outside Polvo's own limit, so the sandbox is off by default here\./);
+  assert.match(r.out, /^ {2}Isolation {3}users /m);
+  r = srv(w, ["--dry-run", ...pa], { tty: "\n\ny\n\n" });
+  assert.ok(r.err.includes("Run each agent run in its own Sandcrab sandbox? [y/N] "), r.err);
+  assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes/m);
+  // A server sold as 4 GB reports a little less, and still defaults to yes.
+  r = srv(serverWorld({ memKb: 3_900_000 }), ["--dry-run", ...pa]);
+  assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes/m);
+  // --sandbox no on a supported host: users, not asked.
+  r = srv(serverWorld(), ["--dry-run", ...pa, "--sandbox", "no"], { tty: "\n\n\n" });
+  assert.match(r.out, /^ {2}Isolation {3}users /m);
+  assert.doesNotMatch(r.err, /Sandcrab sandbox\? \[/);
+  assert.equal(srv(serverWorld(), [...pa, "--sandbox", "maybe"]).code, 2);
+});
+
+const SANDBOX_FAILED =
+  "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on\n";
+test("S5: a sandbox that cannot be turned on falls back to users: chosen by default it is a WARN and exit 0; asked for by name with no terminal, exit 5", async () => {
+  const iso = "  Isolation  users (the sandbox could not be turned on: sandcrab doctor: template:polvo is not ok; sudo polvo sandbox on)\n";
+  for (const [args, tty, code] of [
+    [[], undefined, 0],
+    [["--sandbox", "yes"], undefined, 5],
+    [["--sandbox", "yes"], "\n\n\nn\n", 5],
+    [["--sandbox", "yes"], "\n\n\n\n", 0],
+  ]) {
+    const w = serverWorld();
+    writeFileSync(path.join(w.state, "sandbox-on-rc"), "11");
+    writeFileSync(path.join(w.state, "sandbox-on-out"), SANDBOX_FAILED);
+    const r = srv(w, [...(await portArgs()), ...args], { tty });
+    assert.equal(r.code, code, `${args} ${tty}: ${r.all}`);
+    assert.ok(final(r).includes(iso), r.out);
+    assert.match(r.all, /WARN: the sandbox could not be turned on: sandcrab doctor: template:polvo is not ok\. Polvo runs with users isolation\./);
+    if (tty) assert.ok(r.err.includes("Continue without the sandbox? [Y/n] "));
+    assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
+  }
+  // Exit 10 (not supported after all): its sentence is the reason.
+  const w = serverWorld();
+  writeFileSync(path.join(w.state, "sandbox-on-rc"), "10");
+  writeFileSync(path.join(w.state, "sandbox-on-out"), `Sandcrab needs rootful Docker${TAIL}\n`);
+  const r = srv(w, await portArgs());
+  assert.equal(r.code, 0, r.all);
+  assert.ok(final(r).includes("users (the sandbox could not be turned on: Sandcrab needs rootful Docker; sudo polvo sandbox on)"), r.out);
+});
+
+test("S5: no Docker and no consent: the choice is explained, nothing is downloaded or changed, exit 3", async () => {
+  const w = serverWorld({ docker: false });
+  const r = srv(w, ["--yes", ...(await portArgs())]);
+  assert.equal(r.code, 3, r.all);
+  assert.match(r.all, /--install-runtime=get-docker \(your consent to install it\)/);
+  assert.match(r.all, /get-docker {6}Docker Engine/);
+  assert.doesNotMatch(log(w), /get\.docker\.com|^sudo/m);
+  assert.ok(!existsSync(w.dir));
+  assert.ok(!existsSync(path.join(w.root, "var/lib/polvo")));
+});
+
+test("S5: no Docker with --install-runtime=get-docker: shown in the summary, run as root without sudo, and the install carries on", async () => {
+  const w = serverWorld({ docker: false });
+  // Before Docker, polvo's check cannot ask Docker; the Docker get.docker.com installs is rootful.
+  checkSays(w, "Sandcrab needs rootful Docker, and Docker does not answer here");
+  const r = srv(w, ["--install-runtime=get-docker", ...(await portArgs())]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes/m);
+  assert.match(log(w), /^polvo sandbox on --yes$/m);
+  assert.match(r.out, /^ {2}Docker {6}Docker Engine, through get\.docker\.com/m);
+  assert.match(r.all, /sha256 [0-9a-f]{64}/);
+  assert.ok(existsSync(path.join(w.state, "getdocker.log")), "the script did not run");
+  assert.doesNotMatch(log(w), /^sudo /m);
+  assert.doesNotMatch(r.all, /You are NOT in the docker group/);
+  assert.ok(r.out.indexOf("will be installed:") < r.out.indexOf("Downloading Docker's install script"));
+  assert.match(final(r), /^Polvo 0\.1\.0 is running\.$/m);
+});
+
+test("S5: a port in use: the next free one is taken without a terminal, and the end names it", async () => {
+  const busy = net.createServer().listen(0, "127.0.0.1");
+  await new Promise((res) => busy.once("listening", res));
+  const p1 = busy.address().port;
+  const p2 = await freePort();
+  try {
+    const w = serverWorld();
+    const r = srv(w, ["--port", String(p1), "--pages-port", String(p2), "--sandbox", "no"]);
+    assert.equal(r.code, 0, r.all);
+    assert.match(r.all, new RegExp(`port ${p1} on 127\\.0\\.0\\.1 is in use by something else \\(it is left alone\\)`));
+    const port = Number(envOf(path.join(w.dir, ".env")).POLVO_HOST_PORT);
+    assert.notEqual(port, p1);
+    assert.equal(envOf(path.join(w.dir, "polvo.env")).POLVO_PUBLIC_URL, `http://localhost:${port}`);
+    assert.ok(final(r).includes(`ssh -L ${port}:127.0.0.1:${port} `), r.out);
+  } finally {
+    busy.close();
+  }
+});
+
+test("S5: an unsupported processor, low disk, no network: refused before any change", async () => {
+  const pa = await portArgs();
+  let w = serverWorld({ arch: "armv7l" });
+  let r = srv(w, pa);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /the armv7l processor is not supported \(arm64 and amd64 only\)/);
+  const nothing = (x) => {
+    assert.ok(!existsSync(x.dir));
+    assert.ok(!existsSync(path.join(x.root, "var/lib/polvo")));
+    assert.doesNotMatch(log(x), MUTATING);
+  };
+  nothing(w);
+  w = serverWorld({ freeKb: 3 * GiB });
+  r = srv(w, pa);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /3 GB free on \/var\/lib\/docker; Polvo needs at least 5 GB \(20 GB recommended\)/);
+  nothing(w);
+  w = serverWorld({ freeKb: 12 * GiB });
+  r = srv(w, ["--dry-run", ...pa]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /WARN: 12 GB free on \/var\/lib\/docker; 20 GB or more is recommended/);
+  assert.equal(r.all.match(/GB free on/g).length, 1, "one disk is checked once");
+  w = serverWorld();
+  writeFileSync(path.join(w.state, "unreachable-ghcr.io"), "");
+  r = srv(w, pa);
+  assert.equal(r.code, 1, r.all);
+  assert.ok(r.all.includes("cannot reach ghcr.io, where Polvo's image is. Check this server's outbound network or DNS, then run this again."));
+  nothing(w);
+  w = serverWorld();
+  writeFileSync(path.join(w.state, "unreachable-example.test"), "");
+  r = srv(w, pa);
+  assert.equal(r.code, 1, r.all);
+  assert.ok(r.all.includes("cannot reach example.test, where Polvo's release files are."));
+  nothing(w);
+});
+
+test("S5: data folders this install did not make are refused (exit 6); Postgres and another --dir are refused", async () => {
+  const pa = await portArgs();
+  for (const d of ["var/lib/polvo", "opt/polvo-harness"]) {
+    const w = serverWorld();
+    mkdirSync(path.join(w.root, d), { recursive: true });
+    writeFileSync(path.join(w.root, d, "polvo.db"), "someone's");
+    const r = srv(w, pa);
+    assert.equal(r.code, 6, r.all);
+    assert.ok(r.all.includes(`/${d} exists, is not empty, and no polvo install here recorded it`), r.all);
+    assert.ok(!existsSync(w.dir));
+    assert.equal(readFileSync(path.join(w.root, d, "polvo.db"), "utf8"), "someone's");
+  }
+  const w = serverWorld();
+  let r = srv(w, [...pa, "--postgres"]);
+  assert.equal(r.code, 2, r.all);
+  assert.match(r.all, /--postgres is not offered on a server install in this release: Postgres has not been tried with the host-folder layout/);
+  r = srv(w, [...pa, "--dir", path.join(w.base, "elsewhere")]);
+  assert.equal(r.code, 2, r.all);
+  assert.match(r.all, /a server install \(root on Linux\) lives in \/opt\/polvo/);
+  assert.ok(!existsSync(w.dir));
+});
+
+test("S5: an install cut short (the run killed during the pull) is finished by running it again", async () => {
+  const w = serverWorld();
+  const pa = await portArgs();
+  writeFileSync(path.join(w.state, "pull-interrupt"), "");
+  const r1 = srv(w, [...pa, "--public-url", "polvo.example.com"]);
+  assert.notEqual(r1.code, 0, r1.all);
+  assert.ok(existsSync(path.join(w.dir, ".polvo.lock")), "the killed run left its lock");
+  const before = secretsOf(w);
+  const tpg = sha(path.join(w.dir, "test-postgres.env"));
+  const r2 = srv(w, []);
+  assert.equal(r2.code, 0, r2.all);
+  assert.match(r2.all, /took over a stale lock/);
+  assert.match(r2.all, /A repair fetches the files again/);
+  // The secrets of the cut run are kept; the Web Push keys (after the pull) come now.
+  const after = secretsOf(w);
+  assert.equal(after.token, before.token);
+  for (const s of before.others) assert.ok(after.others.includes(s), "a secret was rewritten");
+  assert.equal(sha(path.join(w.dir, "test-postgres.env")), tpg);
+  assert.match(envOf(path.join(w.dir, "polvo.env")).POLVO_VAPID_PRIVATE_KEY, /^StubPrivateKey/);
+  assert.equal(envOf(path.join(w.dir, "polvo.env")).POLVO_PUBLIC_URL, "https://polvo.example.com");
+  assert.match(final(r2), /^ {2}URL {8}https:\/\/polvo\.example\.com /m);
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
+  assertNoSecrets(w, r2);
+});
+
+test("S5: a second run of the same version repairs without the wizard; a claimed install gets no warning", async () => {
+  const w = serverWorld();
+  const pa = await portArgs();
+  assert.equal(srv(w, [...pa, "--public-url", "polvo.example.com"]).code, 0);
+  const files = [".env", "polvo.env", "test-postgres.env"].map((f) => path.join(w.dir, f));
+  const before = files.map(sha);
+  writeFileSync(path.join(w.state, "claimed"), "");
+  const r = srv(w, [], { tty: "\n" });
+  assert.equal(r.code, 0, r.all);
+  assert.ok(r.err.includes("Repair? [Y/n] "));
+  assert.doesNotMatch(r.err, /What URL should|Pages URL|Sandcrab sandbox\?|Go ahead\?/);
+  assert.match(r.out, /^Polvo 0\.1\.0 is installed here:$/m);
+  assert.deepEqual(files.map(sha), before);
+  assert.doesNotMatch(r.out, /WARNING: this Polvo is not claimed yet/);
+  assert.match(final(r), /^ {2}Install {4}\/opt\/polvo {3}\(the command: polvo\)\n$/m);
+  assert.equal(log(w).match(/polvo sandbox on/g).length, 1, "a repair does not turn the sandbox on again");
+  // Declined: nothing runs.
+  const r2 = srv(w, [], { tty: "n\n" });
+  assert.equal(r2.code, 1, r2.all);
+  assert.match(r2.all, /not repaired, at your answer; nothing was changed/);
+});
+
+test("S5: a second run applies a changed flag: a new URL (pages worked out again, polvo restarted), the sandbox off and on", async () => {
+  const w = serverWorld();
+  const pa = await portArgs();
+  assert.equal(srv(w, pa).code, 0);
+  const keep = ["test-postgres.env"].map((f) => sha(path.join(w.dir, f)));
+  const secrets = secretsOf(w);
+  let r = srv(w, ["--public-url", "polvo.example.com"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /^This run changes:$/m);
+  assert.match(r.out, /^ {2}URL {9}http:\/\/localhost:\d+ -> https:\/\/polvo\.example\.com$/m);
+  assert.match(r.out, /^ {2}Pages {7}http:\/\/localhost:\d+ -> https:\/\/pages\.polvo\.example\.com$/m);
+  const pe = envOf(path.join(w.dir, "polvo.env"));
+  assert.equal(pe.POLVO_PUBLIC_URL, "https://polvo.example.com");
+  assert.equal(pe.POLVO_PAGES_URL, "https://pages.polvo.example.com");
+  assert.equal(pe.POLVO_SETUP_TOKEN, secrets.token, "a secret was rewritten");
+  assert.deepEqual(["test-postgres.env"].map((f) => sha(path.join(w.dir, f))), keep);
+  assert.match(log(w), /^polvo restart$/m);
+  assert.match(pe.POLVO_VAPID_PUBLIC_KEY, /^BStub/, "the URL became https: Web Push keys now");
+  r = srv(w, ["--sandbox", "no"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes -> users/m);
+  assert.match(log(w), /^polvo sandbox off$/m);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
+  r = srv(w, ["--sandbox", "yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(log(w).match(/^polvo sandbox on --yes$/gm).length, 2);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "sandcrab");
+  assertNoSecrets(w, r);
+});
+
+test("S5: a newer release upgrades through polvo upgrade after one question; an older one is refused; a non-server install there is refused", async () => {
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  // Release 0.2.0's own install.sh (its sums are not needed: it hands over to polvo upgrade).
+  const v2 = path.join(w.base, "install-0.2.0.sh");
+  writeFileSync(
+    v2,
+    readFileSync(path.join(w.rel, "install.sh"), "utf8").replace(/^DEFAULT_VERSION=.*$/m, "DEFAULT_VERSION=0.2.0"),
+  );
+  let r = srv(w, [], { cmd: v2, tty: "\n" });
+  assert.equal(r.code, 0, r.all);
+  assert.ok(r.err.includes("Upgrade 0.1.0 -> 0.2.0? [Y/n] "));
+  assert.match(log(w), new RegExp(`^polvo upgrade 0\\.2\\.0 --digest ${DIGEST}$`, "m"));
+  r = srv(w, ["--public-url", "polvo.example.com"], { cmd: v2 });
+  assert.equal(r.code, 2, r.all);
+  assert.match(r.all, /upgrade first/);
+  // Older: refused with the way back.
+  const dotenv = path.join(w.dir, ".env");
+  writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_VERSION=.*$/m, "POLVO_VERSION=0.3.0"));
+  r = srv(w, []);
+  assert.equal(r.code, 1, r.all);
+  assert.ok(r.all.includes("0.3.0 is installed; this installer is 0.1.0. To go back to the version before the last upgrade: polvo rollback."));
+  // An install there that is not a server install: not moved.
+  writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_LAYOUT=.*\n/m, "").replace(/^POLVO_VERSION=.*$/m, "POLVO_VERSION=0.1.0"));
+  r = srv(w, []);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, /not a server install/);
+});
+
+test("S5: a server release's Sandcrab files are checked against the sums built into install.sh; a changed one installs nothing", async () => {
+  const w = serverWorld();
+  tamper(w.rel, "sandcrab-polvo.conf");
+  const r = srv(w, await portArgs());
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /sandcrab-polvo\.conf does not match the checksum built into this install\.sh/);
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+  assert.ok(!existsSync(path.join(w.dir, "sandcrab")));
+});
+
+test("S5: --json on a server: JSON lines only on stdout, no question, no setup code", async () => {
+  const w = serverWorld();
+  const r = srv(w, ["--json", ...(await portArgs())]);
+  assert.equal(r.code, 0, r.all);
+  const lines = r.out.trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.at(-1).step, "finish");
+  assert.ok(lines.some((l) => l.step === "sandbox" && l.status === "ok"));
+  assertNoSecrets(w, r);
+  assert.ok(!r.err.includes(secretsOf(w).token));
+});
+
+test("S5: uninstall on a server removes polvo's link to the command, and no other", async () => {
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  const link = path.join(w.root, "usr/local/bin/polvo");
+  let r = srv(w, ["--uninstall"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /^polvo uninstall$/m);
+  assert.ok(!existsSync(link));
+  // Someone else's polvo there: left alone at install and at uninstall.
+  writeFileSync(link, "#!/bin/sh\n");
+  r = srv(w, []);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /\/usr\/local\/bin\/polvo is there and is not polvo's link; left alone/);
+  srv(w, ["--uninstall"]);
+  assert.equal(readFileSync(link, "utf8"), "#!/bin/sh\n");
+});
+
+test("S5: the user install is unchanged: the server flags are refused there, and root on macOS is still refused", () => {
+  for (const args of [["--public-url", "polvo.example.com"], ["--pages-url", "https://x.example.com"], ["--sandbox", "yes"]]) {
+    const w = world({ os: "Linux" });
+    const r = run(w, ["--yes", "--no-open", ...args]);
+    assert.equal(r.code, 2, `${args}: ${r.all}`);
+    assert.doesNotMatch(log(w), MUTATING);
+  }
+  const w = world();
+  writeFileSync(path.join(w.bin, "id"), `#!/bin/bash\ncase $1 in -u) echo 0 ;; *) echo root ;; esac\n`, { mode: 0o755 });
+  const r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 2, r.all);
+  assert.match(r.all, /do not run this as root or with sudo/);
 });
