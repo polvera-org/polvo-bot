@@ -14,8 +14,11 @@
 #   polvo upgrade [version] [--digest sha256:...] [--no-backup]
 #                                  backup, new files and image, start, health and verify;
 #                                  back to the previous version when any of it fails or is
-#                                  interrupted. No backup, no upgrade, unless --no-backup
+#                                  interrupted. No backup, no upgrade, unless --no-backup. With
+#                                  no version: the newest published release. With the sandbox
+#                                  on, the release's Sandcrab and template are pinned first
 #   polvo rollback                 back to the version before the last upgrade, then verify
+#                                  (with the sandbox on, its template is pinned again)
 #   polvo backup [file] [--include-secrets]
 #   polvo restore <file> [--force] [--yes]
 #   polvo sandbox check|on|off|repin|status
@@ -555,13 +558,19 @@ cmd_restore() {
 }
 
 # The files an upgrade replaces, kept so a failed one can be undone. polvo.env too: the installer
-# may change its addresses. It holds secrets; rollback/ is inside the 0700 install dir, 0600.
+# may change its addresses. It holds secrets; rollback/ is inside the 0700 install dir, 0600. The
+# release's Sandcrab files (sandcrab/, a server install's) too: a rollback pins their template.
+SANDCRAB_ASSETS="sandcrab-server.toml sandcrab-server.service sandcrab-polvo.conf sandcrab-template.toml"
 SNAPSHOT_FILES=".env polvo.env compose.yaml compose.postgres.yaml compose.sandcrab.yaml compose.voice.yaml seccomp.json env.example postgres.env.example test-postgres.env.example install.sh backup.sh restore.sh bin/polvo"
+for f in $SANDCRAB_ASSETS; do SNAPSHOT_FILES="$SNAPSHOT_FILES sandcrab/$f"; done
+# Keys of .env that say what is installed on the host, not what this release is: a restored
+# snapshot keeps them as they are now (the Sandcrab binary is never rolled back).
+HOST_KEYS="POLVO_SANDCRAB_VERSION POLVO_SANDCRAB_SHA256 POLVO_SANDCRAB_OWNED POLVO_SANDBOX_IMAGE POLVO_SANDBOX_DIGEST POLVO_PREVIOUS_SANDBOX_DIGEST"
 
 take_snapshot() {
   local f
   rm -rf "$DIR/rollback.new"
-  mkdir -p "$DIR/rollback.new/bin"
+  mkdir -p "$DIR/rollback.new/bin" "$DIR/rollback.new/sandcrab"
   for f in $SNAPSHOT_FILES; do
     [ -f "$DIR/$f" ] && cp -p "$DIR/$f" "$DIR/rollback.new/$f"
   done
@@ -571,16 +580,22 @@ take_snapshot() {
 
 # restore_snapshot [keep-secrets]: puts the snapshot's files back, each by rename, so a script that
 # is running keeps its own copy. keep-secrets (polvo rollback, maybe long after the upgrade) leaves
-# polvo.env as it is now: a restore since may have put other keys in it.
+# polvo.env as it is now: a restore since may have put other keys in it. HOST_KEYS stay as they are.
 restore_snapshot() {
-  local f
+  local f k v host=""
   [ -f "$DIR/rollback/.env" ] || die "nothing to roll back to ($DIR/rollback is empty)"
+  for k in $HOST_KEYS; do
+    v=$(kv_get "$ENV_FILE" "$k")
+    [ -z "$v" ] || host="$host $k=$v"
+  done
   for f in $SNAPSHOT_FILES; do
     [ "$f:${1:-}" != polvo.env:keep-secrets ] || continue
     [ -f "$DIR/rollback/$f" ] || continue
+    mkdir -p "$(dirname "$DIR/$f")"
     cp -p "$DIR/rollback/$f" "$DIR/$f.rollback.$$"
     mv "$DIR/$f.rollback.$$" "$DIR/$f"
   done
+  for v in $host; do kv_set "$ENV_FILE" "${v%%=*}" "${v#*=}"; done
 }
 
 # One command that changes the stack at a time on an install: upgrade, rollback, restore,
@@ -633,7 +648,9 @@ upgrade_interrupted() {
   trap - INT TERM HUP
   restore_snapshot
   release_lock
-  die_with 130 "upgrade interrupted; the files and settings of $UPGRADE_FROM are back. If the new version had started already, run: polvo start"
+  local also=""
+  [ "$(kv_get "$ENV_FILE" POLVO_ISOLATION)" != sandcrab ] || also="; with the sandbox on, first: polvo sandbox repin"
+  die_with 130 "upgrade interrupted; the files and settings of $UPGRADE_FROM are back. If the new version had started already, run: polvo start$also"
 }
 
 cmd_upgrade() {
@@ -656,7 +673,15 @@ cmd_upgrade() {
   [ -z "$digest" ] || [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "--digest is sha256:<64 hex>, from the release notes"
   if [ -z "$new" ]; then
     case $SOURCE in
-      release | "") die "give the version to upgrade to: polvo upgrade <version> [--digest sha256:...] (the release notes list both)" ;;
+      release | "")
+        latest_release
+        if [ "$LATEST_VERSION" != "$old" ] && ! version_newer "$LATEST_VERSION" "$old"; then
+          say "already on $old; the newest published release is $LATEST_VERSION"
+          return 0
+        fi
+        new=$LATEST_VERSION
+        [ -n "$digest" ] || digest=$LATEST_DIGEST
+        ;;
       *) new=$(clone_version "$SOURCE") || die "cannot read the version of the clone at $SOURCE" ;;
     esac
   fi
@@ -702,6 +727,8 @@ cmd_upgrade() {
     restore_snapshot
     die "could not pull $new; still on $old, nothing restarted"
   fi
+  # 4b. With the sandbox on: Sandcrab and the template of the new release, polvo stopped first.
+  sb_before_start
   # 5. Start, health, the wall check. Any failure goes back.
   if ! dc up -d --wait --no-build; then
     why="the stack did not become healthy"
@@ -715,12 +742,36 @@ cmd_upgrade() {
     warn "$why on $new; rolling back to $old"
     restore_snapshot
     load_cfg
+    sb_before_start
     dc up -d --wait --no-build || die "the rollback to $old did not become healthy either. See: polvo logs workspace"
     wait_health 180 || warn "$old did not answer $HEALTH_URL after the rollback"
     die "upgrade to $new failed ($why); back on $old. Migrations $new ran are not undone${backup_file:+; the database as it was before: $backup_file (polvo restore --force)}"
   fi
   trap - INT TERM HUP
   say "upgraded to $new at $URL${backup_file:+ (backup from before: $backup_file)}"
+  [ -z "$SB_FELL_BACK" ] || warn "$SB_FELL_BACK"
+}
+
+# The newest published release: GitHub's latest/download redirect to its install.sh (not the API,
+# so no rate limit), whose stamped DEFAULT_VERSION and DEFAULT_DIGEST are read, never run. That
+# release's own files are then checked by install.sh against the sums stamped into that same file.
+LATEST_URL=${POLVO_RELEASE_LATEST_URL:-https://github.com/polvera-org/polvo-bot/releases/latest/download}
+LATEST_VERSION=""
+LATEST_DIGEST=""
+latest_release() {
+  local f
+  f=$(mktemp "$DIR/.latest.XXXXXX")
+  if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$f" "$LATEST_URL/install.sh"; then
+    rm -f -- "$f"
+    die "cannot download $LATEST_URL/install.sh to find the newest release: none is published yet, or this machine is offline. Nothing was changed. To upgrade to a given one: polvo upgrade <version> --digest sha256:..."
+  fi
+  LATEST_VERSION=$(sed -n 's/^DEFAULT_VERSION=//p' "$f" | head -n 1)
+  LATEST_DIGEST=$(sed -n 's/^DEFAULT_DIGEST=//p' "$f" | head -n 1)
+  rm -f -- "$f"
+  [[ $LATEST_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+    die "the newest release's install.sh ($LATEST_URL/install.sh) names no version; nothing was changed"
+  [[ $LATEST_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] ||
+    die "the newest release's install.sh ($LATEST_URL/install.sh) pins no image digest; not upgrading to a tag alone"
 }
 
 cmd_rollback() {
@@ -734,9 +785,11 @@ cmd_rollback() {
   restore_snapshot keep-secrets
   load_cfg
   cmd_pull
+  sb_before_start
   dc up -d --wait --no-build || start_failed "$to did not become healthy. See: polvo logs workspace"
   verify_or_stop "the rollback"
   say "back on $to at $URL"
+  [ -z "$SB_FELL_BACK" ] || warn "$SB_FELL_BACK"
 }
 
 # POLVO_TTY (a file of answers) is a hook for the tests and counts only with POLVO_INSTALL_TEST=1;
@@ -866,8 +919,6 @@ SC_SOCKET_SHOWN=/run/sandcrab-server/server.sock
 # pins, so a mirror (or the tests) may serve it.
 SC_RELEASES=${POLVO_SANDCRAB_BASE_URL:-https://github.com/polvera-org/sandcrab/releases/download}
 POLVO_SANDBOX_UID=60999
-# The release's Sandcrab files in sandcrab/ (asset names of release-assets.sh).
-SANDCRAB_ASSETS="sandcrab-server.toml sandcrab-server.service sandcrab-polvo.conf sandcrab-template.toml"
 SB_TAIL=", so each agent run will use users isolation instead: its own user inside Polvo's container."
 
 sb_owned() { [ "$(kv_get "$ENV_FILE" POLVO_SANDCRAB_OWNED)" = 1 ]; }
@@ -961,6 +1012,7 @@ SB_CHANGED=0   # the binary, a config file or the template changed: the server m
 SB_RELOAD=0    # the unit or its drop-in changed: systemctl daemon-reload
 SB_STARTED=0   # this run started the service (it was not running)
 SB_PINNED=0    # this run ran `template pin`
+SB_FELL_BACK="" # set by sb_before_start: the sentence when it went back to users
 sb_fail() {
   SB_WHY=$1
   return 1
@@ -1263,6 +1315,22 @@ sb_fall_back() {
   fi
   printf '%s: %s. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on\n' "$1" "$why"
   exit 11
+}
+
+# Upgrade and rollback, after the pull and before the start: with the sandbox on, polvo is
+# stopped and Sandcrab and the template brought to this release's pins (nothing happens when they
+# are). On a failure .env goes to users, so the start that follows runs without the sandbox, and
+# SB_FELL_BACK holds the sentence.
+sb_before_start() {
+  SB_FELL_BACK=""
+  [ "$(sb_isolation)" = sandcrab ] || return 0
+  say "stopping polvo to bring the sandbox to this release's pins"
+  dc stop || warn "polvo could not be stopped; runs in flight may be cut short"
+  if sb_load_pins && sandcrab_converge; then return 0; fi
+  sb_unstart
+  kv_set "$ENV_FILE" POLVO_ISOLATION users
+  SB_FELL_BACK="The sandbox could not be re-pinned: $SB_WHY. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on"
+  warn "$SB_FELL_BACK"
 }
 
 cmd_sandbox_check() {

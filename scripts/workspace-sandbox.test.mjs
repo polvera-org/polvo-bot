@@ -1,9 +1,9 @@
-// `polvo sandbox check|on|off|repin|status` (deploy/workspace/polvo) and what `polvo uninstall`
-// does with the sandbox (issue #73), against stubs: `docker`, `systemctl`, `curl`, `uname`, `id`,
-// `getconf` and `chown` are small scripts in a temp folder, and the Sandcrab archive the stub curl
-// serves holds a fake `sandcrab` that pins and runs `doctor` against files. Host paths
-// (/usr/local/bin, /etc/sandcrab, /var/lib/polvo, ...) live under a temp folder
-// (POLVO_SANDBOX_ROOT, honoured only with POLVO_INSTALL_TEST=1). Nothing here talks to a real
+// `polvo sandbox check|on|off|repin|status` (deploy/workspace/polvo) and what `polvo upgrade`,
+// `polvo rollback` and `polvo uninstall` do with the sandbox (issue #73), against stubs: `docker`,
+// `systemctl`, `curl`, `uname`, `id`, `getconf` and `chown` are small scripts in a temp folder, and
+// the Sandcrab archive the stub curl serves holds a fake `sandcrab` that pins and runs `doctor`
+// against files. Host paths (/usr/local/bin, /etc/sandcrab, /var/lib/polvo, ...) live under a temp
+// folder (POLVO_SANDBOX_ROOT, honoured only with POLVO_INSTALL_TEST=1). Nothing here talks to a real
 // runtime, systemd or the network, and nothing runs as root.
 //
 //   node --test scripts/workspace-sandbox.test.mjs
@@ -37,6 +37,7 @@ const IMAGE = "ghcr.io/polvera-org/polvo-isolation";
 const D1 = `sha256:${"1".repeat(64)}`;
 const D2 = `sha256:${"2".repeat(64)}`;
 const POLVO_D1 = `sha256:${"a".repeat(64)}`;
+const POLVO_D2 = `sha256:${"b".repeat(64)}`;
 const TAIL = ", so each agent run will use users isolation instead: its own user inside Polvo's container.";
 
 // ── Stubs ───────────────────────────────────────────────────────────────────────────────────
@@ -305,6 +306,13 @@ function release(w, rel) {
     copyFileSync(path.join(SANDCRAB, src), path.join(dir, "sandcrab", asset));
   return dir;
 }
+/** The release `latest/download/install.sh` serves. */
+function latest(w, rel) {
+  const f = path.join(w.state, "www/latest/install.sh");
+  mkdirSync(path.dirname(f), { recursive: true });
+  writeFileSync(f, installSh(rel));
+}
+
 const POLVO_DATA = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "runs", "untrusted"];
 
 let n = 0;
@@ -382,6 +390,7 @@ function polvo(w, args, { tty, extraEnv = {} } = {}) {
     POLVO_SANDBOX_ROOT: w.root,
     POLVO_SANDCRAB_WAIT: "2",
     POLVO_SANDCRAB_BASE_URL: "https://example.test/sandcrab",
+    POLVO_RELEASE_LATEST_URL: "https://example.test/latest",
     ...extraEnv,
   };
   if (tty !== undefined) {
@@ -833,6 +842,165 @@ test("repin: a failure goes back to users, exit 11", () => {
   assert.match(lastLine(r.out), /^The sandbox could not be re-pinned: the template image .* could not be pulled: denied\. Polvo runs with users isolation\. Fix that and run: sudo polvo sandbox on$/);
   assert.equal(env(w).POLVO_ISOLATION, "users");
   assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
+});
+
+// ── upgrade and rollback ────────────────────────────────────────────────────────────────────
+
+test("upgrade with no version reads the newest published release's install.sh", () => {
+  const w = world();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  // Nothing published: says so, changes nothing.
+  let r = polvo(w, ["upgrade", "--no-backup"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /cannot download https:\/\/example\.test\/latest\/install\.sh/);
+  // The same version: nothing to do.
+  latest(w, { version: "0.2.0", digest: POLVO_D1, sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /already on 0\.2\.0/);
+  // An older one (this install is ahead of what is published): nothing to do.
+  latest(w, { version: "0.1.9", digest: POLVO_D2, sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /already on 0\.2\.0; the newest published release is 0\.1\.9/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  // A newer one, with its digest.
+  latest(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), new RegExp(`^install\\.sh --dir \\S+ --version 0\\.3\\.0 --digest ${POLVO_D2} `, "m"));
+  assert.equal(env(w).POLVO_VERSION, "0.3.0");
+  // A latest install.sh without a digest is refused.
+  latest(w, { version: "0.4.0", digest: "", sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "--no-backup"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /pins no image digest/);
+});
+
+test("upgrade: release candidates are ordered (rc.1 < rc.2 < the release)", () => {
+  const w = world({ install: { version: "0.2.0-rc.1" } });
+  latest(w, { version: "0.2.0-rc.2", digest: POLVO_D2, sandboxDigest: D1 });
+  release(w, { version: "0.2.0-rc.2", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  let r = polvo(w, ["upgrade", "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0-rc.2");
+  latest(w, { version: "0.2.0-rc.10", digest: POLVO_D1, sandboxDigest: D1 });
+  release(w, { version: "0.2.0-rc.10", digest: POLVO_D1, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  r = polvo(w, ["upgrade", "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0-rc.10");
+  latest(w, { version: "0.2.0-rc.9", digest: POLVO_D2, sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "--no-backup"]);
+  assert.match(r.out, /already on 0\.2\.0-rc\.10/);
+});
+
+test("upgrade on a sandboxed install: a new template digest is pulled and pinned under a raised version, before the start; rollback pins the old one again", () => {
+  const w = sandboxed();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
+  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  let l = log(w);
+  assert.equal(tplValue(w, "image"), `${IMAGE}@${D2}`);
+  assert.equal(tplValue(w, "version"), "0.1.1");
+  assert.match(l, new RegExp(`^docker pull ${esc(IMAGE)}@${D2}$`, "m"));
+  // Order: polvo stopped, template pinned, server restarted, polvo started, verified.
+  const stop = l.search(/compose .* stop$/m);
+  const pin = l.indexOf("template pin polvo");
+  const restart = l.indexOf("systemctl restart sandcrab-server");
+  const up = l.search(/compose .* up -d --wait --no-build$/m);
+  assert.ok(stop >= 0 && stop < pin && pin < restart && restart < up, l);
+  assert.doesNotMatch(l, /^curl .*sandcrab-0\.1\.0/m, "the same Sandcrab pin was downloaded again");
+  let e = env(w);
+  assert.equal(e.POLVO_VERSION, "0.3.0");
+  assert.equal(e.POLVO_ISOLATION, "sandcrab");
+  assert.equal(e.POLVO_SANDBOX_DIGEST, D2);
+  assert.equal(e.POLVO_PREVIOUS_SANDBOX_DIGEST, D1);
+  // The snapshot holds the release's Sandcrab files of before.
+  assert.ok(existsSync(path.join(w.dir, "rollback/sandcrab/sandcrab-template.toml")));
+  clearLog(w);
+  r = polvo(w, ["rollback"]);
+  assert.equal(r.code, 0, r.all);
+  l = log(w);
+  assert.equal(tplValue(w, "image"), `${IMAGE}@${D1}`);
+  assert.equal(tplValue(w, "version"), "0.1.2");
+  assert.match(l, /template pin polvo/);
+  assert.match(l, /^systemctl restart sandcrab-server$/m);
+  assert.ok(l.indexOf("template pin polvo") < l.search(/compose .* up -d --wait --no-build$/m), l);
+  e = env(w);
+  assert.equal(e.POLVO_VERSION, "0.2.0");
+  assert.equal(e.POLVO_ISOLATION, "sandcrab");
+  assert.equal(e.POLVO_SANDBOX_DIGEST, D1);
+  assert.equal(e.POLVO_PREVIOUS_SANDBOX_DIGEST, D2);
+});
+
+test("upgrade on a sandboxed install with the same template digest pins nothing and leaves the server alone", () => {
+  const w = sandboxed();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  const r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /template pin|^systemctl (restart|enable)/m);
+  assert.equal(tplValue(w, "version"), "0.1.0");
+  assert.equal(env(w).POLVO_ISOLATION, "sandcrab");
+});
+
+test("upgrade with a new Sandcrab pin installs that archive; rollback never downgrades Sandcrab", () => {
+  const w = sandboxed();
+  const sha11 = archive(w, "0.1.1");
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.1", scSha: sha11 });
+  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /^curl .*\/v0\.1\.1\/sandcrab-0\.1\.1-x86_64-unknown-linux-gnu\.tar\.gz$/m);
+  assert.match(log(w), /^systemctl restart sandcrab-server$/m);
+  assert.equal(readFileSync(at(w, "usr/local/lib/sandcrab/crabd"), "utf8"), "crabd 0.1.1\n");
+  assert.equal(env(w).POLVO_SANDCRAB_VERSION, "0.1.1");
+  assert.equal(env(w).POLVO_SANDCRAB_SHA256, sha11);
+  clearLog(w);
+  r = polvo(w, ["rollback"]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^curl .*sandcrab-0\.1\.0/m);
+  assert.match(r.out, /Sandcrab 0\.1\.1 stays/);
+  assert.equal(readFileSync(at(w, "usr/local/lib/sandcrab/crabd"), "utf8"), "crabd 0.1.1\n");
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  assert.equal(env(w).POLVO_SANDCRAB_VERSION, "0.1.1");
+  assert.equal(env(w).POLVO_SANDCRAB_SHA256, sha11);
+  // And a later `on` does not downgrade it either.
+  clearLog(w);
+  assert.equal(polvo(w, ["sandbox", "on", "--yes"]).code, 0);
+  assert.doesNotMatch(log(w), /^curl /m);
+});
+
+test("upgrade: a re-pin that fails finishes the upgrade on users and says why; rollback re-pins and goes back to the sandbox", () => {
+  const w = sandboxed();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
+  writeFileSync(path.join(w.state, "template-pull-fail"), "");
+  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /The sandbox could not be re-pinned: the template image .*@sha256:2+ could not be pulled: denied\. Polvo runs with users isolation\. Fix that and run: sudo polvo sandbox on/);
+  assert.equal(env(w).POLVO_VERSION, "0.3.0");
+  assert.equal(env(w).POLVO_ISOLATION, "users");
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
+  rmSync(path.join(w.state, "template-pull-fail"));
+  clearLog(w);
+  r = polvo(w, ["rollback"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  assert.equal(env(w).POLVO_ISOLATION, "sandcrab");
+  assert.equal(tplValue(w, "image"), `${IMAGE}@${D1}`);
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
+});
+
+test("upgrade: when the new version fails its checks, the automatic rollback pins the old template again", () => {
+  const w = sandboxed();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
+  writeFileSync(path.join(w.state, "verify-fail-0.3.0"), "");
+  const r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /rolling back to 0\.2\.0/);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  assert.equal(tplValue(w, "image"), `${IMAGE}@${D1}`);
+  assert.equal(count(log(w), /template pin polvo/g), 2);
+  assert.equal(env(w).POLVO_SANDBOX_DIGEST, D1);
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
 });
 
 // ── uninstall ───────────────────────────────────────────────────────────────────────────────
