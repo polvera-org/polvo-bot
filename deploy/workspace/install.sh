@@ -29,9 +29,19 @@
 # file, installs a second runtime next to one you have, starts, stops or upgrades a runtime it did
 # not install, adds you to the `docker` group, runs sudo without your yes, or prints a secret.
 #
-# Run it as yourself, not root or sudo (--allow-root overrides). POLVO_TTY and POLVO_NONINTERACTIVE
-# are hooks for its tests: POLVO_TTY (a file of answers) counts only with POLVO_INSTALL_TEST=1, and
-# POLVO_NONINTERACTIVE=1 only ever turns the questions off.
+# Run it as yourself, not root or sudo (--allow-root overrides on macOS). POLVO_TTY and
+# POLVO_NONINTERACTIVE are hooks for its tests: POLVO_TTY (a file of answers) counts only with
+# POLVO_INSTALL_TEST=1, and POLVO_NONINTERACTIVE=1 only ever turns the questions off.
+#
+# Server mode (issue #73): as root on Linux (sudo, or `curl ... | sudo bash`) it installs polvo as
+# this server's service instead: the install in /opt/polvo with `polvo` linked into
+# /usr/local/bin, the data in the host folders /var/lib/polvo and /opt/polvo-harness
+# (compose.sandcrab.yaml), SQLite only. It asks three things (the URL, the pages URL, the Sandcrab
+# sandbox; --public-url, --pages-url, --sandbox), shows one summary and asks once before it changes
+# the machine; with no terminal it takes every default and the flags. Polvo still listens on
+# 127.0.0.1 only: the reverse proxy, or Tailscale, is the public side, and none is installed here.
+# A second run repairs, upgrades, or applies a changed flag. POLVO_SERVER_ROOT (with
+# POLVO_INSTALL_TEST=1 only) puts every server path under a test folder.
 #
 # Exit codes: 0 done; 1 failed; 2 bad usage; 3 no usable runtime (none, declined, or not running);
 # 4 a runtime was installed and needs a step of yours (licence, group, login) before a re-run;
@@ -53,16 +63,15 @@ DEFAULT_IMAGE=ghcr.io/polvera-org/polvo
 # sandbox template image's digest (the `base` stage of Dockerfile, linux/amd64, published by the
 # same workflow), and the Sandcrab release it runs on, from deploy/sandcrab/sandcrab.pin (x86_64
 # Linux only). SANDCRAB_FILES are the Sandcrab files a release ships, as
-# <asset name>=<path in deploy/sandcrab/>; RELEASE_SUMS and SHA256SUMS cover them too.
-# shellcheck disable=SC2034 # read by the server mode and by `polvo upgrade` (#73), not yet here
-{
+# <asset name>=<path in deploy/sandcrab/>; RELEASE_SUMS and SHA256SUMS cover them too. A server
+# install puts them in <install dir>/sandcrab/<asset name>; `polvo sandbox` reads them there, and
+# reads the pins above as text from the install dir's copy of this file.
 DEFAULT_SANDBOX_IMAGE=ghcr.io/polvera-org/polvo-isolation
 DEFAULT_SANDBOX_DIGEST=
 SANDCRAB_VERSION=
 SANDCRAB_ARCHIVE=
 SANDCRAB_SHA256=
 SANDCRAB_FILES="sandcrab-server.toml=server.toml sandcrab-server.service=sandcrab-server.service sandcrab-polvo.conf=polvo.conf sandcrab-template.toml=templates/polvo/sandcrab.toml"
-}
 # Release assets live at <base>/v<version>/<file>, with SHA256SUMS and its signature bundle
 # SHA256SUMS.sigstore.json beside them (a GitHub artifact attestation made by the workflow below,
 # on the tag v<version>). With the GitHub CLI (gh) present the signature is checked; without it the
@@ -161,7 +170,7 @@ ask() {
   [ "$YES" -eq 1 ] && return 0
   interactive || return 1
   printf '%s [y/N] ' "$1" >&2
-  read -r answer <"$TTY" || answer=""
+  read -r answer <&4 || answer=""
   case $answer in y | Y | yes | Yes) return 0 ;; esac
   return 1
 }
@@ -170,7 +179,7 @@ ask_explicit() {
   local answer
   interactive || return 1
   printf '%s [y/N] ' "$1" >&2
-  read -r answer <"$TTY" || answer=""
+  read -r answer <&4 || answer=""
   case $answer in y | Y | yes | Yes) return 0 ;; esac
   return 1
 }
@@ -198,6 +207,16 @@ POSTGRES=0
 ALLOW_ROOT=0
 ALLOW_UNPINNED=0
 ALLOW_UNVERIFIED=0
+PUBLIC_URL_ARG=""
+PAGES_URL_ARG=""
+SANDBOX_ARG=""
+DIR_ARG=0
+# A server install's answers (#73): the two addresses, whether they were given this run, and
+# whether polvo must restart to read a changed polvo.env.
+PUBLIC_URL=""
+PAGES_URL=""
+URLS_GIVEN=0
+RESTART=0
 
 usage() {
   cat <<'EOF'
@@ -239,8 +258,20 @@ install.sh: install, repair, upgrade or remove polvo in a container (deploy/work
                             "delete" (--yes is that answer). Nothing else runs
   --allow-unpinned          release install with no image digest (the tag could be moved)
   --allow-unverified        release install although gh could not check its signature
-  --allow-root              run as root anyway (refused by default: the install lands in your
-                            HOME, and must be yours)
+  --allow-root              macOS: run as root anyway (refused by default: the install lands in
+                            your HOME, and must be yours). On Linux, root is the server install
+
+As root on Linux (a server; the install is /opt/polvo, the data /var/lib/polvo):
+  --public-url <url>        the address Polvo is reached at: localhost (default; through an SSH
+                            tunnel), a name (polvo.example.com, served as https://) or
+                            https://<name>[:port]. http:// only for localhost
+  --pages-url <url>         the address of published pages: another origin (default: worked out
+                            from --public-url: https://pages.<name>, or <name>:8443 for a *.ts.net
+                            name or an IP address, or localhost's pages port)
+  --sandbox yes|no          run each agent run in its own Sandcrab sandbox (default yes where the
+                            server supports it and has 4 GB of memory or more)
+  With no terminal every default is taken, and --yes takes them on a terminal too. Docker is
+  installed only with --install-runtime=get-docker.
 EOF
   exit 0
 }
@@ -255,7 +286,7 @@ while [ $# -gt 0 ]; do
       ;;
   esac
   case $opt in
-    --dir | --version | --digest | --image | --project | --port | --pages-port | --subnet | --source | --install-runtime)
+    --dir | --version | --digest | --image | --project | --port | --pages-port | --subnet | --source | --install-runtime | --public-url | --pages-url | --sandbox)
       if [ -z "$val" ]; then
         [ $# -ge 2 ] || usage_fail "$opt needs a value"
         val=$2
@@ -264,7 +295,13 @@ while [ $# -gt 0 ]; do
       ;;
   esac
   case $opt in
-    --dir) DIR=$val ;;
+    --dir)
+      DIR=$val
+      DIR_ARG=1
+      ;;
+    --public-url) PUBLIC_URL_ARG=$val ;;
+    --pages-url) PAGES_URL_ARG=$val ;;
+    --sandbox) SANDBOX_ARG=$val ;;
     --version) VERSION=$val ;;
     --digest)
       DIGEST=$val
@@ -297,6 +334,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$JSON" -eq 0 ] || exec 1>&2
+# The answers are read in order from one open terminal (fd 4), so a file of answers in the tests
+# reads line by line, as typing does. Opened only when there is one; every read is behind
+# interactive.
+if interactive; then exec 4<"$TTY"; fi
 [ "$ORPHANS" -eq 0 ] || [ "$UNINSTALL" -eq 0 ] || usage_fail "--delete-orphan-volumes is a command of its own; not with --uninstall"
 
 case $INSTALL_RUNTIME in "" | colima | docker-desktop | get-docker | none) ;; *) usage_fail "--install-runtime is colima, docker-desktop, get-docker or none" ;; esac
@@ -320,8 +361,39 @@ case $DIR in *[[:cntrl:]]*) usage_fail "--dir has a control character in it" ;; 
 case $DIR in /*) ;; *) DIR=$PWD/$DIR ;; esac
 DIR=${DIR%/}
 
+# Server mode (#73): root on Linux. Its paths are fixed; POLVO_SERVER_ROOT moves them all under a
+# test folder, and counts only under POLVO_INSTALL_TEST=1 (like POLVO_TTY). What it prints names
+# the real paths (SHOWN_*).
+SRV_ROOT=""
+if [ "${POLVO_INSTALL_TEST:-}" = 1 ] && [ -n "${POLVO_SERVER_ROOT:-}" ]; then SRV_ROOT=${POLVO_SERVER_ROOT%/}; fi
+SHOWN_DIR=/opt/polvo
+SHOWN_DATA=/var/lib/polvo
+SHOWN_HARNESS=/opt/polvo-harness
+SERVER_DIR=$SRV_ROOT$SHOWN_DIR
+SERVER_LINK=$SRV_ROOT/usr/local/bin/polvo
+# The same test folder for the polvo commands this script runs (polvo's own hook).
+[ -z "$SRV_ROOT" ] || export POLVO_SANDBOX_ROOT=$SRV_ROOT
+SERVER=0
+if [ "$(id -u)" -eq 0 ] && [ "$(uname -s)" = Linux ]; then SERVER=1; fi
+case $SANDBOX_ARG in "" | yes | no) ;; *) usage_fail "--sandbox is yes or no" ;; esac
+if [ "$SERVER" -eq 1 ]; then
+  if [ "$DIR_ARG" -eq 1 ] && [ "$DIR" != "$SERVER_DIR" ]; then
+    usage_fail "a server install (root on Linux) lives in $SHOWN_DIR; --dir is for an install as yourself"
+  fi
+  DIR=$SERVER_DIR
+  [ "$POSTGRES" -eq 0 ] || usage_fail "--postgres is not offered on a server install in this release: Postgres has not been tried with the host-folder layout. Run it again without --postgres (SQLite)"
+else
+  [ -z "$PUBLIC_URL_ARG$PAGES_URL_ARG" ] || usage_fail "--public-url and --pages-url are for a server install (as root on Linux: sudo bash install.sh); an install as yourself is reached at http://localhost:<port>"
+  [ -z "$SANDBOX_ARG" ] || usage_fail "--sandbox: sandboxes need a root install on Linux (sudo bash install.sh)"
+fi
+# The files a run fetches: a server install also takes the release's Sandcrab files.
+SANDCRAB_ASSETS=""
+for e in $SANDCRAB_FILES; do SANDCRAB_ASSETS="$SANDCRAB_ASSETS ${e%%=*}"; done
+FETCH_FILES=$SHIPPED_FILES
+[ "$SERVER" -eq 0 ] || FETCH_FILES="$SHIPPED_FILES$SANDCRAB_ASSETS"
+
 # m8: as yourself. Under sudo the install would be root's, in your HOME.
-if [ "$(id -u)" -eq 0 ] && [ "$ALLOW_ROOT" -eq 0 ]; then
+if [ "$SERVER" -eq 0 ] && [ "$(id -u)" -eq 0 ] && [ "$ALLOW_ROOT" -eq 0 ]; then
   usage_fail "do not run this as root or with sudo: polvo installs into your HOME as you, and asks for sudo itself when it needs it (only to install Docker on Linux, after your yes). To install as root anyway: --allow-root"
 fi
 if [ -e "$DIR" ] && [ ! -O "$DIR" ]; then
@@ -333,11 +405,15 @@ STAGE=""
 SECRETS_STAGE=""
 GD_TMP=""
 LOCK=""
+SB_TMP=""
+SB_CHECK_TMP=""
 cleanup() {
   [ -z "$STAGE" ] || rm -rf -- "$STAGE"
   [ -z "$SECRETS_STAGE" ] || rm -rf -- "$SECRETS_STAGE"
   [ -z "$GD_TMP" ] || rm -rf -- "$GD_TMP"
   [ -z "$LOCK" ] || rm -rf -- "$LOCK"
+  [ -z "$SB_TMP" ] || rm -f -- "$SB_TMP"
+  [ -z "$SB_CHECK_TMP" ] || rm -rf -- "$SB_CHECK_TMP"
 }
 trap cleanup EXIT
 
@@ -747,7 +823,7 @@ choose_runtime() {
   else
     printf 'Install Docker Engine with get.docker.com? [get-docker/none] (suggested: %s) ' "$def" >&2
   fi
-  read -r answer <"$TTY" || answer=""
+  read -r answer <&4 || answer=""
   case $answer in
     colima | docker-desktop | get-docker) echo "$answer" ;;
     y | Y | yes) echo "$def" ;;
@@ -894,6 +970,19 @@ install_get_docker() {
   sum=$(sha256_of "$script")
   note "saved to $script ($(wc -l <"$script" | tr -d ' ') lines), sha256 $sum (for your records: Docker publishes no checksum to compare it with)"
   note "read it before you answer, from another terminal: less $script"
+  if [ "$SERVER" -eq 1 ]; then
+    # Already root: no sudo (a fresh server may not even have it).
+    note "the command: sh $script"
+    if [ "$INSTALL_RUNTIME" != get-docker ] && ! ask_explicit "Run it now?"; then
+      fail "not run, and the download was removed. To install Docker later: run this installer again with --install-runtime=get-docker" 3
+    fi
+    sh "$script" || fail "Docker's install script failed"
+    rm -rf -- "$tmpd"
+    GD_TMP=""
+    # Root needs no docker group, so the install carries on.
+    step runtime-install ok "Docker Engine is installed"
+    return 0
+  fi
   note "the command: sudo sh $script"
   if [ "$INSTALL_RUNTIME" != get-docker ] && ! ask_explicit "Run it now with sudo?"; then
     fail "not run, and the download was removed. To install Docker later: run this installer again with --install-runtime=get-docker" 3
@@ -1000,7 +1089,8 @@ choose_source() {
       ;;
   esac
   if [ -z "$VERSION" ]; then
-    if [ "$FROM_UPGRADE" -eq 0 ] && [ -f "$DIR/.env" ] && [ "$SOURCE" = release ]; then
+    # A server takes this installer's own version: a newer release's install.sh upgrades it.
+    if [ "$SERVER" -eq 0 ] && [ "$FROM_UPGRADE" -eq 0 ] && [ -f "$DIR/.env" ] && [ "$SOURCE" = release ]; then
       VERSION=$(kv_get "$DIR/.env" POLVO_VERSION)
     fi
     if [ -z "$VERSION" ]; then
@@ -1043,11 +1133,32 @@ prepare_dir() {
   [ "$EXISTING" -eq 1 ] || step dir ok "created, readable by you only"
 }
 
-src_path() { echo "$SOURCE/deploy/workspace/$1"; }
-dest_path() { if [ "$1" = polvo ]; then echo "$DIR/bin/polvo"; else echo "$DIR/$1"; fi; }
+# sandcrab_path <asset name>: its path in deploy/sandcrab/ (SANDCRAB_FILES); fails for any other.
+sandcrab_path() {
+  local e
+  for e in $SANDCRAB_FILES; do [ "${e%%=*}" != "$1" ] || {
+    echo "${e#*=}"
+    return 0
+  }; done
+  return 1
+}
+src_path() {
+  local p
+  if p=$(sandcrab_path "$1"); then echo "$SOURCE/deploy/sandcrab/$p"; else echo "$SOURCE/deploy/workspace/$1"; fi
+}
+dest_path() {
+  local p
+  if [ "$1" = polvo ]; then
+    echo "$DIR/bin/polvo"
+  elif sandcrab_path "$1" >/dev/null; then
+    echo "$DIR/sandcrab/$1"
+  else
+    echo "$DIR/$1"
+  fi
+}
 
 fetch_files() {
-  local stage f url sum want
+  local stage f url
   CUR_STEP=files
   if [ "$SOURCE" = release ]; then
     step files start "Fetching the files of polvo $VERSION from $RELEASE_BASE_URL/v$VERSION/ (source: $SOURCE_WHY)"
@@ -1055,7 +1166,7 @@ fetch_files() {
     step files start "Copying the files of polvo $VERSION from the clone at $SOURCE (source: $SOURCE_WHY; no release checks apply to a clone)"
   fi
   if [ "$DRY" -eq 1 ]; then
-    for f in $SHIPPED_FILES; do
+    for f in $FETCH_FILES; do
       if [ "$SOURCE" = release ]; then note "[dry-run] would download $RELEASE_BASE_URL/v$VERSION/$f -> $(dest_path "$f")"; else note "[dry-run] would copy $(src_path "$f") -> $(dest_path "$f")"; fi
     done
     return 0
@@ -1063,20 +1174,21 @@ fetch_files() {
   stage=$(mktemp -d "$DIR/.stage.XXXXXX")
   STAGE=$stage
   if [ "$SOURCE" = release ]; then
-    for f in SHA256SUMS $SHIPPED_FILES; do
+    for f in SHA256SUMS $FETCH_FILES; do
       url=$RELEASE_BASE_URL/v$VERSION/$f
       curl -fsSL --proto '=https' --tlsv1.2 -o "$stage/$f" "$url" ||
         fail "cannot download $url. Either release v$VERSION does not exist (or is still a draft), or this machine is offline. From a clone, run deploy/workspace/install.sh there; or set POLVO_RELEASE_BASE_URL."
     done
     verify_release "$stage"
   else
-    for f in $SHIPPED_FILES; do
+    for f in $FETCH_FILES; do
       cp "$(src_path "$f")" "$stage/$f" || fail "cannot read $(src_path "$f")"
     done
   fi
-  for f in $SHIPPED_FILES; do
+  for f in $FETCH_FILES; do
     case $f in polvo | *.sh) chmod 0700 "$stage/$f" ;; *) chmod 0600 "$stage/$f" ;; esac
     if [ -f "$(dest_path "$f")" ] && cmp -s "$stage/$f" "$(dest_path "$f")"; then continue; fi
+    mkdir -p "$(dirname "$(dest_path "$f")")"
     # By rename: a script that is running (polvo upgrade) keeps reading its own copy.
     mv "$stage/$f" "$(dest_path "$f")"
     note "wrote $(dest_path "$f")"
@@ -1084,6 +1196,21 @@ fetch_files() {
   rm -rf -- "$stage"
   STAGE=""
   step files ok "files of $VERSION in place"
+}
+
+# The sandbox pins this run knows before anything is fetched (for the wizard): this install.sh's
+# own, stamped, for its own version. A clone's install.sh has none (and a clone publishes no
+# template image), nor does this file for another version, so the sandbox is not offered then.
+PIN_SANDBOX_DIGEST=""
+PIN_SC_VERSION=""
+preflight_pins() {
+  PIN_SANDBOX_DIGEST=""
+  PIN_SC_VERSION=""
+  [ "$SOURCE" = release ] && [ "$VERSION" = "$DEFAULT_VERSION" ] || return 0
+  [[ $DEFAULT_SANDBOX_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] && [[ $SANDCRAB_SHA256 =~ ^[0-9a-f]{64}$ ]] &&
+    [ "$SANDCRAB_ARCHIVE" = "sandcrab-$SANDCRAB_VERSION-x86_64-unknown-linux-gnu.tar.gz" ] || return 0
+  PIN_SANDBOX_DIGEST=$DEFAULT_SANDBOX_DIGEST
+  PIN_SC_VERSION=$SANDCRAB_VERSION
 }
 
 # ── 4b. Ownership: never adopt what this install did not create ─────────────────────────────
@@ -1215,17 +1342,17 @@ check_ownership() {
 
 # The release's files, checked three ways before anything is installed:
 #   1. RELEASE_SUMS stamped into this install.sh (only when it is that release's own install.sh):
-#      the file you fetched over TLS anchors the eight others;
+#      the file you fetched over TLS anchors every other file;
 #   2. SHA256SUMS, fetched beside them: catches a broken download only, as it comes from the same
 #      place;
 #   3. the signature: a GitHub artifact attestation of SHA256SUMS made by image.yml on the tag
 #      v<version>, checked with gh when it is installed. Without gh this says plainly that the
 #      signature was not checked.
-# check_stamped <stage> <sums> <whose>: the eight files other than install.sh against
-# "<sha256>:<file> ..." sums.
+# check_stamped <stage> <sums> <whose>: every fetched file other than install.sh (the Sandcrab
+# files too, on a server) against "<sha256>:<file> ..." sums.
 check_stamped() {
   local stage=$1 sums=$2 f want sum entry
-  for f in $SHIPPED_FILES; do
+  for f in $FETCH_FILES; do
     [ "$f" != install.sh ] || continue
     want=""
     for entry in $sums; do [ "${entry#*:}" != "$f" ] || want=${entry%%:*}; done
@@ -1251,7 +1378,7 @@ verify_release() {
       anchored=2
     fi
   fi
-  for f in $SHIPPED_FILES; do
+  for f in $FETCH_FILES; do
     want=$(awk -v f="$f" '$2 == f || $2 == "*" f { print $1; exit }' "$stage/SHA256SUMS")
     sum=$(sha256_of "$stage/$f")
     [ -n "$want" ] && [ "$want" = "$sum" ] || fail "$f does not match the release's SHA256SUMS; nothing was installed"
@@ -1484,6 +1611,15 @@ write_settings() {
       kv_set "$env" COMPOSE_FILE "compose.yaml:compose.postgres.yaml"
     fi
   fi
+  if [ "$SERVER" -eq 1 ]; then
+    # Host folders, always (compose.sandcrab.yaml), whatever the isolation: turning the sandbox
+    # on or off later never moves data. `users` until `polvo sandbox on` switches it, and kept as
+    # it is afterwards (an upgrade too). What is installed for the sandbox (POLVO_SANDCRAB_*,
+    # POLVO_SANDBOX_*, POLVO_PREVIOUS_SANDBOX_DIGEST) is polvo's to record, never this script's.
+    kv_set "$env" COMPOSE_FILE "compose.yaml:compose.sandcrab.yaml"
+    kv_set "$env" POLVO_LAYOUT host-folders
+    [ -n "$(kv_get "$env" POLVO_ISOLATION)" ] || kv_set "$env" POLVO_ISOLATION users
+  fi
   # How the polvo command reaches the runtime: for its own processes only.
   kv_set "$env" POLVO_RUNTIME "$RT_KIND"
   kv_set "$env" POLVO_RUNTIME_CLI "$RT_CLI"
@@ -1527,12 +1663,13 @@ write_secrets() {
   stage=$(mktemp -d "$DIR/.secrets.XXXXXX")
   SECRETS_STAGE=$stage
   # On SQLite the DATABASE_URL line stays commented out, as env.example has it.
-  PG="$pg" TPG="$tpg" AUTH="$auth" KEY="$key" TOKEN="$token" PORT="$PORT" PAGES="$PAGES_PORT" RUNS="$MAX_RUNS" DB="$DATABASE" \
+  PG="$pg" TPG="$tpg" AUTH="$auth" KEY="$key" TOKEN="$token" RUNS="$MAX_RUNS" DB="$DATABASE" \
+    PUB="${PUBLIC_URL:-http://localhost:$PORT}" PAGES="${PAGES_URL:-http://localhost:$PAGES_PORT}" \
     awk '
       /^#?DATABASE_URL=/ && ENVIRON["DB"] == "postgres" { print "DATABASE_URL=postgres://polvo:" ENVIRON["PG"] "@db:5432/polvo"; next }
       /^POLVO_TEST_PG_URL=/ { print "POLVO_TEST_PG_URL=postgres://postgres:" ENVIRON["TPG"] "@127.0.0.1:5442/postgres"; next }
-      /^POLVO_PUBLIC_URL=/ { print "POLVO_PUBLIC_URL=http://localhost:" ENVIRON["PORT"]; next }
-      /^POLVO_PAGES_URL=/ { print "POLVO_PAGES_URL=http://localhost:" ENVIRON["PAGES"]; next }
+      /^POLVO_PUBLIC_URL=/ { print "POLVO_PUBLIC_URL=" ENVIRON["PUB"]; next }
+      /^POLVO_PAGES_URL=/ { print "POLVO_PAGES_URL=" ENVIRON["PAGES"]; next }
       /^BETTER_AUTH_SECRET=/ { print "BETTER_AUTH_SECRET=" ENVIRON["AUTH"]; next }
       /^CREDENTIALS_MASTER_KEY=/ { print "CREDENTIALS_MASTER_KEY=" ENVIRON["KEY"]; next }
       /^POLVO_SETUP_TOKEN=/ { print "POLVO_SETUP_TOKEN=" ENVIRON["TOKEN"]; next }
@@ -1564,9 +1701,15 @@ write_secrets() {
 }
 
 # A changed host port changes the addresses in polvo.env (not secrets); only the localhost form
-# install.sh wrote is updated, anything you set yourself stays.
+# install.sh wrote is updated, anything you set yourself stays. On a server, an address given
+# this run (--public-url, --pages-url) wins over what is there.
 update_urls() {
   local f=$DIR/polvo.env cur
+  if [ "$URLS_GIVEN" -eq 1 ]; then
+    [ "$(kv_get "$f" POLVO_PUBLIC_URL)" = "$PUBLIC_URL" ] || kv_set "$f" POLVO_PUBLIC_URL "$PUBLIC_URL"
+    [ "$(kv_get "$f" POLVO_PAGES_URL)" = "$PAGES_URL" ] || kv_set "$f" POLVO_PAGES_URL "$PAGES_URL"
+    return 0
+  fi
   cur=$(kv_get "$f" POLVO_PUBLIC_URL)
   case $cur in http://localhost:[0-9]*) [ "$cur" = "http://localhost:$PORT" ] || kv_set "$f" POLVO_PUBLIC_URL "http://localhost:$PORT" ;; esac
   cur=$(kv_get "$f" POLVO_PAGES_URL)
@@ -1582,6 +1725,10 @@ start_stack() {
   step image start "Getting the image $IMAGE:$VERSION${DIGEST:+@$DIGEST}"
   run "$POLVO_CMD" pull || fail "the image could not be pulled (see above). Nothing was started; volumes were not created"
   step image ok "image ready"
+  if [ "$SERVER" -eq 1 ]; then
+    make_data_folders
+    write_vapid
+  fi
   CUR_STEP=volumes
   for v in $(run_volume_names); do
     if rt volume inspect "$v" >/dev/null 2>&1; then
@@ -1597,7 +1744,8 @@ start_stack() {
   CUR_STEP=start
   step start start "Starting polvo and waiting for it to be healthy (the first start runs the migrations)"
   rc=0
-  run "$POLVO_CMD" start || rc=$?
+  # A server run that changed polvo.env (an address) restarts, so the container reads it again.
+  if [ "$RESTART" -eq 1 ]; then run "$POLVO_CMD" restart || rc=$?; else run "$POLVO_CMD" start || rc=$?; fi
   # polvo start exits 5, and has stopped the stack, when the API refused to boot because its
   # self-test of the walls failed (POLVO_REQUIRE_ISOLATION=1). Any other failure is stopped here,
   # so `restart: unless-stopped` does not loop it, even across a reboot.
@@ -1655,6 +1803,7 @@ uninstall() {
   fi
   if [ "$JSON" -eq 1 ] || ! interactive; then export POLVO_NONINTERACTIVE=1; fi
   "$DIR/bin/polvo" uninstall ${a[@]+"${a[@]}"} || fail "uninstall stopped (see above)"
+  [ "$SERVER" -eq 0 ] || unlink_command
   step uninstall finished "the containers are removed"
   exit 0
 }
@@ -1733,7 +1882,7 @@ delete_orphan_volumes() {
     answer=delete
   elif interactive; then
     printf 'Type "delete" to delete%s: ' "$doomed" >&2
-    read -r answer <"$TTY" || answer=""
+    read -r answer <&4 || answer=""
   else
     fail "deleting needs a terminal to type \"delete\", or --yes; nothing was deleted"
   fi
@@ -1782,6 +1931,818 @@ take_lock() {
   export POLVO_LOCK_OWNER=$$
 }
 
+# ── Server mode (#73) ───────────────────────────────────────────────────────────────────────
+# Root on Linux: the design on issue #73 ("The first public install"), sections 2 to 8. Every step
+# before the summary only reads; the summary lists what will change, and one "Go ahead?" covers it.
+
+# ask_default_yes <question>: yes with --yes or with no terminal (the default); else what is typed,
+# where only n or no says no.
+ask_default_yes() {
+  local answer
+  [ "$YES" -eq 1 ] && return 0
+  interactive || return 0
+  printf '%s [Y/n] ' "$1" >&2
+  read -r answer <&4 || answer=""
+  case $answer in n | N | no | No | NO) return 1 ;; esac
+  return 0
+}
+# ask_default_no <question>: no with no terminal, yes with --yes; else only y or yes says yes.
+ask_default_no() { ask "$1"; }
+# asking: the wizard asks (a terminal, and no --yes); otherwise it takes the defaults and the flags.
+asking() { [ "$YES" -eq 0 ] && interactive; }
+# ask_value <question> <default>: ANSWER is the line typed, or the default for an empty one.
+ANSWER=""
+ask_value() {
+  local answer
+  printf '%s [%s] ' "$1" "$2" >&2
+  read -r answer <&4 || answer=""
+  ANSWER=${answer:-$2}
+}
+commas() { printf '%s' "$1" | tr '\n' ' ' | sed -e 's/  */ /g' -e 's/^ //' -e 's/ $//' -e 's/ /, /g'; }
+
+# ── The two addresses ──
+# parse_url <text>: an origin, as U_SCHEME (empty when not written), U_HOST (lower case) and
+# U_PORT (empty when not written); 1 with the reason in U_ERR when it is not one.
+U_SCHEME=""
+U_HOST=""
+U_PORT=""
+U_ERR=""
+parse_url() {
+  local s=$1 rest
+  U_SCHEME=""
+  U_HOST=""
+  U_PORT=""
+  U_ERR=""
+  s=${s%/}
+  case $s in "" | *[[:space:]]* | *[[:cntrl:]]*)
+    U_ERR="\"$1\" is not an address"
+    return 1
+    ;;
+  esac
+  case $s in
+    http://*)
+      U_SCHEME=http
+      rest=${s#http://}
+      ;;
+    https://*)
+      U_SCHEME=https
+      rest=${s#https://}
+      ;;
+    *://*)
+      U_ERR="$s: an address here starts with https:// (or http:// for localhost)"
+      return 1
+      ;;
+    *) rest=$s ;;
+  esac
+  case $rest in */* | *\?* | *#* | *@* | *\[*)
+    U_ERR="$s: give the address only, like https://polvo.example.com (no path, no user name, no IPv6 address)"
+    return 1
+    ;;
+  esac
+  U_HOST=$(printf '%s' "${rest%%:*}" | tr '[:upper:]' '[:lower:]')
+  if [ "${rest#*:}" != "$rest" ]; then
+    U_PORT=${rest#*:}
+    case $U_PORT in "" | *[!0-9]*)
+      U_ERR="$s: the port is not a number"
+      return 1
+      ;;
+    esac
+    [ "${#U_PORT}" -le 5 ] && [ "$((10#$U_PORT))" -ge 1 ] && [ "$((10#$U_PORT))" -le 65535 ] || {
+      U_ERR="$s: the port must be 1-65535"
+      return 1
+    }
+    U_PORT=$((10#$U_PORT))
+  fi
+  if [ "${#U_HOST}" -gt 253 ] || ! [[ $U_HOST =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$ ]]; then
+    U_ERR="$s: \"$U_HOST\" is not a host name"
+    return 1
+  fi
+  if [[ $U_HOST =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && ! is_ipv4 "$U_HOST"; then
+    U_ERR="$s: \"$U_HOST\" is not an IPv4 address"
+    return 1
+  fi
+}
+is_loopback() { [ "$1" = localhost ] || [ "$1" = 127.0.0.1 ]; }
+is_ipv4() {
+  local IFS=. o
+  [[ $1 =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+  # shellcheck disable=SC2086 # split on the dots on purpose
+  for o in $1; do [ "$((10#$o))" -le 255 ] || return 1; done
+}
+# url_of <scheme> <host> <port or empty>: the origin as polvo.env has it; the scheme's own port
+# is left out.
+url_of() {
+  case "$1:$3" in
+    https:443 | http:80 | *:) printf '%s://%s' "$1" "$2" ;;
+    *) printf '%s://%s:%s' "$1" "$2" "$3" ;;
+  esac
+}
+# public_from <text>: CAND is the URL for POLVO_PUBLIC_URL; 1 with the sentence in U_ERR. A bare
+# name gets https://; http:// is refused for anything but localhost (sign-in needs https there).
+CAND=""
+public_from() {
+  parse_url "$1" || return 1
+  if is_loopback "$U_HOST"; then
+    CAND=$(url_of "${U_SCHEME:-http}" "$U_HOST" "${U_PORT:-$PORT}")
+    return 0
+  fi
+  if [ "$U_SCHEME" = http ]; then
+    U_ERR="$(url_of http "$U_HOST" "$U_PORT") would not work: sign-in needs https on any address other than localhost. Give the https address your proxy will serve, like $(url_of https "$U_HOST" "$U_PORT")."
+    return 1
+  fi
+  CAND=$(url_of https "$U_HOST" "$U_PORT")
+}
+# pages_from <text>: CAND for POLVO_PAGES_URL, by the same rules, on an origin of its own.
+pages_from() {
+  parse_url "$1" || return 1
+  if is_loopback "$U_HOST"; then
+    CAND=$(url_of "${U_SCHEME:-http}" "$U_HOST" "${U_PORT:-$PAGES_PORT}")
+  elif [ "$U_SCHEME" = http ]; then
+    U_ERR="$(url_of http "$U_HOST" "$U_PORT") would not work: sign-in needs https on any address other than localhost. Give the https address your proxy will serve, like $(url_of https "$U_HOST" "$U_PORT")."
+    return 1
+  else
+    CAND=$(url_of https "$U_HOST" "$U_PORT")
+  fi
+  if [ "$CAND" = "$PUBLIC_URL" ]; then
+    U_ERR="Pages need an origin of their own: another name, or another port."
+    return 1
+  fi
+}
+# The pages address worked out from PUBLIC_URL: localhost's pages port; pages.<name>; for a
+# *.ts.net name (which cannot have a sub-name) or an IP address, the same host on port 8443.
+pages_default() {
+  parse_url "$PUBLIC_URL" || return 0
+  if is_loopback "$U_HOST"; then
+    url_of "$U_SCHEME" "$U_HOST" "$PAGES_PORT"
+  elif is_ipv4 "$U_HOST"; then
+    url_of https "$U_HOST" 8443
+  else
+    case $U_HOST in
+      *.ts.net) url_of https "$U_HOST" 8443 ;;
+      *) url_of https "pages.$U_HOST" "$U_PORT" ;;
+    esac
+  fi
+}
+# This server's own addresses, one per line; never asked of a third party.
+own_addresses() {
+  if have hostname && hostname -I >/dev/null 2>&1; then
+    hostname -I | tr ' ' '\n' | sed '/^$/d' | sort -u
+  elif have ip; then
+    ip -o addr show 2>/dev/null | awk '{ sub("/.*", "", $4); print $4 }' | sort -u
+  fi
+}
+# dns_check <url>: warnings only, never a refusal.
+dns_check() {
+  local host addrs own a match=0
+  parse_url "$1" || return 0
+  host=$U_HOST
+  is_loopback "$host" && return 0
+  if is_ipv4 "$host"; then
+    step urls warn "$host is an IP address: most proxies need a domain name to get a certificate"
+    return 0
+  fi
+  if ! have getent; then
+    note "getent is not here, so the DNS record of $host was not checked"
+    return 0
+  fi
+  addrs=$(getent ahosts "$host" 2>/dev/null | awk '{ print $1 }' | sort -u) || addrs=""
+  if [ -z "$addrs" ]; then
+    step urls warn "$host has no DNS record yet. Add one pointing at this server before you set up the proxy, or it cannot get a certificate."
+    return 0
+  fi
+  own=$(own_addresses || true)
+  [ -n "$own" ] || return 0
+  for a in $addrs; do in_list "$a" "$own" && match=1; done
+  [ "$match" -eq 1 ] ||
+    step urls warn "$host points at $(commas "$addrs"); this server's own addresses are $(commas "$own"). If your provider maps a public address to this server, that can be right; otherwise fix the record."
+}
+
+# ── The sandbox ──
+# Whether this server can run Polvo's sandboxes: `polvo sandbox check` says (exit 0 yes, 10 no
+# with the one sentence on stdout), read only. Before the first install there is no installed
+# polvo, so the release's own `polvo` is fetched into a temp folder, checked against the sums
+# stamped into this file, and run there with a minimal install folder (the runtime only). The
+# release's pins come first: without them (a clone, another version) there is no sandbox to offer.
+# Memory is not polvo's question: the default under 4 GB is decided below. SB_SUPPORTED 1 or 0;
+# SB_REASON the sentence without its tail.
+SB_SUPPORTED=0
+SB_REASON=""
+SB_TAIL=", so each agent run will use users isolation instead: its own user inside Polvo's container."
+SB_NO_DOCKER="Sandcrab needs rootful Docker, and Docker does not answer here"
+sandbox_support() {
+  local cmd home want entry rc=0 out
+  SB_SUPPORTED=0
+  SB_REASON=""
+  if [ -z "$PIN_SANDBOX_DIGEST" ] || [ -z "$PIN_SC_VERSION" ]; then
+    if [ "$SOURCE" != release ]; then
+      SB_REASON="An install from a clone has no published sandbox template image"
+    else
+      SB_REASON="This install.sh has no sandbox pins for polvo $VERSION (that release's own install.sh has them)"
+    fi
+    return 0
+  fi
+  if [ "$RERUN" -eq 1 ] && [ -x "$DIR/bin/polvo" ]; then
+    cmd=$DIR/bin/polvo
+    home=$DIR
+  else
+    home=$(mktemp -d "${TMPDIR:-/tmp}/polvo-check.XXXXXX")
+    SB_CHECK_TMP=$home
+    want=""
+    for entry in $RELEASE_SUMS; do [ "${entry#*:}" != polvo ] || want=${entry%%:*}; done
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$home/polvo" "$RELEASE_BASE_URL/v$VERSION/polvo" ||
+      fail "cannot download $RELEASE_BASE_URL/v$VERSION/polvo to check the sandbox. Either release v$VERSION does not exist (or is still a draft), or this machine is offline."
+    [[ $want =~ ^[0-9a-f]{64}$ ]] && [ "$(sha256_of "$home/polvo")" = "$want" ] ||
+      fail "polvo does not match the checksum built into this install.sh; the release's files were changed after it was made. Nothing was installed."
+    cmd=$home/polvo
+    printf 'polvo install folder made by install.sh only to run polvo sandbox check\n' >"$home/.polvo-install"
+    printf 'POLVO_VERSION=%s\nPOLVO_RUNTIME=%s\nPOLVO_RUNTIME_CLI=%s\nPOLVO_DOCKER_CONTEXT=%s\nPOLVO_DOCKER_HOST=%s\nPOLVO_COMPOSE=%s\nCOMPOSE_PROJECT_NAME=%s\n' \
+      "$VERSION" "$RT_KIND" "${RT_CLI:-docker}" "$RT_CONTEXT" "$RT_HOST" "${RT_COMPOSE:-plugin}" "$PROJECT" >"$home/.env"
+  fi
+  out=$(POLVO_HOME=$home bash "$cmd" sandbox check 2>&1) || rc=$?
+  [ -z "$SB_CHECK_TMP" ] || rm -rf -- "$SB_CHECK_TMP"
+  SB_CHECK_TMP=""
+  out=$(printf '%s\n' "$out" | sed '/^$/d' | tail -n 1)
+  case $rc in
+    0) SB_SUPPORTED=1 ;;
+    10)
+      SB_REASON=${out%"$SB_TAIL"}
+      # Docker comes later, from get.docker.com, and that one is rootful: polvo sandbox on decides.
+      if [ "$NEED_DOCKER" -eq 1 ] && [ "$SB_REASON" = "$SB_NO_DOCKER" ]; then
+        SB_SUPPORTED=1
+        SB_REASON=""
+      fi
+      ;;
+    *) SB_REASON="polvo sandbox check failed (exit $rc: ${out:-no output})" ;;
+  esac
+}
+# Each sandbox takes 2 GB outside Polvo's own memory limit. A server sold as 4 GB reports about
+# 3.8 GiB (the kernel keeps its share), so "under 4 GB" is under 3.5 GiB here.
+LOW_MEMORY_KB=3670016
+SANDBOX=0
+SANDBOX_EXPLICIT=0
+wizard_sandbox() {
+  local def=1 low="" gb
+  CUR_STEP=sandbox
+  # No sandbox wanted: nothing to check.
+  if [ "$SANDBOX_ARG" = no ]; then
+    SANDBOX=0
+    step sandbox ok "users isolation (--sandbox no): each agent run as its own user inside Polvo's container"
+    return 0
+  fi
+  sandbox_support
+  if [ "$SB_SUPPORTED" -eq 0 ]; then
+    [ "$SANDBOX_ARG" != yes ] ||
+      fail "--sandbox yes, but: $SB_REASON. Nothing was changed. Run it again without --sandbox yes to install with users isolation."
+    SANDBOX=0
+    step sandbox ok "$SB_REASON$SB_TAIL"
+    return 0
+  fi
+  if [ "$HOST_MEM_KB" -gt 0 ] && [ "$HOST_MEM_KB" -lt "$LOW_MEMORY_KB" ]; then
+    def=0
+    gb=$(((HOST_MEM_KB + 524288) / 1048576))
+    low="This server has $gb GB of memory and each sandbox takes 2 GB outside Polvo's own limit, so the sandbox is off by default here."
+  fi
+  case $SANDBOX_ARG in
+    yes)
+      SANDBOX=1
+      SANDBOX_EXPLICIT=1
+      ;;
+    no) SANDBOX=0 ;;
+    *)
+      [ -z "$low" ] || note "$low"
+      if ! asking; then
+        SANDBOX=$def
+      elif [ "$def" -eq 1 ]; then
+        if ask_default_yes "Run each agent run in its own Sandcrab sandbox?"; then SANDBOX=1; else SANDBOX=0; fi
+      else
+        if ask_default_no "Run each agent run in its own Sandcrab sandbox?"; then SANDBOX=1; else SANDBOX=0; fi
+      fi
+      ;;
+  esac
+  if [ "$SANDBOX" -eq 1 ]; then
+    step sandbox ok "each agent run in its own Sandcrab sandbox"
+  else
+    step sandbox ok "users isolation: each agent run as its own user inside Polvo's container"
+  fi
+}
+
+# ── Host resources, network ──
+HOST_MEM_KB=0
+DOCKER_ROOT=""
+server_resources() {
+  local gib shown p line fs free_kb seen=""
+  CUR_STEP=resources
+  HOST_MEM_KB=$(awk '/^MemTotal:/ { print $2; exit }' "$SRV_ROOT/proc/meminfo" 2>/dev/null || true)
+  case $HOST_MEM_KB in "" | *[!0-9]*) HOST_MEM_KB=0 ;; esac
+  if [ "$HOST_MEM_KB" -eq 0 ]; then
+    POLVO_MEMORY=6g
+    step resources warn "this server's memory could not be read; using the default cap of 6g"
+  else
+    gib=$(((HOST_MEM_KB + 524288) / 1048576))
+    POLVO_MEMORY=$((HOST_MEM_KB * 3 / 4 / 1048576))
+    [ "$POLVO_MEMORY" -ge 2 ] || POLVO_MEMORY=2
+    [ "$POLVO_MEMORY" -le 6 ] || POLVO_MEMORY=6
+    MAX_RUNS=4
+    [ "$POLVO_MEMORY" -ge 6 ] || MAX_RUNS=2
+    [ "$POLVO_MEMORY" -ge 4 ] || MAX_RUNS=1
+    POLVO_MEMORY=${POLVO_MEMORY}g
+    step resources ok "$gib GB of memory: polvo gets $POLVO_MEMORY and up to $MAX_RUNS runs at once"
+  fi
+  DOCKER_ROOT=""
+  if [ -n "$RT_CLI" ]; then
+    DOCKER_ROOT=$(rt info --format '{{.DockerRootDir}}' 2>/dev/null || true)
+    case $DOCKER_ROOT in /*) ;; *) DOCKER_ROOT="" ;; esac
+  fi
+  # Docker's root (its images) and /var/lib (polvo's data); one disk is checked once.
+  for shown in ${DOCKER_ROOT:+"$DOCKER_ROOT"} /var/lib; do
+    p=$(existing_parent "$SRV_ROOT$shown")
+    line=$(df -Pk "$p" 2>/dev/null | awk 'NR == 2 { print $1, $4 }')
+    fs=${line%% *}
+    free_kb=${line#* }
+    case $free_kb in "" | *[!0-9]*) continue ;; esac
+    in_list "$fs" "$seen" && continue
+    seen="$seen $fs"
+    if [ "$free_kb" -lt 5242880 ]; then
+      fail "$((free_kb / 1048576)) GB free on $shown; Polvo needs at least 5 GB (20 GB recommended)"
+    elif [ "$free_kb" -lt 20971520 ]; then
+      step resources warn "$((free_kb / 1048576)) GB free on $shown; 20 GB or more is recommended (the image, the database, repositories and the CLIs)"
+    fi
+  done
+}
+# In sandbox mode the runs' sandboxes sit outside polvo's limit: POLVO_MEMORY plus 2 GB a run must
+# fit in the server's memory, from 1 to 4 runs.
+size_sandbox_runs() {
+  local gib mem
+  [ "$HOST_MEM_KB" -gt 0 ] || return 0
+  gib=$((HOST_MEM_KB / 1048576))
+  mem=${POLVO_MEMORY%g}
+  MAX_RUNS=$(((gib - mem) / 2))
+  [ "$MAX_RUNS" -ge 1 ] || MAX_RUNS=1
+  [ "$MAX_RUNS" -le 4 ] || MAX_RUNS=4
+}
+# reachable <host>: any https answer counts (a 404 too); only no answer at all fails.
+reachable() { curl -sS -o /dev/null -I --max-time 15 --proto '=https' "https://$1/" >/dev/null 2>&1; }
+check_network() {
+  local h names=""
+  CUR_STEP=network
+  if [ "$SOURCE" = release ]; then
+    h=${RELEASE_BASE_URL#https://}
+    h=${h%%/*}
+    reachable "$h" || fail "cannot reach $h, where Polvo's release files are. Check this server's outbound network or DNS, then run this again."
+    names=$h
+  fi
+  case $IMAGE in
+    ghcr.io/*)
+      reachable ghcr.io || fail "cannot reach ghcr.io, where Polvo's image is. Check this server's outbound network or DNS, then run this again."
+      names="${names:+$names and }ghcr.io"
+      ;;
+  esac
+  [ -z "$names" ] || step network ok "$names answer"
+}
+
+# ── Folders and the command ──
+# Data folders polvo did not make are never adopted (exit 6): a stack run by hand may own them.
+check_data_folders() {
+  local shown d
+  CUR_STEP=folders
+  if [ -f "$DIR/.polvo-install" ] && [ "$(kv_get "$DIR/.env" POLVO_LAYOUT)" = host-folders ]; then return 0; fi
+  for shown in "$SHOWN_DATA" "$SHOWN_HARNESS"; do
+    d=$SRV_ROOT$shown
+    if [ -e "$d" ] && [ ! -d "$d" ]; then fail "$shown exists and is not a folder; nothing was changed" 6; fi
+    if [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ]; then
+      fail "$shown exists, is not empty, and no polvo install here recorded it. polvo never adopts data it did not create (it may be a stack run by hand); nothing was changed. Move it away, or delete it if nothing needs it, then run this again." 6
+    fi
+  done
+}
+# Made root 0755; the container's entrypoint hands each to polvo's uid on its first start, as it
+# does with a new volume.
+make_data_folders() {
+  local shown d
+  for shown in "$SHOWN_DATA" "$SHOWN_HARNESS"; do
+    d=$SRV_ROOT$shown
+    [ ! -d "$d" ] || continue
+    run mkdir -p "$d"
+    run chmod 0755 "$d"
+    note "made $shown"
+  done
+}
+link_command() {
+  local target=$DIR/bin/polvo cur
+  CUR_STEP=polvo-link
+  if [ -L "$SERVER_LINK" ]; then
+    cur=$(readlink "$SERVER_LINK")
+    [ "$cur" != "$target" ] || return 0
+    step polvo-link warn "/usr/local/bin/polvo links to $cur, not to this install; left alone. The command is $SHOWN_DIR/bin/polvo"
+    return 0
+  fi
+  if [ -e "$SERVER_LINK" ]; then
+    step polvo-link warn "/usr/local/bin/polvo is there and is not polvo's link; left alone. The command is $SHOWN_DIR/bin/polvo"
+    return 0
+  fi
+  run mkdir -p "$(dirname "$SERVER_LINK")"
+  run ln -s "$target" "$SERVER_LINK"
+  step polvo-link ok "polvo is on the PATH (/usr/local/bin/polvo -> $SHOWN_DIR/bin/polvo)"
+}
+unlink_command() {
+  if [ -L "$SERVER_LINK" ] && [ "$(readlink "$SERVER_LINK")" = "$DIR/bin/polvo" ]; then
+    rm -f -- "$SERVER_LINK"
+    note "removed /usr/local/bin/polvo"
+  fi
+}
+
+# ── The questions and the summary ──
+wizard() {
+  local def tries=0
+  CUR_STEP=wizard
+  if [ -n "$PUBLIC_URL_ARG" ]; then
+    public_from "$PUBLIC_URL_ARG" || usage_fail "--public-url: $U_ERR"
+  elif asking; then
+    while :; do
+      ask_value "What URL should your Polvo be reachable from? (example: localhost, or polvo.example.com)" localhost
+      public_from "$ANSWER" && break
+      human "    $U_ERR"
+      tries=$((tries + 1))
+      [ "$tries" -lt 5 ] || fail "no usable address after five tries; give one: --public-url <url>"
+    done
+  else
+    public_from localhost
+  fi
+  PUBLIC_URL=$CAND
+  def=$(pages_default)
+  tries=0
+  if [ -n "$PAGES_URL_ARG" ]; then
+    pages_from "$PAGES_URL_ARG" || usage_fail "--pages-url: $U_ERR"
+  elif asking; then
+    while :; do
+      ask_value "Published pages need an address of their own. Pages URL:" "$def"
+      pages_from "$ANSWER" && break
+      human "    $U_ERR"
+      tries=$((tries + 1))
+      [ "$tries" -lt 5 ] || fail "no usable pages address after five tries; give one: --pages-url <url>"
+    done
+  else
+    pages_from "$def" || fail "the pages address worked out from $PUBLIC_URL ($def): $U_ERR Give one: --pages-url <url>"
+  fi
+  PAGES_URL=$CAND
+  URLS_GIVEN=1
+  step urls ok "URL $PUBLIC_URL, pages $PAGES_URL (Polvo itself listens on 127.0.0.1 only)"
+  dns_check "$PUBLIC_URL"
+  dns_check "$PAGES_URL"
+  wizard_sandbox
+}
+
+isolation_words() {
+  case $1 in
+    sandcrab) echo "Sandcrab sandboxes (one per agent run)" ;;
+    *) echo "users (each agent run as its own user inside Polvo's container)" ;;
+  esac
+}
+summary() {
+  local w=${#PUBLIC_URL}
+  CUR_STEP=summary
+  [ "${#PAGES_URL}" -le "$w" ] || w=${#PAGES_URL}
+  human ""
+  human "Polvo $VERSION will be installed:"
+  human "$(printf '  URL         %-*s -> 127.0.0.1:%s on this server' "$w" "$PUBLIC_URL" "$PORT")"
+  human "$(printf '  Pages       %-*s -> 127.0.0.1:%s' "$w" "$PAGES_URL" "$PAGES_PORT")"
+  human "  Isolation   $(isolation_words "$([ "$SANDBOX" -eq 1 ] && echo sandcrab || echo users)")"
+  human "  Files       $SHOWN_DIR (settings and secrets, readable by root only)"
+  human "  Command     /usr/local/bin/polvo -> $SHOWN_DIR/bin/polvo"
+  human "  Data        $SHOWN_DATA, $SHOWN_HARNESS"
+  if [ "$SANDBOX" -eq 1 ]; then
+    human "  Sandcrab    $PIN_SC_VERSION: /usr/local/bin/sandcrab, /etc/sandcrab, /var/lib/sandcrab,"
+    human "              /srv/sandcrab-scratch, the systemd service sandcrab-server; the template"
+    human "              image $DEFAULT_SANDBOX_IMAGE, pinned by digest"
+  fi
+  [ "$NEED_DOCKER" -eq 0 ] || human "  Docker      Docker Engine, through get.docker.com (its script is shown before it runs)"
+  ask_default_yes "Go ahead?" || fail "stopped at your answer; nothing was changed"
+}
+
+# ── A second run ──
+# An install here (its .polvo-install) of the same version is repaired, or changed by the flags
+# given; a newer release upgrades it through polvo upgrade; an older one is refused.
+RERUN=0
+SANDBOX_ACTION=""
+server_rerun() {
+  local installed
+  [ -f "$DIR/.polvo-install" ] || return 0
+  installed=$(kv_get "$DIR/.env" POLVO_VERSION)
+  # A run cut short before its settings: a new install again.
+  [ -n "$installed" ] || return 0
+  [ "$(kv_get "$DIR/.env" POLVO_LAYOUT)" = host-folders ] ||
+    fail "$SHOWN_DIR holds a polvo install that is not a server install (its .env has no POLVO_LAYOUT=host-folders). Moving an install to server mode is not supported; nothing was changed." 6
+  # polvo upgrade runs this for the new version's files: no questions.
+  [ "$FROM_UPGRADE" -eq 0 ] || return 0
+  CUR_STEP=rerun
+  if [ "$installed" = "$VERSION" ]; then
+    RERUN=1
+    return 0
+  fi
+  if version_ge "$VERSION" "$installed"; then
+    [ "$NO_START" -eq 0 ] || return 0
+    [ -z "$PUBLIC_URL_ARG$PAGES_URL_ARG$SANDBOX_ARG" ] ||
+      usage_fail "polvo $installed is installed here and this is $VERSION: upgrade first (run this again without --public-url, --pages-url and --sandbox), then give them on a run of their own"
+    step upgrade start "polvo $installed is installed here"
+    ask_default_yes "Upgrade $installed -> $VERSION?" || fail "not upgraded, at your answer; nothing was changed"
+    if [ "$DRY" -eq 1 ]; then
+      note "[dry-run] would run: $DIR/bin/polvo upgrade $VERSION${DIGEST:+ --digest $DIGEST}"
+      exit 0
+    fi
+    exec "$DIR/bin/polvo" upgrade "$VERSION" ${DIGEST:+--digest "$DIGEST"}
+  fi
+  fail "$installed is installed; this installer is $VERSION. To go back to the version before the last upgrade: polvo rollback."
+}
+# What a second run of the same version does: the recorded settings, the changes the flags ask
+# for, then one question.
+rerun_plan() {
+  local cur_iso changes=""
+  CUR_STEP=rerun
+  PUBLIC_URL=$(kv_get "$DIR/polvo.env" POLVO_PUBLIC_URL)
+  PAGES_URL=$(kv_get "$DIR/polvo.env" POLVO_PAGES_URL)
+  cur_iso=$(kv_get "$DIR/.env" POLVO_ISOLATION)
+  if [ -n "$PUBLIC_URL_ARG" ]; then
+    public_from "$PUBLIC_URL_ARG" || usage_fail "--public-url: $U_ERR"
+    [ "$CAND" = "$PUBLIC_URL" ] || changes="$changes|URL         $PUBLIC_URL -> $CAND"
+    PUBLIC_URL=$CAND
+    # A new URL without --pages-url takes the pages address worked out from it.
+    [ -n "$PAGES_URL_ARG" ] || PAGES_URL_ARG=$(pages_default)
+  fi
+  if [ -n "$PAGES_URL_ARG" ]; then
+    pages_from "$PAGES_URL_ARG" || usage_fail "--pages-url: $U_ERR"
+    [ "$CAND" = "$PAGES_URL" ] || changes="$changes|Pages       $PAGES_URL -> $CAND"
+    PAGES_URL=$CAND
+  fi
+  if [ -n "$changes" ]; then
+    URLS_GIVEN=1
+    RESTART=1
+    dns_check "$PUBLIC_URL"
+    dns_check "$PAGES_URL"
+  fi
+  case "$SANDBOX_ARG:$cur_iso" in
+    yes:sandcrab | no:users | no: | :*) ;;
+    yes:*)
+      sandbox_support
+      [ "$SB_SUPPORTED" -eq 1 ] ||
+        fail "--sandbox yes, but: $SB_REASON. Nothing was changed."
+      SANDBOX_ACTION=on
+      SANDBOX_EXPLICIT=1
+      changes="$changes|Isolation   users -> Sandcrab sandboxes (one per agent run)"
+      ;;
+    no:*)
+      SANDBOX_ACTION=off
+      changes="$changes|Isolation   Sandcrab sandboxes -> users (the Sandcrab service stays installed)"
+      ;;
+  esac
+  human ""
+  human "Polvo $VERSION is installed here:"
+  human "  URL         ${PUBLIC_URL:-(not set yet)}"
+  human "  Pages       ${PAGES_URL:-(not set yet)}"
+  human "  Isolation   $(isolation_words "$cur_iso")"
+  human "  Files       $SHOWN_DIR; data in $SHOWN_DATA, $SHOWN_HARNESS"
+  if [ -z "$changes" ]; then
+    human "A repair fetches the files again, starts polvo and checks its walls. It changes no setting."
+    ask_default_yes "Repair?" || fail "not repaired, at your answer; nothing was changed"
+  else
+    human "This run changes:"
+    printf '%s\n' "${changes#|}" | tr '|' '\n' | sed 's/^/  /'
+    ask_default_yes "Go ahead?" || fail "stopped at your answer; nothing was changed"
+  fi
+}
+
+# ── The sandbox, turned on or off by polvo ──
+SANDBOX_STATE=""
+SANDBOX_FAIL_REASON=""
+SANDBOX_EXIT=0
+server_sandbox() {
+  local action=$SANDBOX_ACTION rc out reason
+  CUR_STEP=sandbox
+  [ "$RERUN" -eq 1 ] || { [ "$SANDBOX" -eq 0 ] || action=on; }
+  SANDBOX_STATE=$(kv_get "$DIR/.env" POLVO_ISOLATION)
+  case $action in
+    off)
+      step sandbox start "Turning the sandbox off (polvo sandbox off)"
+      "$POLVO_CMD" sandbox off || fail "polvo sandbox off failed (above)"
+      SANDBOX_STATE=users
+      step sandbox ok "each agent run now uses users isolation; the Sandcrab service stays installed"
+      ;;
+    on)
+      step sandbox start "Turning the sandbox on (polvo sandbox on): Sandcrab $PIN_SC_VERSION, the template image, the sandcrab-server service"
+      SB_TMP=$(mktemp "$DIR/.sandbox.XXXXXX")
+      rc=0
+      "$POLVO_CMD" sandbox on --yes >"$SB_TMP" 2>&1 || rc=$?
+      sed '/^$/d; s/^/      /' "$SB_TMP"
+      out=$(cat "$SB_TMP")
+      rm -f -- "$SB_TMP"
+      SB_TMP=""
+      if [ "$rc" -eq 0 ]; then
+        SANDBOX_STATE=sandcrab
+        step sandbox ok "on: each agent run starts in a Sandcrab sandbox of its own"
+        return 0
+      fi
+      reason=$(printf '%s\n' "$out" | sed -n 's/^.*The sandbox could not be turned on: \(.*\)\. Polvo runs with users isolation.*$/\1/p' | tail -n 1)
+      [ -n "$reason" ] || [ "$rc" -ne 10 ] || reason=$(printf '%s\n' "$out" | sed '/^$/d' | tail -n 1)
+      reason=${reason%%"$SB_TAIL"}
+      reason=${reason%.}
+      [ -n "$reason" ] || reason="polvo sandbox on failed with exit $rc (above)"
+      SANDBOX_STATE=fallback
+      SANDBOX_FAIL_REASON=$reason
+      step sandbox warn "the sandbox could not be turned on: $reason. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on"
+      # You asked for it by name: automation must not believe it got one.
+      if [ "$SANDBOX_EXPLICIT" -eq 1 ]; then
+        if ! interactive; then
+          SANDBOX_EXIT=5
+        elif ! ask_default_yes "Continue without the sandbox?"; then
+          SANDBOX_EXIT=5
+        fi
+      fi
+      ;;
+  esac
+}
+
+# ── The end, word for word (the design's section 7) ──
+final_block() {
+  local pub=$PUBLIC_URL pages=$PAGES_URL st claimed=0 lh=0 iso upub upages token
+  [ "$DRY" -eq 0 ] || return 0
+  pub=${pub:-$(kv_get "$DIR/polvo.env" POLVO_PUBLIC_URL)}
+  pages=${pages:-$(kv_get "$DIR/polvo.env" POLVO_PAGES_URL)}
+  parse_url "$pages" && upages=${U_PORT:-$PAGES_PORT}
+  parse_url "$pub" || true
+  if is_loopback "$U_HOST"; then
+    lh=1
+    upub=${U_PORT:-$PORT}
+  fi
+  # Claimed already (a repair): no warning. Unknown counts as not claimed.
+  st=$(curl -fsS --max-time 5 "http://127.0.0.1:$PORT/api/setup" 2>/dev/null || true)
+  case $st in *'"needed":false'*) claimed=1 ;; esac
+  case $SANDBOX_STATE in
+    sandcrab) iso="Sandcrab: each agent run starts in a sandbox of its own" ;;
+    fallback) iso="users (the sandbox could not be turned on: $SANDBOX_FAIL_REASON; sudo polvo sandbox on)" ;;
+    *) iso="users: each agent run has its own user inside Polvo's container" ;;
+  esac
+  human ""
+  human "Polvo $VERSION is running."
+  human ""
+  if [ "$lh" -eq 1 ]; then
+    human "$(printf '  URL        %-33s  (on this server only)' "$pub")"
+  else
+    human "$(printf '  URL        %-33s  (served by Polvo on 127.0.0.1:%s)' "$pub" "$PORT")"
+  fi
+  human "$(printf '  Pages      %-33s  (127.0.0.1:%s)' "$pages" "$PAGES_PORT")"
+  human "  Isolation  $iso"
+  human "  Install    $SHOWN_DIR   (the command: polvo)"
+  [ "$claimed" -eq 0 ] || return 0
+  human ""
+  human "WARNING: this Polvo is not claimed yet."
+  if [ "$lh" -eq 1 ]; then
+    human "Until you claim it, anyone who can reach port $PORT on this server can open its"
+  else
+    human "Until you claim it, anyone who can reach $pub can open its"
+  fi
+  human "setup page, and whoever enters the setup code becomes its owner. Claim it as"
+  human "soon as the address works."
+  human ""
+  human "  Claim it at   $pub/welcome"
+  # The only secret ever printed, and only to a terminal: unattended logs are often kept.
+  if interactive; then
+    token=$(kv_get "$DIR/polvo.env" POLVO_SETUP_TOKEN)
+    human "  Setup code    $token"
+    token=""
+    human "                (later: sudo grep '^POLVO_SETUP_TOKEN=' $SHOWN_DIR/polvo.env)"
+  else
+    human "  Setup code    not printed without a terminal; read it with:"
+    human "                sudo grep '^POLVO_SETUP_TOKEN=' $SHOWN_DIR/polvo.env"
+  fi
+  human ""
+  human "Next:"
+  if [ "$lh" -eq 1 ]; then
+    human "  1. From your computer: ssh -L $upub:127.0.0.1:$PORT -L ${upages:-$PAGES_PORT}:127.0.0.1:$PAGES_PORT <you>@<this server>, then open $pub/welcome"
+    human "  2. Open the claim URL and enter the setup code."
+  else
+    human "  1. Put a reverse proxy with TLS in front of the two ports above:"
+    human "     https://github.com/$RELEASE_REPO/blob/v$VERSION/docs/install.md#reverse-proxy-and-tls"
+    human "     To keep Polvo private instead, use Tailscale:"
+    human "     https://github.com/$RELEASE_REPO/blob/v$VERSION/docs/install.md#private-with-tailscale"
+    human "  2. Open the claim URL and enter the setup code."
+    human "  3. On your phone, open $pub and add it to the Home Screen"
+    human "     (iPhone: Share, Add to Home Screen; Android: Install app)."
+  fi
+}
+
+# Web Push keys, once, when the URL is https: made by the image itself (polvo.mjs vapid-keys) in a
+# throwaway container with no network, read from its output into polvo.env through awk's
+# environment, never printed. A re-run never rewrites a key that is there.
+write_vapid() {
+  local f=$DIR/polvo.env out pub priv subj stage
+  CUR_STEP=vapid
+  case $(kv_get "$f" POLVO_PUBLIC_URL) in https://*) ;; *) return 0 ;; esac
+  if [ -n "$(kv_get "$f" POLVO_VAPID_PUBLIC_KEY)$(kv_get "$f" POLVO_VAPID_PRIVATE_KEY)" ]; then return 0; fi
+  if [ "$DRY" -eq 1 ]; then
+    note "[dry-run] would make the Web Push keys with the image (polvo.mjs vapid-keys) into polvo.env"
+    return 0
+  fi
+  subj=$(kv_get "$f" POLVO_PUBLIC_URL)
+  if ! out=$(rt run --rm --network none --cap-drop ALL --user 60999:60999 --entrypoint node \
+    "$IMAGE:$VERSION${DIGEST:+@$DIGEST}" /opt/polvo/current/apps/api/bin/polvo.mjs vapid-keys 2>/dev/null); then
+    step vapid warn "the Web Push keys could not be made, so notifications stay off; polvo.env's comment says how to make them"
+    return 0
+  fi
+  pub=$(printf '%s\n' "$out" | sed -n 's/^POLVO_VAPID_PUBLIC_KEY=\([A-Za-z0-9_-]\{20,\}\)$/\1/p' | head -n 1)
+  priv=$(printf '%s\n' "$out" | sed -n 's/^POLVO_VAPID_PRIVATE_KEY=\([A-Za-z0-9_-]\{20,\}\)$/\1/p' | head -n 1)
+  out=""
+  if [ -z "$pub" ] || [ -z "$priv" ]; then
+    step vapid warn "the image's vapid-keys gave an unexpected shape, so notifications stay off"
+    return 0
+  fi
+  stage=$(mktemp "$DIR/.vapid.XXXXXX")
+  SECRETS_STAGE=$stage
+  PUB="$pub" PRIV="$priv" SUBJ="$subj" awk '
+    /^POLVO_VAPID_PUBLIC_KEY=/ { print "POLVO_VAPID_PUBLIC_KEY=" ENVIRON["PUB"]; next }
+    /^POLVO_VAPID_PRIVATE_KEY=/ { print "POLVO_VAPID_PRIVATE_KEY=" ENVIRON["PRIV"]; next }
+    /^POLVO_VAPID_SUBJECT=/ { print "POLVO_VAPID_SUBJECT=" ENVIRON["SUBJ"]; next }
+    { print }
+  ' "$f" >"$stage"
+  pub=""
+  priv=""
+  chmod 0600 "$stage"
+  mv "$stage" "$f"
+  SECRETS_STAGE=""
+  step vapid ok "Web Push keys made once into polvo.env (never printed; subject $subj)"
+}
+
+NEED_DOCKER=0
+main_server() {
+  [ "$DRY" -eq 0 ] || human "Dry run: nothing will be changed; every change is printed instead."
+  check_platform
+  check_tools
+  step mode ok "a server install (root on Linux): $SHOWN_DIR, data in $SHOWN_DATA and $SHOWN_HARNESS, SQLite"
+  # No terminal: every default and the flags, never a question that waits. Docker still needs
+  # --install-runtime=get-docker (ask_explicit ignores this).
+  interactive || YES=1
+  choose_source
+  PROJECT=${PROJECT:-$(kv_get "$DIR/.env" COMPOSE_PROJECT_NAME)}
+  PROJECT=${PROJECT:-$PROJECT_DEFAULT}
+  IMAGE=${IMAGE:-$(kv_get "$DIR/.env" POLVO_IMAGE)}
+  IMAGE=${IMAGE:-$DEFAULT_IMAGE}
+  server_rerun
+  check_data_folders
+  choose_database
+  [ "$EXISTING_DIR" -eq 0 ] || take_lock
+  if ! detect_runtime; then
+    [ "$RERUN" -eq 0 ] && [ "$FROM_UPGRADE" -eq 0 ] || fail "no container runtime answers, and this install needs one. Start Docker (systemctl start docker), then run this again." 3
+    NEED_DOCKER=1
+    RT_CLI=""
+  fi
+  [ "$NEED_DOCKER" -eq 1 ] || check_ownership
+  if [ "$FROM_UPGRADE" -eq 0 ]; then
+    preflight_pins
+    server_resources
+    check_network
+    choose_ports
+    if [ "$RERUN" -eq 1 ]; then rerun_plan; else wizard; fi
+    if [ "$SANDBOX" -eq 1 ] || [ "$SANDBOX_ACTION" = on ]; then size_sandbox_runs; fi
+    if [ "$NEED_DOCKER" -eq 1 ]; then
+      CUR_STEP=runtime-install
+      explain_runtimes
+      step runtime-install ask "no container runtime; suggested here: get-docker"
+      case $(choose_runtime) in
+        "") fail "no container runtime. Install one, or run again with --install-runtime=get-docker (your consent to install it)" 3 ;;
+        get-docker) ;;
+        *) fail "no container runtime, and none installed. Run again when you have one." 3 ;;
+      esac
+    fi
+    [ "$RERUN" -eq 1 ] || summary
+    if [ "$DRY" -eq 1 ]; then
+      CUR_STEP=finish
+      step finish finished "dry run: nothing was changed"
+      exit 0
+    fi
+    if [ "$NEED_DOCKER" -eq 1 ]; then
+      install_get_docker
+      detect_runtime || fail "Docker was installed but does not answer: systemctl status docker" 3
+      check_ownership
+    fi
+  fi
+  prepare_dir
+  take_lock
+  fetch_files
+  [ "$FROM_UPGRADE" -eq 0 ] || choose_ports
+  choose_subnet
+  write_settings
+  write_secrets
+  link_command
+  if [ "$NO_START" -eq 1 ]; then
+    CUR_STEP=finish
+    step finish finished "files and settings written (--no-start)"
+    exit 0
+  fi
+  start_stack
+  server_sandbox
+  CUR_STEP=finish
+  step finish finished "polvo $VERSION runs on 127.0.0.1:$PORT"
+  final_block
+  exit "$SANDBOX_EXIT"
+}
+
 # ── Main ────────────────────────────────────────────────────────────────────────────────────
 EXISTING=0
 EXISTING_DIR=0
@@ -1789,8 +2750,10 @@ EXISTING_DIR=0
 main() {
   [ "$UNINSTALL" -eq 0 ] || uninstall
   [ "$ORPHANS" -eq 0 ] || delete_orphan_volumes
+  [ "$SERVER" -eq 0 ] || main_server
   [ "$DRY" -eq 0 ] || human "Dry run: nothing will be changed; every change is printed instead."
   check_platform
+  [ "$OS" != linux ] || note "Sandboxes need a root install: sudo bash install.sh installs polvo as this server's service, in /opt/polvo"
   check_tools
   choose_source
   PROJECT=${PROJECT:-$(kv_get "$DIR/.env" COMPOSE_PROJECT_NAME)}
