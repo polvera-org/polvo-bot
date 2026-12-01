@@ -2,6 +2,7 @@
 // site-kit copied to the harness root, which every sandbox mounts read-only, with a `polvo-site`
 // wrapper beside it. Over temporary folders; the real export is made by deploy/workspace/Dockerfile.
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -129,6 +130,58 @@ describe("exportSiteKit", () => {
     expect(readFileSync(path.join(dir, "bin", "polvo-site"), "utf8")).toContain(`exec "/usr/local/bin/node"`);
     expect(mode(path.join(dir, "bin", "polvo-site"))).toBe(0o755);
     expect(readdirSync(path.join(dir, "bin"))).toEqual(["polvo-site"]);
+  });
+
+  it("copies every file by content with its run bit, past the copy pool and the stream buffer", async () => {
+    const source = imageExport();
+    const kit = path.join(source, "kit");
+    const big = randomBytes(3 * 1024 * 1024 + 7);
+    writeFileSync(path.join(kit, "dist", "big.wasm"), big);
+    mkdirSync(path.join(kit, "node_modules", ".bin"));
+    writeFileSync(path.join(kit, "node_modules", ".bin", "vite"), "#!/bin/sh\necho vite\n");
+    chmodSync(path.join(kit, "node_modules", ".bin", "vite"), 0o750);
+    const many = path.join(kit, "node_modules", ".pnpm", "many");
+    mkdirSync(many);
+    for (let i = 0; i < 50; i++) writeFileSync(path.join(many, `f${i}.js`), `export default ${i};\n`);
+    const { dir } = await exportSiteKit({ source, harnessRoot: temp("polvo-harness-") });
+
+    const copy = path.join(dir, "kit");
+    expect(readFileSync(path.join(copy, "dist", "big.wasm")).equals(big)).toBe(true);
+    for (let i = 0; i < 50; i++) expect(readFileSync(path.join(copy, "node_modules", ".pnpm", "many", `f${i}.js`), "utf8")).toBe(`export default ${i};\n`);
+    expect(mode(path.join(copy, "node_modules", ".bin", "vite"))).toBe(0o755);
+    expect(execFileSync(path.join(copy, "node_modules", ".bin", "vite"), { encoding: "utf8" })).toBe("vite\n");
+    expect(mode(path.join(copy, "dist", "big.wasm"))).toBe(0o644);
+    expect(mode(path.join(copy, "package.json"))).toBe(0o644);
+  });
+
+  it("makes each link again with its own target, without following it", async () => {
+    const source = imageExport();
+    const kit = path.join(source, "kit");
+    symlinkSync(path.join("..", "dist", "cli.js"), path.join(kit, "bin", "cli.js"));
+    // A link inside the kit to nothing: copied as it is, not resolved.
+    symlinkSync("not-built-yet.js", path.join(kit, "dist", "pending.js"));
+    const { dir } = await exportSiteKit({ source, harnessRoot: temp("polvo-harness-") });
+
+    const copy = path.join(dir, "kit");
+    expect(lstatSync(path.join(copy, "bin", "cli.js")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(path.join(copy, "bin", "cli.js"))).toBe(path.join("..", "dist", "cli.js"));
+    expect(lstatSync(path.join(copy, "node_modules", "vite")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(path.join(copy, "dist", "pending.js")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(path.join(copy, "dist", "pending.js"))).toBe("not-built-yet.js");
+    // It resolves inside the copy: a change to the source does not show through it.
+    writeFileSync(path.join(kit, "dist", "cli.js"), "changed\n");
+    expect(readFileSync(path.join(copy, "bin", "cli.js"), "utf8")).toBe(`export const usage = "polvo-site: usage";\n`);
+  });
+
+  it("refuses a kit with something that is not a folder, a file or a link, and leaves nothing half-made", async () => {
+    const source = imageExport();
+    const fifo = path.join(source, "kit", "node_modules", ".pnpm", "pipe");
+    execFileSync("mkfifo", [fifo]);
+    const harnessRoot = temp("polvo-harness-");
+    await expect(exportSiteKit({ source, harnessRoot })).rejects.toThrow(
+      `${fifo} is not a folder, a file or a symbolic link; the kit cannot be copied`,
+    );
+    expect(readdirSync(path.join(harnessRoot, "polvo-site"))).toEqual([]);
   });
 
   it("refuses a kit with a link that leaves it, and leaves nothing half-made", async () => {

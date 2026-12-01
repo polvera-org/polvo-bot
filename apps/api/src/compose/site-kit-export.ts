@@ -15,8 +15,10 @@
 // whose sandboxes are destroyed at start. One that cannot be removed is left and logged; it
 // never costs the current build its place on a run's PATH.
 import { randomBytes } from "node:crypto";
-import { chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { chmod, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 
 import { errorMessage } from "@polvo/base";
 import { exists, isErrno } from "@polvo/base/node";
@@ -43,6 +45,50 @@ const BUILD_ID = /^[0-9a-f]{8,64}$/;
 
 /** `p` is `root` or inside it. */
 const inside = (root: string, p: string) => p === root || p.startsWith(`${root}${path.sep}`);
+
+/** How many files `copyTree` copies at once: the kit is many small files. */
+const COPY_POOL = 16;
+
+/**
+ * Copies the tree at `src` to `dest`, which must not exist: folders made, symbolic links made
+ * again with the same target (never followed), regular files copied by content with their
+ * permission bits. Anything else (a socket, a fifo, a device) is refused. Leaves cleanup of a
+ * failed copy to the caller, after every copy in flight has stopped.
+ *
+ * Not `cp` or `copyFile`: measured in the workspace container, where the API runs as polvo with
+ * ambient capabilities, `copyFile` of the root-owned kit fails with EPERM; reading and writing works.
+ */
+async function copyTree(src: string, dest: string): Promise<void> {
+  const files: { from: string; to: string; mode: number }[] = [];
+  const walk = async (from: string, to: string): Promise<void> => {
+    const st = await lstat(from);
+    if (st.isSymbolicLink()) await symlink(await readlink(from), to);
+    else if (st.isDirectory()) {
+      await mkdir(to, { mode: 0o755 });
+      for (const name of await readdir(from)) await walk(path.join(from, name), path.join(to, name));
+    } else if (st.isFile()) files.push({ from, to, mode: st.mode & 0o777 });
+    else throw new Error(`${from} is not a folder, a file or a symbolic link; the kit cannot be copied`);
+  };
+  await walk(src, dest);
+
+  // Every worker stops at the first failure and is awaited, so none writes after the caller's cleanup.
+  let next = 0;
+  const failures: unknown[] = [];
+  const worker = async (): Promise<void> => {
+    while (failures.length === 0 && next < files.length) {
+      const f = files[next++]!;
+      try {
+        await pipeline(createReadStream(f.from), createWriteStream(f.to, { flags: "wx", mode: f.mode }));
+        // The mode given to open is cut by the umask; `openUp` reads the owner's run bit.
+        await chmod(f.to, f.mode);
+      } catch (err) {
+        failures.push(err);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: COPY_POOL }, worker));
+  if (failures.length > 0) throw failures[0];
+}
 
 /**
  * Makes `dir` readable and runnable by everyone and writable by its owner only (folders 0755,
@@ -121,7 +167,8 @@ export async function exportSiteKit(o: {
   if (!(await exists(dir))) {
     const tmp = path.join(parent, `.tmp-${buildId}-${randomBytes(4).toString("hex")}`);
     try {
-      await cp(kit, path.join(tmp, "kit"), { recursive: true, verbatimSymlinks: true });
+      await mkdir(tmp, { mode: 0o755 });
+      await copyTree(kit, path.join(tmp, "kit"));
       // The wrapper names the folder's final path.
       await writeWrapper(path.join(tmp, "bin"), wrapperText(node, dir));
       await openUp(tmp, path.join(tmp, "kit"));
