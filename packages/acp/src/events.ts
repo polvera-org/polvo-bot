@@ -285,17 +285,27 @@ function endEvent(tool: OpenTool, profile: AcpProfile, ok: boolean): HarnessEven
 /** One wrapping Markdown fence (```console … ```), as agents put around a command's output. */
 const FENCE = /^```[^\n]*\n([\s\S]*?)\n?```\s*$/;
 
+/** What a frame's text content is not: the call's own words for what it does. */
+interface NotOutput {
+  /** The frame starts the call and does not end it: its text says what the call is, no result. */
+  starting?: boolean;
+  /** The call's input `description`: Claude's adapter shows a command's as text content. */
+  description?: string;
+}
+
 /**
  * What a frame shows a call printed: its text content, joined, without one wrapping fence; else a
- * string `rawOutput`, or its `output`, `stdout` and `stderr`. No exit code: no recorded frame of
- * Claude, Codex or Antigravity shows where one would be.
+ * string `rawOutput`, or its `output`, `stdout` and `stderr`. Text content is not output on a frame
+ * that only starts the call, nor a text item that is the call's description. No exit code: no
+ * recorded frame of Claude, Codex or Antigravity shows where one would be.
  */
-export function outputOf(frame: Record<string, unknown>): { text: string } | undefined {
-  const texts = Array.isArray(frame.content)
+export function outputOf(frame: Record<string, unknown>, not: NotOutput = {}): { text: string } | undefined {
+  const description = not.description?.trim();
+  const texts = Array.isArray(frame.content) && !not.starting
     ? frame.content.flatMap((c) => {
         if (!isRecord(c) || c.type !== "content" || !isRecord(c.content)) return [];
         const text = c.content.type === "text" ? str(c.content.text) : undefined;
-        return text !== undefined ? [text] : [];
+        return text !== undefined && !(description && text.trim() === description) ? [text] : [];
       })
     : [];
   if (texts.length) {
@@ -318,7 +328,8 @@ function toolEvents({ update, state, profile }: MapInput): HarnessEvent[] {
   tool.view = view;
   state.tools.set(id, tool);
   const out: HarnessEvent[] = [];
-  if (!tool.started) {
+  const starting = !tool.started;
+  if (starting) {
     // The name is fixed at start: the end must carry the same one.
     tool.name = profile.describe(view).toolName || view.kind || "tool";
     out.push(...startEvents(tool, state, profile));
@@ -326,13 +337,17 @@ function toolEvents({ update, state, profile }: MapInput): HarnessEvent[] {
     const patch = updateEvent(tool, profile);
     if (patch) out.push(patch);
   }
+  const status = str(update.status);
+  const ending = status === "completed" || status === "failed";
   if (!tool.ended) {
-    const output = outputOf(update);
+    // Only a result is output: a quiet command (`mkdir x`) must not end with its description.
+    // `command_description`: the CLI's other spelling, which Claude's adapter shows the same way.
+    const input = profile.describe(view).input;
+    const description = str(input.description) ?? str(input.command_description);
+    const output = outputOf(update, { starting: starting && !ending, ...(description ? { description } : {}) });
     if (output) tool.output = output;
   }
-  const status = str(update.status);
-  if (!tool.ended && (status === "completed" || status === "failed"))
-    out.push(endEvent(tool, profile, status === "completed"));
+  if (!tool.ended && ending) out.push(endEvent(tool, profile, status === "completed"));
   return out;
 }
 

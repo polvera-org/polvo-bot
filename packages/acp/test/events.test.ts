@@ -152,6 +152,51 @@ describe("mapUpdate: what a call learns after it starts", () => {
     expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" })[0]).toMatchObject({ phase: "end", output: { text: "partial" } });
   });
 
+  it("a quiet command has no output: a frame's text that is the call's description is not output", () => {
+    const description = { type: "content", content: { type: "text", text: "Create the build folder" } };
+    const rawInput = { command: "mkdir build", description: "Create the build folder" };
+    // The description as text content on the frame that starts the call.
+    const a = mapper();
+    a.map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "mkdir build", kind: "execute", status: "pending", rawInput, content: [description] });
+    expect(a.map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" })[0]).not.toHaveProperty("output");
+    // On the update that brings the input late, and on the completing frame, beside real output.
+    const b = mapper();
+    b.map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Terminal", kind: "execute", status: "pending", rawInput: {} });
+    b.map({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "mkdir build", rawInput, content: [description] });
+    const end = b.map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" }).find(tool("end"));
+    expect(end).not.toHaveProperty("output");
+    const c = mapper();
+    c.map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "ls", kind: "execute", rawInput: { command: "ls", description: "List files" } });
+    expect(
+      c.map({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "t1",
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "List files" } }, { type: "content", content: { type: "text", text: "a.txt" } }],
+      })[0],
+    ).toMatchObject({ phase: "end", output: { text: "a.txt" } });
+    // The CLI's other spelling of it.
+    const d = mapper();
+    d.map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "git add", kind: "execute", rawInput: { command: "git add .", command_description: "Stage changes" } });
+    expect(
+      d.map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", content: [{ type: "content", content: { type: "text", text: "Stage changes" } }] })[0],
+    ).not.toHaveProperty("output");
+  });
+
+  it("a call that starts and ends in one frame keeps that frame's output", () => {
+    const { map } = mapper();
+    const out = map({
+      sessionUpdate: "tool_call",
+      toolCallId: "t1",
+      title: "ls",
+      kind: "execute",
+      status: "completed",
+      rawInput: { command: "ls" },
+      content: [{ type: "content", content: { type: "text", text: "a.txt" } }],
+    });
+    expect(out.find(tool("end"))).toMatchObject({ output: { text: "a.txt" } });
+  });
+
   it("diffs: every file the call changes, the latest text per path, sent again only when changed", () => {
     const { map } = mapper();
     const diff = (path: string, newText: string, oldText?: string) => ({ type: "diff", path, newText, ...(oldText !== undefined ? { oldText } : {}) });
