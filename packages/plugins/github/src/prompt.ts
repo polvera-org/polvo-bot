@@ -99,7 +99,8 @@ export const LEDGER_LINES = 60;
 
 /**
  * The owner's answer to one question (github-autofix design §2.4): what was written in its thread
- * after polvo asked, already filtered to the answerers and capped by the host. Untrusted text.
+ * after polvo asked, already filtered by the host to the answerers (with none listed, to the
+ * repository's owners, members and collaborators) and capped. Untrusted text.
  */
 export interface FixAnswer {
   /** The commit the question was asked on. */

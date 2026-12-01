@@ -6,13 +6,27 @@
 export interface FakeThreadUser {
   login: string;
   id: number;
+  /**
+   * The `authorAssociation` this user's comments carry (`OWNER`, `MEMBER`, `COLLABORATOR`,
+   * `CONTRIBUTOR`, `NONE`…). Absent: `COLLABORATOR`, as for an account the repository added.
+   */
+  association?: string;
 }
 
 export interface FakeThreadComment {
   id: number;
   body: string;
   user: FakeThreadUser;
+  association: string;
 }
+
+/** A comment as `user` writes it: the user's id and login, the association apart. */
+const written = (id: number, body: string, user: FakeThreadUser): FakeThreadComment => ({
+  id,
+  body,
+  user: { login: user.login, id: user.id },
+  association: user.association ?? "COLLABORATOR",
+});
 
 export interface FakeThread {
   /** GraphQL node id, e.g. `PRRT_fake_1`. */
@@ -61,7 +75,9 @@ export function threadsAnswer(
                 isResolved: t.isResolved,
                 resolvedBy: t.isResolved ? actor(t.resolvedBy) : null,
                 comments: {
-                  nodes: t.comments.slice(0, commentsFirst).map((c) => ({ databaseId: c.id, body: c.body, author: actor(c.user) })),
+                  nodes: t.comments
+                    .slice(0, commentsFirst)
+                    .map((c) => ({ databaseId: c.id, body: c.body, authorAssociation: c.association, author: actor(c.user) })),
                 },
               })),
             },
@@ -89,7 +105,7 @@ export function threadMutation(
   const missing = { status: 200, body: { data: null, errors: [{ message: `Could not resolve to a node with the global id of '${String(v.thread)}'` }] } };
   if (/addPullRequestReviewThreadReply/.test(query)) {
     if (!t || typeof v.body !== "string") return missing;
-    const c: FakeThreadComment = { id: nextId(), body: v.body, user: { login: user.login, id: user.id } };
+    const c = written(nextId(), v.body, user);
     t.comments.push(c);
     return { status: 200, body: { data: { addPullRequestReviewThreadReply: { comment: { databaseId: c.id, url: `https://github.com/${t.repo}/pull/${t.pr}#discussion_r${c.id}` } } } } };
   }
@@ -114,7 +130,7 @@ export function fakeThreads(threads: FakeThread[], nextId: () => number) {
       line: at.line ?? null,
       isResolved: false,
       resolvedBy: null,
-      comments: [{ id: nextId(), body, user: { login: user.login, id: user.id } }],
+      comments: [written(nextId(), body, user)],
     };
     threads.push(t);
     return t;
@@ -128,7 +144,7 @@ export function fakeThreads(threads: FakeThread[], nextId: () => number) {
     open,
     list: (repo: string, pr: number) => threads.filter((t) => t.repo === repo && t.pr === pr),
     reply: (threadId: string, user: FakeThreadUser, body: string): FakeThreadComment => {
-      const c: FakeThreadComment = { id: nextId(), body, user: { login: user.login, id: user.id } };
+      const c = written(nextId(), body, user);
       find(threadId).comments.push(c);
       return c;
     },

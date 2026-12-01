@@ -91,12 +91,14 @@ export const githubPullRequestTriggerConfig = z.strictObject({
   /** After a wake-up, at most this many PRs fire from the backlog, newest head first. */
   catchUp: z.number().int().min(1).max(20).default(5).meta({ title: "Catch-up limit", advanced: true }),
   /**
-   * `answered` only: whose resolved thread answers the bot's question, matched by id. Empty: anyone
-   * who resolves it, and every comment in the thread after the question is read.
+   * `answered` only: whose resolved thread answers the bot's question, matched by id. Empty: the
+   * repository's owners, members and collaborators (GitHub's `author_association`); only their
+   * comments in the thread after the question are read (#116).
    */
   answerers: answerersField.default([]).meta({
     title: "Who may answer",
-    description: "GitHub users whose resolved thread answers polvo's question. Empty: anyone who can resolve it.",
+    description:
+      "GitHub users whose resolved thread answers polvo's question. Empty: the repository's owners, members and collaborators; comments from anyone else are never read.",
     advanced: true,
   }),
 });

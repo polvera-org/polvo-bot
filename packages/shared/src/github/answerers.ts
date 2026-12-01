@@ -20,5 +20,9 @@ export const githubAnswererSchema = z.strictObject({
 });
 export type GithubAnswerer = z.infer<typeof githubAnswererSchema>;
 
-/** Empty means anyone who can resolve a thread (GitHub's own gate: the author, write or triage). */
+/**
+ * Empty means the repository's own people: a resolve counts on GitHub's own gate (write or triage
+ * access, or the pull request's author), and only comments whose `author_association` is OWNER,
+ * MEMBER or COLLABORATOR are read (#116).
+ */
 export const answerersField = z.array(githubAnswererSchema).max(GITHUB_MAX_ANSWERERS);

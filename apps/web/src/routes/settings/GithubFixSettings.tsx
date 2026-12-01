@@ -6,11 +6,11 @@ import { useState, type FormEvent } from "react";
 
 import { useGithubCheckSuggestions, type GithubRepo } from "../../api/github";
 import {
-  ANYONE_MAY_ANSWER,
   CHECKS_MODES,
   CHECKS_MODE_TEXT,
   FIX_MODES,
   FIX_MODE_TEXT,
+  INSIDERS_ANSWER,
   LAND_FIXES,
   LAND_FIXES_TEXT,
   STRICTER_ANSWERERS,
@@ -223,14 +223,14 @@ export function FixSettings({
             hint={
               "value" in l && l.value.length === 0 ? (
                 <span className="gh-fix-hint">
-                  <span>{ANYONE_MAY_ANSWER}</span>
+                  <span>{INSIDERS_ANSWER}</span>
                   <span>{STRICTER_ANSWERERS}</span>
                 </span>
               ) : (
                 "GitHub logins, separated by commas. Only they can answer polvo's questions, and only their comments are read."
               )
             }
-            placeholder="Anyone who can resolve a thread"
+            placeholder="The repository's owners, members and collaborators"
             rows={1}
             autosize
             value={logins}

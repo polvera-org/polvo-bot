@@ -3,9 +3,10 @@
 // owner can resolve: on its line when the line is in the diff, else on its file, else on the first
 // changed file "about this pull request as a whole". The `needs-human` label is on while any
 // question is open. The trigger reads the threads (GraphQL, polling only) and records an answer
-// when a thread is resolved: by a listed answerer, or by anyone when the list is empty. Only the
-// comments written after the bot's question are kept, by answerers only when there is a list, never
-// the bot's own, at most 4000 characters, as untrusted text. Resolved with no comment drops the
+// when a thread is resolved: by a listed answerer, or, when the list is empty, by someone inside
+// the repository. Only the comments written after the bot's question are kept: by answerers when
+// there is a list, else by the repository's owners, members and collaborators (#116); never the
+// bot's own, at most 4000 characters, as untrusted text. Resolved with no comment drops the
 // question. A thread is the bot's only when its question comment is written by the bot's account
 // (numeric id) AND carries the question's marker; the marker alone is public.
 import { sha256Hex } from "@polvo/base/node";
@@ -31,6 +32,7 @@ import {
 } from "@polvo/shared";
 
 import type { GhPrFile, GhThread } from "./api.js";
+import { isInsider } from "./common.js";
 import { buildQuestion, diffIndex, questionMarker, toGithubMarkdown } from "./markdown.js";
 import { unreadableAs } from "./reads.js";
 import { botIdOrNull, botUserId, redactorOf, withApi, type Scope } from "./scope.js";
@@ -81,12 +83,17 @@ export function capComments(comments: AnswerComment[], max = ANSWER_MAX): Answer
 }
 
 /**
- * Who answered and what (design §2.4, the owner's decision of 2026-11-20). With `answerers`, only a
- * listed user's resolve counts and only listed users' comments are read; with none, whoever
- * resolved it answers and the comments after the question up to the resolve are read. GitHub does
- * not say when a thread was resolved, so "up to the resolve" is up to the resolver's own last
- * comment when they wrote one (review m4): a comment someone adds after the resolver's word is not
- * part of the answer. The bot's own comments and anything before its question never are.
+ * Who answered and what (design §2.4, the owner's decision of 2026-11-20, narrowed by #116). With
+ * `answerers`, only a listed user's resolve counts and only listed users' comments are read. With
+ * none, the answer is the repository's people's: only comments whose `author_association` is
+ * OWNER, MEMBER or COLLABORATOR are read (`isInsider`), and a resolver whose own comment in the
+ * thread says they are outside the repository does not answer. A resolver who wrote nothing is
+ * taken on GitHub's own gate (write or triage access, or the pull request's author; a fork's
+ * pull request gets no answer loop). The comments read are those after the question up to the
+ * resolve: GitHub does not say when a thread was resolved, so "up to the resolve" is up to the
+ * resolver's own last comment when they wrote one (review m4): a comment someone adds after the
+ * resolver's word is not part of the answer. The bot's own comments and anything before its
+ * question never are.
  */
 export function answerOf(thread: GhThread, o: { questionId: string; bot: number; answerers: GithubAnswerer[] }): ThreadAnswer {
   if (!thread.isResolved) return { kind: "open" };
@@ -102,9 +109,12 @@ export function answerOf(thread: GhThread, o: { questionId: string; bot: number;
   if (listed.size > 0 && !byPolvo && (by === null || !listed.has(by))) return { kind: "not_answerer" };
   if (at < 0) return { kind: "not_answerer" };
   const resolversLast = listed.size === 0 && by !== null ? after.findLastIndex((c) => c.author?.id === by) : -1;
+  if (listed.size === 0 && !byPolvo && resolversLast >= 0 && !isInsider(after[resolversLast]!.association)) return { kind: "not_answerer" };
+  const counts = (c: GhThread["comments"][number]) =>
+    listed.size > 0 ? c.author?.id != null && listed.has(c.author.id) : isInsider(c.association);
   const kept = (resolversLast >= 0 ? after.slice(0, resolversLast + 1) : after)
     .filter((c) => c.author?.id !== o.bot || inApp(c))
-    .filter((c) => inApp(c) || listed.size === 0 || (c.author?.id != null && listed.has(c.author.id)))
+    .filter((c) => inApp(c) || counts(c))
     .map((c) => (inApp(c) ? { author: IN_APP_AUTHOR, body: c.body.replace(marker, "").trim() } : { author: c.author?.login ?? "", body: c.body }))
     .filter((c) => c.body.trim().length > 0);
   const comments = capComments(kept);

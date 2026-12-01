@@ -250,9 +250,9 @@ export const showsFixSettings = (
   blocked: Record<GithubFixMode, string | null>,
 ): boolean => blocked.small === null || s.fixMode !== "off";
 
-/** Said next to an empty answerers field (the owner's decision, design §2.4). */
-export const ANYONE_MAY_ANSWER =
-  "Anyone who can resolve a thread can answer; anyone's comment in it is read.";
+/** Said next to an empty answerers field (design §2.4, narrowed by #116). */
+export const INSIDERS_ANSWER =
+  "The repository's owners, members and collaborators can answer; comments from anyone else are never read.";
 export const STRICTER_ANSWERERS =
   "For a stricter rule, list the GitHub accounts whose answers count. Then only they can answer, and only their comments are read.";
 

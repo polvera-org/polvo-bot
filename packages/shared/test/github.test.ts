@@ -135,7 +135,7 @@ describe("github repo switches", () => {
     expect(githubRepoPatch.safeParse({ fixMode: "everything" }).success).toBe(false);
   });
 
-  it("answerers: logins in the patch, ids in the settings, and empty means anyone", () => {
+  it("answerers: logins in the patch, ids in the settings, and empty by default", () => {
     expect(githubRepoPatch.safeParse({ answerers: [] }).success).toBe(true);
     expect(githubRepoPatch.safeParse({ answerers: ["nicolas", "polvera-bot"] }).success).toBe(true);
     expect(githubRepoPatch.safeParse({ answerers: ["not a login"] }).success).toBe(false);

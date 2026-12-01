@@ -121,6 +121,7 @@ const thread = z.object({
         databaseId: z.number().nullable().optional(),
         body: z.string(),
         author: actor.optional(),
+        authorAssociation: z.string().nullable().optional(),
       }),
     ),
   }),
@@ -223,8 +224,11 @@ export interface GhThread {
   isResolved: boolean;
   /** Who resolved it: numeric id, or null (unresolved, or an actor with no id). */
   resolvedBy: { id: number | null; login: string } | null;
-  /** In thread order: the first one opened the thread. */
-  comments: { id: number | null; body: string; author: { id: number | null; login: string } | null }[];
+  /**
+   * In thread order: the first one opened the thread. `association` is GitHub's
+   * `authorAssociation` (`OWNER`, `MEMBER`, `COLLABORATOR`, `NONE`…), null when it sent none.
+   */
+  comments: { id: number | null; body: string; author: { id: number | null; login: string } | null; association: string | null }[];
 }
 
 /** Review threads per GraphQL page, comments read per thread, and pages read at most. */
@@ -242,7 +246,7 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $cu
           isResolved
           resolvedBy { login databaseId }
           comments(first: ${COMMENTS_PER_THREAD}) {
-            nodes { databaseId body author { login ... on User { databaseId } ... on Bot { databaseId } } }
+            nodes { databaseId body authorAssociation author { login ... on User { databaseId } ... on Bot { databaseId } } }
           }
         }
       }
@@ -511,7 +515,7 @@ export function createGithubApi(o: GithubApiOptions) {
             id: t.id,
             isResolved: t.isResolved,
             resolvedBy: actorOf(t.resolvedBy),
-            comments: t.comments.nodes.map((c) => ({ id: c.databaseId ?? null, body: c.body, author: actorOf(c.author) })),
+            comments: t.comments.nodes.map((c) => ({ id: c.databaseId ?? null, body: c.body, author: actorOf(c.author), association: c.authorAssociation ?? null })),
           });
         if (!list.pageInfo.hasNextPage || !list.pageInfo.endCursor) return { threads, truncated: false };
         cursor = list.pageInfo.endCursor;

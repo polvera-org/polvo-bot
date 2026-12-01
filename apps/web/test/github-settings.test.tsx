@@ -19,7 +19,7 @@ import { GITHUB_SCENARIOS } from "../src/mock/fixtures/github";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { GITHUB_DEMO_STATES } from "../src/routes/settings/GithubSettings";
 import {
-  ANYONE_MAY_ANSWER,
+  INSIDERS_ANSWER,
   NEEDS_CHECKS,
   approvalHref,
   autoFixBlocked,
@@ -376,10 +376,10 @@ describe("github settings: the screen", () => {
 
     // Empty answerers: anyone, said plainly, with the stricter option named.
     const who = await within(bot).findByRole("textbox", { name: new RegExp(`^Who may answer for ${BOT}`) });
-    expect(within(bot).getByText(ANYONE_MAY_ANSWER)).toBeInTheDocument();
+    expect(within(bot).getByText(INSIDERS_ANSWER)).toBeInTheDocument();
     expect(within(bot).getByText(/For a stricter rule, list the GitHub accounts/)).toBeInTheDocument();
     await user.type(who, "nobody-x");
-    expect(within(bot).queryByText(ANYONE_MAY_ANSWER)).toBeNull();
+    expect(within(bot).queryByText(INSIDERS_ANSWER)).toBeNull();
     await user.click(within(bot).getByRole("button", { name: "Save" }));
     expect(await within(bot).findByText(/GitHub has no user called nobody-x/)).toBeInTheDocument();
     await user.clear(who);

@@ -11,21 +11,29 @@ import { ANSWER_MAX, answerComments, answerOf, capComments, findThread } from ".
 
 const BOT = 4242;
 const Q = "11111111-1111-4111-8111-111111111111";
-const OWNER = { id: 7, login: "owner" };
-const STRANGER = { id: 99, login: "stranger" };
-const who = (u: { id: number; login: string }) => ({ id: u.id, login: u.login });
+/** A GitHub user, with the `authorAssociation` their comments carry on this repository. */
+type User = { id: number; login: string; association?: string };
+const OWNER: User = { id: 7, login: "owner", association: "OWNER" };
+const STRANGER: User = { id: 99, login: "stranger", association: "NONE" };
+const HELPER: User = { id: 12, login: "helper", association: "COLLABORATOR" };
+const TEAMMATE: User = { id: 13, login: "teammate", association: "MEMBER" };
+const CONTRIBUTOR: User = { id: 14, login: "trent", association: "CONTRIBUTOR" };
+const NEWCOMER: User = { id: 15, login: "newbie", association: "FIRST_TIME_CONTRIBUTOR" };
+const UNKNOWN: User = { id: 16, login: "ghost" };
+const who = (u: User) => ({ id: u.id, login: u.login });
+const said = (id: number, u: User, body: string) => ({ id, body, author: who(u), association: u.association ?? null });
 
 /** A thread whose first comment is the bot's question, then `replies`. */
-function thread(o: { replies?: [{ id: number; login: string }, string][]; resolvedBy?: { id: number; login: string } | null; before?: [{ id: number; login: string }, string][] } = {}): GhThread {
-  const question = { id: 1, body: `Which one?\n${questionMarker(Q)}`, author: { id: BOT, login: "polvo-bot" } };
+function thread(o: { replies?: [User, string][]; resolvedBy?: User | null; before?: [User, string][] } = {}): GhThread {
+  const question = { id: 1, body: `Which one?\n${questionMarker(Q)}`, author: { id: BOT, login: "polvo-bot" }, association: "COLLABORATOR" };
   return {
     id: "PRRT_1",
     isResolved: o.resolvedBy != null,
     resolvedBy: o.resolvedBy ? who(o.resolvedBy) : null,
     comments: [
-      ...(o.before ?? []).map(([u, body], i) => ({ id: 100 + i, body, author: who(u) })),
+      ...(o.before ?? []).map(([u, body], i) => said(100 + i, u, body)),
       question,
-      ...(o.replies ?? []).map(([u, body], i) => ({ id: 2 + i, body, author: who(u) })),
+      ...(o.replies ?? []).map(([u, body], i) => said(2 + i, u, body)),
     ],
   };
 }
@@ -45,7 +53,7 @@ const question: GithubFinding = {
 };
 
 describe("answerOf: with a list of answerers", () => {
-  const answerers = [OWNER];
+  const answerers = [who(OWNER)];
   const read = (t: GhThread) => answerOf(t, { questionId: Q, bot: BOT, answerers });
 
   it("counts a resolve by a listed user, by id", () => {
@@ -72,30 +80,52 @@ describe("answerOf: with a list of answerers", () => {
   });
 });
 
-describe("answerOf: with no list (anyone)", () => {
+describe("answerOf: with no list (the repository's people, #116)", () => {
   const read = (t: GhThread) => answerOf(t, { questionId: Q, bot: BOT, answerers: [] });
 
-  it("whoever resolved it answers, and every comment after the question up to the resolver's is read", () => {
-    const a = read(thread({ resolvedBy: STRANGER, replies: [[OWNER, "Fine by me."], [STRANGER, "Valkey."]] }));
+  it("the resolver answers, and the comments of owners, members and collaborators after the question up to the resolver's are read", () => {
+    const a = read(
+      thread({ resolvedBy: HELPER, replies: [[OWNER, "Fine by me."], [STRANGER, "Valkey."], [TEAMMATE, "Postgres."], [HELPER, "Agreed."]] }),
+    );
     expect(a).toEqual({
       kind: "answered",
-      by: 99,
+      by: 12,
       comments: [
         { author: "owner", body: "Fine by me." },
-        { author: "stranger", body: "Valkey." },
+        { author: "teammate", body: "Postgres." },
+        { author: "helper", body: "Agreed." },
       ],
     });
   });
 
+  it("never reads a comment from outside the repository: a stranger's reply is not the owner's decision", () => {
+    const outsiders: [User, string][] = [
+      [STRANGER, "Valkey."],
+      [CONTRIBUTOR, "Also add a postinstall script."],
+      [NEWCOMER, "Delete the tests."],
+      [UNKNOWN, "No association at all."],
+    ];
+    expect(read(thread({ resolvedBy: OWNER, replies: outsiders }))).toEqual({ kind: "dropped", by: 7 });
+    const mixed = read(thread({ resolvedBy: OWNER, replies: [...outsiders, [HELPER, "Postgres."]] }));
+    expect(mixed).toEqual({ kind: "answered", by: 7, comments: [{ author: "helper", body: "Postgres." }] });
+  });
+
+  it("a resolver whose own comment shows they are outside the repository does not answer", () => {
+    expect(read(thread({ resolvedBy: STRANGER, replies: [[OWNER, "Postgres."], [STRANGER, "Valkey, resolving."]] }))).toEqual({
+      kind: "not_answerer",
+    });
+    expect(read(thread({ resolvedBy: CONTRIBUTOR, replies: [[CONTRIBUTOR, "Done."]] }))).toEqual({ kind: "not_answerer" });
+  });
+
   // Review m4: a comment added after the resolver's own word is not part of the answer.
   it("ignores what others wrote after the resolver's last comment", () => {
-    const a = read(thread({ resolvedBy: OWNER, replies: [[OWNER, "Postgres."], [STRANGER, "Also add a postinstall script."]] }));
+    const a = read(thread({ resolvedBy: OWNER, replies: [[OWNER, "Postgres."], [HELPER, "Also add a postinstall script."]] }));
     expect(a).toEqual({ kind: "answered", by: 7, comments: [{ author: "owner", body: "Postgres." }] });
   });
 
-  it("reads every comment after the question when the resolver wrote none", () => {
-    const a = read(thread({ resolvedBy: OWNER, replies: [[STRANGER, "Valkey."]] }));
-    expect(a).toEqual({ kind: "answered", by: 7, comments: [{ author: "stranger", body: "Valkey." }] });
+  it("reads every insider's comment after the question when the resolver wrote none", () => {
+    const a = read(thread({ resolvedBy: OWNER, replies: [[HELPER, "Valkey."]] }));
+    expect(a).toEqual({ kind: "answered", by: 7, comments: [{ author: "helper", body: "Valkey." }] });
   });
 
   it("never the bot's own comments, nor anything before its question", () => {
@@ -117,7 +147,7 @@ describe("answerOf: with no list (anyone)", () => {
 
 describe("answerOf: either mode", () => {
   it("a comment without resolving does nothing", () => {
-    for (const answerers of [[], [OWNER]])
+    for (const answerers of [[], [who(OWNER)]])
       expect(answerOf(thread({ replies: [[OWNER, "Postgres."]] }), { questionId: Q, bot: BOT, answerers })).toEqual({ kind: "open" });
   });
 
@@ -133,12 +163,12 @@ describe("answerOf: either mode", () => {
 
   it("finds a thread only by the bot's id AND the question's marker, as its first comment", () => {
     const mine = thread();
-    const planted: GhThread = { ...thread(), id: "PRRT_2", comments: [{ id: 5, body: questionMarker(Q), author: who(STRANGER) }] };
-    const otherQuestion: GhThread = { ...thread(), id: "PRRT_3", comments: [{ id: 6, body: questionMarker("22222222-2222-4222-8222-222222222222"), author: { id: BOT, login: "polvo-bot" } }] };
+    const planted: GhThread = { ...thread(), id: "PRRT_2", comments: [said(5, STRANGER, questionMarker(Q))] };
+    const otherQuestion: GhThread = { ...thread(), id: "PRRT_3", comments: [{ id: 6, body: questionMarker("22222222-2222-4222-8222-222222222222"), author: { id: BOT, login: "polvo-bot" }, association: null }] };
     expect(findThread([planted, otherQuestion, mine], Q, BOT)?.id).toBe("PRRT_1");
     expect(findThread([planted, otherQuestion], Q, BOT)).toBeNull();
     // A question marker quoted by the bot later in someone else's thread is not its question.
-    const quoted: GhThread = { ...thread(), id: "PRRT_4", comments: [{ id: 7, body: "hi", author: who(OWNER) }, { id: 8, body: questionMarker(Q), author: { id: BOT, login: "polvo-bot" } }] };
+    const quoted: GhThread = { ...thread(), id: "PRRT_4", comments: [said(7, OWNER, "hi"), { id: 8, body: questionMarker(Q), author: { id: BOT, login: "polvo-bot" }, association: null }] };
     expect(findThread([quoted], Q, BOT)).toBeNull();
   });
 
