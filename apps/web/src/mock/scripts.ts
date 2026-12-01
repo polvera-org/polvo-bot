@@ -883,6 +883,17 @@ export function buildScript(input: ScriptInput): Script {
       // As Claude over ACP reports its calls: a title at start ("Terminal"), the input after.
       const test = "pnpm --filter web test -- dates && pnpm --filter web typecheck";
       b.text("I'll find the date code, fix it and run the checks.");
+      // Five calls with no words between them: the list folds into one line once it is over.
+      b.tool("Read", "Read package.json", {
+        kind: "read",
+        input: { file_path: "package.json" },
+        result: "58 lines",
+      });
+      b.tool("Glob", "Glob src/**/*.ts", {
+        kind: "search",
+        input: { pattern: "src/**/*.ts" },
+        result: "24 files",
+      });
       b.tool("Read", "Read src/lib/dates.ts", {
         kind: "read",
         late: true,
