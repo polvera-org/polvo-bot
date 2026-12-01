@@ -77,7 +77,7 @@ steps:
       - packages/engine/src/tools/permission.ts
     notes: Exact file list in section 4 of the design document.
   - id: impl-web-model
-    status: doing
+    status: done
     phase: implement
     agent: ayan
     title: The web run view reads the new fields and folds the duplicate "allowed" row into its step
@@ -87,6 +87,7 @@ steps:
       - apps/web/src/routes/chat/steps.ts
     notes: Own worktree; builds against the frozen contract, not against impl-events' code.
   - id: impl-web-ui
+    status: doing
     phase: implement
     agent: ayan
     title: Tool rows in the conversation with a renderer per kind (terminal, diff, plain)
