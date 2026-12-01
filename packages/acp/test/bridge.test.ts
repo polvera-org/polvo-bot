@@ -116,6 +116,13 @@ describe("answerPermission", () => {
     expect(state.deniedLast).toBe("polvo refused touch x: No.");
   });
 
+  it("keeps a refusal whole: the engine redacts the turn's text, then cuts it", async () => {
+    // An obviously fake key across the old 300-character cut stays whole for the redactor.
+    const title = `touch ${"x".repeat(270)} sk-fake-not-a-real-key-0000`;
+    const { state } = await ask({ toolCall: { ...exec, title }, permissions: fakePermissions({ allow: false, message: "No." }) });
+    expect(state.deniedLast).toBe(`polvo refused ${title}: No.`);
+  });
+
   it("no allow_once offered: rejected even when the owner would allow", async () => {
     const { answer } = await ask({ toolCall: exec, options: ALL.filter((o) => o.kind !== "allow_once") });
     expect(answer).toEqual(REJECT);

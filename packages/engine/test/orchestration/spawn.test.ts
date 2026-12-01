@@ -159,6 +159,22 @@ describe.skipIf(!reachable)("spawn", () => {
     await t.settle();
   });
 
+  it("redacts the task whole before it cuts it to the child's title and the started event", async () => {
+    const lead = await t.lead();
+    const kid = await t.member("Kid");
+    await t.line(lead, kid);
+    // An obviously fake key across the title's 60-character cut, another across the event's 2000.
+    const sk = "sk-fake-not-a-real-key-0000";
+    const task = `${"a".repeat(50)} ${sk}\n${"b".repeat(1911)} ${sk} and the rest`;
+    t.script(lead, [spawnStep({ agent: kid.name, task, base: "branch" }), ...reply()]);
+    const sent = await t.ask(lead);
+    await t.done(sent.runId);
+    const [started] = ofType(await t.events(sent.runId), "child.started");
+    expect(started!.title).not.toContain("sk-fake");
+    expect(started!.task).not.toContain("sk-fake");
+    await t.settle();
+  });
+
   it("refuses a stacked child when the lead's work cannot be committed (commit_failed)", async () => {
     const lead = await t.lead();
     const kid = await t.member("Kid");

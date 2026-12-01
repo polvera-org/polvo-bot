@@ -26,6 +26,7 @@ import type {
 import { getSpaceSettings } from "@polvo/db";
 
 import type { ApprovalView, EngineApprovals, RememberChoice } from "../approvals/index.js";
+import type { SecretRedactor } from "../redact/index.js";
 import type { ToolReply } from "./hold.js";
 import { assertRulePattern, patternMatches, permissionSubject, rulesAllow } from "./rules.js";
 import type { PermissionRuleStore } from "./rules.js";
@@ -52,6 +53,8 @@ export interface PermissionAnswer {
   allow: boolean;
   message: string;
 }
+
+type Redact = (text: string) => string;
 
 /** What a card is drawn from: a permission request, or the part of one that matters to the card. */
 export type PermissionRequestView = Pick<RunPermissionRequest, "toolName" | "input"> &
@@ -129,8 +132,12 @@ export function tooLongForCard(request: PermissionRequestView): string | null {
   return null;
 }
 
-/** The cards a request can get, each null when the request lacks what it shows. */
-function cardsFor(agentName: string, r: PermissionRequestView, workdir: string) {
+/**
+ * The cards a request can get, each null when the request lacks what it shows. Agent text is
+ * redacted whole before any cut (`clip(redact(…))`): a cut first can split a secret so its shape
+ * no longer matches. The approval and the run log redact the uncut values again.
+ */
+function cardsFor(agentName: string, r: PermissionRequestView, workdir: string, redact: Redact) {
   const { input } = r;
   const command = str(input.command);
   const file = fileOf(input) ?? str(r.diff?.path);
@@ -143,11 +150,11 @@ function cardsFor(agentName: string, r: PermissionRequestView, workdir: string) 
       command
         ? {
             action: "Run a command",
-            summary: `${agentName} wants to run: ${clip(command, 300)}`,
+            summary: `${agentName} wants to run: ${clip(redact(command), 300)}`,
             details: [
               // Never cut: `askRequest` refuses anything longer than MAX_APPROVAL_CHARS before a card exists.
               { label: "Command", value: command },
-              ...(why ? [{ label: "Why", value: clip(why, 500) }] : []),
+              ...(why ? [{ label: "Why", value: clip(redact(why), 500) }] : []),
             ],
           }
         : null,
@@ -171,7 +178,7 @@ function cardsFor(agentName: string, r: PermissionRequestView, workdir: string) 
       url
         ? {
             action: "Fetch a page",
-            summary: `${agentName} wants to fetch ${clip(url, 300)}`,
+            summary: `${agentName} wants to fetch ${clip(redact(url), 300)}`,
             details: [{ label: "URL", value: url }],
           }
         : null,
@@ -179,12 +186,12 @@ function cardsFor(agentName: string, r: PermissionRequestView, workdir: string) 
       query
         ? {
             action: "Search the web",
-            summary: `${agentName} wants to search the web for "${clip(query, 200)}"`,
+            summary: `${agentName} wants to search the web for "${clip(redact(query), 200)}"`,
             details: [{ label: "Query", value: query }],
           }
         : null,
     use: (): PermissionCard => {
-      const name = r.title ? clip(r.title, 200) : r.toolName;
+      const name = r.title ? clip(redact(r.title), 200) : r.toolName;
       return {
         action: `Use ${name}`,
         summary: file
@@ -213,8 +220,9 @@ export function describePermission(
   agentName: string,
   request: PermissionRequestView,
   workdir: string,
+  redact: Redact,
 ): PermissionCard {
-  const c = cardsFor(agentName, request, workdir);
+  const c = cardsFor(agentName, request, workdir, redact);
   const file = fileOf(request.input);
   const card =
     byKind(request.kind ?? "", c) ??
@@ -227,7 +235,7 @@ export function describePermission(
   if (!request.diff) return card;
   return {
     ...card,
-    details: [...card.details, { label: "Change", value: clip(request.diff.text, MAX_APPROVAL_CHARS) }],
+    details: [...card.details, { label: "Change", value: clip(redact(request.diff.text), MAX_APPROVAL_CHARS) }],
   };
 }
 
@@ -261,6 +269,8 @@ export function ruleChain(
 export interface PermissionDeps {
   approvals: EngineApprovals;
   rules: PermissionRuleStore;
+  /** For a card's text, redacted before it is cut. */
+  redactor: SecretRedactor;
 }
 
 /**
@@ -290,7 +300,7 @@ async function askRequest(
   const settings = await getSpaceSettings(scope.space);
   // The hold limit is the approval's lifetime: past it the harness would give up on the call.
   const expiresInMs = Math.max(1, Math.min(settings.chatApprovalMinutes * 60_000, scope.holdMs));
-  const card = describePermission(scope.agentName, request, scope.workdir);
+  const card = describePermission(scope.agentName, request, scope.workdir, (t) => deps.redactor.redact(t));
   const binding: PermissionBinding = {
     toolName,
     input,
@@ -419,9 +429,11 @@ export type PermissionTool = ReturnType<typeof createPermissionTool>;
 export function createRunPermissions(deps: {
   scopes: Pick<ScopeRegistry, "byRun">;
   permission: Pick<PermissionTool, "askRequest">;
+  redactor: SecretRedactor;
   log: Logger;
 }): RunPermissionsService {
-  const { scopes, permission, log } = deps;
+  const { scopes, permission, redactor, log } = deps;
+  const redact = (text: string) => redactor.redact(text);
   const live = (space: SpaceRef, runId: string): RunScope | null => {
     const scope = scopes.byRun(runId);
     return scope && scope.space.id === space.id ? scope : null;
@@ -441,12 +453,12 @@ export function createRunPermissions(deps: {
       const scope = live(space, runId);
       if (!scope) return;
       try {
-        // The run's log redacts it, like every run event.
-        const card = describePermission(scope.agentName, request, scope.workdir);
+        // Redacted whole before the cut; the run's log redacts it again, like every run event.
+        const card = describePermission(scope.agentName, request, scope.workdir, redact);
         scope.log.append({
           type: "notice",
           code: "auto_approved",
-          message: `${card.action}: ${clip(card.summary, 300)}`,
+          message: `${card.action}: ${clip(redact(card.summary), 300)}`,
           // The call it allowed, so the app shows it on that call's row.
           ...(request.toolCallId ? { toolCallId: request.toolCallId } : {}),
         });

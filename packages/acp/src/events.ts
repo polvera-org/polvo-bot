@@ -5,7 +5,7 @@
 //
 // A call's row (tool-call-rows design 2.4): agents send a call's input, title or diff in frames
 // after its first, so what changed after the start goes out as an `update`, before any `end`.
-import { clip, isRecord } from "@polvo/base";
+import { isRecord } from "@polvo/base";
 import type { HarnessDiff, HarnessEvent, RunRequest, StepKind } from "@polvo/kernel";
 
 import type { AcpProfile, ToolCallView } from "./profile.js";
@@ -47,8 +47,6 @@ export const createEventState = (): EventState => ({
   text: "",
   deniedLast: null,
 });
-
-const SUMMARY_MAX = 200;
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
@@ -189,12 +187,15 @@ export function stepKindOf(view: ToolCallView, profile: AcpProfile): StepKind {
   }
 }
 
-/** What a call's row shows now: its summary and kind, the profile's input, every diff. */
+/**
+ * What a call's row shows now: its summary and kind, the profile's input, every diff. The title is
+ * the summary whole: the run log redacts it and then cuts it, never the other way round.
+ */
 function rowOf(tool: OpenTool, profile: AcpProfile) {
   const { view } = tool;
   const input = profile.describe(view).input;
   return {
-    summary: clip(view.title || tool.name, SUMMARY_MAX),
+    summary: view.title || tool.name,
     stepKind: stepKindOf(view, profile),
     input: Object.keys(input).length > 0 ? input : undefined,
     diff: view.diffs?.length ? view.diffs : undefined,
@@ -276,7 +277,7 @@ function endEvent(tool: OpenTool, profile: AcpProfile, ok: boolean): HarnessEven
     name: tool.name,
     phase: "end",
     origin: profile.appTool(view) ? "app" : "harness",
-    summary: clip(view.title || tool.name, SUMMARY_MAX),
+    summary: view.title || tool.name,
     ok,
     ...(tool.output ? { output: tool.output } : {}),
   };

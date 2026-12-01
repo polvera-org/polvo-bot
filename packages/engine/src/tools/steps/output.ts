@@ -23,7 +23,8 @@ export function shapeOutput(
   if (!output.success)
     return {
       status: "error",
-      message: `The tool returned an invalid output: ${clip(output.error.message, 600)}`,
+      // The message can quote the output: redacted whole, then cut.
+      message: `The tool returned an invalid output: ${clip(redactor.redact(output.error.message), 600)}`,
     };
   const clean: unknown = redactor.redactJson(output.data);
   const json = JSON.stringify(clean) ?? "null";

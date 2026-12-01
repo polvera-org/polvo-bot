@@ -10,7 +10,7 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { clip, isRecord } from "@polvo/base";
+import { isRecord } from "@polvo/base";
 import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
@@ -459,7 +459,8 @@ async function answerRequest(i: BridgeInput, options: Option[]): Promise<Record<
   }
   if (!allowed) {
     const why = decision.allow ? "the agent offered no one-time approval" : decision.message;
-    i.state.deniedLast = clip(`polvo refused ${view.title || request.toolName}: ${why}`, 300);
+    // Whole: it becomes the turn's result text, which the engine redacts and only then cuts.
+    i.state.deniedLast = `polvo refused ${view.title || request.toolName}: ${why}`;
   }
   return answerFor(options, allowed);
 }

@@ -478,9 +478,10 @@ export async function requestChildPr(
   }
   const report = child.report?.trim();
   // The task is the lead's words and the report the child's: model text, defused for GitHub (M1),
-  // and again with the redactor when the proposal stores it.
+  // and again with the redactor when the proposal stores it. The task is redacted whole before
+  // its cut: a cut first can split a secret past matching.
   const body = defuse(
-    [clip(child.task, PR_TASK_CHARS), report ? `Report:\n\n${report}` : null]
+    [clip(ctx.deps.redactor.redact(child.task), PR_TASK_CHARS), report ? `Report:\n\n${report}` : null]
       .filter(Boolean)
       .join("\n\n"),
   );

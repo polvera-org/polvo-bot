@@ -84,8 +84,14 @@ export const CHECK_TAIL_LINES = 200;
 export const DEFAULT_CHECK_TIMEOUT_MS = 20 * 60_000;
 /** Between SIGTERM and SIGKILL of the command's process group. */
 const KILL_GRACE_MS = 5_000;
-/** One line longer than this is cut, so a stream without newlines cannot grow without end. */
+/** One line longer than this is cut, after the tail is redacted. */
 const MAX_LINE = 4_000;
+/**
+ * A memory bound on a line before redaction, so a stream without newlines cannot grow without end.
+ * The tail is redacted whole and only then cut to `MAX_LINE`; this cut falls far past that, so a
+ * piece of a secret it leaves is never shown.
+ */
+const MAX_RAW_LINE = 8 * MAX_LINE;
 /** Output the launcher keeps besides the tail; unread, and over it nothing is stopped. */
 const KEPT_BYTES = 64 * 1024;
 
@@ -154,6 +160,12 @@ const notRun = (detail: string, startedAt: number): CheckOutcome => ({
   durationMs: Date.now() - startedAt,
 });
 
+const cutLines = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => (line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line))
+    .join("\n");
+
 /** The last `max` lines of the command's output (stdout and stderr in the order they came). */
 class TailBuffer {
   private readonly lines: string[] = [];
@@ -166,11 +178,11 @@ class TailBuffer {
     const parts = (this.partial + this.decoder.write(chunk)).split(/\r?\n/);
     const rest = parts.pop() ?? "";
     for (const line of parts) this.add(line);
-    this.partial = rest.length > MAX_LINE ? rest.slice(-MAX_LINE) : rest;
+    this.partial = rest.length > MAX_RAW_LINE ? rest.slice(0, MAX_RAW_LINE) : rest;
   }
 
   private add(line: string): void {
-    this.lines.push(line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line);
+    this.lines.push(line.length > MAX_RAW_LINE ? line.slice(0, MAX_RAW_LINE) : line);
     if (this.lines.length > this.max) this.lines.splice(0, this.lines.length - this.max);
   }
 
@@ -268,7 +280,8 @@ export function createChecks(d: ChecksDeps): Checks {
 
     // 4, 5, 7.
     const durationMs = Date.now() - startedAt;
-    const text = d.redactor.redact(tail.text());
+    // Redacted whole, then each line cut: a cut first can split a secret past matching.
+    const text = cutLines(d.redactor.redact(tail.text()));
     const base = { sha, dirty, tail: text, durationMs };
     const why = r.spawnError ?? (r.unavailable ? "the launcher could not start anything" : null);
     if (why)

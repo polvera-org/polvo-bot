@@ -7,7 +7,11 @@ import { CONTINUE } from "./types.js";
 export function validateInput(s: CallState): StepResult {
   const parsed = s.tool.input.safeParse(s.call.input);
   if (!parsed.success)
-    return { status: "error", message: `Invalid input: ${clip(parsed.error.message, 600)}` };
+    // The message can quote the input: redacted whole, then cut.
+    return {
+      status: "error",
+      message: `Invalid input: ${clip(s.deps.redactor.redact(parsed.error.message), 600)}`,
+    };
   s.input = parsed.data;
   s.execInput = parsed.data;
   return CONTINUE;

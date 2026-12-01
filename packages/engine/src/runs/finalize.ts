@@ -23,7 +23,7 @@ import type { CheckoutRef } from "@polvo/workspaces";
 import { firstLine, raceTimeout } from "../core/util.js";
 import { WorkWatcherService } from "../work/watcher.js";
 import { adoptAtRunEnd, commitsAtRunEnd } from "./computer.js";
-import { MAX_SUMMARY, outcomeOf } from "./ctx.js";
+import { MAX_ANSWER, MAX_ERROR, MAX_SUMMARY, outcomeOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 import { recordRunMemory } from "./memory.js";
 import { removeRunDir } from "./run-dir.js";
@@ -224,8 +224,12 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
     c.ops.emitUsage(a, true);
     const snap = a.estimator?.snapshot() ?? null;
     const meter = a.meter?.state() ?? null;
-    const summary = redactor.redact(clip((a.resultText ?? a.lastText ?? "").trim(), MAX_SUMMARY));
-    const error = e.error ? redactor.redact(e.error) : undefined;
+    // Redacted whole, then cut: a cut first can split a secret so its shape no longer matches.
+    const answer = clip(redactor.redact((a.resultText ?? a.lastText ?? "").trim()), MAX_ANSWER);
+    const summary = clip(answer, MAX_SUMMARY);
+    // The row keeps the whole answer beside the summary only when the summary is clipped from it.
+    const clipped = summary !== answer;
+    const error = e.error ? clip(redactor.redact(e.error), MAX_ERROR) : undefined;
     const report: FinalReport = redactor.redactJson({
       state: e.state,
       endReason: e.endReason,
@@ -268,7 +272,7 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
         status: e.state as Exclude<RunState, "queued" | "running">,
         endReason: e.endReason,
         errorMessage: error ?? null,
-        report,
+        report: clipped ? { ...report, answer } : report,
       });
       if (changes !== undefined || tipSha !== undefined)
         await updateSession(space, a.session.id, {
@@ -342,6 +346,7 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
       state: e.state,
       endReason: e.endReason,
       summary: report.summary,
+      answer: clipped ? answer : report.summary,
     };
     await presence.refresh(space, a.threadId);
     events.emit("run.finished", {

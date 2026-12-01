@@ -22,7 +22,6 @@ import { contextWindowOf } from "./models.js";
 import { claudeStepKind } from "./step-kind.js";
 
 const APP_TOOL_PREFIX = `mcp__${MCP_SERVER_NAME}__`;
-const MAX_SUMMARY = 80;
 
 export interface ClaudeStreamState {
   /** The id already reported (known before the first byte from `--session-id` or `--resume`). */
@@ -72,9 +71,12 @@ const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const toMicro = (usd: number): number => Math.max(0, Math.round(usd * 1e6));
 
-function shorten(text: string): string {
-  const oneLine = text.split("\n")[0]!.trim();
-  return oneLine.length > MAX_SUMMARY ? `${oneLine.slice(0, MAX_SUMMARY - 1)}…` : oneLine;
+/**
+ * The first line, never cut: the run log redacts a summary whole and then cuts it, and a cut here,
+ * before redaction, could split a secret so its shape no longer matches.
+ */
+function firstLine(text: string): string {
+  return text.split("\n")[0]!.trim();
 }
 
 /** `Write x.txt`, `Bash npm run build`. Paths inside the workdir are shown relative. */
@@ -95,7 +97,7 @@ export function toolSummary(name: string, input: unknown, workdir?: string | nul
     if (rel && !rel.startsWith("..") && !isAbsolute(rel)) arg = rel;
   }
   const shown = name.startsWith(APP_TOOL_PREFIX) ? name.slice(APP_TOOL_PREFIX.length) : name;
-  return shorten(arg ? `${shown} ${arg}` : shown);
+  return firstLine(arg ? `${shown} ${arg}` : shown);
 }
 
 /**

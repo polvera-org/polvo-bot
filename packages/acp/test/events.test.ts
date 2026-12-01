@@ -51,6 +51,16 @@ describe("mapUpdate", () => {
     expect(map({ sessionUpdate: "tool_call", toolCallId: "t2", title: "cat", kind: "read" })[0]).toEqual({ kind: "turn", n: 2 });
   });
 
+  it("a title is the summary whole: the run log redacts it, then cuts", () => {
+    const { map } = mapper();
+    // An obviously fake key across the old 200-character cut stays whole for the redactor.
+    const title = `echo ${"x".repeat(190)} sk-fake-not-a-real-key-0000`;
+    const start = map({ sessionUpdate: "tool_call", toolCallId: "t1", title, kind: "execute" });
+    expect(start[1]).toMatchObject({ kind: "tool", phase: "start", summary: title });
+    const end = map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" });
+    expect(end[0]).toMatchObject({ kind: "tool", phase: "end", summary: title });
+  });
+
   it("an update for a call never announced starts it first; snake_case ids are read", () => {
     const { map } = mapper();
     expect(map({ sessionUpdate: "tool_call_update", tool_call_id: "t9", kind: "edit", title: "Edit a", status: "completed" }).map((e) => e.kind === "tool" ? e.phase : e.kind)).toEqual(["turn", "start", "end"]);

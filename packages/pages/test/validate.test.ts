@@ -176,6 +176,8 @@ describe("content rules", () => {
   it("refuses secrets", async () => {
     expect(await single("a.js", `const k = "ghp_${"a".repeat(36)}";`)).toEqual(["secret"]);
     expect(await single("a.txt", "-----BEGIN PRIVATE KEY-----\nabc")).toEqual(["secret"]);
+    expect(await single("a.txt", "-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc")).toEqual(["secret"]);
+    expect(await single("a.txt", "-----BEGIN ED25519 PRIVATE KEY-----\nabc")).toEqual(["secret"]);
     const s = sink();
     const tar = writeTar([{ path: "index.html", data: Buffer.from(INDEX_HTML.replace("Hello", "token-12345678")) }]);
     await expect(validateEntries(fromTar(tar), s.fn, { limits, containsSecret: (t) => t.includes("token-12345678") })).rejects.toThrow(DeployRejected);

@@ -109,6 +109,20 @@ describe("RunLog: a call's summary", () => {
     expect(JSON.stringify(t.stored)).not.toContain(SECRET.slice(0, 10));
     expect(t.of("tool.updated").at(-1)!.summary).toBe("Running tests");
   });
+
+  it("is clipped on finish as well, after it is redacted: producers send it whole", async () => {
+    const t = testLog();
+    await t.append(
+      started("t1"),
+      finished("t1", { summary: "s".repeat(200_000) }),
+      started("t2"),
+      finished("t2", { summary: `${"a".repeat(185)}${SECRET}` }),
+    );
+    const summaries = t.of("tool.finished").map((e) => e.summary as string);
+    expect(summaries).toHaveLength(2);
+    for (const s of summaries) expect(s.length).toBeLessThanOrEqual(200);
+    expect(JSON.stringify(t.stored)).not.toContain(SECRET.slice(0, 10));
+  });
 });
 
 describe("RunLog: diffs and sensitive edits", () => {

@@ -57,6 +57,16 @@ const GOOD = {
 };
 
 describe("writeup parsing", () => {
+  it("redacts each text whole before it cuts it", () => {
+    const redactor = createSecretRedactor({ secrets: [] });
+    // An obviously fake key starting 9 characters before the summary's 800-character cut, with no
+    // space near the cut, so the cut keeps `sk-fake-` when it comes first.
+    const summary = `New chats open with a card. ${"x".repeat(762)}=sk-fake-not-a-real-key-0000 and more.`;
+    const w = parseWriteup(JSON.stringify({ ...GOOD, summary }), (t) => redactor.redact(t));
+    expect(w?.summary).toBeDefined();
+    expect(w?.summary).not.toContain("sk-fake");
+  });
+
   it("never takes a chat reply as a commit message", () => {
     expect(looksLikeReply(INCIDENT)).toBe(true);
     expect(parseWriteup(INCIDENT)).toBeNull();

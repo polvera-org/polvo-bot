@@ -388,14 +388,16 @@ export function parseWriteup(
   const a = { ...parsed.data, branch: redact(parsed.data.branch) };
   const subject = oneLine(a.commit.subject);
   if (!isCommitSubject(subject)) return null;
-  const prTitle = cut(oneLine(a.prTitle), TITLE_MAX);
+  // Each text redacted whole before its cut: a cut first can split a secret past matching
+  // (`cleaned` redacts again, after).
+  const prTitle = cut(oneLine(redact(a.prTitle)), TITLE_MAX);
   if (!prTitle || looksLikeReply(prTitle)) return null;
-  const summary = cut(paragraph(a.summary), SUMMARY_MAX);
+  const summary = cut(paragraph(redact(a.summary)), SUMMARY_MAX);
   if (!summary || looksLikeReply(summary)) return null;
-  const body = cut(paragraph(a.commit.body ?? ""), COMMIT_BODY_MAX);
-  const context = cut(paragraph(a.context ?? ""), CONTEXT_MAX);
+  const body = cut(paragraph(redact(a.commit.body ?? "")), COMMIT_BODY_MAX);
+  const context = cut(paragraph(redact(a.context ?? "")), CONTEXT_MAX);
   const testsRun = (a.testsRun ?? [])
-    .map((t) => cut(oneLine(t), TEST_LINE_MAX))
+    .map((t) => cut(oneLine(redact(t)), TEST_LINE_MAX))
     .filter(Boolean)
     .slice(0, TESTS_MAX);
   const branch = branchSlug(a.branch) ?? branchSlug(subject.replace(/^[^:]*:\s*/, "")) ?? "changes";

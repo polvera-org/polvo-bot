@@ -340,7 +340,8 @@ export function createDelegation(
             from: parent.agentName,
           }),
           origin: { kind: "delegation", parentRunId: parent.runId },
-          title: firstLine(input.task, 80),
+          // Redacted whole, then cut: a cut first can split a secret past matching.
+          title: firstLine(deps.redactor.redact(input.task), 80),
         },
         { parent, grants, shareParentWorkdir: true },
       );
@@ -356,7 +357,7 @@ export function createDelegation(
       toAgentId: target.id,
       childSessionId: started.sessionId,
       childRunId: started.runId,
-      task: clip(input.task, MAX_TASK_SHOWN),
+      task: clip(deps.redactor.redact(input.task), MAX_TASK_SHOWN),
     });
     flight.launched.resolve();
     // The caller's run ended while the child was being started: `onRunEnding` gave up on it.
@@ -545,7 +546,8 @@ export function createDelegation(
     name: DELEGATE_TOOL,
     description: describeDelegate(null),
     input: delegateInput,
-    summarize: (input) => `Handing off: ${firstLine((input as DelegateInput).task, 80)}`,
+    // Uncut: the run log redacts a summary whole, then cuts it.
+    summarize: (input) => `Handing off: ${firstLine((input as DelegateInput).task, Infinity)}`,
     async available(scope) {
       return (await delegatesOf(scope)).length > 0;
     },

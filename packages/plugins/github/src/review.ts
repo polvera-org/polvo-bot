@@ -520,7 +520,8 @@ export async function finishReview(
     settle(c, row.id, { costUsd: cost, finishedAt: s.deps.now(), ...patch }).then(step);
   if (outcome.state !== "succeeded")
     return done({ state: "failed", reason: "harness_error", message: `The review run ended ${outcome.state}${outcome.endReason ? ` (${outcome.endReason})` : ""}.` });
-  const parsed = parseFindings(outcome.summary, rubric);
+  // The whole answer: the summary is clipped, and a long one loses its findings block's end.
+  const parsed = parseFindings(outcome.answer ?? outcome.summary, rubric);
   if (!parsed.ok) return done({ state: "failed", reason: "invalid_output", message: parsed.error });
   for (const d of parsed.dropped)
     s.ctx.log.warn({ ledgerId: row.id, path: d.path, issue: d.issue }, "github: dropped a malformed finding");
