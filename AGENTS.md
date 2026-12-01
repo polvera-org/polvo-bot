@@ -63,6 +63,31 @@ for background; do not treat them as current instructions, and do not edit them.
 - Every command, path, port and environment variable you write into a doc must exist in the code.
   Check it. Say what is uncertain or untested instead of guessing.
 
+## Tracking work
+
+Work is tracked in GitHub issues on this repository and on the organisation's project board
+("Polvo", `gh project item-list 1 --owner polvera-org`). Files under `docs/plans/` and
+`docs/reviews/` record how one piece of work was built; they are not the backlog. Keep the two
+in step as part of the work, not afterwards.
+
+- **Before you start**, look for the issue (`gh issue list --search "<words>"`). Work on it if
+  there is one. If the work is more than a small fix and has none, open one first.
+- **When you start**, set the issue's Status on the board to "In progress".
+- **In the pull request**, write `Closes #<n>` for each issue it finishes, so merging closes it.
+  Add work that had no issue to the board as the merged pull request, with Status "Done".
+- **What you find and do not fix** becomes an issue before you hand the branch over: a bug outside
+  your scope, a known limit, a flaky test, something you could not verify. Give it a label
+  (`bug` or `enhancement`), add it to the board with Status "Backlog", and set Priority and Area.
+  A list of follow-ups that lives only in a pull request description or a plan file is lost.
+- **A correction to an issue's scope** is a comment on that issue, not a new issue.
+- **Issues, pull requests and the board are public.** Write only the task in this repository's
+  terms: no secrets, no host names or addresses, nothing about a person or another company.
+- Write an issue so someone without your context can do it: the problem, where the code is (paths
+  that exist), what is wanted, and "Done when" as things that can be checked.
+
+Opening and updating issues is part of the job and needs no extra permission. Pushing, merging
+and closing an issue by hand as "not planned" stay with the person you work for.
+
 ## Where code goes
 
 One home for each kind of file. The check named in brackets fails when the rule is broken.
