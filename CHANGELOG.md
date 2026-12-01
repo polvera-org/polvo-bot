@@ -177,6 +177,16 @@
   Settings › About says each run starts in a sandbox of its own. A Sandcrab restart ends the runs
   in flight with one readable error; a polvo restart destroys its own sandboxes (owner label
   `POLVO_SANDCRAB_OWNER`, which must differ for each stack on one server).
+- **Agents build pages in a sandbox too.** The image carries a self-contained copy of the page
+  toolchain (`/opt/polvo/site-kit`), and at start the API copies it to
+  `/opt/polvo-harness/polvo-site/<build id>/`, which every sandbox mounts read-only, with the
+  `polvo-site` wrapper first on a run's `PATH`; older builds are removed (one that cannot be is
+  left and logged). Then it runs `polvo-site --help` in a sandbox, and `polvo verify` prints a
+  `polvo-site in a sandbox` line: `pass`, or `FAIL` with why, and a failure makes `polvo verify`
+  exit 1. The check runs only at start: after a Sandcrab hiccup, restart polvo to run it again.
+  An image built before this has no toolchain to copy, so under `sandcrab` its agents cannot
+  build pages: rebuild the image. The image grows by the kit (react, vite and their
+  dependencies). [docs/pages.md](docs/pages.md#where-polvo-site-comes-from)
 - **What it does not give**: a Docker container on the host's kernel, not a VM; the agents of a
   space still share one user and one HOME (sign-ins, CLI state); only harness runs move, polvo's
   own git, checks, memory commands and sign-ins stay in the workspace container. Checks are next.

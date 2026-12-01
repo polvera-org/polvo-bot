@@ -12,7 +12,8 @@
 // absent. Folders 0755 and files 0644 or 0755, set explicitly (the API runs with umask 0007): a
 // run user is outside polvo's group, reads and runs, and cannot change a byte. Program files with
 // no secret. Only the current build is kept: an older one served runs of an earlier process,
-// whose sandboxes are destroyed at start.
+// whose sandboxes are destroyed at start. One that cannot be removed is left and logged; it
+// never costs the current build its place on a run's PATH.
 import { randomBytes } from "node:crypto";
 import { chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -32,7 +33,11 @@ export interface SiteKitExport {
   buildId: string;
   /** False when this build was there already. */
   copied: boolean;
+  /** Other entries of `polvo-site/` that could not be removed, and why: left in place, not fatal. */
+  leftovers: { name: string; reason: string }[];
 }
+
+const removeEntry = (p: string) => rm(p, { recursive: true, force: true });
 
 const BUILD_ID = /^[0-9a-f]{8,64}$/;
 
@@ -79,11 +84,19 @@ async function writeWrapper(bin: string, text: string): Promise<void> {
  * id>/`, unless that build is there already, and removes every other entry of `polvo-site/`.
  * `node`: the node the wrapper runs, default this process's: the sandbox image is the `base`
  * stage this one is built on, so it is at the same path there. Throws a sentence that names what
- * is missing or wrong; nothing half-made is left behind.
+ * is missing or wrong; nothing half-made is left behind. An older entry that cannot be removed
+ * does not fail the export: the current build is whole by then, so it is left and returned in
+ * `leftovers`. `remove` replaces the removal of an older entry (tests: one that fails).
  */
-export async function exportSiteKit(o: { source?: string; harnessRoot: string; node?: string }): Promise<SiteKitExport> {
+export async function exportSiteKit(o: {
+  source?: string;
+  harnessRoot: string;
+  node?: string;
+  remove?: (p: string) => Promise<void>;
+}): Promise<SiteKitExport> {
   const source = o.source ?? SITE_KIT_IMAGE_DIR;
   const node = o.node ?? process.execPath;
+  const remove = o.remove ?? removeEntry;
   const idFile = path.join(source, "build-id");
   let buildId: string;
   try {
@@ -121,22 +134,37 @@ export async function exportSiteKit(o: { source?: string; harnessRoot: string; n
     }
   }
   await writeWrapper(path.join(dir, "bin"), wrapperText(node, dir));
-  for (const e of await readdir(parent)) if (e !== buildId) await rm(path.join(parent, e), { recursive: true, force: true });
-  return { dir, bin: path.join(dir, "bin"), buildId, copied };
+  const leftovers: SiteKitExport["leftovers"] = [];
+  for (const e of await readdir(parent)) {
+    if (e === buildId) continue;
+    try {
+      await remove(path.join(parent, e));
+    } catch (err) {
+      leftovers.push({ name: e, reason: errorMessage(err) });
+    }
+  }
+  return { dir, bin: path.join(dir, "bin"), buildId, copied, leftovers };
 }
 
 /**
  * `exportSiteKit` at a start under POLVO_ISOLATION=sandcrab: the wrapper's folder for the build
- * path, or why there is none (`checkPolvoSite` in src/sandcrab.ts reports it). Never rejects.
+ * path, or why there is none (`checkPolvoSite` in src/sandcrab.ts reports it). Older builds it
+ * could not remove are a warning, not a problem. Never rejects.
  */
 export async function siteKitForSandcrab(o: {
   source?: string;
   harnessRoot: string;
-  log: Pick<Logger, "info">;
+  remove?: (p: string) => Promise<void>;
+  log: Pick<Logger, "info" | "warn">;
 }): Promise<{ siteKitBin: string | null; problem: string | null }> {
   try {
     const kit = await exportSiteKit(o);
     o.log.info({ dir: kit.dir, copied: kit.copied }, "sandcrab: the page toolchain is in the harness root");
+    if (kit.leftovers.length > 0)
+      o.log.warn(
+        { parent: path.dirname(kit.dir), leftovers: kit.leftovers },
+        "sandcrab: older page toolchain entries could not be removed from the harness root; they are left in place",
+      );
     return { siteKitBin: kit.bin, problem: null };
   } catch (err) {
     return { siteKitBin: null, problem: `the page toolchain could not be put in the harness root: ${errorMessage(err)}` };

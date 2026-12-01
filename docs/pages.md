@@ -34,10 +34,13 @@ toolchain is read-only to it. Where the command lives depends on the isolation
   `/opt/polvo-harness/polvo-site/<build id>/kit`, with the wrapper in
   `/opt/polvo-harness/polvo-site/<build id>/bin` (`apps/api/src/compose/site-kit-export.ts`). The
   harness root is mounted read-only into every sandbox at the same path. A build already there is
-  kept; older builds are removed. Then the API runs `polvo-site --help` in a sandbox as the first
+  kept; older builds are removed, and one that cannot be removed is left with a warning in the
+  log. Then the API runs `polvo-site --help` in a sandbox as the first
   agent pool uid. If that fails (no export in the image, a missing file, a sandbox that cannot run
   it), the log has an error and `polvo verify` fails with a line that says why:
-  `FAIL  polvo-site in a sandbox: agents cannot build pages. …`. The API still starts. The
+  `FAIL  polvo-site in a sandbox: agents cannot build pages. …`. The API still starts. The check
+  runs only at start, and `polvo verify` shows the result of the last start: after a Sandcrab
+  server that did not answer in time, restart polvo to check again. The
   development image (`--target base` with the source mounted) has no export, so under `sandcrab`
   there agents cannot build pages.
 

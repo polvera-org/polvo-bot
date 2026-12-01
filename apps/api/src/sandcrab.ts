@@ -146,9 +146,13 @@ export async function checkPolvoSite(
   }
   if (r.code === 0) return null;
   const where = `in a sandbox as uid ${o.as.uid}`;
-  if (r.unavailable) return `the Sandcrab server did not make a sandbox to run polvo-site in (as uid ${o.as.uid}); try again once it answers`;
+  // The check runs once, at start, and `polvo verify` shows what it found: running verify again
+  // shows the same result, so the next step for a passing hiccup is a restart.
+  if (r.unavailable)
+    return `the Sandcrab server did not make a sandbox to run polvo-site in (as uid ${o.as.uid}); restart polvo once it answers: this check runs only at start`;
   if (r.spawnError) return `polvo-site could not be started ${where}: ${r.spawnError}`;
-  if (r.timedOut || r.aborted) return `polvo-site --help did not finish ${where} within ${timeoutMs} ms`;
+  if (r.timedOut || r.aborted)
+    return `polvo-site --help did not finish ${where} within ${timeoutMs} ms; restart polvo once the Sandcrab server answers: this check runs only at start`;
   const said = firstLine(r.stderr);
   if (r.code === 127)
     return `polvo-site is not on a run's PATH ${where} (exit 127${said ? `: ${said}` : ""}). PATH: ${PATH}`;

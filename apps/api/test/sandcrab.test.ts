@@ -223,12 +223,17 @@ describe("checkPolvoSite (issue #84)", () => {
     expect(await say({ code: 1, stderr: "\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '/opt/polvo-harness/polvo-site/x/kit/dist/cli.js'\n    at x\n" })).toBe(
       "polvo-site --help failed in a sandbox as uid 61000 (exit 1: Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/opt/polvo-harness/polvo-site/x/kit/dist/cli.js')",
     );
-    expect(await say({ code: null, unavailable: true })).toMatch(/the Sandcrab server did not make a sandbox to run polvo-site in \(as uid 61000\)/);
+    // The check runs only at start, so a passing hiccup says to restart, not to run verify again.
+    expect(await say({ code: null, unavailable: true })).toBe(
+      "the Sandcrab server did not make a sandbox to run polvo-site in (as uid 61000); restart polvo once it answers: this check runs only at start",
+    );
     expect(await say({ code: null, spawnError: "sandcrab: POLICY_UNENFORCEABLE: uid" })).toBe(
       "polvo-site could not be started in a sandbox as uid 61000: sandcrab: POLICY_UNENFORCEABLE: uid",
     );
-    expect(await say({ code: null, timedOut: true, signal: "SIGKILL" })).toBe("polvo-site --help did not finish in a sandbox as uid 61000 within 60000 ms");
-    expect(await say({ code: null, aborted: true })).toBe("polvo-site --help did not finish in a sandbox as uid 61000 within 60000 ms");
+    const late =
+      "polvo-site --help did not finish in a sandbox as uid 61000 within 60000 ms; restart polvo once the Sandcrab server answers: this check runs only at start";
+    expect(await say({ code: null, timedOut: true, signal: "SIGKILL" })).toBe(late);
+    expect(await say({ code: null, aborted: true })).toBe(late);
     const refused = recording("sandcrab");
     refused.exec = () => Promise.reject(new Error("mount /x does not exist"));
     expect(await checkPolvoSite(refused, { buildPath: PATH, as: AS })).toBe("polvo-site could not be started in a sandbox: mount /x does not exist");
@@ -374,7 +379,9 @@ describe("startSandcrab's polvo-site check", () => {
     const runs = await startSandcrab({ settings: SETTINGS, dataDir: "/var/lib/polvo", local: createLocalLauncher(), agentPool: POOL, log: log(), startedAt: new Date(), open: () => Promise.resolve({ client }) });
     const r = await checkPolvoSite(runs.launcher, { buildPath: ["/usr/local/bin"], as: { uid: 61000, gid: 61000 }, timeoutMs: 50 });
     expect(stalled.signal?.aborted).toBe(true);
-    expect(r).toBe("polvo-site --help did not finish in a sandbox as uid 61000 within 50 ms");
+    expect(r).toBe(
+      "polvo-site --help did not finish in a sandbox as uid 61000 within 50 ms; restart polvo once the Sandcrab server answers: this check runs only at start",
+    );
     await runs.close();
   });
 

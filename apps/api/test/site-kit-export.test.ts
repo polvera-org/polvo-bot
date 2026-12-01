@@ -18,9 +18,9 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { exportSiteKit } from "../src/compose/site-kit-export.js";
+import { exportSiteKit, siteKitForSandcrab } from "../src/compose/site-kit-export.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -60,7 +60,7 @@ describe("exportSiteKit", () => {
     const out = await exportSiteKit({ source, harnessRoot });
 
     const dir = path.join(harnessRoot, "polvo-site", "0123456789abcdef");
-    expect(out).toEqual({ dir, bin: path.join(dir, "bin"), buildId: "0123456789abcdef", copied: true });
+    expect(out).toEqual({ dir, bin: path.join(dir, "bin"), buildId: "0123456789abcdef", copied: true, leftovers: [] });
     expect(readdirSync(path.join(harnessRoot, "polvo-site"))).toEqual(["0123456789abcdef"]);
     expect(readFileSync(path.join(dir, "bin", "polvo-site"), "utf8")).toBe(
       `#!/bin/sh\nexec "${process.execPath}" "${path.join(dir, "kit", "bin", "polvo-site.mjs")}" "$@"\n`,
@@ -92,6 +92,32 @@ describe("exportSiteKit", () => {
     expect(again).toEqual({ ...first, copied: false });
     expect(readFileSync(path.join(first.dir, "kit", "marker"), "utf8")).toBe("kept");
     expect(readdirSync(path.join(harnessRoot, "polvo-site"))).toEqual(["0123456789abcdef"]);
+  });
+
+  it("an older entry it cannot remove is left and reported; the export still gives the current build", async () => {
+    const harnessRoot = temp("polvo-harness-");
+    const source = imageExport();
+    const parent = path.join(harnessRoot, "polvo-site");
+    mkdirSync(path.join(parent, "fedcba9876543210", "kit"), { recursive: true });
+    mkdirSync(path.join(parent, ".tmp-0123456789abcdef-x"), { recursive: true });
+    const stuck = path.join(parent, "fedcba9876543210");
+    const remove = (p: string): Promise<void> => {
+      if (p === stuck) return Promise.reject(Object.assign(new Error(`EACCES: permission denied, rmdir '${p}'`), { code: "EACCES" }));
+      rmSync(p, { recursive: true, force: true });
+      return Promise.resolve();
+    };
+
+    const out = await exportSiteKit({ source, harnessRoot, remove });
+    const dir = path.join(parent, "0123456789abcdef");
+    expect(out).toEqual({
+      dir,
+      bin: path.join(dir, "bin"),
+      buildId: "0123456789abcdef",
+      copied: true,
+      leftovers: [{ name: "fedcba9876543210", reason: `EACCES: permission denied, rmdir '${stuck}'` }],
+    });
+    expect(readdirSync(parent).sort()).toEqual(["0123456789abcdef", "fedcba9876543210"]);
+    expect(execFileSync(path.join(dir, "bin", "polvo-site"), ["--help"], { encoding: "utf8" }).trim()).toBe("polvo-site: usage --help");
   });
 
   it("rewrites a kept build's wrapper when it names another node", async () => {
@@ -142,5 +168,29 @@ describe("exportSiteKit", () => {
     const source = imageExport();
     writeFileSync(path.join(source, "build-id"), "../escape\n");
     await expect(exportSiteKit({ source, harnessRoot: temp("polvo-harness-") })).rejects.toThrow(/build-id holds "..\/escape"/);
+  });
+});
+
+describe("siteKitForSandcrab", () => {
+  it("keeps the wrapper on the build path when an older entry cannot be removed, and warns with it", async () => {
+    const harnessRoot = temp("polvo-harness-");
+    const parent = path.join(harnessRoot, "polvo-site");
+    mkdirSync(path.join(parent, "fedcba9876543210"), { recursive: true });
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const remove = () => Promise.reject(new Error("EIO: i/o error"));
+
+    const r = await siteKitForSandcrab({ source: imageExport(), harnessRoot, remove, log });
+    expect(r).toEqual({ siteKitBin: path.join(parent, "0123456789abcdef", "bin"), problem: null });
+    expect(log.warn).toHaveBeenCalledWith(
+      { parent, leftovers: [{ name: "fedcba9876543210", reason: "EIO: i/o error" }] },
+      expect.stringContaining("could not be removed"),
+    );
+  });
+
+  it("warns about nothing when the cleanup is clean", async () => {
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const r = await siteKitForSandcrab({ source: imageExport(), harnessRoot: temp("polvo-harness-"), log });
+    expect(r.problem).toBeNull();
+    expect(log.warn).not.toHaveBeenCalled();
   });
 });
