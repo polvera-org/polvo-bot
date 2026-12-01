@@ -92,7 +92,9 @@ export function bundlesOf(c: AutomationsCtx, space: SpaceRef): Registered<Bundle
 
 /**
  * A bundled automation as it would be installed: `$param` slots filled (an instance's params,
- * or none for the single copy), then agent keys swapped for ids (G10).
+ * or none for the single copy), then agent keys swapped for ids (G10). `install: false` (a look,
+ * not a write) only finds agents already in the space: a key with none stays a key, and an agent
+ * the owner deleted is not added back.
  */
 export async function sourceOf(
   c: AutomationsCtx,
@@ -100,6 +102,7 @@ export async function sourceOf(
   pluginId: string,
   key: string,
   inst: InstanceParams | null = null,
+  o: { install?: boolean } = {},
 ): Promise<BundleSource> {
   const found = bundledAutomations(bundlesOf(c, space)).find(
     (b) => b.pluginId === pluginId && b.entry.key === key,
@@ -117,7 +120,8 @@ export async function sourceOf(
         ? `"${found.entry.name}" for ${inst.instance} needs a value for ${rendered.missing.join(", ")}.`
         : `"${found.entry.name}" is installed once per instance with its own settings (${rendered.missing.join(", ")}), not on its own.`,
     );
-  const { agents } = await (c.deps.bundleDeps ?? defaultBundleDeps)(space, {
+  const deps = o.install === false ? defaultBundleDeps : (c.deps.bundleDeps ?? defaultBundleDeps);
+  const { agents } = await deps(space, {
     pluginId,
     key,
     agents: found.entry.agents ?? [],
@@ -189,7 +193,10 @@ export async function previewUpdate(
         ? `The plugin "${status.plugin}" is switched off or no longer offers this automation, so there is nothing to update from.`
         : "This automation was made by hand; it has no source to update from.",
     );
-  const source = await sourceOf(c, space, status.plugin, status.key, instanceOf(automation));
+  // A preview is a read (the editor asks for it on opening a bundled copy): it installs nothing.
+  const source = await sourceOf(c, space, status.plugin, status.key, instanceOf(automation), {
+    install: false,
+  });
   return {
     source: status,
     current: {

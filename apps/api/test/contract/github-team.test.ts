@@ -27,6 +27,7 @@ interface AgentsClient {
   listAgents(): Promise<unknown[]>;
   createAgent(body: AgentCreateInput): Promise<unknown>;
   updateAgent(id: string, body: AgentPatch): Promise<unknown>;
+  deleteAgent(id: string): Promise<void>;
 }
 interface TeamClient {
   listEdges(): Promise<unknown[]>;
@@ -37,6 +38,7 @@ interface MarketClient {
 }
 interface AutomationsClient {
   getAutomation(id: string): Promise<unknown>;
+  getAutomationUpdatePreview(id: string): Promise<unknown>;
 }
 
 const TOKEN = `github_pat_${"a".repeat(40)}`;
@@ -62,6 +64,8 @@ async function start() {
   return {
     agents,
     team,
+    automations,
+    github,
     listAgents,
     listEdges,
     add: async (key: string) => marketInstallResult.parse(await market.installMarketEntry(key)).id,
@@ -124,6 +128,27 @@ describe.skipIf(!reachable)("github's agents join the main agent's team (real pl
     const names = (await w.listAgents()).map((a) => a.name).sort();
     expect(names).toEqual(["Bram", "Max", "Polvo", "Wren"]);
     expect(await w.lines()).toEqual([]);
+  });
+});
+
+describe.skipIf(!reachable)("github's agents the owner deleted", () => {
+  let w: Awaited<ReturnType<typeof start>>;
+  beforeAll(async () => {
+    w = await start();
+  });
+  afterAll(async () => {
+    await w?.stop();
+  });
+
+  it("opening the repo's automation in the editor does not add them back", async () => {
+    const r = githubRepoSchema.parse(await w.github.updateGithubRepo(APP, { autoReview: true }));
+    const automationId = r.automation!.automationId;
+    for (const a of (await w.listAgents()).filter((x) => x.name === "Wren" || x.name === "Bram"))
+      await w.agents.deleteAgent(a.id);
+    expect(await w.listAgents()).toEqual([]);
+    // The editor asks what the plugin's version looks like as soon as it opens a bundled copy.
+    await w.automations.getAutomationUpdatePreview(automationId);
+    expect(await w.listAgents()).toEqual([]);
   });
 });
 
