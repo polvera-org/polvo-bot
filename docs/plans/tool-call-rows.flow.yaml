@@ -87,7 +87,7 @@ steps:
       - apps/web/src/routes/chat/steps.ts
     notes: Own worktree; builds against the frozen contract, not against impl-events' code.
   - id: impl-web-ui
-    status: doing
+    status: done
     phase: implement
     agent: ayan
     title: Tool rows in the conversation with a renderer per kind (terminal, diff, plain)
@@ -97,6 +97,7 @@ steps:
       - apps/web/src/routes/chat/work.css
       - packages/ui/src/components
   - id: verify
+    status: doing
     phase: verify
     agent: vero
     title: Review, checks on the check box, and a live run seen in light, dark and phone width
