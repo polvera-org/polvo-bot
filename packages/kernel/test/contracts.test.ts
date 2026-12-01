@@ -396,6 +396,17 @@ describe("run events", () => {
     expect(
       checkRunLog(renumber([bodies[0]!, bodies[3]!, bodies[1]!, ...bodies.slice(4)])).join("\n"),
     ).toMatch(/segment.started must be the second event/);
+    // A tool.updated only between its call's tool.started and tool.finished.
+    const updated: RunEventBody = { type: "tool.updated", toolCallId: "c1", input: { page: "x" } };
+    const finishedAt = bodies.findIndex((b) => b.type === "tool.finished");
+    expect(
+      checkRunLog(
+        renumber([...bodies.slice(0, finishedAt + 1), updated, ...bodies.slice(finishedAt + 1)]),
+      ),
+    ).toContain(`event ${finishedAt + 2}: tool.updated for c1 outside its call`);
+    expect(
+      checkRunLog(renumber([...bodies.slice(0, 2), { ...updated, toolCallId: "c9" }, ...bodies.slice(2)])),
+    ).toContain("event 3: tool.updated for c9 outside its call");
     expect(() => assertRunLog([])).toThrow(/empty/);
   });
 });
