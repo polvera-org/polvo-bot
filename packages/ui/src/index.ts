@@ -76,6 +76,7 @@ export {
   StatusPill,
   statusMark,
   type StatusPillProps,
+  type StatusPillSize,
   type StatusTone,
 } from "./components/StatusPill/index.js";
 export {
