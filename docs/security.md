@@ -578,6 +578,13 @@ to an agent in any mode.
 [Sandcrab server](../deploy/sandcrab/README.md) running as a root service beside polvo's
 container, and polvo's data in host folders at the same path
 ([deploy/workspace, "Same path for Sandcrab"](../deploy/workspace/README.md#same-path-for-sandcrab)).
+A server install made by `install.sh` ([install.md](install.md#the-sandbox)) keeps its data that
+way, and `polvo sandbox on` sets up the rest: Sandcrab's release 0.1.0 (x86_64 Linux, glibc 2.39
+or newer), installed only when the archive's sha256 is the one the release pins
+(`deploy/sandcrab/sandcrab.pin`, stamped into the release's `install.sh`, one of the files the
+release's signature covers), and the sandbox image
+`ghcr.io/polvera-org/polvo-isolation` pulled by the digest the same release pins. A tag or a
+newer Sandcrab release is never taken on its own; a new pin comes with a new polvo release.
 It is `users` plus one thing: each harness run of a space (Claude Code, Codex, Cursor,
 Antigravity) starts in a Sandcrab sandbox of its own, made when the run starts and destroyed when
 it ends, when it is stopped and when polvo shuts down. The sandbox runs as the space's own run
@@ -638,7 +645,8 @@ card for a file-tool write there.
   `POLVO_SANDCRAB_OWNER`) and leaves others alone; the chat shows "The app restarted while this
   run was active".
 - The server's journal does not record a run's environment, which carries the run's proxy tokens.
-- Back to `users` is one line in `.env` and a restart; tried both ways.
+- Back to `users` is one line in `.env` and a restart; tried both ways. On a server install,
+  `polvo sandbox off` does that and checks the walls (tried with stubs only).
 
 **What it does not give:**
 
@@ -662,9 +670,13 @@ card for a file-tool write there.
   other's sandboxes.
 - **Disk.** Docker does not enforce a sandbox's disk size, so a run can fill the disk, as it can
   through its folders under `users`.
+- **A failed re-pin is not a stop.** When an upgrade or a rollback cannot bring Sandcrab and the
+  template to the new pins, polvo finishes on `users`, warns, and the upgrade exits 0. The walls
+  of `users` still hold and are checked, but the sandbox is off until `polvo sandbox on`:
+  `polvo sandbox status` says which.
 - **Not tested:** a host reboot (the start order of Docker, the Sandcrab server and polvo);
-  Postgres with the same-path overlay; `install.sh` on a same-path install (it does not ship the
-  overlay file yet); a computer run in a sandbox. `polvo restore` of a SQLite backup is broken on
+  Postgres with the same-path overlay; the server install and `polvo sandbox` on a real server
+  (only with stubs so far); a computer run in a sandbox. `polvo restore` of a SQLite backup is broken on
   both layouts (found during this work, not caused by it).
 
 ## Voice calls
