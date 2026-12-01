@@ -211,8 +211,21 @@ describe.skipIf(!reachable)("the RunPermissions service", () => {
     expect(notices).toHaveLength(1);
     const message = (notices[0] as { message: string }).message;
     expect(message.startsWith("Run a command: Scout wants to run: curl")).toBe(true);
+    // It names its call, so the app folds it into that call's row.
+    expect(notices[0]).toMatchObject({ toolCallId: "call_1" });
     expect(JSON.stringify(events)).not.toContain(SECRET);
     // No card for it.
     expect(await t.engine.approvals.list(t.space, { runId })).toEqual([]);
+  });
+
+  it("a host approval of a call the harness did not name has a notice with no call id", async () => {
+    const runId = await live();
+    service.allowed(t.space, runId, { ...execute("npm test"), toolCallId: null });
+    await end(runId);
+    const events = await t.events(runId);
+    assertRunLog(events);
+    const notice = events.find((e) => e.type === "notice" && e.code === "auto_approved");
+    expect(notice).toBeDefined();
+    expect(notice).not.toHaveProperty("toolCallId");
   });
 });

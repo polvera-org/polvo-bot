@@ -73,6 +73,88 @@ describe("stream mapping", () => {
       ["mcp__polvo__echo", "end", "app", "echo", true],
     ]);
     expect(tools[0]!.input).toEqual({ file_path: "/work/wt/x.txt", content: "hi" });
+    // Kinds, the Write's diff (new text only: the CLI's input has no old text), and the output.
+    expect(tools.map((t) => [t.phase, t.stepKind, t.diff, t.output])).toEqual([
+      ["start", "edit", [{ path: "/work/wt/x.txt", newText: "hi" }], undefined],
+      [
+        "end",
+        undefined,
+        undefined,
+        {
+          text: "File created successfully at: /work/wt/x.txt (file state is current in your context \u2014 no need to Read it back)",
+        },
+      ],
+      ["start", "app", undefined, undefined],
+      ["end", undefined, undefined, { text: "echo: ping" }],
+    ]);
+  });
+
+  it("CLI 2.1.332: a skill is kind skill, a denied Bash is terminal with the refusal as output", () => {
+    const tools = ofKind(mapFixture("cli-2.1.332"), "tool");
+    const starts = tools.filter((t) => t.phase === "start");
+    expect(starts.map((t) => [t.name, t.stepKind])).toEqual([
+      ["Skill", "skill"],
+      ["mcp__polvo__echo", "app"],
+      ["Write", "edit"],
+      ["Read", "read"],
+      ["Bash", "terminal"],
+      ["Bash", "terminal"],
+    ]);
+    expect(tools.find((t) => t.phase === "end" && t.summary === "Bash touch /outside/outside.txt")).toMatchObject({
+      ok: false,
+      output: { text: "Denied by the probe." },
+    });
+  });
+
+  it("an Edit is one diff with its old text; a MultiEdit is one per edit; no update is ever sent", () => {
+    const state = createStreamState({ conversationId: "c", workdir: "/w", priorCostMicrousd: 0 });
+    const use = (id: string, name: string, input: unknown) => ({
+      type: "assistant",
+      message: { id: `msg_${id}`, content: [{ type: "tool_use", id, name, input }] },
+    });
+    const startOf = (msg: unknown) =>
+      mapClaudeMessage(msg, state).find((e) => e.kind === "tool" && e.phase === "start");
+    expect(startOf(use("e1", "Edit", { file_path: "/w/a.ts", old_string: "a", new_string: "b" }))).toMatchObject({
+      stepKind: "edit",
+      diff: [{ path: "/w/a.ts", oldText: "a", newText: "b" }],
+    });
+    expect(
+      startOf(
+        use("e2", "MultiEdit", {
+          file_path: "/w/a.ts",
+          edits: [
+            { old_string: "a", new_string: "b" },
+            { old_string: "c", new_string: "d" },
+            { nope: true },
+          ],
+        }),
+      ),
+    ).toMatchObject({
+      diff: [
+        { path: "/w/a.ts", oldText: "a", newText: "b" },
+        { path: "/w/a.ts", oldText: "c", newText: "d" },
+      ],
+    });
+    // A Bash call: terminal, no diff; its result's text blocks are its output.
+    const bash = startOf(use("b1", "Bash", { command: "ls" }));
+    expect(bash).toMatchObject({ stepKind: "terminal" });
+    expect(bash).not.toHaveProperty("diff");
+    // An Edit with input the CLI would not send has no diff.
+    expect(startOf(use("e3", "Edit", { file_path: "/w/a.ts" }))).not.toHaveProperty("diff");
+    const result = mapClaudeMessage(
+      {
+        type: "user",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "b1", content: [{ type: "text", text: "a.ts" }, { type: "text", text: "b.ts" }] },
+          ],
+        },
+      },
+      state,
+    );
+    expect(result).toEqual([
+      { kind: "tool", callId: "b1", name: "Bash", phase: "end", origin: "harness", summary: "Bash ls", ok: true, output: { text: "a.ts\nb.ts" } },
+    ]);
   });
 
   it("CLI 2.1.332 (the pin, O-1): skill, app tool, write, two deny rules and a permission-tool no, then the reply", () => {

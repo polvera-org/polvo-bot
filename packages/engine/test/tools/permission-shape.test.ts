@@ -324,7 +324,12 @@ describe("createRunPermissions", () => {
     service.allowed(space, "nope", request);
     service.allowed(other, "r1", request);
     expect(appended).toEqual([
-      { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: npm test" },
+      {
+        type: "notice",
+        code: "auto_approved",
+        message: "Run a command: Scout wants to run: npm test",
+        toolCallId: "call_1",
+      },
     ]);
   });
 

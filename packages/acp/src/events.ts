@@ -2,16 +2,30 @@
 // extra fields and snake_case duplicates are ignored, never fatal. The state is per run and holds
 // the open tool calls (merged with their updates, so the bridge sees the same view), the current
 // message, the reply so far, and the last denial (for an empty turn that ends on it).
+//
+// A call's row (tool-call-rows design 2.4): agents send a call's input, title or diff in frames
+// after its first, so what changed after the start goes out as an `update`, before any `end`.
 import { clip, isRecord } from "@polvo/base";
-import type { HarnessEvent, RunRequest } from "@polvo/kernel";
+import type { HarnessDiff, HarnessEvent, RunRequest, StepKind } from "@polvo/kernel";
 
 import type { AcpProfile, ToolCallView } from "./profile.js";
+
+/** What a call's row was last sent, one JSON fingerprint per field. */
+interface Sent {
+  summary: string;
+  stepKind: string;
+  input: string;
+  diff: string;
+}
 
 interface OpenTool {
   view: ToolCallView;
   name: string;
   started: boolean;
   ended: boolean;
+  sent: Sent;
+  /** The output the call has shown so far, for its end. */
+  output?: { text: string };
 }
 
 export interface EventState {
@@ -47,18 +61,17 @@ function pick(o: Record<string, unknown>, ...keys: string[]): string | undefined
   return undefined;
 }
 
-/** The `diff` content of a tool call (`content: [{ type: "diff", path, oldText, newText }]`). */
-function diffOf(content: unknown): ToolCallView["diff"] | undefined {
-  if (!Array.isArray(content)) return undefined;
-  for (const c of content) {
-    if (!isRecord(c) || c.type !== "diff") continue;
+/** Every usable `diff` content of a tool call (`content: [{ type: "diff", path, oldText, newText }]`). */
+function diffsOf(content: unknown): HarnessDiff[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((c) => {
+    if (!isRecord(c) || c.type !== "diff") return [];
     const path = str(c.path);
     const newText = pick(c, "newText", "new_text");
-    if (path === undefined || newText === undefined) continue;
+    if (path === undefined || newText === undefined) return [];
     const oldText = pick(c, "oldText", "old_text");
-    return { path, newText, ...(oldText !== undefined ? { oldText } : {}) };
-  }
-  return undefined;
+    return [{ path, newText, ...(oldText !== undefined ? { oldText } : {}) }];
+  });
 }
 
 /** The path of every `diff` content of a tool call; "" for one whose path is not a string. */
@@ -85,8 +98,14 @@ export function mergeView(prev: ToolCallView | undefined, raw: Record<string, un
     const locations = raw.locations.flatMap((l) => (isRecord(l) && str(l.path) ? [{ path: l.path as string }] : []));
     if (locations.length) view.locations = locations;
   }
-  const diff = diffOf(raw.content);
-  if (diff) view.diff = diff;
+  const diffs = diffsOf(raw.content);
+  if (diffs[0]) view.diff = diffs[0];
+  if (diffs.length) {
+    // The latest text per path, in the order the paths first came.
+    const byPath = new Map((prev?.diffs ?? []).map((d) => [d.path, d]));
+    for (const d of diffs) byPath.set(d.path, d);
+    view.diffs = [...byPath.values()];
+  }
   const diffPaths = diffPathsOf(raw.content);
   if (diffPaths.length) view.diffPaths = [...new Set([...(prev?.diffPaths ?? []), ...diffPaths])];
   return view;
@@ -147,6 +166,54 @@ function textEvents({ update, state, profile }: MapInput): HarnessEvent[] {
   return [{ kind: "text", messageId, text, delta: true }];
 }
 
+/** The kind of a call's row: polvo's tools, then the profile's own names, then the ACP kind. */
+export function stepKindOf(view: ToolCallView, profile: AcpProfile): StepKind {
+  if (profile.appTool(view)) return "app";
+  const own = profile.stepKind?.(view);
+  if (own) return own;
+  switch (view.kind) {
+    case "execute":
+      return "terminal";
+    case "edit":
+    case "delete":
+    case "move":
+      return "edit";
+    case "read":
+      return "read";
+    case "search":
+      return "search";
+    case "fetch":
+      return "web";
+    default:
+      return "other";
+  }
+}
+
+/** What a call's row shows now: its summary and kind, the profile's input, every diff. */
+function rowOf(tool: OpenTool, profile: AcpProfile) {
+  const { view } = tool;
+  const input = profile.describe(view).input;
+  return {
+    summary: clip(view.title || tool.name, SUMMARY_MAX),
+    stepKind: stepKindOf(view, profile),
+    input: Object.keys(input).length > 0 ? input : undefined,
+    diff: view.diffs?.length ? view.diffs : undefined,
+  };
+}
+
+const fingerprint = (v: unknown): string => (v === undefined ? "" : JSON.stringify(v));
+
+function sentOf(row: ReturnType<typeof rowOf>): Sent {
+  return {
+    summary: row.summary,
+    stepKind: row.stepKind,
+    input: fingerprint(row.input),
+    diff: fingerprint(row.diff),
+  };
+}
+
+const NOT_SENT: Sent = { summary: "", stepKind: "", input: "", diff: "" };
+
 function startEvents(tool: OpenTool, state: EventState, profile: AcpProfile): HarnessEvent[] {
   tool.started = true;
   state.turns += 1;
@@ -154,16 +221,50 @@ function startEvents(tool: OpenTool, state: EventState, profile: AcpProfile): Ha
   state.messageN += 1;
   state.text = "";
   const { view } = tool;
+  const row = rowOf(tool, profile);
+  tool.sent = sentOf(row);
   const start: HarnessEvent = {
     kind: "tool",
     callId: view.toolCallId,
     name: tool.name,
     phase: "start",
     origin: profile.appTool(view) ? "app" : "harness",
-    summary: clip(view.title || tool.name, SUMMARY_MAX),
-    ...(view.rawInput ? { input: view.rawInput } : {}),
+    summary: row.summary,
+    ...(row.input ? { input: row.input } : {}),
+    stepKind: row.stepKind,
+    ...(row.diff ? { diff: row.diff } : {}),
   };
   return [{ kind: "turn", n: state.turns }, start];
+}
+
+/**
+ * The `update` of a started call whose row changed since it was last sent: the summary always,
+ * and the kind, input and diff when each changed. None when nothing did.
+ */
+function updateEvent(tool: OpenTool, profile: AcpProfile): HarnessEvent | null {
+  const row = rowOf(tool, profile);
+  const now = sentOf(row);
+  const was = tool.sent;
+  // A field the frame no longer carries is not sent: it stays as it was on the row.
+  const changed = (k: keyof Sent) => now[k] !== "" && now[k] !== was[k];
+  if (!changed("summary") && !changed("stepKind") && !changed("input") && !changed("diff")) return null;
+  tool.sent = {
+    summary: now.summary,
+    stepKind: now.stepKind,
+    input: now.input || was.input,
+    diff: now.diff || was.diff,
+  };
+  return {
+    kind: "tool",
+    callId: tool.view.toolCallId,
+    name: tool.name,
+    phase: "update",
+    origin: profile.appTool(tool.view) ? "app" : "harness",
+    summary: row.summary,
+    ...(row.input && now.input !== was.input ? { input: row.input } : {}),
+    ...(now.stepKind !== was.stepKind ? { stepKind: row.stepKind } : {}),
+    ...(row.diff && now.diff !== was.diff ? { diff: row.diff } : {}),
+  };
 }
 
 function endEvent(tool: OpenTool, profile: AcpProfile, ok: boolean): HarnessEvent {
@@ -177,7 +278,35 @@ function endEvent(tool: OpenTool, profile: AcpProfile, ok: boolean): HarnessEven
     origin: profile.appTool(view) ? "app" : "harness",
     summary: clip(view.title || tool.name, SUMMARY_MAX),
     ok,
+    ...(tool.output ? { output: tool.output } : {}),
   };
+}
+
+/** One wrapping Markdown fence (```console … ```), as agents put around a command's output. */
+const FENCE = /^```[^\n]*\n([\s\S]*?)\n?```\s*$/;
+
+/**
+ * What a frame shows a call printed: its text content, joined, without one wrapping fence; else a
+ * string `rawOutput`, or its `output`, `stdout` and `stderr`. No exit code: no recorded frame of
+ * Claude, Codex or Antigravity shows where one would be.
+ */
+export function outputOf(frame: Record<string, unknown>): { text: string } | undefined {
+  const texts = Array.isArray(frame.content)
+    ? frame.content.flatMap((c) => {
+        if (!isRecord(c) || c.type !== "content" || !isRecord(c.content)) return [];
+        const text = c.content.type === "text" ? str(c.content.text) : undefined;
+        return text !== undefined ? [text] : [];
+      })
+    : [];
+  if (texts.length) {
+    const text = texts.join("\n");
+    return { text: FENCE.exec(text)?.[1] ?? text };
+  }
+  const raw = frame.rawOutput ?? frame.raw_output;
+  if (typeof raw === "string") return { text: raw };
+  if (!isRecord(raw)) return undefined;
+  const parts = [raw.output, raw.stdout, raw.stderr].filter((v): v is string => typeof v === "string" && v !== "");
+  return parts.length ? { text: parts.join("\n") } : undefined;
 }
 
 function toolEvents({ update, state, profile }: MapInput): HarnessEvent[] {
@@ -185,7 +314,7 @@ function toolEvents({ update, state, profile }: MapInput): HarnessEvent[] {
   if (!id) return [];
   const known = state.tools.get(id);
   const view = mergeView(known?.view, update);
-  const tool: OpenTool = known ?? { view, name: "", started: false, ended: false };
+  const tool: OpenTool = known ?? { view, name: "", started: false, ended: false, sent: NOT_SENT };
   tool.view = view;
   state.tools.set(id, tool);
   const out: HarnessEvent[] = [];
@@ -193,6 +322,13 @@ function toolEvents({ update, state, profile }: MapInput): HarnessEvent[] {
     // The name is fixed at start: the end must carry the same one.
     tool.name = profile.describe(view).toolName || view.kind || "tool";
     out.push(...startEvents(tool, state, profile));
+  } else if (!tool.ended) {
+    const patch = updateEvent(tool, profile);
+    if (patch) out.push(patch);
+  }
+  if (!tool.ended) {
+    const output = outputOf(update);
+    if (output) tool.output = output;
   }
   const status = str(update.status);
   if (!tool.ended && (status === "completed" || status === "failed"))
