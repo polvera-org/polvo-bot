@@ -728,9 +728,29 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       />
     ) : null;
 
+  // A deleted agent's chat keeps one thing in its "…" menu: deleting it, when the server allows.
+  const goneMenu =
+    gone && thread.canDelete === true ? (
+      <Menu
+        aria-label="Chat options"
+        placement="bottom-end"
+        trigger={(p) => (
+          <IconButton
+            {...p}
+            className="on-band"
+            icon={<Icon icon={DotsThreeIcon} />}
+            aria-label="Chat options"
+          />
+        )}
+      >
+        <MenuItem danger icon={<Icon icon={TrashIcon} />} onSelect={() => setDeleting(true)}>
+          Delete chat…
+        </MenuItem>
+      </Menu>
+    ) : null;
   // The "…" menu, built once: in the top bar on wide screens, in the header on a phone.
   const moreMenu =
-    routine || gone ? null : (
+    routine || gone ? goneMenu : (
       <Menu
         aria-label="Chat options"
         placement="bottom-end"
@@ -1157,6 +1177,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           open={deleting}
           threadId={threadId}
           agentId={thread.agentId}
+          agentDeleted={thread.agentDeleted === true}
           onClose={() => setDeleting(false)}
         />
       ) : null}

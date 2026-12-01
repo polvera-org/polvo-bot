@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useOpenChats } from "./useTabThreads";
 
@@ -24,7 +24,9 @@ const somethingOpen = () =>
 export function useTabKeys(): void {
   const { chats, active, select, close } = useOpenChats();
   const latest = useRef({ chats, active, select, close });
-  useEffect(() => {
+  // Updated in the commit, not after paint: a key pressed as soon as a new screen shows must see
+  // that screen's chat (or none), not the one before, or Alt+. steps from a chat no longer shown.
+  useLayoutEffect(() => {
     latest.current = { chats, active, select, close };
   });
 

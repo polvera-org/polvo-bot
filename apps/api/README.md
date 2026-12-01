@@ -202,8 +202,10 @@ missing acknowledgement is not an error.
 audit log gets `thread.delete`. Closed child chats under it go with it. A chat it refuses answers
 409 with `details.reason`: `not_a_chat` (a routine's thread), `default_chat` (the agent's main
 chat), `protected` (a plugin keeps it; `details.by` is its id), `child_chat` (it goes with its
-lead's chat), `lead_chat` (stop or merge its children first) or `busy` (a run is active). A
-thread's `canDelete` says beforehand whether the owner may delete it.
+lead's chat), `lead_chat` (stop or merge its children first) or `busy` (a run is active). Once
+the chat's agent is deleted, nothing keeps the chat: its main chat and a chat a plugin kept can
+be deleted too, while `child_chat`, `lead_chat` and `busy` still refuse. A thread's `canDelete`
+says beforehand whether the owner may delete it.
 
 `GET /api/agent-editor/options` lists each harness with `autonomy` and `autonomyReason` (whether
 "Work without asking" may be on for it, and why not) and `autonomyWarning`: for Codex and
