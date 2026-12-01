@@ -65,6 +65,12 @@ describe("@polvo/ui public API", () => {
       "MapView",
       "WindowTabs",
       "WindowTab",
+      "ToolRow",
+      "ToolRows",
+      "CodeBlock",
+      "Diff",
+      "DiffCounts",
+      "FilePath",
     ]) {
       expect(ui).toHaveProperty(k);
     }
