@@ -6,6 +6,8 @@ import type { FakeHarness } from "@polvo/kernel/testing";
 import type { Agent } from "@polvo/db";
 
 import { MAX_APPROVAL_CHARS, describePermission, tooLongForCard } from "../../src/index.js";
+
+const redact = (text: string) => text;
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -40,7 +42,7 @@ describe("tooLongForCard", () => {
 
   it("shows a command that fits in full, never cut", () => {
     const command = `npm test -- ${"x".repeat(1900)}`;
-    const card = describePermission("Scout", { toolName: "Bash", input: { command } }, "/w");
+    const card = describePermission("Scout", { toolName: "Bash", input: { command } }, "/w", redact);
     expect(card.details.find((d) => d.label === "Command")?.value).toBe(command);
   });
 });

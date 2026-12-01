@@ -9,6 +9,7 @@ import {
   assertRulePattern,
   createMemoryRuleStore,
   createPermissionTool,
+  createSecretRedactor,
   describePermission,
   patternMatches,
   ruleChain,
@@ -20,6 +21,8 @@ import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
+
+const redactor = createSecretRedactor({ secrets: [] });
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
@@ -123,7 +126,7 @@ describe("allow rules", () => {
     const store = createMemoryRuleStore();
     const space = { id: "s", schemaName: "space_x", name: "S" } as never;
     await store.add(space, { ...rule("helper"), createdBy: "u" });
-    const tool = createPermissionTool({ approvals: {} as never, rules: store });
+    const tool = createPermissionTool({ approvals: {} as never, rules: store, redactor });
     const ended = new AbortController();
     ended.abort();
     const call = { tool_name: "Bash", input: { command: "npm test" }, tool_use_id: "t1" };
@@ -140,7 +143,7 @@ describe("allow rules", () => {
 
   it("the card says what and where in plain words", () => {
     const d = (tool: string, input: Record<string, unknown>) =>
-      describePermission("Scout", { toolName: tool, input }, "/work/checkout").summary;
+      describePermission("Scout", { toolName: tool, input }, "/work/checkout", (t) => redactor.redact(t)).summary;
     expect(d("Bash", { command: "npm test" })).toBe("Scout wants to run: npm test");
     expect(d("Read", { file_path: "/etc/hosts" })).toBe(
       "Scout wants to read /etc/hosts outside its folder",
@@ -165,7 +168,7 @@ describe("the permission tool and a run that works without asking (m1)", () => {
       },
     });
     const store = createMemoryRuleStore();
-    const tool = createPermissionTool({ approvals: untouched, rules: store });
+    const tool = createPermissionTool({ approvals: untouched, rules: store, redactor });
     const scope = { autonomous: true } as unknown as RunScope;
     const reply = await tool.ask(
       scope,

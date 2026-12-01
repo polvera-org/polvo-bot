@@ -153,11 +153,12 @@ export function createEngine(o: EngineOptions): Engine {
     log,
     toolTimeoutMs: config.toolTimeoutMs,
   });
-  const permission = createPermissionTool({ approvals, rules });
+  const permission = createPermissionTool({ approvals, rules, redactor });
   // What a duplex (ACP) harness asks about its agent's permission requests (design 4.1).
   const runPermissions = createRunPermissions({
     scopes,
     permission,
+    redactor,
     log: log.child({ area: "permissions" }),
   });
   // The agent's computer (design 4.2): lends the space's GitHub token to a computer run's git and
