@@ -390,6 +390,27 @@ describe.skipIf(!reachable)("chat", () => {
     expect(listed.some((x) => x.id === other.id)).toBe(false);
   });
 
+  it("a deleted agent's chats can each be deleted, the main chat too", async () => {
+    const { agentId, thread: main } = await agentThread();
+    const talked = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, { title: "Talked" })).json());
+    const empty = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, { title: "Empty" })).json());
+    w.harness.script(fakeScripts.reply("Noted"));
+    const sent = messageCreateResult.parse((await call("POST", `/api/threads/${talked.id}/messages`, { text: "hi" })).json());
+    await finished(sent.run!.id);
+    expect((await call("DELETE", `/api/agents/${agentId}`)).statusCode).toBe(204);
+
+    expect(threadSchema.parse((await call("GET", `/api/threads/${talked.id}`)).json())).toMatchObject({ agentDeleted: true, canDelete: true });
+    const mainNow = threadSchema.parse((await call("GET", `/api/threads/${main.id}`)).json());
+    expect(mainNow).toMatchObject({ isDefault: true, agentDeleted: true, canDelete: true });
+    expect(threadSchema.parse((await call("GET", `/api/threads/${empty.id}`)).json()).canDelete).toBe(true);
+
+    for (const id of [main.id, talked.id, empty.id]) {
+      expect((await call("DELETE", `/api/threads/${id}`)).statusCode).toBe(204);
+      expect((await call("GET", `/api/threads/${id}`)).statusCode).toBe(404);
+    }
+    expect((await call("GET", `/api/runs/${sent.run!.id}`)).statusCode).toBe(404);
+  });
+
   it("saves a picture into the chat of the URL, not the agent's default chat", async () => {
     const { agentId, thread: main } = await agentThread();
     const other = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, {})).json());

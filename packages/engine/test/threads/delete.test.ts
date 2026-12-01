@@ -1,5 +1,6 @@
 // Deleting a chat (`EngineThreads.delete`): what is refused (the default chat, a chat a plugin
-// keeps, a child chat, a lead with open children, a busy chat), and what goes (the rows, child
+// keeps, a child chat, a lead with open children, a busy chat; the first two not once the agent
+// is deleted), and what goes (the rows, child
 // chats, the chat's folders), with an audit row.
 import { existsSync } from "node:fs";
 
@@ -8,6 +9,7 @@ import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import {
   createChild,
+  deleteAgent,
   getRun,
   getSession,
   getThread,
@@ -72,6 +74,28 @@ describe.skipIf(!reachable)("deleting a chat", () => {
     await expect(del("00000000-0000-4000-8000-000000000000")).rejects.toMatchObject({
       code: "not_found",
     });
+  });
+
+  it("a deleted agent's chat goes even when it is the main chat or a plugin keeps it", async () => {
+    const agent = await t.agent({ name: "Gone" });
+    const main = await t.engine.threads.open(t.space, agent.id);
+    const kept = await t.engine.threads.create(t.space, agent.id, {
+      origin: "channel",
+      originKey: "slack:dm:D2",
+      protectedBy: "slack",
+    });
+    const child = await t.engine.threads.create(t.space, agent.id, {
+      origin: "child",
+      parentThreadId: main.threadId,
+    });
+    await deleteAgent(t.space, agent.id);
+    // A child chat still goes with its lead's chat, not on its own.
+    await expect(del(child.threadId)).rejects.toMatchObject({ code: "child_chat" });
+    await del(kept.threadId);
+    await del(main.threadId);
+    expect(await getThread(t.space, kept.threadId)).toBeNull();
+    expect(await getThread(t.space, main.threadId)).toBeNull();
+    expect(await getThread(t.space, child.threadId)).toBeNull();
   });
 
   it("refuses while a run is going; deletes once it is stopped", async () => {

@@ -146,14 +146,17 @@ export async function unarchive(c: ThreadsCtx, space: SpaceRef, threadId: string
 /** `EngineError.detail.reason` of a delete refused because a plugin keeps the chat. */
 export const PROTECTED_CHAT_REFUSAL = "protected";
 
-/** Refuses what may not be deleted; read inside the delete's transaction. */
-function refuseDelete(c: ThreadsCtx, f: ChatDeleteFacts): void {
+/**
+ * Refuses what may not be deleted; read inside the delete's transaction. Once the chat's agent is
+ * deleted (`agentDeleted`), nothing keeps the chat: its main chat and a chat a plugin kept go too.
+ */
+function refuseDelete(c: ThreadsCtx, f: ChatDeleteFacts, agentDeleted: boolean): void {
   const { thread } = f;
   if (thread.kind !== "agent")
     throw new EngineError("not_a_chat", "A routine's thread goes when its routine is deleted.");
-  if (thread.isDefault || thread.protectedBy === DEFAULT_PROTECTOR)
+  if (!agentDeleted && (thread.isDefault || thread.protectedBy === DEFAULT_PROTECTOR))
     throw new EngineError("default_chat", "The agent's main chat cannot be deleted.");
-  if (thread.protectedBy)
+  if (!agentDeleted && thread.protectedBy)
     throw new EngineError("refused", "This chat belongs to a plugin and cannot be deleted.", {
       reason: PROTECTED_CHAT_REFUSAL,
       by: thread.protectedBy,
@@ -232,7 +235,10 @@ export async function remove(
       throw new EngineError("busy", "The agent is working in this chat. Stop it first.", {
         runId: null,
       });
-    return deleteChatThread(space, threadId, (f) => refuseDelete(c, f));
+    // A deleted agent stays deleted, so reading it before the delete's transaction is safe.
+    const agent = thread.agentId ? await getAgent(space, thread.agentId) : null;
+    const agentDeleted = Boolean(agent?.deletedAt);
+    return deleteChatThread(space, threadId, (f) => refuseDelete(c, f, agentDeleted));
   });
   if (!gone) throw new EngineError("not_found", "That thread does not exist.");
   await removeChatFiles(c, rt, gone).catch((err: unknown) =>

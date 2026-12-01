@@ -392,17 +392,20 @@ export function threadDto(f: ThreadFacts): ThreadDtoOutput {
     archived: t.archivedAt !== null,
     child: f.child ?? null,
     otherChats: t.isDefault ? (f.otherChats ?? 0) : 0,
-    canDelete: canDeleteThread(t),
+    canDelete: canDeleteThread(t, f.agentDeleted === true),
   };
 }
 
-/** Whether the owner may delete the chat; the engine checks it again (`threads.delete`). */
+/**
+ * Whether the owner may delete the chat; the engine checks it again (`threads.delete`). A deleted
+ * agent's chat may go even when it is the main chat or a plugin kept it.
+ */
 export const canDeleteThread = (
   t: Pick<Thread, "kind" | "isDefault" | "protectedBy" | "origin" | "parentThreadId">,
+  agentDeleted = false,
 ): boolean =>
   t.kind === "agent" &&
-  !t.isDefault &&
-  t.protectedBy === null &&
+  (agentDeleted || (!t.isDefault && t.protectedBy === null)) &&
   t.origin !== "child" &&
   t.parentThreadId === null;
 
