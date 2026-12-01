@@ -150,7 +150,8 @@ async function present(p: string): Promise<boolean> {
  * missing (foundation review m2). Without a socket the local decision stands: where the self-test
  * does not apply (isolation none, or not the workspace container) it says so without asking
  * anyone, since the API opens its socket only where it applies. With POLVO_ISOLATION=sandcrab the
- * API's answer also says whether its Sandcrab server answers and its template's self-test passed.
+ * API's answer also says whether its Sandcrab server answers, its template's self-test passed,
+ * and `polvo-site` ran in a sandbox at start (agents build pages with it).
  * Exit 0: every line passed (and the Sandcrab server is fine, when there is one). 1: a line
  * failed, or not applicable. 2: no answer.
  */

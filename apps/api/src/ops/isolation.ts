@@ -57,12 +57,20 @@ function sandcrabReportLines(s: SandcrabStatus | undefined): string[] {
     s.selftestOk === true && !s.reason
       ? `Sandcrab: reachable, self-test passed (${s.backend ?? "unknown backend"}; ${where}).`
       : `Sandcrab: reachable, self-test ${s.selftestOk === false ? "FAILED" : "NOT KNOWN"} (${where}).`;
-  return [head, ...(s.reason ? [`  ${s.reason}`] : [])];
+  return [head, ...(s.reason ? [`  ${s.reason}`] : []), ...polvoSiteLines(s.polvoSite)];
 }
 
-/** The Sandcrab server of a report is fine, or there is none. */
+/** The start's `polvo-site --help` in a sandbox (issue #84); nothing before it ran. */
+function polvoSiteLines(c: SandcrabStatus["polvoSite"]): string[] {
+  if (!c) return [];
+  if (c.ok) return ["  pass  polvo-site in a sandbox: it runs, so agents can build pages."];
+  return [`  FAIL  polvo-site in a sandbox: agents cannot build pages. ${c.reason ?? ""}`.trimEnd()];
+}
+
+/** The Sandcrab server of a report is fine, or there is none; so is `polvo-site` in its sandbox. */
 export const sandcrabOk = (r: Pick<IsolationReportDto, "sandcrab">): boolean =>
-  !r.sandcrab || (r.sandcrab.reachable && r.sandcrab.selftestOk === true && r.sandcrab.reason === null);
+  !r.sandcrab ||
+  (r.sandcrab.reachable && r.sandcrab.selftestOk === true && r.sandcrab.reason === null && r.sandcrab.polvoSite?.ok !== false);
 
 /** The lines of a report, for a log or a terminal. */
 export function reportLines(r: (IsolationReport & Pick<IsolationReportDto, "sandcrab">) | IsolationReportDto): string[] {

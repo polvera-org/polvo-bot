@@ -10,11 +10,17 @@
 // root read-only (decision Q4), the same list as the server's `[[mount_roots]]`
 // (deploy/sandcrab/server.toml). The adapter refuses a folder outside them before a sandbox is
 // made, and the server refuses it again.
+//
+// At start, once the page toolchain is in the harness root (compose/site-kit-export.ts),
+// `checkPolvoSite` runs `polvo-site --help` in a sandbox, so a run that could not build a page
+// shows in the log and in `polvo verify` instead of in an agent's report (issue #84).
 import { existsSync } from "node:fs";
 import path from "node:path";
 
+import { errorMessage } from "@polvo/base";
 import { HARNESS_ROOT } from "@polvo/engine";
-import type { Launcher, LaunchIdentity } from "@polvo/kernel/harness";
+import type { RunAs } from "@polvo/kernel";
+import { runIdentity, type ExecOutcome, type Launcher, type LaunchIdentity } from "@polvo/kernel/harness";
 import {
   createSandcrabLauncher,
   openSandcrab,
@@ -100,13 +106,64 @@ export function withSandboxSweep(local: Launcher, sandbox: Launcher, agentPool: 
   };
 }
 
+/** Whether `polvo-site` runs in a sandbox (issue #84), as `polvo verify` says it. */
+export interface PolvoSiteCheck {
+  ok: boolean;
+  /** Why not, naming the missing piece. Null when it ran. */
+  reason: string | null;
+}
+
+/** The sandbox the check runs in, and what a sweep finds it by: never a space's group. */
+const POLVO_SITE_CHECK = "check:polvo-site";
+const firstLine = (text: string) => text.trim().split("\n").find((l) => l.trim())?.trim().slice(0, 300) ?? "";
+
+/**
+ * Runs `polvo-site --help` in a sandbox as `as`, with `buildPath` first on its PATH, as a run
+ * starts it: a sandbox has only what its image and the harness root hold, so a toolchain that is
+ * fine for this process can still be missing there. Null when it ran; otherwise why not.
+ */
+export async function checkPolvoSite(
+  sandbox: Launcher,
+  o: { buildPath: readonly string[]; as: RunAs; timeoutMs?: number },
+): Promise<string | null> {
+  const PATH = [...o.buildPath, "/usr/bin", "/bin"].join(":");
+  let r: ExecOutcome;
+  try {
+    r = await sandbox.exec({
+      label: POLVO_SITE_CHECK,
+      argv: ["polvo-site", "--help"],
+      env: { PATH },
+      cwd: "/",
+      as: runIdentity(o.as, POLVO_SITE_CHECK),
+      timeoutMs: o.timeoutMs ?? 60_000,
+    });
+  } catch (err) {
+    return `polvo-site could not be started in a sandbox: ${errorMessage(err)}`;
+  }
+  if (r.code === 0) return null;
+  const where = `in a sandbox as uid ${o.as.uid}`;
+  if (r.unavailable) return `the Sandcrab server did not make a sandbox to run polvo-site in (as uid ${o.as.uid}); try again once it answers`;
+  if (r.spawnError) return `polvo-site could not be started ${where}: ${r.spawnError}`;
+  if (r.timedOut) return `polvo-site --help did not finish ${where} within ${o.timeoutMs ?? 60_000} ms`;
+  const said = firstLine(r.stderr);
+  if (r.code === 127)
+    return `polvo-site is not on a run's PATH ${where} (exit 127${said ? `: ${said}` : ""}). PATH: ${PATH}`;
+  return `polvo-site --help failed ${where} (exit ${r.code ?? r.signal}${said ? `: ${said}` : ""})`;
+}
+
 export interface SandcrabRuns {
   /** What `bindRunLauncher` gets. */
   launcher: Launcher;
   /** What `bindLauncher` gets, and the engine: the local launcher with `withSandboxSweep`. */
   local: Launcher;
-  /** The server as it answers now. Never rejects. */
-  status: () => Promise<SandcrabServerStatus>;
+  /** The server as it answers now, with the last `checkPolvoSite` once there is one. Never rejects. */
+  status: () => Promise<SandcrabServerStatus & { polvoSite?: PolvoSiteCheck }>;
+  /**
+   * Runs `checkPolvoSite` as the first uid of the agent pool, or, with `problem` (the toolchain
+   * could not be exported), runs nothing and fails with it. Logs an error when it fails, and
+   * keeps the result for `status`. Never rejects.
+   */
+  checkPolvoSite(o: { buildPath: readonly string[]; problem: string | null }): Promise<PolvoSiteCheck>;
   /** Destroys this owner's sandboxes and closes the client. Never rejects. */
   close(): Promise<void>;
 }
@@ -163,10 +220,26 @@ export async function startSandcrab(o: StartSandcrabOptions): Promise<SandcrabRu
     "sandcrab: harness runs start in Sandcrab sandboxes",
   );
   let closed: Promise<void> | null = null;
+  let polvoSite: PolvoSiteCheck | null = null;
+  const pool = o.agentPool ?? null;
   return {
     launcher: harnessRunLauncher(sandbox, o.local),
-    local: withSandboxSweep(o.local, sandbox, o.agentPool ?? null),
-    status: () => sandcrabStatus(client, settings),
+    local: withSandboxSweep(o.local, sandbox, pool),
+    status: async () => {
+      const s = await sandcrabStatus(client, settings);
+      return polvoSite ? { ...s, polvoSite } : s;
+    },
+    async checkPolvoSite(c) {
+      const reason =
+        c.problem ??
+        (pool
+          ? await checkPolvoSite(sandbox, { buildPath: c.buildPath, as: { uid: pool.first, gid: pool.first } })
+          : "there is no agent pool to run it as");
+      polvoSite = { ok: reason === null, reason };
+      if (reason === null) log.info("sandcrab: polvo-site runs in a sandbox");
+      else log.error({ reason }, `sandcrab: polvo-site cannot run in a sandbox, so agents cannot build pages: ${reason}`);
+      return polvoSite;
+    },
     close() {
       closed ??= (async () => {
         await sandbox.close();

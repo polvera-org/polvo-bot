@@ -2,7 +2,7 @@
 // setting, the mount roots, which launcher each kind of process gets, the start (a clear error,
 // never a fallback; recovery once, by the owner label) and the composition, over a fake Sandcrab
 // client. A real server is in packages/launcher-sandcrab/test/launcher.test.ts.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -11,6 +11,8 @@ import {
   currentLauncher,
   currentRunLauncher,
   runIdentity,
+  type ExecOutcome,
+  type ExecSpec,
   type LaunchSpec,
   type Launcher,
 } from "@polvo/kernel/harness";
@@ -22,6 +24,7 @@ import { ConfigError, isolationModeOf, loadConfig } from "../src/config.js";
 import { reportLines, sandcrabOk } from "../src/ops/isolation.js";
 import {
   SANDCRAB_DATA_FOLDERS,
+  checkPolvoSite,
   harnessRunLauncher,
   sandcrabMountRoots,
   startSandcrab,
@@ -183,6 +186,53 @@ describe("withSandboxSweep (review m1)", () => {
   });
 });
 
+describe("checkPolvoSite (issue #84)", () => {
+  const AS = { uid: 61000, gid: 61000 };
+  const PATH = ["/opt/polvo-harness/polvo-site/0123456789abcdef/bin", "/usr/local/bin"];
+  /** A sandbox launcher whose exec answers `outcome` and records the spec. */
+  function answering(outcome: Partial<ExecOutcome>) {
+    const l = recording("sandcrab");
+    const specs: ExecSpec[] = [];
+    l.exec = (spec) => {
+      specs.push(spec);
+      return Promise.resolve({ code: 0, signal: null, stdout: new Uint8Array(), stderr: "", timedOut: false, aborted: false, overflow: false, spawnError: null, outputError: null, unavailable: false, ...outcome });
+    };
+    return { l, specs };
+  }
+
+  it("runs polvo-site --help as the run user, with the build path first on PATH and no folder of a space", async () => {
+    const { l, specs } = answering({ code: 0 });
+    expect(await checkPolvoSite(l, { buildPath: PATH, as: AS })).toBeNull();
+    expect(specs).toHaveLength(1);
+    expect(specs[0]).toMatchObject({
+      label: "check:polvo-site",
+      argv: ["polvo-site", "--help"],
+      env: { PATH: `${PATH.join(":")}:/usr/bin:/bin` },
+      cwd: "/",
+      as: { kind: "run", runAs: AS, group: "check:polvo-site" },
+    });
+    expect(specs[0]!.folders).toBeUndefined();
+  });
+
+  it("names the missing piece when it does not run", async () => {
+    const say = async (o: Partial<ExecOutcome>) => checkPolvoSite(answering(o).l, { buildPath: PATH, as: AS });
+    expect(await say({ code: 127, stderr: "polvo-umask: 1: exec: polvo-site: not found\n" })).toBe(
+      `polvo-site is not on a run's PATH in a sandbox as uid 61000 (exit 127: polvo-umask: 1: exec: polvo-site: not found). PATH: ${PATH.join(":")}:/usr/bin:/bin`,
+    );
+    expect(await say({ code: 1, stderr: "\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '/opt/polvo-harness/polvo-site/x/kit/dist/cli.js'\n    at x\n" })).toBe(
+      "polvo-site --help failed in a sandbox as uid 61000 (exit 1: Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/opt/polvo-harness/polvo-site/x/kit/dist/cli.js')",
+    );
+    expect(await say({ code: null, unavailable: true })).toMatch(/the Sandcrab server did not make a sandbox to run polvo-site in \(as uid 61000\)/);
+    expect(await say({ code: null, spawnError: "sandcrab: POLICY_UNENFORCEABLE: uid" })).toBe(
+      "polvo-site could not be started in a sandbox as uid 61000: sandcrab: POLICY_UNENFORCEABLE: uid",
+    );
+    expect(await say({ code: null, timedOut: true, signal: "SIGKILL" })).toBe("polvo-site --help did not finish in a sandbox as uid 61000 within 60000 ms");
+    const refused = recording("sandcrab");
+    refused.exec = () => Promise.reject(new Error("mount /x does not exist"));
+    expect(await checkPolvoSite(refused, { buildPath: PATH, as: AS })).toBe("polvo-site could not be started in a sandbox: mount /x does not exist");
+  });
+});
+
 const CAPS = {
   backend: "docker",
   hardware_isolated: false,
@@ -294,6 +344,34 @@ describe("startSandcrab", () => {
   });
 });
 
+describe("startSandcrab's polvo-site check", () => {
+  const POOL = { first: 61000, last: 61009 };
+  it("runs it in a sandbox as the pool's first uid, away from any space's group; a failure is logged and in the status", async () => {
+    const { client, calls } = fakeClient();
+    const l = log();
+    const runs = await startSandcrab({ settings: SETTINGS, dataDir: "/var/lib/polvo", local: createLocalLauncher(), agentPool: POOL, log: l, startedAt: new Date(), open: () => Promise.resolve({ client }) });
+    expect((await runs.status()).polvoSite).toBeUndefined();
+    const r = await runs.checkPolvoSite({ buildPath: ["/usr/local/bin"], problem: null });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/did not make a sandbox to run polvo-site in \(as uid 61000\)/);
+    expect(calls.creates).toHaveLength(1);
+    expect(calls.creates[0]).toMatchObject({ user: { uid: 61000, gid: 61000 }, labels: { "polvo.owner": "polvo-test", "polvo.group": "check:polvo-site" }, network: "disabled" });
+    expect(l.error).toHaveBeenCalledWith({ reason: r.reason }, expect.stringContaining("agents cannot build pages"));
+    expect(await runs.status()).toMatchObject({ reachable: true, reason: null, polvoSite: r });
+    await runs.close();
+  });
+
+  it("with the export's problem it runs nothing and fails with it", async () => {
+    const { client, calls } = fakeClient();
+    const runs = await startSandcrab({ settings: SETTINGS, dataDir: "/var/lib/polvo", local: createLocalLauncher(), agentPool: POOL, log: log(), startedAt: new Date(), open: () => Promise.resolve({ client }) });
+    const r = await runs.checkPolvoSite({ buildPath: [], problem: "the page toolchain could not be put in the harness root: x" });
+    expect(r).toEqual({ ok: false, reason: "the page toolchain could not be put in the harness root: x" });
+    expect(calls.creates).toEqual([]);
+    expect((await runs.status()).polvoSite).toEqual(r);
+    await runs.close();
+  });
+});
+
 describe("polvo verify's Sandcrab lines", () => {
   const report = { status: "passed" as const, ran: true, ranAt: "now", passed: true, probeUid: 61001, reason: null, lines: [] };
   it("says whether the server answers and its self-test passed; a server that does not fails verify", () => {
@@ -311,6 +389,19 @@ describe("polvo verify's Sandcrab lines", () => {
     expect(sandcrabOk({ sandcrab: { ...ok, selftestOk: false, reason: "dns-refused failed" } })).toBe(false);
     expect(sandcrabOk({})).toBe(true);
     expect(reportLines(report).some((l) => l.startsWith("Sandcrab"))).toBe(false);
+  });
+
+  it("adds the polvo-site check once it ran; a failed one fails verify", () => {
+    const ok = { socketPath: "/run/s.sock", template: "polvo", reachable: true, backend: "sandcrab:docker", selftestOk: true, reason: null };
+    const ran = { ...ok, polvoSite: { ok: true, reason: null } };
+    expect(reportLines({ ...report, sandcrab: ran }).at(-1)).toBe("  pass  polvo-site in a sandbox: it runs, so agents can build pages.");
+    expect(sandcrabOk({ sandcrab: ran })).toBe(true);
+    const failed = { ...ok, polvoSite: { ok: false, reason: "polvo-site is not on a run's PATH in a sandbox as uid 61000 (exit 127)." } };
+    expect(reportLines({ ...report, sandcrab: failed }).slice(-2)).toEqual([
+      "Sandcrab: reachable, self-test passed (sandcrab:docker; /run/s.sock, template polvo).",
+      "  FAIL  polvo-site in a sandbox: agents cannot build pages. polvo-site is not on a run's PATH in a sandbox as uid 61000 (exit 127).",
+    ]);
+    expect(sandcrabOk({ sandcrab: failed })).toBe(false);
   });
 });
 
@@ -355,8 +446,15 @@ describe.skipIf(!reachable)("compose", () => {
     const { client, calls } = fakeClient();
     const before = currentLauncher();
     try {
-      const c = await compose(loadConfig(env), { env, sandcrabOpen: () => Promise.resolve({ client }) });
+      // An image with no page toolchain (the development image): nothing is run for it.
+      const siteKitExport = { source: path.join(dataDir, "no-kit"), harnessRoot: path.join(dataDir, "harness") };
+      const c = await compose(loadConfig(env), { env, sandcrabOpen: () => Promise.resolve({ client }), siteKitExport });
       try {
+        expect((await c.deps.sandcrab!.status()).polvoSite).toEqual({
+          ok: false,
+          reason: `the page toolchain could not be put in the harness root: ${path.join(dataDir, "no-kit", "build-id")} is missing: this image has no page toolchain to export (an image built before it, or the development image)`,
+        });
+        expect(c.buildPath.some((d) => d.includes("polvo-site"))).toBe(false);
         // Recovery ran once, for this owner.
         expect(calls.lists).toHaveLength(1);
         const listed = calls.lists[0] as { labels: unknown; createdBefore: unknown };
@@ -410,6 +508,32 @@ describe.skipIf(!reachable)("compose", () => {
       expect(calls.closed).toBe(1);
       expect(currentLauncher()).toBe(before);
       expect(currentRunLauncher()).toBe(currentLauncher());
+    } finally {
+      await db.drop();
+    }
+  });
+
+  it("sandcrab: the page toolchain goes to the harness root, first on a run's PATH, and polvo-site is tried in a sandbox", async () => {
+    const { env, dataDir, db } = await envFor("sandcrab");
+    const { client, calls } = fakeClient();
+    const source = path.join(dataDir, "image-kit");
+    mkdirSync(path.join(source, "kit", "bin"), { recursive: true });
+    writeFileSync(path.join(source, "kit", "bin", "polvo-site.mjs"), "console.log('usage');\n");
+    writeFileSync(path.join(source, "build-id"), "0123456789abcdef\n");
+    const harnessRoot = path.join(dataDir, "harness");
+    try {
+      const c = await compose(loadConfig(env), { env, sandcrabOpen: () => Promise.resolve({ client }), siteKitExport: { source, harnessRoot } });
+      try {
+        const bin = path.join(harnessRoot, "polvo-site", "0123456789abcdef", "bin");
+        expect(c.buildPath[0]).toBe(bin);
+        expect(c.buildPath.some((d) => d.startsWith(path.join(dataDir, "tools")))).toBe(false);
+        // The check's sandbox, as the pool's first uid; the fake server makes none, so it fails.
+        expect(calls.creates).toHaveLength(1);
+        expect(calls.creates[0]).toMatchObject({ user: { uid: 61001, gid: 61001 }, labels: { "polvo.group": "check:polvo-site" } });
+        expect((await c.deps.sandcrab!.status()).polvoSite).toMatchObject({ ok: false, reason: expect.stringMatching(/did not make a sandbox/) });
+      } finally {
+        await c.stop();
+      }
     } finally {
       await db.drop();
     }
