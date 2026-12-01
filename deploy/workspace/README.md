@@ -26,7 +26,7 @@ Sandcrab sandboxes beside the container instead ([Same path for Sandcrab](#same-
 | `postgres.env.example` | Template of `postgres.env`: the live database's password, on Postgres only. |
 | `test-postgres.env.example` | Template of `test-postgres.env`: the test database's superuser password. |
 | `../../.dockerignore` | The build context, as an allowlist: what the image needs, minus secrets and host builds. |
-| `../../.github/workflows/image.yml` | Builds and publishes the image for both architectures on a release tag. |
+| `../../.github/workflows/image.yml` | Builds and publishes the image for both architectures, and the sandbox template image for amd64, on a release tag. |
 | `polvo.nft` | The firewall template, copied into the image unchanged; the entrypoint renders it. |
 
 ## Build
@@ -107,23 +107,36 @@ reads names and those files only; a secret inside another file is not found. The
 prints the digest to pin (`POLVO_IMAGE_DIGEST`). A failed run leaves its untagged digests in the
 package; delete them there.
 
-A run by hand must run on the tag itself ("Use workflow from: `v<version>`"); a run from a branch
-is refused. Every job that pushes or writes (`build`, which pushes untagged digests, `publish` and
-`release`) runs in the GitHub environment `release`, so nothing reaches the registry before its
-rules pass; the workflow's own tag check is not a gate, since a tag runs its own commit's copy of
-the workflow. The environment's protection is the owner's to set in the repository's settings,
-and until it is, anyone who can push a `v*` tag can publish: required reviewers on the
-environment, deployments only from tags `v*`, and a tag ruleset that lets only maintainers create
-`v*` tags.
+Alongside, the `template` job builds the `base` target (the runtime without the app) for
+`linux/amd64` only, the image a Sandcrab sandbox runs
+([../sandcrab/templates/polvo/sandcrab.toml](../sandcrab/templates/polvo/sandcrab.toml)), and
+pushes it to `ghcr.io/polvera-org/polvo-isolation` by digest, with provenance and SBOM. It pulls
+that digest back and checks it lists `linux/amd64` alone with its attestation, that `polvo`
+(60999) and the first agent pool user (61000) each run `node`, `npm`, `pnpm` and `git` with no
+network and the image's entrypoint replaced, as a sandbox runs it, and that the app is not in it.
+`publish` tags it `polvo-isolation:<version>` only after both architectures of the app image passed
+too, and reads the tag back to check it is the tested digest. There is no arm64 template: the
+sandboxed path is refused on arm64 for now.
 
-Whether the package is public is the owner's decision (design D1), set in the package's settings
-on GitHub, not by the workflow. Until then it is private, and pulling it needs a `docker login
-ghcr.io` with a token that may read it. The workflow has not run yet.
+A run by hand must run on the tag itself ("Use workflow from: `v<version>`"); a run from a branch
+is refused, and so is a version for which either image is already tagged. Every job that pushes
+or writes (`build` and `template`, which push untagged digests, `publish` and `release`) runs in
+the GitHub environment `release`, so nothing reaches the registry before its rules pass; the
+workflow's own tag check is not a gate, since a tag runs its own commit's copy of the workflow.
+The environment's protection is the owner's to set in the repository's settings, and until it
+is, anyone who can push a `v*` tag can publish: required reviewers on the environment,
+deployments only from tags `v*`, and a tag ruleset that lets only maintainers create `v*` tags.
+
+Whether the packages (`polvo`, `polvo-isolation`) are public is the owner's decision (design D1),
+set in each package's settings on GitHub, not by the workflow. Until then they are private, and
+pulling one needs a `docker login ghcr.io` with a token that may read it. The workflow has not
+run yet.
 
 ### Releases
 
 After `publish`, the `release` job makes the files `install.sh --source release` fetches, with
-`release-assets.sh <version> <digest> <sandbox digest> <out dir>` from this folder:
+`release-assets.sh <version> <digest> <sandbox digest> <out dir>` from this folder, given the app
+image's digest from `publish` and the template's from `template`:
 
 - the twelve files an install holds (`install.sh`'s `SHIPPED_FILES`: `compose.yaml`,
   `compose.postgres.yaml`, `compose.sandcrab.yaml`, `compose.voice.yaml`, `seccomp.json`, the
@@ -143,9 +156,9 @@ After `publish`, the `release` job makes the files `install.sh --source release`
 It signs them with a GitHub artifact attestation (`actions/attest-build-provenance`: keyless
 Sigstore, the workflow's own identity, nothing to keep secret), and attaches the files and the
 signature bundle `SHA256SUMS.sigstore.json` to a **draft** release `v<version>`. The owner reads
-it and publishes it; nothing can be fetched from a draft. The release notes carry the digest and
-the commands below. Artifact attestations on a private repository need GitHub Enterprise Cloud;
-on a public one they are free.
+it and publishes it; nothing can be fetched from a draft. The release notes carry both images'
+digests and the commands below. Artifact attestations on a private repository need GitHub
+Enterprise Cloud; on a public one they are free.
 
 To check the script before you run it, with the GitHub CLI:
 
