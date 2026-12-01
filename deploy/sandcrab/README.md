@@ -74,6 +74,21 @@ what is missing. Details: [docs/pages.md](../../docs/pages.md#where-polvo-site-c
 
 ## Install
 
+**On a server install made by `install.sh`** (root on Linux, [docs/install.md](../../docs/install.md)),
+do not follow this section: `sudo polvo sandbox on` runs the same steps itself, and asks
+first when it is about to install Sandcrab (`--yes` answers). It downloads the archive its release pins (`SANDCRAB_VERSION`,
+`SANDCRAB_ARCHIVE` and `SANDCRAB_SHA256`, stamped into the release's `install.sh` from
+[sandcrab.pin](sandcrab.pin)) and installs it only when its sha256 matches, checks `crabd`
+against the `crabd.sha256` inside, writes this folder's files as the release shipped them
+(`/opt/polvo/sandcrab/`), pulls the template image `ghcr.io/polvera-org/polvo-isolation` by the
+digest the release pins (not a local `polvo-isolation:base`), writes it into the template and
+pins it, runs the doctor and requires the lines below to say `ok`, starts the service, waits for
+its socket, then switches polvo to `sandcrab`, restarts it and checks that `polvo verify` passes
+with `Sandcrab: reachable, self-test passed`. Any failure
+leaves polvo on `users`. It records what it installed in `/opt/polvo/.env` (`POLVO_SANDCRAB_*`,
+`POLVO_SANDBOX_*`), and never touches a Sandcrab it did not install. `sudo polvo sandbox status`
+says where it stands. What follows is the same by hand, for a stack you run yourself.
+
 `server.toml` and `polvo.conf` are the phase 2 form: the unit does not start while a path of
 `ReadWritePaths=` is missing (status `226/NAMESPACE`), and polvo's folders exist only once polvo
 runs on host folders at the same path. On a server where polvo still runs on volumes, install the
@@ -203,6 +218,15 @@ and a missing one would stop the unit from starting.
 
 ## Upgrade
 
+**On a server install made by `install.sh`**, `sudo polvo upgrade` does this: after the new
+polvo image is pulled, it stops polvo and brings Sandcrab and the template to the new release's
+pins (a new archive only when the pinned sha256 changed, never an older Sandcrab than the one
+installed; a new template digest written under a raised `version` and pinned), then starts polvo
+and checks it. `sudo polvo rollback` pins the previous template again and keeps the Sandcrab
+binary. `sudo polvo sandbox repin` does the same step on its own. When the step fails, polvo
+finishes on `users` with a warning, and the upgrade still exits 0: check `sudo polvo sandbox
+status` after an upgrade, then `sudo polvo sandbox on` once the cause is fixed. By hand:
+
 A restart ends every sandbox, and nothing is kept across it (decision Q11: stop polvo's runs
 first, or pick a time with none). Under `sandcrab` each run in flight ends within about a second
 with one error ("… was lost: its sandbox went away …"); polvo reconnects by itself, and the next
@@ -236,6 +260,10 @@ again (`template pin polvo`) and restart. Spawns of the old digest stop as soon 
 is removed from Docker.
 
 ## Uninstall (the way back)
+
+On a server install made by `install.sh`, `sudo polvo sandbox off` goes back to `users` and keeps
+the service; `sudo polvo uninstall` removes the service and all of the files below, only when
+polvo installed them. By hand:
 
 Nothing of polvo depends on the service in phases 1 and 2, so removing it is safe at any time;
 under `POLVO_ISOLATION=sandcrab` switch polvo back to `users` first (its API does not start
