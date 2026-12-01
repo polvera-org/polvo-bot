@@ -139,6 +139,18 @@ describe("replay", () => {
   });
 });
 
+/**
+ * A schema whose error message quotes the value, and a value that puts an obviously fake key across
+ * the message's 600-character cut: cut first, only `sk-fake` would be kept.
+ */
+const quoting = z.string().superRefine((v, ctx) => ctx.addIssue({ code: "custom", message: `bad ${v}` }));
+const quotingObject = z.object({ text: quoting });
+const SK = "sk-fake-not-a-real-key-0000";
+function straddling(): string {
+  const at = quotingObject.safeParse({ text: SK }).error!.message.indexOf(SK);
+  return `${"x".repeat(591 - at)} ${SK}`;
+}
+
 describe("3 validate", () => {
   it("parses the input into the state, or answers an error", () => {
     const s = state({ input: undefined, execInput: undefined });
@@ -147,6 +159,13 @@ describe("3 validate", () => {
     expect(s.execInput).toEqual({ text: "hi" });
     const bad = validateInput(state({ call: { ...state().call, input: { text: 1 } } }));
     expect(bad).toMatchObject({ status: "error" });
+  });
+
+  it("redacts an error message that quotes the input whole, then cuts it", () => {
+    const tool = { ...echo, input: quotingObject } as ToolDef;
+    const bad = validateInput(state({ tool, call: { ...state().call, input: { text: straddling() } } }));
+    expect(bad).toMatchObject({ status: "error" });
+    expect(bad !== CONTINUE && bad.status === "error" && bad.message).not.toContain("sk-fake");
   });
 });
 
@@ -286,6 +305,12 @@ describe("6 execute and 7 output", () => {
     expect(wrapped).toMatchObject({ status: "ok", costMicrousd: 2 });
     expect(wrapped.status === "ok" && wrapped.text).toMatch(/^<untrusted-/);
     expect(shapeOutput(echo as ToolDef, { output: { nope: 1 } }, redactor).status).toBe("error");
+  });
+  it("redacts an invalid output's message whole, then cuts it", () => {
+    const tool = { ...echo, output: quotingObject } as ToolDef;
+    const bad = shapeOutput(tool, { output: { text: straddling() } }, redactor);
+    expect(bad.status).toBe("error");
+    expect(bad.status === "error" && bad.message).not.toContain("sk-fake");
   });
   it("keeps what a failure spent", async () => {
     const tool = {
