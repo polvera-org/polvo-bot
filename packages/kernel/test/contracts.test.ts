@@ -7,6 +7,7 @@ import {
   RUN_EVENT_TYPES,
   RUN_STATES,
   SEGMENT_REASONS,
+  STEP_KINDS,
   TERMINAL_RUN_STATES,
   automationGraphSchema,
   canonicalJson,
@@ -23,8 +24,12 @@ import {
   resolvePluginConfig,
   runEventBodySchema,
   runEventSchema,
+  stepKindSchema,
+  toolDiffSchema,
+  toolOutputSchema,
   validatePluginConfig,
   type Bundle,
+  type HarnessDiff,
   type HarnessEvent,
   type KernelEvents,
   type NodeType,
@@ -32,7 +37,10 @@ import {
   type RunEventBody,
   type RunEventOf,
   type SettingsSchema,
+  type StepKind,
   type ToolDef,
+  type ToolDiff,
+  type ToolOutput,
 } from "../src/index.js";
 import { assertRunLog, checkRunLog } from "../src/testing/index.js";
 
@@ -103,6 +111,14 @@ describe("run events", () => {
       origin: "app",
       summary: "Publish page",
       input: { page: "launch" },
+      kind: "app",
+    },
+    {
+      type: "tool.updated",
+      toolCallId: "c1",
+      summary: "Publish the launch page",
+      kind: "app",
+      input: { page: "launch", version: 3 },
     },
     {
       type: "approval.requested",
@@ -179,6 +195,7 @@ describe("run events", () => {
       contextLimitTokens: 200_000,
     },
     { type: "notice", code: "commits_folded", message: "2 commits were folded into your changes." },
+    { type: "notice", code: "auto_approved", message: "Allowed: run a command.", toolCallId: "c1" },
     { type: "error", message: "A tool failed." },
     { type: "report", report: { ...report, files: [...report.files] } },
     { type: "run.status", status: "succeeded" },
@@ -279,6 +296,79 @@ describe("run events", () => {
     expect(cardSchema.safeParse({ ...call, summary: 42 }).success).toBe(false);
   });
 
+  describe("tool rows: kind, late input, diff and output", () => {
+    const started = {
+      type: "tool.started",
+      toolCallId: "c1",
+      name: "Bash",
+      origin: "harness",
+      summary: "Run a command",
+    } as const;
+    const finished = { type: "tool.finished", toolCallId: "c1", name: "Bash", ok: true } as const;
+    const parses = (v: unknown) => runEventBodySchema.safeParse(v).success;
+
+    it("has the closed list of step kinds, and puts tool.updated right after tool.started", () => {
+      expect(STEP_KINDS).toEqual(["terminal", "edit", "read", "search", "web", "skill", "app", "other"]);
+      expect(stepKindSchema.options).toEqual([...STEP_KINDS]);
+      expect(RUN_EVENT_TYPES.indexOf("tool.updated")).toBe(RUN_EVENT_TYPES.indexOf("tool.started") + 1);
+      expectTypeOf<StepKind>().toEqualTypeOf<(typeof STEP_KINDS)[number]>();
+      expectTypeOf<RunEventOf<"tool.updated">["kind"]>().toEqualTypeOf<StepKind | undefined>();
+      expectTypeOf<RunEventOf<"tool.finished">["output"]>().toEqualTypeOf<ToolOutput | undefined>();
+      expectTypeOf<RunEventOf<"tool.started">["diff"]>().toEqualTypeOf<ToolDiff[] | undefined>();
+    });
+
+    it("keeps every new field optional, so stored runs still parse", () => {
+      expect(parses(started)).toBe(true);
+      expect(parses(finished)).toBe(true);
+      expect(parses({ type: "tool.updated", toolCallId: "c1" })).toBe(true);
+      expect(parses({ type: "notice", code: "auto_approved", message: "m" })).toBe(true);
+    });
+
+    it("takes a kind and a diff on start and update, and output on finish", () => {
+      const diff = [
+        { path: "a.ts", oldText: "a\nb\n", newText: "a\nc\n", startLine: 12 },
+        { path: "new.ts", newText: "export {};\n" },
+        { path: ".env", omitted: "sensitive" },
+        { path: "logo.png", omitted: "binary" },
+        { path: "big.json", omitted: "too_large" },
+      ];
+      const output = { text: "ok\n", truncated: false, exitCode: 0 };
+      const ok = [
+        { ...started, kind: "edit", diff },
+        { type: "tool.updated", toolCallId: "c1", summary: "Edit a.ts", kind: "edit", input: { file_path: "a.ts" }, diff },
+        { ...finished, output },
+        { ...finished, output: { text: "…tail", truncated: true } },
+      ];
+      for (const b of ok) expect(runEventBodySchema.parse(b)).toEqual(b);
+      expect(toolDiffSchema.parse(diff[0])).toEqual(diff[0]);
+      expect(toolOutputSchema.parse(output)).toEqual(output);
+    });
+
+    it("rejects a kind outside the list, a malformed diff or output, and unknown fields", () => {
+      expect(parses({ ...started, kind: "shell" })).toBe(false);
+      expect(parses({ type: "tool.updated", toolCallId: "c1", kind: "Bash" })).toBe(false);
+      expect(parses({ type: "tool.updated", summary: "no id" })).toBe(false);
+      expect(parses({ type: "tool.updated", toolCallId: "c1", name: "Bash" })).toBe(false);
+      // A diff entry is either text or an omission, never both, never neither.
+      expect(toolDiffSchema.safeParse({ path: "a.ts" }).success).toBe(false);
+      expect(toolDiffSchema.safeParse({ path: "a.ts", oldText: "a" }).success).toBe(false);
+      expect(toolDiffSchema.safeParse({ path: "a", newText: "b", omitted: "binary" }).success).toBe(false);
+      expect(toolDiffSchema.safeParse({ path: "a", omitted: "secret" }).success).toBe(false);
+      expect(toolDiffSchema.safeParse({ path: "a", newText: "b", startLine: 0 }).success).toBe(false);
+      expect(toolDiffSchema.safeParse({ path: "a", newText: "b", startLine: 1.5 }).success).toBe(false);
+      expect(toolDiffSchema.safeParse({ path: "a", newText: "b", hunks: [] }).success).toBe(false);
+      // Output says whether it was cut; the exit code is an integer.
+      expect(toolOutputSchema.safeParse({ text: "x" }).success).toBe(false);
+      expect(toolOutputSchema.safeParse({ text: "x", truncated: false, exitCode: 1.5 }).success).toBe(false);
+      expect(toolOutputSchema.safeParse({ text: "x", truncated: false, stderr: "" }).success).toBe(false);
+      // Output belongs on the finish, a diff on start or update.
+      expect(parses({ ...started, output: { text: "x", truncated: false } })).toBe(false);
+      expect(parses({ ...finished, diff: [] })).toBe(false);
+      expect(parses({ ...finished, kind: "terminal" })).toBe(false);
+      expect(parses({ type: "notice", code: "auto_approved", message: "m", toolCallId: 3 })).toBe(false);
+    });
+  });
+
   it("checkRunLog accepts a well-formed log and names each broken invariant", () => {
     expect(checkRunLog(log)).toEqual([]);
     expect(() => assertRunLog(log)).not.toThrow();
@@ -349,6 +439,32 @@ describe("harness events", () => {
     expect(
       harnessEventSchema.safeParse({ kind: "text", text: "no id", delta: false }).success,
     ).toBe(false);
+  });
+
+  it("lets a tool call report its kind, late input, diff and output, all optional", () => {
+    const base = { kind: "tool", callId: "t1", name: "Bash", origin: "harness", summary: "Run" } as const;
+    const diff: HarnessDiff[] = [
+      { path: "a.ts", oldText: "a\n", newText: "b\n" },
+      { path: "new.ts", newText: "x\n" },
+    ];
+    const events: HarnessEvent[] = [
+      { ...base, phase: "start", input: {}, stepKind: "terminal" },
+      { ...base, phase: "update", input: { command: "sleep 900" }, stepKind: "terminal" },
+      { ...base, phase: "update", summary: "Edit", stepKind: "edit", diff },
+      { ...base, phase: "end", ok: true, output: { text: "done\n", exitCode: 0 } },
+      { ...base, phase: "end", ok: false, output: { text: "" } },
+      { ...base, phase: "end", ok: true },
+    ];
+    for (const e of events) expect(harnessEventSchema.parse(e)).toEqual(e);
+    const bad = (extra: Record<string, unknown>) =>
+      harnessEventSchema.safeParse({ ...base, phase: "start", ...extra }).success;
+    expect(bad({ phase: "progress" })).toBe(false);
+    expect(bad({ stepKind: "shell" })).toBe(false);
+    expect(bad({ diff: [{ path: "a.ts" }] })).toBe(false);
+    expect(bad({ diff: [{ path: "a.ts", newText: "b", startLine: 1 }] })).toBe(false); // the engine trims, not the harness
+    expect(bad({ output: { text: "x", exitCode: 1.5 } })).toBe(false);
+    expect(bad({ output: { text: "x", truncated: true } })).toBe(false); // raw: the engine cuts it
+    expectTypeOf<Extract<HarnessEvent, { kind: "tool" }>["stepKind"]>().toEqualTypeOf<StepKind | undefined>();
   });
 });
 

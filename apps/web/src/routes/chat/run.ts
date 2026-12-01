@@ -364,6 +364,9 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         },
       ];
       return next;
+    case "tool.updated":
+      // Not read yet: the step keeps what tool.started said.
+      return next;
     case "tool.progress":
       next.steps = patchStep(view.steps, e.toolCallId, { progress: e.message });
       return next;

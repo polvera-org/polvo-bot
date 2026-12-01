@@ -243,8 +243,10 @@ interface Harness {
 type HarnessEvent =
   | { kind: "conversation"; id: string }                                   // at most once, before any text
   | { kind: "text"; messageId: string; text: string; delta: boolean }      // delta false = the whole message, closes it
-  | { kind: "tool"; callId: string; name: string; phase: "start" | "end"; origin: "harness" | "app";
-      summary: string; input?: unknown; ok?: boolean }                     // origin "app" = echo of an MCP call
+  | { kind: "tool"; callId: string; name: string; phase: "start" | "update" | "end"; origin: "harness" | "app";
+      summary: string; input?: unknown; ok?: boolean;                      // origin "app" = echo of an MCP call
+      stepKind?: StepKind; diff?: HarnessDiff[];                           // start/update; HarnessDiff = { path, oldText?, newText }, raw
+      output?: { text: string; exitCode?: number } }                       // end only; raw, the engine redacts and cuts it
   | { kind: "turn"; n: number }
   | { kind: "usage"; inputTokens: number; outputTokens: number; mode: "delta" | "total" }
   | { kind: "cost"; microusd: number; mode: "delta" | "total"; estimated: boolean }
@@ -255,7 +257,7 @@ type HarnessEvent =
 ```
 
 - A run that ends by itself emits exactly one `result`, last. A crashed or cancelled run emits none; a crash ends with a fatal `error`.
-- Every tool `start` has an `end` with the same `callId`, and the `end` carries `ok`.
+- Every tool `start` has an `end` with the same `callId`, and the `end` carries `ok`. An `update` (input, summary, kind or diff learned after the start) comes only between them.
 - `cancel(graceMs)` sends SIGTERM to the process group and SIGKILL after the grace period, resolves when the tree is dead, and is safe to call twice or after the end.
 - `resume` without a conversation id is a fatal `error` event (`failedHandle`), not a throw and not a process.
 - A run refused before it started (`failedHandle(message, prepared, { retry: false })`) carries `retry: false`: the engine does not start a resumed run over as a fresh one, and shows the refusal as it is.
@@ -580,9 +582,10 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `router.picked` | `harness`, `model`, `source: owner \| router \| fallback \| agent_default`, `reason` |
 | `text.delta` | `messageId`, `text` |
 | `text.done` | `messageId` |
-| `tool.started` | `toolCallId`, `name`, `origin: harness \| app`, `summary`, `input?` |
+| `tool.started` | `toolCallId`, `name`, `origin: harness \| app`, `summary`, `input?`, `kind?` (one of `STEP_KINDS`), `diff?: ToolDiff[]` |
+| `tool.updated` | `toolCallId`, `summary?`, `kind?`, `input?`, `diff?`: what an open call learned after it started. Each field it carries replaces the step's; one it leaves out stays |
 | `tool.progress` | `toolCallId`, `message` |
-| `tool.finished` | `toolCallId`, `name`, `ok`, `summary?`, `error?`, `durationMs?` |
+| `tool.finished` | `toolCallId`, `name`, `ok`, `summary?`, `error?`, `durationMs?`, `output?: ToolOutput` (a terminal call's redacted tail) |
 | `approval.requested` | `approvalId`, `toolCallId?`, `action`, `summary`, `details?`, `expiresAt` |
 | `approval.resolved` | `approvalId`, `status: approved \| denied \| expired \| cancelled`, `via?` |
 | `delegation.started` | `delegationId`, `toAgentId`, `childSessionId`, `childRunId`, `task` |
@@ -594,9 +597,11 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `card` | `toolCallId?`, `card` |
 | `usage` | `turns`, `costMicrousd`, `estimated`, `apiEquivalentMicrousd?`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
 | `context.compacted` | `trigger: auto \| manual`, `preTokens?` |
-| `notice` | `code` (one of `NOTICE_CODES`), `message`. Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `delegation_refused`, `delegation_stopped`, `delegation_interrupted`, `test_db_unavailable`, `autonomy`, `auto_approved` |
+| `notice` | `code` (one of `NOTICE_CODES`), `message`, `toolCallId?` (`auto_approved` only). Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `delegation_refused`, `delegation_stopped`, `delegation_interrupted`, `test_db_unavailable`, `autonomy`, `auto_approved` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
+
+Tool rows: `STEP_KINDS` is `terminal`, `edit`, `read`, `search`, `web`, `skill`, `app`, `other`, set on the server per transport. `ToolDiff` is `{ path, oldText?, newText, startLine? }` (the changed region plus 3 lines of context; `startLine` 1-based in the old file) or `{ path, omitted: sensitive | binary | too_large }`. `ToolOutput` is `{ text, truncated, exitCode? }`: at most the last 4096 characters, redacted. Every one of these fields is optional, so stored runs still parse.
 
 Run states: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `capped`, `timed_out`. End reasons: `user`, `timeout`, `idle`, `cap`, `turns`, `budget`, `restart`, `shutdown`, `parent`, `error`. Money is integer micro-USD.
 
