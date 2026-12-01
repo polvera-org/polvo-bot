@@ -11,6 +11,7 @@ import {
   MAX_OUTPUT_TAIL,
   boundDiff,
   boundOutput,
+  commandNamesSensitive,
 } from "../../src/events/tool-payload.js";
 
 const lines = (from: number, to: number) =>
@@ -75,6 +76,16 @@ describe("boundDiff", () => {
     expect(boundDiff([{ path: "a", oldText: old, newText: old }], isSensitivePath, redact).diff).toEqual([
       { path: "a", oldText: lines(8, 10), newText: lines(8, 10), startLine: 8 },
     ]);
+  });
+
+  it("startLine counts within the oldText the harness sent, not the file it came from", () => {
+    // An Edit's old_string is a fragment: its first line may be the file's line 120, and is still 1.
+    const { diff } = boundDiff(
+      [{ path: "a.ts", oldText: "a\nb\nc\nd\ne", newText: "a\nb\nc\nd\nE" }],
+      isSensitivePath,
+      redact,
+    );
+    expect(diff).toEqual([{ path: "a.ts", oldText: "b\nc\nd\ne", newText: "b\nc\nd\nE", startLine: 2 }]);
   });
 
   it("a side over 24 000 characters after trimming is too large", () => {
@@ -190,6 +201,39 @@ describe("boundDiff", () => {
     const { diff } = boundDiff(raw, isSensitivePath, redact);
     expect(diff).toHaveLength(MAX_DIFF_FILES);
     expect(diff.at(-1)).toEqual({ path: "f49.ts", newText: "x" });
+  });
+});
+
+describe("commandNamesSensitive", () => {
+  const names = (command: unknown) => commandNamesSensitive({ command }, isSensitivePath);
+
+  it("is true when a word of the command is a sensitive path, between any shell operators", () => {
+    for (const command of [
+      "cat .env",
+      "cat ~/.aws/credentials",
+      "head -5 /w/.netrc && echo ok",
+      "cat .pgpass|grep db",
+      "echo $(cat secrets/service-account.json)",
+      "echo `cat .git-credentials`",
+      "grep x <~/.npmrc",
+      "cat \".env.local\"",
+      "cat '/home/u/.ssh/id_ed25519'",
+      "docker run --env-file=.env app",
+    ])
+      expect(names(command), command).toBe(true);
+  });
+
+  it("reads an argv the same way", () => {
+    expect(names(["sh", "-c", "cat ~/.aws/credentials"])).toBe(true);
+    expect(names(["ls", "-la"])).toBe(false);
+  });
+
+  it("is false for a command that names no sensitive file, and for an input with no command", () => {
+    for (const command of ["ls src", "cat README.md", "npm test", "cat src/credentials.ts", ""])
+      expect(names(command), command).toBe(false);
+    expect(commandNamesSensitive({ file_path: ".env" }, isSensitivePath)).toBe(false);
+    expect(commandNamesSensitive(undefined, isSensitivePath)).toBe(false);
+    expect(names(42)).toBe(false);
   });
 });
 

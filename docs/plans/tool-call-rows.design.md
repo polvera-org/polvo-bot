@@ -74,7 +74,10 @@ export const toolDiffSchema = z.union([
     /** Absent: a new file, or the harness did not say (cli Write). */
     oldText: z.string().optional(),
     newText: z.string(),
-    /** 1-based line in the old file where oldText starts. Absent: unknown or 1. */
+    /**
+     * 1-based line within the oldText the harness sent where this oldText starts; it is the file's
+     * line only when the harness sent the whole file (an Edit sends a fragment). Absent: unknown or 1.
+     */
     startLine: z.number().int().positive().optional(),
   }),
   /** Path only. sensitive: SAFE-5 path. binary: a NUL in either text. too_large: over a cap. */
@@ -120,7 +123,9 @@ The pure helpers live in a new file, `packages/engine/src/events/tool-payload.ts
   6. Over 50 entries → the rest are dropped (the run's report still lists every file).
 - **Sensitive edits:** when any diff path is sensitive, `input` is cut to
   `{ file_path | path }` only. Today a cli `Write .env` stores its content in `input`.
-- `tool.finished.output`: kept only when the call's kind is `"terminal"`. Steps: last 65 536
+- `tool.finished.output`: kept only when the call's kind is `"terminal"`, and never when its
+  command names a sensitive path as one of its words (`cat ~/.aws/credentials`); the command
+  itself stays in `input`. Steps: last 65 536
   chars of raw, then `redactor.redact`, then the last 4 096 chars, then cut forward to the first
   `\n` if there is one in the first 200 chars. `truncated` is true when anything was cut.
   Redacting before the tail cut means a secret is never split by the cut and missed.

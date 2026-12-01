@@ -285,6 +285,38 @@ describe("RunLog: output on tool.finished", () => {
     expect(JSON.stringify(t.stored)).not.toContain("abc123");
   });
 
+  it("a terminal call whose command names a sensitive file keeps no output, but keeps its command", async () => {
+    const t = testLog();
+    const commands = ["cat .env", "cat ~/.aws/credentials", "head -5 /w/.netrc && echo ok", "ls src", "cat README.md"];
+    for (const [i, command] of commands.entries()) {
+      t.log.append(started(`t${i}`, { kind: "terminal", input: { command } }));
+      t.log.append(finished(`t${i}`, { output: output(`contents ${i}`) }));
+    }
+    await t.log.flush();
+    expect(t.of("tool.started").map((s) => s.input)).toEqual(commands.map((command) => ({ command })));
+    expect(t.of("tool.finished").map((f) => (f.output as { text: string } | undefined)?.text ?? null)).toEqual([
+      null,
+      null,
+      null,
+      "contents 3",
+      "contents 4",
+    ]);
+  });
+
+  it("a command that names a sensitive file in a later update keeps no output either", async () => {
+    // ACP starts an execute call with empty input and sends its command in an update.
+    const t = testLog();
+    await t.append(
+      started("t1", { kind: "terminal", input: {} }),
+      { type: "tool.updated", toolCallId: "t1", input: { command: ["sh", "-c", "cat .pgpass"] } },
+      { type: "tool.updated", toolCallId: "t1", input: { command: "true" } },
+      finished("t1", { output: output("db:5432:app:me:abc123") }),
+    );
+    expect(t.of("tool.updated")[0]!.input).toEqual({ command: ["sh", "-c", "cat .pgpass"] });
+    expect(t.of("tool.finished")[0]!.output).toBeUndefined();
+    expect(JSON.stringify(t.stored)).not.toContain("abc123");
+  });
+
   it("a call adopted after a restart has no kind, so its finish keeps no output", async () => {
     const t = testLog();
     t.log.adoptOpenTools([["t1", "Bash"]]);

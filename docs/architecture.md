@@ -311,7 +311,8 @@ app draws each call as a row in the agent's turn.
   lists them). A summary keeps 200 characters, and a call at most 20
   updates. Output is kept for a terminal call only: the last 4 096 characters, redacted, with
   `truncated` when earlier output was cut. A call on a sensitive file keeps that file's path and
-  nothing else: no diff text, no input content, no output.
+  nothing else: no diff text, no input content, no output. A terminal call whose command names a
+  sensitive file (`cat ~/.aws/credentials`) keeps its command but no output.
 - **An `auto_approved` notice names the call it allowed** (`toolCallId`, when the harness gave
   one), so the web app says it on that call's row instead of a row of its own.
 

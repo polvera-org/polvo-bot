@@ -193,7 +193,11 @@ export type ToolDiff =
       /** Absent: a new file, or the harness did not say. */
       oldText?: string;
       newText: string;
-      /** 1-based line in the old file where `oldText` starts. Absent: unknown or 1. */
+      /**
+       * 1-based line within the `oldText` the harness sent where this `oldText` starts; it is the
+       * file's line only when the harness sent the whole file (an Edit sends a fragment). Absent:
+       * unknown or 1.
+       */
       startLine?: number;
     }
   | { path: string; omitted: "sensitive" | "binary" | "too_large" };

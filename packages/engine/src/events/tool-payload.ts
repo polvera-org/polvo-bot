@@ -141,6 +141,32 @@ export function touchesSensitive(
   return (path !== null && isSensitive(path)) || (diff ?? []).some((d) => isSensitive(d.path));
 }
 
+/** What splits a command into words: whitespace and shell operators (`;&|<>()`, backticks, `=`). */
+const COMMAND_WORD_SPLIT = /[\s;&|<>()`=]+/;
+
+/**
+ * True when a terminal call's command names a sensitive file (SAFE-5) as one of its words, as in
+ * `cat ~/.aws/credentials` or `head -5 .netrc && echo ok`: its output would be that file's content,
+ * which no redaction shape is sure to cover. `command` is a string, or an argv (`["sh", "-c", …]`).
+ * Quotes are stripped, so `cat ".env"` counts. The input itself is not cut: the command stays on
+ * its row, only its output goes.
+ */
+export function commandNamesSensitive(input: unknown, isSensitive: (path: string) => boolean): boolean {
+  if (!isRecord(input)) return false;
+  const { command } = input;
+  const text =
+    typeof command === "string"
+      ? command
+      : Array.isArray(command)
+        ? command.filter((w): w is string => typeof w === "string").join(" ")
+        : null;
+  if (text === null) return false;
+  return text
+    .split(COMMAND_WORD_SPLIT)
+    .map((w) => w.replace(/['"]/g, ""))
+    .some((w) => w !== "" && isSensitive(w));
+}
+
 /** An input with only the keys that name its file. */
 export function pathOnly(input: unknown): Record<string, string> {
   const out: Record<string, string> = {};

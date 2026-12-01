@@ -601,7 +601,7 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `report` | `report: FinalReport` |
 | `error` | `message` |
 
-Tool rows: `STEP_KINDS` is `terminal`, `edit`, `read`, `search`, `web`, `skill`, `app`, `other`, set on the server per transport. `ToolDiff` is `{ path, oldText?, newText, startLine? }` (the changed region plus 3 lines of context; `startLine` 1-based in the old file) or `{ path, omitted: sensitive | binary | too_large }`. `ToolOutput` is `{ text, truncated, exitCode? }`: at most the last 4096 characters, redacted. Every one of these fields is optional, so stored runs still parse.
+Tool rows: `STEP_KINDS` is `terminal`, `edit`, `read`, `search`, `web`, `skill`, `app`, `other`, set on the server per transport. `ToolDiff` is `{ path, oldText?, newText, startLine? }` (the changed region plus 3 lines of context; `startLine` 1-based within the `oldText` the harness sent, which is the file's line only when the harness sent the whole file) or `{ path, omitted: sensitive | binary | too_large }`. `ToolOutput` is `{ text, truncated, exitCode? }`: at most the last 4096 characters, redacted. Every one of these fields is optional, so stored runs still parse.
 
 Run states: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `capped`, `timed_out`. End reasons: `user`, `timeout`, `idle`, `cap`, `turns`, `budget`, `restart`, `shutdown`, `parent`, `error`. Money is integer micro-USD.
 

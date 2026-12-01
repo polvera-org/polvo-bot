@@ -13,7 +13,14 @@ import type { FinalReport, RunEvent, RunEventBody, RunEventOf, StepKind, ToolDif
 import { canonicalJson, eventData, eventFromParts } from "../core/canonical.js";
 import { createStreamRedactor } from "../redact/index.js";
 import type { SecretRedactor, StreamRedactor } from "../redact/index.js";
-import { boundDiff, boundOutput, boundSummary, pathOnly, touchesSensitive } from "./tool-payload.js";
+import {
+  boundDiff,
+  boundOutput,
+  boundSummary,
+  commandNamesSensitive,
+  pathOnly,
+  touchesSensitive,
+} from "./tool-payload.js";
 
 export interface StoredEvent {
   seq: number;
@@ -54,6 +61,11 @@ interface OpenTool {
   diffSizes: Map<string, number>;
   /** Once the call named a sensitive file, every input it sends keeps that file's path only. */
   sensitive: boolean;
+  /**
+   * Once the call's command named a sensitive file (`cat ~/.aws/credentials`), its output is never
+   * kept. Apart from `sensitive`: the command itself is no secret and stays on the row.
+   */
+  sensitiveOutput: boolean;
 }
 
 const openTool = (name: string, kind: StepKind | null): OpenTool => ({
@@ -62,6 +74,7 @@ const openTool = (name: string, kind: StepKind | null): OpenTool => ({
   updates: 0,
   diffSizes: new Map(),
   sensitive: false,
+  sensitiveOutput: false,
 });
 
 export class RunLog {
@@ -243,6 +256,7 @@ export class RunLog {
       out.diff = bounded.diff;
     }
     if (touchesSensitive(input, diff, isSensitive)) tool.sensitive = true;
+    if (commandNamesSensitive(input, isSensitive)) tool.sensitiveOutput = true;
     if (input !== undefined) out.input = this.boundedInput(tool.sensitive ? pathOnly(input) : input);
     return out;
   }
@@ -254,12 +268,13 @@ export class RunLog {
 
   /**
    * A finish's output: a redacted tail for a terminal call, nothing for any other, nor for a call
-   * that named a sensitive file (a `Read .env` that an update called a terminal).
+   * that named a sensitive file (a `Read .env` that an update called a terminal), nor for one whose
+   * command named one (`cat ~/.aws/credentials`).
    */
   private toolOutput(body: RunEventOf<"tool.finished">, tool: OpenTool): RunEventOf<"tool.finished"> {
     if (!body.output) return body;
     const { output, ...rest } = body;
-    if (tool.kind !== "terminal" || tool.sensitive) return rest;
+    if (tool.kind !== "terminal" || tool.sensitive || tool.sensitiveOutput) return rest;
     const bounded = boundOutput(output.text, (s) => this.o.redactor.redact(s), output.exitCode);
     return { ...rest, output: { ...bounded, truncated: bounded.truncated || output.truncated } };
   }

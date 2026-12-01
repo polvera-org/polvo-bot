@@ -27,7 +27,8 @@
   call's output. The engine's run log bounds them for every harness: text is redacted before it is
   cut, a diff keeps its changed lines plus 3 of context (24 000 characters a side, 64 000 a call),
   and output is kept for terminal calls only, as its last 4 096 characters. A sensitive file's
-  content and a sensitive call's output are never stored. The "allowed without asking" notice names
+  content and a sensitive call's output are never stored, nor the output of a command that names a
+  sensitive file (`cat ~/.aws/credentials`). The "allowed without asking" notice names
   its call (`toolCallId`), so it folds into that call's row instead of a second row. Runs stored
   before this show as rows too, worded by the tool's name.
 - **New in `@polvo/ui`**: `ToolRow` and `ToolRows`, `CodeBlock`, `Diff` with `DiffCounts` and
