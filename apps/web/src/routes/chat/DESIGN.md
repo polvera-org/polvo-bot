@@ -245,12 +245,17 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   reloading the tab meanwhile brings up the browser's own leave prompt (`beforeunload`).
 - **The box's short statuses are its placeholder**, in place of "Message Polvo", never a line
   under the field. One sentence at a time, the first that applies (`composerStatus.ts`): why
-  sending is locked ("Polvo is compacting the conversation. You can send again when it is
-  done."), what replaced `/new`, "Writing out what you said. You can keep typing.", then "Polvo is
-  working. What you send now waits its turn." A new status is a new line in that function, not a
-  new line under the field. All but the last are also read out (a visually hidden `role="status"`),
-  since a placeholder that changes is not. A placeholder is out of sight once the box holds words,
-  so while sending is locked the Send button, which is off, carries the reason as its title.
+  sending is locked ("Compacting. Send when done."), what replaced `/new` ("New chat, or /clear to
+  reset."), "Writing out what you said. You can keep typing.", then "Polvo is working. What you
+  send now waits its turn." A new status is a new line in that function, not a new line under the
+  field. The placeholder is one line cut with an ellipsis, so a status that tells the owner what
+  to do has a short version that is read whole at phone width (about 30 characters, no agent
+  name). All but the last are also read out (a visually hidden `role="status"`), since a
+  placeholder that changes is not, and what is read out is the whole sentence ("Polvo is
+  compacting the conversation. You can send again when it is done.", "Use New chat to start
+  another conversation. /clear resets this one."). A placeholder is out of sight once the box
+  holds words, so while sending is locked the Send button, which is off, carries the whole reason
+  as its title.
 - **Under the field** stand only the two things that are more than a sentence: the recording's
   line (it has buttons) and a held message (it shows the message's words). While a message is
   held the placeholder stays "Message Polvo", unless a recording is being written out (the

@@ -84,6 +84,7 @@ import { WorkRows } from "./WorkRows";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
 import { Composer, type VoiceInput } from "./Composer";
+import { compactingLock } from "./composerStatus";
 import { MIC_ON_CALL, VOICE_PLUGIN_PATH } from "./dictation";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
@@ -964,11 +965,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 threadId={threadId}
                 agentName={look.name}
                 running={running}
-                locked={
-                  compactingNow
-                    ? `${look.name} is compacting the conversation. You can send again when it is done.`
-                    : null
-                }
+                locked={compactingNow ? compactingLock(look.name) : null}
                 commands={commands}
                 seed={seed}
                 onSend={sendMessage}

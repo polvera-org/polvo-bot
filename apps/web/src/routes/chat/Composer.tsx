@@ -41,7 +41,12 @@ import {
   type CommandContext,
   type CommandId,
 } from "./commands";
-import { composerPlaceholder, composerStatus, type ComposerState } from "./composerStatus";
+import {
+  composerPlaceholder,
+  composerStatus,
+  type ComposerLock,
+  type ComposerState,
+} from "./composerStatus";
 import {
   elapsedLabel,
   insertWords,
@@ -141,9 +146,9 @@ export interface ComposerProps {
   running: boolean;
   /**
    * Why nothing can be sent right now (a compaction), or null. The box stays typeable and says
-   * why in its placeholder.
+   * why in its placeholder (the short version) and aloud (the full one).
    */
-  locked?: string | null;
+  locked?: ComposerLock | null;
   commands: CommandContext;
   /** Send a message. Rejects when it could not be sent (the text stays in the box). */
   onSend: (text: string, attachmentIds: string[]) => Promise<void>;
@@ -175,7 +180,8 @@ export interface ComposerProps {
  *
  * The box's short statuses (why sending is locked, what replaced `/new`, a recording being
  * written out, the agent working) are its placeholder, one at a time, never a line under it:
- * `composerStatus` picks the sentence. Under the box stand only the two things that are more than
+ * `composerStatus` picks the sentence, with a short version for the placeholder where the full
+ * one, which a screen reader hears, would be cut at phone width. Under the box stand only the two things that are more than
  * a sentence: the recording's controls and a held message's words.
  *
  * Two forms, one set of elements. A short line is one row: "+", the words, then the microphone
@@ -764,7 +770,7 @@ export function Composer({
               aria-label="Send"
               disabled={!!locked || (!canSend && !parseCommand(text))}
               // With words in the box the placeholder is out of sight: the button says why too.
-              title={locked ?? undefined}
+              title={locked?.reason}
             />
           )}
         </div>

@@ -109,9 +109,10 @@ describe("a thread on the mock", () => {
     const dividers = screen.queryAllByTestId("divider").length;
     const messages = screen.getAllByTestId("message").length;
     await u.type(input, "/new{Enter}");
-    // The box says what replaced it, in its placeholder, and aloud for a screen reader.
+    // The box says what replaced it: shortly in its placeholder, so it fits on a phone, and the
+    // whole sentence aloud for a screen reader.
     const hint = "Use New chat to start another conversation. /clear resets this one.";
-    await waitFor(() => expect(input).toHaveAttribute("placeholder", hint));
+    await waitFor(() => expect(input).toHaveAttribute("placeholder", "New chat, or /clear to reset."));
     expect(screen.getByTestId("composer-status")).toHaveTextContent(hint);
     expect(input).toHaveValue("");
     expect(screen.getAllByTestId("message")).toHaveLength(messages);
@@ -280,7 +281,7 @@ describe("a thread on the mock", () => {
 
     // The retired `/new` takes the placeholder: the box does not also say a message would wait.
     await u.type(input, "/new{Enter}");
-    await waitFor(() => expect(input).toHaveAttribute("placeholder", hint));
+    await waitFor(() => expect(input).toHaveAttribute("placeholder", "New chat, or /clear to reset."));
     expect(screen.getByTestId("composer-status")).toHaveTextContent(hint);
     expect(await stopButton()).toBeInTheDocument();
     // No status is a line under the box any more.
