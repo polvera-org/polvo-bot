@@ -31,7 +31,22 @@ What goes where on the server:
 | `/run/sandcrab-server/` | root, 0755 (systemd) | The socket `server.sock`, `0660 root:60999` (polvo's gid); kept across restarts |
 | `/srv/sandcrab-scratch/` | 60999:60999, 0711 | The first mount root, where the self-test writes; polvo's uid makes folders in it |
 | `/var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,harness-state,runs,untrusted}` | polvo's (60999), made by polvo's entrypoint | Phase 2: read-write mount roots. Never `/var/lib/polvo` itself: it holds the database and the keys |
-| `/opt/polvo-harness/` | polvo's | Phase 2: read-only mount root, the harness CLIs |
+| `/opt/polvo-harness/` | polvo's | Phase 2: read-only mount root, the harness CLIs and, under `POLVO_ISOLATION=sandcrab`, the page toolchain in `polvo-site/<build id>/` (below) |
+
+## The page toolchain in a sandbox
+
+A sandbox is a container of `polvo-isolation:base`, which has node, npm, pnpm and git at the same
+paths as polvo's own image but not the app, so not the site-kit agents build pages with. With
+`POLVO_ISOLATION=sandcrab`, polvo copies the image's self-contained kit (`/opt/polvo/site-kit`) to
+`/opt/polvo-harness/polvo-site/<build id>/` at start, and a run's `PATH` starts with
+`/opt/polvo-harness/polvo-site/<build id>/bin`. The harness root is already a read-only mount root
+and is mounted whole into every sandbox, so nothing changes on the server: no new mount root, no
+change to `server.toml` or the template. Folders are 0755 and files 0644 or 0755, owned by polvo.
+Only the current build is kept.
+
+At start polvo also runs `polvo-site --help` in a sandbox, as the first uid of its agent pool. Its
+result is a line under `Sandcrab:` in `polvo verify`; a failure makes `verify` exit 1 and names
+what is missing. Details: [docs/pages.md](../../docs/pages.md#where-polvo-site-comes-from).
 
 ## Before you start
 

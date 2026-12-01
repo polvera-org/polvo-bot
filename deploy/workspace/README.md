@@ -59,6 +59,12 @@ everyone else. No harness CLI is in the image: they are installed at run time, a
 `/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them); see
 [Harness CLIs](#harness-clis-install-then-sign-in).
 
+`/opt/polvo/site-kit` holds the page toolchain for Sandcrab runs: `kit/`, `@polvo/site-kit` with
+its production dependencies as `pnpm deploy` lays it out (made in the `prod` stage, which also
+scaffolds and builds a page with it, so a broken kit fails the image build), and `build-id`, a
+hash of that tree. Only `POLVO_ISOLATION=sandcrab` uses it: the API copies it to
+`/opt/polvo-harness/polvo-site/<build id>/` at start ([docs/pages.md](../../docs/pages.md#where-polvo-site-comes-from)).
+
 The agent's computer has its own folder, `/opt/polvo/agent`, root-owned, read and execute only for
 every run user: the GitHub CLI pinned by version and sha256 per architecture (`GH_VERSION`,
 `GH_SHA256_AMD64`, `GH_SHA256_ARM64` in the Dockerfile) at `libexec/gh`, and from
@@ -771,6 +777,7 @@ docker compose up -d --wait
 docker compose logs workspace | grep 'sandcrab: harness runs start in Sandcrab sandboxes'
 docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
 #    ... Sandcrab: reachable, self-test passed (...)
+#          pass  polvo-site in a sandbox: it runs, so agents can build pages.
 ```
 
 Then each harness run starts in a sandbox of its own, and Settings › About says so. What a
@@ -787,6 +794,11 @@ sandbox holds and what it does not wall off: [docs/security.md](../../docs/secur
   went away …"); the next run works. Stop polvo's runs first, or pick a time with none.
 - **A polvo restart** destroys its own sandboxes; the chat shows "The app restarted while this
   run was active".
+- **Pages.** At start polvo copies the page toolchain into `/opt/polvo-harness/polvo-site/` and
+  tries `polvo-site` in a sandbox. When that fails, the API starts anyway, its log has
+  `sandcrab: polvo-site cannot run in a sandbox`, and `polvo verify` fails with the reason
+  ([docs/pages.md](../../docs/pages.md#where-polvo-site-comes-from)). An image built before the
+  toolchain was added has none: rebuild it.
 
 ### Settings Compose reads
 

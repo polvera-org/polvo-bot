@@ -19,6 +19,28 @@ Agents can build small static websites. Nothing goes live without your OK.
    and makes that version live in one step. The Publish button in the app goes through the same
    approval.
 
+## Where `polvo-site` comes from
+
+The agent finds `polvo-site` first on its `PATH`; nothing is installed in its checkout, and the
+toolchain is read-only to it. Where the command lives depends on the isolation
+(`harnessBuildPath` in `apps/api/src/compose/build-path.ts`):
+
+- **`users`** (and `none`): a small wrapper at `<data dir>/tools/polvo-site/bin/polvo-site`, written
+  at every start, runs the site-kit inside the app (`/opt/polvo/current` in the workspace image).
+- **`sandcrab`**: a run's sandbox has the image's `base` stage only, without the app, and mounts
+  only polvo's data folders and the harness root. So the image carries a self-contained copy of
+  the kit, `/opt/polvo/site-kit/kit` (`pnpm deploy` output with `@polvo/ui`, `@polvo/character`,
+  react and vite inside it), and at start the API copies it to
+  `/opt/polvo-harness/polvo-site/<build id>/kit`, with the wrapper in
+  `/opt/polvo-harness/polvo-site/<build id>/bin` (`apps/api/src/compose/site-kit-export.ts`). The
+  harness root is mounted read-only into every sandbox at the same path. A build already there is
+  kept; older builds are removed. Then the API runs `polvo-site --help` in a sandbox as the first
+  agent pool uid. If that fails (no export in the image, a missing file, a sandbox that cannot run
+  it), the log has an error and `polvo verify` fails with a line that says why:
+  `FAIL  polvo-site in a sandbox: agents cannot build pages. …`. The API still starts. The
+  development image (`--target base` with the source mounted) has no export, so under `sandcrab`
+  there agents cannot build pages.
+
 `page_list {}` lists the space's pages and their links. Unpublishing keeps every version, and an
 older version can be restored by publishing it again.
 
