@@ -55,7 +55,8 @@ describe("decide: skip", () => {
     assert.equal(s.mode, "skip");
     assert.deepEqual(s.groups, []);
     assert.equal(s.code, false);
-    for (const k of ["lint_root", "isolation", "scripts", "macos"]) assert.equal(s[k], false, k);
+    for (const k of ["lint_root", "isolation", "scripts", "macos", "image"])
+      assert.equal(s[k], false, k);
   });
 
   test("agent instructions, packs and issue templates are documentation", () => {
@@ -139,6 +140,45 @@ describe("decide: changed packages only", () => {
     ])
       assert.equal(run([f]).isolation, true, f);
     assert.equal(run(["packages/acp/src/bridge.ts"]).isolation, false);
+  });
+
+  test("what the app image is built from turns the image build on", () => {
+    for (const f of [
+      "deploy/workspace/Dockerfile",
+      "deploy/workspace/entrypoint.sh",
+      "packages/site-kit/bin/polvo-site.mjs",
+      "packages/site-kit/template/src/pages/Home.tsx",
+      "packages/site-kit/README.md",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "package.json",
+      ".dockerignore",
+      ".github/workflows/ci.yml",
+      // The kit's workspace dependencies: `pnpm deploy --prod` lays out their production output,
+      // and the smoke step builds a page from it. Their manifests, sources and assets.
+      "packages/ui/package.json",
+      "packages/character/package.json",
+      "packages/base/package.json",
+      "packages/ui/src/index.ts",
+      "packages/character/src/index.ts",
+      "packages/character/assets/dither-mesh.json",
+      "packages/base/src/index.ts",
+    ])
+      assert.equal(run([f]).image, true, f);
+    for (const f of [
+      "apps/api/src/compose/site-kit-export.ts",
+      "apps/web/src/App.tsx",
+      "apps/www/package.json",
+      "packages/engine/package.json",
+      "apps/api/package.json",
+      "deploy/agent/bin/gh",
+      ".github/workflows/image.yml",
+      "scripts/ci-scope.mjs",
+      "turbo.json",
+    ])
+      assert.equal(run([f]).image, false, f);
+    // With other changes alongside: still on.
+    assert.equal(run(["apps/web/src/App.tsx", "pnpm-lock.yaml"]).image, true);
   });
 
   test("an isolation path is a folder (everything under it) or one file (only itself)", () => {
@@ -238,6 +278,12 @@ describe("decide: changed packages only", () => {
     const full = groupsFor([], { full: true });
     assert.equal(full.find((g) => g.id === "rest").serial, "--filter=@polvo/plugin-cursor");
     assert.equal(full.find((g) => g.id === "frontend").serial, "--filter=@polvo/web");
+  });
+
+  test("full mode builds the image too", () => {
+    const s = scope({ event: "workflow_dispatch" }, {});
+    assert.equal(s.mode, "full");
+    assert.equal(s.image, true);
   });
 
   test("full mode needs no package list: the rest group excludes the named ones", () => {
@@ -409,6 +455,8 @@ describe("inputs and outputs", () => {
       ["frontend"],
     );
     assert.equal(out.macos, "false");
+    assert.equal(out.image, "false");
+    assert.equal(outputLines(run(["deploy/workspace/Dockerfile"])).includes("image=true\n"), true);
     assert.ok(Array.isArray(JSON.parse(out.reasons)));
   });
 });

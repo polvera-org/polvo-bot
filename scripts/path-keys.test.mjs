@@ -55,6 +55,7 @@ function lists(over = {}) {
     notTests: ["apps/web/test/gen/"],
     crossPaths: ["docs/design/"],
     isolation: ["packages/engine/src/runs/", "scripts/test-isolation.mjs"],
+    image: ["packages/db/", "apps/web/src/app.tsx"],
     eslint: [
       { ignores: ["**/dist/**", "docs/design/**"] },
       { files: ["**/*.ts"] },
@@ -157,12 +158,13 @@ describe("the guard", () => {
     assert.match(bad[0].source, /SUITES/);
   });
 
-  test("a dead NOT_TESTS, CROSS_PATHS or ISOLATION_PATHS entry fails", () => {
+  test("a dead NOT_TESTS, CROSS_PATHS, ISOLATION_PATHS or IMAGE_PATHS entry fails", () => {
     const bad = check({
       notTests: ["apps/web/test/gen2/"],
       crossPaths: ["docs/designs/"],
       // A file entry matches only itself, not as a prefix.
       isolation: ["packages/engine/src/run/", "scripts/test-isolation"],
+      image: ["packages/sitekit/", ".dockerignor"],
     });
     assert.deepEqual(
       bad.map((b) => `${b.source.split(" ")[0]} ${b.key}`),
@@ -171,6 +173,8 @@ describe("the guard", () => {
         "CROSS_PATHS docs/designs/",
         "ISOLATION_PATHS packages/engine/src/run/",
         "ISOLATION_PATHS scripts/test-isolation",
+        "IMAGE_PATHS packages/sitekit/",
+        "IMAGE_PATHS .dockerignor",
       ],
     );
   });
@@ -248,7 +252,15 @@ describe("the files", () => {
     const files = listFiles(repo).sort();
     assert.deepEqual(files, [".gitignore", "a/kept.ts", "a/new.ts"]);
     // A broken key in this fixture fails the guard; the same key fixed passes.
-    const none = { serial: {}, suites: [], notTests: [], crossPaths: [], eslint: [], turbo: [] };
+    const none = {
+      serial: {},
+      suites: [],
+      notTests: [],
+      crossPaths: [],
+      image: [],
+      eslint: [],
+      turbo: [],
+    };
     const run = (p) => dead(collect(lists({ ...none, isolation: [p], pinned: [] })), files, read);
     assert.deepEqual(run("a/gone.ts").map((b) => b.key), ["a/gone.ts"]);
     assert.deepEqual(run("a/kept.ts"), []);
@@ -283,7 +295,15 @@ describe("this repository", () => {
   test("its lists are read where they live", async () => {
     const keys = collect(await repoLists(ROOT));
     const sources = new Set(keys.map((k) => k.source.split(" ")[0]));
-    for (const s of ["SERIAL", "SUITES", "NOT_TESTS", "CROSS_PATHS", "ISOLATION_PATHS", "PINNED"])
+    for (const s of [
+      "SERIAL",
+      "SUITES",
+      "NOT_TESTS",
+      "CROSS_PATHS",
+      "ISOLATION_PATHS",
+      "IMAGE_PATHS",
+      "PINNED",
+    ])
       assert.ok(sources.has(s), s);
     assert.ok(keys.some((k) => k.source === "eslint.config.js files"));
     assert.ok(keys.some((k) => k.source === "turbo.json inputs"));
