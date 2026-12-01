@@ -253,7 +253,9 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   so while sending is locked the Send button, which is off, carries the reason as its title.
 - **Under the field** stand only the two things that are more than a sentence: the recording's
   line (it has buttons) and a held message (it shows the message's words). While a message is
-  held the placeholder stays "Message Polvo".
+  held the placeholder stays "Message Polvo", unless a recording is being written out (the
+  microphone is free again once the call is over): then it says so, and aloud, as it would
+  otherwise.
 - **The slash list** opens on top inside the field, which takes the rounded rectangle while it is
   open. A long name in the placeholder is cut with an ellipsis.
 

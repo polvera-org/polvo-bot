@@ -36,10 +36,12 @@ export const workingWords = (agentName: string) =>
  * placeholder, never as a line under it. A new one is a new line in this function. The first that
  * applies wins, so the box says one thing at a time: why sending is locked, then what replaced
  * `/new`, then a recording being written out, then the agent working. A held message has a line
- * of its own under the box (it shows the message's words), and the box adds nothing to it.
+ * of its own under the box (it shows the message's words), and the box adds nothing to it but a
+ * recording being written out: the microphone is free again once the call is over, so the owner
+ * can dictate while the message waits.
  */
 export function composerStatus(state: ComposerState): ComposerStatus | null {
-  if (state.holding) return null;
+  if (state.holding) return state.writingOut ? { words: WRITING_OUT, announced: true } : null;
   if (state.locked) return { words: state.locked, announced: true };
   if (state.newHint) return { words: NEW_HINT, announced: true };
   if (state.writingOut) return { words: WRITING_OUT, announced: true };

@@ -54,8 +54,16 @@ describe("the message box's one sentence of status", () => {
   });
 
   it("adds nothing to a held message, which has its own line under the box", () => {
-    expect(composerStatus({ ...all, holding: true })).toBeNull();
-    expect(composerPlaceholder({ ...all, holding: true })).toBe("Message Polvo");
+    expect(composerStatus({ ...all, writingOut: false, holding: true })).toBeNull();
+    expect(composerPlaceholder({ ...all, writingOut: false, holding: true })).toBe("Message Polvo");
+  });
+
+  it("but a recording written out while a message is held still says so, aloud", () => {
+    expect(composerStatus({ ...all, holding: true })).toEqual({
+      words: WRITING_OUT,
+      announced: true,
+    });
+    expect(composerPlaceholder({ ...quiet, writingOut: true, holding: true })).toBe(WRITING_OUT);
   });
 
   it("is read out when it appears, except that the agent works, which never was", () => {
