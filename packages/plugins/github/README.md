@@ -44,7 +44,9 @@ Folders, not a setting here
   most `catchUp` PRs per tick. A head whose review was skipped for a reason that passes by itself
   (`REVIEW_RETRIES` in `src/trigger.ts`: `daily_cap` and `budget` after the next local midnight,
   `paused` at once) fires again under `<repo>#<n>@<sha>:again:<skip row id>:<day>`: once per skip
-  and day, and only while that skip is the head's newest review. It skips polvo's own heads: `polvo/fix-*` branches (and the older
+  and day, and only while that skip is the head's newest review. Pull requests from forks fire
+  only where the trigger's `forks` is `review`; the default, `skip`, also holds for a trigger saved
+  before the setting existed (the config is parsed with its defaults when it is armed). It skips polvo's own heads: `polvo/fix-*` branches (and the older
   `agent/fix-*`), or a commit
   written by the bot's account **and** carrying this install's HMAC mark in its `Polvo-Run:`
   trailer (`src/mark.ts`; the key is `POLVO_GITHUB_MARK_KEY`, which the host derives from
@@ -60,6 +62,14 @@ Folders, not a setting here
   without checks in development mode; never for forks), `github.sync` (updates a branch that is
   behind its base, or resolves merge conflicts in a checked merge commit; ports `synced`,
   `not_synced`), `github.comment`, `github.label`, `github.list_prs`.
+- **Input from outside the repository** (#116): the review prompt carries only comments by the
+  pull request's author, the token's own account, and accounts whose `author_association` is
+  `OWNER`, `MEMBER` or `COLLABORATOR` (`discussionOf` in `src/review.ts`, `isInsider` in
+  `src/common.ts`). With "Who may answer" empty, an answer in a question thread reads only such
+  comments, and a resolver whose own comment says otherwise does not answer (`answerOf` in
+  `src/questions.ts`). A fork's review counts against `forkReviewsPerDay` (default 3,
+  `gh_daily.fork_reviews`), never `reviewsPerDay`. A review's read checkout holds no symbolic
+  link (`core.symlinks=false`, `packages/workspaces/src/pinned-checkouts.ts`).
 - **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.
 - **Bundle:** three automations ("Review new PRs", "Review and fix PRs" and "Review and fix
   issues"), with `{ "$param": … }` slots filled from `githubAutomationParams`. They run Wren

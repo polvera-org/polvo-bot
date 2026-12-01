@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### GitHub: input from outside the repository is not the owner's (#116)
+
+- **Comments in a review**: Wren reads only comments by the pull request's author, the bot
+  account, and accounts GitHub labels `OWNER`, `MEMBER` or `COLLABORATOR`. A stranger's comment
+  no longer reaches the review, so it cannot steer a finding a fix then acts on.
+- **Who may answer, left empty**, no longer means anyone: only the repository's owners, members
+  and collaborators can answer polvo's questions, and only their comments in the thread are read.
+  A listed set of accounts works as before.
+- **Pull requests from forks are skipped by default.** The trigger has a new setting, **Pull
+  requests from forks**: *Skip* or *Review*. Reviewed forks count against a daily limit of their
+  own (3 by default, `forkReviewsPerDay` on the review step), never the owner's reviews a day; at
+  that limit they are skipped quietly. Automations already installed skip forks with no edit.
+  Database: `gh_daily.fork_reviews` (tenant 0031, space 0007).
+- **No symbolic links in a review's folder**: each link a pull request adds is checked out as a
+  small file holding its target; the diff still shows the link.
+
 ### Redaction: polvo's own settings are not secrets
 
 - **The word "container" is no longer masked** in the workspace container, and `page_deploy`

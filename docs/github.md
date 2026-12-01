@@ -136,7 +136,9 @@ box. Each repository has two switches, both off at first:
   - the bot can only read the repository, so it cannot push a fix branch;
   - the token has Contents read-only.
 
-Pull requests from forks always get a review only, whatever the switch says.
+Pull requests from forks are not reviewed unless you ask for it (see
+[Input from outside the repository](#input-from-outside-the-repository)), and never fixed,
+whatever the switch says.
 
 When Auto review is on, two more things appear:
 
@@ -182,6 +184,10 @@ space's time zone. Under the switches the row says, for example, "Today: 6 of 20
 There are also limits per pull request, set inside the automation (see
 [Automations](#it-is-all-automations)): at most 10 reviews of one pull request, over all its
 commits, and at most 3 fix pull requests into one pull request.
+
+Reviews of pull requests from forks, when you turn them on, have a daily limit of their own:
+3 by default, at most 100, set on the *Review* step as "Reviews a day of pull requests from
+forks". They never use the reviews a day above.
 
 ### Pause
 
@@ -675,7 +681,12 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
   to GitHub. It is never in an agent's environment, folder or prompt, and it is only ever sent to
   GitHub. A computer run, which the owner starts, gets it lent per command (see
   [above](#the-agents-computer-real-git-and-gh)).
-- **Forks** are reviewed only. They are never fixed, and their code never runs.
+- **Forks** are skipped unless you ask for their reviews, and then reviewed only. They are never
+  fixed, and their code never runs.
+- **Links in a pull request** are not followed. In a review's folder a symbolic link is a small
+  file holding where it points, so it cannot lead out of the folder; the diff still shows it as a
+  link.
+- **People outside the repository** cannot steer a review or answer a question (below).
 - **The loop guard.** Polvo skips its own work, so it never reviews its own fix. A commit counts
   as Polvo's only when it was written by the bot account *and* carries a mark that only your
   install can make. A `Polvo-Run:` line typed by someone else does not skip a review, and
@@ -690,6 +701,33 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
 GitHub screen says so: "Development mode: reviews are confined by tool rules only." The rules
 above still hold, because Wren starts no program. The full picture is in
 [Security notes](security.md).
+
+### Input from outside the repository
+
+On a public repository anyone can open a pull request or comment on one. Polvo tells their words
+apart by GitHub's own label for each comment's writer (`author_association`): the repository's
+owner, a member of its organisation, or a collaborator is inside the repository; anyone else is
+outside it.
+
+- **Comments in a review.** Wren reads the comments of the pull request's author, of the bot
+  account, and of people inside the repository. Other comments are left out, so a stranger's
+  comment cannot change what Wren finds or what a fix then does.
+- **Answers to Polvo's questions.** With **Who may answer** empty, only people inside the
+  repository can answer: only their comments in the thread are read, and a resolve by someone
+  whose own comment there says they are outside does not count. With accounts listed, only those
+  accounts count, as before.
+- **Pull requests from forks.** The trigger of every GitHub automation has a setting **Pull
+  requests from forks**: *Skip* (the default) or *Review*. Skipped forks get nothing, not even a
+  comment. Reviewed forks count against their own daily limit (3 by default), never yours, and at
+  that limit they are skipped quietly until the next day. A fork is never fixed, synced or asked a
+  question in a thread, either way. To review forks, open the automation, set **Pull requests from
+  forks** on its trigger step (an advanced setting) to *Review*, and save. An edited managed
+  automation shows as a custom automation on the repository's row.
+- **Symbolic links.** A review's folder has none: each link the pull request adds is a small file
+  holding its target, and the diff shows the link, so Wren can point it out.
+
+An automation installed before this change works this way without an edit: a trigger saved without
+the fork setting skips forks.
 
 ## In the server log
 
