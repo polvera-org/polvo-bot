@@ -29,8 +29,19 @@ const realDir = (p: string): string => {
  * `@polvo/character`, which it imports) and pnpm's package store. The Claude plugin puts these
  * first on every run's PATH and makes them readable inside its sandbox, so an agent can build a
  * page with nothing installed in its folder.
+ *
+ * `sandcrab` (POLVO_ISOLATION=sandcrab): a run executes in a sandbox of the image's `base` stage,
+ * where the app tree and the data folder's `tools/` do not exist. `polvo-site` is then the
+ * wrapper of the kit exported to the harness root (`exportSiteKit`), mounted read-only into every
+ * sandbox at the same path; its folder holds the kit too, so nothing else is added. Null: no
+ * export (the start reports why), so no `polvo-site`. node, pnpm/npm and git stay as found here:
+ * `base` installs them, and this image is built on it, so their folders are the same there.
  */
-export function harnessBuildPath(config: Pick<ApiConfig, "harness" | "hostEnv">, dataDir: string): string[] {
+export function harnessBuildPath(
+  config: Pick<ApiConfig, "harness" | "hostEnv">,
+  dataDir: string,
+  sandcrab?: { siteKitBin: string | null },
+): string[] {
   const base = config.harness.buildPath ?? [
     path.dirname(process.execPath),
     ...["pnpm", "npm", "git"].flatMap((b) => {
@@ -38,6 +49,7 @@ export function harnessBuildPath(config: Pick<ApiConfig, "harness" | "hostEnv">,
       return found ? [path.dirname(found)] : [];
     }),
   ];
+  if (sandcrab) return [...new Set([...(sandcrab.siteKitBin ? [sandcrab.siteKitBin] : []), ...base])];
   const kit = siteKitPaths(dataDir);
   return [...new Set([...(kit ? [kit.wrapperBin] : []), ...base, ...(kit ? kit.readable : [])])];
 }

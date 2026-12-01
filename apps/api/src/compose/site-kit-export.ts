@@ -1,0 +1,123 @@
+// The page toolchain of a Sandcrab run (issue #84). A run's sandbox is a container of the image's
+// `base` stage: it has node, but not the app tree where `@polvo/site-kit` lives, and it mounts
+// only folders below the server's mount roots. The harness root is one of them, mounted whole and
+// read-only into every sandbox at the same path. So at start, with POLVO_ISOLATION=sandcrab, the
+// image's self-contained copy of the kit (`pnpm deploy` output, made by deploy/workspace/Dockerfile)
+// is copied there, once per build, with a `polvo-site` wrapper beside it:
+//
+//   <harness root>/polvo-site/<build id>/bin/polvo-site   the wrapper, first on a run's PATH
+//   <harness root>/polvo-site/<build id>/kit/             the kit with its node_modules
+//
+// Written in a temporary folder beside it and renamed into place, so a build folder is whole or
+// absent. Folders 0755 and files 0644 or 0755, set explicitly (the API runs with umask 0007): a
+// run user is outside polvo's group, reads and runs, and cannot change a byte. Program files with
+// no secret. Only the current build is kept: an older one served runs of an earlier process,
+// whose sandboxes are destroyed at start.
+import { randomBytes } from "node:crypto";
+import { chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import { exists, isErrno } from "@polvo/base/node";
+
+/** Where the image keeps the export (deploy/workspace/Dockerfile, `prod` stage): `build-id` and `kit/`. */
+export const SITE_KIT_IMAGE_DIR = "/opt/polvo/site-kit";
+
+export interface SiteKitExport {
+  /** `<harness root>/polvo-site/<build id>`. */
+  dir: string;
+  /** The wrapper's folder: what a run's PATH starts with. */
+  bin: string;
+  buildId: string;
+  /** False when this build was there already. */
+  copied: boolean;
+}
+
+const BUILD_ID = /^[0-9a-f]{8,64}$/;
+
+/** `p` is `root` or inside it. */
+const inside = (root: string, p: string) => p === root || p.startsWith(`${root}${path.sep}`);
+
+/**
+ * Makes `dir` readable and runnable by everyone and writable by its owner only (folders 0755,
+ * files 0755 when their owner may run them, else 0644), and throws for a symbolic link whose
+ * target is absolute or leaves `root`: in a sandbox only the harness root exists, so such a link
+ * would dangle there.
+ */
+async function openUp(dir: string, root: string): Promise<void> {
+  await chmod(dir, 0o755);
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isSymbolicLink()) {
+      const target = await readlink(p);
+      if (path.isAbsolute(target) || !inside(root, path.resolve(dir, target)))
+        throw new Error(`${path.relative(root, p)} links to ${target}, outside the exported kit; a sandbox would not find it`);
+    } else if (e.isDirectory()) await openUp(p, root);
+    else if (e.isFile()) await chmod(p, (await lstat(p)).mode & 0o100 ? 0o755 : 0o644);
+  }
+}
+
+const wrapperText = (node: string, dir: string) =>
+  `#!/bin/sh\nexec "${node}" "${path.join(dir, "kit", "bin", "polvo-site.mjs")}" "$@"\n`;
+
+/** Writes `bin/polvo-site` unless it already says `text`; a new one replaces the old in one rename. */
+async function writeWrapper(bin: string, text: string): Promise<void> {
+  const file = path.join(bin, "polvo-site");
+  if ((await readFile(file, "utf8").catch(() => null)) === text) return;
+  await mkdir(bin, { recursive: true, mode: 0o755 });
+  await chmod(bin, 0o755);
+  const tmp = path.join(bin, `.polvo-site-${randomBytes(4).toString("hex")}`);
+  await writeFile(tmp, text, { mode: 0o755 });
+  await chmod(tmp, 0o755);
+  await rename(tmp, file);
+}
+
+/**
+ * Puts the image's kit (`source`: `build-id` and `kit/`) under `<harnessRoot>/polvo-site/<build
+ * id>/`, unless that build is there already, and removes every other entry of `polvo-site/`.
+ * `node`: the node the wrapper runs, default this process's: the sandbox image is the `base`
+ * stage this one is built on, so it is at the same path there. Throws a sentence that names what
+ * is missing or wrong; nothing half-made is left behind.
+ */
+export async function exportSiteKit(o: { source?: string; harnessRoot: string; node?: string }): Promise<SiteKitExport> {
+  const source = o.source ?? SITE_KIT_IMAGE_DIR;
+  const node = o.node ?? process.execPath;
+  const idFile = path.join(source, "build-id");
+  let buildId: string;
+  try {
+    buildId = (await readFile(idFile, "utf8")).trim();
+  } catch (err) {
+    if (isErrno(err, "ENOENT"))
+      throw new Error(
+        `${idFile} is missing: this image has no page toolchain to export (an image built before it, or the development image)`,
+      );
+    throw err;
+  }
+  if (!BUILD_ID.test(buildId)) throw new Error(`${idFile} holds "${buildId}", not a build id`);
+  const kit = path.join(source, "kit");
+  if (!(await exists(path.join(kit, "bin", "polvo-site.mjs"))))
+    throw new Error(`${path.join(kit, "bin", "polvo-site.mjs")} is missing: the image's page toolchain is incomplete`);
+
+  const parent = path.join(o.harnessRoot, "polvo-site");
+  await mkdir(parent, { recursive: true, mode: 0o755 });
+  await chmod(parent, 0o755);
+  const dir = path.join(parent, buildId);
+  let copied = false;
+  if (!(await exists(dir))) {
+    const tmp = path.join(parent, `.tmp-${buildId}-${randomBytes(4).toString("hex")}`);
+    try {
+      await cp(kit, path.join(tmp, "kit"), { recursive: true, verbatimSymlinks: true });
+      // The wrapper names the folder's final path.
+      await writeWrapper(path.join(tmp, "bin"), wrapperText(node, dir));
+      await openUp(tmp, tmp);
+      await rename(tmp, dir);
+      copied = true;
+    } catch (err) {
+      await rm(tmp, { recursive: true, force: true });
+      // Another start put the same build there first: use it.
+      if (!(isErrno(err, "EEXIST", "ENOTEMPTY") && (await exists(dir)))) throw err;
+    }
+  }
+  await writeWrapper(path.join(dir, "bin"), wrapperText(node, dir));
+  for (const e of await readdir(parent)) if (e !== buildId) await rm(path.join(parent, e), { recursive: true, force: true });
+  return { dir, bin: path.join(dir, "bin"), buildId, copied };
+}

@@ -1,0 +1,134 @@
+// The page toolchain under POLVO_ISOLATION=sandcrab (issue #84): the image's self-contained
+// site-kit copied to the harness root, which every sandbox mounts read-only, with a `polvo-site`
+// wrapper beside it. Over temporary folders; the real export is made by deploy/workspace/Dockerfile.
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { exportSiteKit } from "../src/compose/site-kit-export.js";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const temp = (prefix: string) => {
+  const d = mkdtempSync(path.join(os.tmpdir(), prefix));
+  dirs.push(d);
+  return d;
+};
+const mode = (p: string) => lstatSync(p).mode & 0o777;
+
+/** An image's export as the Dockerfile leaves it: `build-id` and `kit/`, shut to the group only. */
+function imageExport(id = "0123456789abcdef"): string {
+  const source = temp("polvo-kit-src-");
+  const kit = path.join(source, "kit");
+  mkdirSync(path.join(kit, "bin"), { recursive: true });
+  mkdirSync(path.join(kit, "dist"), { recursive: true });
+  mkdirSync(path.join(kit, "node_modules", ".pnpm", "vite@7", "node_modules", "vite"), { recursive: true });
+  writeFileSync(path.join(kit, "package.json"), `{ "type": "module" }\n`);
+  writeFileSync(path.join(kit, "bin", "polvo-site.mjs"), `import { usage } from "../dist/cli.js";\nconsole.log(usage, process.argv.slice(2).join(" "));\n`);
+  writeFileSync(path.join(kit, "dist", "cli.js"), `export const usage = "polvo-site: usage";\n`);
+  writeFileSync(path.join(kit, "node_modules", ".pnpm", "vite@7", "node_modules", "vite", "index.js"), "export {};\n");
+  // pnpm's layout: a relative link inside the tree.
+  symlinkSync(path.join(".pnpm", "vite@7", "node_modules", "vite"), path.join(kit, "node_modules", "vite"));
+  writeFileSync(path.join(source, "build-id"), `${id}\n`);
+  // As a tight umask could leave it: nothing for others.
+  chmodSync(path.join(kit, "dist", "cli.js"), 0o660);
+  chmodSync(path.join(kit, "dist"), 0o770);
+  return source;
+}
+
+describe("exportSiteKit", () => {
+  it("copies the kit under <harness root>/polvo-site/<build id>/ with a polvo-site wrapper that runs it", async () => {
+    const source = imageExport();
+    const harnessRoot = temp("polvo-harness-");
+    const out = await exportSiteKit({ source, harnessRoot });
+
+    const dir = path.join(harnessRoot, "polvo-site", "0123456789abcdef");
+    expect(out).toEqual({ dir, bin: path.join(dir, "bin"), buildId: "0123456789abcdef", copied: true });
+    expect(readdirSync(path.join(harnessRoot, "polvo-site"))).toEqual(["0123456789abcdef"]);
+    expect(readFileSync(path.join(dir, "bin", "polvo-site"), "utf8")).toBe(
+      `#!/bin/sh\nexec "${process.execPath}" "${path.join(dir, "kit", "bin", "polvo-site.mjs")}" "$@"\n`,
+    );
+    expect(execFileSync(path.join(dir, "bin", "polvo-site"), ["--help"], { encoding: "utf8" }).trim()).toBe("polvo-site: usage --help");
+    // The pnpm link is copied as the same relative link, so it resolves inside the copy.
+    expect(readlinkSync(path.join(dir, "kit", "node_modules", "vite"))).toBe(path.join(".pnpm", "vite@7", "node_modules", "vite"));
+    expect(existsSync(path.join(dir, "kit", "node_modules", "vite", "index.js"))).toBe(true);
+  });
+
+  it("leaves every file readable by a user outside polvo's group and writable by polvo only", async () => {
+    const harnessRoot = temp("polvo-harness-");
+    const { dir } = await exportSiteKit({ source: imageExport(), harnessRoot });
+    expect(mode(path.join(harnessRoot, "polvo-site"))).toBe(0o755);
+    for (const p of [dir, path.join(dir, "bin"), path.join(dir, "kit"), path.join(dir, "kit", "dist")]) expect(mode(p)).toBe(0o755);
+    expect(mode(path.join(dir, "kit", "dist", "cli.js"))).toBe(0o644);
+    expect(mode(path.join(dir, "bin", "polvo-site"))).toBe(0o755);
+  });
+
+  it("keeps a build already there, and removes older builds and unfinished copies", async () => {
+    const harnessRoot = temp("polvo-harness-");
+    const source = imageExport();
+    const first = await exportSiteKit({ source, harnessRoot });
+    writeFileSync(path.join(first.dir, "kit", "marker"), "kept");
+    mkdirSync(path.join(harnessRoot, "polvo-site", "fedcba9876543210", "kit"), { recursive: true });
+    mkdirSync(path.join(harnessRoot, "polvo-site", ".tmp-0123456789abcdef-x"), { recursive: true });
+
+    const again = await exportSiteKit({ source, harnessRoot });
+    expect(again).toEqual({ ...first, copied: false });
+    expect(readFileSync(path.join(first.dir, "kit", "marker"), "utf8")).toBe("kept");
+    expect(readdirSync(path.join(harnessRoot, "polvo-site"))).toEqual(["0123456789abcdef"]);
+  });
+
+  it("rewrites a kept build's wrapper when it names another node", async () => {
+    const harnessRoot = temp("polvo-harness-");
+    const source = imageExport();
+    const { dir } = await exportSiteKit({ source, harnessRoot, node: "/old/node" });
+    expect(readFileSync(path.join(dir, "bin", "polvo-site"), "utf8")).toContain(`exec "/old/node"`);
+    await exportSiteKit({ source, harnessRoot, node: "/usr/local/bin/node" });
+    expect(readFileSync(path.join(dir, "bin", "polvo-site"), "utf8")).toContain(`exec "/usr/local/bin/node"`);
+    expect(mode(path.join(dir, "bin", "polvo-site"))).toBe(0o755);
+    expect(readdirSync(path.join(dir, "bin"))).toEqual(["polvo-site"]);
+  });
+
+  it("refuses a kit with a link that leaves it, and leaves nothing half-made", async () => {
+    for (const target of ["/opt/polvo/current/node_modules/react", path.join("..", "..", "elsewhere")]) {
+      const source = imageExport();
+      symlinkSync(target, path.join(source, "kit", "node_modules", "react"));
+      const harnessRoot = temp("polvo-harness-");
+      await expect(exportSiteKit({ source, harnessRoot })).rejects.toThrow(
+        /node_modules\/react links to .* outside the exported kit/,
+      );
+      expect(readdirSync(path.join(harnessRoot, "polvo-site"))).toEqual([]);
+    }
+  });
+
+  it("says what is missing when the image has no export, and touches nothing", async () => {
+    const harnessRoot = temp("polvo-harness-");
+    const nowhere = path.join(temp("polvo-kit-src-"), "missing");
+    await expect(exportSiteKit({ source: nowhere, harnessRoot })).rejects.toThrow(
+      `${path.join(nowhere, "build-id")} is missing: this image has no page toolchain to export`,
+    );
+    expect(readdirSync(harnessRoot)).toEqual([]);
+  });
+
+  it("refuses a build id that is not a plain hex name", async () => {
+    const source = imageExport();
+    writeFileSync(path.join(source, "build-id"), "../escape\n");
+    await expect(exportSiteKit({ source, harnessRoot: temp("polvo-harness-") })).rejects.toThrow(/build-id holds "..\/escape"/);
+  });
+});
