@@ -252,11 +252,14 @@ export class RunLog {
     return boundSummary(summary, (s) => this.o.redactor.redact(s));
   }
 
-  /** A finish's output: a redacted tail for a terminal call, nothing for any other. */
+  /**
+   * A finish's output: a redacted tail for a terminal call, nothing for any other, nor for a call
+   * that named a sensitive file (a `Read .env` that an update called a terminal).
+   */
   private toolOutput(body: RunEventOf<"tool.finished">, tool: OpenTool): RunEventOf<"tool.finished"> {
     if (!body.output) return body;
     const { output, ...rest } = body;
-    if (tool.kind !== "terminal") return rest;
+    if (tool.kind !== "terminal" || tool.sensitive) return rest;
     const bounded = boundOutput(output.text, (s) => this.o.redactor.redact(s), output.exitCode);
     return { ...rest, output: { ...bounded, truncated: bounded.truncated || output.truncated } };
   }

@@ -165,6 +165,19 @@ describe("RunLog: diffs and sensitive edits", () => {
     expect(JSON.stringify(t.stored)).not.toContain("abc123");
   });
 
+  it("knows a file by notebook_path and filePath too", async () => {
+    const t = testLog();
+    await t.append(
+      started("t1", { name: "NotebookEdit", kind: "edit", input: { notebook_path: "/w/.aws/keys.ipynb", new_source: "TOKEN=abc123" } }),
+      started("t2", { name: "write", kind: "edit", input: { filePath: "/w/.env", content: "TOKEN=abc123" } }),
+    );
+    expect(t.of("tool.started").map((e) => e.input)).toEqual([
+      { notebook_path: "/w/.aws/keys.ipynb" },
+      { filePath: "/w/.env" },
+    ]);
+    expect(JSON.stringify(t.stored)).not.toContain("abc123");
+  });
+
   it("redacts a diff's sides whole before trimming them to the change", async () => {
     const t = testLog();
     const key = [
@@ -229,6 +242,17 @@ describe("RunLog: output on tool.finished", () => {
       null,
       null,
     ]);
+  });
+
+  it("a call that named a sensitive file keeps no output, whatever kind it becomes", async () => {
+    const t = testLog();
+    await t.append(
+      started("t1", { name: "Read", kind: "read", input: { file_path: "/work/repo/.env" } }),
+      { type: "tool.updated", toolCallId: "t1", kind: "terminal" },
+      finished("t1", { name: "Read", output: output("TOKEN=abc123") }),
+    );
+    expect(t.of("tool.finished")[0]!.output).toBeUndefined();
+    expect(JSON.stringify(t.stored)).not.toContain("abc123");
   });
 
   it("a call adopted after a restart has no kind, so its finish keeps no output", async () => {

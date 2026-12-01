@@ -24,8 +24,8 @@ export const MAX_OUTPUT_TAIL = 4_096;
 /** A cut tail starts at its first line when one begins this close to the cut. */
 export const OUTPUT_LINE_CUT = 200;
 
-/** The input keys that name the one file a call works on. */
-const PATH_KEYS = ["file_path", "path"] as const;
+/** The input keys that name the one file a call works on (`notebook_path`: NotebookEdit). */
+const PATH_KEYS = ["file_path", "path", "notebook_path", "filePath"] as const;
 
 interface TextDiff {
   path: string;
@@ -104,7 +104,7 @@ export function boundSummary(summary: string, redact: (s: string) => string): st
   return clip(redact(summary), MAX_TOOL_SUMMARY);
 }
 
-/** The one file an input names (`file_path` or `path`), or null. */
+/** The one file an input names (a key of `PATH_KEYS`), or null. */
 function inputPath(input: unknown): string | null {
   if (!isRecord(input)) return null;
   for (const k of PATH_KEYS) if (typeof input[k] === "string") return input[k];
