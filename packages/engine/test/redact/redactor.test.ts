@@ -159,6 +159,50 @@ describe("createSecretRedactor", () => {
     ).toEqual(["quoted value x", "plain-value", "spaced-value"]);
   });
 
+  it("keeps the values of known safe .env names, masks keys, passwords and URL passwords", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "polvo-redact-"));
+    try {
+      await writeFile(
+        join(dir, ".env.example"),
+        [
+          "NODE_ENV=development",
+          'export HOST="localhost"',
+          "APP_ENV='production'",
+          "LOG_LEVEL=verbose # comment",
+          "AWS_REGION=eu-west-3",
+          `API_KEY=${fake("fake-api-")}`,
+          "DB_PASSWORD=fakedbpass",
+          "DATABASE_URL=postgres://fakeuser:fakeurlpw@db.example.test/app",
+          "VITE_HOST=http://fakehostuser:fakehostpw@localhost:5173",
+          "npm_config__authToken=fakenpmtoken",
+          "",
+        ].join("\n"),
+      );
+      const r = createSecretRedactor();
+      await r.refreshDotenv(dir);
+      expect(r.redact("development localhost production verbose eu-west-3")).toBe(
+        "development localhost production verbose eu-west-3",
+      );
+      expect(r.redact(`k ${fake("fake-api-")} p fakedbpass`)).toBe(`k ${REDACTED} p ${REDACTED}`);
+      expect(r.redact("u fakeurlpw h fakehostpw t fakenpmtoken")).toBe(
+        `u ${REDACTED} h ${REDACTED} t ${REDACTED}`,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("parses safe .env names to no value, but a URL password under one still counts", () => {
+    expect(
+      parseDotenv('NODE_ENV=development\nexport PORT=808080\nTZ="America/Sao_Paulo"\nRAILS_ENV=staging'),
+    ).toEqual([]);
+    expect(parseDotenv("HOST=redis://:fakeredispw@cache.example.test:6379")).toEqual(["fakeredispw"]);
+    expect(parseDotenv("HOST_KEY=fake-host-key\nMY_HOST=fake-my-host")).toEqual([
+      "fake-host-key",
+      "fake-my-host",
+    ]);
+  });
+
   it("redactJson walks values and keys, masks sensitive keys, survives cycles and errors", () => {
     const r = createSecretRedactor({ secrets: ["fake-json-secret"] });
     const cyclic: Record<string, unknown> = { a: "fake-json-secret" };

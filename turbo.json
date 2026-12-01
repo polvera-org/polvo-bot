@@ -29,6 +29,20 @@
       "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
       "outputs": [".vitest/**"]
     },
+    "@polvo/engine#test": {
+      "dependsOn": ["^transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/deploy/workspace/entrypoint.sh",
+        "$TURBO_ROOT$/deploy/workspace/Dockerfile",
+        "$TURBO_ROOT$/deploy/workspace/compose.yaml",
+        "$TURBO_ROOT$/deploy/workspace/compose.sandcrab.yaml",
+        "$TURBO_ROOT$/deploy/workspace/compose.dev.yaml",
+        "$TURBO_ROOT$/deploy/workspace/env.example"
+      ],
+      "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
+      "outputs": [".vitest/**"]
+    },
     "@polvo/pages#test": {
       "dependsOn": ["^build"],
       "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],

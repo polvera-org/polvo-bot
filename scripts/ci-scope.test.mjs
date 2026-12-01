@@ -249,6 +249,21 @@ describe("decide: changed packages only", () => {
     const s = run(["docs/design/moodboard-a/polvo-engine.js"]);
     assert.deepEqual(s.packages, ["@polvo/ui"]);
     assert.equal(run(["docs/design/notes.md"]).packages[0], "@polvo/ui");
+    assert.equal(s.scripts, false);
+  });
+
+  test("the entrypoint counts as @polvo/engine and still runs the script and isolation tests", () => {
+    const s = run(["deploy/workspace/entrypoint.sh"]);
+    assert.deepEqual(s.packages, ["@polvo/engine"]);
+    assert.equal(s.scripts, true);
+    assert.equal(s.isolation, true);
+  });
+
+  test("the Dockerfile counts as @polvo/engine (its ENV block is read by the settings test)", () => {
+    const s = run(["deploy/workspace/Dockerfile"]);
+    assert.deepEqual(s.packages, ["@polvo/engine"]);
+    assert.equal(s.scripts, true);
+    assert.equal(s.isolation, true);
   });
 
   test("a file under packages/ that no package owns: a root change", () => {

@@ -50,9 +50,19 @@ import { SERIAL } from "./test-lanes.mjs";
 
 /**
  * Paths outside every package that a package's own tests read (its turbo `inputs`): a change there
- * counts as a change of that package. A ui test reads docs/design/.
+ * counts as a change of that package, and one that is not documentation still runs what any change
+ * outside the packages runs (scripts/polvo-nft-render.test.mjs reads the entrypoint too). A ui test
+ * reads docs/design/; the engine's redact/settings test reads polvo's settings in deploy/workspace.
  */
-export const CROSS_PATHS = { "docs/design/": "@polvo/ui" };
+export const CROSS_PATHS = {
+  "docs/design/": "@polvo/ui",
+  "deploy/workspace/entrypoint.sh": "@polvo/engine",
+  "deploy/workspace/Dockerfile": "@polvo/engine",
+  "deploy/workspace/compose.yaml": "@polvo/engine",
+  "deploy/workspace/compose.sandcrab.yaml": "@polvo/engine",
+  "deploy/workspace/compose.dev.yaml": "@polvo/engine",
+  "deploy/workspace/env.example": "@polvo/engine",
+};
 /** Agent instructions and packs: read by no build, test or lint (D5, extended). */
 const DOCS_PREFIXES = ["docs/", ".github/ISSUE_TEMPLATE/", ".claude/", ".ministack/"];
 
@@ -260,7 +270,7 @@ export function decide({ base, files, packages }) {
   }
 
   const owned = new Set(byKind.cross.map((f) => classify(f).pkg));
-  const side = [...byKind.side];
+  const side = [...byKind.side, ...byKind.cross.filter((f) => !isDocs(f))];
   const config = side.filter((f) => ROOT_CONFIG.test(f));
   let workspace;
   const ws = () => (workspace ??= typeof packages === "function" ? packages() : packages);
