@@ -85,6 +85,16 @@ describe("createSecretRedactor", () => {
     expect(r.redact(`a -----BEGIN RSA PRIVATE KEY-----\n${body}`)).toBe(`a ${REDACTED}`);
   });
 
+  it("masks a PGP private key block, also a truncated one, and leaves a public key block alone", () => {
+    const r = createSecretRedactor();
+    const body = `Version: FAKE\n\n${"FAKEPGPMATERIAL".repeat(4)}\n=FAKE`;
+    const block = `-----BEGIN PGP PRIVATE KEY BLOCK-----\n${body}\n-----END PGP PRIVATE KEY BLOCK-----`;
+    expect(r.redact(`a ${block} b`)).toBe(`a ${REDACTED} b`);
+    expect(r.redact(`a -----BEGIN PGP PRIVATE KEY BLOCK-----\n${body}`)).toBe(`a ${REDACTED}`);
+    const pub = `-----BEGIN PGP PUBLIC KEY BLOCK-----\n${body}\n-----END PGP PUBLIC KEY BLOCK-----`;
+    expect(r.redact(`a ${pub} b`)).toBe(`a ${pub} b`);
+  });
+
   it("leaves ordinary text alone", () => {
     const r = createSecretRedactor({ hostEnv: { HOME: "/home/x", LANG: "en_US.UTF-8" } });
     const text = "The run used 1200 tokens; max_tokens=4096. See https://example.com/docs?page=2";
