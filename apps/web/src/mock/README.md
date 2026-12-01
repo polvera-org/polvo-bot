@@ -75,6 +75,7 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | page, site, website, landing                           | `page`       | Builds a page (it really appears under Pages) and posts a card: preview, publish |
 | long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
 | steps, investigate, audit, thorough                    | `steps`      | Many steps (one of them fails and is retried), then a short answer            |
+| tools, terminal                                        | `tools`      | Calls as ACP reports them: a kind on each, a command that arrives after its call started, an allowed command folded into its call, a diff, output and exit codes |
 | image, picture, sketch, chart, draw                    | `image`      | A picture in the conversation                                                 |
 | computer, unattended, shell                            | `computer`   | A run that works without asking: what it may do is behind "About this run", an allowed command is a step |
 | approve, install, deploy, push, run                    | `approval`   | Steps, then an approval card. Approve or Deny picks the branch                |

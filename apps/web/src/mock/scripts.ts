@@ -6,6 +6,9 @@ import type {
   RunEvent,
   RunEventBody,
   RunState,
+  StepKind,
+  ToolDiff,
+  ToolOutput,
 } from "@polvo/shared";
 
 import type { Step } from "./player";
@@ -27,6 +30,9 @@ import type { Step } from "./player";
  *   step closed, the run ended with reason `shutdown`.
  * - `compact`: the conversation is tidied up half way and carries on.
  * - `image`: answers with a picture.
+ * - `computer`: works without asking; an allowed command is a step.
+ * - `tools`: calls as a harness over ACP reports them: a kind on each, a command that arrives after
+ *   its call started, an allowed command named by its call, diffs, output and exit codes.
  *
  * Pacing: text in 30-60ms chunks, tools 400-1200ms, from a seeded generator so a given run id
  * always plays the same.
@@ -46,6 +52,7 @@ export const SCRIPT_KINDS = [
   "compact",
   "image",
   "computer",
+  "tools",
 ] as const;
 export type ScriptKind = (typeof SCRIPT_KINDS)[number];
 
@@ -59,6 +66,7 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
   { kind: "page", words: ["page", "site", "website", "landing"] },
   { kind: "long", words: ["long", "essay", "explain", "detail"] },
   { kind: "steps", words: ["steps", "investigate", "audit", "thorough"] },
+  { kind: "tools", words: ["tools", "terminal"] },
   { kind: "image", words: ["image", "picture", "sketch", "chart", "draw"] },
   { kind: "computer", words: ["computer", "unattended", "shell"] },
   { kind: "approval", words: ["approve", "install", "deploy", "push", "run"] },
@@ -144,6 +152,16 @@ interface ToolOpts {
   /** Set to fail the call with this message. */
   error?: string;
   origin?: "harness" | "app";
+  /** What kind of work it is, as the server says it. Absent: a run stored before kinds. */
+  kind?: StepKind;
+  /** The program's own line at start; `summary` comes later, with the input (`late`). */
+  title?: string;
+  /** The input arrives after the call started, in a `tool.updated`, as over ACP. */
+  late?: boolean;
+  /** The host allowed the call without asking: this notice, naming the call, after its start. */
+  allowed?: string;
+  diff?: ToolDiff[];
+  output?: ToolOutput;
 }
 
 interface FinishOpts {
@@ -204,19 +222,42 @@ class Builder {
   tool(name: string, summary: string, o: ToolOpts = {}, into: Step[] = this.steps): void {
     const toolCallId = this.id();
     const started = this.between(150, 350);
+    const said = o.late ? {} : o.input !== undefined ? { input: o.input } : {};
     this.push(
       {
         type: "tool.started",
         toolCallId,
         name,
         origin: o.origin ?? "harness",
-        summary,
-        ...(o.input !== undefined ? { input: o.input } : {}),
+        summary: o.late ? (o.title ?? name) : summary,
+        ...said,
+        ...(o.kind ? { kind: o.kind } : {}),
+        ...(o.diff ? { diff: o.diff } : {}),
       },
       started,
       into,
     );
     let total = 0;
+    if (o.late) {
+      const d = this.between(100, 300);
+      total += d;
+      this.push(
+        {
+          type: "tool.updated",
+          toolCallId,
+          summary,
+          ...(o.input !== undefined ? { input: o.input } : {}),
+        },
+        d,
+        into,
+      );
+    }
+    if (o.allowed !== undefined)
+      this.push(
+        { type: "notice", code: "auto_approved", message: o.allowed, toolCallId },
+        40,
+        into,
+      );
     for (const message of o.progress ?? []) {
       const d = this.between(400, 900);
       total += d;
@@ -232,6 +273,7 @@ class Builder {
         ok: o.error === undefined,
         ...(o.result !== undefined ? { summary: o.result } : {}),
         ...(o.error !== undefined ? { error: o.error } : {}),
+        ...(o.output ? { output: o.output } : {}),
         durationMs: total,
       },
       d,
@@ -834,6 +876,108 @@ export function buildScript(input: ScriptInput): Script {
         "GitHub is signed in and two files changed since the last commit. Nothing was pushed.",
       );
       b.finish({ summary: "Checked the sign-in and what changed.", tokens: [4_800, 310] });
+      return { steps: b.steps };
+    }
+
+    case "tools": {
+      // As Claude over ACP reports its calls: a title at start ("Terminal"), the input after.
+      const test = "pnpm --filter web test -- dates && pnpm --filter web typecheck";
+      b.text("I'll find the date code, fix it and run the checks.");
+      b.tool("Read", "Read src/lib/dates.ts", {
+        kind: "read",
+        late: true,
+        title: "Read File",
+        input: { file_path: "src/lib/dates.ts" },
+        result: "38 lines",
+      });
+      b.tool("Grep", "grep formatDay", {
+        kind: "search",
+        input: { pattern: "formatDay", path: "src" },
+        result: "3 files",
+      });
+      b.tool("Edit", "Edit src/lib/dates.ts", {
+        kind: "edit",
+        input: { file_path: "src/lib/dates.ts" },
+        diff: [
+          {
+            path: "src/lib/dates.ts",
+            startLine: 10,
+            oldText: [
+              "",
+              "export function formatDay(iso: string): string {",
+              "  const d = new Date(iso);",
+              "  return d.toLocaleDateString();",
+              "}",
+            ].join("\n"),
+            newText: [
+              "",
+              "export function formatDay(iso: string): string {",
+              "  const d = new Date(iso);",
+              '  if (Number.isNaN(d.getTime())) return "";',
+              '  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });',
+              "}",
+            ].join("\n"),
+          },
+          { path: ".env.local", omitted: "sensitive" },
+        ],
+        result: "2 files",
+      });
+      b.text("Now the checks.");
+      b.tool("Terminal", `\`${test}\``, {
+        kind: "terminal",
+        late: true,
+        title: "Terminal",
+        input: { command: test, description: "Run the date tests and the typecheck" },
+        allowed: `Run a command: ${input.agentName} wants to run: ${test}`,
+        progress: ["Running 24 tests"],
+        result: "24 tests passed",
+        output: {
+          text: [
+            " ✓ test/dates.test.ts (6 tests) 14ms",
+            " ✓ test/footer.test.tsx (18 tests) 212ms",
+            "",
+            " Test Files  2 passed (2)",
+            "      Tests  24 passed (24)",
+            "",
+            "> web@ typecheck /work/apps/web",
+            "> tsc --noEmit",
+          ].join("\n"),
+          truncated: true,
+          exitCode: 0,
+        },
+      });
+      b.tool("Terminal", "`pnpm lint`", {
+        kind: "terminal",
+        late: true,
+        title: "Terminal",
+        input: { command: "pnpm lint" },
+        error: "Exited with code 1",
+        output: {
+          text: [
+            "src/footer.tsx",
+            "  8:10  error  'formatDate' is defined but never used  no-unused-vars",
+            "",
+            "✖ 1 problem (1 error, 0 warnings)",
+          ].join("\n"),
+          truncated: false,
+          exitCode: 1,
+        },
+      });
+      b.tool("WebFetch", "Fetch MDN toLocaleDateString", {
+        kind: "web",
+        input: {
+          url: "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toLocaleDateString",
+        },
+        result: "1 page",
+      });
+      b.text(
+        'Bad dates now show nothing instead of "Invalid Date", and the tests pass. Lint found one ' +
+          "thing to tidy, which I left for you to see.",
+      );
+      b.finish({
+        summary: "Fixed bad dates; the tests pass, lint has one finding.",
+        tokens: [9_800, 1_120],
+      });
       return { steps: b.steps };
     }
 

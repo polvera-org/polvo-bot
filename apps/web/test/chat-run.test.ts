@@ -379,6 +379,7 @@ const PROMPTS: Record<ScriptKind, string> = {
   compact: "Tidy up what we know",
   image: "Draw a chart of sales",
   computer: "Check it from your own computer",
+  tools: "Show me the tools",
 };
 
 describe("what streams is what replays", () => {
@@ -432,6 +433,14 @@ describe("what streams is what replays", () => {
         expect(live.steps).toMatchObject([{ ok: false }]);
       }
       if (kind === "compact") expect(live.parts.some((p) => p.kind === "compacted")).toBe(true);
+      if (kind === "tools") {
+        // The allowed command is folded into its call: one row per call.
+        expect(workRows(live)).toHaveLength(live.steps.length);
+        expect(workRows(live).find((s) => s.allowed)).toMatchObject({ kind: "terminal", input: { command: expect.any(String) } });
+        expect(live.steps.some((s) => s.output !== null)).toBe(true);
+        expect(live.steps.some((s) => s.diff !== null)).toBe(true);
+        expect(new Set(live.steps.map((s) => s.kind)).size).toBeGreaterThan(3);
+      }
       if (kind === "approval") expect(live.parts.find((p) => p.kind === "approval")).toMatchObject({ status: "approved" });
       if (kind === "long") expect(live.parts.filter((p) => p.kind === "text").map((p) => (p.kind === "text" ? p.text.length : 0)).reduce((a, b) => a + b, 0)).toBeGreaterThan(1500);
     },
