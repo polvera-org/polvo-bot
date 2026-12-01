@@ -200,7 +200,7 @@ describe.skipIf(!reachable)("the event log", () => {
     const stored = await t.events(runId);
     expect(JSON.stringify(stored)).not.toContain(SECRET);
     const started = stored.find((e) => e.type === "tool.started");
-    expect(started).toMatchObject({ name: "test_leaky", origin: "app" });
+    expect(started).toMatchObject({ name: "test_leaky", origin: "app", kind: "app" });
     expect(stored.some((e) => e.type === "tool.finished" && e.ok)).toBe(true);
   });
 });

@@ -185,6 +185,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       origin: "app",
       summary: title ?? name,
       input,
+      kind: "app",
     });
     let outcome: ToolOutcome;
     try {
@@ -259,6 +260,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       origin: "app",
       summary: parsed.success ? (tool.summarize?.(parsed.data) ?? tool.name) : tool.name,
       input,
+      kind: "app",
     });
     const finish = (ok: boolean, text: string, error?: string): ToolReply => {
       scope.log.append({

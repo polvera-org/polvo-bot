@@ -447,6 +447,8 @@ export function createRunPermissions(deps: {
           type: "notice",
           code: "auto_approved",
           message: `${card.action}: ${clip(card.summary, 300)}`,
+          // The call it allowed, so the app shows it on that call's row.
+          ...(request.toolCallId ? { toolCallId: request.toolCallId } : {}),
         });
       } catch (err) {
         log.error({ err }, "auto-approval notice failed");
