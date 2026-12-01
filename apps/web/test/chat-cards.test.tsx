@@ -22,6 +22,9 @@ import { renderApp } from "./helpers";
 /** The chat's own controls: at the end of the shell's top bar on a wide screen. */
 const bar = () => within(document.querySelector<HTMLElement>(".shell-bar__context")!);
 
+/** The message box's placeholder while the agent works. */
+const WAITS = /is working\. What you send now waits its turn\./;
+
 /** The message box's edged field: `data-expanded` on it is the two-row form. */
 const field = () => document.querySelector<HTMLElement>(".composer__field")!;
 
@@ -193,10 +196,9 @@ describe("the composer", () => {
     expect(stop).toBe(last());
     expect(stop).toHaveClass("polvo-icon-button", "composer__control", "polvo-button--danger");
     expect(mic.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The line that says a message will wait is under the box, not in it.
-    const hint = screen.getByText(/is working\. What you send now waits its turn\./);
-    expect(screen.getByTestId("composer")).toContainElement(hint);
-    expect(field()).not.toContainElement(hint);
+    // The sentence that says a message will wait is the box's placeholder, not a line under it.
+    expect(input).toHaveAttribute("placeholder", expect.stringMatching(WAITS));
+    expect(screen.queryByText(WAITS)).toBeNull();
 
     // Blank space is nothing to send. The first letter makes it Send, in the same element, and
     // the caret stays in the box; more letters change nothing.
@@ -224,8 +226,9 @@ describe("the composer", () => {
     await u.click(stop);
     await idle();
     await waitFor(() =>
-      expect(screen.queryByText(/What you send now waits its turn/)).toBeNull(),
+      expect(input).not.toHaveAttribute("placeholder", expect.stringMatching(WAITS)),
     );
+    expect(input).toHaveAttribute("placeholder", expect.stringMatching(/^Message /));
     expect(await sendButton()).toBeDisabled();
   });
 
