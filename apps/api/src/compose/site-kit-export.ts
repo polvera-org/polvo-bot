@@ -17,7 +17,9 @@ import { randomBytes } from "node:crypto";
 import { chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { errorMessage } from "@polvo/base";
 import { exists, isErrno } from "@polvo/base/node";
+import type { Logger } from "pino";
 
 /** Where the image keeps the export (deploy/workspace/Dockerfile, `prod` stage): `build-id` and `kit/`. */
 export const SITE_KIT_IMAGE_DIR = "/opt/polvo/site-kit";
@@ -40,18 +42,18 @@ const inside = (root: string, p: string) => p === root || p.startsWith(`${root}$
 /**
  * Makes `dir` readable and runnable by everyone and writable by its owner only (folders 0755,
  * files 0755 when their owner may run them, else 0644), and throws for a symbolic link whose
- * target is absolute or leaves `root`: in a sandbox only the harness root exists, so such a link
- * would dangle there.
+ * target is absolute or leaves `kit`: in a sandbox only the harness root exists, so a link into
+ * the app tree would dangle there.
  */
-async function openUp(dir: string, root: string): Promise<void> {
+async function openUp(dir: string, kit: string): Promise<void> {
   await chmod(dir, 0o755);
   for (const e of await readdir(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isSymbolicLink()) {
       const target = await readlink(p);
-      if (path.isAbsolute(target) || !inside(root, path.resolve(dir, target)))
-        throw new Error(`${path.relative(root, p)} links to ${target}, outside the exported kit; a sandbox would not find it`);
-    } else if (e.isDirectory()) await openUp(p, root);
+      if (path.isAbsolute(target) || !inside(kit, path.resolve(dir, target)))
+        throw new Error(`${path.relative(kit, p)} links to ${target}, outside the exported kit; a sandbox would not find it`);
+    } else if (e.isDirectory()) await openUp(p, kit);
     else if (e.isFile()) await chmod(p, (await lstat(p)).mode & 0o100 ? 0o755 : 0o644);
   }
 }
@@ -62,6 +64,7 @@ const wrapperText = (node: string, dir: string) =>
 /** Writes `bin/polvo-site` unless it already says `text`; a new one replaces the old in one rename. */
 async function writeWrapper(bin: string, text: string): Promise<void> {
   const file = path.join(bin, "polvo-site");
+  // ignore: a wrapper that cannot be read is written again
   if ((await readFile(file, "utf8").catch(() => null)) === text) return;
   await mkdir(bin, { recursive: true, mode: 0o755 });
   await chmod(bin, 0o755);
@@ -108,7 +111,7 @@ export async function exportSiteKit(o: { source?: string; harnessRoot: string; n
       await cp(kit, path.join(tmp, "kit"), { recursive: true, verbatimSymlinks: true });
       // The wrapper names the folder's final path.
       await writeWrapper(path.join(tmp, "bin"), wrapperText(node, dir));
-      await openUp(tmp, tmp);
+      await openUp(tmp, path.join(tmp, "kit"));
       await rename(tmp, dir);
       copied = true;
     } catch (err) {
@@ -120,4 +123,22 @@ export async function exportSiteKit(o: { source?: string; harnessRoot: string; n
   await writeWrapper(path.join(dir, "bin"), wrapperText(node, dir));
   for (const e of await readdir(parent)) if (e !== buildId) await rm(path.join(parent, e), { recursive: true, force: true });
   return { dir, bin: path.join(dir, "bin"), buildId, copied };
+}
+
+/**
+ * `exportSiteKit` at a start under POLVO_ISOLATION=sandcrab: the wrapper's folder for the build
+ * path, or why there is none (`checkPolvoSite` in src/sandcrab.ts reports it). Never rejects.
+ */
+export async function siteKitForSandcrab(o: {
+  source?: string;
+  harnessRoot: string;
+  log: Pick<Logger, "info">;
+}): Promise<{ siteKitBin: string | null; problem: string | null }> {
+  try {
+    const kit = await exportSiteKit(o);
+    o.log.info({ dir: kit.dir, copied: kit.copied }, "sandcrab: the page toolchain is in the harness root");
+    return { siteKitBin: kit.bin, problem: null };
+  } catch (err) {
+    return { siteKitBin: null, problem: `the page toolchain could not be put in the harness root: ${errorMessage(err)}` };
+  }
 }

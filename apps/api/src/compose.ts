@@ -14,7 +14,6 @@ import path from "node:path";
 
 import { createAutomations } from "@polvo/automations";
 import type { Automations, AutomationsDeps } from "@polvo/automations";
-import { errorMessage } from "@polvo/base";
 import { catalog } from "@polvo/bundles";
 import { closeDatabase, describeDb, getMemberSpace, implicitSqliteWarning, listSpaces, migrateAll, openDatabase } from "@polvo/db";
 import type { DbConfig, OpenDatabase } from "@polvo/db";
@@ -71,7 +70,7 @@ import { harnessBuildPath } from "./compose/build-path.js";
 import { autoInstallHarnesses, createHarnessProbe, createHarnessServices } from "./compose/harness.js";
 import { dbPluginStore } from "./compose/plugin-store.js";
 import { routerHook } from "./compose/router-hook.js";
-import { exportSiteKit } from "./compose/site-kit-export.js";
+import { siteKitForSandcrab } from "./compose/site-kit-export.js";
 import { createSpaceOpener } from "./compose/spaces.js";
 import { ConfigError, createReader, engineConfigOf, harnessBins, pluginHostEnv, sidePortsFrom } from "./config.js";
 import type { ApiConfig, SidePorts } from "./config.js";
@@ -326,16 +325,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // POLVO_ISOLATION=sandcrab: a run's sandbox has neither the app tree nor the data folder's
   // tools/, so the page toolchain goes to the harness root, which every sandbox mounts, and
   // `polvo-site --help` is tried in a sandbox (issue #84). Reported (log, `polvo verify`), not gating.
-  let sandcrabKit: { siteKitBin: string | null; problem: string | null } | undefined;
-  if (sandcrab) {
-    try {
-      const kit = await exportSiteKit({ harnessRoot: HARNESS_ROOT, ...opts.siteKitExport });
-      log.info({ dir: kit.dir, copied: kit.copied }, "sandcrab: the page toolchain is in the harness root");
-      sandcrabKit = { siteKitBin: kit.bin, problem: null };
-    } catch (err) {
-      sandcrabKit = { siteKitBin: null, problem: `the page toolchain could not be put in the harness root: ${errorMessage(err)}` };
-    }
-  }
+  const sandcrabKit = sandcrab ? await siteKitForSandcrab({ harnessRoot: HARNESS_ROOT, ...opts.siteKitExport, log }) : undefined;
   const buildPath = harnessBuildPath(config, dataDir, sandcrabKit);
   if (sandcrab && sandcrabKit) await sandcrab.checkPolvoSite({ buildPath, problem: sandcrabKit.problem });
 
