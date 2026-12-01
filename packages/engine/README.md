@@ -159,9 +159,11 @@ pinoRedactHooks(redactor)                          // pino({ hooks })
 - **Literal sources**: `credentials:<spaceId>` (the store), `dotenv:<dir>`, `host-env` (the API's
   own env: master key, database password), `fixed`. Literals under 8 characters are ignored
   (6 for `.env` values). Each literal is also matched URL-encoded and JSON-escaped. In
-  `host-env`, polvo's own plain settings (`POLVO_SETTINGS` in `src/redact/sources.ts`:
-  `POLVO_WORKSPACE`, ports, pools, addresses) are never literals; a password inside one of their
-  URLs still is.
+  `host-env` and `dotenv`, polvo's own plain settings (`POLVO_SETTINGS` in
+  `src/redact/sources.ts`: `POLVO_WORKSPACE`, ports, pools, addresses) and known safe names
+  (`BENIGN_NAME` there: `NODE_ENV`, `APP_ENV`, `HOST`, `PORT`, `LOG_LEVEL`, `AWS_REGION`, …; none
+  with `KEY`, `TOKEN`, `SECRET`, `PASS`, `AUTH`, …) are never literals; a password inside one of
+  their URLs still is.
 - **Shapes**: PEM private keys (also truncated), `Authorization:` values, `Bearer …`, URL
   passwords, `password=`/`api_key:`/`client_secret` pairs, and vendor shapes (`sk-`, `ghp_`,
   `github_pat_`, `xox?-`, `xapp-`, `glpat-`, `AKIA…`, `AIza…`, `hf_`, `npm_`, JWTs). Labels stay:

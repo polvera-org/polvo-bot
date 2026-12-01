@@ -12,6 +12,10 @@
   masked, a password inside a plain URL still is, and keys, tokens and database URLs are masked
   as before. A test reads the entrypoint, the compose files and `env.example` and fails on a
   setting with no decision or a plain value that would be masked.
+- **Ordinary words in a checkout's `.env` files are no longer masked** when their name is a known
+  safe one (`NODE_ENV=development`, `HOST=localhost`, `APP_ENV=production`, ports, log levels,
+  regions; the list is `BENIGN_NAME` in the same file); keys, passwords and URL passwords in the
+  same files are masked as before.
 
 ### The chat: tool calls as rows in the turn
 

@@ -4,9 +4,30 @@ import type { Dirent } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** The system's env names whose values are never secret. polvo's own are in POLVO_SETTINGS. */
-const BENIGN_NAME =
-  /^(PATH|HOME|PWD|OLDPWD|SHELL|USER|LOGNAME|LANG|TERM|TZ|NODE_ENV|HOSTNAME|TMPDIR|EDITOR|PAGER|COLORTERM|SHLVL|LC_.*|npm_.*|TERM_.*|XPC_.*|__CF.*)$/;
+/**
+ * Env names, in the host env and in `.env` files, whose values are never secret: the system's
+ * and conventional ones that hold only a path, mode, host, port, locale, log setting or region.
+ * Exact names or tight prefixes; never a `*_URL` (it can carry a password). polvo's own names
+ * are in POLVO_SETTINGS.
+ */
+const BENIGN_NAME = new RegExp(
+  "^(" +
+    [
+      // system
+      "PATH|HOME|PWD|OLDPWD|SHELL|USER|LOGNAME|TERM|TMPDIR|EDITOR|PAGER|BROWSER|COLORTERM|SHLVL",
+      "LANG|LANGUAGE|LOCALE|TZ|LC_.*|npm_.*|TERM_.*|XPC_.*|__CF.*",
+      // mode
+      "NODE_ENV|APP_ENV|ENV|ENVIRONMENT|RAILS_ENV|RACK_ENV|FLASK_ENV|FLASK_DEBUG|MIX_ENV|GO_ENV",
+      "DJANGO_SETTINGS_MODULE|DEBUG|CI|NEXT_TELEMETRY_DISABLED|PYTHONUNBUFFERED",
+      "PYTHONDONTWRITEBYTECODE|NODE_OPTIONS|NODE_VERSION",
+      // host, port, log, region
+      "HOST|HOSTNAME|PORT|BIND|VITE_HOST|VITE_PORT|LOG_LEVEL|LOG_FORMAT",
+      "AWS_REGION|AWS_DEFAULT_REGION",
+    ].join("|") +
+    ")$",
+);
+/** A name with one of these words may hold a credential (`npm_config__authToken`), prefix or not. */
+const CREDENTIAL_WORD = /KEY|TOKEN|SECRET|PASS|AUTH(?!OR)|CREDENTIAL|PRIVATE|DSN/i;
 
 /**
  * Every env name polvo itself reads or sets (apps/api/src/config*, deploy/workspace's entrypoint,
@@ -88,7 +109,7 @@ export const POLVO_SETTINGS: Readonly<Record<string, "plain" | "secret">> = {
 };
 
 const isPlain = (name: string): boolean =>
-  BENIGN_NAME.test(name) || POLVO_SETTINGS[name] === "plain";
+  (BENIGN_NAME.test(name) && !CREDENTIAL_WORD.test(name)) || POLVO_SETTINGS[name] === "plain";
 export const MIN_ENV_VALUE = 8;
 export const MIN_FILE_VALUE = 6;
 const MIN_URL_PASSWORD = 4;
@@ -143,13 +164,17 @@ export function envSecrets(env: Readonly<Record<string, string | undefined>>): s
   return out;
 }
 
-/** Values from the `KEY=VALUE` lines of one .env file. */
+/**
+ * Values from the `KEY=VALUE` lines of one .env file: every value of at least
+ * {@link MIN_FILE_VALUE} characters not under a plain name, plus the password inside any URL value.
+ */
 export function parseDotenv(text: string): string[] {
   const out: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*(.*)$/.exec(raw);
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/.exec(raw);
     if (!m) continue;
-    let v = (m[1] ?? "").trim();
+    const name = m[1] ?? "";
+    let v = (m[2] ?? "").trim();
     const quote = v[0] === '"' || v[0] === "'" ? v[0] : null;
     if (quote) {
       const end = v.indexOf(quote, 1);
@@ -157,7 +182,7 @@ export function parseDotenv(text: string): string[] {
     } else {
       v = v.replace(/\s+#.*$/, "");
     }
-    if (v.length >= MIN_FILE_VALUE && !TRIVIAL_VALUE.test(v)) out.push(v);
+    if (!isPlain(name) && v.length >= MIN_FILE_VALUE && !TRIVIAL_VALUE.test(v)) out.push(v);
     out.push(...urlParts(v));
   }
   return out;
