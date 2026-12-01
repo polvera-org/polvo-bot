@@ -1,38 +1,47 @@
 # Image: build, test and publish the workspace image (deploy/workspace/Dockerfile, target `app`) as
-# ghcr.io/polvera-org/polvo:<version>, one manifest for linux/amd64 and linux/arm64. Design:
-# docs/plans/workspace-container.design.md 4.3 and step W9; deploy/workspace/README.md, "Published
-# images", is the reader's guide.
+# ghcr.io/polvera-org/polvo:<version>, one manifest for linux/amd64 and linux/arm64, and the
+# sandbox template image (target `base`) as ghcr.io/polvera-org/polvo-isolation:<version>,
+# linux/amd64 only (the sandboxed path is refused on arm64 for now). Design:
+# docs/plans/workspace-container.design.md 4.3 and step W9, and issue #73 (step S2);
+# deploy/workspace/README.md, "Published images", is the reader's guide.
+#
+#   version ─┬─ build (amd64, arm64) ─┬─ publish ── release
+#            └─ template ─────────────┘
 #
 # - Runs on a version tag `v<version>`, or by hand with the version, and then only from that tag
 #   (Use workflow from: v<version>); a run from a branch is refused. Never on pull requests: no PR
 #   code ever holds a token that can write packages.
-# - Every job that can write to the registry or the release (`build`, `publish`, `release`) runs in
-#   the environment `release`, so nothing is pushed, not even an untagged digest, before its rules
-#   pass. The `version` job's tag check is no gate on its own: a tag runs the workflow file of its
-#   own commit, which could drop it. The environment's protection is set by the owner in the
-#   repository's settings, not here: required reviewers, and deployments only from tags `v*`. A tag
-#   ruleset that lets only maintainers create `v*` tags belongs with it. Until those exist, anyone
-#   who can push a tag can publish.
+# - Every job that can write to the registry or the release (`build`, `template`, `publish`,
+#   `release`) runs in the environment `release`, so nothing is pushed, not even an untagged
+#   digest, before its rules pass. The `version` job's tag check is no gate on its own: a tag runs
+#   the workflow file of its own commit, which could drop it. The environment's protection is set
+#   by the owner in the repository's settings, not here: required reviewers, and deployments only
+#   from tags `v*`. A tag ruleset that lets only maintainers create `v*` tags belongs with it.
+#   Until those exist, anyone who can push a tag can publish.
 # - <version> must equal API_VERSION in apps/api/src/compose.ts (what /health and /api/about
-#   report). package.json's 0.0.0 is not a version anything reads. A version already published is
-#   refused: a tag is never moved, and there is no `latest`.
+#   report). package.json's 0.0.0 is not a version anything reads. A version already published
+#   (either image tagged <version>) is refused: a tag is never moved, and there is no `latest`.
 # - Each architecture builds on a native runner (no QEMU), pushes by digest (untagged), pulls that
 #   digest back and tests it there: the entrypoint and its firewall, the refusal of
 #   POLVO_ISOLATION=none, the whole stack healthy with POLVO_REQUIRE_ISOLATION=1, `polvo verify`,
-#   and a scan of the image's files for secrets. Only when both pass does `publish` put the
-#   version tag on a manifest list of the two. The job summary prints the digest installs pin
-#   (POLVO_IMAGE_DIGEST).
+#   and a scan of the image's files for secrets. The `template` job, alongside, builds the `base`
+#   target for amd64, pushes it by digest (untagged), pulls that digest back and checks it is the
+#   template a sandbox runs: linux/amd64 with its provenance, the polvo user and an agent pool
+#   user each run node, npm, pnpm and git, and the app is not in it. Only when all three pass does
+#   `publish` put the version tag on both: the template's digest as it is, and a manifest list of
+#   the two architectures. The job summary prints the digests installs pin (POLVO_IMAGE_DIGEST,
+#   and the sandbox template's).
 # - `release` then builds install.sh's release files with deploy/workspace/release-assets.sh
-#   (install.sh stamped with the version, that digest and the sha256 of the other files, plus
-#   SHA256SUMS), signs them with a GitHub artifact attestation (Sigstore, keyless: the only job
-#   with id-token), and attaches them and the signature bundle SHA256SUMS.sigstore.json to a DRAFT
-#   release v<version>. The owner reads it and publishes it; install.sh --source release cannot
-#   fetch a draft. install.sh checks the bundle with `gh attestation verify` against this file and
-#   the tag.
-# - Provenance (mode=max) and SBOM attestations of the image are attached by buildx. The build
-#   takes no secret argument; the only secret here is GITHUB_TOKEN.
-# - Whether the package is public is the owner's decision (design D1), made in the package's
-#   settings on GitHub. This workflow never changes it.
+#   (install.sh stamped with the version, both digests, the Sandcrab pin and the sha256 of the
+#   other files, plus SHA256SUMS), signs them with a GitHub artifact attestation (Sigstore,
+#   keyless: the only job with id-token), and attaches them and the signature bundle
+#   SHA256SUMS.sigstore.json to a DRAFT release v<version> whose notes name both images by digest.
+#   The owner reads it and publishes it; install.sh --source release cannot fetch a draft.
+#   install.sh checks the bundle with `gh attestation verify` against this file and the tag.
+# - Provenance (mode=max) and SBOM attestations of both images are attached by buildx. The builds
+#   take no secret argument; the only secret here is GITHUB_TOKEN.
+# - Whether the packages (polvo, polvo-isolation) are public is the owner's decision (design D1),
+#   made in each package's settings on GitHub. This workflow never changes it.
 # - Every action is pinned by full commit SHA.
 #
 # Why native arm64 runners rather than QEMU: the Dockerfile's compile stage already runs on the
@@ -70,6 +79,8 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/polvera-org/polvo
+  # The sandbox template (DEFAULT_SANDBOX_IMAGE in deploy/workspace/install.sh).
+  TEMPLATE: ghcr.io/polvera-org/polvo-isolation
 
 jobs:
   version:
@@ -134,10 +145,14 @@ jobs:
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
-            echo "::error::$IMAGE:$VERSION is already published. A version is never published twice; raise API_VERSION."
-            exit 1
-          fi
+          status=0
+          for ref in "$IMAGE:$VERSION" "$TEMPLATE:$VERSION"; do
+            if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
+              echo "::error::$ref is already published. A version is never published twice; raise API_VERSION."
+              status=1
+            fi
+          done
+          exit "$status"
 
   build:
     name: build ${{ matrix.arch }}
@@ -246,7 +261,11 @@ jobs:
             while [ "$1" != -- ]; do a+=("$1"); shift; done; shift
             docker "${a[@]}" "$CANDIDATE" "$@"
           }
-          probe='echo "started as $(id -un) POLVO_WORKSPACE=$POLVO_WORKSPACE"'
+          # Expanded inside the container, past the entrypoint: nothing expands here.
+          probe=$(cat <<'EOF'
+          echo "started as $(id -un) POLVO_WORKSPACE=$POLVO_WORKSPACE"
+          EOF
+          )
           failed=0
           check() { # name, want-exit (0 or nonzero), pattern, output, exit
             local ok=1
@@ -382,9 +401,132 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The sandbox template: the `base` target (the runtime without the app), linux/amd64 only. A
+  # Sandcrab sandbox runs it by digest (deploy/sandcrab/templates/polvo/sandcrab.toml), as polvo's
+  # uid or a pool uid, with its own entrypoint rather than the image's, so the smoke test runs the
+  # tools as those users and leaves the firewall entrypoint to `build`.
+  template:
+    name: template
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # It pushes (by digest), so it waits for the environment's rules like build.
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.report.outputs.digest }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CANDIDATE: polvo-template-smoke:candidate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Runner
+        run: |
+          uname -a
+          if [ "$(uname -m)" != x86_64 ]; then
+            echo "::error::the template is built natively for x86_64, but the runner is $(uname -m)"
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Pushed by digest only; publish tags it once build passed too. No layer cache.
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/workspace/Dockerfile
+          target: base
+          platforms: linux/amd64
+          labels: |
+            org.opencontainers.image.title=polvo-isolation
+            org.opencontainers.image.description=Polvo's sandbox template: the workspace runtime without the app
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.version.outputs.build }}
+          pull: true
+          no-cache: true
+          provenance: mode=max
+          sbom: true
+          outputs: type=image,name=${{ env.TEMPLATE }},push-by-digest=true,name-canonical=true,push=true
+
+      # What was pushed: one linux/amd64 image and its attestation manifest (provenance and SBOM).
+      - name: Pull the candidate back
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from the build: \"$DIGEST\""; exit 1; }
+          raw=$(docker buildx imagetools inspect --raw "$TEMPLATE@$DIGEST")
+          platforms=$(jq -r '[.manifests[]? | select(.platform.os == "linux") | "\(.platform.os)/\(.platform.architecture)"] | join(" ")' <<<"$raw")
+          attestations=$(jq '[.manifests[]? | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length' <<<"$raw")
+          echo "platforms: $platforms; attestation manifests: $attestations"
+          status=0
+          [ "$platforms" = linux/amd64 ] || { echo "::error::the pushed index lists \"$platforms\", not linux/amd64 alone"; status=1; }
+          [ "$attestations" = 1 ] || { echo "::error::$attestations attestation manifests, not 1 (provenance and SBOM)"; status=1; }
+          [ "$status" = 0 ] || exit 1
+          docker pull --platform linux/amd64 "$TEMPLATE@$DIGEST"
+          docker tag "$TEMPLATE@$DIGEST" "$CANDIDATE"
+          got=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$CANDIDATE")
+          [ "$got" = linux/amd64 ] || { echo "::error::the pulled image is $got, not linux/amd64"; exit 1; }
+          docker image inspect --format 'size {{.Size}} bytes' "$CANDIDATE"
+
+      # As a sandbox runs it: no network, the image's entrypoint replaced, as polvo (60999) and as
+      # the first agent pool user (61000), the numbers baked in the Dockerfile's `base` stage.
+      - name: Smoke, the tools
+        run: |
+          # Runs inside the container, so the heredoc is quoted: nothing expands here.
+          probe=$(cat <<'EOF'
+          set -eu
+          echo "uid $(id -u) is $(id -un)"
+          [ "$(id -un)" = "$WANT" ] || { echo "expected user $WANT" >&2; exit 1; }
+          echo "node $(node --version), npm $(npm --version), pnpm $(pnpm --version), $(git --version)"
+          if [ -e /opt/polvo/current/apps/api/dist ]; then echo "the app is in the image: not the base target" >&2; exit 1; fi
+          EOF
+          )
+          failed=0
+          for who in 60999:polvo 61000:polvo-agent-61000; do
+            uid=${who%%:*}
+            code=0
+            out=$(docker run --rm --network none --user "$uid:$uid" -e HOME=/tmp -e "WANT=${who#*:}" -w /tmp \
+              --entrypoint /bin/sh "$CANDIDATE" -c "$probe" 2>&1) || code=$?
+            if [ "$code" = 0 ]; then
+              echo "pass  uid $uid runs the tools"
+              printf '%s\n' "$out" | sed 's/^/      /'
+            else
+              echo "::error::FAIL uid $uid (exit $code)"
+              printf '%s\n' "$out" | sed 's/^/      /'
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Report
+        id: report
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "- sandbox template, linux/amd64: \`$TEMPLATE@$DIGEST\` built, tested, not tagged yet" >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: publish
-    needs: [version, build]
+    needs: [version, build, template]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Required reviewers and the v* tag rule live on this environment (repository settings).
@@ -398,6 +540,7 @@ jobs:
         shell: bash
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      SANDBOX_DIGEST: ${{ needs.template.outputs.digest }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -422,11 +565,14 @@ jobs:
             echo "::error::expected the digests of 2 architectures, got ${#digests[@]}"
             exit 1
           fi
-          # Again, right before tagging: another run may have published it meanwhile.
-          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
-            echo "::error::$IMAGE:$VERSION is already published"
-            exit 1
-          fi
+          [[ $SANDBOX_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from template: \"$SANDBOX_DIGEST\""; exit 1; }
+          # Again, right before tagging: another run may have published either meanwhile.
+          for ref in "$IMAGE:$VERSION" "$TEMPLATE:$VERSION"; do
+            if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
+              echo "::error::$ref is already published"
+              exit 1
+            fi
+          done
           refs=()
           for d in "${digests[@]}"; do refs+=("$IMAGE@sha256:$d"); done
           # The manifest list as it would be pushed, checked before anything is tagged: both
@@ -439,6 +585,14 @@ jobs:
           [ "$platforms" = "linux/amd64 linux/arm64" ] || { echo "::error::the manifest would list \"$platforms\", not linux/amd64 and linux/arm64"; status=1; }
           [ "$attestations" = 2 ] || { echo "::error::$attestations attestation manifests, not 2 (provenance and SBOM per architecture)"; status=1; }
           [ "$status" = 0 ] || exit 1
+          # The template first, under the digest its job tested: one index as the only source is
+          # tagged as it is, and the tag is read back to prove it (install.sh pins that digest).
+          docker buildx imagetools create -t "$TEMPLATE:$VERSION" "$TEMPLATE@$SANDBOX_DIGEST"
+          tagged=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$TEMPLATE:$VERSION" | jq -r .digest)
+          if [ "$tagged" != "$SANDBOX_DIGEST" ]; then
+            echo "::error::$TEMPLATE:$VERSION is $tagged, not the tested $SANDBOX_DIGEST"
+            exit 1
+          fi
           docker buildx imagetools create -t "$IMAGE:$VERSION" "${refs[@]}"
           {
             echo "PLATFORMS=$platforms"
@@ -468,13 +622,18 @@ jobs:
             echo "POLVO_IMAGE_DIGEST=$digest"
             echo '```'
             echo
-            echo "Visibility is the owner's decision (design D1), set in the package's settings on GitHub; this workflow does not change it. A private package needs \`docker login ghcr.io\` to pull."
+            echo "### Published \`$TEMPLATE:$VERSION\`"
+            echo
+            echo "- Platforms: linux/amd64"
+            echo "- Digest: \`$SANDBOX_DIGEST\` (install.sh's \`DEFAULT_SANDBOX_DIGEST\`)"
+            echo
+            echo "Visibility is the owner's decision (design D1), set in each package's settings on GitHub; this workflow does not change it. A private package needs \`docker login ghcr.io\` to pull."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # install.sh's files for `--source release`, signed, on a draft release the owner publishes.
   release:
     name: release
-    needs: [version, publish]
+    needs: [version, template, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -488,19 +647,22 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       DIGEST: ${{ needs.publish.outputs.digest }}
+      # The template's tested digest; publish tagged it and read the tag back.
+      SANDBOX_DIGEST: ${{ needs.template.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # install.sh stamped with the version, the digest just published and the sha256 of the
-      # other ten files; SHA256SUMS of all eleven.
+      # install.sh stamped with the version, both digests just published, the Sandcrab pin and the
+      # sha256 of the other fifteen files; SHA256SUMS of all sixteen.
       - name: Release files
         run: |
           [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from publish: \"$DIGEST\""; exit 1; }
-          deploy/workspace/release-assets.sh "$VERSION" "$DIGEST" "$RUNNER_TEMP/release"
+          [[ $SANDBOX_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from template: \"$SANDBOX_DIGEST\""; exit 1; }
+          deploy/workspace/release-assets.sh "$VERSION" "$DIGEST" "$SANDBOX_DIGEST" "$RUNNER_TEMP/release"
 
-      # One attestation whose subjects are the eleven files and SHA256SUMS, signed by this workflow
+      # One attestation whose subjects are the sixteen files and SHA256SUMS, signed by this workflow
       # on this tag. install.sh verifies SHA256SUMS against it (gh attestation verify --bundle).
       # While the repository is private (design D1: private until launch) GitHub offers no artifact
       # attestations on this plan, so the step is skipped and the release carries checksums only;
@@ -526,6 +688,8 @@ jobs:
           {
             echo "polvo $VERSION. Image \`$IMAGE:$VERSION@$DIGEST\` (linux/amd64, linux/arm64)."
             echo
+            echo "Sandbox template image \`$TEMPLATE:$VERSION@$SANDBOX_DIGEST\` (linux/amd64), pinned by install.sh."
+            echo
             echo "Install (deploy/workspace/README.md, Install). Read the script first, and check its signature with the GitHub CLI:"
             echo
             echo '```sh'
@@ -547,7 +711,7 @@ jobs:
           {
             echo "### Draft release v$VERSION"
             echo
-            echo "Files: $(cd "$dir" && ls | tr '\n' ' ')"
+            echo "Files: $(cd "$dir" && printf '%s ' *)"
             echo
             echo "Read it, then publish it on GitHub. install.sh --source release fetches nothing from a draft."
           } >> "$GITHUB_STEP_SUMMARY"
