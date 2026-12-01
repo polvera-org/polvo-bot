@@ -1,5 +1,5 @@
 // The GraphQL side of the GitHub client: review threads (github-autofix design §2.4), read a page
-// at a time, and the reply and resolve mutations (github-loop
+// at a time with the pull request's author, and the reply and resolve mutations (github-loop
 // design §5). The shapes GitHub answers with and the flattened `GhThread`; `api.ts` sends them.
 // Everything GitHub sends is untrusted text.
 import { z } from "zod";
@@ -28,6 +28,7 @@ export const threadsPage = z.object({
         .object({
           pullRequest: z
             .object({
+              author: actor.optional(),
               reviewThreads: z.object({
                 pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
                 nodes: z.array(thread),
@@ -60,6 +61,9 @@ export const threadResolve = z.object({
   errors: z.array(z.object({ message: z.string() })).optional(),
 });
 
+/** A GitHub account as a thread names it: numeric id (null for an actor with none) and login. */
+export type GhActor = { id: number | null; login: string };
+
 /** A review thread as the GraphQL API has it, with numeric ids flattened. Untrusted text. */
 export interface GhThread {
   id: string;
@@ -81,6 +85,7 @@ export const THREAD_PAGES = 5;
 export const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      author { login ... on User { databaseId } ... on Bot { databaseId } }
       reviewThreads(first: ${THREADS_PER_PAGE}, after: $cursor) {
         pageInfo { hasNextPage endCursor }
         nodes {

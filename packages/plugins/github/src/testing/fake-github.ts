@@ -151,7 +151,7 @@ export async function startFakeGithub(
     if (path === "/graphql" && method === "POST") {
       const m = threadMutation(state.threads, body, t.user, () => nextId++);
       if (m) return send(res, m.status, m.body, h);
-      const a = threadsAnswer(state.threads, body, (full) => !!state.repos[full]);
+      const a = threadsAnswer(state.threads, body, (full) => state.repos[full]);
       return send(res, a.status, a.body, h);
     }
     const um = /^\/users\/([^/]+)$/.exec(path);

@@ -19,12 +19,13 @@ import {
   threadResolve,
   THREADS_QUERY,
   threadsPage,
+  type GhActor,
   type GhThread,
   type ThreadList,
   type ThreadsPage,
 } from "./threads-gql.js";
 
-export type { GhThread } from "./threads-gql.js";
+export type { GhActor, GhThread } from "./threads-gql.js";
 
 export type GithubErrorKind =
   | "unauthorized"
@@ -404,11 +405,13 @@ export function createGithubApi(o: GithubApiOptions) {
       ).data,
     /**
      * A PR's review threads (GraphQL: the resolved state exists nowhere else), at most 250, each
-     * with its first 100 comments. `truncated`: more threads were left.
+     * with its first 100 comments. `truncated`: more threads were left. `author`: the PR's author,
+     * read in the same query (null: a deleted account or an actor with no id).
      */
-    async reviewThreads(fullName: string, n: number): Promise<{ threads: GhThread[]; truncated: boolean }> {
+    async reviewThreads(fullName: string, n: number): Promise<{ threads: GhThread[]; truncated: boolean; author: GhActor | null }> {
       const [owner = "", name = ""] = fullName.split("/");
       const threads: GhThread[] = [];
+      let author: GhActor | null = null;
       let cursor: string | null = null;
       const what = `the review threads of ${fullName}#${n}`;
       for (let page = 1; page <= THREAD_PAGES; page++) {
@@ -421,6 +424,7 @@ export function createGithubApi(o: GithubApiOptions) {
         if (data.errors?.length) throw new GithubError("other", `GitHub refused ${what}: ${data.errors[0]!.message.slice(0, 200)}`);
         const list: ThreadList | undefined = data.data?.repository?.pullRequest?.reviewThreads;
         if (!list) throw new GithubError("not_found", `GitHub has no ${what}.`, { status: 404 });
+        if (page === 1) author = actorOf(data.data?.repository?.pullRequest?.author);
         for (const t of list.nodes)
           threads.push({
             id: t.id,
@@ -428,10 +432,10 @@ export function createGithubApi(o: GithubApiOptions) {
             resolvedBy: actorOf(t.resolvedBy),
             comments: t.comments.nodes.map((c) => ({ id: c.databaseId ?? null, body: c.body, author: actorOf(c.author), association: c.authorAssociation ?? null })),
           });
-        if (!list.pageInfo.hasNextPage || !list.pageInfo.endCursor) return { threads, truncated: false };
+        if (!list.pageInfo.hasNextPage || !list.pageInfo.endCursor) return { threads, truncated: false, author };
         cursor = list.pageInfo.endCursor;
       }
-      return { threads, truncated: true };
+      return { threads, truncated: true, author };
     },
     /**
      * A file's text at `ref` (the default branch when absent), at most 1 MB as GitHub serves it.

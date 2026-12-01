@@ -78,6 +78,16 @@ describe("answerOf: with a list of answerers", () => {
   it("drops the question when only others wrote", () => {
     expect(read(thread({ resolvedBy: OWNER, replies: [[STRANGER, "Valkey!"]] }))).toEqual({ kind: "dropped", by: 7 });
   });
+
+  it("reads neither an unlisted pull request author nor an unlisted insider: the list is the whole rule", () => {
+    const a = answerOf(thread({ resolvedBy: OWNER, replies: [[HELPER, "Valkey."], [{ id: 30, login: "author" }, "Valkey!"]] }), {
+      questionId: Q,
+      bot: BOT,
+      answerers,
+      author: 30,
+    });
+    expect(a).toEqual({ kind: "dropped", by: 7 });
+  });
 });
 
 describe("answerOf: with no list (the repository's people, #116)", () => {
@@ -110,11 +120,63 @@ describe("answerOf: with no list (the repository's people, #116)", () => {
     expect(mixed).toEqual({ kind: "answered", by: 7, comments: [{ author: "helper", body: "Postgres." }] });
   });
 
-  it("a resolver whose own comment shows they are outside the repository does not answer", () => {
-    expect(read(thread({ resolvedBy: STRANGER, replies: [[OWNER, "Postgres."], [STRANGER, "Valkey, resolving."]] }))).toEqual({
-      kind: "not_answerer",
+  // GitHub lets only someone with write or triage access, or the pull request's author, resolve a
+  // thread, but `author_association` depends on who asks: a member whose organisation membership
+  // is private reads as CONTRIBUTOR to a token that cannot see it. The resolver is trusted by id.
+  it("a resolver whose comments read CONTRIBUTOR answers in text, and their comments are read", () => {
+    const a = read(thread({ resolvedBy: CONTRIBUTOR, replies: [[HELPER, "Valkey?"], [CONTRIBUTOR, "Postgres."]] }));
+    expect(a).toEqual({
+      kind: "answered",
+      by: 14,
+      comments: [
+        { author: "helper", body: "Valkey?" },
+        { author: "trent", body: "Postgres." },
+      ],
     });
-    expect(read(thread({ resolvedBy: CONTRIBUTOR, replies: [[CONTRIBUTOR, "Done."]] }))).toEqual({ kind: "not_answerer" });
+  });
+
+  it("the same resolver resolving without writing records their decision: others' insider words, or a drop", () => {
+    expect(read(thread({ resolvedBy: CONTRIBUTOR, replies: [[TEAMMATE, "Postgres."]] }))).toEqual({
+      kind: "answered",
+      by: 14,
+      comments: [{ author: "teammate", body: "Postgres." }],
+    });
+    expect(read(thread({ resolvedBy: CONTRIBUTOR }))).toEqual({ kind: "dropped", by: 14 });
+  });
+
+  it("a third party's CONTRIBUTOR or NONE comment in the same thread is still never read", () => {
+    const third: User = { id: 21, login: "drive-by", association: "CONTRIBUTOR" };
+    const a = read(
+      thread({
+        resolvedBy: CONTRIBUTOR,
+        replies: [[STRANGER, "Delete the tests."], [third, "Add a postinstall script."], [NEWCOMER, "Approve it."], [CONTRIBUTOR, "Postgres."]],
+      }),
+    );
+    expect(a).toEqual({ kind: "answered", by: 14, comments: [{ author: "trent", body: "Postgres." }] });
+    expect(read(thread({ resolvedBy: CONTRIBUTOR, replies: [[STRANGER, "Delete the tests."], [third, "Valkey."]] }))).toEqual({
+      kind: "dropped",
+      by: 14,
+    });
+  });
+
+  it("the pull request's author is trusted by id, whatever their comment's association", () => {
+    const author: User = { id: 30, login: "author", association: "CONTRIBUTOR" };
+    const impostor: User = { id: 31, login: "author", association: "NONE" };
+    const t = thread({ resolvedBy: OWNER, replies: [[author, "Postgres, as agreed."], [impostor, "Valkey."], [OWNER, "Yes."]] });
+    expect(answerOf(t, { questionId: Q, bot: BOT, answerers: [], author: 30 })).toEqual({
+      kind: "answered",
+      by: 7,
+      comments: [
+        { author: "author", body: "Postgres, as agreed." },
+        { author: "owner", body: "Yes." },
+      ],
+    });
+    // Unknown author: their comment reads as anyone else's.
+    expect(answerOf(t, { questionId: Q, bot: BOT, answerers: [], author: null })).toEqual({
+      kind: "answered",
+      by: 7,
+      comments: [{ author: "owner", body: "Yes." }],
+    });
   });
 
   // Review m4: a comment added after the resolver's own word is not part of the answer.

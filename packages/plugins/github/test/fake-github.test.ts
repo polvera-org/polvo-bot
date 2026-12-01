@@ -228,6 +228,8 @@ describe("fake GitHub's review threads, through the client", () => {
     gh.resolve(first.id, { id: 7, login: "Owner" });
     const read = await c.reviewThreads("acme/app", 1);
     expect(read.truncated).toBe(false);
+    // The PR's author comes in the same query, by numeric id.
+    expect(read.author).toEqual({ id: 7, login: "dev" });
     expect(read.threads).toHaveLength(62);
     expect(read.threads[0]).toEqual({
       id: first.id,

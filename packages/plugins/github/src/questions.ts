@@ -3,12 +3,13 @@
 // owner can resolve: on its line when the line is in the diff, else on its file, else on the first
 // changed file "about this pull request as a whole". The `needs-human` label is on while any
 // question is open. The trigger reads the threads (GraphQL, polling only) and records an answer
-// when a thread is resolved: by a listed answerer, or, when the list is empty, by someone inside
-// the repository. Only the comments written after the bot's question are kept: by answerers when
-// there is a list, else by the repository's owners, members and collaborators (#116); never the
-// bot's own, at most 4000 characters, as untrusted text. Resolved with no comment drops the
-// question. A thread is the bot's only when its question comment is written by the bot's account
-// (numeric id) AND carries the question's marker; the marker alone is public.
+// when a thread is resolved: by a listed answerer, or, when the list is empty, by anyone GitHub
+// lets resolve it. Only the comments written after the bot's question are kept: by answerers when
+// there is a list, else by the resolver, the PR's author and the repository's owners, members and
+// collaborators (#116); never the bot's own, at most 4000 characters, as untrusted text. Resolved
+// with no comment drops the question. A thread is the bot's only when its question comment is
+// written by the bot's account (numeric id) AND carries the question's marker; the marker alone
+// is public.
 import { sha256Hex } from "@polvo/base/node";
 import {
   getGhPr,
@@ -85,17 +86,23 @@ export function capComments(comments: AnswerComment[], max = ANSWER_MAX): Answer
 /**
  * Who answered and what (design §2.4, the owner's decision of 2026-11-20, narrowed by #116). With
  * `answerers`, only a listed user's resolve counts and only listed users' comments are read. With
- * none, the answer is the repository's people's: only comments whose `author_association` is
- * OWNER, MEMBER or COLLABORATOR are read (`isInsider`), and a resolver whose own comment in the
- * thread says they are outside the repository does not answer. A resolver who wrote nothing is
- * taken on GitHub's own gate (write or triage access, or the pull request's author; a fork's
- * pull request gets no answer loop). The comments read are those after the question up to the
- * resolve: GitHub does not say when a thread was resolved, so "up to the resolve" is up to the
- * resolver's own last comment when they wrote one (review m4): a comment someone adds after the
- * resolver's word is not part of the answer. The bot's own comments and anything before its
- * question never are.
+ * none, the answer is the repository's people's. The resolver is taken on GitHub's own gate: only
+ * someone with write or triage access, or the pull request's author, can resolve a thread (a
+ * fork's pull request gets no answer loop). The comments read are the resolver's and the pull
+ * request author's (`author`), matched by account id, and those whose `author_association` is
+ * OWNER, MEMBER or COLLABORATOR (`isInsider`). The association alone is not enough to trust the
+ * resolver: GitHub gives it as the token sees it, so a member whose organisation membership is
+ * private reads as CONTRIBUTOR to a token that cannot see the membership; listing them in "Who
+ * may answer" settles it. The comments read are those after the question up to the resolve:
+ * GitHub does not say when a thread was resolved, so "up to the resolve" is up to the resolver's
+ * own last comment when they wrote one (review m4): a comment someone adds after the resolver's
+ * word is not part of the answer. The bot's own comments and anything before its question never
+ * are.
  */
-export function answerOf(thread: GhThread, o: { questionId: string; bot: number; answerers: GithubAnswerer[] }): ThreadAnswer {
+export function answerOf(
+  thread: GhThread,
+  o: { questionId: string; bot: number; answerers: GithubAnswerer[]; author?: number | null },
+): ThreadAnswer {
   if (!thread.isResolved) return { kind: "open" };
   const listed = new Set(o.answerers.map((a) => a.id));
   const by = thread.resolvedBy?.id ?? null;
@@ -109,9 +116,12 @@ export function answerOf(thread: GhThread, o: { questionId: string; bot: number;
   if (listed.size > 0 && !byPolvo && (by === null || !listed.has(by))) return { kind: "not_answerer" };
   if (at < 0) return { kind: "not_answerer" };
   const resolversLast = listed.size === 0 && by !== null ? after.findLastIndex((c) => c.author?.id === by) : -1;
-  if (listed.size === 0 && !byPolvo && resolversLast >= 0 && !isInsider(after[resolversLast]!.association)) return { kind: "not_answerer" };
-  const counts = (c: GhThread["comments"][number]) =>
-    listed.size > 0 ? c.author?.id != null && listed.has(c.author.id) : isInsider(c.association);
+  // Trusted by id with no list: the resolver (GitHub let them resolve) and the PR's author.
+  const trusted = new Set([by, o.author ?? null].filter((id): id is number => id !== null));
+  const counts = (c: GhThread["comments"][number]) => {
+    const id = c.author?.id ?? null;
+    return listed.size > 0 ? id !== null && listed.has(id) : isInsider(c.association) || (id !== null && trusted.has(id));
+  };
   const kept = (resolversLast >= 0 ? after.slice(0, resolversLast + 1) : after)
     .filter((c) => c.author?.id !== o.bot || inApp(c))
     .filter((c) => inApp(c) || counts(c))
@@ -219,14 +229,14 @@ export async function readAnswers(s: Scope, pr: GhPr, answerers: GithubAnswerer[
   }
   const bot = await botUserId(s);
   if (bot === null) return 0;
-  const { threads } = await withApi(s, (api) => api.reviewThreads(pr.fullName, pr.number));
+  const { threads, author } = await withApi(s, (api) => api.reviewThreads(pr.fullName, pr.number));
   const now = s.deps.now();
   let changed = 0;
   for (const q of asked) {
     const thread = findThread(threads, q.id, bot);
     if (!thread) continue;
     if (q.threadId !== thread.id) await updateGhQuestion(s.space, q.id, { threadId: thread.id });
-    const a = answerOf(thread, { questionId: q.id, bot, answerers });
+    const a = answerOf(thread, { questionId: q.id, bot, answerers, author: author?.id ?? null });
     if (a.kind === "open" || a.kind === "not_answerer") continue;
     const patch =
       a.kind === "dropped"

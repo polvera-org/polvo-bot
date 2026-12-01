@@ -42,18 +42,25 @@ export interface FakeThread {
   comments: FakeThreadComment[];
 }
 
-/** A GraphQL answer for the `reviewThreads` query, or an error answer for anything else. */
+/** What `threadsAnswer` reads of a fake repository: its pull requests' authors. */
+type FakeThreadsRepo = { pulls: { number: number; user: { login: string; id: number } }[] };
+
+/**
+ * A GraphQL answer for the `reviewThreads` query, with the pull request's `author` (null for a
+ * PR the fake does not have), or an error answer for anything else. `repoOf`: the fake's repo.
+ */
 export function threadsAnswer(
   threads: FakeThread[],
   body: unknown,
-  repoExists: (fullName: string) => boolean,
+  repoOf: (fullName: string) => FakeThreadsRepo | undefined,
 ): { status: number; body: unknown } {
   const b = (body ?? {}) as { query?: unknown; variables?: Record<string, unknown> };
   const query = typeof b.query === "string" ? b.query : "";
   if (!/reviewThreads/.test(query)) return { status: 200, body: { errors: [{ message: "The fake answers reviewThreads only." }] } };
   const v = b.variables ?? {};
   const fullName = `${String(v.owner)}/${String(v.name)}`;
-  if (!repoExists(fullName))
+  const repo = repoOf(fullName);
+  if (!repo)
     return { status: 200, body: { data: { repository: null }, errors: [{ message: `Could not resolve to a Repository with the name '${fullName}'.` }] } };
   const first = Number(/reviewThreads\(first:\s*(\d+)/.exec(query)?.[1] ?? "50");
   const commentsFirst = Number(/comments\(first:\s*(\d+)/.exec(query)?.[1] ?? "100");
@@ -68,6 +75,7 @@ export function threadsAnswer(
       data: {
         repository: {
           pullRequest: {
+            author: actor(repo.pulls.find((p) => p.number === Number(v.number))?.user ?? null),
             reviewThreads: {
               pageInfo: { hasNextPage: next < all.length, endCursor: page.length ? String(next) : null },
               nodes: page.map((t) => ({
