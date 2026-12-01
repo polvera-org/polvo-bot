@@ -1,4 +1,3 @@
-import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { Button, Icon, IconButton, Popover, TypingDots } from "@polvo/ui";
@@ -138,7 +137,6 @@ export function TurnFoot({ run }: { run: RunView }) {
             {run.status === "succeeded" ? <Icon icon={CheckIcon} size={14} /> : null}
             <span className="turn-receipt__label">{done}</span>
             <span className="chat-sr">. What it took</span>
-            <Icon icon={CaretRightIcon} size={12} className="turn-receipt__caret" />
           </Button>
         ) : null}
         {done && at ? (

@@ -695,46 +695,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* the caret shows under the pointer or the keyboard, and once open; on touch always */
-.turn-receipt__caret {
-  opacity: 0;
-  transition:
-    transform var(--polvo-duration-fast) var(--polvo-ease-standard),
-    opacity var(--polvo-duration-fast) var(--polvo-ease-standard);
-}
-.turn-receipt:hover > .turn-receipt__caret,
-.turn-receipt:focus-visible > .turn-receipt__caret,
-.turn-receipt[aria-expanded="true"] > .turn-receipt__caret {
-  opacity: 1;
-}
-.turn-receipt[aria-expanded="true"] > .turn-receipt__caret {
-  transform: rotate(90deg);
-}
-@media (hover: none) {
-  .turn-receipt__caret {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .turn-receipt__caret {
-    transition: none;
-  }
-}
-/* a run waiting for a slot: it has no row yet, so its place is said here, quietly */
-.turn-foot__queue {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  min-width: 0;
-  margin: 0;
-  font-size: var(--polvo-text-sm);
-  color: var(--polvo-text-muted);
-}
-.turn-foot__queue > .polvo-typing {
-  color: var(--polvo-sky-text);
-}
 .turn-foot__dot {
-  margin-left: calc(-1 * var(--polvo-space-1));
+  /* the receipt's own padding is the space before it */
+  margin-left: calc(-1 * var(--polvo-space-2));
 }
 
 /* what the run took, under its receipt: one line of facts, then its network */

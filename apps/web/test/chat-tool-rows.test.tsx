@@ -389,6 +389,20 @@ describe("a terminal call's details", () => {
     const facts = within(open()).getByTestId("tool-facts");
     expect(facts.textContent).toBe("Exit 2·18s·in polvo-bot·Bash");
     expect(within(facts).getByText("Exit 2")).toHaveClass("tool-facts__bad");
+    // A real reason is still printed in full.
+    expect(screen.getByLabelText("What went wrong")).toHaveTextContent("it broke");
+  });
+
+  it("does not repeat an exit code the facts line already says", () => {
+    const view = terminal({
+      ok: false,
+      error: "Exited with code 1",
+      output: { text: "1 problem", truncated: false, exitCode: 1 },
+    });
+    render(<Rows view={view} />);
+    const row = open();
+    expect(within(row).queryByLabelText("What went wrong")).toBeNull();
+    expect(within(row).getByTestId("tool-facts").textContent).toBe("Exit 1·18s·in polvo-bot·Bash");
   });
 
   it("without an exit code, a failure says Didn't work", () => {

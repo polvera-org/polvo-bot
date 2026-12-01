@@ -147,8 +147,12 @@ function Allowed({ step }: { step: WorkStep }) {
   );
 }
 
+/** The words a harness uses for a non-zero exit: already said by "Exit N" in the facts line. */
+const EXIT_WORDS = /^exit(?:ed)?(?: with)?(?: code)? \d+\.?$/i;
+
 function Wrong({ step, skip }: { step: WorkStep; skip?: string | undefined }) {
   if (!step.error || step.error === skip) return null;
+  if (step.output?.exitCode !== undefined && EXIT_WORDS.test(step.error.trim())) return null;
   return <CodeBlock label="What went wrong">{step.error}</CodeBlock>;
 }
 
