@@ -16,12 +16,14 @@ release with this server install is published, it fails.
 - **A Linux server**, x86_64 (amd64) or arm64, and root on it (`sudo`). Other processors are
   refused.
 - **Tools:** `curl`, `openssl`, `tar`, `awk`, `sed`, `grep`, `mktemp` and `sha256sum`. Most
-  distributions have them.
+  distributions have them. The GitHub CLI (`gh`) is optional: with it the installer checks the
+  release's signature; without it, it says plainly that the signature was not checked.
 - **Docker** (Docker Engine, rootful) with Compose v2 2.17 or newer. When Docker is missing, the
   installer offers to install it with Docker's own script and asks first.
 - **Disk:** at least 5 GB free on Docker's folder and on `/var/lib`; 20 GB or more is
   recommended. Below 5 GB the installer stops.
-- **Network:** the server must reach `github.com` and `ghcr.io`.
+- **Network:** the server must reach `github.com` (the release files, and Sandcrab's) and
+  `ghcr.io` (the images). The installer checks both before it asks anything.
 - **An address.** Either a domain name with two DNS records pointing at the server (one for the
   app, one for pages, for example `polvo.example.com` and `pages.polvo.example.com`) and ports 80
   and 443 open, or [Tailscale](#private-with-tailscale).
@@ -33,7 +35,9 @@ Polvo can start each agent run in a sandbox of its own, run by Sandcrab
 
 - x86_64, with glibc 2.39 or newer (Ubuntu 24.04, Debian 13 or later);
 - systemd, rootful Docker (not rootless Docker, not Podman) and cgroup v2;
-- no Sandcrab already installed by someone else.
+- no Sandcrab already installed by someone else;
+- a release's own `install.sh`, which carries the versions to install. An install from a clone of
+  the repository has no published sandbox image, so it is not offered there.
 
 Elsewhere, including every arm64 server, Polvo runs with `users` isolation: each agent run gets
 its own Linux user inside Polvo's container, behind a network filter of its own. The sandbox is
@@ -41,8 +45,11 @@ not offered on arm64 because Sandcrab's release and the sandbox image are built 
 [security.md](security.md#the-modes) explains what each mode protects.
 
 **Memory.** Each sandbox takes 2 GB of memory, outside Polvo's own limit. On a server with less
-than 4 GB of memory the sandbox is off by default, and you can still say yes. On larger servers
-the installer sets how many agent runs may run at once (1 to 4) so that they fit.
+than about 4 GB the sandbox is off by default, and you can still say yes. The exact line is
+3.5 GiB of memory as the kernel reports it: a server sold as 4 GB reports a little less than 4
+(the kernel keeps its share), so it is above the line and gets the sandbox by default. With the
+sandbox, the installer sets how many agent runs may run at once (1 to 4) so that Polvo's own
+limit plus 2 GB a run fits in the memory: for example 1 run on a 4 or 8 GB server, 4 on 16 GB.
 
 ## Install
 
@@ -80,24 +87,43 @@ signs: [Releases](../deploy/workspace/README.md#releases).
 
 ### What it asks
 
-One question at a time, then one summary:
+Before the first question it only reads: the processor, Docker, the free disk, whether
+`github.com` and `ghcr.io` answer, and whether the ports are free. Then one question at a time:
 
-1. `What URL should your Polvo be reachable from? (example: localhost, or polvo.example.com)`.
-   The default is `localhost`. A bare name such as `polvo.example.com` becomes
-   `https://polvo.example.com`. `http://` is refused for anything but `localhost` and `127.0.0.1`,
-   because sign-in needs HTTPS on any other address.
-2. `Published pages need an address of their own. Pages URL:`. The default is worked out from the
-   first answer: `https://pages.polvo.example.com` for a domain; the same name on port 8443 for a
-   Tailscale name (`*.ts.net`) or an IP address; port 4430 for `localhost`. It must not be the same
-   address as the app.
-3. `Run each agent run in its own Sandcrab sandbox?`. Asked only on a server that supports it
-   ([above](#which-servers-get-the-sandbox)). Elsewhere one sentence says why not.
+1. `What URL should your Polvo be reachable from? (example: localhost, or polvo.example.com)
+   [localhost]`. A bare name such as `polvo.example.com` becomes `https://polvo.example.com`.
+   `http://` is refused for anything but `localhost` and `127.0.0.1`, because sign-in needs HTTPS
+   on any other address. Give the address only: no path, no user name, no IPv6 address.
+2. `Published pages need an address of their own. Pages URL: [<default>]`. The default is worked
+   out from the first answer: `https://pages.polvo.example.com` for a domain; the same name on port
+   8443 for a Tailscale name (`*.ts.net`) or an IP address; `http://localhost:4430` (the pages
+   port) for `localhost`. It must not be the same address as the app.
+3. `Run each agent run in its own Sandcrab sandbox? [Y/n]`. Asked only on a server that supports
+   it ([above](#which-servers-get-the-sandbox)); elsewhere one sentence says why not, and the
+   install goes on with `users` isolation. Below about 4 GB of memory a sentence says so first, and
+   the question is `[y/N]`. With `--sandbox no` nothing about the sandbox is checked or asked.
 
-It also checks the DNS records of both names and warns (it does not stop) when a name has no
-record yet, or points somewhere other than this server.
+Each address question takes five tries, then stops. It also checks the DNS records of both names
+and warns (it does not stop) when a name has no record yet, points somewhere other than this
+server, or is an IP address (most proxies need a name to get a certificate).
 
-Then it shows what will change on the server, and asks `Go ahead? [Y/n]`. Nothing changes before
-that answer.
+Then it shows one summary, for example:
+
+```text
+Polvo <version> will be installed:
+  URL         https://polvo.example.com       -> 127.0.0.1:4420 on this server
+  Pages       https://pages.polvo.example.com -> 127.0.0.1:4430
+  Isolation   Sandcrab sandboxes (one per agent run)
+  Files       /opt/polvo (settings and secrets, readable by root only)
+  Command     /usr/local/bin/polvo -> /opt/polvo/bin/polvo
+  Data        /var/lib/polvo, /opt/polvo-harness
+  Sandcrab    <version>: /usr/local/bin/sandcrab, /etc/sandcrab, /var/lib/sandcrab,
+              /srv/sandcrab-scratch, the systemd service sandcrab-server; the template
+              image ghcr.io/polvera-org/polvo-isolation, pinned by digest
+```
+
+and asks `Go ahead? [Y/n]`. Nothing changes before that answer. When Docker is to be installed, the
+summary says so too.
 
 ### Flags
 
@@ -105,31 +131,41 @@ that answer.
 | --- | --- |
 | `--public-url <url>` | Answer 1: `localhost`, a name (`polvo.example.com`), or `https://<name>[:port]` |
 | `--pages-url <url>` | Answer 2 |
-| `--sandbox yes\|no` | Answer 3 |
+| `--sandbox yes\|no` | Answer 3. `yes` on a server that cannot run the sandbox stops before any change (exit 1), and says why |
 | `--yes` | Take the defaults and the summary without asking. It never installs Docker |
 | `--install-runtime=get-docker` | Your consent to install Docker with Docker's script when it is missing |
 | `--port <n>`, `--pages-port <n>` | The ports Polvo listens on, on `127.0.0.1` (default 4420 and 4430) |
 | `--dry-run` | Print every action and change nothing |
 
+`--dir` and `--postgres` are refused on a server install: it lives in `/opt/polvo`, on SQLite.
 Every other flag is in [deploy/workspace](../deploy/workspace/README.md#flags).
 
 ### With no terminal
 
 With no terminal (in a script, with `--json`, or with `POLVO_NONINTERACTIVE=1`) nothing is asked.
-Every default is taken and your flags override them. Docker is installed only with
-`--install-runtime=get-docker`. The setup code is not printed, only the command to read it
-([Claim your Polvo](#claim-your-polvo)), because unattended logs are often kept.
+Every default is taken and your flags override them; a busy port is swapped for the next free one.
+Docker is installed only with `--install-runtime=get-docker`. The setup code is not printed, only
+the command to read it ([Claim your Polvo](#claim-your-polvo)), because unattended logs are often
+kept.
+
+**Exit 5 after `--sandbox yes`.** When you asked for the sandbox by name and it could not be turned
+on, Polvo is installed and running with `users` isolation, and the installer exits 5 so a script
+does not take it for a sandboxed install. In a terminal it asks `Continue without the sandbox?
+[Y/n]` instead; `n` gives exit 5, and `--yes` answers yes (exit 0). When the sandbox was only the
+default, the same failure is a warning and the exit is 0. Either way, `sudo polvo sandbox status`
+says which isolation runs.
 
 ### What it changes on the server
 
 | Where | What |
 | --- | --- |
-| `/opt/polvo` | The install: compose files, settings (`.env`) and secrets (`polvo.env`), readable by root only, and the `polvo` command |
-| `/usr/local/bin/polvo` | A link to `/opt/polvo/bin/polvo` |
+| `/opt/polvo` | The install: compose files, settings (`.env`) and secrets (`polvo.env`), readable by root only, the `polvo` command in `bin/`, the release's Sandcrab files in `sandcrab/`, and later `backups/` and `rollback/` |
+| `/usr/local/bin/polvo` | A link to `/opt/polvo/bin/polvo`. When something else is already there, it is left alone and the installer says so |
 | `/var/lib/polvo` | Polvo's data: the database, repositories, memory, pages |
 | `/opt/polvo-harness` | The agent CLIs you install from the app |
-| Docker | Polvo's containers and network, in the Compose project `polvo-ws` |
-| With the sandbox | Sandcrab: `/usr/local/bin/sandcrab`, `/etc/sandcrab`, `/var/lib/sandcrab`, `/srv/sandcrab-scratch` and the systemd service `sandcrab-server` |
+| Docker | The Polvo image and Postgres for test databases, pulled; Polvo's containers (`workspace`, `test-db`) and network, in the Compose project `polvo-ws`. No Docker volume: the data is in the two folders above |
+| With the sandbox | Sandcrab: `/usr/local/bin/sandcrab`, `/usr/local/lib/sandcrab/crabd`, `/etc/sandcrab`, `/var/lib/sandcrab`, `/srv/sandcrab-scratch`, the systemd service `sandcrab-server` (its unit and a drop-in in `/etc/systemd/system/`), and the sandbox image `ghcr.io/polvera-org/polvo-isolation`, pulled by digest |
+| Only when you agreed | Docker Engine, through Docker's own script |
 
 Polvo listens on `127.0.0.1` only. The installer installs no proxy and opens no port. The proxy, or
 Tailscale, is what makes Polvo reachable.
@@ -149,23 +185,73 @@ with `--public-url` ([Run it again](#run-it-again)).
 
 ### When it ends
 
-It prints the URL, the pages address, the isolation, a warning that your Polvo is not claimed yet,
-the claim address and the setup code, and what to do next. The next step is the proxy:
-[Reverse proxy and TLS](#reverse-proxy-and-tls), or [Private with Tailscale](#private-with-tailscale).
+For a domain name, in a terminal, with the sandbox on, the end looks like this:
+
+```text
+Polvo <version> is running.
+
+  URL        https://polvo.example.com          (served by Polvo on 127.0.0.1:4420)
+  Pages      https://pages.polvo.example.com    (127.0.0.1:4430)
+  Isolation  Sandcrab: each agent run starts in a sandbox of its own
+  Install    /opt/polvo   (the command: polvo)
+
+WARNING: this Polvo is not claimed yet.
+Until you claim it, anyone who can reach https://polvo.example.com can open its
+setup page, and whoever enters the setup code becomes its owner. Claim it as
+soon as the address works.
+
+  Claim it at   https://polvo.example.com/welcome
+  Setup code    <the code>
+                (later: sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env)
+
+Next:
+  1. Put a reverse proxy with TLS in front of the two ports above:
+     https://github.com/polvera-org/polvo-bot/blob/v<version>/docs/install.md#reverse-proxy-and-tls
+     To keep Polvo private instead, use Tailscale:
+     https://github.com/polvera-org/polvo-bot/blob/v<version>/docs/install.md#private-with-tailscale
+  2. Open the claim URL and enter the setup code.
+  3. On your phone, open https://polvo.example.com and add it to the Home Screen
+     (iPhone: Share, Add to Home Screen; Android: Install app).
+```
+
+What changes in other cases:
+
+- **`localhost`:** the URL line ends `(on this server only)`, the warning says "anyone who can
+  reach port 4420 on this server", and step 1 is the SSH tunnel instead of the proxy. There is no
+  step 3, because a phone cannot use `localhost`:
+
+  ```text
+  Next:
+    1. From your computer: ssh -L 4420:127.0.0.1:4420 -L 4430:127.0.0.1:4430 <you>@<this server>, then open http://localhost:4420/welcome
+    2. Open the claim URL and enter the setup code.
+  ```
+
+- **`users` isolation:** `Isolation  users: each agent run has its own user inside Polvo's
+  container`. When the sandbox could not be turned on: `Isolation  users (the sandbox could not be
+  turned on: <why>; sudo polvo sandbox on)`.
+- **No terminal:** `Setup code    not printed without a terminal; read it with:` and the `sudo grep`
+  line.
+- **Already claimed** (a repair): the block stops after the `Install` line.
+
+The ports are the ones the installer used; when it chose others, use those in your proxy.
 
 ### Run it again
 
 Running the command again finds the install in `/opt/polvo`:
 
-- **The same version:** it offers to repair (`Repair? [Y/n]`): the files again, a start and a
-  check. It asks no other question.
+- **The same version:** it shows the URL, pages URL and isolation it has, and offers to repair
+  (`Repair? [Y/n]`): the files again, a start and a check. It changes no setting.
 - **A newer release:** it offers the upgrade (`Upgrade <old> -> <new>? [Y/n]`) and hands over to
-  `polvo upgrade` ([Upgrade and roll back](#upgrade-and-roll-back)).
+  `polvo upgrade` ([Upgrade and roll back](#upgrade-and-roll-back)). `--public-url`, `--pages-url`
+  and `--sandbox` are refused on that run: upgrade first, then give them on a run of their own.
 - **An older release:** it refuses, and names `polvo rollback` as the way back.
-- **With `--public-url`, `--pages-url` or `--sandbox`:** it applies that change, restarts and
-  checks.
+- **With `--public-url`, `--pages-url` or `--sandbox`:** it lists what changes, asks `Go ahead?
+  [Y/n]`, applies it, restarts and checks. A new `--public-url` without `--pages-url` takes the
+  pages address worked out from it. `--sandbox no` leaves the Sandcrab service installed.
 - **After a stop half-way** (Ctrl-C, a lost SSH session): run it again. Each step checks what is
-  already there.
+  already there. If the stop came after the settings were written, the second run is a repair
+  and does not ask about the sandbox again: check `sudo polvo sandbox status`, and turn it on with
+  `sudo polvo sandbox on` if you wanted it.
 
 ## Reverse proxy and TLS
 
@@ -330,7 +416,8 @@ with the SSH tunnel.
 
 **Notifications.** In the app, open **Settings › Notifications** on each device and choose **Turn
 on notifications**. On an iPhone this works only from the Home Screen icon. The server needs a
-key pair for them; with an `https://` URL the installer makes it once. When it could not, the
+key pair for them. The installer makes it once, when the URL is `https://`; with `localhost` it
+makes none, and a later run that gives an `https://` URL makes it then. When it could not, the
 screen says "Off on this server", and [notifications.md](notifications.md#for-admins) says how to
 make the keys.
 
@@ -342,22 +429,24 @@ of its own. Run them as root:
 | Command | What it does |
 | --- | --- |
 | `sudo polvo sandbox status` | One line: `state=on\|off supported=yes\|no sandcrab=<version\|none> template=<digest\|none>` |
-| `sudo polvo sandbox check` | Says whether this server can run the sandbox, and if not, why |
-| `sudo polvo sandbox on` | Installs Sandcrab at the version this release pins, starts its service, switches Polvo to it and checks it. It asks first; `--yes` answers |
-| `sudo polvo sandbox off` | Switches Polvo back to `users` isolation and checks it. Sandcrab stays installed |
-| `sudo polvo sandbox repin` | Brings Sandcrab and the sandbox image to this release's versions. Upgrades and rollbacks run it for you |
+| `sudo polvo sandbox check` | Says whether this server can run the sandbox (exit 0), and if not, why (exit 10) |
+| `sudo polvo sandbox on` | Installs Sandcrab at the version this release pins, starts its service, switches Polvo to it, restarts Polvo and checks it. Before it installs Sandcrab it asks; `--yes` answers, and with no terminal `--yes` is required |
+| `sudo polvo sandbox off` | Switches Polvo back to `users` isolation, restarts it and checks it. Sandcrab stays installed |
+| `sudo polvo sandbox repin` | Brings Sandcrab and the sandbox image to this release's versions, with Polvo stopped meanwhile. Upgrades and rollbacks run it for you. With the sandbox off it does nothing |
 
-Running `on` twice is safe: each step checks what is there first. The Sandcrab archive is
-installed only when its checksum is the one the release pins.
+`on`, `off` and `repin` restart Polvo, which ends the agent runs in flight. Running `on` twice is
+safe: each step checks what is there first. The Sandcrab archive is installed only when its sha256
+is the one the release pins, and the sandbox image is pulled by the digest the release pins.
 
-**When it cannot be turned on**, it goes back to `users` isolation, restarts Polvo, checks it, and
-tells you the step that failed:
+**When it cannot be turned on**, Polvo stays on, or goes back to, `users` isolation (restarted and
+checked when it had switched already), the service is stopped again if this run started it, and
+one sentence names the step that failed (exit 11):
 
 ```text
 The sandbox could not be turned on: <the step and why>. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on
 ```
 
-On a server that does not support it, `check` and `on` say why in one sentence, ending
+On a server that does not support it, `check` and `on` say why in one sentence (exit 10), ending
 `…, so each agent run will use users isolation instead: its own user inside Polvo's container.`
 
 The sandbox needs Polvo's data in host folders, which is how this server install keeps it. An
@@ -372,16 +461,24 @@ More on Sandcrab itself: [deploy/sandcrab](../deploy/sandcrab/README.md) and
 sudo polvo upgrade
 ```
 
-With no version, it upgrades to the newest published release. Running the install command again
-does the same, after asking. To pick a release: `sudo polvo upgrade <version> --digest
-sha256:<digest>`, both from the release notes.
+With no version, it upgrades to the newest published release, pinned by the image digest that
+release's `install.sh` carries. When you are on it already, it says so and changes nothing.
+Running the install command again does the same, after asking. To pick a release: `sudo polvo
+upgrade <version> --digest sha256:<digest>`, both from the release notes.
 
 An upgrade first makes a backup into `/opt/polvo/backups/`, keeps a copy of the current files, and
 pulls the new image before it stops anything. When the new version does not start or does not pass
-its checks, the previous one comes back by itself. With the sandbox on, Polvo is stopped first, and
-Sandcrab and the sandbox image are brought to the new release's versions. Sandcrab is never
-downgraded: a newer one already installed stays. When this step fails, the upgrade goes on with
-`users` isolation and says why; fix it and run `sudo polvo sandbox on`.
+its checks, the previous one comes back by itself. With the sandbox on, Polvo is stopped after the
+pull, and Sandcrab and the sandbox image are brought to the new release's versions. Sandcrab is
+never downgraded: a newer one already installed stays.
+
+**When that step fails, the upgrade still finishes**, on `users` isolation, and exits 0. It prints
+one warning: `The sandbox could not be re-pinned: <why>. Polvo runs with users isolation. Fix that
+and run: sudo polvo sandbox on`. So after every upgrade, check:
+
+```sh
+sudo polvo sandbox status       # state=on when the sandbox is still on
+```
 
 To go back to the version before the last upgrade:
 
@@ -399,35 +496,42 @@ The details of each step: [Upgrade](../deploy/workspace/README.md#upgrade).
 ## Uninstall
 
 ```sh
-sudo polvo uninstall
+sudo bash /opt/polvo/install.sh --uninstall
 ```
 
-It stops and removes Polvo's containers and network. When Polvo installed Sandcrab, it also
-removes the Sandcrab service and its files; a Sandcrab someone else installed is left alone. The
-sandbox image stays in Docker.
+It runs `polvo uninstall`, then removes the link `/usr/local/bin/polvo`, and only when it points to
+`/opt/polvo/bin/polvo`. `sudo polvo uninstall` alone does the same but leaves the link.
 
-It does not delete your data. On this server install the data is in host folders, which `polvo`
-never deletes. To delete it, which cannot be undone:
+`polvo uninstall` stops and removes Polvo's containers and network. When Polvo installed Sandcrab,
+it also removes the Sandcrab service and its files; a Sandcrab someone else installed is left
+alone. The sandbox image stays in Docker.
+
+It does not delete your data. In a terminal it asks `Also delete all of polvo's data? [y/N]`:
+answer no. On this server install that question is about Docker volumes, which it does not use, so
+a yes deletes nothing (it prints the command for the folders instead). The data is in host
+folders, which `polvo` never deletes. To delete it, which cannot be undone:
 
 ```sh
 sudo rm -rf /var/lib/polvo /opt/polvo-harness
 ```
 
-The settings and secrets stay in `/opt/polvo`. `CREDENTIALS_MASTER_KEY` in `/opt/polvo/polvo.env`
-is the only key to the saved logins in a backup made without `--include-secrets`, so keep a copy
-before you remove the folder. Then:
+The settings and secrets stay in `/opt/polvo`, and so do the backups, in `/opt/polvo/backups/`:
+removing the folder deletes them too, so copy what you want to keep first. `CREDENTIALS_MASTER_KEY`
+in `/opt/polvo/polvo.env` is the only key to the saved logins in a backup made without
+`--include-secrets`, so keep a copy of it too. Then:
 
 ```sh
 sudo rm -rf /opt/polvo
-sudo rm /usr/local/bin/polvo
+sudo rm /usr/local/bin/polvo     # only if you used polvo uninstall alone
 ```
 
 Remove the proxy's site, or `tailscale serve`'s entries, yourself.
 
 ## Troubleshooting
 
-The installer prints its own lines as `FAILED: …` or `WARN: …`; the `polvo` command prints
-`polvo: ERROR: …` or `polvo: WARN: …`.
+The installer prints its own lines as `FAILED: …` or `WARN: …`, and a flag it refuses as
+`install.sh: … (install.sh --help)` (exit 2). The `polvo` command prints `polvo: ERROR: …` or
+`polvo: WARN: …`.
 
 | What you see | What it means, and what to do |
 | --- | --- |
@@ -436,16 +540,22 @@ The installer prints its own lines as `FAILED: …` or `WARN: …`; the `polvo` 
 | `port 4420 on 127.0.0.1 is in use by something else (it is left alone); 4421 is free` | Another program has the port. Take the free one, and use the ports printed at the end in your proxy |
 | `the armv7l processor is not supported (arm64 and amd64 only)` | Polvo runs on x86_64 and arm64 servers only |
 | `Sandboxes are not offered on Linux arm64 yet, so each agent run will use users isolation instead: …` (or another reason before the comma) | Polvo is installed and runs with `users` isolation. See [Which servers get the sandbox](#which-servers-get-the-sandbox) |
+| `--sandbox yes, but: <why>. Nothing was changed. …` | You asked for the sandbox on a server that cannot run it. Run again without `--sandbox yes` |
 | `3 GB free on /var/lib; Polvo needs at least 5 GB (20 GB recommended)` | Free some disk, then run the command again. Nothing was changed |
-| `cannot reach ghcr.io, where Polvo's image is. Check this server's outbound network or DNS, then run this again.` | The server cannot reach GitHub's registry (or `github.com`, for the release files). Check its firewall and DNS |
+| `cannot reach ghcr.io, where Polvo's image is. Check this server's outbound network or DNS, then run this again.` | The server cannot reach GitHub's registry (or `github.com`, for the release files: `cannot reach github.com, where Polvo's release files are. …`). Check its firewall and DNS |
+| `--public-url: http://polvo.example.com would not work: sign-in needs https on any address other than localhost. …` | Give the `https://` address your proxy will serve, or the bare name |
 | `the image could not be pulled (see above). Nothing was started; volumes were not created` | The download stopped. Run the command again; it repairs |
-| `took over a stale lock: pid …, which held it, no longer runs` | A warning after an interrupted run. The install goes on |
+| `took over a stale lock: pid …, which held it, no longer runs (killed or crashed)` | A warning after an interrupted run. The install goes on |
 | `/var/lib/polvo exists, is not empty, and no polvo install here recorded it. …` | Data that is not this install's is in the way (exit 6). Polvo never takes it over. Move it away, then run the command again |
+| `/opt/polvo holds a polvo install that is not a server install …` | An install made another way is in `/opt/polvo` (exit 6). Moving it to a server install is not supported |
 | `--postgres is not offered on a server install in this release: …` | The server install uses SQLite only, for now |
-| `The sandbox could not be turned on: <why>. Polvo runs with users isolation. …` | See [The sandbox](#the-sandbox). Polvo runs. Fix the step named, then `sudo polvo sandbox on` |
+| `polvo <old> is installed here and this is <new>: upgrade first …` | Run the command again without `--public-url`, `--pages-url` and `--sandbox`, then with them |
+| `the sandbox could not be turned on: <why>. Polvo runs with users isolation. …` | See [The sandbox](#the-sandbox). Polvo runs. Fix the step named, then `sudo polvo sandbox on` |
 | `the Sandcrab archive does not match the sha256 this release pins; not installed` | The download is not the file the release names. Polvo stays on `users`. Try again later; if it repeats, report it |
+| `The sandbox could not be re-pinned: <why>. Polvo runs with users isolation. …` | After an upgrade or a rollback. Polvo runs on `users`. Fix the step named, then `sudo polvo sandbox on` |
 | `polvo: ERROR: cannot download https://github.com/polvera-org/polvo-bot/releases/latest/download/install.sh to find the newest release: …` | `polvo upgrade` found no published release, or the server is offline. Nothing was changed |
-| `the isolation self-test failed on this runtime … so the API refused to run and the stack was stopped` | The walls between agents did not hold (exit 5). `sudo polvo logs workspace` and `sudo polvo doctor` say more |
+| `the isolation self-test failed on this runtime … so the API refused to run and the stack was stopped` (or `the isolation check failed on this runtime …, so polvo was stopped`) | The walls between agents did not hold (exit 5). `sudo polvo logs workspace` and `sudo polvo doctor` say more |
+| `/usr/local/bin/polvo: Permission denied` | The install is root's: run `sudo polvo …` |
 | The browser shows `This server does not answer for that address.` | The proxy sent a host name Polvo does not know. Check `Host $host` (nginx), and that the names in the proxy are your URL and pages URL |
 | Sign-in does not stick | The address is not `https://`. Sign-in needs HTTPS on anything but `localhost` |
 
