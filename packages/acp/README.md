@@ -88,13 +88,19 @@ result follows. Before the prompt, a request unanswered for 60 s ends the run.
 | ACP | Event |
 | --- | --- |
 | `agent_message_chunk` | `text`, delta; message id the agent's, else `m<n>`, bumped after each tool call; `profile.noise` dropped |
-| `tool_call`, or an update for a call not seen | `turn { n }` (one per tool call: ACP has no model-turn event) and `tool start` (`origin: "app"` when `profile.appTool` names a polvo tool) |
-| `tool_call_update` `completed` / `failed` | `tool end`, once |
+| `tool_call`, or an update for a call not seen | `turn { n }` (one per tool call: ACP has no model-turn event) and `tool start` (`origin: "app"` when `profile.appTool` names a polvo tool), with the row's input (`profile.describe`), `stepKind` (`stepKindOf`) and every `diff` content |
+| `tool_call_update` of an open call | `tool update` when the summary, kind, input or diff changed since last sent (only the fields that changed, the summary always); nothing when none did |
+| `tool_call_update` `completed` / `failed` | `tool end`, once, after that frame's `update`; `output` from the frame's text content (one wrapping code fence stripped), else `rawOutput` (a string, or its `output`, `stdout` and `stderr`). No exit code: no recorded frame of Claude, Codex or Antigravity shows one |
 | `usage_update` | `context { used, size }`; `cost` (total, exact) when `profile.cost` reads one |
 | `current_mode_update`, mode in `config_option_update` | the hardening check only |
 | anything else, unknown kinds, extra fields | ignored |
 
 The reply text is the text since the last tool call.
+
+A row's kind (`stepKindOf`): `app` when `profile.appTool` names a polvo tool, else
+`profile.stepKind` when it returns one (Claude: its CLI tool names; Codex: `other` for an MCP
+call, which it sends as `execute`), else the ACP kind: `execute` is `terminal`; `edit`, `delete`
+and `move` are `edit`; `read`, `search` as they are; `fetch` is `web`; anything else `other`.
 
 ## Permissions
 

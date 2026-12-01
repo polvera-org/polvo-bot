@@ -356,6 +356,13 @@ streams live is exactly what replays.
 
 - Event types are the kernel's `runEventSchema`, nothing else. Malformed harness events are
   dropped with a warning.
+- Tool calls are bounded before the redaction pass, by the rules in `src/events/tool-payload.ts`
+  (each text redacted whole before it is cut): a `tool.updated` for a call that is not open, or
+  past the call's 20th, is dropped; a summary keeps 200 characters; a diff keeps its changed lines
+  plus 3 of context, and a file over 24 000 characters a side, past 64 000 for the call, or binary
+  keeps its path only (files past the 50th are dropped); `tool.finished.output` is kept for a
+  `terminal` call only, as its last 4 096 characters. A call that names a sensitive file keeps
+  that path and nothing else: no diff text, no other input, no output.
 - `finish(report, status)` closes any open tool call with `tool.finished ok:false`, writes
   `report`, then the terminal `run.status`. Nothing can be appended after it.
 - `engine.hub.subscribe(space, runId, afterSeq, sink)` replays stored events after the cursor and

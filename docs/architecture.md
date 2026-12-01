@@ -284,6 +284,37 @@ The event types (`run.status`, `text.delta`, `tool.started`, `approval.requested
 mirror in `@polvo/shared` for the web app. The table is in the
 [kernel README](../packages/kernel/README.md#run-events).
 
+### Tool calls
+
+A harness reports each tool call as a `tool` event with `start`, then any number of `update`s,
+then `end`. The engine writes them as `tool.started`, `tool.updated` and `tool.finished`; the web
+app draws each call as a row in the agent's turn.
+
+- **An update carries what a call learned after it started**: its input, summary, kind or diff.
+  ACP agents send a call's input in a frame after its first, so `packages/acp/src/events.ts` sends
+  an `update` whenever what the row shows changed, before the `end`. Each field an update carries
+  replaces the one before; a field it leaves out stays. The `cli` transport has the whole input at
+  the start and sends none.
+- **The kind is set on the server**, by the transport that knows its own tool names: one of
+  `terminal`, `edit`, `read`, `search`, `web`, `skill`, `app`, `other` (`STEP_KINDS`). Claude's
+  tool names map in `packages/plugins/claude/src/step-kind.ts` for both its transports; other ACP
+  agents go by the ACP kind (`stepKindOf`); polvo's own tools are always `app`. A run stored
+  before kinds is worded by its tool's name in the web app (`legacyKind` in
+  `apps/web/src/routes/chat/steps.ts`).
+- **An edit carries its diff** (path, old and new text per file), and a terminal call's `end`
+  carries what it printed.
+- **The `RunLog` bounds all of it**, for every producer (`packages/engine/src/events/log.ts`, the
+  rules in `tool-payload.ts`). Text is redacted before it is cut, so a cut never splits a secret
+  the redactor would have found. A diff keeps the changed lines plus 3 lines of context. A file
+  over 24 000 characters a side, or past 64 000 for the whole call, keeps its path only
+  (`too_large`), as does a binary one; files past the 50th are dropped (the run's report still
+  lists them). A summary keeps 200 characters, and a call at most 20
+  updates. Output is kept for a terminal call only: the last 4 096 characters, redacted, with
+  `truncated` when earlier output was cut. A call on a sensitive file keeps that file's path and
+  nothing else: no diff text, no input content, no output.
+- **An `auto_approved` notice names the call it allowed** (`toolCallId`, when the harness gave
+  one), so the web app says it on that call's row instead of a row of its own.
+
 ## The harness contract
 
 A harness plugin implements `Harness` from `@polvo/kernel` and registers it. The engine drives it
