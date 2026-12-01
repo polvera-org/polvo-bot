@@ -174,6 +174,7 @@ describe.skipIf(!reachable)("the extension point", () => {
     expect(events.find((e) => e.type === "tool.started")).toMatchObject({
       name: "delegate",
       summary: "Delegate: count the files",
+      kind: "app",
     });
     assertRunLog(await t.events(child.id));
     // Both runs told the extension they were ending, the child first.

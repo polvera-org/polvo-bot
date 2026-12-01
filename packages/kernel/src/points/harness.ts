@@ -39,6 +39,30 @@ export type EndReason = (typeof END_REASONS)[number];
 export const isTerminalRunState = (s: RunState): boolean =>
   (TERMINAL_RUN_STATES as readonly string[]).includes(s);
 
+/**
+ * What kind of work a tool call is, set on the server by each transport (it knows its own tool
+ * names), so the web app reads one closed list instead of matching every harness's names.
+ */
+export const STEP_KINDS = [
+  "terminal",
+  "edit",
+  "read",
+  "search",
+  "web",
+  "skill",
+  "app",
+  "other",
+] as const;
+export type StepKind = (typeof STEP_KINDS)[number];
+
+/** One file a tool call changes, as the harness saw it. Raw, uncapped: the engine's RunLog bounds it. */
+export interface HarnessDiff {
+  path: string;
+  /** Absent: a new file, or the harness did not say. */
+  oldText?: string;
+  newText: string;
+}
+
 export const HARNESS_ID_RE = /^[a-z][a-z0-9-]{1,30}$/;
 
 export interface HarnessCapabilities {
@@ -347,16 +371,26 @@ export type HarnessEvent =
   | { kind: "conversation"; id: string }
   /** `delta: true` appends to `messageId`; `delta: false` is the whole message and closes it. */
   | { kind: "text"; messageId: string; text: string; delta: boolean }
-  /** `origin: 'app'` marks the harness's echo of an MCP tool call; the engine drops it (architecture 5.3). */
+  /**
+   * `origin: 'app'` marks the harness's echo of an MCP tool call; the engine drops it (architecture 5.3).
+   * `update`: what an open call learned after its start (input, summary, kind, diff); never after
+   * its `end`. Each field it carries replaces the one before.
+   */
   | {
       kind: "tool";
       callId: string;
       name: string;
-      phase: "start" | "end";
+      phase: "start" | "update" | "end";
       origin: "harness" | "app";
       summary: string;
       input?: unknown;
       ok?: boolean;
+      /** start/update. Named stepKind because `kind` is this union's tag. */
+      stepKind?: StepKind;
+      /** start/update: every file the call changes, latest text per path. */
+      diff?: HarnessDiff[];
+      /** end only: what the call printed. Raw: the engine redacts and cuts it. */
+      output?: { text: string; exitCode?: number };
     }
   | { kind: "turn"; n: number }
   | { kind: "usage"; inputTokens: number; outputTokens: number; mode: "delta" | "total" }
@@ -545,11 +579,18 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("tool"),
     callId: z.string().min(1),
     name: z.string().min(1),
-    phase: z.enum(["start", "end"]),
+    phase: z.enum(["start", "update", "end"]),
     origin: z.enum(["harness", "app"]),
     summary: z.string(),
     input: z.unknown().optional(),
     ok: z.boolean().optional(),
+    stepKind: z.enum(STEP_KINDS).optional(),
+    diff: z
+      .array(
+        z.strictObject({ path: z.string(), oldText: z.string().optional(), newText: z.string() }),
+      )
+      .optional(),
+    output: z.strictObject({ text: z.string(), exitCode: z.number().int().optional() }).optional(),
   }),
   z.strictObject({ kind: z.literal("turn"), n: z.number().int().positive() }),
   z.strictObject({

@@ -71,6 +71,15 @@ describe("codexDescribe", () => {
   });
 });
 
+describe("the profile's step kind", () => {
+  it("an MCP call is other, though Codex sends it as kind execute; anything else is the ACP kind's", () => {
+    // A polvo tool is `app` before this is asked (the base checks `appTool` first).
+    expect(PROFILE.stepKind!({ ...MCP_VIEW, rawInput: { server: "github", tool: "search", arguments: {} } })).toBe("other");
+    expect(PROFILE.stepKind!(view({ title: "mcp.github.search", kind: "execute", meta: { is_mcp_tool_approval: true } }))).toBe("other");
+    expect(PROFILE.stepKind!(view({ kind: "execute", rawInput: { command: "ls" } }))).toBeNull();
+  });
+});
+
 describe("the codex profile", () => {
   it("never allows a mode that lets the model approve or needs the sandbox", () => {
     expect(CODEX_MODES).toEqual({ read: "read-only", edit: "read-only" });

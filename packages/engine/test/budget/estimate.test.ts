@@ -114,6 +114,28 @@ describe("createCostEstimator: three tiers", () => {
     expect(s.costMicrousd).toBe(tokensCost(s.inputTokens, s.outputTokens, models[0]!.price!, 2));
   });
 
+  it("tier 3: a tool update is not counted, so a call's late input is not counted twice", () => {
+    const tool = (phase: "start" | "update") =>
+      ({
+        kind: "tool",
+        callId: "c",
+        name: "shell",
+        phase,
+        origin: "harness",
+        summary: "sleep 900",
+        input: { command: "sleep 900" },
+      }) as const;
+    const once = createCostEstimator({ models, model: "small" });
+    once.observe(tool("start"));
+    once.observe({ kind: "turn", n: 1 });
+    const updated = createCostEstimator({ models, model: "small" });
+    updated.observe(tool("start"));
+    updated.observe(tool("update"));
+    updated.observe(tool("update"));
+    updated.observe({ kind: "turn", n: 1 });
+    expect(updated.snapshot()).toEqual(once.snapshot());
+  });
+
   it("tier 3: grows with every turn even when nothing new is said (the context is re-read)", () => {
     const e = createCostEstimator({ models, model: "small" });
     e.seed("x".repeat(40_000));

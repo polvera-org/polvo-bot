@@ -185,6 +185,7 @@ function chatWithHandOff(status: RunState) {
         {
           kind: "delegation",
           id: "d1",
+          seq: 1,
           toAgentId: "agent-stock",
           childSessionId: "s1",
           childRunId: "child-3",

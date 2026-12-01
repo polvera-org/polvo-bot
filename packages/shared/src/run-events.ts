@@ -167,6 +167,49 @@ export type Card =
   | CallCard;
 export type CardKind = Card["kind"];
 
+/**
+ * What kind of work a tool call is, set on the server by each transport. A stored run from before
+ * kinds has none: the web app falls back to the tool's name.
+ */
+export const STEP_KINDS = [
+  "terminal",
+  "edit",
+  "read",
+  "search",
+  "web",
+  "skill",
+  "app",
+  "other",
+] as const;
+export type StepKind = (typeof STEP_KINDS)[number];
+
+/**
+ * One file of an edit. Text: the changed region plus 3 lines of context. Or the path only, when its
+ * text is not kept: `sensitive` (a sensitive file, never shown), `binary`, `too_large`.
+ */
+export type ToolDiff =
+  | {
+      path: string;
+      /** Absent: a new file, or the harness did not say. */
+      oldText?: string;
+      newText: string;
+      /**
+       * 1-based line within the `oldText` the harness sent where this `oldText` starts; it is the
+       * file's line only when the harness sent the whole file (an Edit sends a fragment). Absent:
+       * unknown or 1.
+       */
+      startLine?: number;
+    }
+  | { path: string; omitted: "sensitive" | "binary" | "too_large" };
+
+/** What a terminal call printed: the last 4096 characters at most, redacted. */
+export interface ToolOutput {
+  text: string;
+  /** True when earlier output was cut. */
+  truncated: boolean;
+  exitCode?: number;
+}
+
 /** Every event type, in the order a client should register SSE listeners. */
 export const RUN_EVENT_TYPES = [
   "run.status",
@@ -175,6 +218,7 @@ export const RUN_EVENT_TYPES = [
   "text.delta",
   "text.done",
   "tool.started",
+  "tool.updated",
   "tool.progress",
   "tool.finished",
   "approval.requested",
@@ -232,6 +276,22 @@ export type RunEventBody =
       origin: "harness" | "app";
       summary: string;
       input?: unknown;
+      /** Absent on runs stored before kinds. */
+      kind?: StepKind;
+      /** Every file the call changes. */
+      diff?: ToolDiff[];
+    }
+  /**
+   * What an open call learned after it started (the command, once the agent sent it). Each field
+   * it carries replaces that field on the step; a field it leaves out stays as it was.
+   */
+  | {
+      type: "tool.updated";
+      toolCallId: string;
+      summary?: string;
+      kind?: StepKind;
+      input?: unknown;
+      diff?: ToolDiff[];
     }
   /** Plain-language progress from a running tool. */
   | { type: "tool.progress"; toolCallId: string; message: string }
@@ -244,6 +304,8 @@ export type RunEventBody =
       summary?: string;
       error?: string;
       durationMs?: number;
+      /** A terminal call's output only. */
+      output?: ToolOutput;
     }
   /** The run waits until the owner decides (`POST /approvals/:id/decision`), or `expiresAt`. */
   | {
@@ -330,7 +392,8 @@ export type RunEventBody =
     }
   /** The conversation was tidied up to make room, and carries on. */
   | { type: "context.compacted"; trigger: "auto" | "manual"; preTokens?: number }
-  | { type: "notice"; code: NoticeCode; message: string }
+  /** `toolCallId`: `auto_approved` only, the call the host allowed, when the harness named it. */
+  | { type: "notice"; code: NoticeCode; message: string; toolCallId?: string }
   | { type: "report"; report: FinalReport }
   | { type: "error"; message: string };
 

@@ -4,11 +4,13 @@
 import type {
   HarnessBilling,
   HarnessCapabilities,
+  HarnessDiff,
   HarnessModel,
   Logger,
   RunPermissionsService,
   RunRequest,
   SpaceRef,
+  StepKind,
   UpstreamAuth,
 } from "@polvo/kernel";
 
@@ -94,6 +96,8 @@ export interface ToolCallView {
   locations?: { path: string }[];
   /** The first diff of the call, for the owner's card. */
   diff?: { path: string; oldText?: string; newText: string };
+  /** Every diff the call carried, across its updates: the latest text per path, for its row. */
+  diffs?: HarnessDiff[];
   /**
    * The path of every diff the call carried, across its updates; "" for a diff with no usable
    * path. For the bridge's rules, which must see every file a call changes (review S1).
@@ -173,6 +177,11 @@ export interface AcpProfile {
   appTool(call: ToolCallView): string | null;
   /** A stable tool name for rules and cards ("Bash", "shell", "edit"), and the card's input. */
   describe(call: ToolCallView): { toolName: string; input: Record<string, unknown> };
+  /**
+   * The kind of a call's row when the agent's own tool names say it better than the ACP `kind`
+   * (Claude: its CLI tool names), or null for the ACP kind's. Asked after `appTool`.
+   */
+  stepKind?(call: ToolCallView): StepKind | null;
 
   /** USD cost of the run so far from a `usage_update`, or null. Absent: capability cost "none". */
   cost?(update: Record<string, unknown>, req: RunRequest): number | null;

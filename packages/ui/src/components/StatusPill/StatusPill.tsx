@@ -16,24 +16,28 @@ import { TypingDots } from "../TypingDots/index.js";
  */
 export type StatusTone = "needs" | "failed" | "working" | "done" | "quiet";
 
-/** The mark in front of a status: moving dots for work in motion, else a small glyph. */
-export function statusMark(tone: StatusTone): ReactNode {
+/** The mark in front of a status: moving dots for work in motion, else a small glyph (`size` px). */
+export function statusMark(tone: StatusTone, size = 14): ReactNode {
   switch (tone) {
     case "working":
       return <TypingDots label="" />;
     case "done":
-      return <Icon icon={CheckIcon} size={14} />;
+      return <Icon icon={CheckIcon} size={size} />;
     case "needs":
-      return <Icon icon={HandPalmIcon} size={14} />;
+      return <Icon icon={HandPalmIcon} size={size} />;
     case "failed":
-      return <Icon icon={XIcon} size={14} />;
+      return <Icon icon={XIcon} size={size} />;
     case "quiet":
       return null;
   }
 }
 
+/** `md` (default) next to a title; `xs` at 12px with a 12px mark, inside a dense row. */
+export type StatusPillSize = "md" | "xs";
+
 export interface StatusPillProps extends Omit<HTMLAttributes<HTMLSpanElement>, "children"> {
   tone: StatusTone;
+  size?: StatusPillSize;
   /** Default: the tone's own mark. `null` for words alone (an avatar beside it already wears it). */
   icon?: ReactNode;
   /** The words. Always say it: colour is never the only signal. */
@@ -45,15 +49,20 @@ export interface StatusPillProps extends Omit<HTMLAttributes<HTMLSpanElement>, "
  * so lime always means your turn and flame always means it broke.
  */
 export const StatusPill = forwardRef<HTMLSpanElement, StatusPillProps>(function StatusPill(
-  { tone, icon, className, children, ...rest },
+  { tone, size = "md", icon, className, children, ...rest },
   ref,
 ) {
-  const mark = icon === undefined ? statusMark(tone) : icon;
+  const mark = icon === undefined ? statusMark(tone, size === "xs" ? 12 : 14) : icon;
   return (
     <span
       {...rest}
       ref={ref}
-      className={cx("polvo-status", `polvo-status--${tone}`, className)}
+      className={cx(
+        "polvo-status",
+        `polvo-status--${tone}`,
+        size === "xs" && "polvo-status--xs",
+        className,
+      )}
       data-tone={tone}
     >
       {mark}

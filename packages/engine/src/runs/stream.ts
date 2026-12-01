@@ -61,6 +61,19 @@ export function createStreamOps(
       case "tool":
         // The harness's echo of an app tool call: the proxy already wrote that call (5.3).
         if (!live || ev.origin === "app") break;
+        // What a call learned after its start (its input, often) patches its row: it neither
+        // ends the call nor closes the message being written. The RunLog bounds and redacts it.
+        if (ev.phase === "update") {
+          a.log.append({
+            type: "tool.updated",
+            toolCallId: ev.callId,
+            summary: ev.summary,
+            ...(ev.input !== undefined ? { input: ev.input } : {}),
+            ...(ev.stepKind ? { kind: ev.stepKind } : {}),
+            ...(ev.diff ? { diff: ev.diff } : {}),
+          });
+          break;
+        }
         closeMessage(a);
         if (ev.phase === "start")
           a.log.append({
@@ -70,6 +83,8 @@ export function createStreamOps(
             origin: "harness",
             summary: ev.summary,
             ...(ev.input !== undefined ? { input: ev.input } : {}),
+            ...(ev.stepKind ? { kind: ev.stepKind } : {}),
+            ...(ev.diff ? { diff: ev.diff } : {}),
           });
         else
           a.log.append({
@@ -78,6 +93,15 @@ export function createStreamOps(
             name: ev.name,
             ok: ev.ok ?? true,
             summary: ev.summary,
+            ...(ev.output
+              ? {
+                  output: {
+                    text: ev.output.text,
+                    truncated: false,
+                    ...(ev.output.exitCode !== undefined ? { exitCode: ev.output.exitCode } : {}),
+                  },
+                }
+              : {}),
           });
         break;
       case "turn":

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   accountDeleteInput,
@@ -39,6 +39,12 @@ import {
   runEgressSchema,
   sessionWorkSchema,
   spaceEgressQuery,
+  RUN_EVENT_TYPES,
+  STEP_KINDS,
+  type RunEventOf,
+  type StepKind,
+  type ToolDiff,
+  type ToolOutput,
 } from "../src/index.js";
 
 const A = "00000000-0000-4000-8000-000000000001";
@@ -80,6 +86,29 @@ describe("sessions and runs", () => {
     expect(isTerminalRunState("succeeded")).toBe(true);
     expect(isTerminalRunState("capped")).toBe(true);
     expect(isTerminalRunState("running")).toBe(false);
+  });
+
+  it("mirrors the kernel's tool row fields: step kinds, tool.updated, diff and output", () => {
+    expect(STEP_KINDS).toEqual(["terminal", "edit", "read", "search", "web", "skill", "app", "other"]);
+    expect(RUN_EVENT_TYPES.indexOf("tool.updated")).toBe(RUN_EVENT_TYPES.indexOf("tool.started") + 1);
+    expect(isRunEvent({ runId: "r", seq: 2, type: "tool.updated", toolCallId: "c1" })).toBe(true);
+    expectTypeOf<RunEventOf<"tool.updated">>().toEqualTypeOf<{
+      type: "tool.updated";
+      toolCallId: string;
+      summary?: string;
+      kind?: StepKind;
+      input?: unknown;
+      diff?: ToolDiff[];
+    }>();
+    expectTypeOf<RunEventOf<"tool.started">["kind"]>().toEqualTypeOf<StepKind | undefined>();
+    expectTypeOf<RunEventOf<"tool.started">["diff"]>().toEqualTypeOf<ToolDiff[] | undefined>();
+    expectTypeOf<RunEventOf<"tool.finished">["output"]>().toEqualTypeOf<ToolOutput | undefined>();
+    expectTypeOf<RunEventOf<"notice">["toolCallId"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<ToolOutput>().toEqualTypeOf<{ text: string; truncated: boolean; exitCode?: number }>();
+    expectTypeOf<ToolDiff>().toEqualTypeOf<
+      | { path: string; oldText?: string; newText: string; startLine?: number }
+      | { path: string; omitted: "sensitive" | "binary" | "too_large" }
+    >();
   });
 });
 

@@ -114,6 +114,35 @@ describe("fake harness", () => {
     );
   });
 
+  it("lets a tool call send updates between its start and end, and catches a stray update", async () => {
+    // The default tool script, with an update put before the call's end (or a stray one after).
+    const [start, end, ...rest] = fakeScripts.harnessTool("Bash", "Run a command");
+    const update = (callId: string): FakeStep => ({
+      emit: {
+        kind: "tool",
+        callId,
+        name: "Bash",
+        phase: "update",
+        origin: "harness",
+        summary: "Run sleep 900",
+        input: { command: "sleep 900" },
+        stepKind: "terminal",
+      },
+    });
+    const pairs = (tool: FakeStep[]) =>
+      harnessConformance(
+        () => createFakeHarness({ defaultScript: byScenario({ tool }) }),
+        fakeFixtures,
+      ).find((c) => c.name === "harness: tool calls come in pairs")!;
+    await expect(pairs([start!, update("t1"), end!, ...rest]).run()).resolves.toBeUndefined();
+    await expect(pairs([start!, end!, update("t1"), ...rest]).run()).rejects.toThrow(
+      /tool update t1 is not of an open call/,
+    );
+    await expect(pairs([update("t9"), start!, end!, ...rest]).run()).rejects.toThrow(
+      /tool update t9 is not of an open call/,
+    );
+  });
+
   it("plays queued scripts in order, then the default, and records what it was asked", async () => {
     const fake = createFakeHarness();
     fake.script(fakeScripts.reply("first"));

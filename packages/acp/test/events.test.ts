@@ -1,6 +1,7 @@
 // ACP updates → HarnessEvent, row by row of design §3.3, with the agents' quirks.
 import { afterAll, describe, expect, it } from "vitest";
 
+import type { HarnessEvent } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { closeOpenTools, createEventState, mapUpdate, modeOf, usageOfPrompt } from "../src/events.js";
@@ -40,7 +41,7 @@ describe("mapUpdate", () => {
     const { map } = mapper();
     expect(map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "touch x", kind: "execute", status: "pending", rawInput: { command: "touch x" } })).toEqual([
       { kind: "turn", n: 1 },
-      { kind: "tool", callId: "t1", name: "shell", phase: "start", origin: "harness", summary: "touch x", input: { command: "touch x" } },
+      { kind: "tool", callId: "t1", name: "shell", phase: "start", origin: "harness", summary: "touch x", input: { command: "touch x" }, stepKind: "terminal" },
     ]);
     expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "in_progress" })).toEqual([]);
     expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "failed" })).toEqual([
@@ -57,7 +58,7 @@ describe("mapUpdate", () => {
 
   it("polvo's own tools are origin app", () => {
     const { map } = mapper();
-    expect(map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "mcp.polvo.page_publish", kind: "execute" })[1]).toMatchObject({ origin: "app" });
+    expect(map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "mcp.polvo.page_publish", kind: "execute" })[1]).toMatchObject({ origin: "app", stepKind: "app" });
   });
 
   it("usage_update is context, and cost when the profile reads one", () => {
@@ -84,6 +85,160 @@ describe("mapUpdate", () => {
       { sessionUpdate: "tool_call" },
     ])
       expect(map(u)).toEqual([]);
+  });
+});
+
+describe("mapUpdate: what a call learns after it starts", () => {
+  const tool = (phase: string) => (e: HarnessEvent) => e.kind === "tool" && e.phase === phase;
+
+  it("a call that starts with empty input gets its command in an update (the {} input bug)", () => {
+    const { map } = mapper();
+    const start = map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Terminal", kind: "execute", status: "pending", rawInput: {} });
+    expect(start[1]).toEqual({ kind: "tool", callId: "t1", name: "shell", phase: "start", origin: "harness", summary: "Terminal", stepKind: "terminal" });
+    expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "sleep 900", rawInput: { command: "sleep 900" } })).toEqual([
+      { kind: "tool", callId: "t1", name: "shell", phase: "update", origin: "harness", summary: "sleep 900", input: { command: "sleep 900" } },
+    ]);
+    // The same frame again says nothing new.
+    expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "sleep 900", rawInput: { command: "sleep 900" } })).toEqual([]);
+  });
+
+  it("a long-running call: the update comes alone, long before the end", () => {
+    const { map } = mapper();
+    map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Terminal", kind: "execute", status: "pending" });
+    const later = map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "in_progress", rawInput: { command: "npm test" } });
+    expect(later.filter(tool("update"))).toHaveLength(1);
+    expect(later.filter(tool("end"))).toEqual([]);
+    expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" }).map((e) => (e as { phase?: string }).phase)).toEqual(["end"]);
+  });
+
+  it("a completing frame that brings input sends the update before the end, with the output", () => {
+    const { map } = mapper();
+    map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Terminal", kind: "execute" });
+    const out = map({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "t1",
+      status: "completed",
+      title: "ls",
+      rawInput: { command: "ls" },
+      content: [{ type: "content", content: { type: "text", text: "```console\na.txt\nb.txt\n```" } }],
+    });
+    expect(out).toEqual([
+      { kind: "tool", callId: "t1", name: "shell", phase: "update", origin: "harness", summary: "ls", input: { command: "ls" } },
+      { kind: "tool", callId: "t1", name: "shell", phase: "end", origin: "harness", summary: "ls", ok: true, output: { text: "a.txt\nb.txt" } },
+    ]);
+    // Nothing after the end, whatever comes.
+    expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "other", rawInput: { command: "pwd" } })).toEqual([]);
+  });
+
+  it("output: text content first, else rawOutput as a string or its output, stdout and stderr; no exit code", () => {
+    const end = (frame: Record<string, unknown>) => {
+      const { map } = mapper();
+      map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "x", kind: "execute" });
+      return map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "failed", ...frame }).find(tool("end")) as { output?: unknown };
+    };
+    expect(end({ content: [{ type: "content", content: { type: "text", text: "one" } }, { type: "content", content: { type: "text", text: "two" } }] }).output).toEqual({ text: "one\ntwo" });
+    expect(end({ rawOutput: "permission check failed" }).output).toEqual({ text: "permission check failed" });
+    // The agents' exit code fields are not in any recorded frame, so none is read.
+    expect(end({ rawOutput: { stdout: "out", stderr: "err", exitCode: 2 } }).output).toEqual({ text: "out\nerr" });
+    expect(end({ rawOutput: { output: "all" } }).output).toEqual({ text: "all" });
+    expect(end({}).output).toBeUndefined();
+    expect(end({ rawOutput: { exit_code: 0 } }).output).toBeUndefined();
+  });
+
+  it("output sent before the completing frame is kept for the end", () => {
+    const { map } = mapper();
+    map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "x", kind: "execute" });
+    map({ sessionUpdate: "tool_call_update", toolCallId: "t1", content: [{ type: "content", content: { type: "text", text: "partial" } }] });
+    expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" })[0]).toMatchObject({ phase: "end", output: { text: "partial" } });
+  });
+
+  it("a quiet command has no output: a frame's text that is the call's description is not output", () => {
+    const description = { type: "content", content: { type: "text", text: "Create the build folder" } };
+    const rawInput = { command: "mkdir build", description: "Create the build folder" };
+    // The description as text content on the frame that starts the call.
+    const a = mapper();
+    a.map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "mkdir build", kind: "execute", status: "pending", rawInput, content: [description] });
+    expect(a.map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" })[0]).not.toHaveProperty("output");
+    // On the update that brings the input late, and on the completing frame, beside real output.
+    const b = mapper();
+    b.map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Terminal", kind: "execute", status: "pending", rawInput: {} });
+    b.map({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "mkdir build", rawInput, content: [description] });
+    const end = b.map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" }).find(tool("end"));
+    expect(end).not.toHaveProperty("output");
+    const c = mapper();
+    c.map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "ls", kind: "execute", rawInput: { command: "ls", description: "List files" } });
+    expect(
+      c.map({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "t1",
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "List files" } }, { type: "content", content: { type: "text", text: "a.txt" } }],
+      })[0],
+    ).toMatchObject({ phase: "end", output: { text: "a.txt" } });
+    // The CLI's other spelling of it.
+    const d = mapper();
+    d.map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "git add", kind: "execute", rawInput: { command: "git add .", command_description: "Stage changes" } });
+    expect(
+      d.map({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", content: [{ type: "content", content: { type: "text", text: "Stage changes" } }] })[0],
+    ).not.toHaveProperty("output");
+  });
+
+  it("a call that starts and ends in one frame keeps that frame's output", () => {
+    const { map } = mapper();
+    const out = map({
+      sessionUpdate: "tool_call",
+      toolCallId: "t1",
+      title: "ls",
+      kind: "execute",
+      status: "completed",
+      rawInput: { command: "ls" },
+      content: [{ type: "content", content: { type: "text", text: "a.txt" } }],
+    });
+    expect(out.find(tool("end"))).toMatchObject({ output: { text: "a.txt" } });
+  });
+
+  it("diffs: every file the call changes, the latest text per path, sent again only when changed", () => {
+    const { map } = mapper();
+    const diff = (path: string, newText: string, oldText?: string) => ({ type: "diff", path, newText, ...(oldText !== undefined ? { oldText } : {}) });
+    const start = map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Edit a", kind: "edit", content: [diff("a.ts", "a2", "a1"), diff("b.ts", "b2")] });
+    expect(start[1]).toMatchObject({ stepKind: "edit", diff: [{ path: "a.ts", oldText: "a1", newText: "a2" }, { path: "b.ts", newText: "b2" }] });
+    expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", content: [diff("a.ts", "a2", "a1")] })).toEqual([]);
+    const update = map({ sessionUpdate: "tool_call_update", toolCallId: "t1", content: [diff("a.ts", "a3", "a1"), { type: "diff", newText: "no path" }] });
+    expect(update).toEqual([
+      {
+        kind: "tool",
+        callId: "t1",
+        name: "edit",
+        phase: "update",
+        origin: "harness",
+        summary: "Edit a",
+        diff: [{ path: "a.ts", oldText: "a1", newText: "a3" }, { path: "b.ts", newText: "b2" }],
+      },
+    ]);
+  });
+
+  it("kind: app first, then the profile's own, then the ACP kind", () => {
+    const kindOf = (frame: Record<string, unknown>, profile: AcpProfile = TEST_PROFILE) =>
+      (mapper(profile).map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "x", ...frame })[1] as { stepKind?: string }).stepKind;
+    expect(kindOf({ kind: "execute" })).toBe("terminal");
+    for (const k of ["edit", "delete", "move"]) expect(kindOf({ kind: k })).toBe("edit");
+    expect(kindOf({ kind: "read" })).toBe("read");
+    expect(kindOf({ kind: "search" })).toBe("search");
+    expect(kindOf({ kind: "fetch" })).toBe("web");
+    for (const k of ["think", "switch_mode", "other", "brand_new"]) expect(kindOf({ kind: k })).toBe("other");
+    expect(kindOf({})).toBe("other");
+    const own: AcpProfile = { ...TEST_PROFILE, stepKind: (v) => (v.name === "Skill" ? "skill" : null) };
+    expect(kindOf({ kind: "other", name: "Skill" }, own)).toBe("skill");
+    expect(kindOf({ kind: "read", name: "Read" }, own)).toBe("read");
+    expect(kindOf({ kind: "execute", title: "mcp.polvo.page_publish" }, own)).toBe("app");
+  });
+
+  it("a kind or summary corrected later is an update", () => {
+    const { map } = mapper();
+    map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Working", kind: "other" });
+    expect(map({ sessionUpdate: "tool_call_update", toolCallId: "t1", kind: "read", title: "Read a.ts" })).toEqual([
+      { kind: "tool", callId: "t1", name: "other", phase: "update", origin: "harness", summary: "Read a.ts", stepKind: "read" },
+    ]);
   });
 });
 

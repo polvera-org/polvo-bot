@@ -364,6 +364,8 @@ export function harnessConformance(
       if (e.phase === "start") {
         assert.ok(!open.has(e.callId), `tool call ${e.callId} started twice`);
         open.set(e.callId, e.name);
+      } else if (e.phase === "update") {
+        assert.equal(open.get(e.callId), e.name, `tool update ${e.callId} is not of an open call`);
       } else {
         assert.equal(open.get(e.callId), e.name, `tool end ${e.callId} has no matching start`);
         assert.equal(typeof e.ok, "boolean", "a tool end must say whether it worked");

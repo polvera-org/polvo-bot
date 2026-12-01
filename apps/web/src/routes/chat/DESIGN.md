@@ -4,7 +4,8 @@
 
 The owner, talking to one of their agents. They came to ask for something, see that it is being
 done, answer when the agent needs an OK, and decide what to do with the result. Most of them have
-never seen a tool call and should not have to.
+never seen a tool call. They see what the agent did as plain lines in its turn ("Running the
+tests", "Writing Home.tsx"); the command, the diff and the tool's own name are one tap away.
 
 **The one primary action:** send a message. On every thread the message box is the largest,
 lowest, always-reachable thing. When the agent is waiting for an answer, the primary action moves
@@ -23,7 +24,7 @@ The rules are in `packages/ui/DESIGN-A.md`. What they mean here:
   The page card's preview is a band of the card, flush inside it.
 - **Four colours, one job each.** Ink is consent (Approve, Keep, Publish). Sky is conversation and
   work in motion (Send, Run now, Try again, Resume, "Working", links). Lime is your turn (the
-  "Needs your OK" pill, the top bar's status, the live line when it stopped at a question). Flame is
+  "Needs your OK" pill, the top bar's status, the row of the call it stopped at). Flame is
   "it broke" ("Couldn't finish" in flame words with a cross, Stop). No lime on screen means
   nothing waits on you. Every status is the kit's `StatusPill`, the same in every screen.
 - **Never colour alone.** Every status is words with a small glyph; links are underlined.
@@ -117,12 +118,51 @@ hides in a tab you are not looking at.
 
 ## How work is shown
 
-One line at the foot of the agent's turn. While it runs: three dots and what it is doing right
-now in sky, replaced in place, never a growing list. Stopped at a question it becomes a still lime
-pill with a raised hand. When it ends the same line becomes "Worked 42s · 6 steps" with a check,
-next to the time. Tapping either opens the steps; each step opens once more to the tool, what it
-was asked and what came back. The steps close by themselves when the run ends, so history stays
-calm. The message box's last button is Stop for as long as anything runs and the box is empty.
+Each tool call is a row of the turn, printed in order with the agent's words, never under a
+dropdown (`ToolCalls.tsx`; the order and the folding in `toolRows.ts`; the row is the kit's
+`ToolRow`). A row is the kind's icon (terminal, edit, read, search, web, skill, app tool, other;
+planning has its own), plain words on one line (`steps.ts`), and one quiet fact on the right: how
+long it took, or `+4 −3` for an edit. The kind comes from the server; a run stored before kinds is
+worded by its tool's name, as it always was.
+
+- **States.** Running: sky words, moving dots and the time so far ("0:42"), ticking. Failed: flame
+  words, a "Didn't work" pill, and the first line of what went wrong under it, without a tap.
+  Stopped at a question for the owner: ink words and the lime "Needs your OK" pill, on the call
+  that asked. A call left open when its run ended says "Stopped".
+- **Details open on a tap**, on a finished turn as on a running one. Nothing closes by itself.
+  - A terminal call: the real command, laid out one statement per line (`command.ts`: cut after a
+    top-level `;`, `&&` or `||`, with `do … done` and `then … fi` set in; a command it cannot be
+    sure of is shown as it is). Copy gives the command exactly as it ran. Then the last 4 KB of its
+    output, opened at its end ("Output · last 4 KB" and "… earlier output not shown" when earlier
+    output was cut). Then one line of facts: Done or Didn't work, how long, where it worked,
+    "Allowed without asking" when the host allowed it, and the tool's own name. "Exit N" takes the
+    place of Done or Didn't work only when a transport reports an exit code; none does yet.
+  - An edit: one diff box per file, with its path and its counts. No line numbers: an edit's lines
+    are numbered within its fragment, not the file. A file whose text is not kept says why
+    ("Contents not shown: a sensitive file", "… a binary file", "… too large to show").
+  - Anything else: what it was about (the file, what it looked for, the page, the skill), else
+    what it was asked, as it was asked; a longer result under "Came back"; the same line of facts.
+- **Folding.** Four or more finished calls in a row, with nothing said or shown between them, fold
+  into one line: "Read 5 files, searched twice, ran 2 commands" with "10 steps · 21s" on the right
+  (on a phone, the count alone). It opens to the same rows. While the agent works, the newest three
+  calls of the list it is adding to stay rows, and the finished ones before them fold above. A
+  failure, a question for the owner and a running call never fold. The order never changes.
+- **Allowed without asking.** A request the host allowed on its own, that names its call, is said
+  on that call's row, in its facts: no second row. One that names no call (a stored run, or a
+  harness that does not say) is matched to a call by its text. Only a request that matches no
+  call is a row of its own.
+- **The foot of the turn.** No line while the agent works: its running row says what it is doing.
+  A run still waiting for a slot has no row yet, so the foot says its place ("Queued, 2 ahead",
+  "Getting ready…"). When the run ends, the receipt: "✓ Worked 11s · 00:56" ("Stopped after …" or
+  "Ended by a restart after …" for a run that was cancelled; the check only when it succeeded). It
+  opens what the run took (how long, how many rounds, what it cost) and where its network went. The
+  "About this run" mark stays last on the line. For a screen reader, a running run keeps one
+  unseen live line (polite) at its foot with what it does now ("Thinking…", "Needs your OK",
+  "Waiting for" its helper, its place in the queue), read once per change, never with
+  a running time. The visible queue line is hidden from it, so the place is not read twice.
+- **A helper's run**, opened from its hand-off line, has the same rows.
+
+The message box's last button is Stop for as long as anything runs and the box is empty.
 
 **Sending while the agent works:** allowed. The message shows with a dashed edge as "Waiting its
 turn" with Remove, and starts when the current run ends. Nothing is refused, nothing interrupts.
@@ -160,8 +200,8 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 - **"…" at the end of the top bar** (in the header on a phone): New chat, All chats, Rename,
   Archive, Clear this chat, Compact, Thinks with (program and model), Works in (workspace), the
   agent's profile. These change the conversation, not the message.
-- **The work line:** steps, then tool names and raw inputs. Tool names appear only at the second
-  tap.
+- **A tool call's row:** plain words first; the command, the diff, the output and the tool's own
+  name only once it is opened. A folded line opens to its rows, and each of those opens again.
 - **A quiet line on the first answer of a conversation** says which model was picked and where it
   works. `ux.md` says no model names "unless asked"; the delegation asked for the pick as a quiet
   one-liner. It is one line, once per conversation.
@@ -173,10 +213,10 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 | First use | Hello, suggested first messages, the box focused on wide screens |
 | Loading | A skeleton; older pages load upward under "Show earlier messages" without moving what is read |
 | Error | A banner that says what happened and offers Try again; a lost live connection says so, keeps the history and offers Reload |
-| Normal | Your bubbles on the right, the agent's words printed beside its face, day labels, one work line per turn |
+| Normal | Your bubbles on the right, the agent's words printed beside its face with its tool calls as rows between them, day labels, a receipt at the foot of each turn |
 | A lot | Read in pages of 40, newest first; long messages fold with "Show all"; "Jump to latest" once scrolled away, "New messages" when something arrived |
-| Running | Sky live line, streamed answer, Stop; new messages wait their turn |
-| Waiting for the owner | Consent card in the turn, lime in the top bar, on the tab and on the live line; an approval the owner started (a pull request) waits at the end of the conversation; a pull request an agent proposed waits in the Changes sheet, and the status line says so |
+| Running | The running call's row in sky with its time so far, streamed answer, Stop; new messages wait their turn |
+| Waiting for the owner | Consent card in the turn, lime in the top bar, on the tab and on the row of the call that asked; an approval the owner started (a pull request) waits at the end of the conversation; a pull request an agent proposed waits in the Changes sheet, and the status line says so |
 | Paused | A printed line above the box says so, with Resume; the face sleeps |
 | Automation thread | Run entries, no message box: "Run now" (sky) and "Open the automation" |
 | Phone, 360 px | Bubbles up to the full width less a gutter; the Send button sends, Enter makes a line; targets 44 px |
@@ -317,19 +357,22 @@ Left to right, each part only when it applies:
 ## Width
 
 The conversation scrolls up and down only (`overflow-x: hidden` on the thread's scroll). What is
-wide wraps or scrolls inside its own box with the kit's `polvo-scroll` scrollbar: code blocks,
-tables and diffs sideways in their box, a step's "Asked for" up and down in its box. A step's words
-are one line cut with an ellipsis while it is closed and wrap, breaking anywhere, once it is open;
-"What went wrong" keeps its lines and wraps. The list of steps is one column that takes the width
-it is given (`minmax(0, 1fr)`), so a long command with no spaces cannot widen it.
+wide wraps or scrolls inside its own box with the kit's `polvo-scroll` scrollbar. Code blocks and
+tables in an answer scroll sideways in their box. An edit's lines never wrap: a long one scrolls
+sideways inside its diff box, also on a phone. A command, an output, "Asked for" and "What went
+wrong" (the kit's `CodeBlock`) keep their lines, wrap breaking anywhere, and scroll up and down in
+their box. A row's words are one line cut with an ellipsis while it is closed and wrap, breaking
+anywhere, once it is open. The rows are one column that takes the width it is given
+(`minmax(0, 1fr)`), so a long command with no spaces cannot widen it.
 
 ## Controls
 
-Every control is a kit component. The inline ones (the work line, a step, a divider's label,
-"Show all", "Remove", a changed file's row) are the kit's ghost `Button` with the `chat-plain`
-class, which gives up the pill so it can sit in running text or head a row. Open is a fill and
-hover is an overlay laid on top, so a hovered open row still reads as open, in both themes. Icons
-are Phosphor, drawn through the kit's `Icon`.
+Every control is a kit component. The inline ones (the receipt, a divider's label, "Show all",
+"Remove", a changed file's row) are the kit's ghost `Button` with the `chat-plain` class, which
+gives up the pill so it can sit in running text or head a row. A tool call's row is the kit's
+`ToolRow`, whose head is the same ghost `Button`. Open is a fill and hover is an overlay laid on
+top, so a hovered open row still reads as open, in both themes. Icons are Phosphor, drawn through
+the kit's `Icon`.
 
 ## Words
 
@@ -341,21 +384,27 @@ what to do next.
 
 ## Layouts considered
 
-1. **Work as its own messages** (each tool call a small row in the scroll, as coding tools do).
-   Rejected: twenty rows of noise per answer, and the conversation jumps while they collapse.
+1. **All the work behind one line under the turn**, the steps opened by a tap and closed again when
+   the run ended. The first design. Replaced on the owner's decision (2026-11-30): the work is now
+   rows in the turn.
 2. **A side panel for work and changes** on wide screens. Rejected: a second place to look, no
    room at 360 px, and it reads like an IDE rather than a chat.
-3. **Chosen: one conversation column, work as a single line under the turn, everything else
-   printed in the turn or in a sheet.** The line sits in the same place while running and when
-   done, so nothing moves when a run ends; a sheet works the same on a phone and on a desk; it is
-   what a messenger would do.
+3. **Chosen: one conversation column, each tool call a quiet row in order with the agent's words,
+   everything else printed in the turn or in a sheet.** The rows are one line each and say what
+   was done in plain words; the command, the diff and the output wait behind a tap. A long run of
+   finished calls with nothing between them folds into one line, so an answer does not read as
+   twenty rows of noise. A sheet works the same on a phone and on a desk.
 
 ## Not checked
 
 Nobody has looked at this in a browser since the restyle. Light and dark, hover against open, and
 360 px are right by the rules above and by reading the CSS, not by eye. That includes the single
-status line (its wrap at 360 px, the branch menu opening upward, the sheet's two quiet sections)
-and the fix for a step's long line, which jsdom cannot lay out.
+status line (its wrap at 360 px, the branch menu opening upward, the sheet's two quiet sections).
+
+The tool rows were approved by the owner as a mockup, not as built. The tests cover the order, the
+folding, the words, a terminal call's and an edit's details, the command's layout and Copy, and
+the receipt; the kit's contrast test covers the diff tints in both themes. That a long line stays
+in its box at 360 px is CSS, which jsdom cannot lay out.
 
 The message box's two forms are also unseen: that the row holds "+", the words, the microphone
 and the last button at 360 px, that a line switches form exactly when it

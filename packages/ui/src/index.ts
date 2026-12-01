@@ -76,6 +76,7 @@ export {
   StatusPill,
   statusMark,
   type StatusPillProps,
+  type StatusPillSize,
   type StatusTone,
 } from "./components/StatusPill/index.js";
 export {
@@ -232,3 +233,23 @@ export {
   type CountBadgeTone,
 } from "./components/CountBadge/index.js";
 export { TypingDots, type TypingDotsProps } from "./components/TypingDots/index.js";
+// A tool call as a line of a conversation, and what its details are built from.
+export {
+  ToolRow,
+  ToolRows,
+  type ToolRowProps,
+  type ToolRowState,
+  type ToolRowsProps,
+} from "./components/ToolRow/index.js";
+export {
+  CodeBlock,
+  type CodeBlockProps,
+  type CodeBlockSize,
+} from "./components/CodeBlock/index.js";
+export {
+  Diff,
+  DiffCounts,
+  FilePath,
+  type DiffLine,
+  type DiffProps,
+} from "./components/Diff/index.js";

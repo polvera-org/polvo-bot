@@ -8,11 +8,19 @@
 // replay needs no reconciliation. A batch is inserted before it is published (CHAT-9).
 import { sleep } from "@polvo/base";
 import { isTerminalRunState } from "@polvo/kernel";
-import type { FinalReport, RunEvent, RunEventBody, RunEventOf } from "@polvo/kernel";
+import type { FinalReport, RunEvent, RunEventBody, RunEventOf, StepKind, ToolDiff } from "@polvo/kernel";
 
 import { canonicalJson, eventData, eventFromParts } from "../core/canonical.js";
 import { createStreamRedactor } from "../redact/index.js";
 import type { SecretRedactor, StreamRedactor } from "../redact/index.js";
+import {
+  boundDiff,
+  boundOutput,
+  boundSummary,
+  commandNamesSensitive,
+  pathOnly,
+  touchesSensitive,
+} from "./tool-payload.js";
 
 export interface StoredEvent {
   seq: number;
@@ -40,6 +48,34 @@ export interface RunLogOptions {
 }
 
 const MAX_BACKOFF_MS = 5000;
+/** Updates kept per tool call; the rest are dropped (tool-call-rows design 2.3). */
+const MAX_TOOL_UPDATES = 20;
+
+/** A tool call that started and has not finished. */
+interface OpenTool {
+  name: string;
+  /** Set by its start or an update; null for a call adopted after a restart. */
+  kind: StepKind | null;
+  updates: number;
+  /** Diff text kept so far per path, the latest charge of each; their sum is against the cap. */
+  diffSizes: Map<string, number>;
+  /** Once the call named a sensitive file, every input it sends keeps that file's path only. */
+  sensitive: boolean;
+  /**
+   * Once the call's command named a sensitive file (`cat ~/.aws/credentials`), its output is never
+   * kept. Apart from `sensitive`: the command itself is no secret and stays on the row.
+   */
+  sensitiveOutput: boolean;
+}
+
+const openTool = (name: string, kind: StepKind | null): OpenTool => ({
+  name,
+  kind,
+  updates: 0,
+  diffSizes: new Map(),
+  sensitive: false,
+  sensitiveOutput: false,
+});
 
 export class RunLog {
   readonly runId: string;
@@ -52,7 +88,7 @@ export class RunLog {
   private timer: NodeJS.Timeout | null = null;
   private readonly streams = new Map<string, StreamRedactor>();
   private readonly openText = new Set<string>();
-  private readonly openTools = new Map<string, string>();
+  private readonly openTools = new Map<string, OpenTool>();
   private output = false;
   private readonly coalesceMs: number;
   private readonly maxInputBytes: number;
@@ -83,12 +119,12 @@ export class RunLog {
 
   /** Tool calls that started and have not finished: id -> name. */
   get danglingTools(): ReadonlyMap<string, string> {
-    return this.openTools;
+    return new Map([...this.openTools].map(([id, t]) => [id, t.name]));
   }
 
   /** For a log continued after a restart: tool calls the stored events left open. */
   adoptOpenTools(open: Iterable<[string, string]>): void {
-    for (const [id, name] of open) this.openTools.set(id, name);
+    for (const [id, name] of open) this.openTools.set(id, openTool(name, null));
   }
 
   append(body: RunEventBody): void {
@@ -100,10 +136,24 @@ export class RunLog {
 
     if (body.type === "tool.started") {
       if (this.openTools.has(body.toolCallId)) return;
-      this.openTools.set(body.toolCallId, body.name);
-      body = { ...body, input: this.boundedInput(body.input) };
+      const tool = openTool(body.name, body.kind ?? null);
+      this.openTools.set(body.toolCallId, tool);
+      body = { ...body, summary: this.toolSummary(body.summary), ...this.toolPayload(body.input, body.diff, tool) };
+    } else if (body.type === "tool.updated") {
+      const tool = this.openTools.get(body.toolCallId);
+      if (!tool || tool.updates >= MAX_TOOL_UPDATES) return;
+      tool.updates += 1;
+      if (body.kind) tool.kind = body.kind;
+      body = {
+        ...body,
+        ...(body.summary !== undefined ? { summary: this.toolSummary(body.summary) } : {}),
+        ...this.toolPayload(body.input, body.diff, tool),
+      };
     } else if (body.type === "tool.finished") {
-      if (!this.openTools.delete(body.toolCallId)) return;
+      const tool = this.openTools.get(body.toolCallId);
+      if (!tool) return;
+      this.openTools.delete(body.toolCallId);
+      body = this.toolOutput(body, tool);
     } else if (body.type === "tool.progress") {
       if (!this.openTools.has(body.toolCallId)) return;
     }
@@ -119,7 +169,7 @@ export class RunLog {
     if (this.ended) return;
     for (const messageId of [...this.streams.keys()]) this.closeText(messageId);
     this.emitBuffered();
-    for (const [toolCallId, name] of [...this.openTools]) {
+    for (const [toolCallId, { name }] of [...this.openTools]) {
       this.append({
         type: "tool.finished",
         toolCallId,
@@ -185,6 +235,48 @@ export class RunLog {
       messageId: b.messageId,
       text: this.o.redactor.redact(b.text),
     });
+  }
+
+  // --- tool rows -------------------------------------------------------------------------------
+
+  /**
+   * A start's or update's input and diff, bounded: a diff entry by entry against the call's total
+   * (a file sent again replaces its earlier charge), and the input cut to its file's path once the call has named a sensitive file.
+   */
+  private toolPayload(
+    input: unknown,
+    diff: ToolDiff[] | undefined,
+    tool: OpenTool,
+  ): { input?: unknown; diff?: ToolDiff[] } {
+    const isSensitive = (path: string) => this.o.redactor.isSensitivePath(path);
+    const out: { input?: unknown; diff?: ToolDiff[] } = {};
+    if (diff) {
+      const bounded = boundDiff(diff, isSensitive, (s) => this.o.redactor.redact(s), tool.diffSizes);
+      tool.diffSizes = bounded.sizes;
+      out.diff = bounded.diff;
+    }
+    if (touchesSensitive(input, diff, isSensitive)) tool.sensitive = true;
+    if (commandNamesSensitive(input, isSensitive)) tool.sensitiveOutput = true;
+    if (input !== undefined) out.input = this.boundedInput(tool.sensitive ? pathOnly(input) : input);
+    return out;
+  }
+
+  /** A start's or update's summary: a plugin's can be any length. */
+  private toolSummary(summary: string): string {
+    return boundSummary(summary, (s) => this.o.redactor.redact(s));
+  }
+
+  /**
+   * A finish's output: a redacted tail for a terminal call, nothing for any other, nor for a call
+   * that named a sensitive file (a `Read .env` that an update called a terminal), nor for one whose
+   * command named one (`cat ~/.aws/credentials`).
+   */
+  private toolOutput(body: RunEventOf<"tool.finished">, tool: OpenTool): RunEventOf<"tool.finished"> {
+    if (!body.output) return body;
+    const { output, ...rest } = body;
+    if (tool.kind !== "terminal" || tool.sensitive || tool.sensitiveOutput) return rest;
+    const bounded = boundOutput(output.text, (s) => this.o.redactor.redact(s), output.exitCode);
+    return { ...rest, output: { ...bounded, truncated: bounded.truncated || output.truncated } };
   }
 
   // --- numbering and storage -------------------------------------------------------------------

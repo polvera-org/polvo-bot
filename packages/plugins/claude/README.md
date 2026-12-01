@@ -225,7 +225,7 @@ What the engine's MCP proxy must implement for it:
 | `stream_event` `text_delta`                   | `text`, `delta: true`, `messageId` = `<api message id>:<block index>`                    |
 | `assistant` text block                        | `text`, `delta: false` (closes it)                                                       |
 | first `assistant` of a message id             | `turn`, and `context` = input + cache read + cache creation + output tokens of that call |
-| `assistant` `tool_use` / `user` `tool_result` | `tool` start / end; `origin: app` for `mcp__polvo__*`; `ok = !is_error`                  |
+| `assistant` `tool_use` / `user` `tool_result` | `tool` start / end; `origin: app` for `mcp__polvo__*`; `ok = !is_error`; start carries `stepKind` (`src/step-kind.ts`) and a `diff` from an Edit, MultiEdit or Write input; end carries `output` from the result's text, no exit code. No `update`: the input is whole at the start |
 | `system` `compact_boundary`                   | `compacted` (`trigger`, `preTokens`), then `context` with `post_tokens`                  |
 | `system` `status` `compact_result: failed`    | non-fatal `error`                                                                        |
 | `result`                                      | `usage` (total for this process), `cost` (exact, this process), `result`                 |

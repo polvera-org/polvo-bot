@@ -42,6 +42,7 @@ import {
 } from "./harness.js";
 import { CLAUDE_MODEL_ALIASES, CLAUDE_MODELS } from "./models.js";
 import { claudeSettings, sandboxCacheEnv, type DevSandbox } from "./settings.js";
+import { claudeStepKind } from "./step-kind.js";
 
 /** `bins` keys: the adapter's entry (the recipe id), polvo's pinned CLI, and node. */
 export const CLAUDE_ACP_BIN = "claude-acp";
@@ -210,6 +211,11 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
     // The CLI's own tool names, so "always allow" rules made on `cli` keep matching; its inputs
     // already use the canonical keys (`command`, `file_path`, `url`, `query`, `description`).
     describe: (call) => ({ toolName: toolNameOf(call) ?? (call.kind || "tool"), input: call.rawInput ?? {} }),
+    // A row's kind by the CLI's tool name, as on `cli`; with no name, the ACP kind's.
+    stepKind: (call) => {
+      const name = toolNameOf(call);
+      return name ? claudeStepKind(name) : null;
+    },
     // Cumulative per process, from zero after a resume in a new one (spike 3, O-2): with one
     // process per run, the last value is the run's own cost; the engine adds it to the prior.
     cost: (update) => costAmount(update),

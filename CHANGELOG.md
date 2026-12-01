@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### The chat: tool calls as rows in the turn
+
+- **Each tool call is a row of the agent's turn**, in order with its words, never under a
+  dropdown: an icon for the kind of work (terminal, edit, read, search, web, skill, app tool,
+  other), plain words on one line, and on the right how long it took or `+4 −3` for an edit.
+  Running rows are sky with their time ticking; a failed row says "Didn't work" and why; the call
+  that waits for your OK wears the lime pill. Finished turns keep their rows; a tap opens the
+  details. A helper's run, opened from its hand-off line, has the same rows.
+- **A terminal call's details**: the real command laid out one statement per line (Copy gives it
+  exactly as it ran), the last 4 KB of its output opened at its end, then one line of facts (Done
+  or Didn't work, how long, where, "Allowed without asking" when the host allowed it, the tool's
+  own name). "Exit N" shows only when a transport reports an exit code; none does yet.
+- **An edit's details**: one diff box per file, without line numbers; long lines scroll sideways
+  inside the box. A sensitive file says "Contents not shown".
+- **Four or more finished calls in a row** with nothing between them fold into one line ("Read 5
+  files, searched twice, ran 2 commands · 10 steps"). While the agent works the newest three stay
+  rows. A failure or a question for you never folds.
+- **The activity line is gone.** While the agent works, its running row says what it is doing; a
+  run waiting for a slot still says "Queued, 2 ahead" at the foot. A finished turn ends with a
+  receipt ("✓ Worked 11s · 00:56") that opens the time, rounds, cost and the Network section.
+- **ACP calls show their command.** A new run event, `tool.updated`, carries what a call learns
+  after it starts, so a call over ACP no longer shows its input as `{}`. Tool events carry a `kind` set by the transport, an edit's diff and a terminal
+  call's output. The engine's run log bounds them for every harness: text is redacted before it is
+  cut, a diff keeps its changed lines plus 3 of context (24 000 characters a side, 64 000 a call),
+  and output is kept for terminal calls only, as its last 4 096 characters. A sensitive file's
+  content and a sensitive call's output are never stored, nor the output of a command that names a
+  sensitive file (`cat ~/.aws/credentials`). The "allowed without asking" notice names
+  its call (`toolCallId`), so it folds into that call's row instead of a second row. Runs stored
+  before this show as rows too, worded by the tool's name.
+- **New in `@polvo/ui`**: `ToolRow` and `ToolRows`, `CodeBlock`, `Diff` with `DiffCounts` and
+  `FilePath`, `StatusPill` `size="xs"`, and the tokens `--polvo-diff-add-bg` and
+  `--polvo-diff-del-bg`.
+
 ### Voice: dictation and calls with an agent (new, off by default)
 
 - **The Voice calls plugin** (`elevenlabs`), off until you switch it on, with your ElevenLabs API

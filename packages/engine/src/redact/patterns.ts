@@ -6,8 +6,8 @@ export const REDACTED = "[redacted]";
 
 /** Every shape is global and has the `d` flag so the engine can read match indices. */
 export const SHAPES: readonly RegExp[] = [
-  // PEM private keys, also a truncated one with no END line.
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/dg,
+  // PEM private keys and PGP private key blocks, also a truncated one with no END line.
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/dg,
   // Authorization headers, in text, JSON or curl form.
   /authorization["']?\s*[:=]\s*["']?(?:(?:Bearer|Basic|Token)\s+)?(?<s>[^\s"',]+)/dgi,
   /\bBearer\s+(?<s>[A-Za-z0-9._~+/=-]{16,})/dg,

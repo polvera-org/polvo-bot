@@ -9,23 +9,28 @@ import {
   type RunEvent,
   type RunState,
   type SegmentReason,
+  type StepKind,
+  type ToolDiff,
+  type ToolOutput,
 } from "@polvo/shared";
 
 import { queueWords } from "../../lib/children";
-import { stepWords } from "./steps";
+import { legacyKind, stepWords } from "./steps";
 
 /**
  * What one run looks like on screen. Built by ONE reducer from the run's events, whether they
  * arrive live (SSE) or are read back from the log (history): what streams is what replays.
  *
- * A run is drawn as a turn: the things the agent said and showed (`parts`, in order) and, apart
- * from them, the work it did to get there (`steps`). Steps never interleave with the answer; they
- * collapse into one line (see `activityOf` and `workLine`).
+ * A run is drawn as a turn: the things the agent said and showed (`parts`, in order) and the work
+ * it did to get there (`steps`). Each part and step carries the number of the event that began it
+ * (`seq`), so the two can be laid out in the order they happened (`turnItems`).
  */
 
 export interface TextPart {
   kind: "text";
   id: string;
+  /** The number of the event that began it: its first delta. Later deltas join it in place. */
+  seq: number;
   text: string;
   done: boolean;
   at: string;
@@ -33,6 +38,9 @@ export interface TextPart {
 export interface ApprovalPart {
   kind: "approval";
   id: string;
+  seq: number;
+  /** The tool call that asked, when the run named it. */
+  toolCallId: string | null;
   action: string;
   summary: string;
   details: ApprovalDetail[];
@@ -43,6 +51,7 @@ export interface ApprovalPart {
 export interface DelegationPart {
   kind: "delegation";
   id: string;
+  seq: number;
   toAgentId: string;
   childSessionId: string;
   /** The helper's run, followed for its last action while it works. */
@@ -56,12 +65,14 @@ export interface DelegationPart {
 export interface CardPart {
   kind: "card";
   id: string;
+  seq: number;
   card: Exclude<Card, { kind: "approval" }>;
   at: string;
 }
 export interface NoticePart {
   kind: "notice";
   id: string;
+  seq: number;
   code: NoticeCode;
   message: string;
   at: string;
@@ -70,6 +81,7 @@ export interface NoticePart {
 export interface CompactedPart {
   kind: "compacted";
   id: string;
+  seq: number;
   at: string;
 }
 /**
@@ -81,6 +93,7 @@ export type ChildPart =
       kind: "child";
       event: "started";
       id: string;
+      seq: number;
       childId: string;
       childThreadId: string;
       agentId: string;
@@ -95,6 +108,7 @@ export type ChildPart =
       kind: "child";
       event: "merged";
       id: string;
+      seq: number;
       childId: string;
       childThreadId: string;
       title: string;
@@ -108,6 +122,7 @@ export type ChildPart =
       kind: "child";
       event: "review";
       id: string;
+      seq: number;
       childId: string;
       childThreadId: string;
       reviewItemId: string;
@@ -137,6 +152,8 @@ export interface RunNote {
   seq: number;
   message: string;
   at: string;
+  /** `auto_approved`: the call the host allowed, when the harness named it. Null: not named. */
+  toolCallId: string | null;
 }
 
 /** One thing the agent did (a tool call), in the owner's words where the tool gave any. */
@@ -144,19 +161,33 @@ export interface WorkStep {
   id: string;
   /** The number of the event that started it: steps are listed in this order. */
   seq: number;
+  /** The tool's name, fixed at start ("Bash", "Terminal"). */
   name: string;
   origin: "harness" | "app";
+  /** What kind of work it is: as the server said, else by its name (stored before kinds). */
+  kind: StepKind;
+  /** The program's own line for the call, as it last sent it ("Bash pnpm test", "`pnpm test`"). */
+  title: string;
+  /** The line the owner reads: `title` in plain words (see steps.ts). */
   summary: string;
   /** The latest progress line while it runs. */
   progress: string | null;
+  /** What was asked for: the latest the call said. The command is `input.command`. */
   input: unknown;
+  /** Every file the call changes. Null: none said. */
+  diff: ToolDiff[] | null;
+  /** A terminal call's output, once it finished. Null: none kept. */
+  output: ToolOutput | null;
   /** Null while running. */
   ok: boolean | null;
   result: string | null;
   error: string | null;
   startedAt: string;
   durationMs: number | null;
-  /** A request the host allowed without asking (no tool step says it): what was asked, in full. */
+  /**
+   * A request the host allowed without asking, in full: on the call it named, or on a row of its
+   * own when no call says it.
+   */
   allowed?: string;
 }
 
@@ -330,7 +361,10 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
       next.parts =
         found && found.kind === "text"
           ? replacePart(view.parts, { ...found, text: found.text + e.text })
-          : [...view.parts, { kind: "text", id: e.messageId, text: e.text, done: false, at: e.at }];
+          : [
+              ...view.parts,
+              { kind: "text", id: e.messageId, seq: e.seq, text: e.text, done: false, at: e.at },
+            ];
       return next;
     }
     case "text.done": {
@@ -347,15 +381,21 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
           seq: e.seq,
           name: e.name,
           origin: e.origin,
-          // In the owner's words, whatever the program called it (see steps.ts).
+          kind: e.kind ?? legacyKind(e.name, e.origin),
+          title: e.summary,
+          // In the owner's words, whatever the program called it (see steps.ts). A run stored
+          // before kinds is worded by the name, as it always was.
           summary: stepWords({
             name: e.name,
             origin: e.origin,
             summary: e.summary,
             input: e.input,
+            ...(e.kind ? { kind: e.kind } : {}),
           }),
           progress: null,
           input: e.input ?? null,
+          diff: e.diff ?? null,
+          output: null,
           ok: null,
           result: null,
           error: null,
@@ -364,6 +404,23 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         },
       ];
       return next;
+    case "tool.updated": {
+      // What the call learned after it started: each field said replaces the step's, the rest
+      // stay. Only producers that know kinds send updates, so the words go by the kind.
+      const step = view.steps.find((s) => s.id === e.toolCallId);
+      if (!step) return next;
+      const kind = e.kind ?? step.kind;
+      const title = e.summary ?? step.title;
+      const input = e.input !== undefined ? e.input : step.input;
+      next.steps = patchStep(view.steps, e.toolCallId, {
+        kind,
+        title,
+        input,
+        summary: stepWords({ name: step.name, origin: step.origin, summary: title, input, kind }),
+        ...(e.diff !== undefined ? { diff: e.diff } : {}),
+      });
+      return next;
+    }
     case "tool.progress":
       next.steps = patchStep(view.steps, e.toolCallId, { progress: e.message });
       return next;
@@ -375,6 +432,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         result: e.summary ?? null,
         error: e.error ?? null,
         durationMs: e.durationMs ?? Math.max(0, Date.parse(e.at) - Date.parse(step.startedAt)),
+        output: e.output ?? null,
       });
       return next;
     }
@@ -384,6 +442,8 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         {
           kind: "approval",
           id: e.approvalId,
+          seq: e.seq,
+          toolCallId: e.toolCallId ?? null,
           action: e.action,
           summary: e.summary,
           details: e.details ?? [],
@@ -405,6 +465,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         {
           kind: "delegation",
           id: e.delegationId,
+          seq: e.seq,
           toAgentId: e.toAgentId,
           childSessionId: e.childSessionId,
           childRunId: e.childRunId,
@@ -431,6 +492,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
           kind: "child",
           event: "started",
           id: `${e.runId}:${e.seq}`,
+          seq: e.seq,
           childId: e.childId,
           childThreadId: e.childThreadId,
           agentId: e.agentId,
@@ -449,6 +511,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
           kind: "child",
           event: "merged",
           id: `${e.runId}:${e.seq}`,
+          seq: e.seq,
           childId: e.childId,
           childThreadId: e.childThreadId,
           title: e.title,
@@ -467,6 +530,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
           kind: "child",
           event: "review",
           id: `${e.runId}:${e.seq}`,
+          seq: e.seq,
           childId: e.childId,
           childThreadId: e.childThreadId,
           reviewItemId: e.reviewItemId,
@@ -484,7 +548,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
       if (e.card.kind === "approval") return next;
       next.parts = [
         ...view.parts,
-        { kind: "card", id: `${e.runId}:${e.seq}`, card: e.card, at: e.at },
+        { kind: "card", id: `${e.runId}:${e.seq}`, seq: e.seq, card: e.card, at: e.at },
       ];
       return next;
     case "usage":
@@ -498,7 +562,10 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
       };
       return next;
     case "context.compacted":
-      next.parts = [...view.parts, { kind: "compacted", id: `${e.runId}:${e.seq}`, at: e.at }];
+      next.parts = [
+        ...view.parts,
+        { kind: "compacted", id: `${e.runId}:${e.seq}`, seq: e.seq, at: e.at },
+      ];
       return next;
     case "notice": {
       const message = noticeWords(e.code, e.message);
@@ -508,14 +575,20 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
       if (place === "never") return next;
       if (place !== "message") {
         // Kept in full, in the engine's words: this is the one place the whole text is read.
-        const note = { id: `${e.runId}:${e.seq}`, seq: e.seq, message: e.message, at: e.at };
+        const note: RunNote = {
+          id: `${e.runId}:${e.seq}`,
+          seq: e.seq,
+          message: e.message,
+          at: e.at,
+          toolCallId: e.toolCallId ?? null,
+        };
         if (place === "about") next.about = [...view.about, note];
         else next.allowed = [...view.allowed, note];
         return next;
       }
       next.parts = [
         ...view.parts,
-        { kind: "notice", id: `${e.runId}:${e.seq}`, code: e.code, message, at: e.at },
+        { kind: "notice", id: `${e.runId}:${e.seq}`, seq: e.seq, code: e.code, message, at: e.at },
       ];
       return next;
     }
@@ -651,20 +724,45 @@ function subjectOf(step: WorkStep): string | null {
   return null;
 }
 
+/** The kind of work an allowed request was, by the verb the engine words it with. */
+const ALLOWED_KINDS: Readonly<Record<string, StepKind>> = {
+  Run: "terminal",
+  Change: "edit",
+  Read: "read",
+  Fetch: "web",
+  Search: "web",
+  Use: "app",
+};
+
 /**
  * Every row of a run's steps, in the order they happened: its tool calls, and the requests the
- * host allowed without asking that no tool call already stands for. A program usually reports
- * the call it asked about as a step of its own; then that step is the row and the request adds
- * nothing. (The notice carries no tool call id; the step's own command, file or address is found
- * in its text. The engine cuts those at 300 characters.)
+ * host allowed without asking that no tool call already stands for. A request that names its call
+ * (`toolCallId`) is folded into that call's row, which keeps the request's text (`allowed`). One
+ * that names none (a run stored before ids, a harness that does not say) is matched by text: the
+ * step's own command, file or address found in it, cut at 250 characters as the engine cuts those
+ * at 300; then the step is the row and the request adds nothing. Only a request that matches
+ * neither is a row of its own.
  */
 export function workRows(view: RunView): WorkStep[] {
   if (view.allowed.length === 0) return view.steps;
+  const ids = new Set(view.steps.map((s) => s.id));
+  const named = new Map<string, RunNote>();
+  for (const note of view.allowed)
+    if (note.toolCallId !== null && ids.has(note.toolCallId) && !named.has(note.toolCallId))
+      named.set(note.toolCallId, note);
+  const steps =
+    named.size === 0
+      ? view.steps
+      : view.steps.map((s) => {
+          const note = named.get(s.id);
+          return note ? { ...s, allowed: note.message } : s;
+        });
   const subjects = view.steps
     .map(subjectOf)
     .filter((s): s is string => s !== null)
     .map((s) => s.slice(0, 250));
   const extra = view.allowed
+    .filter((note) => note.toolCallId === null || !ids.has(note.toolCallId))
     .filter((note) => !subjects.some((s) => note.message.includes(s)))
     .map(
       (note): WorkStep => ({
@@ -672,9 +770,13 @@ export function workRows(view: RunView): WorkStep[] {
         seq: note.seq,
         name: "",
         origin: "harness",
+        kind: ALLOWED_KINDS[note.message.split(" ")[0] ?? ""] ?? "other",
+        title: "",
         summary: allowedWords(note.message),
         progress: null,
         input: null,
+        diff: null,
+        output: null,
         ok: true,
         result: null,
         error: null,
@@ -683,23 +785,43 @@ export function workRows(view: RunView): WorkStep[] {
         allowed: note.message,
       }),
     );
-  if (extra.length === 0) return view.steps;
-  return [...view.steps, ...extra].sort((a, b) => a.seq - b.seq);
+  if (extra.length === 0) return steps;
+  return [...steps, ...extra].sort((a, b) => a.seq - b.seq);
 }
 
-/** The quiet line a finished run leaves where its work was: "Worked 42s · 6 steps". */
+/** One thing in a turn: something the agent said or showed, or a row of its work. */
+export type TurnItem =
+  | { kind: "part"; seq: number; part: RunPart }
+  | { kind: "step"; seq: number; step: WorkStep };
+
+/**
+ * A turn's parts and work rows (`workRows`) in the order they happened, by the number of the event
+ * that began each. A text part sits where its first delta came, so a step between two messages
+ * sits between their words.
+ */
+export function turnItems(view: RunView): TurnItem[] {
+  const items: TurnItem[] = [
+    ...view.parts.map((part): TurnItem => ({ kind: "part", seq: part.seq, part })),
+    ...workRows(view).map((step): TurnItem => ({ kind: "step", seq: step.seq, step })),
+  ];
+  return items.sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * The receipt a finished run leaves at its foot, when it did any work: "Worked 42s". Its steps are
+ * rows in the turn already, so they are not counted again here. Null: no work to account for.
+ */
 export function workLine(view: RunView): string | null {
-  const count = workRows(view).length;
-  if (count === 0) return null;
+  if (workRows(view).length === 0) return null;
   const ms = runDurationMs(view);
-  const steps = `${count} ${count === 1 ? "step" : "steps"}`;
   const verb =
     view.status !== "cancelled"
       ? "Worked"
       : view.endReason === "shutdown"
         ? "Ended by a restart after"
         : "Stopped after";
-  return ms === null ? steps : `${verb} ${formatDuration(ms)} · ${steps}`;
+  if (ms !== null) return `${verb} ${formatDuration(ms)}`;
+  return view.status === "cancelled" ? "Stopped" : "Worked";
 }
 
 /**

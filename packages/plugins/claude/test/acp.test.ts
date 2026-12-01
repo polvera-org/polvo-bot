@@ -54,6 +54,7 @@ import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
 import { belowAcpMinCli, CLAUDE_ACP_MIN_CLI, CLAUDE_ACP_PIN, CLAUDE_CLI_PIN } from "../src/pin.js";
 import { createClaudePlugin } from "../src/plugin.js";
+import { claudeStepKind } from "../src/step-kind.js";
 import { fixture } from "./support.js";
 
 const TOKEN = "sk-ant-oat01-acp-conformance-secret";
@@ -388,6 +389,42 @@ describe("the profile's small parts", () => {
       toolName: "Bash",
       input: { command: "ls" },
     });
+  });
+
+  it("a call's kind is the CLI tool name's, as on cli; no name leaves it to the ACP kind", () => {
+    const call = { toolCallId: "t", title: "x", kind: "execute" };
+    const kindOf = (over: Record<string, unknown>) => PROFILE.stepKind!({ ...call, ...over });
+    expect(kindOf({ meta: { claudeCode: { toolName: "Bash" } } })).toBe("terminal");
+    expect(kindOf({ meta: { claudeCode: { toolName: "mcp__polvo__page_publish" } } })).toBe("app");
+    expect(kindOf({ name: "WebFetch" })).toBe("web");
+    expect(kindOf({ name: "ToolSearch" })).toBe("other");
+    expect(kindOf({})).toBeNull();
+  });
+
+  it("claudeStepKind: the CLI's tool names, one kind each", () => {
+    const table: [string, string][] = [
+      ["mcp__polvo__page_publish", "app"],
+      ["Bash", "terminal"],
+      ["BashOutput", "terminal"],
+      ["KillShell", "terminal"],
+      ["KillBash", "terminal"],
+      ["Edit", "edit"],
+      ["MultiEdit", "edit"],
+      ["Write", "edit"],
+      ["NotebookEdit", "edit"],
+      ["Read", "read"],
+      ["Glob", "search"],
+      ["Grep", "search"],
+      ["LS", "search"],
+      ["WebFetch", "web"],
+      ["WebSearch", "web"],
+      ["Skill", "skill"],
+      ["Task", "other"],
+      ["TodoWrite", "other"],
+      ["mcp__github__search", "other"],
+      ["constructor", "other"],
+    ];
+    for (const [name, kind] of table) expect([name, claudeStepKind(name)]).toEqual([name, kind]);
   });
 
   it("cost: the process's own running total, whatever the prior cost (one process per run)", () => {
