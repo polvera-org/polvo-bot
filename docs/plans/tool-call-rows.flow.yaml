@@ -38,7 +38,7 @@ steps:
       - a temporary directory outside the repository (HTML review page)
     notes: >
       Rows in the conversation, in order with the agent's words, never under a dropdown. Phosphor
-      icons per kind (already a dependency). Reference: MuseML/volt apps/web/src/components/chat
+      icons per kind (already a dependency). Reference: another project's apps/web/src/components/chat
       (ToolTimeline, toolPresenters, toolRenderers, styles/tool-timeline.css), but more minimal.
       States: running, done, failed, waiting for the owner. Cases: a long one-line command, a
       15-minute wait loop, a multi-file edit as a diff, read, search, web, skill, an app tool, ten

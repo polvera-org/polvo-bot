@@ -51,13 +51,13 @@ Nicolas did not answer these one by one; he delegated them. All can be revisited
 
 ## 4. Rules for every implementer
 
-**Where you work.** You are given a git worktree under `/Users/nicolas/workspace/code/polvera-org/polvo-bot.worktrees/<step>` on branch `feat/<step>`. Work and commit only there. Shell cwd may reset between commands, so prefix each command with `cd <your worktree> && …`. Run `pnpm install --prefer-offline` first. Atomic commits. Never push. Do not touch other worktrees, the main checkout, or the reference repos.
+**Where you work.** You are given a git worktree under `<repo>.worktrees/<step>` on branch `feat/<step>`. Work and commit only there. Shell cwd may reset between commands, so prefix each command with `cd <your worktree> && …`. Run `pnpm install --prefer-offline` first. Atomic commits. Never push. Do not touch other worktrees, the main checkout, or the reference repos.
 
 **What you own.** Only the paths your step lists. Never edit the root `package.json`, `turbo.json` or `pnpm-workspace.yaml`. `pnpm-lock.yaml` conflicts are resolved by Nova at merge; do not hand-edit it. If you need something another package does not offer, stub it behind an interface in your own package and say so in your report.
 
 **Read first.** `AGENTS.md`, this file, then what the architecture's reading map (top of `polvo-bot.architecture.md`) lists for your step, and the requirement ids for your step in `polvo-bot.requirements.md` section 20. UI steps also read `docs/design/ux.md` once it exists.
 
-**Reference code** (read-only, copy and adapt, rename `dex` → `polvo`): `dex:` = `/Users/nicolas/workspace/code/dex/dex-assistant/`, `cib:` = `/Users/nicolas/workspace/code/polvera-org/company-in-a-box/`.
+**Reference code** (read-only, copy and adapt, rename the reference app's name → `polvo`): `ref-a:` = an earlier assistant app, `cib:` = an earlier Polvera repository (both private reference repositories).
 
 **Database for tests.** A development Postgres 17 with pgvector runs in Docker on `127.0.0.1:5440`, user `polvo`, password `polvo` (development only, loopback only). Create your own database so parallel steps do not collide: `docker exec polvo-pg createdb -U polvo polvo_<step>` (underscores), then `DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_<step>`. Never use the `polvo` database itself; that one is for Nicolas's testing. Do not start other containers and do not build images.
 

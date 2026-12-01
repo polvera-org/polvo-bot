@@ -399,15 +399,15 @@ Scratch DB `polvo_rfinal` was dropped afterwards. The vite server and the browse
   was still there after a reload.
 
 Screenshots (session scratchpad, not committed):
-- `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/final/01-cursor-locked-light.png`
-- `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/final/02-billing-select-light.png`
-- `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/final/03-cursor-on-dark-hover.png`
-- `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/final/04-tools-relocked-dark-hover.png`
-- `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/final/05-mixed-light-hover-on.png`
-- `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/final/06-budget-light.png`
-- `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/final/07-budget-dark.png`
-- `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/final/08-run-footer-light.png`
-- `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/final/09-run-footer-dark-hover.png`
+- `<scratchpad>/final/01-cursor-locked-light.png`
+- `<scratchpad>/final/02-billing-select-light.png`
+- `<scratchpad>/final/03-cursor-on-dark-hover.png`
+- `<scratchpad>/final/04-tools-relocked-dark-hover.png`
+- `<scratchpad>/final/05-mixed-light-hover-on.png`
+- `<scratchpad>/final/06-budget-light.png`
+- `<scratchpad>/final/07-budget-dark.png`
+- `<scratchpad>/final/08-run-footer-light.png`
+- `<scratchpad>/final/09-run-footer-dark-hover.png`
 
 **Not checked:**
 - The real API and plugin in a browser. I may not read `apps/api/.env`, and a real check spends

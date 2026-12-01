@@ -286,11 +286,11 @@ VOLUME NAME
 agentos_egress-git
 agentos_postgres-data
 agentos_valkey-data
-dex-ws-f4397a995d6f4b77ad3fa6c087f6bfb4
+<other-project>-ws-f4397a995d6f4b77ad3fa6c087f6bfb4
 polvo-pg-data
 
 NETWORK        agentos_agent, agentos_agentos, bridge, host, none
 ```
 
 Scratch (snapshots `before.txt`, `after.txt`, the compose file and check script of S4, the S5
-server): `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/s245/`
+server): `<scratchpad>/s245/`

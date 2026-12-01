@@ -339,7 +339,7 @@ drop the push-to-dev run's lint (the PR ran it). If it still does not fit: open 
 | Link | Held by | Bound to | If it leaks |
 | --- | --- | --- | --- |
 | Tailscale federated identity (client ID + audience; not secret) | Tailscale | Issuer GitHub; subject `repo:polvera-org@244342030/polvo-bot@1453259058:ref:refs/heads/main`; claim `workflow_ref` = `polvera-org/polvo-bot/.github/workflows/deploy.yml@refs/heads/main`; claim `runner_environment` = `github-hosted` | Nothing: it is not a credential. Only GitHub can sign a token with those claims, and only for a run of that file on `main` |
-| `tag:ci` node | Tailscale ACL | May open TCP 22 on `nl-homelab`. Nothing else, on any device. Ephemeral: gone when the job ends | A node that can knock on one port |
+| `tag:ci` node | Tailscale ACL | May open TCP 22 on `homelab`. Nothing else, on any device. Ephemeral: gone when the job ends | A node that can knock on one port |
 | `DEPLOY_SSH_KEY` (repository secret) | GitHub | Accepted only for user `polvo-deploy`, only from tailnet addresses, only to run the wrapper | With tailnet access too: can ask for a deploy of a commit that is already on `main`. Cannot get a shell, a tunnel or a file |
 | Wrapper `polvo-ci-deploy` | root-owned file on the homelab | Takes a verb and a 40-hex sha. Fetches `main` from GitHub itself and refuses anything not on it | Not a secret |
 | GitHub deploy key (read-only) | `polvo-deploy`'s home on the homelab; made there, never leaves | Reads this one repo | Someone who is already `polvo-deploy` can read the private repo |
@@ -420,7 +420,7 @@ None of the five commands runs a file `polvo-deploy` can write as root.
 - `/opt/polvo/releases`: `nicolas:nicolas 755`.
 - Tools: `flock`, `setsid`, `corepack`, `git`, `node` present; `pnpm` not on PATH (deploy.sh uses
   corepack).
-- GitHub over SSH from the homelab works (port 22). It currently authenticates as the `muse-agents`
+- GitHub over SSH from the homelab works (port 22). It currently authenticates as another
   account with the admin user's key; `polvo-deploy` gets its own read-only deploy key instead.
 - Origin of `~/src/polvo-bot`: `https://github.com/polvera-org/polvo-bot.git`.
 - Host key: `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN4vpomO7Qo0zUjva+nQ0aNBQqYNdrlXgRF3qo4Bqebk`.
@@ -842,20 +842,20 @@ Nothing deploys until step 7, and three separate things would each stop it earli
      "tag:ci": ["autogroup:admin"],
    },
    "hosts": {
-     "nl-homelab": "100.x.y.z",
+     "homelab": "100.x.y.z",
    },
    // If the file has "grants":
    "grants": [
-     { "src": ["tag:ci"], "dst": ["nl-homelab"], "ip": ["tcp:22"] },
+     { "src": ["tag:ci"], "dst": ["homelab"], "ip": ["tcp:22"] },
    ],
    // If it has "acls" instead:
-   //   { "action": "accept", "src": ["tag:ci"], "dst": ["nl-homelab:22"] },
+   //   { "action": "accept", "src": ["tag:ci"], "dst": ["homelab:22"] },
    "tests": [
      {
        "src": "tag:ci",
        "proto": "tcp",
-       "accept": ["nl-homelab:22"],
-       "deny": ["nl-homelab:443", "nl-homelab:4420", "nl-homelab:5432", "<any other machine's 100.x address>:22"],
+       "accept": ["homelab:22"],
+       "deny": ["homelab:443", "homelab:4420", "homelab:5432", "<any other machine's 100.x address>:22"],
      },
    ],
    ```
@@ -870,7 +870,7 @@ Nothing deploys until step 7, and three separate things would each stop it earli
    cutting your phone off from Polvo:
 
    ```jsonc
-   { "src": "<your Tailscale login>", "proto": "tcp", "accept": ["nl-homelab:22", "nl-homelab:443"] },
+   { "src": "<your Tailscale login>", "proto": "tcp", "accept": ["homelab:22", "homelab:443"] },
    ```
 
    Save.
