@@ -219,6 +219,13 @@ describe("decide: changed packages only", () => {
     assert.equal(s.isolation, true);
   });
 
+  test("the Dockerfile counts as @polvo/engine (its ENV block is read by the settings test)", () => {
+    const s = run(["deploy/workspace/Dockerfile"]);
+    assert.deepEqual(s.packages, ["@polvo/engine"]);
+    assert.equal(s.scripts, true);
+    assert.equal(s.isolation, true);
+  });
+
   test("a file under packages/ that no package owns: a root change", () => {
     const s = run(["packages/new-thing/src/index.ts"]);
     assert.equal(s.mode, "affected");

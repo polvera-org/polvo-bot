@@ -34,6 +34,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/deploy/workspace/entrypoint.sh",
+        "$TURBO_ROOT$/deploy/workspace/Dockerfile",
         "$TURBO_ROOT$/deploy/workspace/compose.yaml",
         "$TURBO_ROOT$/deploy/workspace/compose.sandcrab.yaml",
         "$TURBO_ROOT$/deploy/workspace/compose.dev.yaml",

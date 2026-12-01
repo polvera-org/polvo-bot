@@ -1,8 +1,8 @@
 // polvo's own settings are configuration, not secrets (issue #112). The workspace entrypoint sets
 // POLVO_WORKSPACE=container, and the host-env source used to take that value as a secret: every
 // "container" in run output became "[redacted]", and page_deploy refused any page with a Section
-// (class `polvo-site-container`). These tests read deploy/workspace's entrypoint, compose files
-// and env.example, so a new setting there needs a decision in POLVO_SETTINGS.
+// (class `polvo-site-container`). These tests read deploy/workspace's entrypoint, Dockerfile ENV,
+// compose files and env.example, so a new setting there needs a decision in POLVO_SETTINGS.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +56,49 @@ function composeEnvironment(file: string): Setting[] {
   return out;
 }
 
+/**
+ * The `ENV` instructions of the Dockerfile's final stage (the image's own env; a build stage's
+ * `ENV CI=true` never reaches the API). `\` continues a line; `NAME=value` pairs and the legacy
+ * `ENV NAME value` form are read. A value that expands something is null.
+ */
+function dockerfileEnv(): Setting[] {
+  const instructions: string[] = [];
+  let current: string | null = null;
+  for (const line of read("Dockerfile").split("\n")) {
+    if (current === null && /^\s*(#.*)?$/.test(line)) continue;
+    // A comment line inside a continued instruction is dropped by docker, so it is here too.
+    if (current !== null && /^\s*#/.test(line)) continue;
+    const continued = /\\\s*$/.test(line);
+    const text = line.replace(/\\\s*$/, "").trim();
+    current = current === null ? text : `${current} ${text}`;
+    if (!continued) {
+      instructions.push(current);
+      current = null;
+    }
+  }
+  if (current !== null) instructions.push(current);
+
+  const lastFrom = instructions.map((i) => /^FROM\s/i.test(i)).lastIndexOf(true);
+  const out: Setting[] = [];
+  const push = (name: string, raw: string) => {
+    const value = raw.replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
+    out.push({ name, value: value.includes("$") ? null : value, where: "Dockerfile" });
+  };
+  for (const ins of instructions.slice(lastFrom + 1)) {
+    const m = /^ENV\s+(.*)$/i.exec(ins);
+    if (!m?.[1]) continue;
+    const rest = m[1];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(rest)) {
+      for (const p of rest.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|\S*)/g))
+        if (p[1] !== undefined) push(p[1], p[2] ?? "");
+    } else {
+      const legacy = /^([A-Za-z_][A-Za-z0-9_]*)\s+(.*)$/.exec(rest);
+      if (legacy?.[1] !== undefined) push(legacy[1], (legacy[2] ?? "").trim());
+    }
+  }
+  return out;
+}
+
 /** `NAME=value` and `#NAME=value` lines of env.example. A `<placeholder>` value is null. */
 function envExample(): Setting[] {
   const out: Setting[] = [];
@@ -70,6 +113,7 @@ function envExample(): Setting[] {
 
 const deploySettings = (): Setting[] => [
   ...entrypointExports(),
+  ...dockerfileEnv(),
   ...composeEnvironment("compose.yaml"),
   ...composeEnvironment("compose.sandcrab.yaml"),
   ...composeEnvironment("compose.dev.yaml"),
@@ -108,6 +152,30 @@ describe("polvo's own settings and the redactor", () => {
       value: "container",
       where: "entrypoint.sh",
     });
+    // The image's ENV block, read across its `\` continuations; a build stage's ENV is not.
+    const image = dockerfileEnv();
+    expect(image).toContainEqual({
+      name: "POLVO_WEB_DIST",
+      value: "/opt/polvo/current/apps/web/dist",
+      where: "Dockerfile",
+    });
+    expect(image).toContainEqual({
+      name: "POLVO_DATA_DIR",
+      value: "/var/lib/polvo",
+      where: "Dockerfile",
+    });
+    expect(image.map((s) => s.name)).not.toContain("CI");
+  });
+
+  it("masks a database URL under POLVO_DB as a whole, not only its password", () => {
+    // A raw '#' in the password cuts WHATWG URL parsing short, so urlParts alone would miss it.
+    const url = "postgres://polvo:fake#db/pass0@db:5432/polvo";
+    expect(envSecrets({ POLVO_DB: url })).toContain(url);
+    const clean = "postgres://polvo:fakedbpass0@db:5432/polvo";
+    expect(envSecrets({ POLVO_DB: clean })).toContain(clean);
+    expect(createSecretRedactor({ hostEnv: { POLVO_DB: url } }).redact(`db ${url}`)).toBe(
+      `db ${REDACTED}`,
+    );
   });
 
   it("has a decision for every setting the deploy files set", () => {

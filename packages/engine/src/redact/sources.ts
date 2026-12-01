@@ -10,7 +10,7 @@ const BENIGN_NAME =
 
 /**
  * Every env name polvo itself reads or sets (apps/api/src/config*, deploy/workspace's entrypoint,
- * compose files and env.example), by whether its value is a secret. A `plain` value is
+ * Dockerfile ENV, compose files and env.example), by whether its value is a secret. A `plain` value is
  * configuration and is never masked as a whole (`POLVO_WORKSPACE=container` would otherwise mask
  * the word "container" everywhere); a password inside a `plain` URL still is. A `secret` value is
  * masked like any unknown name's. packages/engine/test/redact/settings.test.ts fails on a name in
@@ -34,7 +34,8 @@ export const POLVO_SETTINGS: Readonly<Record<string, "plain" | "secret">> = {
   POLVO_COMPUTER: "plain",
   POLVO_CURSOR_BIN: "plain",
   POLVO_DATA_DIR: "plain",
-  POLVO_DB: "plain",
+  // A Postgres URL with its password, like DATABASE_URL: masked whole, not only by urlParts.
+  POLVO_DB: "secret",
   POLVO_EGRESS_ALLOW: "plain",
   POLVO_EGRESS_PORT: "plain",
   POLVO_ELEVENLABS_API_BASE: "plain",

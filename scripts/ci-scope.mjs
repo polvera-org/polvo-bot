@@ -56,6 +56,7 @@ import { SERIAL } from "./test-lanes.mjs";
 export const CROSS_PATHS = {
   "docs/design/": "@polvo/ui",
   "deploy/workspace/entrypoint.sh": "@polvo/engine",
+  "deploy/workspace/Dockerfile": "@polvo/engine",
   "deploy/workspace/compose.yaml": "@polvo/engine",
   "deploy/workspace/compose.sandcrab.yaml": "@polvo/engine",
   "deploy/workspace/compose.dev.yaml": "@polvo/engine",
