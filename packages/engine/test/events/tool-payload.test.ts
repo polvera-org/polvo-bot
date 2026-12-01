@@ -244,6 +244,26 @@ describe("boundOutput", () => {
     });
   }
 
+  it("a PGP private key cut by the 64 KB window is dropped up to its END line", () => {
+    // 23 made-up PGP key blocks: armour around filler lines that are no key at all.
+    const raw = Array.from({ length: 23 }, (_, k) =>
+      [
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+        "",
+        ...Array.from({ length: 46 }, (_, l) => `P${k}L${l}`.padEnd(64, "q")),
+        "-----END PGP PRIVATE KEY BLOCK-----",
+      ].join("\n"),
+    ).join("\n");
+    expect(raw.length).toBeGreaterThan(MAX_OUTPUT_RAW);
+    const window = raw.slice(-MAX_OUTPUT_RAW);
+    expect(window.indexOf("-----END")).toBeLessThan(window.indexOf("-----BEGIN"));
+    const { text, truncated } = boundOutput(raw, redact);
+    expect(truncated).toBe(true);
+    expect(text).not.toMatch(/P\d+L\d+/);
+    expect(text).not.toContain("-----END");
+    expect(text.startsWith(REDACTED)).toBe(true);
+  });
+
   it("an END line with no BEGIN is left alone when nothing was cut", () => {
     const raw = "some text\n-----END PRIVATE KEY-----\nok";
     expect(boundOutput(raw, redact)).toEqual({ text: raw, truncated: false });

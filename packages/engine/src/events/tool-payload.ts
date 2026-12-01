@@ -132,8 +132,9 @@ export function pathOnly(input: unknown): Record<string, string> {
   return out;
 }
 
-const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
-const PEM_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/;
+/** A private key's armour lines, PEM or PGP (`… PRIVATE KEY BLOCK-----`), as the redactor's shape. */
+const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/;
+const PEM_END = /-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/;
 
 /**
  * The last 64 KiB of an output, made safe to redact: started at its first whole line (unless only
