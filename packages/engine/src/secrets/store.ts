@@ -1,5 +1,5 @@
 // Credential storage and the one decrypt path (architecture 7.5). Ported from
-// `dex:apps/api/src/services/credentials/service.ts`, reshaped around the kernel's `SecretValue`
+// `ref-a:apps/api/src/services/credentials/service.ts`, reshaped around the kernel's `SecretValue`
 // and `PluginSecrets`, and around the repositories of `@polvo/db`.
 //
 // Rules this file keeps:

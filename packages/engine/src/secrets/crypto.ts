@@ -1,5 +1,5 @@
 // Envelope encryption for credentials (SAFE-1). Ported from
-// `dex:apps/api/src/services/credentials/crypto.ts`.
+// `ref-a:apps/api/src/services/credentials/crypto.ts`.
 //
 // - Per-space key: HKDF-SHA256(ikm = master key, salt = space id, info = HKDF_INFO), 32 bytes. The
 //   master key never encrypts anything directly; a leaked space key exposes one space.

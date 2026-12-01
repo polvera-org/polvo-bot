@@ -7,7 +7,7 @@
  *   .polvo/out/site/assets/<name>-<hash>  CSS, fonts, images, JS when a page hydrates
  *   .polvo/out/site/<files from public/>
  *
- * Every URL in the output is relative, so the site works under any prefix. Ported from dex
+ * Every URL in the output is relative, so the site works under any prefix. Ported from ref-a
  * `ssg.ts`; the image pipeline (sharp) and the font picker are not ported.
  */
 import { randomUUID } from "node:crypto";

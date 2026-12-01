@@ -86,7 +86,7 @@ export function secretStrings(bag: SecretBag): string[] {
 }
 
 // ── Hints ──────────────────────────────────────────────────────────────────
-// Ported from `dex:apps/api/src/services/credentials/hints.ts`: enough of a long machine secret
+// Ported from `ref-a:apps/api/src/services/credentials/hints.ts`: enough of a long machine secret
 // for a person to tell two keys apart (`sk-or-v1-…9f2c`). Only `value` is hinted; passwords and
 // private keys never are.
 

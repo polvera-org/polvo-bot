@@ -4,7 +4,7 @@ import { actorKind, isoDate } from "./common.js";
 
 /**
  * Skill definitions (SKILL.md): single source for API validation and web types.
- * Ported from dex `packages/shared/src/definitions.ts` (split from agents, one file per domain).
+ * Ported from ref-a `packages/shared/src/definitions.ts` (split from agents, one file per domain).
  */
 
 /** SKILL.md frontmatter `name`: lowercase words joined by single hyphens. */
