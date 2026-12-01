@@ -23,9 +23,43 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { exportSiteKit, siteKitForSandcrab } from "../src/compose/site-kit-export.js";
 
+// Every file the export reads, in order; the `failAt`-th (1-based, 0 for none) sends a chunk, then
+// fails with `error`. Through node:fs, so a read error partway through the copy pool can be made
+// even as root, where a chmod 000 source still reads.
+const reads = vi.hoisted(() => ({
+  failAt: 0,
+  paths: [] as string[],
+  error: Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" }),
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs")>();
+  const { Readable } = await import("node:stream");
+  type ReadStream = ReturnType<typeof real.createReadStream>;
+  return {
+    ...real,
+    createReadStream: (...args: Parameters<typeof real.createReadStream>): ReadStream => {
+      reads.paths.push(String(args[0]));
+      if (reads.paths.length !== reads.failAt) return real.createReadStream(...args);
+      let sent = false;
+      const failing = new Readable({
+        read() {
+          if (sent) this.destroy(reads.error);
+          else {
+            sent = true;
+            this.push(Buffer.from("partial"));
+          }
+        },
+      });
+      return failing as unknown as ReadStream;
+    },
+  };
+});
+
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  reads.failAt = 0;
+  reads.paths.splice(0);
 });
 const temp = (prefix: string) => {
   const d = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -152,6 +186,24 @@ describe("exportSiteKit", () => {
     expect(execFileSync(path.join(copy, "node_modules", ".bin", "vite"), { encoding: "utf8" })).toBe("vite\n");
     expect(mode(path.join(copy, "dist", "big.wasm"))).toBe(0o644);
     expect(mode(path.join(copy, "package.json"))).toBe(0o644);
+  });
+
+  it("a read that fails partway through the copy pool stops every copy and leaves nothing half-made", async () => {
+    const source = imageExport();
+    const many = path.join(source, "kit", "node_modules", ".pnpm", "many");
+    mkdirSync(many);
+    for (let i = 0; i < 50; i++) writeFileSync(path.join(many, `f${i}.js`), `export default ${i};\n`);
+    // imageExport's 4 files and these 50; the read that fails is taken after the first 16 started.
+    const files = 54;
+    reads.failAt = 20;
+    const harnessRoot = temp("polvo-harness-");
+
+    await expect(exportSiteKit({ source, harnessRoot })).rejects.toBe(reads.error);
+    // Neither the temporary folder nor the build folder is left.
+    expect(readdirSync(path.join(harnessRoot, "polvo-site"))).toEqual([]);
+    // The workers stopped taking files at the failure: the rest were never opened.
+    expect(reads.paths.length).toBeGreaterThanOrEqual(20);
+    expect(reads.paths.length).toBeLessThan(files);
   });
 
   it("makes each link again with its own target, without following it", async () => {
