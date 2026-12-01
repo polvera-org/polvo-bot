@@ -55,7 +55,7 @@ depth.
 | **Narrow posts.** Reviews are always `COMMENT`. Fixes only open a PR from `polvo/fix-<pr>-<sha12>` into that PR's own head branch, never from a fork. That name is public, so it is pushed create-only unless Polvo pushed it before: a branch of that name someone else made is refused (`branch_taken`), never fast-forwarded, and their PR is never taken as Polvo's. Nothing in the plugin can approve, merge, close, force-push or delete. Other comments and labels go through `outward` tools with an approval | `review.ts`, `fix.ts`, `tools.ts` | Polvo acting beyond the owner's consent |
 | **Push guard.** `publishFix` pushes only local `agent/*` branches (a stacked fix lands as `polvo/<slug>` on the remote), never forced, and refuses CI configuration (`.github/`, `.gitlab-ci.yml`, `.circleci/` and others), git hook and package-manager files (`.husky/`, `.npmrc`, `.yarnrc*`), `package.json` `scripts` changes, sensitive paths, and a PR head that moved | `packages/engine/src/publish.ts` (`fixRefusal`), `packages/workspaces/src/paths.ts` | A fix that edits workflows or install scripts, or lands on a moved branch |
 | **Forks.** Skipped by the trigger unless its `forks` setting is `review` (the default `skip` holds for a trigger saved before it); then reviewed only, under a daily cap of their own (`forkReviewsPerDay`, default 3, `gh_daily.fork_reviews`) that never takes from the owner's. Refused twice in the fix flow, and their checks never run | `trigger.ts`, `review.ts`, `fix.ts` | Running a stranger's code with the bot's push rights; outsiders using up the owner's reviews |
-| **Outsiders' comments.** The review prompt carries only comments by the pull request's author, the bot's account, and accounts whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`; a comment without it is left out. With "Who may answer" empty, a question's answer reads only such comments, and a resolver whose own comment says they are outside does not answer | `packages/plugins/github/src/review.ts` (`discussionOf`), `questions.ts` (`answerOf`), `common.ts` (`isInsider`) | A stranger's comment steering a finding, or becoming the owner's decision a fix follows |
+| **Outsiders' comments.** The review prompt carries only comments by the pull request's author, the bot's account, the accounts in "Who may answer" (by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`; a comment without it is left out. Branch names are in the same data block. With "Who may answer" empty, a question's answer reads only the resolver's (GitHub's own gate decides who may resolve), the pull request author's (by id) and such comments | `packages/plugins/github/src/review.ts` (`discussionOf`), `questions.ts` (`answerOf`), `common.ts` (`isInsider`) | A stranger's comment steering a finding, or becoming the owner's decision a fix follows |
 | **Loop guard.** A head is Polvo's own only if the bot account wrote it **and** its `Polvo-Run:` trailer carries an HMAC only this install can make (key derived from `CREDENTIALS_MASTER_KEY`, per space). `polvo/fix-*` heads (and `agent/fix-*`, the name before) are skipped. Escalation comments are matched by the bot's id and marker | `packages/plugins/github/src/mark.ts`, `trigger.ts`, `escalate.ts` | Endless self-review; anyone skipping review by typing a trailer; the owner's own commits being silenced (R-05, R-10) |
 | **The GitHub token stays host-side** for untrusted runs, sandbox slots and standard runs. A computer run can obtain it through the broker ([The agent's computer](#the-github-token-sealed-lent-per-command)). Stored encrypted with `allowedHosts` of GitHub's hosts plus the configured bases; the plugin's client refuses any other host. Used only by the host's API client and by git at command scope. `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` are host env, never settings | `packages/plugins/github/src/env.ts`, `api.ts`, `scope.ts` | The token in a checkout, env, prompt or on a redirected host |
 | **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production` (the image sets `production`) | `packages/workspaces/src/remote.ts` | Clear-text git in production |
@@ -70,10 +70,12 @@ the writer by GitHub's `author_association`: `OWNER`, `MEMBER` and `COLLABORATOR
 repository, everyone else (and a comment without the field) is outside it (#116).
 
 - **Comments:** an outsider's comment never reaches the reviewer's prompt, except the pull
-  request author's own. What reaches it is still marked untrusted data.
+  request author's own and those of accounts listed in "Who may answer". What reaches it, branch
+  names included, is still marked untrusted data.
 - **Answers:** with "Who may answer" empty, an outsider's comment in a question thread is never
-  read, and an outsider who comments and resolves does not answer. A listed set of answerers is
-  matched by account id, as before.
+  read. The resolver is trusted by account id: GitHub lets only someone with write or triage
+  access, or the pull request's author, resolve a thread, and a fork's pull request gets no
+  question threads. A listed set of answerers is matched by account id, as before.
 - **Forks:** skipped by default; when reviewed, under a daily cap of their own. Never fixed,
   synced or asked in a thread, and their code never runs.
 - **Links:** a review's read checkout holds no symbolic link (`core.symlinks=false` at command
@@ -1011,12 +1013,13 @@ on your ElevenLabs account.
   answerers list and a resolver who wrote no comment, a comment posted between the resolve and the
   next poll is read as the answer, if its writer is inside the repository (#116). The fix still
   has to pass its checks and the fix guard, and only lands on pull requests Polvo opened.
-- **"Inside the repository" is GitHub's word** (`author_association`). A resolver who wrote no
-  comment in the thread is taken on GitHub's own rule for who may resolve one (write or triage
-  access, or the pull request's author); polvo does not ask GitHub about that account. A member
-  of the owning organisation whose membership is private may be labelled `CONTRIBUTOR` to the
-  bot's account and so be left out; list them in "Who may answer". Not yet checked against
-  github.com (#116).
+- **"Inside the repository" is GitHub's word** (`author_association`), given as the bot's token
+  sees the writer. A resolver is taken on GitHub's own rule for who may resolve a thread (write or
+  triage access, or the pull request's author); polvo does not ask GitHub about that account. A
+  member of the owning organisation whose membership is private reads as `CONTRIBUTOR` to a token
+  that cannot see the membership, as seen on github.com (#116): such a member's comments are left
+  out of answers they did not resolve and out of reviews, unless they are listed in "Who may
+  answer".
 - **Prompt injection still changes what Wren says.** It can make a review wrong or
   noisy. It cannot make Polvo post anything but an escaped comment review, a marked escalation,
   or a fix PR into the PR's branch.

@@ -707,16 +707,29 @@ above still hold, because Wren starts no program. The full picture is in
 On a public repository anyone can open a pull request or comment on one. Polvo tells their words
 apart by GitHub's own label for each comment's writer (`author_association`): the repository's
 owner, a member of its organisation, or a collaborator is inside the repository; anyone else is
-outside it.
+outside it. A public member of the organisation that owns the repository counts as inside, and so
+does an outside collaborator, a read-only one included.
+
+GitHub gives that label as the bot's token sees the writer. A member of the organisation whose
+membership is private reads as `CONTRIBUTOR` to a token that cannot see the membership, so Polvo
+takes them for an outsider. List such a person in **Who may answer**: the list serves both
+purposes below, the answers and the comments Wren reads. A list is the whole rule for answers, so
+list everyone whose answers should count, not only that person.
 
 - **Comments in a review.** Wren reads the comments of the pull request's author, of the bot
-  account, and of people inside the repository. Other comments are left out, so a stranger's
-  comment cannot change what Wren finds or what a fix then does.
-- **Answers to Polvo's questions.** With **Who may answer** empty, only people inside the
-  repository can answer: only their comments in the thread are read, and a resolve by someone
-  whose own comment there says they are outside does not count. With accounts listed, only those
-  accounts count, as before.
-- **Pull requests from forks.** The trigger of every GitHub automation has a setting **Pull
+  account, of the accounts in **Who may answer** (matched by account id), and of people inside the
+  repository. Other comments are left out, so a stranger's comment cannot change what Wren finds
+  or what a fix then does. The review step gets the list from version 6 of "Review and fix
+  issues" and version 3 of the other two: an automation installed earlier shows an update in
+  Automations, and until it is taken its review reads no list.
+- **Answers to Polvo's questions.** With **Who may answer** empty, whoever resolves the thread
+  answers: GitHub lets only someone with write or triage access, or the pull request's author,
+  resolve one. The comments read are the resolver's, the pull request author's (both matched by
+  account id) and those of people inside the repository; nobody else's. With accounts listed,
+  only those accounts count, as before.
+- **Pull requests from forks.** A pull request whose head branch is in another repository is a
+  fork's, even when its author owns the repository: open your own pull requests from a branch of
+  the repository itself. The trigger of every GitHub automation has a setting **Pull
   requests from forks**: *Skip* (the default) or *Review*. Skipped forks get nothing, not even a
   comment. Reviewed forks count against their own daily limit (3 by default), never yours, and at
   that limit they are skipped quietly until the next day. A fork is never fixed, synced or asked a

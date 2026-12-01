@@ -5,11 +5,20 @@
 ### GitHub: input from outside the repository is not the owner's (#116)
 
 - **Comments in a review**: Wren reads only comments by the pull request's author, the bot
-  account, and accounts GitHub labels `OWNER`, `MEMBER` or `COLLABORATOR`. A stranger's comment
-  no longer reaches the review, so it cannot steer a finding a fix then acts on.
-- **Who may answer, left empty**, no longer means anyone: only the repository's owners, members
-  and collaborators can answer polvo's questions, and only their comments in the thread are read.
-  A listed set of accounts works as before.
+  account, the accounts in **Who may answer**, and accounts GitHub labels `OWNER`, `MEMBER` or
+  `COLLABORATOR`. A stranger's comment no longer reaches the review, so it cannot steer a finding
+  a fix then acts on. The review step gets the list in a new version of each GitHub automation
+  ("Review and fix issues" 6, the other two 3): take the update in Automations.
+- **Who may answer, left empty**, no longer means anyone: whoever GitHub lets resolve the thread
+  answers, and only their comments, the pull request author's and those of the repository's
+  owners, members and collaborators are read. A listed set of accounts works as before.
+- **A member whose organisation membership is private** can read as `CONTRIBUTOR` to the bot's
+  token; list them in **Who may answer**, with everyone else whose answers should count, so their
+  comments count in answers and in reviews.
+- **Branch names in the review prompt** are inside the untrusted data block, capped at 255
+  characters: a fork's author chooses its head branch's name.
+- **Your own pull request from a personal fork** is now treated as a fork, so it is skipped by
+  default. Open it from a branch of the repository, or set the trigger to review forks.
 - **Pull requests from forks are skipped by default.** The trigger has a new setting, **Pull
   requests from forks**: *Skip* or *Review*. Reviewed forks count against a daily limit of their
   own (3 by default, `forkReviewsPerDay` on the review step), never the owner's reviews a day; at

@@ -63,11 +63,13 @@ Folders, not a setting here
   behind its base, or resolves merge conflicts in a checked merge commit; ports `synced`,
   `not_synced`), `github.comment`, `github.label`, `github.list_prs`.
 - **Input from outside the repository** (#116): the review prompt carries only comments by the
-  pull request's author, the token's own account, and accounts whose `author_association` is
-  `OWNER`, `MEMBER` or `COLLABORATOR` (`discussionOf` in `src/review.ts`, `isInsider` in
-  `src/common.ts`). With "Who may answer" empty, an answer in a question thread reads only such
-  comments, and a resolver whose own comment says otherwise does not answer (`answerOf` in
-  `src/questions.ts`). A fork's review counts against `forkReviewsPerDay` (default 3,
+  pull request's author, the token's own account, the review step's `answerers` (the trigger's
+  "Who may answer", by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or
+  `COLLABORATOR` (`discussionOf` in `src/review.ts`, `isInsider` in `src/common.ts`); branch names
+  are inside its data block. With "Who may answer" empty, an answer in a question thread reads
+  only the resolver's, the pull request author's (both by id; the author comes in the threads'
+  GraphQL query) and such comments (`answerOf` in `src/questions.ts`). The association is as the
+  token sees it: a member whose organisation membership is private reads as `CONTRIBUTOR`. A fork's review counts against `forkReviewsPerDay` (default 3,
   `gh_daily.fork_reviews`), never `reviewsPerDay`. A review's read checkout holds no symbolic
   link (`core.symlinks=false`, `packages/workspaces/src/pinned-checkouts.ts`).
 - **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.
