@@ -77,10 +77,30 @@ RUN mkdir /out && tar -C /src --exclude=node_modules --exclude=.turbo -cf - . | 
 # Platform-specific packages are installed here, not copied from build: @polvo/site-kit depends
 # on vite, which pulls esbuild and rollup binaries per platform, and agents run vite through
 # `polvo-site`. A cross-platform build therefore emulates this one stage.
+#
+# The page toolchain for runs in a Sandcrab sandbox (issue #84), in /opt/polvo/site-kit: `kit/`,
+# @polvo/site-kit with its production dependencies (@polvo/ui and @polvo/character copied in,
+# react, vite and theirs) as `pnpm deploy` lays it out, whose links all stay inside it; and
+# `build-id`, a hash of that tree. A sandbox has the `base` stage only, not the app, so with
+# POLVO_ISOLATION=sandcrab the API copies `kit/` to <harness root>/polvo-site/<build id>/ at start
+# (apps/api/src/compose/site-kit-export.ts). Made before the app's install, which it does not
+# touch; a link that leaves the tree, or a kit that cannot scaffold and build a page, fails here.
 FROM node AS prod
 ENV CI=true
 COPY --from=build /out /opt/polvo/current
 WORKDIR /opt/polvo/current
+RUN pnpm --filter @polvo/site-kit deploy --legacy --prod --config.store-dir=/tmp/pnpm-store /opt/polvo/site-kit/kit </dev/null \
+ && bad=$(find /opt/polvo/site-kit/kit -type l -exec sh -c 'for l; do case "$(realpath -m "$l")" in /opt/polvo/site-kit/kit/*) ;; *) echo "$l";; esac; done' sh {} +) \
+ && if [ -n "$bad" ]; then echo "links that leave /opt/polvo/site-kit/kit: $bad" >&2; exit 1; fi \
+ && chmod -R a+rX,go-w /opt/polvo/site-kit \
+ && smoke=$(mktemp -d) && cd "$smoke" \
+ && node /opt/polvo/site-kit/kit/bin/polvo-site.mjs new >/dev/null \
+ && node /opt/polvo/site-kit/kit/bin/polvo-site.mjs build >/dev/null \
+ && test -f .polvo/out/site/index.html \
+ && cd /opt/polvo/current && rm -rf "$smoke" \
+ && (cd /opt/polvo/site-kit/kit && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - .) \
+      | sha256sum | cut -c1-16 > /opt/polvo/site-kit/build-id \
+ && chmod 0644 /opt/polvo/site-kit/build-id
 RUN pnpm install --prod --frozen-lockfile --filter "@polvo/api..." --config.store-dir=/tmp/pnpm-store </dev/null \
  && rm -rf /tmp/pnpm-store /root/.cache \
  && chmod -R a+rX,go-w /opt/polvo/current
@@ -228,6 +248,7 @@ LABEL org.opencontainers.image.title="polvo" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.revision="${POLVO_BUILD}"
 COPY --from=prod /opt/polvo/current /opt/polvo/current
+COPY --from=prod /opt/polvo/site-kit /opt/polvo/site-kit
 # /health answers 200 with the database up, 503 without; migrations run before the port opens.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
   CMD curl -fsS --max-time 4 -o /dev/null "http://127.0.0.1:${POLVO_PORT:-4420}/health" || exit 1
