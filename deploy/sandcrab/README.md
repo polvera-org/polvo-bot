@@ -1,7 +1,7 @@
 # Sandcrab service for polvo (Linux, Docker)
 
-The files to run [Sandcrab](https://github.com/polvera-org/sandcrab)'s `sandcrab server` as a root
-systemd service next to polvo's container, in phases 1 and 2 of
+The files to run [Sandcrab](https://github.com/polvera-org/sandcrab)'s `sandcrab server`, from its
+release 0.1.0, as a root systemd service next to polvo's container, in phases 1 and 2 of
 [the Sandcrab adoption plan](../../docs/plans/sandcrab-adoption.design.md#7-the-port-in-phases).
 Phase 1: the service runs with one scratch mount root, and polvo does not use it. Phase 2: polvo's
 data is in host folders at the same path
@@ -15,9 +15,9 @@ what a run's sandbox holds and does not wall off is in
 
 | File | Installed as | What it is |
 | --- | --- | --- |
-| `sandcrab-server.service` | `/etc/systemd/system/sandcrab-server.service` | Sandcrab's own unit, unchanged (`packaging/systemd/sandcrab-server.service` at Sandcrab `6d992dc`) |
-| `polvo.conf` | `/etc/systemd/system/sandcrab-server.service.d/polvo.conf` | Drop-in: the read-write mount roots in `ReadWritePaths=` |
-| `server.toml` | `/etc/sandcrab/server.toml` | The server's config: Docker, polvo's uid, polvo's pool ranges, the mount roots |
+| `sandcrab-server.service` | `/etc/systemd/system/sandcrab-server.service` | Sandcrab's own unit, unchanged: `packaging/systemd/sandcrab-server.service` at the tag `v0.1.0`. The release archive does not carry it, so polvo ships this copy |
+| `polvo.conf` | `/etc/systemd/system/sandcrab-server.service.d/polvo.conf` | polvo's drop-in: the read-write mount roots in `ReadWritePaths=` |
+| `server.toml` | `/etc/sandcrab/server.toml` | polvo's config for the server: Docker, polvo's uid, polvo's pool ranges, the mount roots. Every key is one of Sandcrab 0.1.0's |
 | `templates/polvo/sandcrab.toml` | `/etc/sandcrab/templates/polvo/sandcrab.toml` | The `polvo` template: an external image, 2 vCPU, 2048 MB |
 
 What goes where on the server:
@@ -52,18 +52,22 @@ what is missing. Details: [docs/pages.md](../../docs/pages.md#where-polvo-site-c
 
 - Linux x86_64 with rootful Docker (cgroup v2), daemon set as Sandcrab's `docs/hosting.md` asks.
   No KVM is needed: the backend is Docker.
-- A `sandcrab` binary with the `server` command and a static `crabd`, both for x86_64 Linux. There
-  is no Sandcrab release yet: build them from Sandcrab's source on a build host, not on the server
-  (the build tree is close to 1 GB):
+- glibc 2.39 or newer (Ubuntu 24.04, Debian 13 or later): the release's `sandcrab` is built on
+  Ubuntu 24.04 and needs `GLIBC_2.39`. `getconf GNU_LIBC_VERSION` prints the server's.
+- The `sandcrab` binary and the static `crabd` from Sandcrab's release 0.1.0, the archive
+  `sandcrab-0.1.0-x86_64-unknown-linux-gnu.tar.gz`. Check it against the release's `SHA256SUMS`,
+  unpack it, and check `crabd` against the `crabd.sha256` inside:
 
   ```sh
-  cargo build --release --locked -p sandcrab-cli --bin sandcrab
-  scripts/build-crabd.sh x86_64            # needs the x86_64-unknown-linux-musl target and musl-tools
-  sha256sum target/release/sandcrab target/x86_64-unknown-linux-musl/release/crabd
+  base=https://github.com/polvera-org/sandcrab/releases/download/v0.1.0
+  curl -fsSLO "$base/sandcrab-0.1.0-x86_64-unknown-linux-gnu.tar.gz" -O "$base/SHA256SUMS"
+  sha256sum -c SHA256SUMS --ignore-missing
+  tar -xzf sandcrab-0.1.0-x86_64-unknown-linux-gnu.tar.gz --no-same-owner
+  cd sandcrab-0.1.0-x86_64-unknown-linux-gnu && sha256sum -c crabd.sha256
   ```
 
-  The host binary links against glibc: check `objdump -T sandcrab | grep -o 'GLIBC_[0-9.]*' |
-  sort -Vu | tail -1` is not newer than the server's `ldd --version`.
+  polvo needs only `sandcrab` and `crabd` from it: not `crabagent`, `sandcrab-krun`, the
+  `templates/` or the `scripts/`. The archive has no systemd unit; the one here is Sandcrab's own.
 - The image `polvo-isolation:base` on the server: the `base` stage of
   [deploy/workspace/Dockerfile](../workspace/Dockerfile), as `node scripts/test-isolation.mjs`
   builds it. The template names it by digest, so the install reads the digest from the server.
@@ -94,6 +98,7 @@ install -m 0644 sandcrab-server.service /etc/systemd/system/sandcrab-server.serv
 install -D -m 0644 polvo.conf /etc/systemd/system/sandcrab-server.service.d/polvo.conf
 
 # Pin the image for the service: records its local image ID under /var/lib/sandcrab.
+# SANDCRAB_HOME, not --state-dir: the pin store follows SANDCRAB_HOME only, as the unit sets it.
 install -d -m 0700 /var/lib/sandcrab
 SANDCRAB_HOME=/var/lib/sandcrab sandcrab --templates-dir /etc/sandcrab/templates template pin polvo
 
@@ -104,8 +109,14 @@ systemctl daemon-reload
 systemctl enable --now sandcrab-server
 ```
 
-The doctor also runs its Firecracker and libkrun checks; on a server without KVM those print
-warnings. Every `server:` line and `template:polvo` must say `ok`.
+The doctor exits 1 when a line says `FAIL`, else 0 (`--json` gives `{"ok": …, "checks": [{"name",
+"status", "detail"}]}`). It also runs its Firecracker and libkrun checks; on a server without KVM
+those print `warn` or `info`, which do not fail it. These lines must say `ok`: `crabd`, `docker`,
+`template:polvo`, `server:config`, `server:allow_uids`, each `server:mount_root:<path>`,
+`server:backend` and `server:template:polvo`. Exit 0 alone is not enough: a template that is
+present but not pinned is a `warn`, and the server would refuse every spawn from it.
+`server:socket_dir` says `info` before the service has ever started (the directory does not exist
+yet), and `ok` after.
 
 Check it:
 
@@ -208,6 +219,16 @@ systemctl restart sandcrab-server
 
 After a config or drop-in change: `systemctl daemon-reload` (drop-in only), then
 `systemctl restart sandcrab-server`.
+
+**A server built from source before 0.1.0** (Sandcrab `6d992dc` or later) keeps working with this
+polvo: the same server API (1.0), the same `server.toml` keys and the same unit. Nothing has to
+change. Moving it to the 0.1.0 archive is the binary swap above; `server.toml`, the drop-in, the
+unit, the template and its pin stay as they are. What 0.1.0 adds on the server side: an
+`unrestricted` sandbox gets a short-lived `sandcrab-<id>-netguard` container that makes
+link-local addresses (`169.254.0.0/16`) unreachable. A sandbox polvo makes is `unrestricted` only
+when its run has no egress proxy in its env (`launchNetworkOf` in `packages/kernel`); a run's
+sandbox has network `disabled` and loopback forwards
+([docs/security.md, "Network"](../../docs/security.md#sandcrab-sandboxes-one-per-harness-run)).
 
 A new `polvo-isolation:base` image: write the new digest into
 `/etc/sandcrab/templates/polvo/sandcrab.toml` (the `sed` line above), raise its `version`, pin it

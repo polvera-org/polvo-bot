@@ -1,5 +1,6 @@
-# /etc/sandcrab/server.toml for polvo's Sandcrab service (Linux, Docker backend).
-# Every key is described in Sandcrab's docs/server.md. Check the file with:
+# /etc/sandcrab/server.toml for polvo's Sandcrab service (Linux, Docker backend), Sandcrab 0.1.0.
+# Every key is described in Sandcrab's docs/server.md at the tag v0.1.0; an unknown key stops the
+# server. Check the file with:
 #   sudo SANDCRAB_HOME=/var/lib/sandcrab SANDCRAB_CRABD=/usr/local/lib/sandcrab/crabd \
 #     sandcrab doctor --server-config /etc/sandcrab/server.toml
 #
