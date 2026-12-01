@@ -394,7 +394,7 @@ Scratch DB `polvo_rfinal` was dropped afterwards. The vite server and the browse
     - disabled switch: no hover change;
     - reason text: legible.
 - **Settings › Budget:** the new subscription line, legible in light and dark.
-- **Run footer:** the mock's Cursor agent (Muse › Builder) on a new message showed "Took 9s · 2
+- **Run footer:** the mock's Cursor agent (Mavu › Builder) on a new message showed "Took 9s · 2
   rounds · Subscription · about US$ 0,06 API-equivalent" under the steps, in light and dark. It
   was still there after a reload.
 
