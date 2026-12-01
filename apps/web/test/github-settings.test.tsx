@@ -21,6 +21,7 @@ import { GITHUB_DEMO_STATES } from "../src/routes/settings/GithubSettings";
 import {
   INSIDERS_ANSWER,
   NEEDS_CHECKS,
+  PRIVATE_MEMBERS,
   approvalHref,
   autoFixBlocked,
   checkLimit,
@@ -374,10 +375,13 @@ describe("github settings: the screen", () => {
     await user.click(await screen.findByRole("option", { name: "Polvo sandbox" }));
     expect(await within(bot).findByText(/polvo runs your checks in its own sandbox/)).toBeInTheDocument();
 
-    // Empty answerers: anyone, said plainly, with the stricter option named.
+    // Empty answerers: the repository's people, said plainly, with the stricter option named, and
+    // what to do for a member GitHub does not show as one (#116).
     const who = await within(bot).findByRole("textbox", { name: new RegExp(`^Who may answer for ${BOT}`) });
     expect(within(bot).getByText(INSIDERS_ANSWER)).toBeInTheDocument();
     expect(within(bot).getByText(/For a stricter rule, list the GitHub accounts/)).toBeInTheDocument();
+    expect(within(bot).getByText(PRIVATE_MEMBERS)).toBeInTheDocument();
+    expect(PRIVATE_MEMBERS).toMatch(/membership is private/);
     await user.type(who, "nobody-x");
     expect(within(bot).queryByText(INSIDERS_ANSWER)).toBeNull();
     await user.click(within(bot).getByRole("button", { name: "Save" }));

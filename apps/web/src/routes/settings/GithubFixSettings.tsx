@@ -13,6 +13,8 @@ import {
   INSIDERS_ANSWER,
   LAND_FIXES,
   LAND_FIXES_TEXT,
+  LISTED_ANSWERERS,
+  PRIVATE_MEMBERS,
   STRICTER_ANSWERERS,
   parseChecks,
   parseLogins,
@@ -225,9 +227,10 @@ export function FixSettings({
                 <span className="gh-fix-hint">
                   <span>{INSIDERS_ANSWER}</span>
                   <span>{STRICTER_ANSWERERS}</span>
+                  <span>{PRIVATE_MEMBERS}</span>
                 </span>
               ) : (
-                "GitHub logins, separated by commas. Only they can answer polvo's questions, and only their comments are read."
+                LISTED_ANSWERERS
               )
             }
             placeholder="The repository's owners, members and collaborators"

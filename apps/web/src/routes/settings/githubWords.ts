@@ -252,9 +252,18 @@ export const showsFixSettings = (
 
 /** Said next to an empty answerers field (design §2.4, narrowed by #116). */
 export const INSIDERS_ANSWER =
-  "The repository's owners, members and collaborators can answer; comments from anyone else are never read.";
+  "Whoever resolves the thread answers. Their comments, the pull request author's and those of the repository's owners, members and collaborators are read; nobody else's.";
 export const STRICTER_ANSWERERS =
   "For a stricter rule, list the GitHub accounts whose answers count. Then only they can answer, and only their comments are read.";
+/**
+ * GitHub gives a comment's tie to the repository as the token sees it: a member whose organisation
+ * membership is private can read as an outside contributor (#116).
+ */
+export const PRIVATE_MEMBERS =
+  "A member whose organisation membership is private may look like an outsider to polvo. To have their comments count, in answers and in reviews, list them here with everyone else whose answers should count.";
+/** Said next to a filled answerers field. */
+export const LISTED_ANSWERERS =
+  "GitHub logins, separated by commas. Only they can answer polvo's questions, and only their comments are read. The reviewer reads their comments on the pull request too.";
 
 /** Lines typed into a list field: trimmed, blank lines dropped. */
 const linesOf = (raw: string) =>
