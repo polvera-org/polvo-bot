@@ -1202,7 +1202,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* under the box, so a line of help never changes the box's shape */
+/* under the box, so it never changes the box's shape. Only a held message uses it: the box's
+   short statuses are its placeholder (composerStatus.ts). */
 .composer__hint {
   margin: 0;
   padding: 0 var(--polvo-space-3);

@@ -237,6 +237,10 @@
 
 - **"<Agent> is working. What you send now waits its turn."** is now the message box's
   placeholder while the agent works, not a line under the box.
+- **The message box's other short statuses moved into its placeholder too**: "<Agent> is
+  compacting the conversation. You can send again when it is done.", what replaced `/new`, and
+  "Writing out what you said. You can keep typing." One sentence at a time, no line under the box.
+  While sending is locked, the Send button's tooltip says why.
 - **One line under the message box** replaces the folder picker, the worktree indicator and the
   Work and pull request strips above it: the branch, where it goes, "2 commits behind, 2 commits
   ahead of dev", uncommitted files with added and removed lines in green and red, and the open

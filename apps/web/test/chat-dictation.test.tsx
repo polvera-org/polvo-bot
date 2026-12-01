@@ -13,6 +13,7 @@ import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { MOCK_TRANSCRIPT, setDictationMock } from "../src/mock/domains/calls";
 import { Composer, NOTHING_HEARD, VOICE_UNAVAILABLE } from "../src/routes/chat/Composer";
 import { MIC_ON_CALL, MIC_PROBLEMS, VOICE_PLUGIN_PATH } from "../src/routes/chat/dictation";
+import { WRITING_OUT } from "../src/routes/chat/composerStatus";
 import { readDraft } from "../src/routes/chat/drafts";
 import { box, composer, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
@@ -140,7 +141,10 @@ describe("the composer's microphone", () => {
     await u.click(button);
     await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
     expect(screen.queryByTestId("recording")).toBeNull();
-    expect(screen.getByTestId("writing-out")).toBeInTheDocument();
+    // It says so in the box's placeholder, not in a line under it, and aloud for a screen reader.
+    expect(input).toHaveAttribute("placeholder", WRITING_OUT);
+    expect(screen.queryByText(WRITING_OUT, { ignore: ".chat-sr" })).toBeNull();
+    expect(screen.getByTestId("composer-status")).toHaveTextContent(WRITING_OUT);
     expect(track.stop).toHaveBeenCalled();
     expect(input).toBeEnabled();
     await u.type(input, " see");
@@ -344,7 +348,7 @@ describe("the composer's microphone", () => {
     await screen.findByTestId("recording");
     const release = holdUpload(requests, real);
     await u.click(await mic());
-    await screen.findByTestId("writing-out");
+    await waitFor(() => expect(screen.getByTestId("composer-status")).toHaveTextContent(WRITING_OUT));
 
     await act(() => router.navigate(`/chat/${OTHER}`));
     const input = (await box()) as HTMLTextAreaElement;
@@ -354,7 +358,8 @@ describe("the composer's microphone", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(input).toHaveValue("");
-    expect(screen.queryByTestId("writing-out")).toBeNull();
+    expect(input).not.toHaveAttribute("placeholder", WRITING_OUT);
+    expect(screen.getByTestId("composer-status")).toBeEmptyDOMElement();
     expect(readDraft(THREAD)).not.toContain(MOCK_TRANSCRIPT);
     expect(readDraft(OTHER)).not.toContain(MOCK_TRANSCRIPT);
   });

@@ -222,7 +222,8 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   Cancel takes it back) and not lime (nothing waits on a decision). The dot before "Listening"
   pulses, and stops under "reduce motion". Pressing the microphone again is "Add to message": the
   recording is sent once (`POST /api/dictation`) and the microphone shows the kit's spinner while
-  the line says "Writing out what you said. You can keep typing." The box stays editable. The words
+  the box's placeholder says "Writing out what you said. You can keep typing." The box stays
+  editable. The words
   go where the caret is (over a selection), with a space on each side where the text there has
   none; the caret goes after them, focus returns to the box, and the draft is saved as for typed
   words. "Cancel" drops the recording, uploads nothing and gives the microphone back. A recording
@@ -242,12 +243,17 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
   goes once the hang-up is answered or after 25 s (`WRITE_UP_WAIT_MS`), so the agent reads the call
   with it. The draft is already cleared, so the held message lives only in memory: closing or
   reloading the tab meanwhile brings up the browser's own leave prompt (`beforeunload`).
-- **While the agent works**, the box's placeholder reads "Polvo is working. What you send now
-  waits its turn." in place of "Message Polvo". It is not a line under the field. While a line of
-  help shows below (a held message, why sending is locked, what replaced `/new`), the placeholder
-  stays "Message Polvo".
-- **Lines of help** (why sending is locked, what replaced `/new`) stand under the field and above
-  the status line, so they never change the field's shape.
+- **The box's short statuses are its placeholder**, in place of "Message Polvo", never a line
+  under the field. One sentence at a time, the first that applies (`composerStatus.ts`): why
+  sending is locked ("Polvo is compacting the conversation. You can send again when it is
+  done."), what replaced `/new`, "Writing out what you said. You can keep typing.", then "Polvo is
+  working. What you send now waits its turn." A new status is a new line in that function, not a
+  new line under the field. All but the last are also read out (a visually hidden `role="status"`),
+  since a placeholder that changes is not. A placeholder is out of sight once the box holds words,
+  so while sending is locked the Send button, which is off, carries the reason as its title.
+- **Under the field** stand only the two things that are more than a sentence: the recording's
+  line (it has buttons) and a held message (it shows the message's words). While a message is
+  held the placeholder stays "Message Polvo".
 - **The slash list** opens on top inside the field, which takes the rounded rectangle while it is
   open. A long name in the placeholder is cut with an ellipsis.
 
