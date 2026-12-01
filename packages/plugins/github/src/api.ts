@@ -104,6 +104,8 @@ const comment = z.object({
   html_url: z.string(),
   body: z.string().nullable().optional(),
   user: z.object({ login: z.string(), id: z.number() }).nullable(),
+  /** The writer's tie to the repository (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`…). */
+  author_association: z.string().optional(),
 });
 const review = z.object({ id: z.number(), html_url: z.string() });
 const reviewComment = z.object({ id: z.number(), html_url: z.string() });

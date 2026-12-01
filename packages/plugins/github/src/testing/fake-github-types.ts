@@ -57,7 +57,12 @@ export interface FakeRepo {
   push?: boolean;
   pulls: FakePull[];
   commits: FakeCommit[];
-  comments: Record<number, { id: number; body: string; user: { login: string; id: number }; html_url: string }[]>;
+  /**
+   * Issue comments per PR. `author_association` as GitHub sends it (`OWNER`, `MEMBER`,
+   * `COLLABORATOR`, `CONTRIBUTOR`, `NONE`…); a comment the plugin posts is `COLLABORATOR`, the
+   * token's account being one. A test that writes one by hand without it gets none back.
+   */
+  comments: Record<number, { id: number; body: string; user: { login: string; id: number }; html_url: string; author_association?: string }[]>;
   labels: Record<number, string[]>;
   /**
    * Branch tips for a repo with no bare repository behind it, so `POST /pulls` can open a PR from a

@@ -41,8 +41,8 @@ import {
   type GithubRunReason,
 } from "@polvo/shared";
 
-import { isGithubError, type GhPull } from "./api.js";
-import { isFork, PLUGIN_ID, shortError } from "./common.js";
+import { isGithubError, type GhComment, type GhPull } from "./api.js";
+import { isFork, isInsider, PLUGIN_ID, shortError } from "./common.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
 import { countFindings, droppedText, findingKeys, heldBackText, parseFindings, scopeReReview } from "./findings.js";
@@ -398,11 +398,7 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     title: pull.title,
     body: pull.body ?? "",
     author: pull.user?.login ?? "",
-    // polvo's own comments (the bot's id AND a marker, R-05) are never fed back. An owner token's
-    // own comments, and a marker posted by anyone else, are the PR's discussion like any other.
-    comments: comments
-      .filter((k) => !(bot !== null && k.user?.id === bot && POLVO_MARKER_RE.test(k.body ?? "")))
-      .map((k) => ({ author: k.user?.login ?? "", body: k.body ?? "" })),
+    comments: discussionOf(comments, { bot, author: pull.user ?? null }),
   });
   try {
     const started = await services.get(Runs).start(s.space, {
@@ -424,6 +420,26 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     if (code === "unavailable" || code === "harness_unavailable") return fail("harness_error", shortError(err));
     return fail("checkout_failed", shortError(err));
   }
+}
+
+/**
+ * The PR's comments the reviewer reads. polvo's own (the bot's id AND a marker, R-05) are never fed
+ * back. Of the rest, only the words of the PR's author, of the token's own account (polvo's
+ * unmarked comments, or an owner token's), and of people inside the repository (`isInsider`): on a
+ * public repository anyone can comment, and an outsider's comment must not steer a finding a fix
+ * then acts on. A marker posted by anyone else is discussion like any other, under the same rule.
+ */
+export function discussionOf(
+  comments: GhComment[],
+  o: { bot: number | null; author: { login: string; id?: number | undefined } | null },
+): { author: string; body: string }[] {
+  const byAuthor = (k: GhComment) =>
+    o.author !== null && k.user !== null && (o.author.id !== undefined ? k.user.id === o.author.id : k.user.login === o.author.login);
+  const byBot = (k: GhComment) => o.bot !== null && k.user?.id === o.bot;
+  return comments
+    .filter((k) => !(byBot(k) && POLVO_MARKER_RE.test(k.body ?? "")))
+    .filter((k) => byBot(k) || byAuthor(k) || isInsider(k.author_association))
+    .map((k) => ({ author: k.user?.login ?? "", body: k.body ?? "" }));
 }
 
 /**
