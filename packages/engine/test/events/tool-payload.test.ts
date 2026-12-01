@@ -7,6 +7,7 @@ import {
   MAX_DIFF_FILES,
   MAX_DIFF_PATH,
   MAX_DIFF_TOTAL,
+  MAX_OUTPUT_RAW,
   MAX_OUTPUT_TAIL,
   boundDiff,
   boundOutput,
@@ -195,11 +196,47 @@ describe("boundOutput", () => {
     expect(text).toContain(REDACTED);
   });
 
-  it("output over 64 KB is read from its last 64 KB only", () => {
+  it("output over 64 KB is read from its last 64 KB only, from the first line that starts in it", () => {
+    // The 64 KB window starts inside the long line: that part line is dropped, not kept half.
     const raw = `${"x".repeat(70_000)}\nend`;
-    expect(boundOutput(raw, redact)).toEqual({
-      text: `${"x".repeat(MAX_OUTPUT_TAIL - 4)}\nend`,
-      truncated: true,
+    expect(boundOutput(raw, redact)).toEqual({ text: "end", truncated: true });
+    // CRLF: the window still starts after a line break.
+    expect(boundOutput(`${"x".repeat(70_000)}\r\nend\r\n`, redact)).toEqual({ text: "end\r\n", truncated: true });
+    // One line longer than the window, with no break in it: kept from where the window starts.
+    expect(boundOutput("y".repeat(70_000), redact)).toEqual({ text: "y".repeat(MAX_OUTPUT_TAIL), truncated: true });
+  });
+
+  /** `count` made-up private keys of 48 lines: armour around filler lines that are no key at all. */
+  const keyFile = (count: number, eol: string) =>
+    Array.from({ length: count }, (_, k) =>
+      [
+        "-----BEGIN PRIVATE KEY-----",
+        ...Array.from({ length: 46 }, (_, l) => `K${k}L${l}`.padEnd(64, "q")),
+        "-----END PRIVATE KEY-----",
+      ].join(eol),
+    ).join(eol);
+
+  for (const [name, eol] of [
+    ["LF", "\n"],
+    ["CRLF", "\r\n"],
+  ] as const) {
+    it(`a key cut by the 64 KB window is dropped up to its END line, never kept without its armour (${name})`, () => {
+      // `cat keys/*`: 23 keys, about 70 KB. Every whole key redacts to a marker, so the window
+      // shrinks under 4 KB and nothing after it would cut the split key's body away.
+      const raw = keyFile(23, eol);
+      expect(raw.length).toBeGreaterThan(MAX_OUTPUT_RAW);
+      const window = raw.slice(-MAX_OUTPUT_RAW);
+      expect(window.indexOf("-----END")).toBeLessThan(window.indexOf("-----BEGIN"));
+      const { text, truncated } = boundOutput(raw, redact);
+      expect(truncated).toBe(true);
+      expect(text).not.toMatch(/K\d+L\d+/);
+      expect(text).not.toContain("-----END");
+      expect(text.startsWith(REDACTED)).toBe(true);
     });
+  }
+
+  it("an END line with no BEGIN is left alone when nothing was cut", () => {
+    const raw = "some text\n-----END PRIVATE KEY-----\nok";
+    expect(boundOutput(raw, redact)).toEqual({ text: raw, truncated: false });
   });
 });

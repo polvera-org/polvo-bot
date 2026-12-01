@@ -17,7 +17,7 @@ export const MAX_DIFF_FILES = 50;
 export const MAX_DIFF_PATH = 1_024;
 /** Longest summary a call's row keeps, as ACP clips a title. */
 export const MAX_TOOL_SUMMARY = 200;
-/** Output read before redaction: the last 64 KiB. */
+/** Output read before redaction: the last 64 KiB, from its first whole line. */
 export const MAX_OUTPUT_RAW = 65_536;
 /** Output kept: the last 4096 characters. */
 export const MAX_OUTPUT_TAIL = 4_096;
@@ -132,14 +132,34 @@ export function pathOnly(input: unknown): Record<string, string> {
   return out;
 }
 
+const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const PEM_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/;
+
 /**
- * What a terminal call printed, as a tool row keeps it: the last 64 KiB redacted whole, then its
- * last 4096 characters, started at a line when one begins near the cut. Redacting before the cut
- * means a secret is never split by it and missed.
+ * The last 64 KiB of an output, made safe to redact: started at its first whole line, and, when
+ * the cut fell inside a private key (an END line before any BEGIN), started after that key's END
+ * line. The redactor needs a key's BEGIN line to find it; a key without one would be kept as is.
+ */
+function outputWindow(raw: string): string {
+  let window = raw.slice(-MAX_OUTPUT_RAW);
+  const nl = window.indexOf("\n");
+  if (nl !== -1) window = window.slice(nl + 1);
+  const end = PEM_END.exec(window);
+  if (!end) return window;
+  const begin = PEM_BEGIN.exec(window);
+  if (begin && begin.index < end.index) return window;
+  const after = window.indexOf("\n", end.index);
+  return after === -1 ? "" : window.slice(after + 1);
+}
+
+/**
+ * What a terminal call printed, as a tool row keeps it: the last 64 KiB (from a whole line, never
+ * inside a private key) redacted whole, then its last 4096 characters, started at a line when one
+ * begins near the cut. Redacting before the cut means a secret is never split by it and missed.
  */
 export function boundOutput(raw: string, redact: (s: string) => string, exitCode?: number): ToolOutput {
   let truncated = raw.length > MAX_OUTPUT_RAW;
-  let text = redact(truncated ? raw.slice(-MAX_OUTPUT_RAW) : raw);
+  let text = redact(truncated ? outputWindow(raw) : raw);
   if (text.length > MAX_OUTPUT_TAIL) {
     truncated = true;
     text = text.slice(-MAX_OUTPUT_TAIL);
