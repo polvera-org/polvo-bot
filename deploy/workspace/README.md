@@ -123,16 +123,22 @@ ghcr.io` with a token that may read it. The workflow has not run yet.
 ### Releases
 
 After `publish`, the `release` job makes the files `install.sh --source release` fetches, with
-`release-assets.sh <version> <digest> <out dir>` from this folder:
+`release-assets.sh <version> <digest> <sandbox digest> <out dir>` from this folder:
 
-- the eleven files an install holds (`compose.yaml`, `compose.postgres.yaml`, `compose.voice.yaml`, `seccomp.json`, the
+- the twelve files an install holds (`install.sh`'s `SHIPPED_FILES`: `compose.yaml`,
+  `compose.postgres.yaml`, `compose.sandcrab.yaml`, `compose.voice.yaml`, `seccomp.json`, the
   three `*.example` templates, `polvo`, `install.sh`, `backup.sh`, `restore.sh`);
-- `install.sh` stamped with `DEFAULT_VERSION`, `DEFAULT_DIGEST` (the image digest just published)
-  and `RELEASE_SUMS` (the sha256 of the ten other files), so the one file you fetch over TLS
-  pins the image and anchors the rest, provided that file is the release's own: someone who can
-  replace the release's files can replace it too, with sums and a digest to match. Check it with
-  `gh attestation verify` (below) before you run it;
-- `SHA256SUMS` of all eleven.
+- the four Sandcrab files, from `deploy/sandcrab/` under flat names (`install.sh`'s
+  `SANDCRAB_FILES`): `sandcrab-server.toml`, `sandcrab-server.service`, `sandcrab-polvo.conf`,
+  `sandcrab-template.toml`;
+- `install.sh` stamped with `DEFAULT_VERSION`, `DEFAULT_DIGEST` (the image digest just published),
+  `DEFAULT_SANDBOX_DIGEST` (the sandbox template image's digest, `DEFAULT_SANDBOX_IMAGE`),
+  `SANDCRAB_VERSION`, `SANDCRAB_ARCHIVE` and `SANDCRAB_SHA256` (from
+  `deploy/sandcrab/sandcrab.pin`), and `RELEASE_SUMS` (the sha256 of the fifteen other files), so
+  the one file you fetch over TLS pins the images and anchors the rest, provided that file is the
+  release's own: someone who can replace the release's files can replace it too, with sums and a
+  digest to match. Check it with `gh attestation verify` (below) before you run it;
+- `SHA256SUMS` of all sixteen.
 
 It signs them with a GitHub artifact attestation (`actions/attest-build-provenance`: keyless
 Sigstore, the workflow's own identity, nothing to keep secret), and attaches the files and the
