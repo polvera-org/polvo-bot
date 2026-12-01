@@ -7,7 +7,8 @@
 //   - SERIAL (test-lanes.mjs) and SUITES (test-isolation.mjs): each path holds a test file. A
 //     serial path that holds none would leave the serial lane passing with no files
 //     (--passWithNoTests) and the test it meant running in the parallel lane.
-//   - NOT_TESTS (cross-reads.mjs), CROSS_PATHS and ISOLATION_PATHS (ci-scope.mjs): each path exists.
+//   - NOT_TESTS (cross-reads.mjs), CROSS_PATHS, ISOLATION_PATHS and IMAGE_PATHS (ci-scope.mjs):
+//     each path exists.
 //   - eslint.config.js: every `files` and `ignores` glob of every block, except those that start
 //     with `**`, matches a file; braces are expanded here and each alternative is checked alone.
 //     A group in a name with a wildcard (`*.{ts,tsx}`) names kinds of file, not paths: it passes
@@ -26,7 +27,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { CROSS_PATHS, ISOLATION_PATHS } from "./ci-scope.mjs";
+import { CROSS_PATHS, IMAGE_PATHS, ISOLATION_PATHS } from "./ci-scope.mjs";
 import { NOT_TESTS, workspace } from "./cross-reads.mjs";
 import { SERIAL } from "./test-lanes.mjs";
 import { SUITES } from "./test-isolation.mjs";
@@ -160,6 +161,8 @@ export function collect(lists) {
     keys.push({ source: "CROSS_PATHS (scripts/ci-scope.mjs)", key: p, kind: "path" });
   for (const p of lists.isolation)
     keys.push({ source: "ISOLATION_PATHS (scripts/ci-scope.mjs)", key: p, kind: "path" });
+  for (const p of lists.image)
+    keys.push({ source: "IMAGE_PATHS (scripts/ci-scope.mjs)", key: p, kind: "path" });
   for (const block of lists.eslint) {
     for (const field of ["files", "ignores"]) {
       for (const g of [block[field] ?? []].flat(Infinity)) {
@@ -241,6 +244,7 @@ export async function repoLists(root) {
     notTests: NOT_TESTS,
     crossPaths: Object.keys(CROSS_PATHS),
     isolation: ISOLATION_PATHS,
+    image: IMAGE_PATHS,
     eslint,
     turbo: turboRootInputs(JSON.parse(readFileSync(path.join(root, "turbo.json"), "utf8"))),
     pinned: PINNED,

@@ -40,6 +40,7 @@
 //   isolation  true when the isolation suites run
 //   scripts    true when the script tests run on Linux
 //   macos      true when the script tests run on macOS
+//   image      true when the app image's `prod` stage is built
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -92,6 +93,28 @@ export const ISOLATION_PATHS = [
 ];
 /** ISOLATION_PATHS as one regex. */
 export const ISOLATION = pathsRegex(ISOLATION_PATHS);
+/**
+ * What the app image's `prod` stage is built from (deploy/workspace/Dockerfile): the image build
+ * runs when one of these changed. Not every source file the build stage compiles: the static job
+ * builds those the same way. These are what only an image build exercises: the Dockerfile, its
+ * context allowlist, the install's root files, and the page kit its smoke step deploys and builds
+ * (@polvo/site-kit, and the manifests of its workspace dependencies, which `pnpm deploy` lays out
+ * by their `files` and dependencies). Plus this workflow. Same form as ISOLATION_PATHS.
+ */
+export const IMAGE_PATHS = [
+  "deploy/workspace/",
+  ".dockerignore",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "packages/site-kit/",
+  "packages/ui/package.json",
+  "packages/character/package.json",
+  "packages/base/package.json",
+  ".github/workflows/ci.yml",
+];
+/** IMAGE_PATHS as one regex. */
+export const IMAGE = pathsRegex(IMAGE_PATHS);
 /** What install.sh and its test cover: the script tests run on macOS too (D11). */
 export const MACOS_PATHS =
   /^(deploy\/workspace\/(install\.sh|polvo|release-assets\.sh)|scripts\/workspace-install\.test\.mjs)$/;
@@ -218,6 +241,7 @@ export function fullScope(base, reasons) {
     isolation: true,
     scripts: true,
     macos: true,
+    image: true,
   };
 }
 
@@ -277,6 +301,7 @@ export function decide({ base, files, packages }) {
     isolation: all.some((f) => ISOLATION.test(f)),
     scripts: side.length > 0,
     macos: side.some((f) => MACOS_PATHS.test(f)),
+    image: all.some((f) => IMAGE.test(f)),
   };
 }
 
@@ -288,6 +313,7 @@ const SKIPPED = {
   isolation: false,
   scripts: false,
   macos: false,
+  image: false,
 };
 
 function list(files) {
@@ -446,6 +472,7 @@ export function outputLines(s) {
     "isolation",
     "scripts",
     "macos",
+    "image",
   ];
   return (
     keys.map((k) => `${k}=${value(s[k])}\n`).join("") + `reasons=${JSON.stringify(s.reasons)}\n`
@@ -460,7 +487,7 @@ export function summary(s) {
     `- Mode: **${s.mode}**${s.base ? ` (base ${s.base})` : ""}`,
     ...s.reasons.map((r) => `- ${r}`),
     `- Test groups: ${s.groups.map((g) => g.name).join(", ") || "none"}`,
-    `- Root lint: ${yes(s.lint_root)}; isolation: ${yes(s.isolation)}; scripts: ${yes(s.scripts)}; macOS: ${yes(s.macos)}`,
+    `- Root lint: ${yes(s.lint_root)}; isolation: ${yes(s.isolation)}; scripts: ${yes(s.scripts)}; macOS: ${yes(s.macos)}; image: ${yes(s.image)}`,
     "",
   ].join("\n");
 }

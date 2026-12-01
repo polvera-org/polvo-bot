@@ -19,6 +19,7 @@ const ALL = {
   isolation: "true",
   scripts: "true",
   macos: "true",
+  image: "true",
 };
 /** A scope that asks for nothing (documentation only). */
 const NONE = {
@@ -28,6 +29,7 @@ const NONE = {
   isolation: "false",
   scripts: "false",
   macos: "false",
+  image: "false",
 };
 
 /** needs, with every gated job at `result` unless overridden. */
@@ -65,6 +67,11 @@ describe("green", () => {
     assert.equal(verdict(needs(o, "skipped", { static: "success", scripts: "success" })).ok, true);
     assert.deepEqual(failing(verdict(needs(o, "skipped", { scripts: "success" }))), ["static"]);
   });
+});
+
+test("the image build is a gated job", () => {
+  assert.ok("image" in EXPECTED);
+  assert.deepEqual(failing(verdict(needs({ ...NONE, image: "true" }, "skipped"))), ["image"]);
 });
 
 describe("red", () => {
