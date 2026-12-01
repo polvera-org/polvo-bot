@@ -57,14 +57,16 @@ function composeEnvironment(file: string): Setting[] {
 }
 
 /**
- * The `ENV` instructions of the Dockerfile's final stage (the image's own env; a build stage's
- * `ENV CI=true` never reaches the API). `\` continues a line; `NAME=value` pairs and the legacy
- * `ENV NAME value` form are read. A value that expands something is null.
+ * The `ENV` instructions the Dockerfile's final stage runs with: its own and those of every stage
+ * it is built `FROM`, as docker inherits them (`FROM base AS app` takes base's ENV). A stage the
+ * final one does not descend from stays out (a build stage's `ENV CI=true` never reaches the API).
+ * `\` continues a line; `NAME=value` pairs and the legacy `ENV NAME value` form are read. A value
+ * that expands something is null.
  */
-function dockerfileEnv(): Setting[] {
+function dockerfileEnv(text: string = read("Dockerfile")): Setting[] {
   const instructions: string[] = [];
   let current: string | null = null;
-  for (const line of read("Dockerfile").split("\n")) {
+  for (const line of text.split("\n")) {
     if (current === null && /^\s*(#.*)?$/.test(line)) continue;
     // A comment line inside a continued instruction is dropped by docker, so it is here too.
     if (current !== null && /^\s*#/.test(line)) continue;
@@ -78,13 +80,34 @@ function dockerfileEnv(): Setting[] {
   }
   if (current !== null) instructions.push(current);
 
-  const lastFrom = instructions.map((i) => /^FROM\s/i.test(i)).lastIndexOf(true);
+  // `FROM [--flag=x ...] <image> [AS <name>]`; stage names are case-insensitive in docker.
+  type Stage = { name: string | null; parent: string; body: string[] };
+  const stages: Stage[] = [];
+  for (const ins of instructions) {
+    const from = /^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$/i.exec(ins);
+    if (from?.[1] !== undefined)
+      stages.push({
+        name: from[2]?.toLowerCase() ?? null,
+        parent: from[1].toLowerCase(),
+        body: [],
+      });
+    else stages.at(-1)?.body.push(ins);
+  }
+  // From the final stage back through parents that name an earlier stage; an image ends it.
+  const chain: Stage[] = [];
+  for (let i = stages.length - 1; i >= 0; ) {
+    const stage = stages[i];
+    if (stage === undefined) break;
+    chain.unshift(stage);
+    i = stages.slice(0, i).findLastIndex((s) => s.name === stage.parent);
+  }
+
   const out: Setting[] = [];
   const push = (name: string, raw: string) => {
     const value = raw.replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
     out.push({ name, value: value.includes("$") ? null : value, where: "Dockerfile" });
   };
-  for (const ins of instructions.slice(lastFrom + 1)) {
+  for (const ins of chain.flatMap((s) => s.body)) {
     const m = /^ENV\s+(.*)$/i.exec(ins);
     if (!m?.[1]) continue;
     const rest = m[1];
@@ -165,6 +188,29 @@ describe("polvo's own settings and the redactor", () => {
       where: "Dockerfile",
     });
     expect(image.map((s) => s.name)).not.toContain("CI");
+  });
+
+  it("reads the image's ENV along the final stage's FROM chain, as docker inherits it", () => {
+    const dockerfile = [
+      "ARG IMG=debian:bookworm-slim",
+      "FROM --platform=$BUILDPLATFORM node:26 AS build",
+      "ENV CI=true",
+      "FROM ${IMG} AS Base",
+      "ENV ROOT_ONE=a \\",
+      "    ROOT_TWO=b",
+      "FROM base AS mid",
+      "ENV MID=c",
+      "FROM node:26 AS other",
+      "ENV OTHER=x",
+      "FROM mid AS app",
+      "ENV APP d",
+    ].join("\n");
+    expect(dockerfileEnv(dockerfile).map((s) => `${s.name}=${s.value}`)).toEqual([
+      "ROOT_ONE=a",
+      "ROOT_TWO=b",
+      "MID=c",
+      "APP=d",
+    ]);
   });
 
   it("masks a database URL under POLVO_DB as a whole, not only its password", () => {
