@@ -1,6 +1,7 @@
 // What a tool row keeps of a call's diff, input and output (tool-call-rows design 2.3). Pure
 // functions: the RunLog applies them to every producer's events, so every harness gets the same
-// caps. Redaction of what is kept is the RunLog's, as for every event.
+// caps. Text is redacted whole before any cut (the RunLog passes its redactor), so a cut never
+// leaves part of a secret that no longer matches; the RunLog redacts the whole event again after.
 import { isRecord } from "@polvo/base";
 import type { HarnessDiff, ToolDiff, ToolOutput } from "@polvo/kernel";
 
@@ -50,13 +51,15 @@ function trimmed(path: string, oldText: string, newText: string): TextDiff {
 
 /**
  * A call's diff as a tool row keeps it, entry by entry: a sensitive path or a binary text keeps
- * its path only, an edit is trimmed to its change, and a side over 24 000 characters or one past
- * the call's 64 000 character total is too large. `keptBefore` is what the call already kept;
- * `kept` the new total, for its next update.
+ * its path only, an edit is redacted side by side and then trimmed to its change, and a side over
+ * 24 000 characters or one past the call's 64 000 character total is too large. Redacting before
+ * the trim keeps a private key's armour line with its body. `keptBefore` is what the call already
+ * kept; `kept` the new total, for its next update.
  */
 export function boundDiff(
   raw: readonly (HarnessDiff | ToolDiff)[],
   isSensitive: (path: string) => boolean,
+  redact: (s: string) => string,
   keptBefore = 0,
 ): { diff: ToolDiff[]; kept: number } {
   const diff: ToolDiff[] = [];
@@ -74,8 +77,9 @@ export function boundDiff(
       diff.push({ path: d.path, omitted: "binary" });
       continue;
     }
+    const newText = redact(d.newText);
     const entry: TextDiff =
-      d.oldText === undefined ? { path: d.path, newText: d.newText } : trimmed(d.path, d.oldText, d.newText);
+      d.oldText === undefined ? { path: d.path, newText } : trimmed(d.path, redact(d.oldText), newText);
     const oldSize = entry.oldText?.length ?? 0;
     const newSize = entry.newText.length;
     if (oldSize > MAX_DIFF_SIDE || newSize > MAX_DIFF_SIDE || kept + oldSize + newSize > MAX_DIFF_TOTAL) {

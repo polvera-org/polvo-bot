@@ -234,7 +234,7 @@ export class RunLog {
     const isSensitive = (path: string) => this.o.redactor.isSensitivePath(path);
     const out: { input?: unknown; diff?: ToolDiff[] } = {};
     if (diff) {
-      const bounded = boundDiff(diff, isSensitive, tool.diffChars);
+      const bounded = boundDiff(diff, isSensitive, (s) => this.o.redactor.redact(s), tool.diffChars);
       tool.diffChars = bounded.kept;
       out.diff = bounded.diff;
     }

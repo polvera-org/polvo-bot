@@ -144,6 +144,26 @@ describe("RunLog: diffs and sensitive edits", () => {
     expect(plain!.input).toEqual({ file_path: "src/a.ts", new_string: "x" });
     expect(JSON.stringify(t.stored)).not.toContain("abc123");
   });
+
+  it("redacts a diff's sides whole before trimming them to the change", async () => {
+    const t = testLog();
+    const key = [
+      "-----BEGIN PRIVATE KEY-----",
+      ...Array.from({ length: 18 }, (_, i) => `FILLER${String(i + 2).padStart(2, "0")}${"q".repeat(56)}`),
+      "-----END PRIVATE KEY-----",
+    ];
+    const changed = [...key];
+    changed[9] = `CHANGED${"r".repeat(57)}`;
+    await t.append(
+      started("t1", {
+        name: "Edit",
+        kind: "edit",
+        diff: [{ path: "test/fixtures.ts", oldText: key.join("\n"), newText: changed.join("\n") }],
+      }),
+    );
+    const stored = JSON.stringify(t.stored);
+    for (const line of [...key.slice(1, -1), changed[9]]) expect(stored).not.toContain(line);
+  });
 });
 
 describe("RunLog: output on tool.finished", () => {

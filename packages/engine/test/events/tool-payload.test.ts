@@ -1,5 +1,5 @@
 // What a tool row keeps of a call's diff and output (tool-call-rows design 2.3): each cap, and the
-// order that keeps a secret from being split by the output's tail cut.
+// order that keeps a secret from being split by a cut: redacted whole first, then trimmed.
 import { describe, expect, it } from "vitest";
 
 import { REDACTED, createSecretRedactor, isSensitivePath } from "../../src/index.js";
@@ -13,9 +13,19 @@ import {
 const lines = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => `line ${from + i}`).join("\n");
 
+const redactor = createSecretRedactor({ secrets: ["correct-horse-battery-staple-4417"] });
+const redact = (s: string) => redactor.redact(s);
+
+/** A made-up private key of 20 lines: its armour, and filler lines that are no key at all. */
+const pemLines = () => [
+  "-----BEGIN PRIVATE KEY-----",
+  ...Array.from({ length: 18 }, (_, i) => `FILLER${String(i + 2).padStart(2, "0")}${"q".repeat(56)}`),
+  "-----END PRIVATE KEY-----",
+];
+
 describe("boundDiff", () => {
   it("keeps a new file's text as it is, with no start line", () => {
-    expect(boundDiff([{ path: "a.ts", newText: "export {};\n" }], isSensitivePath)).toEqual({
+    expect(boundDiff([{ path: "a.ts", newText: "export {};\n" }], isSensitivePath, redact)).toEqual({
       diff: [{ path: "a.ts", newText: "export {};\n" }],
       kept: 11,
     });
@@ -29,6 +39,7 @@ describe("boundDiff", () => {
         { path: "b.bin", oldText: "x\u0000", newText: "y" },
       ],
       isSensitivePath,
+      redact,
     );
     expect(diff).toEqual([
       { path: "/work/repo/.env", omitted: "sensitive" },
@@ -40,7 +51,7 @@ describe("boundDiff", () => {
   it("trims an edit to the changed lines plus 3 lines of context, and says where it starts", () => {
     const old = lines(1, 40);
     const next = old.replace("line 20\nline 21", "line twenty\nline 21 changed");
-    const { diff } = boundDiff([{ path: "a.ts", oldText: old, newText: next }], isSensitivePath);
+    const { diff } = boundDiff([{ path: "a.ts", oldText: old, newText: next }], isSensitivePath, redact);
     expect(diff).toEqual([
       {
         path: "a.ts",
@@ -53,20 +64,20 @@ describe("boundDiff", () => {
 
   it("a change at the top keeps the lines it has; equal texts keep their last lines", () => {
     const old = lines(1, 10);
-    expect(boundDiff([{ path: "a", oldText: old, newText: `new\n${old}` }], isSensitivePath).diff).toEqual([
+    expect(boundDiff([{ path: "a", oldText: old, newText: `new\n${old}` }], isSensitivePath, redact).diff).toEqual([
       { path: "a", oldText: lines(1, 3), newText: `new\n${lines(1, 3)}`, startLine: 1 },
     ]);
-    expect(boundDiff([{ path: "a", oldText: old, newText: old }], isSensitivePath).diff).toEqual([
+    expect(boundDiff([{ path: "a", oldText: old, newText: old }], isSensitivePath, redact).diff).toEqual([
       { path: "a", oldText: lines(8, 10), newText: lines(8, 10), startLine: 8 },
     ]);
   });
 
   it("a side over 24 000 characters after trimming is too large", () => {
     const big = "x".repeat(24_001);
-    expect(boundDiff([{ path: "a", newText: big }], isSensitivePath).diff).toEqual([
+    expect(boundDiff([{ path: "a", newText: big }], isSensitivePath, redact).diff).toEqual([
       { path: "a", omitted: "too_large" },
     ]);
-    expect(boundDiff([{ path: "a", oldText: "a", newText: big }], isSensitivePath).diff).toEqual([
+    expect(boundDiff([{ path: "a", oldText: "a", newText: big }], isSensitivePath, redact).diff).toEqual([
       { path: "a", omitted: "too_large" },
     ]);
     // A long file with a one-line change trims well under the cap and is kept.
@@ -74,6 +85,7 @@ describe("boundDiff", () => {
     const kept = boundDiff(
       [{ path: "a", oldText: long, newText: long.replace("row 2500 ", "row two ") }],
       isSensitivePath,
+      redact,
     ).diff[0]!;
     expect(kept).toMatchObject({ path: "a", startLine: 2498 });
   });
@@ -81,7 +93,7 @@ describe("boundDiff", () => {
   it("once a call has kept 64 000 characters, the next files are too large", () => {
     const side = "z".repeat(20_000);
     const raw = [1, 2, 3, 4].map((n) => ({ path: `f${n}`, newText: side }));
-    const first = boundDiff(raw, isSensitivePath);
+    const first = boundDiff(raw, isSensitivePath, redact);
     expect(first.diff.map((d) => ("omitted" in d ? d.omitted : "kept"))).toEqual([
       "kept",
       "kept",
@@ -90,24 +102,40 @@ describe("boundDiff", () => {
     ]);
     expect(first.kept).toBe(60_000);
     // The total carries over to the call's next update.
-    expect(boundDiff([{ path: "g", newText: "w".repeat(4_001) }], isSensitivePath, first.kept).diff).toEqual([
+    expect(boundDiff([{ path: "g", newText: "w".repeat(4_001) }], isSensitivePath, redact, first.kept).diff).toEqual([
       { path: "g", omitted: "too_large" },
     ]);
-    expect(boundDiff([{ path: "g", newText: "w".repeat(4_000) }], isSensitivePath, first.kept).kept).toBe(64_000);
+    expect(boundDiff([{ path: "g", newText: "w".repeat(4_000) }], isSensitivePath, redact, first.kept).kept).toBe(64_000);
+  });
+
+  it("redacts each side whole before trimming, so a key's body never loses its armour", () => {
+    const old = pemLines();
+    const next = [...old];
+    next[9] = `CHANGED${"r".repeat(57)}`;
+    // Trimmed first, the edit would keep lines 7 to 13: key lines with no BEGIN line before them.
+    const { diff } = boundDiff(
+      [{ path: "test/fixtures.ts", oldText: old.join("\n"), newText: next.join("\n") }],
+      isSensitivePath,
+      redact,
+    );
+    const kept = JSON.stringify(diff);
+    for (const line of [...old.slice(1, -1), next[9]]) expect(kept).not.toContain(line);
+    expect(kept).toContain(REDACTED);
+    // A new file's text is redacted too.
+    expect(boundDiff([{ path: "k.pem.txt", newText: old.join("\n") }], isSensitivePath, redact).diff).toEqual([
+      { path: "k.pem.txt", newText: REDACTED },
+    ]);
   });
 
   it("keeps the first 50 files and drops the rest", () => {
     const raw = Array.from({ length: 60 }, (_, i) => ({ path: `f${i}.ts`, newText: "x" }));
-    const { diff } = boundDiff(raw, isSensitivePath);
+    const { diff } = boundDiff(raw, isSensitivePath, redact);
     expect(diff).toHaveLength(MAX_DIFF_FILES);
     expect(diff.at(-1)).toEqual({ path: "f49.ts", newText: "x" });
   });
 });
 
 describe("boundOutput", () => {
-  const redactor = createSecretRedactor({ secrets: ["correct-horse-battery-staple-4417"] });
-  const redact = (s: string) => redactor.redact(s);
-
   it("short output is kept whole, redacted, with its exit code", () => {
     expect(boundOutput("ok\ncorrect-horse-battery-staple-4417\n", redact, 2)).toEqual({
       text: `ok\n${REDACTED}\n`,
