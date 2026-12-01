@@ -29,6 +29,7 @@ function reviewNodes(): GraphNode[] {
         agentId: KEYS.reviewer,
         harness: P("harness"),
         reviewsPerDay: P("reviewsPerDay"),
+        answerers: P("answerers"),
       },
       position: at(1),
     },
@@ -137,6 +138,8 @@ const resolveFix = (o: { reviewId: string; findings: "all" | "answered" | "ci" }
  * conflict with its base, brings it up to date (`github.sync`), and the merged head is reviewed.
  * `ci_resumed` (version 5): the head's fix waited for GitHub CI, which GitHub had not started, and
  * CI has run since; the review's findings are fixed then, with no second review of the head.
+ * Version 6 (#116, and version 3 of the other two): the review step gets "Who may answer", whose
+ * comments its prompt then reads as well.
  */
 export const reviewResolvePrsGraph: AutomationGraph = {
   nodes: [
@@ -170,6 +173,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
         harness: P("harness"),
         reviewsPerDay: P("reviewsPerDay"),
         rubric: "autonomous",
+        answerers: P("answerers"),
       },
       position: at(2),
     },
@@ -276,7 +280,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
 
 export const reviewPrs: BundledAutomation = {
   key: KEYS.reviewPrs,
-  version: 2,
+  version: 3,
   name: "Review new PRs",
   summary: "Reviews each new commit on a pull request and asks you about anything that needs a person.",
   tags: ["github"],
@@ -286,7 +290,7 @@ export const reviewPrs: BundledAutomation = {
 
 export const reviewFixPrs: BundledAutomation = {
   key: KEYS.reviewFixPrs,
-  version: 2,
+  version: 3,
   name: "Review and fix PRs",
   summary:
     "Reviews each new commit, opens a small PR with fixes for the minor findings, and asks you about the rest.",
@@ -297,7 +301,7 @@ export const reviewFixPrs: BundledAutomation = {
 
 export const reviewResolvePrs: BundledAutomation = {
   key: KEYS.reviewResolvePrs,
-  version: 5,
+  version: 6,
   name: "Review and fix issues",
   summary:
     "Reviews each new commit and fixes what it finds, with tests and checks. Asks you only about architecture and product, on the pull request, and goes on when you answer.",

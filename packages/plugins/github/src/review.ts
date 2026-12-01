@@ -36,6 +36,7 @@ import {
   GITHUB_DEFAULT_CAPS,
   GITHUB_FIX_BRANCH_RE,
   githubFindingsSchema,
+  type GithubAnswerer,
   type GithubFindings,
   type GithubHarness,
   type GithubReviewRubric,
@@ -90,6 +91,8 @@ export interface ReviewRequest {
   hint?: { title: string; url: string; fromFork: boolean };
   /** Absent: `standard`. The tool always reviews with the standard rubric. */
   rubric?: GithubReviewRubric;
+  /** "Who may answer" (#116): the reviewer reads their comments too, matched by id. Absent: none. */
+  answerers?: GithubAnswerer[];
 }
 
 export type ReviewStep = { kind: "waiting"; row: GhRun } | { kind: "done"; row: GhRun };
@@ -420,7 +423,7 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     title: pull.title,
     body: pull.body ?? "",
     author: pull.user?.login ?? "",
-    comments: discussionOf(comments, { bot, author: pull.user ?? null }),
+    comments: discussionOf(comments, { bot, author: pull.user ?? null, listed: req.answerers }),
   });
   try {
     const started = await services.get(Runs).start(s.space, {
@@ -447,20 +450,25 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
 /**
  * The PR's comments the reviewer reads. polvo's own (the bot's id AND a marker, R-05) are never fed
  * back. Of the rest, only the words of the PR's author, of the token's own account (polvo's
- * unmarked comments, or an owner token's), and of people inside the repository (`isInsider`): on a
- * public repository anyone can comment, and an outsider's comment must not steer a finding a fix
- * then acts on. A marker posted by anyone else is discussion like any other, under the same rule.
+ * unmarked comments, or an owner token's), of the accounts in "Who may answer" (`listed`, by id),
+ * and of people inside the repository (`isInsider`): on a public repository anyone can comment,
+ * and an outsider's comment must not steer a finding a fix then acts on. GitHub gives
+ * `author_association` as the token sees it, so a member whose organisation membership is private
+ * reads as CONTRIBUTOR; the list is how their words still reach the reviewer. A marker posted by
+ * anyone else is discussion like any other, under the same rule.
  */
 export function discussionOf(
   comments: GhComment[],
-  o: { bot: number | null; author: { login: string; id?: number | undefined } | null },
+  o: { bot: number | null; author: { login: string; id?: number | undefined } | null; listed?: GithubAnswerer[] | undefined },
 ): { author: string; body: string }[] {
   const byAuthor = (k: GhComment) =>
     o.author !== null && k.user !== null && (o.author.id !== undefined ? k.user.id === o.author.id : k.user.login === o.author.login);
   const byBot = (k: GhComment) => o.bot !== null && k.user?.id === o.bot;
+  const listed = new Set((o.listed ?? []).map((a) => a.id));
+  const byListed = (k: GhComment) => k.user !== null && listed.has(k.user.id);
   return comments
     .filter((k) => !(byBot(k) && POLVO_MARKER_RE.test(k.body ?? "")))
-    .filter((k) => byBot(k) || byAuthor(k) || isInsider(k.author_association))
+    .filter((k) => byBot(k) || byAuthor(k) || byListed(k) || isInsider(k.author_association))
     .map((k) => ({ author: k.user?.login ?? "", body: k.body ?? "" }));
 }
 

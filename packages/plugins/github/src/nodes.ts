@@ -143,6 +143,7 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
         // A trigger that fired on a draft had `includeDrafts` on.
         allowDraft: trigger.success && trigger.data.draft,
         rubric: ctx.config.rubric,
+        answerers: ctx.config.answerers,
       });
       return reviewResult(step);
     },

@@ -86,7 +86,7 @@ describe("bundle", () => {
   });
 
   it("wires Review and fix issues: autonomous review, every fixable finding, answers on the current head", () => {
-    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 5, name: "Review and fix issues" });
+    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 6, name: "Review and fix issues" });
     expect(reviewResolvePrs.agents).toEqual([KEYS.reviewer, KEYS.fixer]);
     const { graph } = renderParams(reviewResolvePrsGraph, paramsOf("acme/app", all));
     const node = (id: string) => graph.nodes.find((n) => n.id === id)!;
@@ -120,7 +120,7 @@ describe("bundle", () => {
       config: { headSha: "{{trigger.headSha}}", baseSha: "{{trigger.baseSha}}", agentId: KEYS.fixer, landFixes: "own_prs", checks: ["pnpm test"], attempts: 4 },
     });
 
-    expect(node("review").config).toMatchObject({ agentId: KEYS.reviewer, rubric: "autonomous" });
+    expect(node("review").config).toMatchObject({ agentId: KEYS.reviewer, rubric: "autonomous", answerers: [{ id: 7, login: "owner" }] });
     expect(node("has_fixable").config).toEqual({ left: "{{nodes.review.output.fixable}}", op: "gt", right: "0" });
     expect(edge("review", "reviewed")).toEqual(["has_fixable"]);
     expect(edge("has_fixable", "true")).toEqual(["fix_all"]);
@@ -141,16 +141,17 @@ describe("bundle", () => {
   });
 
   it("leaves the small fix as it shipped, and lands only for Review and fix issues", () => {
-    // Version 2 only moves the runs to Wren and Bram (s5-roster); the small fix still never lands (design §2.8).
-    expect(reviewFixPrs.version).toBe(2);
-    expect(reviewPrs.version).toBe(2);
+    // Version 2 moved the runs to Wren and Bram (s5-roster), version 3 gives the review "Who may
+    // answer" (#116); the small fix still never lands (design §2.8).
+    expect(reviewFixPrs.version).toBe(3);
+    expect(reviewPrs.version).toBe(3);
     expect(paramsOf("acme/app", { ...all, fixMode: "small" }).landFixes).toBe("never");
     expect(paramsOf("acme/app", all).landFixes).toBe("own_prs");
     for (const g of [reviewPrsGraph, reviewFixPrsGraph])
       for (const n of g.nodes.filter((x) => x.type === "github.fix")) expect(n.config).not.toHaveProperty("landFixes");
   });
 
-  it("an installed automation skips forks and keeps their cap with no edit and no new version (#116)", () => {
+  it("an installed automation skips forks and keeps their cap with no edit (#116)", () => {
     // The graphs never name `forks` or `forkReviewsPerDay`: the trigger and the review step read
     // the schema defaults each time they are armed or run, as for a copy installed before.
     const tools = buildTools(() => null);
@@ -165,7 +166,23 @@ describe("bundle", () => {
       const filled = { ...(review.config as object), prNumber: 1, headSha: "a".repeat(40), repo: "acme/app", agentId: AGENT };
       expect(nodes.get("github.review")!.config.parse(filled)).toMatchObject({ forkReviewsPerDay: 3 });
     }
-    expect([reviewPrs.version, reviewFixPrs.version, reviewResolvePrs.version]).toEqual([2, 2, 5]);
+  });
+
+  it("hands each review step \"Who may answer\", so its prompt reads those people's comments too (#116)", () => {
+    // A new version, so an installed automation shows the update; a copy that has not taken it
+    // reviews with no list, as before.
+    expect([reviewPrs.version, reviewFixPrs.version, reviewResolvePrs.version]).toEqual([3, 3, 6]);
+    const tools = buildTools(() => null);
+    const nodes = new Map(buildNodes(() => null, new Map(tools.map((t) => [t.name, t]))).map((n) => [n.type, n]));
+    for (const g of [reviewPrsGraph, reviewFixPrsGraph, reviewResolvePrsGraph]) {
+      const { graph } = renderParams(g, paramsOf("acme/app", all));
+      const review = graph.nodes.find((n) => n.type === "github.review")!;
+      expect(review.config).toMatchObject({ answerers: [{ id: 7, login: "owner" }] });
+      const filled = { ...(review.config as object), prNumber: 1, headSha: "a".repeat(40), repo: "acme/app", agentId: AGENT };
+      expect(nodes.get("github.review")!.config.parse(filled)).toMatchObject({ answerers: [{ id: 7, login: "owner" }] });
+      const { answerers: _gone, ...older } = filled as { answerers?: unknown };
+      expect(nodes.get("github.review")!.config.parse(older)).toMatchObject({ answerers: [] });
+    }
   });
 
   it("installs nothing on enable", () => {

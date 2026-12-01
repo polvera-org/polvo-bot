@@ -108,14 +108,16 @@ export const githubPullRequestTriggerConfig = z.strictObject({
   /** After a wake-up, at most this many PRs fire from the backlog, newest head first. */
   catchUp: z.number().int().min(1).max(20).default(5).meta({ title: "Catch-up limit", advanced: true }),
   /**
-   * `answered` only: whose resolved thread answers the bot's question, matched by id. Empty: the
-   * repository's owners, members and collaborators (GitHub's `author_association`); only their
-   * comments in the thread after the question are read (#116).
+   * `answered` only: whose resolved thread answers the bot's question, matched by id. Empty:
+   * whoever GitHub let resolve it; only their comments in the thread after the question, the PR
+   * author's, and those of the repository's owners, members and collaborators (GitHub's
+   * `author_association`) are read (#116). The managed automations pass the same list to the
+   * review step, whose prompt then reads those people's comments too.
    */
   answerers: answerersField.default([]).meta({
     title: "Who may answer",
     description:
-      "GitHub users whose resolved thread answers polvo's question. Empty: the repository's owners, members and collaborators; comments from anyone else are never read.",
+      "GitHub users whose resolved thread answers polvo's question; the reviewer reads their comments too. Empty: whoever resolves the thread, and comments from the PR's author and the repository's owners, members and collaborators. A member whose organisation membership is private may not show as a member: list them, with everyone else who may answer.",
     advanced: true,
   }),
 });
@@ -221,6 +223,18 @@ export const githubReviewNodeConfig = z.strictObject({
   rubric: z.enum(GITHUB_REVIEW_RUBRICS).default("standard").meta({
     title: "How strict about asking",
     description: "Standard asks about anything unsure. Autonomous asks only about architecture and product.",
+    advanced: true,
+  }),
+  /**
+   * The trigger's "Who may answer" (#116): their comments on the PR reach the reviewer as well as
+   * the author's and the repository's people's, matched by id. GitHub's `author_association`
+   * depends on what the token can see, so a member whose organisation membership is private
+   * reads as CONTRIBUTOR; listing them is how their words still count.
+   */
+  answerers: answerersField.default([]).meta({
+    title: "Also read comments from",
+    description:
+      "GitHub users whose comments the reviewer reads besides the author's and the repository's owners, members and collaborators. The same list as Who may answer.",
     advanced: true,
   }),
 });

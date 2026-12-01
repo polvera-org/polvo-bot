@@ -231,6 +231,14 @@ describe("github nodes", () => {
     expect(githubReviewNodeConfig.safeParse({ ...base, forkReviewsPerDay: GITHUB_MAX_CAPS.forkReviewsPerDay + 1 }).success).toBe(false);
   });
 
+  it("the review step takes \"Who may answer\" by id; a step saved without it reads none (#116)", () => {
+    const base = { repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" };
+    expect(githubReviewNodeConfig.parse(base).answerers).toEqual([]);
+    expect(githubReviewNodeConfig.parse({ ...base, answerers: [{ id: 7, login: "owner" }] }).answerers).toEqual([{ id: 7, login: "owner" }]);
+    // A login alone is not an account: the settings resolve it to an id before it is saved.
+    expect(githubReviewNodeConfig.safeParse({ ...base, answerers: ["owner"] }).success).toBe(false);
+  });
+
   it("the size limit is off unless a number is stored, and a stored number round-trips", () => {
     const base = { repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" };
     expect(githubReviewNodeConfig.parse(base).maxDiffLines).toBeUndefined();
