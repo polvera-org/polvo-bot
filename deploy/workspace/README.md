@@ -969,7 +969,9 @@ pull" until it is.
 3. **No runtime at all.** It explains the choices and installs one only after your yes, typed at
    the prompt (Enter takes the suggested one, which the prompt names; a terminal closed without
    an answer is `none`) or given as `--install-runtime=<choice>`; `--yes` alone never installs a
-   runtime.
+   runtime. On Linux, get-docker then asks once more before it runs Docker's script with sudo. On
+   macOS that answer is the only question: Enter at `(Enter: colima)` runs the `brew install`
+   below at once.
    - macOS, `colima`: `brew install colima docker docker-compose`, then
      `colima start polvo --activate=false --ssh-config=false --runtime docker --cpu <n> --memory <n>
      --disk 40` (half the Mac's CPUs and memory, 2-4 CPUs, 4-8 GB). A profile of its own; your

@@ -904,8 +904,9 @@ choose_runtime() {
   else
     printf 'Install Docker Engine with get.docker.com? [get-docker/none] (Enter: %s) ' "$def" >&2
   fi
-  # Enter takes the suggested one (each install still asks before it runs anything); a terminal
-  # closed without an answer is none.
+  # Enter takes the suggested one, which the prompt names; a terminal closed without an answer is
+  # none. On Linux get-docker still asks before it runs Docker's script with sudo; on macOS the
+  # answer here is the only one: colima or docker-desktop is installed with Homebrew right away.
   read -r answer <&4 || answer=none
   case $answer in
     colima | docker-desktop | get-docker) echo "$answer" ;;
