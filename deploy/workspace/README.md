@@ -424,8 +424,7 @@ curl -fsS http://127.0.0.1:4420/health
 ```
 
 Without the repository, step 3 pulls a published release instead of building. Take the version
-and the digest from the release's job summary (`.github/workflows/image.yml`); no release has been
-published yet:
+and the digest from the release's job summary (`.github/workflows/image.yml`) or its notes:
 
 ```sh
 echo "POLVO_VERSION=<version>" >> .env
@@ -944,11 +943,6 @@ From a release, the script fetches its files from `POLVO_RELEASE_BASE_URL` (defa
 
 A release install with no image digest (neither built in, nor `--digest`, nor in `.env` for that
 version) is refused: a tag alone can be moved. `--allow-unpinned` installs by tag anyway.
-
-**No release is published yet**, so this path fails with a message that says so; install from a
-clone until then. The image itself is not published either (see
-[Published images](#published-images)): the install stops at the image step with "could not
-pull" until it is.
 
 ### What it does, in order
 
