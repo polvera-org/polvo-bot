@@ -15,7 +15,8 @@
 #                                  backup, new files and image, start, health and verify;
 #                                  back to the previous version when any of it fails or is
 #                                  interrupted. No backup, no upgrade, unless --no-backup. With
-#                                  no version: the newest published release. With the sandbox
+#                                  no version: the newest published release (on a pre-release,
+#                                  pre-releases included). With the sandbox
 #                                  on, the release's Sandcrab and template are pinned first
 #   polvo rollback                 back to the version before the last upgrade, then verify;
 #                                  the isolation of now is kept (with the sandbox on, that
@@ -686,7 +687,8 @@ cmd_upgrade() {
   if [ -z "$new" ]; then
     case $SOURCE in
       release | "")
-        latest_release
+        # 1: nothing newer is published, and it said so.
+        newest_release "$old" || return 0
         if [ "$LATEST_VERSION" != "$old" ] && ! version_newer "$LATEST_VERSION" "$old"; then
           say "already on $old; the newest published release is $LATEST_VERSION"
           return 0
@@ -697,8 +699,10 @@ cmd_upgrade() {
       *) new=$(clone_version "$SOURCE") || die "cannot read the version of the clone at $SOURCE" ;;
     esac
   fi
-  if [ "$new" = "$old" ] && [ "$digest" = "$old_digest" ]; then
-    say "already on $old; use polvo restart to restart"
+  # The installed version with no digest given means the installed image: nothing to do. A new
+  # digest for it (--digest) still re-pins; a repair is the install command run again.
+  if [ "$new" = "$old" ] && { [ -z "$digest" ] || [ "$digest" = "$old_digest" ]; }; then
+    say "already on $old; nothing to do. To restart: polvo restart. To repair the install: run its install command again"
     return 0
   fi
   ensure_runtime
@@ -768,23 +772,67 @@ cmd_upgrade() {
 # The newest published release: GitHub's latest/download redirect to its install.sh (not the API,
 # so no rate limit), whose stamped DEFAULT_VERSION and DEFAULT_DIGEST are read, never run. That
 # release's own files are then checked by install.sh against the sums stamped into that same file.
+# `latest` never serves a pre-release, so an install on one (1.2.3-rc.1) reads GitHub's list of
+# releases instead (POLVO_RELEASE_LIST_URL, the API: rate-limited, which one upgrade never nears),
+# takes the newest tag, pre-releases included, and reads that release's own install.sh the same
+# way (POLVO_RELEASE_BASE_URL/v<version>/install.sh). A mirror that sets POLVO_RELEASE_LATEST_URL
+# alone keeps deciding what is newest.
 LATEST_URL=${POLVO_RELEASE_LATEST_URL:-https://github.com/polvera-org/polvo-bot/releases/latest/download}
+LIST_URL=${POLVO_RELEASE_LIST_URL:-https://api.github.com/repos/polvera-org/polvo-bot/releases?per_page=100}
+RELEASE_BASE_URL=${POLVO_RELEASE_BASE_URL:-https://github.com/polvera-org/polvo-bot/releases/download}
+VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 LATEST_VERSION=""
 LATEST_DIGEST=""
-latest_release() {
-  local f
-  f=$(mktemp "$DIR/.latest.XXXXXX")
-  if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$f" "$LATEST_URL/install.sh"; then
+# newest_release <installed version>: LATEST_VERSION and LATEST_DIGEST, or dies. Returns 1, having
+# said so, when the list of releases names nothing newer than the installed version.
+newest_release() {
+  case $1 in
+    *-*) if [ -n "${POLVO_RELEASE_LIST_URL:-}" ] || [ -z "${POLVO_RELEASE_LATEST_URL:-}" ]; then
+      newest_listed_release "$1"
+      return
+    fi ;;
+  esac
+  release_install_sh "$LATEST_URL/install.sh" "" "none is published yet, or this machine is offline"
+}
+# newest_listed_release <installed version>
+newest_listed_release() {
+  local f v newest=""
+  f=$(mktemp "$DIR/.releases.XXXXXX") || die "cannot make a temporary file in $DIR"
+  if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$f" "$LIST_URL"; then
     rm -f -- "$f"
-    die "cannot download $LATEST_URL/install.sh to find the newest release: none is published yet, or this machine is offline. Nothing was changed. To upgrade to a given one: polvo upgrade <version> --digest sha256:..."
+    die "cannot read the list of releases at $LIST_URL to find the newest one (pre-releases included, as this install is one): this machine is offline, or GitHub refused (its API limits how often it is asked). Nothing was changed. To upgrade to a given one: polvo upgrade <version> --digest sha256:..."
+  fi
+  # Each "tag_name": "v<version>"; drafts are not listed to anyone without access to the repository.
+  for v in $(grep -o '"tag_name"[[:space:]]*:[[:space:]]*"v[^"]*"' "$f" | sed 's/.*"v\([^"]*\)"$/\1/'); do
+    [[ $v =~ $VERSION_RE ]] || continue
+    [ -z "$newest" ] || version_newer "$v" "$newest" || continue
+    newest=$v
+  done
+  rm -f -- "$f"
+  [ -n "$newest" ] || die "the list of releases at $LIST_URL names no release; nothing was changed"
+  if ! version_newer "$newest" "$1"; then
+    say "already on $1; the newest published release (pre-releases included) is $newest"
+    return 1
+  fi
+  release_install_sh "$RELEASE_BASE_URL/v$newest/install.sh" "$newest" "the release v$newest has no install.sh, or this machine is offline"
+}
+# release_install_sh <url> <expected version or ""> <why a download fails>: reads, never runs.
+release_install_sh() {
+  local f
+  f=$(mktemp "$DIR/.latest.XXXXXX") || die "cannot make a temporary file in $DIR"
+  if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$f" "$1"; then
+    rm -f -- "$f"
+    die "cannot download $1 to find the newest release: $3. Nothing was changed. To upgrade to a given one: polvo upgrade <version> --digest sha256:..."
   fi
   LATEST_VERSION=$(sed -n 's/^DEFAULT_VERSION=//p' "$f" | head -n 1)
   LATEST_DIGEST=$(sed -n 's/^DEFAULT_DIGEST=//p' "$f" | head -n 1)
   rm -f -- "$f"
-  [[ $LATEST_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
-    die "the newest release's install.sh ($LATEST_URL/install.sh) names no version; nothing was changed"
+  [[ $LATEST_VERSION =~ $VERSION_RE ]] ||
+    die "the newest release's install.sh ($1) names no version; nothing was changed"
+  [ -z "$2" ] || [ "$LATEST_VERSION" = "$2" ] ||
+    die "the install.sh of release v$2 ($1) names version $LATEST_VERSION, not $2; nothing was changed"
   [[ $LATEST_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] ||
-    die "the newest release's install.sh ($LATEST_URL/install.sh) pins no image digest; not upgrading to a tag alone"
+    die "the newest release's install.sh ($1) pins no image digest; not upgrading to a tag alone"
 }
 
 cmd_rollback() {

@@ -495,9 +495,11 @@ sudo polvo upgrade
 ```
 
 With no version, it upgrades to the newest published release, pinned by the image digest that
-release's `install.sh` carries. When you are on it already, it says so and changes nothing.
+release's `install.sh` carries. On a release candidate (a version such as `0.1.0-rc.1`) the newest
+release counts release candidates too. When you are on it already, it says so and changes nothing.
 Running the install command again does the same, after asking. To pick a release: `sudo polvo
-upgrade <version> --digest sha256:<digest>`, both from the release notes.
+upgrade <version> --digest sha256:<digest>`, both from the release notes. `sudo polvo upgrade
+<the version you are on>` changes nothing; to repair an install, run the install command again.
 
 An upgrade first makes a backup into `/opt/polvo/backups/`, keeps a copy of the current files, and
 pulls the new image before it stops anything. When the new version does not start or does not pass

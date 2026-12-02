@@ -1145,7 +1145,10 @@ runs on `users` although `--sandbox yes` asked for the sandbox, which could not 
 
 Where the files come from, for mirrors: `POLVO_RELEASE_BASE_URL` (a release's files, above),
 `POLVO_RELEASE_LATEST_URL` (where `polvo upgrade` with no version reads the newest release's
-`install.sh`; default `https://github.com/polvera-org/polvo-bot/releases/latest/download`) and
+`install.sh`; default `https://github.com/polvera-org/polvo-bot/releases/latest/download`),
+`POLVO_RELEASE_LIST_URL` (the list of releases that call reads instead on a pre-release install;
+default `https://api.github.com/repos/polvera-org/polvo-bot/releases?per_page=100`; with
+`POLVO_RELEASE_LATEST_URL` set and this one not, the latest one is read on a pre-release too) and
 `POLVO_SANDCRAB_BASE_URL` (where `polvo sandbox on` downloads Sandcrab's archive; default
 `https://github.com/polvera-org/sandcrab/releases/download`). The file checks do not change with
 them: the sums built into `install.sh`, the signature, the Sandcrab archive's pinned sha256. The
@@ -1219,7 +1222,12 @@ With no version, on a release install, it reads the newest published release's `
 limit), takes its `DEFAULT_VERSION` and `DEFAULT_DIGEST` without running it, and upgrades only
 when that version is newer (`1.2.10` after `1.2.9`, `1.2.3` after `1.2.3-rc.2`); one without a
 digest is refused. When none is published, or the machine is offline, it says so and changes
-nothing.
+nothing. GitHub's `latest` never names a pre-release, so on an install of one (`0.1.0-rc.1`) it
+reads GitHub's list of releases instead (`POLVO_RELEASE_LIST_URL`, the API), takes the newest tag,
+pre-releases included, and reads that release's own `install.sh`
+(`<POLVO_RELEASE_BASE_URL>/v<version>/install.sh`) the same way; when nothing newer is published
+it says so and exits 0. `polvo upgrade <the installed version>` without `--digest` does nothing;
+to repair an install, run its install command again.
 
 In order: a backup (no secrets) into `<install dir>/backups/pre-upgrade-<old>-to-<new>-<time>.tar`
 (on Postgres, when the database is not running it is started for that; when it does not start,

@@ -1029,6 +1029,87 @@ test("upgrade: release candidates are ordered (rc.1 < rc.2 < the release)", () =
   assert.match(r.out, /already on 0\.2\.0-rc\.10/);
 });
 
+/** GitHub's list of releases (newest first, pre-releases included), as POLVO_RELEASE_LIST_URL serves it. */
+function releaseList(w, versions) {
+  const f = path.join(w.state, "www/list.json");
+  mkdirSync(path.dirname(f), { recursive: true });
+  writeFileSync(
+    f,
+    JSON.stringify(versions.map((v) => ({ tag_name: `v${v}`, prerelease: v.includes("-"), draft: false })), null, 2),
+  );
+}
+/** A release's own install.sh where POLVO_RELEASE_BASE_URL/v<version>/ serves it. */
+function published(w, rel) {
+  const f = path.join(w.state, "www/rel", `v${rel.version}`, "install.sh");
+  mkdirSync(path.dirname(f), { recursive: true });
+  writeFileSync(f, installSh(rel));
+}
+const LIST_ENV = {
+  POLVO_RELEASE_LIST_URL: "https://example.test/list.json",
+  POLVO_RELEASE_BASE_URL: "https://example.test/rel",
+};
+
+test("upgrade with no version on a release candidate looks at every published release, pre-releases included (latest skips them)", () => {
+  const w = world({ install: { version: "0.2.0-rc.1" } });
+  const extraEnv = LIST_ENV;
+  // The list cannot be read: says so, changes nothing.
+  let r = polvo(w, ["upgrade", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /cannot read the list of releases at https:\/\/example\.test\/list\.json/);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0-rc.1");
+  // Nothing newer than this candidate: an honest no-op, exit 0.
+  releaseList(w, ["0.2.0-rc.1", "0.1.0"]);
+  r = polvo(w, ["upgrade", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /already on 0\.2\.0-rc\.1; the newest published release \(pre-releases included\) is 0\.2\.0-rc\.1/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  // A newer candidate: its own install.sh gives the digest.
+  releaseList(w, ["0.2.0-rc.2", "0.2.0-rc.1", "0.1.0"]);
+  published(w, { version: "0.2.0-rc.2", digest: POLVO_D2, sandboxDigest: D1 });
+  release(w, { version: "0.2.0-rc.2", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  r = polvo(w, ["upgrade", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), new RegExp(`^install\\.sh --dir \\S+ --version 0\\.2\\.0-rc\\.2 --digest ${POLVO_D2} `, "m"));
+  assert.equal(env(w).POLVO_VERSION, "0.2.0-rc.2");
+  // The final release is newer than every candidate of it; the list's order does not matter.
+  releaseList(w, ["0.2.0-rc.2", "0.2.0", "0.2.0-rc.1"]);
+  published(w, { version: "0.2.0", digest: POLVO_D1, sandboxDigest: D1 });
+  release(w, { version: "0.2.0", digest: POLVO_D1, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  r = polvo(w, ["upgrade", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  // 0.2.0 is not a candidate: latest is asked again, not the list (which would offer 0.3.0-rc.1).
+  releaseList(w, ["0.3.0-rc.1", "0.2.0"]);
+  latest(w, { version: "0.2.0", digest: POLVO_D1, sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /already on 0\.2\.0/);
+  assert.equal(log(w).match(/^curl .*example\.test\/latest\/install\.sh$/gm)?.length, 1, log(w));
+});
+
+test("upgrade with no version on a release candidate refuses a release whose install.sh names another version", () => {
+  const w = world({ install: { version: "0.2.0-rc.1" } });
+  releaseList(w, ["0.2.0-rc.2", "0.2.0-rc.1"]);
+  published(w, { version: "0.2.9", digest: POLVO_D2, sandboxDigest: D1 });
+  mkdirSync(path.join(w.state, "www/rel/v0.2.0-rc.2"), { recursive: true });
+  copyFileSync(path.join(w.state, "www/rel/v0.2.9/install.sh"), path.join(w.state, "www/rel/v0.2.0-rc.2/install.sh"));
+  const r = polvo(w, ["upgrade", "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /names version 0\.2\.9, not 0\.2\.0-rc\.2/);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0-rc.1");
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+});
+
+test("upgrade to the installed version without --digest does nothing (rc.1 live QA, finding 6)", () => {
+  const w = world();
+  const r = polvo(w, ["upgrade", "0.2.0", "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /already on 0\.2\.0; nothing to do/);
+  assert.doesNotMatch(r.all, /upgrade 0\.2\.0 -> 0\.2\.0/);
+  assert.doesNotMatch(log(w), /^install\.sh |^docker compose .* stop/m);
+  assert.equal(env(w).POLVO_IMAGE_DIGEST, POLVO_D1);
+});
+
 test("upgrade on a sandboxed install: a new template digest is pulled and pinned under a raised version, before the start; rollback pins the old one again", () => {
   const w = sandboxed();
   release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
