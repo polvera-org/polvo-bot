@@ -53,6 +53,28 @@ afterEach(() => {
   rmSync(outside, { recursive: true, force: true });
 });
 
+describe("skill folders", () => {
+  it("refuses a skill folder that is a symlink", () => {
+    const dir = content();
+    mkdirSync(join(outside, "linked"));
+    writeFileSync(join(outside, "linked/SKILL.md"), SKILL_MD.replace("core/sample", "core/linked"));
+    symlinkSync(join(outside, "linked"), join(dir, "skills/linked"));
+    expect(() => loadContent(dir)).toThrow(/skills\/linked: a skill must be a folder, not a symlink/);
+  });
+
+  it("refuses a file directly under skills/", () => {
+    const dir = content();
+    writeFileSync(join(dir, "skills/README.md"), "x");
+    expect(() => loadContent(dir)).toThrow(/skills\/README\.md: a skill must be a folder/);
+  });
+
+  it("leaves out names under skills/ that start with a dot", () => {
+    const dir = content();
+    writeFileSync(join(dir, "skills/.DS_Store"), "x");
+    expect(loadContent(dir).bundle.skills.map((s) => s.key)).toEqual(["core/sample"]);
+  });
+});
+
 describe("skill files", () => {
   it("a skill with only SKILL.md ships no files", () => {
     const s = skillOf(content());
@@ -143,6 +165,23 @@ describe("skill files", () => {
   it("refuses a skill with more files than the cap", () => {
     const files = Object.fromEntries(Array.from({ length: SKILL_FILES_MAX + 1 }, (_, i) => [`r/${i}.md`, "x"]));
     expect(() => loadContent(content(files))).toThrow(new RegExp(`skills/sample: more than ${SKILL_FILES_MAX} files`));
+  });
+
+  it("keeps a byte order mark, so the file ships exactly as it is in the repository", () => {
+    const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("# Guide\n")]);
+    expect(skillOf(content({ "guide.md": bom })).files).toEqual([{ path: "guide.md", content: "\uFEFF# Guide\n" }]);
+  });
+
+  it("refuses names the image build leaves out, so the image ships the same skill as the repository", () => {
+    for (const path of [
+      "deploy.key", "cert.pem", "run.log", "prod.env", "store.p12", "store.pfx", "auth.json", "id_rsa", "id_ed25519.pub",
+      "data.sqlite", "data.sqlite3", "x.tsbuildinfo", "coverage/a.md", "dist/a.js", "node_modules/a.js",
+      "test-results/a.md", "playwright-report/a.md", "references/nested/auth.json",
+    ]) {
+      rmSync(root, { recursive: true, force: true });
+      root = mkdtempSync(join(tmpdir(), "polvo-bundles-"));
+      expect(() => loadContent(content({ [path]: "x" })), path).toThrow(/left out of the image build/);
+    }
   });
 
   it("puts the files in the skill's source hash", () => {
