@@ -712,13 +712,17 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   });
 
   it("counts attempt markers only from the bot's own comments", () => {
-    expect(section(2)).toMatch(/`Work loop: attempt N \(<child title>\)` lines in the bot's own comments/);
+    expect(section(2)).toMatch(/`Work loop: attempt N \(child <id>\)` lines in the bot's own comments/);
     expect(file("references/board.md")).toMatch(/only the bot's own comments/);
   });
 
-  it("counts a failed child once, however long it waits: its title is in the marker", () => {
-    expect(section(2)).toMatch(/A marker with this child's title already exists: skip it/);
-    expect(file("references/board.md")).toMatch(/`Work loop: attempt N \(<child title>\)`/);
+  it("counts a failed child once, however long it waits: its id is in the marker", () => {
+    // Every child of one issue gets the same default title (the issue URL), so only the id tells them apart.
+    expect(section(2)).toMatch(/`<id>` is the `child` field from `children`/);
+    expect(section(2)).toMatch(/A marker with this child's own id already exists: skip it/);
+    expect(section(2)).toMatch(/N is the number of the bot's markers on the issue, plus one/);
+    expect(file("references/board.md")).toMatch(/`Work loop: attempt N \(child <id>\)`/);
+    for (const t of [skill.body, ...(skill.files ?? []).map((f) => f.content)]) expect(t).not.toMatch(/<child title>/);
   });
 
   it("lists a child still in conflict after its one nudge as blocked", () => {
@@ -727,7 +731,11 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   });
 
   it("claims nothing while every child place is held, instead of a claim and a return each hour", () => {
-    expect(section(6)).toMatch(/call `children`.*today's ledger already holds a `limit` refusal and no child has closed since.*claim nothing this round/s);
+    // `children` has no close time, and a child at pr_open frees its place without closing: the
+    // gate compares the refusal's live count with the children that still hold a place.
+    expect(section(6)).toMatch(/write the `limit` refusal in the ledger with its live count/);
+    expect(section(6)).toMatch(/While `children` still shows at least that many open children whose state is not `pr_open` or `done`.*claim nothing this round/s);
+    expect(skill.body).not.toMatch(/no child has closed since/);
     for (const t of [section(6), file("references/brief.md")]) expect(t).toMatch(/no free slot: N children wait on you/);
   });
 
