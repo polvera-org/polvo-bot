@@ -19,7 +19,7 @@ catalog.lead;                        // the main agent first run sets up (core/l
 
 Agents (9). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger. The default team is a small software factory: the main agent plans and hands out work, Iza designs, Ayan builds, Vero reviews, Mila looks things up, and the owner merges.
 
-The names below are what a new install gets. Keys never change, and a Market update never renames an installed agent: a space set up before this roster keeps the names it has (Polvo, Juno, Bram, Wren, Quill, Scout) until the owner renames them, and any agent can be renamed in its editor.
+The names below are what a new install gets. Keys never change, and a Market update never renames an installed agent: a space set up before this roster keeps the names it has (its main agent as named at setup, Polvo by default; Juno, Bram, Wren, Quill, Scout) until the owner renames them, and any agent can be renamed in its editor.
 
 | Key | Name | Job | Skills |
 | --- | --- | --- | --- |

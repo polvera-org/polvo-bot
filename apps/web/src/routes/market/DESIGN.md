@@ -73,7 +73,7 @@ for an agent, the agent itself stands next to it) → **the promise** → what i
 
 A moment printed at the top, closed by one hairline: the new teammates smiling (48 px, so they breathe; still under
 reduced motion), one heavy line ("Iza and Mila join your team."), a muted one ("A skill came along, so they can
-start straight away."), the obvious next step (_Say hello to Juno_ in sky; _Give it to an agent_ / _Open it to
+start straight away."), the obvious next step (_Say hello to Iza_ in sky; _Give it to an agent_ / _Open it to
 switch it on_ as a plain button), and **Undo for 8 seconds**. A skill or a routine has no face, so Polvo reports it
 done. Undo removes exactly the records this add created (not a skill you already had). The moment stays until
 dismissed, without Undo. On an agent's listing the big picture next to the pitch does the smiling, and the moment is

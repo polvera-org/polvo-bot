@@ -5,7 +5,7 @@ team. Workers are never the first thing you meet.
 
 The agent names on this page are the ones a new install gets. Every agent can be renamed in its
 editor, and a Market update never renames one: a space set up before the current team keeps the
-names it had (the main agent Polvo, with Juno, Bram, Wren, Scout and Quill) until you change them.
+names it had (the main agent as named at setup, Polvo by default, with Juno, Bram, Wren, Scout and Quill) until you change them.
 
 ## The steps
 
