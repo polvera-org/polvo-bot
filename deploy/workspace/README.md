@@ -91,7 +91,7 @@ needs a line there.
 pushes `ghcr.io/polvera-org/polvo:<version>`, one manifest for both, with provenance and SBOM
 attestations. It runs on a tag `v<version>` (or by hand, given the version), never on pull
 requests. `<version>` must equal the version the API reports (`API_VERSION` in
-`apps/api/src/compose.ts`, what `/health` and `/api/about` return; 0.1.0-rc.3 today); the root
+`apps/api/src/compose.ts`, what `/health` and `/api/about` return; 0.1.0 today); the root
 `package.json` says 0.0.0 and is not used. A release therefore needs: `API_VERSION` raised, and
 `DEFAULT_VERSION` in `install.sh` with it (a test holds them equal), that commit tagged
 `v<version>`, and the tag pushed. A version already published is refused, so a tag

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.1.0 (2026-12-02)
+
+The first final release. Everything in 0.1.0-rc.1, rc.2 and rc.3 below, plus:
+
+### Server install
+
+- **`polvo restore` of a SQLite backup works** (#83), including the backup `polvo upgrade` takes
+  first. The copy is now staged in its own folder on the data volume (owned by the API user, mode
+  0700, whatever modes the archive declares), which the one-off container no longer wipes before
+  `db-restore` reads it, and it is removed when the restore ends or is interrupted.
+- **Restore orders versions as `polvo` does:** a backup made by a newer version, a newer release
+  candidate included (rc.10 is newer than rc.2, 0.1.0 is newer than any 0.1.0 candidate), is
+  refused.
+- **Wording:** the "still starting" note during a long start reads as one full sentence.
+
+### Docs
+
+- The install guide no longer says only release candidates exist; the one-line install command
+  fetches this release.
+
 ## 0.1.0-rc.3 (2026-12-02)
 
 ### Server install

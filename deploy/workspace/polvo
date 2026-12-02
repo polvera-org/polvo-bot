@@ -340,7 +340,7 @@ up_wait() {
       wait "$s" || true
       kill -0 "$parent" 2>/dev/null || exit 0
       t=$((t + START_NOTE_EVERY))
-      say "still starting ($t s so far): the first start runs the database migrations, which can take minutes on a slow host. Compose waits up to POLVO_START_PERIOD (.env; 600s by default), then three failed health checks"
+      say "still starting ($t s so far): database migrations can take minutes on a slow host. Compose waits up to POLVO_START_PERIOD (.env; 600s by default) before it gives up."
     done
   ) &
   UP_NOTE=$!

@@ -9,10 +9,9 @@ To run Polvo on your own computer for development, see [dev.md](dev.md) instead.
 every step and flag, for any machine, is in [deploy/workspace](../deploy/workspace/README.md#install).
 To test an install on throwaway machines, see [testing-installs.md](testing-installs.md).
 
-**Release candidates only, so far.** The command below fetches the newest final release, and none
-is published yet, so it fails (`404`). Until then, install a release candidate from its own address
-([the releases](https://github.com/polvera-org/polvo-bot/releases) list them); its `install.sh`
-carries its version:
+The command below installs the newest release. To install a specific version, a release
+candidate included, use that release's own `install.sh`
+([the releases](https://github.com/polvera-org/polvo-bot/releases) list them); it carries its version:
 
 ```sh
 curl -fsSL https://github.com/polvera-org/polvo-bot/releases/download/v<version>/install.sh | sudo bash

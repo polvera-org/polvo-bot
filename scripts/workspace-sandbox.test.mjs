@@ -989,7 +989,7 @@ test("a slow start prints that it is still starting, so a long wait does not loo
   writeFileSync(path.join(w.state, "up-slow"), "3");
   const r = polvo(w, ["restart"], { extraEnv: { POLVO_START_NOTE_EVERY: "1" } });
   assert.equal(r.code, 0, r.all);
-  assert.match(r.out, /^polvo: still starting \(\d+ s so far\): the first start runs the database migrations, which can take minutes on a slow host\. Compose waits up to POLVO_START_PERIOD \(\.env; 600s by default\), then three failed health checks$/m);
+  assert.match(r.out, /^polvo: still starting \(\d+ s so far\): database migrations can take minutes on a slow host\. Compose waits up to POLVO_START_PERIOD \(\.env; 600s by default\) before it gives up\.$/m);
   assert.match(r.out, /^polvo: running at /m);
   // No note once it answered: the last line is the end.
   assert.match(lastLine(r.out), /^polvo: running at /);
