@@ -661,7 +661,9 @@ docker_denied() {
   local err
   [ "$OS" = linux ] || return 1
   err=$(rt info --format '{{.ServerVersion}}' 2>&1 >/dev/null || true)
-  case $err in *"permission denied"*) ;; *) return 1 ;; esac
+  # The socket's own refusal only ("dial unix ...: connect: permission denied"): an unreadable
+  # ~/.docker/config.json also says "permission denied", in a warning, with a stopped daemon.
+  case $err in *"connect: permission denied"*) ;; *) return 1 ;; esac
   STOPPED_HINT="Docker runs, but this user cannot reach it (permission denied on its socket): you are not in the docker group, or joined it after logging in. Either add yourself: sudo usermod -aG docker \"\$USER\", then log out and in again (the docker group is root-equivalent: your call); or use rootless Docker; or install polvo as this server's service, as root: sudo bash install.sh"
   return 0
 }

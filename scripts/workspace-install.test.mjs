@@ -49,7 +49,8 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const ENGINE = String.raw`#!/bin/bash
 # docker and podman. $S/mode: running | stopped | colima | podman | engine (Docker Engine on a
-# Linux server, #73) | denied (Docker Engine runs, but this user is not in the docker group)
+# Linux server, #73) | denied (Docker Engine runs, but this user is not in the docker group) |
+# stopped-config (stopped, and ~/.docker/config.json unreadable: a "permission denied" warning)
 me=$(basename "$0")
 S=$STUB_STATE
 printf '%s %s\n' "$me" "$*" >>"$S/log"
@@ -58,7 +59,7 @@ mode=$(cat "$S/mode" 2>/dev/null || echo running)
 reachable() {
   case $mode in
     running | engine) return 0 ;;
-    stopped | denied) return 1 ;;
+    stopped | denied | stopped-config) return 1 ;;
     colima) [ -f "$S/colima-up" ] && [ "${"${DOCKER_HOST-}"}" = "unix://$HOME/.colima/polvo/docker.sock" ] ;;
     podman) [ "${"${DOCKER_HOST-}${CONTAINER_HOST-}"}" != "" ] && [ -f "$S/podman-up" ] ;;
   esac
@@ -83,6 +84,11 @@ case $1 in
   info)
     if [ "$mode" = denied ]; then
       echo 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get "http://%2Fvar%2Frun%2Fdocker.sock/v1.47/info": dial unix /var/run/docker.sock: connect: permission denied' >&2
+      exit 1
+    fi
+    if [ "$mode" = stopped-config ]; then
+      echo "WARNING: Error loading config file: open /home/u/.docker/config.json: permission denied" >&2
+      echo "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory" >&2
       exit 1
     fi
     reachable || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
@@ -599,6 +605,13 @@ test("Linux, Docker runs but this user may not reach it: says so, not that it is
   assert.doesNotMatch(r.all, /not running|did not start in time|systemctl start docker/);
   assert.ok(!existsSync(w.dir));
   assert.doesNotMatch(log(w), MUTATING);
+  // A stopped daemon whose client config is unreadable also prints "permission denied" (a
+  // warning): that is the stopped path, with its wait, not the docker group.
+  const s = world({ os: "Linux", mode: "stopped-config" });
+  const q = run(s, ["--yes", "--no-open", "--wait-runtime=3"], { extraEnv: { DOCKER_CONTEXT: "default" } });
+  assert.equal(q.code, 3, q.all);
+  assert.match(q.all, /did not start in time/);
+  assert.doesNotMatch(q.all, /cannot reach it|usermod/);
 });
 
 test("runtime present but stopped, --wait-runtime: waits, then gives up with the same hint", () => {
