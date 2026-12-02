@@ -20,9 +20,9 @@ update is offered cleanly.
 
 ## Work without asking on a bundled agent
 
-A core agent you chat with (Polvo, Juno, Quill, Scout, Pixel and the rest of the core catalog) is
+A core agent you chat with (Ori, Iza, Pena, Mila, Pixel and the rest of the core catalog, by their names on a new install) is
 added with **Work without asking** on. An agent from a plugin's bundle is added with it off.
-GitHub's reviews run as Wren and its fixes as Bram, core agents the plugin installs when they are
+GitHub's reviews run as Vero (`core/wren`) and its fixes as Ayan (`core/bram`), core agents the plugin installs when they are
 missing; their GitHub runs are untrusted and never work without asking, whatever the switch says. The setting is written only when the agent is first added: an
 update never changes it, so an agent you turned off stays off. Agents already in a space are not
 changed. Whether a run really works without asking is decided per run; see
