@@ -28,9 +28,16 @@ every installed agent starts with it off. On a database made before this round t
 for every agent, including the main one: turn it on by hand.
 
 The lead's tools are offered only in a lead's own chat: a run at depth 0, in an agent chat that is
-not a child, of an agent with Can lead on. A child, a `delegate` helper and a routine never see
-them, and every call checks this again (refusal `not_lead`). A lead's run also gets a guide to
-leading children appended to its instructions (`packages/engine/src/orchestration/guide.ts`).
+not a child, of an agent with Can lead on. A child, a `delegate` helper and a routine run in its
+own conversation never see them, and every call checks this again (refusal `not_lead`). A routine
+step `core.prompt_agent` with `thread: "agent"` is different: its run lands in the agent's own
+chat, so a lead woken that way leads exactly as when the owner writes there (the Work loop and
+Morning brief routines rely on it; [packages/bundles](../packages/bundles/README.md)). A lead's run
+also gets a guide to leading children appended to its instructions
+(`packages/engine/src/orchestration/guide.ts`). One of its lines: when a routine wakes the lead to
+start new work, it calls `work_status` first, with the inputs the routine names, and starts
+nothing new when `go` is false or the call fails. The
+owner's own requests in the chat are never held back by it.
 
 Settings › Leads and merging holds the four numbers of the space (`/api/space/settings`):
 

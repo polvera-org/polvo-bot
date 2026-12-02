@@ -21,6 +21,7 @@ A child is a chat of its own, yourself or a teammate, working in the background 
 - spawn: separate pieces that each take more than a few minutes, above all when several can run at once. You can spawn yourself or anyone listed in spawn's description, and the same agent several times.
 - The spawn refusal "limit" tells you how many open children you may have (5 by default). Children cannot spawn: plan the whole split yourself.
 - Do your own part before you spawn, or after the merges. Never edit files a child owns while it works.
+- When a routine wakes you to start new work, call work_status first, with the inputs it names. go false, or work_status fails: start nothing new and say why. It never holds back what the owner asks.
 
 ### Split the work
 - Give each child its own files. Two children editing one file means a conflict later. A shared file (a type, an index, a config): change it yourself first, or let one child do it and spawn the next after merging it.

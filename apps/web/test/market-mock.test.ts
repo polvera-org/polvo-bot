@@ -65,8 +65,8 @@ describe("market mock: the catalog", () => {
       "Pixel",
       "Sweep",
     ]);
-    expect(core.filter((e) => e.kind === "skill")).toHaveLength(16);
-    expect(core.filter((e) => e.kind === "automation")).toHaveLength(4);
+    expect(core.filter((e) => e.kind === "skill")).toHaveLength(17);
+    expect(core.filter((e) => e.kind === "automation")).toHaveLength(6);
     expect(all.filter((e) => !e.id.startsWith("core/")).map((e) => e.id)).toEqual([
       "agent.researcher",
       "skill.research-digest",
@@ -174,7 +174,7 @@ describe("market mock: the catalog", () => {
       expect(mine?.needsPlugins).toEqual(l.needsPlugins);
     }
     expect(marketTeam).toEqual(catalog.team);
-    expect(catalog.listings).toHaveLength(29);
+    expect(catalog.listings).toHaveLength(32);
     expect({ ...marketLead }).toEqual({
       entryId: catalog.lead.agent,
       blurb: catalog.lead.blurb,

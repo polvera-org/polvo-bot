@@ -27,6 +27,10 @@
     "version": 3,
     "hash": "5cada052ec938064a056129ac22dd7563a8ff8af7925c17d61cd5ae70735d4a5"
   },
+  "core/hourly-work-loop": {
+    "version": 2,
+    "hash": "5a1bee6fafff4b7b587f61d598396428a901f524646e53cf6379861abdbcf8d6"
+  },
   "core/house-voice": {
     "version": 3,
     "hash": "38dfd7c3f6133c3e42af97c0cf8575fb246ca1ce29fe09e891eef9ef9bfd8160"
@@ -40,8 +44,8 @@
     "hash": "823a2387d43e9f0148d09ed9318f5cc40534920835b9f7935de35f083f9af7d8"
   },
   "core/lead": {
-    "version": 9,
-    "hash": "43622f79573b60f7a71ad97d343ce936ee5e7e2952688d3052b679664ac97460"
+    "version": 10,
+    "hash": "77c4a4098b9a34060bd079504736dc4fbc848df09146d0a9712deaca0e983569"
   },
   "core/live-qa": {
     "version": 1,
@@ -50,6 +54,10 @@
   "core/make-a-code-change": {
     "version": 3,
     "hash": "1fad75eb22f415d842572d9e85a83ec0789438128593ea526e0aea91ced1931b"
+  },
+  "core/morning-brief": {
+    "version": 1,
+    "hash": "0bbdebeac8a5eda1c6a881195c91daeb1a5f57fc0ab6e584b0465731169fac46"
   },
   "core/morning-summary": {
     "version": 3,
@@ -106,6 +114,10 @@
   "core/weekly-memory-tidy": {
     "version": 2,
     "hash": "5164d54a471c246354d3508bbf55f834b4e7a6aef07998001585a96c167b5db2"
+  },
+  "core/work-loop": {
+    "version": 4,
+    "hash": "a8837a164d6893239375042440546616fc8ad3837df8db139f3385873f4c19ce"
   },
   "core/wren": {
     "version": 5,

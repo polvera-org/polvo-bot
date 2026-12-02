@@ -399,16 +399,20 @@ describe.skipIf(!reachable)("automations contract (web client against the compos
     clock.offsetMs = 0;
   });
 
-  it("the four ready-made automations install switched off, with their agents, and run their first step", async () => {
+  it("the six ready-made automations install switched off, with their agents, and run their first step", async () => {
     const bundled = z.array(bundledAutomationSchema).parse(await web.listBundledAutomations());
     const core = bundled.filter((b) => b.pluginId === "bundles");
-    expect(core.map((b) => b.key).sort()).toEqual(["core/friday-changelog", "core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy"]);
+    expect(core.map((b) => b.key).sort()).toEqual([
+      "core/friday-changelog", "core/hourly-work-loop", "core/morning-brief", "core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy",
+    ]);
     expect(core.every((b) => b.whenOn.length > 0 && b.nodes.length > 1)).toBe(true);
 
     for (const b of core) {
       const a = auto(await web.installBundledAutomation(b.key, b.pluginId));
       expect(a.enabled).toBe(false);
       expect(a.runnable, JSON.stringify(a.issues)).toBe(true);
+      // No warning either: a tool a graph calls (work_status) resolves, and every reference has a field.
+      expect(a.issues, b.key).toEqual([]);
       expect(a.source).toMatchObject({ plugin: "bundles", key: b.key, edited: false, updateAvailable: false });
       const r = run(await web.runAutomation(a.id));
       const done = await finished(r.id);
