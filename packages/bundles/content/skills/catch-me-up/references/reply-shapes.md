@@ -6,7 +6,7 @@ Use the smallest shape that lets the owner answer in five seconds, from a phone 
 
 ```text
 **Done**
-- [project] <outcome in 12 words or fewer> (<proof: review approved, 44 tests pass>) `path/to/result`
+- [project] <outcome in 12 words or fewer> (<proof: review approved, 44 tests pass>), <where it is: the preview card, the pull request, the chat with the result>
 
 **Running**
 - <one line if anything is still going; leave the block out if not>

@@ -54,7 +54,7 @@ Then wait. Only an agent that runs plans starts the steps, and only after a go: 
 
 ## 7. Running the plan (when you lead)
 
-1. **Pause first** if a step costs more than the owner expected, would go past a cap, sends or publishes something, or cannot be undone. Otherwise start without asking again.
+1. **Pause first** if a step costs more than the owner expected, would go past a cap, sends or publishes something, pushes, merges or deploys, or cannot be undone. Otherwise start without asking again.
 2. **Start every step that waits for nothing.** A short ask you need answered now: `delegate` it and wait. Separate pieces that can run side by side: `spawn` each in its own copy. Brief each one as if it knows nothing: goal, facts, file paths, limits, how to check it is done.
 3. **Read each report as a claim.** Check it against the step's done-checks before you mark it done. Then start what was waiting on it.
 4. **A review sends a step back:** pass the exact findings to whoever built it. Send the same point back at most twice; then stop and take it to whoever designed it (if the design is wrong) or to the owner (if it is a trade-off).

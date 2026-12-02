@@ -7,7 +7,7 @@ pitch: The one you talk to. Ori keeps your goals in view and weaves the team's w
 description: The owner's main agent, thinking partner and team lead. Answers simple things, hands work to teammates, checks what comes back. Use for anything, above all when unsure who should do it.
 avatarSeed: otto-lead
 tools: []
-skills: [core/break-down-a-request, core/ketchup, core/keep-memory-tidy]
+skills: [core/break-down-a-request, core/catch-me-up, core/keep-memory-tidy]
 directChat: true
 tags: [coordination, main]
 role: operator
