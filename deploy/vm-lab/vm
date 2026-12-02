@@ -96,9 +96,20 @@ next_ssh_port() {
 
 image_for() { echo "$IMAGES/$1-server-cloudimg-$2.img"; }
 
+# vms_using <release> <arch>: the VMs whose overlay is backed by that image, one per line.
+vms_using() {
+  local c
+  for c in "$VMS"/*/config; do
+    [ -f "$c" ] || continue
+    if [ "$(conf_val "$c" RELEASE)" = "$1" ] && [ "$(conf_val "$c" ARCH)" = "$2" ]; then
+      basename "$(dirname "$c")"
+    fi
+  done
+}
+
 # vm images [<release>/<arch> ...]: the pristine images, each checked against its SHA256SUMS.
 cmd_images() {
-  local want=("$@") ra release arch name sums sum
+  local want=("$@") ra release arch name sums sum users
   [ ${#want[@]} -gt 0 ] || want=(noble/amd64 jammy/amd64 noble/arm64)
   mkdir -p "$IMAGES"
   for ra in "${want[@]}"; do
@@ -111,6 +122,12 @@ cmd_images() {
     if [ -f "$IMAGES/$name" ] && sha256sum "$IMAGES/$name" | grep -q "^$sum "; then
       log "$name: present, checksum matches"
       continue
+    fi
+    # An overlay reads its base image on every boot: replacing that image under it corrupts the
+    # VM's disk, stopped or not.
+    users=$(vms_using "$release" "$arch" | tr '\n' ' ')
+    if [ -f "$IMAGES/$name" ] && [ -n "$users" ]; then
+      die "$name here does not match the current upstream image, and these VMs are built on the one here: ${users% }. Destroy them (vm destroy <name>) first, then run this again, and create them again after."
     fi
     log "$name: downloading"
     curl -fL --proto '=https' -o "$IMAGES/$name.part" "$IMAGE_BASE_URL/$release/current/$name"
