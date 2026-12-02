@@ -246,6 +246,7 @@ cmd_start() {
   budget_check "$NAME"
   if port_busy "$SSH_PORT"; then die "ssh port $SSH_PORT is in use"; fi
   nets="user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22"
+  # shellcheck disable=SC2153 # FWDS comes from the VM's config, read by load
   for f in $FWDS; do
     if port_busy "$(fwd_host_port "$f")"; then die "host port $(fwd_host_port "$f") is in use"; fi
     if [ "$(fwd_host_port "$f")" -lt 1024 ]; then lowport=1; fi
