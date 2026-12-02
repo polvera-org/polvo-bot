@@ -31,6 +31,7 @@ export {
   processLimitsFor,
 } from "./limits.js";
 export type { DiskWatermark } from "./limits.js";
+export { CORE_CATALOG_SOURCE, isOwnerRoutine, isOwnerRoutineRun } from "./computer.js";
 export { makeRunTmp, removeRunDir, runTmpOf } from "./run-dir.js";
 export type { RunDirOps } from "./run-dir.js";
 export { PORT_BASE, PORTS_PER_SLOT, createSlots, portBaseOf } from "./slots.js";

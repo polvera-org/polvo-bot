@@ -2,8 +2,10 @@
 // computer only when whoever last saved it and whoever last switched it on are both the space's
 // owner. The routes record the signed-in person on create, edit, copy and switch-on; the service
 // records null when nobody is named (the system). The engine's `isOwnerRoutine` (tested in
-// packages/engine/test/runs/computer.test.ts) compares both columns with the space's owner.
-import { getAutomation, getAutomationRun, setAutomationEnabled } from "@polvo/db";
+// packages/engine/test/runs/computer.test.ts) compares both columns with the space's owner. A
+// routine installed from the Market counts once the owner switches it on.
+import { getAutomation, getAutomationRun, listAutomations, setAutomationEnabled, updateAutomation } from "@polvo/db";
+import { isOwnerRoutine, isOwnerRoutineRun } from "@polvo/engine";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -121,5 +123,54 @@ describe.skipIf(!reachable)("who saved and who switched on a routine", () => {
     const ref = await w.spaceRef(space);
     await w.automations.update(ref, id, { name: "Hourly (system)" });
     expect(await row(id)).toMatchObject({ updatedBy: null, enabledBy: userId });
+  });
+
+  // ── A routine from the Market (the core catalog) ─────────────────────────────────────────────
+  // The owner picks it from the Market and switches it on: that choice is theirs, as if they had
+  // written it, so its runs get the computer like a hand-made routine. A plugin's routines (the
+  // GitHub review loop) never do: they read text from outside the space.
+  const KEY = "core/morning-summary";
+  const marketRoutine = async () => {
+    const ref = await w.spaceRef(space);
+    const existing = (await listAutomations(ref)).find((a) => a.sourcePlugin === "bundles" && a.sourceKey === KEY);
+    if (existing) await w.automations.remove(ref, existing.id, { userId });
+    const r = await w.call("POST", `/api/market/${encodeURIComponent(KEY)}/install`, { cookie, space });
+    expect(r.statusCode).toBe(201);
+    const a = (await listAutomations(ref)).find((x) => x.sourcePlugin === "bundles" && x.sourceKey === KEY);
+    expect(a).toBeDefined();
+    return a!.id;
+  };
+  const ownerRun = async (id: string) => {
+    const ref = await w.spaceRef(space);
+    const fired = await w.automations.runNow(ref, id, { userId });
+    return isOwnerRoutineRun(await row(id), await run(fired.id), userId);
+  };
+
+  it("installed from the Market: off and nobody's until the owner switches it on, then the owner's", async () => {
+    const id = await marketRoutine();
+    expect(await row(id)).toMatchObject({ enabled: false, sourcePlugin: "bundles", updatedBy: null, enabledBy: null });
+    const r = await w.call("PATCH", `/api/automations/${id}`, { cookie, space, body: { enabled: true } });
+    expect(r.statusCode).toBe(200);
+    expect(await row(id)).toMatchObject({ updatedBy: userId, enabledBy: userId });
+    expect(await ownerRun(id)).toBe(true);
+  });
+
+  it("a Market update is a save: recorded as whoever pressed it, null for the system", async () => {
+    const id = await marketRoutine();
+    await w.call("PATCH", `/api/automations/${id}`, { cookie, space, body: { enabled: true } });
+    const ref = await w.spaceRef(space);
+    // One run at a time per routine (a second Run now is refused), so the row alone is asked here.
+    await w.automations.updateFromSource(ref, id, { force: true, by: { userId: "member-1" } });
+    expect(await row(id)).toMatchObject({ updatedBy: "member-1", enabledBy: userId });
+    expect(isOwnerRoutine(await row(id), userId)).toBe(false);
+    await w.automations.updateFromSource(ref, id, { force: true });
+    expect(await row(id)).toMatchObject({ updatedBy: null });
+    expect(isOwnerRoutine(await row(id), userId)).toBe(false);
+    // The owner's own update through the Market makes it theirs again, with no off/on.
+    await updateAutomation(ref, id, { sourceVersion: "0" });
+    const r = await w.call("POST", `/api/market/${encodeURIComponent(KEY)}/update`, { cookie, space, body: { keepCopy: false } });
+    expect(r.statusCode).toBe(200);
+    expect(await row(id)).toMatchObject({ enabled: true, updatedBy: userId, enabledBy: userId });
+    expect(await ownerRun(id)).toBe(true);
   });
 });
