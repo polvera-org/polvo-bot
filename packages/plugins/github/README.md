@@ -74,8 +74,8 @@ Folders, not a setting here
   link (`core.symlinks=false`, `packages/workspaces/src/pinned-checkouts.ts`).
 - **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.
 - **Bundle:** three automations ("Review new PRs", "Review and fix PRs" and "Review and fix
-  issues"), with `{ "$param": … }` slots filled from `githubAutomationParams`. They run Wren
-  (`core/wren`) and Bram (`core/bram`) from the core catalog (`@polvo/bundles`), installed when
+  issues"), with `{ "$param": … }` slots filled from `githubAutomationParams`. They run Vero
+  (`core/wren`) and Ayan (`core/bram`) from the core catalog (`@polvo/bundles`), installed when
   missing.
 - **Tables:** `gh_*` in each space (`@polvo/db/github`, tenant migration 0005).
 

@@ -46,7 +46,7 @@ describe("the team, as the job stands", () => {
     }
   });
 
-  it("has Pixel hand the words to Quill once Scout is back", () => {
+  it("has Pixel hand the words to Pena once Mila is back", () => {
     const view = officeView(demoView("scout"));
     const quill = view.agents.find((a) => a.who === "quill")!;
     expect(quill).toMatchObject({ state: "working", forWhom: "pixel" });
@@ -75,7 +75,7 @@ describe("the team, as the job stands", () => {
     const view = officeView(demoView("ask"));
     const pixel = view.agents.find((a) => a.who === "pixel")!;
     expect(agentSentence(pixel, view)).toBe(
-      "Pixel, pages. Working in studio-site for Polvo: Build a one-page price comparison. Polvo asks Pixel; Pixel can ask Quill.",
+      "Pixel, pages. Working in studio-site for Ori: Build a one-page price comparison. Ori asks Pixel; Pixel can ask Pena.",
     );
     expect(
       agentSentence(
@@ -84,10 +84,10 @@ describe("the team, as the job stands", () => {
       ),
     ).toContain(OFFICE.words.scratch);
     expect(folderSentence("studio-site", view)).toBe(
-      "Folder studio-site. Working here now: Pixel. Pixel, Quill and Polvo can use it.",
+      "Folder studio-site. Working here now: Pixel. Pixel, Pena and Ori can use it.",
     );
     expect(reachSentence("skills", view)).toBe(
-      "Skills: Build a page, Research brief, Write in the house voice. Scout, Pixel and Quill can use them.",
+      "Skills: Build a page, Research brief, Write in the house voice. Mila, Pixel and Pena can use them.",
     );
   });
 
@@ -101,7 +101,7 @@ describe("the team, as the job stands", () => {
     };
     expect(word("rest", "polvo")).toBeNull();
     expect(word("handoff", "polvo")).toEqual({ text: "Working", tone: "working" });
-    expect(word("handoff", "scout")).toEqual({ text: "for Polvo", tone: "working" });
+    expect(word("handoff", "scout")).toEqual({ text: "for Ori", tone: "working" });
     expect(word("scout", "quill")).toEqual({ text: "for Pixel", tone: "working" });
     expect(word("ask", "polvo")).toEqual({ text: "Needs you", tone: "needs" });
     expect(word("ask", "scout")).toEqual({ text: "Done", tone: "quiet" });

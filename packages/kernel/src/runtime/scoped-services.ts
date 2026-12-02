@@ -8,7 +8,7 @@
 // - Space-bound services check that a `SpaceRef` first argument is the scope's own space, else
 //   `foreign_space`. `managed-workspaces`, `bundled-agents` and `sandbox` also check that
 //   `pluginId` is the plugin's own; `bundled-agents` also takes the core catalog's (`bundles`),
-//   whose agents any plugin may run (GitHub runs Wren and Bram).
+//   whose agents any plugin may run (GitHub runs Vero and Ayan).
 // - `approvals` has `request`, `get` and `wait`: no `decide`.
 // - `tools.invoke` refuses `plugin_slots` and any origin that is not an automation's.
 // - `tools.invokeForCall` (a voice call's talker, voice calls plan §5) runs only a tool whose

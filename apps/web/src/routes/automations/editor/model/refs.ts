@@ -1,6 +1,6 @@
 // A text field that holds references reads them as chips: the stored text keeps the real
 // reference (`{{nodes.ask.output.text}}`), the field shows a token with its plain name
-// (`⟨Scout's answer⟩`) drawn as a chip, and typing around it never breaks it.
+// (`⟨Mila's answer⟩`) drawn as a chip, and typing around it never breaks it.
 import { findTemplates } from "@polvo/shared";
 
 export const OPEN = "⟨";

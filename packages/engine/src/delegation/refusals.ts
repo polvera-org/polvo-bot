@@ -35,7 +35,7 @@ export const refuse = (reason: DelegationRefusalReason, message: string): Delega
   message,
 });
 
-/** "Scout, Quill." or the sentence for an agent with no one to ask. */
+/** "Mila, Pena." or the sentence for an agent with no one to ask. */
 export function whoCanBeAsked(names: string[]): string {
   return names.length > 0
     ? `You can ask: ${names.join(", ")}.`

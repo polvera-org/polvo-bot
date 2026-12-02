@@ -63,8 +63,8 @@ export interface Market {
   suggestedTeam(space: SpaceRef): Promise<{ fromAgentId: string; toAgentId: string; why: string }[]>;
   /**
    * For `createAutomations({ bundleDeps })`: installs an automation's agents and skills. Core
-   * agents it adds for a plugin (`req.pluginId` a plugin's, or `forPlugin`: GitHub's Bram and
-   * Wren) get a line from the main agent, when the delegation rule allows one.
+   * agents it adds for a plugin (`req.pluginId` a plugin's, or `forPlugin`: GitHub's Ayan and
+   * Vero) get a line from the main agent, when the delegation rule allows one.
    */
   bundleDeps(
     space: SpaceRef,

@@ -3,9 +3,9 @@
  *
  * Every agent is Polvo's grammar with one crayon, one head and at most one accessory. The look
  * comes from the saved avatar seed, so an agent is the same drawing on every screen and on the
- * landing page. The bundled team has fixed looks (`POLVO_PRESETS`); the main agent is Polvo
- * itself: sky, no accessory. `@polvo/ui`'s `AgentAvatar` and the `polvo` style's `defaultLook`
- * both draw from here.
+ * landing page. The bundled team has fixed looks (`POLVO_PRESETS`); the main agent wears
+ * Polvo's own look: sky, no accessory. `@polvo/ui`'s `AgentAvatar` and the `polvo` style's
+ * `defaultLook` both draw from here.
  */
 import { POLVO, generatePolvoAgent, normalizePolvoSpec, type PolvoSpec } from "./engine.js";
 
@@ -17,7 +17,7 @@ export type PolvoPresetId =
 
 /**
  * Fixed looks: Polvo, and the bundled team. `polvo` is the main agent, the one you talk to: the
- * sky body with no accessory. Scout always wears the glasses, Quill always carries the pencil.
+ * sky body with no accessory. Mila (`scout`) always wears the glasses, Pena (`quill`) always carries the pencil.
  */
 export const POLVO_PRESETS: Readonly<Record<PolvoPresetId, PolvoLook>> = {
   polvo: { color: POLVO.color, head: POLVO.head, accessory: POLVO.accessory },

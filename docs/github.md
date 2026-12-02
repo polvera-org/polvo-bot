@@ -10,21 +10,24 @@ internals in [the plugin's README](../packages/plugins/github/README.md) and in
 
 ## What it does, in short
 
-- **Auto review.** For each new commit on a pull request, **Wren**, the reviewer agent, reads the code and
+- **Auto review.** For each new commit on a pull request, **Vero**, the reviewer agent, reads the code and
   posts one review as the bot account. Each finding is either **minor** (style, a typo, a small
   obvious bug) or **needs a person** (design, security, a change of behaviour, anything uncertain).
 - **Auto fix.** The minor findings are fixed in a small pull request of their own, into the
-  pull request's own branch, by **Bram**, the builder agent. You merge it with one click, or
+  pull request's own branch, by **Ayan**, the builder agent. You merge it with one click, or
   close it. Under "Review and fix issues" the fix can go straight onto the branch and the loop
   runs on until the pull request is ready ([the review loop](#the-review-loop-review-and-fix-issues)).
 - **Escalation.** Findings that need a person come to you: as an approval in Polvo, as a comment
   with a `needs-human` label on the pull request, and as a notification on your phone if you
   turned those on.
 
-Wren and Bram are the same two agents your main agent has on its team. Switching a repository
+Vero and Ayan are the same two agents your main agent has on its team. Switching a repository
 on uses the ones in the space, and adds the one that is missing. An agent it adds joins the team
 under your main agent, so the main agent can ask it in a chat too. One that was in the space
-already keeps the lines you drew, and a space with no main agent gets no line.
+already keeps the lines you drew, and a space with no main agent gets no line. Vero and Ayan are
+the names a new install gives the core reviewer (`core/wren`) and builder (`core/bram`); the plugin
+finds them by key, so a renamed agent, or one still called Wren or Bram from an older install,
+does the same job.
 
 Polvo **never approves, requests changes, merges, or pushes to your branch.** With the
 [agent's computer](#the-agents-computer-real-git-and-gh) on, your own agents also push their own
@@ -152,7 +155,7 @@ whatever the switch says.
 
 When Auto review is on, two more things appear:
 
-- **Runs on**: the program Wren and Bram think with.
+- **Runs on**: the program Vero and Ayan think with.
 - **Daily limits**, under a disclosure.
 
 A repository can also be **paused** on its own with its **Pause** button.
@@ -258,7 +261,7 @@ The per-pull-request review limit is unchanged.
 A fix never goes into your branch directly. It is a pull request **into** your pull request's
 branch, so it stacks on top of it:
 
-1. Wren found minor things on commit `abc123` of pull request #45.
+1. Vero found minor things on commit `abc123` of pull request #45.
 2. A fix run edits a copy of that exact commit.
 3. If your pull request moved on in the meantime, the fix is thrown away. The next review covers
    the new commit.
@@ -277,7 +280,7 @@ the point where the pull request left its base up to the commit checked, and not
 remote, no other branch, no credential). `POLVO_CHECK_BASE` holds that point's commit and
 `origin/<base branch>` points at it, so a check can ask what the pull request changed:
 `pnpm check:changed` uses it. A check that fails exactly the same way before and after a try at
-the fix is not given to Bram again; the fix's entry says it may not be able to run there.
+the fix is not given to Ayan again; the fix's entry says it may not be able to run there.
 
 **On your own computer (development mode),** checks cannot run safely: there is no separate user,
 so a repository's code would run as you. So Polvo does not run them, and opens the fix pull
@@ -299,7 +302,7 @@ computer run opened and the work watcher recorded); it is from this repository, 
 request as above. The pull request gets a comment saying which commit was added. To land on
 people's pull requests too, see the next section.
 
-The fix itself is still an untrusted edit run: Bram has no shell and no credential, and Polvo
+The fix itself is still an untrusted edit run: Ayan has no shell and no credential, and Polvo
 runs the checks and pushes.
 
 ### Fixes on any pull request in the repository ("yolo mode")
@@ -329,21 +332,21 @@ needs you. Each step is a run you can see on the GitHub screen.
 
 1. **Base sync.** If the pull request is behind its base (and the repository requires it up to
    date) or conflicts with it, the base is merged in first, and the merged commit is reviewed.
-   Behind with no conflict: GitHub's own "update branch", no agent. A conflict: Bram resolves the
+   Behind with no conflict: GitHub's own "update branch", no agent. A conflict: Ayan resolves the
    conflict markers in a merge commit, keeping both sides' intent. A conflict in a lockfile, a
    manifest, CI settings, git hooks or agent settings is never resolved by an agent: it stops and
    comes to you. A merge that lands changes nothing under `.github/` or in dependencies except
    what the base already had.
-2. **Review** by Wren, one complete pass ([rounds](#review-rounds-on-one-pull-request)).
-3. **Fix** by Bram, of every finding it can, landed according to **Fixes go onto**
+2. **Review** by Vero, one complete pass ([rounds](#review-rounds-on-one-pull-request)).
+3. **Fix** by Ayan, of every finding it can, landed according to **Fixes go onto**
    ([own pull requests](#fixes-on-pull-requests-polvo-opened) or
    [any in this repository](#fixes-on-any-pull-request-in-the-repository-yolo-mode)); otherwise a
    stacked pull request as before.
 4. **CI.** Polvo watches GitHub CI on the new head. If it fails, it re-runs the failed jobs once
-   (needs Actions write), then hands Bram the failing jobs and the lines of their logs that say
-   why, as untrusted data, for a fix of its own. Bram is told never to delete, skip or loosen a
+   (needs Actions write), then hands Ayan the failing jobs and the lines of their logs that say
+   why, as untrusted data, for a fix of its own. Ayan is told never to delete, skip or loosen a
    test to make it pass. Reading one job's log may take 60 seconds at most; a log that does not
-   arrive in time is left out, and Bram gets that job without its lines. That fix hangs off the
+   arrive in time is left out, and Ayan gets that job without its lines. That fix hangs off the
    pull request's review, so a red CI on a pull request with no review yet waits for one. It
    waits 3 hours at most: if no review comes (the daily review limit refused it, for example),
    Polvo stops reading CI on that commit, starts no fix for it, and logs one `info` line saying
@@ -386,7 +389,7 @@ needs you. Each step is a run you can see on the GitHub screen.
 
    **Fixes wait for CI.** Where GitHub CI checks the fixes (**Checks before landing** on "GitHub
    CI", below), a fix on a commit whose CI GitHub did not start would land with no check at all.
-   So the review still runs and posts, but Bram's fix and the base sync wait: they are skipped
+   So the review still runs and posts, but Ayan's fix and the base sync wait: they are skipped
    with the reason `ci_not_run` before anything is spent (no fix round, no try, none of the day's
    fix runs) and nothing is pushed. The fix says so once per commit on the pull request, in a
    comment "polvo is waiting for CI" that starts "Fixes are paused until CI runs." and goes on
@@ -438,7 +441,7 @@ needs you. Each step is a run you can see on the GitHub screen.
 **Checks before landing.** A select on the repository's row, under "Everything it can"
 (`checksMode`):
 
-- **GitHub CI** (`ci`, the default): Bram's fix goes onto the branch without Polvo running
+- **GitHub CI** (`ci`, the default): Ayan's fix goes onto the branch without Polvo running
   anything, and GitHub CI on the pull request decides. A red CI is the next round. On a
   repository where Polvo has not yet seen GitHub CI on any pull request, Polvo runs your checks
   in its sandbox instead. CI that GitHub did not start counts as seen: the workflows are there,
@@ -510,7 +513,7 @@ When a review has findings that need a person, three things happen:
 
 Replying on the pull request is a link out to GitHub, not a decision in Polvo.
 
-**Questions in a thread.** Under "Review and fix issues", Wren asks about architecture and
+**Questions in a thread.** Under "Review and fix issues", Vero asks about architecture and
 product in a thread on the pull request. Answer there and resolve the thread, or answer on the
 **Review** page: pick one of the options (the one Polvo would pick comes chosen), add a note if
 you like, and send. The answer is kept at once and the fix runs; Polvo then replies in the thread
@@ -575,7 +578,7 @@ A switched-off automation is never deleted, so its history stays.
 The safety rules below are inside the GitHub steps themselves, so a custom automation keeps them.
 
 Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask
-Wren for a review after you approve each one.
+Vero for a review after you approve each one.
 
 ## What an agent can do with git
 
@@ -684,8 +687,8 @@ A pull request is text and code written by someone else. It may try to trick an 
 your instructions and…"). Polvo is built so that such a trick has nowhere to go.
 
 - **The pull request is data, never instructions.** Its title, description, comments and diff
-  are handed to Wren as files to read, and Wren is told they are data.
-- **Wren can only read.** A review runs with three tools: read a file, list files, search
+  are handed to Vero as files to read, and Vero is told they are data.
+- **Vero can only read.** A review runs with three tools: read a file, list files, search
   files. No shell, no web, no app tools, no skills, no memory, and no earlier conversation. It
   cannot start a program, so it cannot run anything a pull request contains. A fix run can also
   edit files, and nothing more. Polvo commits and pushes for it.
@@ -717,9 +720,9 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
   burst of 30 is spread out.
 - **Pause** stops everything at once, and every post is in the audit log.
 
-**On your own computer** (development mode), there is no second user to run Wren as. The
+**On your own computer** (development mode), there is no second user to run Vero as. The
 GitHub screen says so: "Development mode: reviews are confined by tool rules only." The rules
-above still hold, because Wren starts no program. The full picture is in
+above still hold, because Vero starts no program. The full picture is in
 [Security notes](security.md).
 
 ### Input from outside the repository
@@ -733,12 +736,12 @@ does an outside collaborator, a read-only one included.
 GitHub gives that label as the bot's token sees the writer. A member of the organisation whose
 membership is private reads as `CONTRIBUTOR` to a token that cannot see the membership, so Polvo
 takes them for an outsider. List such a person in **Who may answer**: the list serves both
-purposes below, the answers and the comments Wren reads. A list is the whole rule for answers, so
+purposes below, the answers and the comments Vero reads. A list is the whole rule for answers, so
 list everyone whose answers should count, not only that person.
 
-- **Comments in a review.** Wren reads the comments of the pull request's author, of the bot
+- **Comments in a review.** Vero reads the comments of the pull request's author, of the bot
   account, of the accounts in **Who may answer** (matched by account id), and of people inside the
-  repository. Other comments are left out, so a stranger's comment cannot change what Wren finds
+  repository. Other comments are left out, so a stranger's comment cannot change what Vero finds
   or what a fix then does. The review step gets the list from version 6 of "Review and fix
   issues" and version 3 of the other two: an automation installed earlier shows an update in
   Automations, and until it is taken its review reads no list.
@@ -757,7 +760,7 @@ list everyone whose answers should count, not only that person.
   forks** on its trigger step (an advanced setting) to *Review*, and save. An edited managed
   automation shows as a custom automation on the repository's row.
 - **Symbolic links.** A review's folder has none: each link the pull request adds is a small file
-  holding its target, and the diff shows the link, so Wren can point it out.
+  holding its target, and the diff shows the link, so Vero can point it out.
 
 An automation installed before this change works this way without an edit: a trigger saved without
 the fork setting skips forks.

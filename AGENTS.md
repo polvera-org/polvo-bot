@@ -4,8 +4,8 @@ This file is for a coding agent (Claude Code, Cursor or another) working in this
 someone's behalf. People should start with [README.md](README.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Polvo is a self-hosted chat app. The owner talks to one main agent, Polvo, which leads a small
-team of agents. Agents run on harnesses the owner already has (Claude Code, Codex, Antigravity or
+Polvo is a self-hosted chat app. The owner talks to one main agent (named Ori on a new install),
+which leads a small team of agents. Agents run on harnesses the owner already has (Claude Code, Codex, Antigravity or
 Cursor). The app never runs the agent loop itself, with one named exception: a voice call's
 talker, a fast model in the Voice calls plugin that speaks for the agent and hands real work to its
 harness ([docs/architecture.md](docs/architecture.md#voice-calls)).

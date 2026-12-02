@@ -332,7 +332,7 @@ export type CallScreenCard = z.infer<typeof callScreenCardSchema>;
 /**
  * `PUT /api/calls/:id/screen` (204): what the owner sees now. `onCallScreen`: the call screen is
  * the page in front. `page`: where they are, by area and the name the top bar shows ("Chat with
- * Scout", "Tasks"), never the page's contents. `cards`: the call screen's cards in the order they
+ * Mila", "Tasks"), never the page's contents. `cards`: the call screen's cards in the order they
  * came. `focusedCardId`: the card in front, or null; an id not among `cards` counts as none.
  */
 export const callScreenSchema = z.strictObject({

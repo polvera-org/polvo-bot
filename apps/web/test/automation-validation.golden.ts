@@ -1155,7 +1155,7 @@ export const validationGolden: {
           {
             id: "draft",
             type: "core.prompt_agent",
-            label: "Ask Quill",
+            label: "Ask your writer",
             config: {
               agentId: "agent_juno",
               prompt:
@@ -1212,7 +1212,7 @@ export const validationGolden: {
           {
             id: "ask",
             type: "core.prompt_agent",
-            label: "Ask Juno",
+            label: "Ask your main agent",
             config: {
               agentId: "agent_juno",
               prompt:
@@ -1267,7 +1267,7 @@ export const validationGolden: {
           {
             id: "ask",
             type: "core.prompt_agent",
-            label: "Ask Juno",
+            label: "Ask your main agent",
             config: {
               agentId: "agent_juno",
               prompt:

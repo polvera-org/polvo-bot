@@ -31,9 +31,10 @@ and motion that means something. So:
 - **Polvo hosts, standing over the question** on the column's left edge, as in the mock. Hero size
   on the hello (up to 168 px), then smaller (104 px; 88 px on a phone). It stays mounted across
   steps and only changes size. It follows the pointer, plays when left alone and hops when tapped.
-- **The host is the main agent.** "Hi, I'm Polvo!" is true by default: the main agent is Polvo
-  unless the owner makes it someone else. So from the main-agent step on, the host takes the name
-  and the look picked there, live, and keeps them to the end ("Mara, idle"). One character all
+- **The host is the main agent.** The hello is Polvo's, in Polvo's own look, which is the main
+  agent's default look; its name is prefilled as Ori on a new install. From the main-agent step on,
+  the host takes the name and the look picked there, live, and keeps them to the end ("Mara,
+  idle"). One character all
   the way: there is never a mascot with a stand-in beside it. Going back before that step shows
   Polvo again.
 - **It reacts.** In the hello it waves and says the greeting; each word lights as it is spoken and
@@ -71,7 +72,7 @@ and motion that means something. So:
    when `GET /setup` carries `lead`. The host itself is the live preview of the look. Under the
    question, how it shows up in a chat, printed as the chat prints a message (small avatar, name,
    one line in its voice, arriving like a new message), then
-   - _Name_, prefilled with the template's (`Polvo`), and _Another name_ cycling through friendly
+   - _Name_, prefilled with the template's (`Ori` on a new install), and _Another name_ cycling through friendly
      names (Mara, Theo, Iris…). A ready-made agent's name is refused, because a hand-off finds
      teammates by name.
    - _Look_: six characters drawn by the engine from avatar seeds, in a radio grid (three a row
@@ -88,12 +89,12 @@ and motion that means something. So:
      Quick & direct (plain, quick, gets on with it), Playful (playful, steady, keeps posted),
      Polished & precise (formal, thorough, keeps posted).
 4. **Its team** ("Who's on Mara's team?" / "Mara hands them the work. Pick any."): the four starters
-   (Noor, Bram, Wren, Scout: the software-factory team) as a pick-any list with their engine avatar and job, **all picked
+   (Iza, Ayan, Vero, Mila: the software-factory team) as a pick-any list with their engine avatar and job, **all picked
    by default**: the main agent is only as useful as the team it can hand work to, an agent costs
    nothing until it is asked something, and each one is a tap to drop here or in Settings later.
-   The ones picked smile. Picking none is allowed ("Mara works alone for now."). With Wren or Bram
+   The ones picked smile. Picking none is allowed ("Mara works alone for now."). With Vero or Ayan
    picked, one muted line under the list says what they do on GitHub ("Once GitHub is connected,
-   Wren can review your pull requests and Bram can fix what the review found."): they are the
+   Vero can review your pull requests and Ayan can fix what the review found."): they are the
    GitHub plugin's reviewer and fixer too, and the plugin reuses the two picked here.
 5. **Space** ("Nice to meet you, Ana. / Name your first space." / "One project, with its own agents
    and chats."): three name ideas made from the owner's name (`Ana's company`, `Side project`,

@@ -35,8 +35,9 @@ Every agent is drawn by one engine, `@polvo/character`; the kit wraps it and re-
 `PolvoCharacter` is the character; `AgentAvatar` draws an agent from its saved avatar seed, so the
 same seed gives the same face on every screen.
 
-- The main agent is Polvo by default: sky, no accessory. Every other agent is one of eight crayons
-  with one accessory. If you gave your main agent another look at setup, the app draws that.
+- The main agent wears Polvo's look by default (sky, no accessory), whatever its name (Ori on a
+  new install). Every other agent is one of eight crayons with one accessory. If you gave your
+  main agent another look at setup, the app draws that.
 - `state` shows what an agent is doing as a face, a pose and a glyph: `idle`, `thinking`, `working`,
   `needs-you`, `done`, `failed`, `sleeping`, `talking`. The state is also said in words next to it
   (`StatusPill`), so the drawing is never the only signal.

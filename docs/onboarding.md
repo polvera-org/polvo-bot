@@ -3,17 +3,21 @@
 On a fresh install the app opens on `/welcome`. Setup makes the agent you talk to first, then its
 team. Workers are never the first thing you meet.
 
+The agent names on this page are the ones a new install gets. Every agent can be renamed in its
+editor, and a Market update never renames one: a space set up before the current team keeps the
+names it had (the main agent as named at setup, Polvo by default, with Juno, Bram, Wren, Scout and Quill) until you change them.
+
 ## The steps
 
 1. **Hello.** What Polvo is, and three promises the app keeps: your chats and account stay on this
    computer, publishing and sending wait for your OK, and agents stop at the limits you set.
 2. **You.** Name, email and password (8 characters or more). There is one owner and no sign-up.
-3. **Main agent.** Its name (prefilled with Polvo), its look (six characters drawn by the engine,
+3. **Main agent.** Its name (prefilled with Ori), its look (six characters drawn by the engine,
    more on request) and how it talks (five personalities, each a set of the agent editor's traits).
    A ready-made agent's name is refused, because hand-offs find teammates by name.
-4. **Its team.** The starters (Noor, Bram, Wren, Scout: clarifier, builder, reviewer, researcher),
-   all picked by default. Picking none is allowed; you can add them, and Pixel, Juno, Quill and
-   Sweep, later from the Market. Bram and Wren are also the agents the
+4. **Its team.** The starters (Iza, Ayan, Vero, Mila: architect, builder, reviewer, researcher),
+   all picked by default. Picking none is allowed; you can add them, and Noor, Pixel, Pena and
+   Sweep, later from the Market. Ayan and Vero are also the agents the
    [GitHub plugin](github.md) uses on pull requests, and a line under the list says so. Picking
    them here and connecting GitHub later makes no second pair: the plugin finds the two you have.
 5. **Space.** The name of your first space.
@@ -55,5 +59,5 @@ The main agent is also a ready-made agent in the Market, first on the shelf. Add
 and set its traits in its editor, and draw its lines to the team on the team screen. The team
 screen suggests a line from the main agent to every ready-made agent you have (the catalog's
 `team.json`), and also when you add one from the Market later. When a plugin installs core agents
-it needs (Bram and Wren with the GitHub plugin, when missing), the line from the main agent to each
+it needs (Ayan and Vero with the GitHub plugin, when missing), the line from the main agent to each
 of them is drawn at once, unless it would make a loop or a chain longer than 3 hops.

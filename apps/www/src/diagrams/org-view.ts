@@ -10,7 +10,7 @@ import { reached } from "../lib/script";
 
 export type OrgAgentId = Exclude<CastId, "polvo">;
 
-/** Who gets the work on each pass. Polvo picks the agents the job needs, not all of them. */
+/** Who gets the work on each pass. Ori picks the agents the job needs, not all of them. */
 export const ORG_ROUNDS: readonly (readonly OrgAgentId[])[] = [
   ["scout", "pixel"],
   ["juno", "quill"],
@@ -22,7 +22,7 @@ export type OrgPacket = "none" | "down" | "up";
 export interface OrgView {
   /** The agents this pass of the loop hands work to. */
   busy: readonly OrgAgentId[];
-  /** What travels on the line between you and Polvo. */
+  /** What travels on the line between you and Ori. */
   ownerLine: OrgPacket;
   /** What travels on the curves to the busy agents. */
   curves: OrgPacket;

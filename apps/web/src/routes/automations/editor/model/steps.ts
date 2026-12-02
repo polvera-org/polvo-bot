@@ -1,5 +1,5 @@
 // What the owner can add, with good defaults: a new step arrives already filled in from what came
-// before it ("Send me Scout's answer"), so the shortest path is one tap.
+// before it ("Send me Mila's answer"), so the shortest path is one tap.
 import { nodeRef, type AutomationNode, type EditorCatalog } from "@polvo/shared";
 
 import {
@@ -213,7 +213,7 @@ export function sentenceGraph(s: Sentence, catalog: EditorCatalog, agents: Agent
   return g;
 }
 
-/** A name for an automation from its sentence: "Weekday digest from Scout". */
+/** A name for an automation from its sentence: "Weekday digest from Mila". */
 export function suggestName(s: Sentence, agents: AgentName[]): string {
   const agent = agents.find((a) => a.id === s.agentId)?.name;
   const words = s.prompt

@@ -111,14 +111,14 @@ export async function installPluginBundleDeps(
 }
 
 /**
- * `BundledAgents` (contract G2): a plugin's tool needs its bundled agent (or a core one: GitHub's Wren) but has
+ * `BundledAgents` (contract G2): a plugin's tool needs its bundled agent (or a core one: GitHub's Vero) but has
  * no install step, so it asks for it by key. Installs the agent and its skills if missing, returns
  * its id. Idempotent: an agent already installed from that (plugin, key) is reused, even if the
  * owner edited it; a deleted one is installed again.
  */
 export function createBundledAgents(
   kernel: Pick<Kernel, "registry">,
-  /** A core catalog agent (`pluginId` "bundles"), installed when missing: GitHub's Wren and Bram. */
+  /** A core catalog agent (`pluginId` "bundles"), installed when missing: GitHub's Vero and Ayan. */
   core?: (space: SpaceRef, key: string) => Promise<string | undefined>,
 ): BundledAgentService {
   /** One install at a time per (space, plugin, key): two first calls must not race to two rows. */

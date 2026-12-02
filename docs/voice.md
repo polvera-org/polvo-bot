@@ -258,7 +258,7 @@ The app tells the agent what you see while the call is live, once when it connec
 time it changes (at most one report every 2.5 seconds, the latest one winning):
 
 - whether the call screen is in front or you went elsewhere in the app;
-- the name of the page you are on, as its tab shows it ("Chat with Scout", "Settings");
+- the name of the page you are on, as its tab shows it ("Chat with Mila", "Settings");
 - the titles and kinds of the cards on the call screen, in order, and which one is in front.
 
 Only names reach it. A page name can be an agent's name, a chat's title, the title of a published
