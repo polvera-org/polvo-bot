@@ -351,9 +351,12 @@ volume_restore() {
       "restore of the database failed; the previous database is back and the data volume untouched. Start again with: polvo start"
   else
     # The copy goes into a fresh folder at the volume's top (the workspace reads it there), owned
-    # by the API's user (the owner of the volume's top folder), 0700. Not in tmp/: the entrypoint
-    # of db-restore's one-off container removes the volume's tmp/ before db-restore runs (#83).
-    # Removed after db-restore, done or not; were it left, step 5 empties it with the rest.
+    # by the API's user (the owner of the volume's top folder). It holds password hashes and
+    # sealed credentials, so after unpacking (tar gives the folder the archive's ./ mode, 0755 in
+    # one packed by hand) it is made 0700 and nothing in it is the group's or others'. Not in
+    # tmp/: the entrypoint of db-restore's one-off container removes the volume's tmp/ before
+    # db-restore runs (#83). Removed after db-restore, done or not; were it left, step 5 empties
+    # it with the rest.
     stage=/var/lib/polvo/db-restore-copy.$ts.$$
     remove_stage() {
       "$docker" run --rm --network none --entrypoint rm "${mnt[@]}" "$img" -rf -- "$stage" ||
@@ -361,7 +364,7 @@ volume_restore() {
     }
     log "loading the SQLite copy"
     "$docker" run --rm -i --network none --entrypoint sh "${mnt[@]}" "$img" -c \
-      'set -e; d=$1; o=$(stat -c %u:%g /var/lib/polvo); mkdir -m 0700 "$d"; tar --extract --file - --no-same-owner --no-same-permissions -C "$d"; chown -R "$o" "$d"' \
+      'set -e; d=$1; o=$(stat -c %u:%g /var/lib/polvo); mkdir -m 0700 "$d"; tar --extract --file - --no-same-owner --no-same-permissions -C "$d"; chown -R "$o" "$d"; chmod 0700 "$d"; chmod -R go-rwx "$d"' \
       sh "$stage" <"$work/sqlite.tar" || {
       remove_stage
       die "putting the database copy into the volume failed; the database and the data volume are as they were. Start again with: polvo start"

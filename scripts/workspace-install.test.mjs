@@ -130,8 +130,10 @@ case $1 in
             if [ -f "$S/accounts-fail" ]; then cat "$S/accounts-fail" >&2; exit 2; fi
             cat "$S/accounts" 2>/dev/null || echo 0; exit 0 ;;
           *db-restore*)
-            # The copy is read from the volume, where restore.sh staged it.
+            # The copy is read from the volume, where restore.sh staged it. What of it the group or
+            # others could read is noted in $S/staged-readable (it holds password hashes).
             for a in "$@"; do src=$a; done
+            [ ! -d "$S/volume${"${src#/var/lib/polvo}"}" ] || find "$S/volume${"${src#/var/lib/polvo}"}" \( -perm -g+r -o -perm -o+r \) >>"$S/staged-readable"
             if [ -f "$S/db-restore-fail" ] || [ ! -f "$S/volume${"${src#/var/lib/polvo}"}/manifest.json" ]; then
               echo "$src has no plain manifest.json: not a polvo SQLite backup" >&2; exit 1
             fi
@@ -240,10 +242,16 @@ case $1 in
         printf 'SQLite format 3' >"$d/spaces/space_0123456789abcdef0123456789abcdef.db"
         COPYFILE_DISABLE=1 tar -cf - -C "$d" .; exit 0 ;;
       *"--entrypoint sh"*"tar --extract --file - --no-same-owner"*)
-        # restore.sh staging the SQLite copy: unpacked into $S/volume where the container path points.
-        for a in "$@"; do d=$a; done
+        # restore.sh staging the SQLite copy: its own script, run for real over $S/volume with the
+        # container's umask (022); only the owner lookup is this machine's (stat -c is GNU's).
+        script=""; prev=""
+        for a in "$@"; do [ "$prev" = -c ] && [ -z "$script" ] && script=$a; prev=$a; d=$a; done
         case $d in /var/lib/polvo/?*) ;; *) echo "stub: staging outside the volume: $d" >&2; exit 99 ;; esac
-        d="$S/volume${"${d#/var/lib/polvo}"}"; mkdir -p "$d"; tar -xf - -C "$d"; exit 0 ;;
+        mkdir -p "$S/volume"
+        script=$(printf '%s' "$script" | sed -e 's|\$(stat -c %u:%g /var/lib/polvo)|$(id -u):$(id -g)|')
+        case $script in *"stat -c"*) echo "stub: the staging script's owner lookup changed" >&2; exit 99 ;; esac
+        umask 022
+        sh -c "$script" sh "$S/volume${"${d#/var/lib/polvo}"}"; exit ;;
       *"--entrypoint rm"*)
         for a in "$@"; do d=$a; done
         case $d in /var/lib/polvo/?*) rm -rf "$S/volume${"${d#/var/lib/polvo}"}" ;; esac
@@ -367,6 +375,7 @@ const REAL_TOOLS = [
   "du",
   "expr",
   "printf",
+  "chown",
 ];
 
 let toolsDir;
@@ -2322,6 +2331,37 @@ test("#83: a SQLite backup restores, the one polvo upgrade takes first too, afte
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /Restored 2 database files/);
   assert.deepEqual(leftovers(), []);
+});
+
+test("#83: the staged SQLite copy is the API user's alone, from an archive packed 0755/0644 too", async () => {
+  const w = await installed({ postgres: false });
+  const readable = path.join(w.state, "staged-readable");
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  // Re-tarred by hand (on a Mac, say): the folder 0755 and its files 0644 in the archive.
+  const open = repack(
+    w,
+    a,
+    "open",
+    (d) => {
+      const inner = path.join(d, "inner");
+      mkdirSync(inner);
+      spawnSync("tar", ["-xf", path.join(d, "sqlite.tar"), "-C", inner]);
+      spawnSync("/bin/sh", ["-c", `find "$1" -type d -exec chmod 0755 {} + && find "$1" -type f -exec chmod 0644 {} +`, "sh", inner]);
+      spawnSync("tar", ["-cf", path.join(d, "sqlite.tar"), "-C", inner, "."], {
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+      });
+      assert.match(
+        spawnSync("tar", ["-tvf", path.join(d, "sqlite.tar")], { encoding: "utf8" }).stdout,
+        /^drwxr-xr-x .* \.\/$/m,
+      );
+    },
+    ["manifest", "sqlite.tar", "data.tar.gz"],
+  );
+  const r = polvo(w, ["restore", open, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(existsSync(readable), "db-restore did not read a staged copy");
+  assert.equal(readFileSync(readable, "utf8"), "", "the group or others could read the staged copy");
 });
 
 test("restore orders pre-releases as polvo does: a backup of a later release candidate or the final is refused", async () => {
