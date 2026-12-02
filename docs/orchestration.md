@@ -103,6 +103,11 @@ that says what to do next; the codes are listed in
 | `sync_child` | `child` | Stacked only. Commits both sides and merges the lead's branch into the child's copy. Conflicts are written into the child's files with markers (state `conflicts`); then tell the child to fix them | `{ state, conflicts, behind }` |
 | `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: asks the owner to approve its pull request | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
 | `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment | `{ result, sha, dirty, detail, tail }` |
+| `work_status` | optional `dailyChildCap` (0 to 50, default 8), `awaitingOwnerCap` (0 to 100, default 6), `fromHour` (0 to 23, default 6), `toHour` (1 to 24, default 22) | Reads, space-wide: runs active and waiting for a slot (the caller's own run left out), children working (`queued`, `running`, `waiting`) and stuck (`failed`, `conflicts`, `stopped`), children started since local midnight, and what waits on the owner (open review items, pending approvals, children with an open pull request and no open review item). Hours are the space's time zone, `fromHour` inclusive, `toHour` exclusive; a `toHour` below `fromHour` runs past midnight. Changes nothing | `{ go, why, localDate, localHour, idle, runsActive, runsQueued, childrenWorking, childrenStuck, childrenStartedToday, childrenLeftToday, awaitingOwner }`. `go` is idle, in hours, children left today and less than `awaitingOwnerCap` waiting; `why` is the first of those that fails, in that order |
+
+`work_status` is also a kernel tool (registered under `core` by `workStatusHost()`, on the
+automation and agent surfaces), so an automation's `core.call_tool` can branch on `go` before it
+wakes the lead. Another agent gets it only when it is in the agent's tools.
 
 `spawn` refuses with `limit` when the lead chat already has `maxChildren` live children. A child
 is live until it is closed or its pull request is open. Children cannot spawn.

@@ -444,6 +444,45 @@ describe.skipIf(!reachable)("automations contract (web client against the compos
     expect(ran.status).toBe(400);
   });
 
+  it("work_status: in the tool picker as a free read, and a routine branches on its go", async () => {
+    const catalog = editorCatalogSchema.parse(await web.getEditorCatalog());
+    expect(catalog.tools.find((t) => t.name === "work_status")).toMatchObject({
+      pluginId: "core",
+      effect: "read",
+      needsApproval: false,
+      paid: false,
+    });
+    const a = auto(
+      await web.createAutomation({
+        name: "Work gate",
+        enabled: true,
+        nodes: [
+          { id: "when", type: "core.manual", kind: "trigger", label: "When I press run", config: {}, position: { x: 0, y: 0 } },
+          { id: "status", type: "core.call_tool", kind: "action", label: "Work status", config: { tool: "work_status", input: { fromHour: 0, toHour: 24 } }, position: { x: 0, y: 120 } },
+          { id: "go", type: "core.branch", kind: "action", label: "Go?", config: { left: "{{status.output.go}}", op: "eq", right: "true" }, position: { x: 0, y: 240 } },
+          { id: "tell", type: "core.send_message", kind: "action", label: "Tell me", config: { text: "{{status.output.why}}" }, position: { x: 0, y: 360 } },
+        ],
+        edges: [
+          { id: "e1", source: "when", target: "status" },
+          { id: "e2", source: "status", target: "go" },
+          { id: "e3", source: "go", sourcePort: "true", target: "tell" },
+        ],
+      }),
+    );
+    expect(a.issues).toEqual([]);
+    const done = await finished(run(await web.runAutomation(a.id)).id);
+    expect(done.status).toBe("succeeded");
+    const status = done.nodes.find((n) => n.nodeId === "status")!;
+    expect(status.status).toBe("succeeded");
+    const out = status.output as { go: boolean; why: string; localDate: string; childrenLeftToday: number };
+    expect(typeof out.go).toBe("boolean");
+    expect(out.localDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(out.why.length).toBeGreaterThan(0);
+    // The branch follows the tool's answer: "tell" runs only on go.
+    expect(done.nodes.find((n) => n.nodeId === "tell")?.status ?? "skipped").toBe(out.go ? "succeeded" : "skipped");
+    auto(await web.updateAutomation(a.id, { enabled: false }));
+  });
+
   it("duplicateAutomation and deleteAutomation", async () => {
     const list = z.array(automationSchema).parse(await web.listAutomations());
     const from = list.find((x) => x.name === "Morning headlines")!;
