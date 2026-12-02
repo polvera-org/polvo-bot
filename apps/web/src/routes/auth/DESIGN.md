@@ -64,20 +64,20 @@ and motion that means something. So:
 
 ## The steps (one question each)
 
-1. **Hello**: "Hi, I'm Polvo! / Let's set up your main agent." and "Your own team of AI agents, running on
-   this computer." _Let's start_ (sky, large), and under it _About a minute_ in mono. Then, past
-   one hairline, **the deal**: three lines printed on the page with a check each, in plain third
-   person, no box and no character in it. Each is something the app does today, in the landing's
-   words: "Your chats and your account live on this computer." / "Publishing and sending wait for
-   your OK." / "You see what each job cost, and agents stop at the limits you set."
+1. **Hello**: "Hi, I'm Polvo! / Let's set up your main agent." and "Your own team of AI agents,
+   running on this computer." _Let's start_ (sky, large), and under it _About a minute_ in mono.
+   Then, past one hairline, **the deal**: three lines printed on the page with a check each, in
+   plain third person, no box and no character in it. Each is something the app does today, in
+   the landing's words: "Your chats and your account live on this computer." / "Publishing and
+   sending wait for your OK." / "You see what each job cost, and agents stop at the limits you
+   set."
 2. **You** ("First, who are you?" / "Your account stays on this computer."): name, email ("You'll
    sign in with it."), password (with _Show password_; "8 characters or more.", counting down while
    short, then "Long enough.").
-3. **Main agent** ("Meet your main agent." / "The agent you'll talk to, apart from Polvo. Rename it
-   any time."), only
-   when `GET /setup` carries `lead`. The host itself is the live preview of the look. Under the
-   question, how it shows up in a chat, printed as the chat prints a message (small avatar, name,
-   one line in its voice, arriving like a new message), then
+3. **Main agent** ("Meet your main agent." / "Not Polvo: the agent you'll talk to. Rename it any
+   time."), only when `GET /setup` carries `lead`. The host itself is the live preview of the
+   look. Under the question, how it shows up in a chat, printed as the chat prints a message
+   (small avatar, name, one line in its voice, arriving like a new message), then
    - _Name_, prefilled with the template's (`Ori` on a new install), and _Another name_ cycling through friendly
      names (Mara, Theo, Iris…). A ready-made agent's name is refused, because a hand-off finds
      teammates by name.
