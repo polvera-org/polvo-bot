@@ -66,7 +66,8 @@ const literal = (o) =>
       "suggested: { runCapMicrousd: $1, weeklyCapMicrousd: $2 }",
     )
     .replace(/^/gm, "  ")
-    .replace(/"([A-Za-z]+)":/g, "$1:");
+    // Only a key starts a line: text inside a string value is never touched.
+    .replace(/^(\s*)"([A-Za-z]+)":/gm, "$1$2:");
 const entries = [...agents, ...skills].map((o) => `${literal(o)},\n`).join("");
 writeFileSync(file, src.slice(0, start) + open + entries + src.slice(firstAutomation));
 console.log(`CORE_SOURCE: ${agents.length} agents, ${skills.length} skills`);
