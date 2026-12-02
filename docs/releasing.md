@@ -1,0 +1,83 @@
+# Releasing
+
+The steps to publish a version of Polvo: the image, the sandbox template image and the files the
+server install fetches. [`.github/workflows/image.yml`](../.github/workflows/image.yml) does the
+work; [Published images](../deploy/workspace/README.md#published-images) and
+[Releases](../deploy/workspace/README.md#releases) say what each job builds, tests and signs.
+Tagging and publishing are the maintainers' to do.
+
+## The rules
+
+- **One version, one tag, never moved.** The workflow refuses a version whose image or sandbox
+  image is already tagged, and the tag ruleset refuses moving or deleting a `v*` tag.
+- **A version with a pre-release part** (`0.2.0-rc.1`) is published as a pre-release.
+  `releases/latest`, which the install command and `polvo upgrade` with no version read, never
+  serves one: a release candidate is installed from its own URL.
+- **A partial publish uses the version up.** Once `publish` has tagged either image, the version
+  cannot run again; fix the cause and release the next one (`-rc.2` after `-rc.1`). A run that
+  failed before `publish` tagged anything leaves untagged digests in the packages (delete them
+  there) and can run again from the same tag, by hand (Actions, Image, Run workflow, "Use workflow
+  from: `v<version>`"). Neither case has happened yet; this follows from the workflow's checks.
+
+## Steps
+
+1. **Raise the version** in one commit, `chore(release): <version>`:
+   - `API_VERSION` in [`apps/api/src/compose.ts`](../apps/api/src/compose.ts) (what `/health`
+     reports; the workflow refuses a tag that does not match it);
+   - `DEFAULT_VERSION` in [`deploy/workspace/install.sh`](../deploy/workspace/install.sh) (a test in
+     `scripts/workspace-install.test.mjs` fails when the two differ);
+   - the version named in [deploy/workspace/README.md](../deploy/workspace/README.md#published-images);
+   - [CHANGELOG.md](../CHANGELOG.md): what the release changes.
+
+   Merge it like any change, with its checks green.
+2. **Tag that commit** `v<version>` and push the tag. The tag starts `image.yml`.
+3. **Approve the jobs.** Every job that pushes or writes runs in the `release` environment, which
+   needs a reviewer's approval. For 0.1.0-rc.2 that was three approvals: `build` (amd64, arm64) and
+   `template` together, then `publish`, then `release`. The run took about 7 minutes.
+4. **Read the draft release.** `release` attaches the stamped `install.sh`, the other release
+   files, `SHA256SUMS` and the signature bundle `SHA256SUMS.sigstore.json` to a draft, with both
+   image digests in its notes. Check the notes name the version and both digests.
+5. **Add upgrade notes** when the previous release's `polvo` cannot find this one by itself
+   ([below](#upgrading-from-the-previous-release)).
+6. **Publish the draft.** Nothing can be fetched from a draft. A version with a pre-release part
+   is marked as one already.
+7. **Test it on clean machines** with the published files: the matrix and checks in
+   [testing-installs.md](testing-installs.md). Findings that need a code change go into the next
+   version, never into this tag.
+
+The image packages (`ghcr.io/polvera-org/polvo`, `ghcr.io/polvera-org/polvo-isolation`) are
+public: an install pulls them without a login. A package's visibility is set in its settings on
+GitHub, not by the workflow, so a new package starts private.
+
+## Upgrading from the previous release
+
+`polvo upgrade` runs the installed `polvo`, so what it can find depends on the version installed,
+not on the new one:
+
+- A `polvo` from 0.1.0-rc.2 on, on a release candidate, reads GitHub's list of releases,
+  pre-releases included, and finds a newer candidate by itself.
+- 0.1.0-rc.1's `polvo` reads only `releases/latest`, which serves no pre-release, so
+  `sudo polvo upgrade` there fails with `cannot download .../releases/latest/download/install.sh
+  ... none is published yet`. Once a final release is published, it finds that.
+
+When the previous release cannot find the new one, the release notes say how to upgrade, for
+example:
+
+````markdown
+### Upgrading from <previous version>
+
+Run the install command of this release again (it upgrades in place, and takes a backup first):
+
+```
+curl -fsSL https://github.com/polvera-org/polvo-bot/releases/download/v<version>/install.sh | sudo bash
+```
+
+or name the version and digest:
+
+```
+sudo polvo upgrade <version> --digest sha256:<the image digest above>
+```
+````
+
+The first was tested from 0.1.0-rc.1 to 0.1.0-rc.2 on a clean Ubuntu 24.04 server; the second is
+the command `install.sh` hands the upgrade to, not run on its own in that test.

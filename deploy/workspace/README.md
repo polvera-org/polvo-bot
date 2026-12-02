@@ -125,14 +125,14 @@ is refused, and so is a version for which either image is already tagged. Every 
 or writes (`build` and `template`, which push untagged digests, `publish` and `release`) runs in
 the GitHub environment `release`, so nothing reaches the registry before its rules pass; the
 workflow's own tag check is not a gate, since a tag runs its own commit's copy of the workflow.
-The environment's protection is the owner's to set in the repository's settings, and until it
-is, anyone who can push a `v*` tag can publish: required reviewers on the environment,
-deployments only from tags `v*`, and a tag ruleset that lets only maintainers create `v*` tags.
+The environment's protection is set in the repository's settings, not by the workflow: required
+reviewers on the environment, deployments only from tags `v*`, and a tag ruleset that lets only
+maintainers create, move or delete `v*` tags. All three are in place.
 
 Whether the packages (`polvo`, `polvo-isolation`) are public is the owner's decision (design D1),
-set in each package's settings on GitHub, not by the workflow. Until then they are private, and
-pulling one needs a `docker login ghcr.io` with a token that may read it. The workflow has not
-run yet.
+set in each package's settings on GitHub, not by the workflow. Both are public, so an install
+pulls them without a login; a new package starts private. The steps of a release, in order:
+[docs/releasing.md](../../docs/releasing.md).
 
 ### Releases
 
