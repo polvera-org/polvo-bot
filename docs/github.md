@@ -598,7 +598,8 @@ two pieces ask the agent to stay on its side; they are guidance, not a wall:
   branch, a delete or rewrite of a branch not under `polvo/` or `agent/`, workflow changes, a
   secret-looking file, and tags.
 - **The `gh` command** refuses `gh pr merge` ("agents do not merge. The owner merges on GitHub"),
-  repository changes, secrets and variables, workflows, sign-in and gists.
+  repository changes, secrets and variables, workflows, sign-in, gists, and deleting, closing or
+  unlinking a project board or deleting its fields.
 
 **A project board.** `gh project` runs like any other gh command, with the same lent token:
 `gh project item-list <number> --owner <org> --format json`, `gh project field-list`,

@@ -22,6 +22,7 @@ REPO="agents do not create or change repositories. Ask the owner."
 SECRET="agents do not read or set repository secrets or variables."
 WORKFLOW="agents do not change or start workflows. gh run view and gh run list work."
 AUTH="sign-in is handled for you. Just run the gh command you need."
+PROJECT="agents do not delete, close or unlink project boards, or delete their fields. Ask the owner. Reading items, adding them and setting their fields work."
 
 case "${1:-} ${2:-}" in
   "pr merge") refuse "$MERGE" ;;
@@ -30,6 +31,7 @@ case "${1:-} ${2:-}" in
   "workflow "* | "run rerun" | "run cancel" | "cache delete") refuse "$WORKFLOW" ;;
   "auth login" | "auth token" | "auth refresh" | "ssh-key "* | "gpg-key "*) refuse "$AUTH" ;;
   "gist "*) refuse "agents do not create gists." ;;
+  "project delete" | "project close" | "project unlink" | "project field-delete") refuse "$PROJECT" ;;
 esac
 
 # gh api with a method other than GET on a merge, a branch ref or Actions.
