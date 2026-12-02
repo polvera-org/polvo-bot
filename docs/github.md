@@ -57,7 +57,8 @@ It takes about five minutes.
      repositories, pick the **organization**, not the bot's own account.
    - **Repository access:** Only select repositories. Pick only ones you would accept leaking:
      with the agent's computer on, agents use this token too.
-   - **Permissions** (repository permissions only, no account permission):
+   - **Permissions** (repository permissions, plus one organization permission for a project
+     board; no account permission):
 
      | Permission | Access | Why |
      | --- | --- | --- |
@@ -67,6 +68,7 @@ It takes about five minutes.
      | Issues | Read and write | Issues, labels and comments, such as `needs-human` |
      | Commit statuses | Read-only | Whether checks pass. Wanted, not required |
      | Actions | Read and write | Read: whether CI ran, and why it failed. The review loop needs it. Write: re-run a failed CI job once. Wanted, not required |
+     | Projects (under **Organization permissions**) | Read and write | Agents on [the computer](#the-agents-computer-real-git-and-gh) read and move items on the organization's project board with `gh project`. Only for an organization-owned board; wanted, not required |
 
      Without the last two the token still works: chats and Work do not need them. Without
      **Actions: Read** the review loop waits. It cannot see whether CI ran, so it calls no pull
@@ -88,6 +90,14 @@ It takes about five minutes.
      with what it could read, and the "Ready to merge" comment and the Review page entry say the
      check runs were not read. (A classic token reads a private repository's check runs with the
      `repo` scope, but Polvo is set up for a fine-grained token.)
+
+     **A project board** is reached only with the computer on: the GitHub screen and the review
+     loop never read it. Organization › Projects lets the token read and change every project of
+     that organization, not only the board you use (projects are not picked one by one, as
+     repositories are). A board owned by a personal account is out of reach: GitHub's fine-grained tokens
+     do not reach user-owned projects, and Polvo is set up for a fine-grained token. Use an
+     organization's board. The board must belong to the token's resource owner, the same
+     organization as the repositories.
 
    - **Never give it Workflows or Administration**, nor Secrets, Environments, Webhooks, Pages or
      Deployments. One effect of no Workflows: GitHub refuses
@@ -589,6 +599,15 @@ two pieces ask the agent to stay on its side; they are guidance, not a wall:
   secret-looking file, and tags.
 - **The `gh` command** refuses `gh pr merge` ("agents do not merge. The owner merges on GitHub"),
   repository changes, secrets and variables, workflows, sign-in and gists.
+
+**A project board.** `gh project` runs like any other gh command, with the same lent token:
+`gh project item-list <number> --owner <org> --format json`, `gh project field-list`,
+`gh project item-add` and `gh project item-edit` to set a Status. It needs the token's
+**Organization › Projects: Read and write** ([section 2](#2-connect-a-bot-account)); without it
+GitHub refuses the call. If gh then suggests `gh auth refresh -s project`, the `gh` command
+refuses that (sign-in is handled for you): give the token the permission on GitHub instead. Status changes are the agent's own actions under the
+bot token, made without an approval card, like a push. Without the computer an agent has no board
+tool.
 
 An agent can step around both. If the default branch must not move without you, turn on branch
 protection on GitHub. You merge.

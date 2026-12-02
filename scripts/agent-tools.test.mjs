@@ -179,6 +179,25 @@ test("gh shim: asks for the default credential and execs the real gh with it", a
   assert.ok(!("GH_TOKEN" in env));
 });
 
+test("gh shim: project board reads and writes get the space's credential (no repository named)", async () => {
+  // The work loop reads and moves board items with gh project (docs/github.md). They name no
+  // repository, so the shim asks for the space's default credential, as for any gh command.
+  for (const cmd of [
+    "project item-list 1 --owner o --format json --limit 200",
+    "project field-list 1 --owner o --format json",
+    "project item-edit --id I --project-id P --field-id F --single-select-option-id S",
+    "project item-add 1 --owner o --url https://github.com/o/r/issues/1",
+  ]) {
+    requests = [];
+    reply = { status: 200 };
+    const r = await run(SHIM, cmd.split(" "));
+    assert.equal(r.code, 0, `${cmd}: ${r.stderr}`);
+    assert.equal(r.stdout, `args=${cmd}\ntoken=lent\nprompt=1\n`, cmd);
+    assert.equal(requests.length, 1, cmd);
+    assert.equal(requests[0].body, "protocol=https\nhost=github.com\n", cmd);
+  }
+});
+
 test("gh shim: no token from the broker, no gh, and the token never in an error", async () => {
   reply = { status: 403 };
   const r = await run(SHIM, ["pr", "list"]);

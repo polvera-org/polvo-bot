@@ -23,6 +23,14 @@ describe("connection: the permissions of design 4.5", () => {
     expect(q.get("administration")).toBeNull();
   });
 
+  it("prefills the organization's Projects as read and write, for agents that keep a board", () => {
+    const q = new URL(TOKEN_PAGE_URL).searchParams;
+    // GitHub's name for Organization permissions › Projects. A user-owned board is out of reach
+    // of a fine-grained token (docs/github.md).
+    expect(q.get("organization_projects")).toBe("write");
+    expect(q.get("organization_administration")).toBeNull();
+  });
+
   it("learns statuses, actions and issues from a 403", () => {
     expect(learnFromForbidden("statuses=read")).toEqual([{ permission: "statuses", access: "none" }]);
     expect(learnFromForbidden("actions=read")).toEqual([{ permission: "actions", access: "none" }]);
