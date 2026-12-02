@@ -2575,11 +2575,18 @@ rerun_plan() {
 SANDBOX_STATE=""
 SANDBOX_FAIL_REASON=""
 SANDBOX_EXIT=0
+SANDBOX_HINT=0
 server_sandbox() {
   local action=$SANDBOX_ACTION rc out reason
   CUR_STEP=sandbox
   [ "$RERUN" -eq 1 ] || { [ "$SANDBOX" -eq 0 ] || action=on; }
   SANDBOX_STATE=$(kv_get "$DIR/.env" POLVO_ISOLATION)
+  # A repair never turns the sandbox on (a run cut short before it did, or --sandbox no): where
+  # this server supports it, the end says how, in one line.
+  if [ "$RERUN" -eq 1 ] && [ -z "$action" ] && [ "$SANDBOX_STATE" = users ] && [ -x "$DIR/bin/polvo" ]; then
+    sandbox_support
+    SANDBOX_HINT=$SB_SUPPORTED
+  fi
   case $action in
     off)
       step sandbox start "Turning the sandbox off (polvo sandbox off)"
@@ -2657,6 +2664,7 @@ final_block() {
   fi
   human "$(printf '  Pages      %-33s  (127.0.0.1:%s)' "$pages" "$PAGES_PORT")"
   human "  Isolation  $iso"
+  [ "$SANDBOX_HINT" -eq 0 ] || human "             The sandbox is off, and this server supports it: sudo polvo sandbox on"
   human "  Install    $SHOWN_DIR   (the command: polvo)"
   [ "$claimed" -eq 0 ] || return 0
   human ""

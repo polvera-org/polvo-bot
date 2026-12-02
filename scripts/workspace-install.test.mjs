@@ -2995,6 +2995,8 @@ test("S5: data folders this install did not make are refused (exit 6); Postgres 
   assert.ok(!existsSync(w.dir));
 });
 
+/** The repair's one line when the sandbox is off on a server that supports it. */
+const SANDBOX_OFF_HINT = "\n             The sandbox is off, and this server supports it: sudo polvo sandbox on\n";
 test("S5: an install cut short (the run killed during the pull) is finished by running it again", async () => {
   const w = serverWorld();
   const pa = await portArgs();
@@ -3016,6 +3018,9 @@ test("S5: an install cut short (the run killed during the pull) is finished by r
   assert.match(envOf(path.join(w.dir, "polvo.env")).POLVO_VAPID_PRIVATE_KEY, /^StubPrivateKey/);
   assert.equal(envOf(path.join(w.dir, "polvo.env")).POLVO_PUBLIC_URL, "https://polvo.example.com");
   assert.match(final(r2), /^ {2}URL {8}https:\/\/polvo\.example\.com /m);
+  // The cut run never reached polvo sandbox on: the repair says how to turn it on.
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
+  assert.ok(final(r2).includes(SANDBOX_OFF_HINT), r2.out);
   assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
   assertNoSecrets(w, r2);
 });
@@ -3040,6 +3045,31 @@ test("S5: a second run of the same version repairs without the wizard; a claimed
   const r2 = srv(w, [], { tty: "n\n" });
   assert.equal(r2.code, 1, r2.all);
   assert.match(r2.all, /not repaired, at your answer; nothing was changed/);
+});
+
+test("S5: a repair on users isolation where the server supports the sandbox names sudo polvo sandbox on, in one line; nowhere else", async () => {
+  const w = serverWorld();
+  const first = srv(w, ["--sandbox", "no", ...(await portArgs())]);
+  assert.equal(first.code, 0, first.all);
+  assert.ok(!first.out.includes(SANDBOX_OFF_HINT), "a new install with --sandbox no is not told");
+  let r = srv(w, []);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(
+    final(r).includes(`  Isolation  users: each agent run has its own user inside Polvo's container${SANDBOX_OFF_HINT}`),
+    r.out,
+  );
+  assert.doesNotMatch(log(w), /^polvo sandbox on/m, "a repair does not turn it on by itself");
+  // Where polvo sandbox check says no: nothing to offer.
+  checkSays(w, "Sandboxes are not offered on Linux arm64 yet");
+  r = srv(w, []);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(!r.out.includes("The sandbox is off"), r.out);
+  // With the sandbox on: nothing either.
+  rmSync(path.join(w.state, "sandbox-check-rc"));
+  assert.equal(srv(w, ["--sandbox", "yes"]).code, 0);
+  r = srv(w, []);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(!r.out.includes("The sandbox is off"), r.out);
 });
 
 test("S5: a second run applies a changed flag: a new URL (pages worked out again, polvo restarted), the sandbox off and on", async () => {
