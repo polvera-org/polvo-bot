@@ -1068,8 +1068,9 @@ installing it (the questions, the proxy or Tailscale, the claim, the sandbox, tr
   `COMPOSE_FILE=compose.yaml:compose.sandcrab.yaml`, `POLVO_LAYOUT=host-folders` and
   `POLVO_ISOLATION=users` ([Same path for Sandcrab](#same-path-for-sandcrab)). No volume is made.
   The folders are made root 0755 before the first start, and the entrypoint gives them to polvo.
-  A non-empty one that no install here recorded stops it (exit 6), as does an install in
-  `/opt/polvo` without `POLVO_LAYOUT=host-folders`. SQLite only: `--postgres` is refused.
+  A non-empty one that no install here recorded stops it (exit 6), as does a non-empty
+  `/opt/polvo` that is not a polvo install, or an install there without
+  `POLVO_LAYOUT=host-folders`; all before any question or change. SQLite only: `--postgres` is refused.
 - **Before anything changes**, it reads: the host's memory (`/proc/meminfo`) for `POLVO_MEMORY`
   and `POLVO_MAX_RUNS`, the free disk on Docker's root and on `/var/lib` (under 5 GB stops it,
   under 20 GB warns), whether `github.com` (a release install only) and `ghcr.io` answer over

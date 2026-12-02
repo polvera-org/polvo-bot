@@ -2382,9 +2382,15 @@ check_network() {
 
 # ── Folders and the command ──
 # Data folders polvo did not make are never adopted (exit 6): a stack run by hand may own them.
+# Nor is the install dir: a server install has no --dir to go elsewhere, so it is refused here,
+# before any question or change (prepare_dir's check comes after Docker's install).
 check_data_folders() {
   local shown d
   CUR_STEP=folders
+  if [ -e "$DIR" ] && [ ! -d "$DIR" ]; then fail "$SHOWN_DIR exists and is not a folder; nothing was changed" 6; fi
+  if [ -d "$DIR" ] && [ ! -f "$DIR/.polvo-install" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
+    fail "$SHOWN_DIR exists, is not empty, and is not a polvo install. A server install lives there and nowhere else; nothing was changed. Move it away, or delete it if nothing needs it, then run this again." 6
+  fi
   if [ -f "$DIR/.polvo-install" ] && [ "$(kv_get "$DIR/.env" POLVO_LAYOUT)" = host-folders ]; then return 0; fi
   for shown in "$SHOWN_DATA" "$SHOWN_HARNESS"; do
     d=$SRV_ROOT$shown

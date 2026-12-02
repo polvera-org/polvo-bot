@@ -580,6 +580,7 @@ The installer prints its own lines as `FAILED: …` or `WARN: …`, and a flag i
 | `the image could not be pulled (see above). Nothing was started; volumes were not created` | The download stopped. Run the command again; it repairs |
 | `took over a stale lock: pid …, which held it, no longer runs (killed or crashed)` | A warning after an interrupted run. The install goes on |
 | `/var/lib/polvo exists, is not empty, and no polvo install here recorded it. …` | Data that is not this install's is in the way (exit 6). Polvo never takes it over. Move it away, then run the command again |
+| `/opt/polvo exists, is not empty, and is not a polvo install. …` | Files that are not a polvo install are in `/opt/polvo` (exit 6). A server install lives only there: move them away, then run the command again |
 | `/opt/polvo holds a polvo install that is not a server install …` | An install made another way is in `/opt/polvo` (exit 6). Moving it to a server install is not supported |
 | `--postgres is not offered on a server install in this release: …` | The server install uses SQLite only, for now |
 | `polvo <old> is installed here and this is <new>: upgrade first …` | Run the command again without `--public-url`, `--pages-url` and `--sandbox`, then with them |

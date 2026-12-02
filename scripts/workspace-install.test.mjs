@@ -3058,7 +3058,7 @@ test("S5: an unsupported processor, low disk, no network: refused before any cha
   nothing(w);
 });
 
-test("S5: data folders this install did not make are refused (exit 6); Postgres and another --dir are refused", async () => {
+test("S5: data folders and an install dir this install did not make are refused (exit 6); Postgres and another --dir are refused", async () => {
   const pa = await portArgs();
   for (const d of ["var/lib/polvo", "opt/polvo-harness"]) {
     const w = serverWorld();
@@ -3069,6 +3069,27 @@ test("S5: data folders this install did not make are refused (exit 6); Postgres 
     assert.ok(r.all.includes(`/${d} exists, is not empty, and no polvo install here recorded it`), r.all);
     assert.ok(!existsSync(w.dir));
     assert.equal(readFileSync(path.join(w.root, d, "polvo.db"), "utf8"), "someone's");
+  }
+  // The install dir too, before any change: no question, no Docker install (rc.1 live QA,
+  // finding 3), and no advice to use --dir, which a server install refuses.
+  {
+    const w = serverWorld({ docker: false });
+    mkdirSync(w.dir, { recursive: true });
+    writeFileSync(path.join(w.dir, "notes.txt"), "someone's");
+    const r = srv(w, ["--install-runtime=get-docker", ...pa]);
+    assert.equal(r.code, 6, r.all);
+    assert.ok(r.all.includes("/opt/polvo exists, is not empty, and is not a polvo install. A server install lives there and nowhere else; nothing was changed. Move it away, or delete it if nothing needs it, then run this again."), r.all);
+    assert.doesNotMatch(r.all, /--dir/);
+    assert.ok(!existsSync(path.join(w.state, "getdocker.log")), "Docker was installed");
+    assert.deepEqual(readdirSync(w.dir), ["notes.txt"]);
+    assert.ok(!existsSync(path.join(w.root, "var/lib/polvo")));
+  }
+  {
+    const w = serverWorld();
+    writeFileSync(w.dir, "a file");
+    const r = srv(w, pa);
+    assert.equal(r.code, 6, r.all);
+    assert.ok(r.all.includes("/opt/polvo exists and is not a folder; nothing was changed"), r.all);
   }
   const w = serverWorld();
   let r = srv(w, [...pa, "--postgres"]);
