@@ -152,8 +152,8 @@ describe("work_status: the input", () => {
     const tool = workStatusKernelTool();
     expect(tool).toMatchObject({ name: WORK_STATUS_TOOL, effect: "read" });
     expect(tool.surface).toEqual(["automation", "agent"]);
-    expect(tool.estimateCost).toBeUndefined();
-    expect(tool.confirm).toBeUndefined();
+    expect(tool).not.toHaveProperty("estimateCost");
+    expect(tool).not.toHaveProperty("confirm");
     expect(tool.everyAgent).toBeFalsy();
   });
 });
