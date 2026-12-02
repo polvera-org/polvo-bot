@@ -20,12 +20,15 @@ export const CORE_NODE_TYPES = [
   "core.send_message",
 ] as const;
 
-/** The seven core node types. `hub` is the schedule hub `core.schedule` arms on. */
-export function createCoreNodes(deps: { hub: ScheduleHub }): NodeWithExtras[] {
+/**
+ * The seven core node types. `hub` is the schedule hub `core.schedule` arms on; `now` is the
+ * clock a step that waits on a time reads (default: the system clock).
+ */
+export function createCoreNodes(deps: { hub: ScheduleHub; now?: () => Date }): NodeWithExtras[] {
   return [
     scheduleNode(deps.hub),
     manualNode(),
-    promptAgentNode(),
+    promptAgentNode(deps.now ? { now: deps.now } : {}),
     callToolNode(),
     branchNode(),
     waitApprovalNode(),
