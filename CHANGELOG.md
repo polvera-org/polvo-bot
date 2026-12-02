@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-### Server install fixes for 0.1.0-rc.2 (the live test of 0.1.0-rc.1)
+## 0.1.0-rc.2 (2026-12-02)
+
+### Server install fixes (the live test of 0.1.0-rc.1)
 
 - **The sandbox turns on, and harness CLIs install, on a server install.** `/opt/polvo-harness`
   stayed root's, so polvo could not write it: `polvo sandbox on` failed (`EACCES` on
@@ -29,6 +31,8 @@
   checks count (`POLVO_START_PERIOD` in `.env`), and polvo prints a "still starting" line every
   minute while it waits. The line stops with polvo, also on Ctrl-C.
 - `polvo restore` of a SQLite backup still fails (#83); not part of this candidate.
+
+## 0.1.0-rc.1 (2026-12-01)
 
 ### Install on a server, with a Sandcrab sandbox per agent run (#73)
 
