@@ -63,7 +63,7 @@ export async function saveAttachment(
     runAs: RunAs | null;
   },
 ): Promise<{ relPath: string; type: ImageType; bytes: number }> {
-  const { dataDir, mkdirsAs, setprivBin } = core;
+  const { dataDir, mkdirsAs, launcher } = core;
   if (!MESSAGE_ID_RE.test(o.messageId))
     throw new WorkspaceError("config", "invalid message id");
   if (o.data.length > MAX_ATTACHMENT_BYTES)
@@ -101,7 +101,7 @@ export async function saveAttachment(
   const name = `${count + 1}.${type.ext}`;
   const file = path.join(real, name);
   if (o.runAs) {
-    await util("/usr/bin/tee", ["--", file], { runAs: o.runAs, input: o.data, setprivBin });
+    await util("/usr/bin/tee", ["--", file], { runAs: o.runAs, input: o.data, launcher });
   } else {
     const fh = await open(
       file,

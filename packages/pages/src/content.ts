@@ -1,5 +1,5 @@
 /**
- * File type rules for a deploy (PAGE-2), ported from dex `validate.ts` and `scan.ts`: an
+ * File type rules for a deploy (PAGE-2), ported from ref-a `validate.ts` and `scan.ts`: an
  * extension allowlist, magic-number sniffing for binary types, refusal of executables, strict
  * UTF-8 for text, valid JSON, and a secret scan. The serving side maps the same extensions to
  * content types, so a file is served as what it was checked to be.
@@ -115,7 +115,8 @@ export function checkContent(file: string, data: Buffer): ContentCheck {
  * `Redact` service is provided.
  */
 const SECRET_PATTERNS: readonly { kind: string; re: RegExp }[] = [
-  { kind: "private key", re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/ },
+  // PEM of any kind and PGP blocks, as the engine's redactor shape (`@polvo/engine` is not a dependency).
+  { kind: "private key", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/ },
   { kind: "Anthropic key", re: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
   { kind: "OpenRouter key", re: /\bsk-or-v1-[A-Za-z0-9]{32,}/ },
   { kind: "OpenAI key", re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{40,}/ },

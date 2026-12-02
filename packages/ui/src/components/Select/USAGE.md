@@ -14,7 +14,7 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 
 | Prop           | Type                                              | Default     | Notes                                           |
 | -------------- | ------------------------------------------------- | ----------- | ----------------------------------------------- |
-| `options`      | `{ value: string; label: string; disabled?: boolean; icon?: ReactNode }[]` | required | order = display order; `icon` = decorative visual before the label (list + trigger) |
+| `options`      | `{ value: string; label: string; disabled?: boolean; icon?: ReactNode; description?: string }[]` | required | order = display order; `icon` = decorative visual before the label (list + trigger); `description` = muted second line in the list |
 | `value`        | `string`                                          | -           | controlled; omit for uncontrolled               |
 | `defaultValue` | `string`                                          | `""`        | uncontrolled initial                            |
 | `onChange`     | `(value: string) => void`                         | -           | fires on user commit only                       |
@@ -24,6 +24,9 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 | `variant`      | `"default" \| "ghost"`                            | `"default"` | `ghost` looks like text until hover (chevron appears); for `SidePanel` property rows |
 | `name`         | `string`                                          | -           | renders hidden input for native form submit     |
 | `id`, `className`, `aria-label` | -                                | -           | `aria-label` needed when no `label`             |
+| `searchable`   | `boolean`                                         | `false`     | a search field at the top of the list narrows it (label or description, any case); for long lists |
+| `searchLabel` / `searchPlaceholder` | `string`                     | `"Search"` / `"Search…"` | the search field's accessible name and placeholder |
+| `noMatches`    | `ReactNode`                                       | `"Nothing matches."` | shown when the search keeps nothing |
 
 ## Examples
 
@@ -62,6 +65,21 @@ Direct `<svg>` children (Phosphor icons through `Icon`) are sized to 16px; compo
 <Select aria-label="Status" variant="ghost" options={statusOptions} value={status} onChange={setStatus} />
 ```
 
+A long list is `searchable`, with a `description` for what tells options apart. The search field
+takes the focus when the list opens; typing on the closed trigger opens it with that letter
+searched. Each opening starts with an empty search.
+
+```tsx
+<Select
+  aria-label="Voice"
+  searchable
+  searchLabel="Search voices"
+  options={voices.map((v) => ({ value: v.voiceId, label: v.name, description: v.category ?? undefined }))}
+  value={voiceId}
+  onChange={setVoiceId}
+/>
+```
+
 ## Do / Don't
 
 - Do: give every option a unique `value`.
@@ -83,6 +101,8 @@ Tokens: `--polvo-surface`, `--polvo-raised` (list), `--polvo-border`, `--polvo-b
 | `.polvo-select__list`            | popover listbox           |
 | `.polvo-select__option`          | option row                |
 | `.polvo-select__option-label/__check` | option parts         |
+| `.polvo-select__option-text/__option-description` | label and description, when there is a description |
+| `.polvo-select__list--search`    | searchable popover: `.polvo-select__search` (field), `.polvo-select__options` (listbox), `.polvo-select__empty` |
 
 State attributes (stable): `[aria-selected="true"]` selected, `[data-active]` highlighted (hover or keyboard), `[aria-disabled="true"]`.
 Selected = `background-color`; active = `background-image` overlay; they compose, so hover on the selected row stays visible in both themes.
@@ -96,3 +116,5 @@ Selected = `background-color`; active = `background-image` overlay; they compose
 - Trigger is `role="combobox"` (`aria-haspopup="listbox"`, `aria-expanded`, `aria-controls`, `aria-activedescendant`); list is `role="listbox"` with `role="option"` + `aria-selected`.
 - Keys on trigger: ArrowDown/Up open + move (skip disabled), Home/End, Enter/Space open or commit, Escape close, Tab close, printable chars typeahead.
 - Focus stays on the trigger; click outside closes; focus returns after commit.
+- Searchable: the focus moves to the search field (a textbox with `aria-controls` and `aria-activedescendant`); ArrowDown/Up move through the matches, Enter commits, Escape and Tab close and give the focus back to the trigger. Home/End move the caret there.
+- An option with a `description` is named by its label (`aria-labelledby`) and described by the description (`aria-describedby`).

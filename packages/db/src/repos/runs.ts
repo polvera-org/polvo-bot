@@ -183,6 +183,38 @@ export function finishRun(
 }
 
 /**
+ * Records the memory commit made after a run (agent memory design, phase 2): its sha, the agent
+ * folder it changed (relative to the memory root) and how many files of it. Written once, while
+ * nothing is recorded: null when the run has a memory commit already.
+ */
+export function setRunMemory(
+  db: Db,
+  id: string,
+  m: { sha: string; dir: string; files: number },
+): Promise<Run | null> {
+  return updateOne(
+    db,
+    sql`UPDATE runs SET memory_sha = ${m.sha}, memory_dir = ${m.dir}, memory_files = ${m.files},
+      updated_at = ${stamp(db.kind)}
+    WHERE id = ${id} AND memory_sha IS NULL
+    RETURNING *`,
+  );
+}
+
+/**
+ * Records the commit that undid a run's memory change. Compare-and-set: null when the run has no
+ * memory change or it was undone already.
+ */
+export function setRunMemoryUndo(db: Db, id: string, undoSha: string): Promise<Run | null> {
+  return updateOne(
+    db,
+    sql`UPDATE runs SET memory_undo_sha = ${undoSha}, updated_at = ${stamp(db.kind)}
+    WHERE id = ${id} AND memory_sha IS NOT NULL AND memory_undo_sha IS NULL
+    RETURNING *`,
+  );
+}
+
+/**
  * Sets the harness and model of a run that has not started yet (the router decides after the
  * run row exists). Compare-and-set on `queued`: null when the run is running or over.
  */
@@ -365,6 +397,26 @@ export async function lastContextTokens(db: Db, sessionId: string): Promise<numb
     LIMIT 1`);
   const n = row?.tokens == null ? NaN : Number(row.tokens);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Whether the session's newest run other than `exceptRunId` recorded `context.compacted`: its
+ * harness compacted the conversation by itself, so what the segment's first message carried may
+ * be summarised away. Runs are ordered as `lastContextTokens` orders them.
+ */
+export async function lastRunCompacted(
+  db: Db,
+  sessionId: string,
+  exceptRunId: string,
+): Promise<boolean> {
+  const row = await db.one(sql`
+    SELECT 1 AS hit FROM run_events e
+    WHERE e.type = 'context.compacted' AND e.run_id = (
+      SELECT r.id FROM runs r WHERE r.session_id = ${sessionId} AND r.id <> ${exceptRunId}
+      ORDER BY r.created_at DESC, r.seq DESC
+      LIMIT 1)
+    LIMIT 1`);
+  return row != null;
 }
 
 /** Throws unless the row exists; for callers that already know it does. */

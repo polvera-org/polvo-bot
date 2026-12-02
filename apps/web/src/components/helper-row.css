@@ -1,0 +1,151 @@
+/* A helper's line (HelperRow): printed on the page, no box, no strip, no shadow. Its toggle is a
+   ghost button with the kit's hover; open, the helper's run scrolls inside a height. Tokens only. */
+
+.helper-row {
+  /* How tall the open run may grow before it scrolls; the call screen sets a lower one. */
+  --helper-work-max: 20rem;
+  /* The face's size (HelperRow draws it at 24): the open run and a wrapped line line up on it. */
+  --helper-face: 24px;
+  display: grid;
+  /* One column as wide as the row, never its words: an auto column would grow to the line's whole
+     unbroken width and push the row and its caret off the screen. */
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  width: 100%;
+  max-width: 36rem;
+  min-width: 0;
+}
+.helper-row__toggle.polvo-button,
+.helper-row__still {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  /* The kit's button is as wide as its words at least; here the line is cut to fit instead. */
+  min-width: 0;
+  justify-content: flex-start;
+  gap: var(--polvo-space-2);
+  padding: 0 var(--polvo-space-2);
+  margin-inline-start: calc(-1 * var(--polvo-space-2));
+  font-weight: var(--polvo-weight-regular);
+  color: var(--polvo-text);
+  text-align: start;
+}
+/* A still row (nothing to open): the toggle's box and type, with no hover and no caret. */
+.helper-row__still {
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--polvo-control-h-sm);
+  border: var(--polvo-control-border) solid transparent;
+  font-size: var(--polvo-text-sm);
+  line-height: 1;
+}
+.helper-row__face {
+  flex: none;
+}
+.helper-row__name {
+  flex: none;
+  font-weight: var(--polvo-weight-semibold);
+  white-space: nowrap;
+}
+.helper-row__line {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  color: var(--polvo-text-muted);
+}
+/* The state's mark and colour are the kit's StatusPill's (sky words while working, flame words
+   when it failed); the line itself stays quiet otherwise. */
+.helper-row__line > svg,
+.helper-row__line > .polvo-typing {
+  flex: none;
+}
+.helper-row__line[data-tone="working"] > .polvo-typing {
+  color: var(--polvo-sky-text);
+}
+.helper-row__line[data-tone="done"] > svg {
+  color: var(--polvo-text);
+}
+.helper-row__line[data-tone="failed"] {
+  color: var(--polvo-danger);
+}
+.helper-row__words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Open: the line shows whole, wrapped onto as many lines as it needs, under the name; the face, the
+   name and the caret stay on the first line. Closed again: one line, cut to fit. */
+.helper-row[data-open] .helper-row__toggle.polvo-button {
+  height: auto;
+  min-height: var(--polvo-control-h-sm);
+  align-items: flex-start;
+  padding-block: calc((var(--polvo-control-h-sm) - var(--helper-face)) / 2);
+  border-radius: var(--polvo-radius-control);
+  white-space: normal;
+}
+.helper-row[data-open] .helper-row__name {
+  line-height: var(--helper-face);
+}
+/* The whole line gets a row of its own under the name, as wide as the row, lined up on the name. */
+.helper-row[data-open] .helper-row__toggle.polvo-button {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.helper-row[data-open] .helper-row__line {
+  order: 3;
+  flex: 1 0 100%;
+  align-items: flex-start;
+  box-sizing: border-box;
+  padding-inline-start: calc(var(--helper-face) + var(--polvo-space-2));
+}
+.helper-row[data-open] .helper-row__caret {
+  margin-inline-start: auto;
+}
+.helper-row[data-open] .helper-row__line > svg,
+.helper-row[data-open] .helper-row__caret {
+  margin-block: calc((var(--helper-face) - 14px) / 2);
+}
+.helper-row[data-open] .helper-row__line > .polvo-typing {
+  align-self: flex-start;
+  min-height: var(--helper-face);
+  align-items: center;
+}
+.helper-row__words[data-full] {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: var(--helper-face);
+}
+.helper-row__caret {
+  flex: none;
+  color: var(--polvo-text-subtle);
+  transition: transform var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+.helper-row[data-open] .helper-row__caret {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .helper-row__caret {
+    transition: none;
+  }
+}
+.helper-row__open {
+  display: grid;
+  justify-items: start;
+  gap: var(--polvo-space-1);
+  width: 100%;
+  min-width: 0;
+  padding-inline-start: calc(var(--helper-face) + var(--polvo-space-2));
+  box-sizing: border-box;
+}
+.helper-row__go {
+  font-size: var(--polvo-text-sm);
+}
+.helper-row__work {
+  width: 100%;
+  max-height: var(--helper-work-max);
+  overflow-y: auto;
+}

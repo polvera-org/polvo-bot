@@ -1,0 +1,49 @@
+# @polvo/www
+
+The Polvo landing page (Vite + React 19). Depends on `@polvo/ui` and serves on port `4400` in
+development (`pnpm dev:stack` starts it alongside the app unless port 4400 is already taken).
+
+## Layout
+
+Everything is under `src/`. `main.tsx` mounts `App.tsx`, which sets up the providers and lists the
+page's sections in order.
+
+| Where        | What lives there                                                                                                                                              |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `content.ts` | Every word on the page, in one place, so wording can be reviewed together                                                                                     |
+| `cast.ts`    | The bundled agent cast shown on the page (checked against `packages/bundles/content/agents` by `test/cast.test.ts`)                                           |
+| `page/`      | The page itself: `TopBar.tsx`, `Hero.tsx`, `Footer.tsx`, the other sections in `sections.tsx`, the parts sections share in `parts.tsx`, and `ThemeToggle.tsx` |
+| `demo/`      | The simulated app in the hero: `AppDemo.tsx`, its frame in `shell.tsx`, `TeamChart.tsx` with `team-model.ts`, and what each step shows in `view.ts`           |
+| `scenes/`    | The app drawn elsewhere on the page: `PhoneDemo.tsx` with `phone-view.ts`, and the still screens in `stills.tsx`                                              |
+| `screen/`    | What every drawn screen shares: `parts.tsx`, `Beats.tsx`, `types.ts`                                                                                          |
+| `diagrams/`  | `OrgDiagram.tsx`, `LoopDiagram.tsx`, `org-view.ts`                                                                                                            |
+| `market/`    | `Market.tsx`, the list of connections                                                                                                                         |
+| `lib/`       | Helpers with no page in them: the script engine (`script.ts`), `hooks.ts`, `theme.ts`, `icons.tsx`, `geometry.ts`                                             |
+| `styles/`    | The page's styles, one file per concern, `@polvo/ui` tokens only. `index.css` imports them in cascade order                                                   |
+
+### Who imports whom
+
+`lib` ← `screen` ← `demo`, `scenes`, `diagrams`, `market` ← `page` ← `App`. A folder imports only
+from folders to its left. `demo`, `scenes`, `diagrams` and `market` never import each other.
+`content.ts` and `cast.ts` may be imported from anywhere. This is a convention: no check enforces
+it.
+
+### Where a new thing goes
+
+- **A section**: `page/sections.tsx`, its words in `content.ts`, and a line in `App.tsx`.
+- **A drawn screen**: `scenes/`.
+- **A part two screens share**: `screen/`.
+- **A style rule**: the `styles/` file of its concern. Add to that file and reorder nothing: a
+  later file may override an earlier one, so the order of rules across files is part of the
+  styles. `last.css` holds the motion-off and small-screen overrides and must load last.
+- **A test**: `test/<subject>.test.ts(x)`, moved or renamed in the commit that moves its subject.
+
+## Commands
+
+```sh
+pnpm --filter @polvo/www dev        # http://localhost:4400
+pnpm --filter @polvo/www build
+pnpm --filter @polvo/www typecheck
+pnpm --filter @polvo/www lint
+pnpm --filter @polvo/www test
+```

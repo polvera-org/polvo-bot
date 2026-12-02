@@ -5,8 +5,12 @@ import type { HarnessEvent } from "@polvo/kernel";
 import { addDelegatedCost, checkpointRunUsage, updateSession } from "@polvo/db";
 
 import { isSubscription } from "../budget/index.js";
-import { MAX_SUMMARY } from "./ctx.js";
+import { MAX_ANSWER } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
+
+// A memory bound only, twice the answer's: `finalize` redacts the text whole and cuts it to
+// `MAX_ANSWER` after, so this cut, before redaction, falls past anything that is kept.
+const MAX_LAST_TEXT = 2 * MAX_ANSWER;
 
 export function createStreamOps(
   c: RunCtx,
@@ -45,12 +49,12 @@ export function createStreamOps(
           if (a.openMessage !== ev.messageId) a.lastText = "";
           a.deltaSeen.add(ev.messageId);
           a.openMessage = ev.messageId;
-          a.lastText = clip(a.lastText + ev.text, MAX_SUMMARY);
+          a.lastText = clip(a.lastText + ev.text, MAX_LAST_TEXT);
           a.log.append({ type: "text.delta", messageId: ev.messageId, text: ev.text });
         } else {
           // The whole message. If its deltas were already streamed, this only closes it.
           if (!a.deltaSeen.has(ev.messageId)) {
-            a.lastText = clip(ev.text, MAX_SUMMARY);
+            a.lastText = clip(ev.text, MAX_LAST_TEXT);
             a.log.append({ type: "text.delta", messageId: ev.messageId, text: ev.text });
           }
           a.openMessage = ev.messageId;
@@ -61,6 +65,19 @@ export function createStreamOps(
       case "tool":
         // The harness's echo of an app tool call: the proxy already wrote that call (5.3).
         if (!live || ev.origin === "app") break;
+        // What a call learned after its start (its input, often) patches its row: it neither
+        // ends the call nor closes the message being written. The RunLog bounds and redacts it.
+        if (ev.phase === "update") {
+          a.log.append({
+            type: "tool.updated",
+            toolCallId: ev.callId,
+            summary: ev.summary,
+            ...(ev.input !== undefined ? { input: ev.input } : {}),
+            ...(ev.stepKind ? { kind: ev.stepKind } : {}),
+            ...(ev.diff ? { diff: ev.diff } : {}),
+          });
+          break;
+        }
         closeMessage(a);
         if (ev.phase === "start")
           a.log.append({
@@ -70,6 +87,8 @@ export function createStreamOps(
             origin: "harness",
             summary: ev.summary,
             ...(ev.input !== undefined ? { input: ev.input } : {}),
+            ...(ev.stepKind ? { kind: ev.stepKind } : {}),
+            ...(ev.diff ? { diff: ev.diff } : {}),
           });
         else
           a.log.append({
@@ -78,6 +97,15 @@ export function createStreamOps(
             name: ev.name,
             ok: ev.ok ?? true,
             summary: ev.summary,
+            ...(ev.output
+              ? {
+                  output: {
+                    text: ev.output.text,
+                    truncated: false,
+                    ...(ev.output.exitCode !== undefined ? { exitCode: ev.output.exitCode } : {}),
+                  },
+                }
+              : {}),
           });
         break;
       case "turn":

@@ -4,6 +4,7 @@ import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
+import type { CallScreenArea } from "@polvo/shared";
 import type { IconGlyph } from "@polvo/ui";
 
 import { house } from "./glyph";
@@ -76,6 +77,57 @@ export function isRoot(pathname: string): boolean {
   const path = clean(pathname);
   return DOCK_PLACES.some((p) => p.to === path);
 }
+
+/**
+ * First path segments by the area of the app a live call reports (`CallScreen.page.area`): the
+ * route folders under `routes/`, with `/` as `home`. Anything else is `other`.
+ */
+const AREAS: Record<string, CallScreenArea> = {
+  "": "home",
+  chat: "chat",
+  chats: "chat",
+  call: "call",
+  calls: "call",
+  agents: "agents",
+  team: "team",
+  office: "office",
+  review: "review",
+  automations: "automations",
+  pages: "pages",
+  skills: "skills",
+  plugins: "plugins",
+  market: "market",
+  settings: "settings",
+};
+
+/** The area a path belongs to, for a live call's screen report. */
+export function areaOf(pathname: string): CallScreenArea {
+  const [, first = "", , third] = clean(pathname).split("/");
+  // An agent's Calls list lives with the call screens (`routes/call/`).
+  if (first === "chats" && third === "calls") return "call";
+  return AREAS[first] ?? "other";
+}
+
+/**
+ * Each area's plain name, the words the strip, the dock and Settings use for it: the page's name
+ * in a screen report when the screen on show gave none.
+ */
+export const AREA_NAMES: Record<CallScreenArea, string> = {
+  home: "Chats",
+  chat: "Chat",
+  call: "Call",
+  agents: "Agents",
+  team: "Who can ask whom",
+  office: "Home",
+  review: "Review",
+  automations: "Automations",
+  pages: "Pages",
+  skills: "Skills",
+  plugins: "Plugins",
+  market: "Marketplace",
+  settings: "Settings",
+  other: "Polvo",
+};
 
 /** What the open screen is about, so the chat list can keep that row lit. */
 export function subjectOf(pathname: string): {

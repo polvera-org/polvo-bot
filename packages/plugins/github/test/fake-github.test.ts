@@ -223,18 +223,23 @@ describe("fake GitHub's review threads, through the client", () => {
     expect(sent[1]).toEqual({ body: "On the file.", commit_id: "a".repeat(40), path: "src/a.ts", subject_type: "file" });
     for (let i = 0; i < 60; i++) gh.openThread("acme/app", 1, { id: 9, login: "someone" }, `thread ${i}`);
     const first = gh.threads("acme/app", 1)[0]!;
-    gh.reply(first.id, { id: 7, login: "Owner" }, "Yes.");
+    gh.reply(first.id, { id: 7, login: "Owner", association: "OWNER" }, "Yes.");
+    gh.reply(first.id, { id: 9, login: "someone", association: "NONE" }, "Me too.");
     gh.resolve(first.id, { id: 7, login: "Owner" });
     const read = await c.reviewThreads("acme/app", 1);
     expect(read.truncated).toBe(false);
+    // The PR's author comes in the same query, by numeric id.
+    expect(read.author).toEqual({ id: 7, login: "dev" });
     expect(read.threads).toHaveLength(62);
     expect(read.threads[0]).toEqual({
       id: first.id,
       isResolved: true,
       resolvedBy: { id: 7, login: "Owner" },
       comments: [
-        { id: onLine.id, body: "On the line.", author: { id: 4242, login: "polvo-bot" } },
-        { id: expect.any(Number) as number, body: "Yes.", author: { id: 7, login: "Owner" } },
+        // Each with the writer's `authorAssociation`; the bot's account is a collaborator.
+        { id: onLine.id, body: "On the line.", author: { id: 4242, login: "polvo-bot" }, association: "COLLABORATOR" },
+        { id: expect.any(Number) as number, body: "Yes.", author: { id: 7, login: "Owner" }, association: "OWNER" },
+        { id: expect.any(Number) as number, body: "Me too.", author: { id: 9, login: "someone" }, association: "NONE" },
       ],
     });
     expect(gh.state.requests.filter((r) => r.path === "/graphql")).toHaveLength(2); // 50 a page

@@ -1,0 +1,78 @@
+# ministack execution flow: www-cleanup. The landing page's source gets a folder per concern.
+# No behaviour, copy, markup or class changes.
+
+slug: www-cleanup
+name: "Landing page: one folder per concern"
+summary: >-
+  apps/www/src is 16 flat files: App.tsx holds every section and the shared parts, script.ts holds
+  the script engine and four scenes' views, mocks.tsx holds both the still screens and the parts
+  the hero demo is drawn from, and www.css is one 1,976-line file. This flow moves the code into
+  folders by concern (page, demo, scenes, screen, diagrams, market, lib, styles) and fixes the
+  imports that point the wrong way. Nothing the visitor sees changes.
+created: "2026-11-27"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Research apps/www, write the flow and the target layout"
+    depends_on: []
+    artifacts: ["docs/plans/www-cleanup.flow.yaml", "docs/plans/www-cleanup.plan.mdx"]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the layout in the browser (human)"
+    depends_on: ["plan"]
+    artifacts: []
+    status: done
+
+  - id: structure-src
+    phase: implement
+    agent: ada
+    title: "Move the TypeScript into folders by concern; split App.tsx, script.ts, mocks.tsx, demos.tsx; fix import direction"
+    depends_on: ["plan-approval"]
+    artifacts: ["apps/www/src/**", "apps/www/test/**"]
+    status: done
+
+  - id: structure-css
+    phase: implement
+    agent: ada
+    title: "Split www.css into styles/ by the same concerns, same cascade order"
+    depends_on: ["structure-src"]
+    artifacts: ["apps/www/src/styles/**", "apps/www/src/main.tsx", "apps/www/test/tokens.test.ts"]
+    status: done
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "Review: moves only, no markup/class/copy change, imports one-way, checks green"
+    depends_on: ["structure-css"]
+    artifacts: []
+    status: done
+
+  - id: review-fixes
+    phase: implement
+    agent: ada
+    title: "Review fixes: tests split by subject, TeamChart.tsx, Hero.tsx, screen/types.ts, notes on shared CSS"
+    depends_on: ["review"]
+    artifacts: ["apps/www/src/**", "apps/www/test/**"]
+    status: done
+
+  - id: live-check
+    phase: verify
+    agent: nova
+    title: "agent-browser on :4400: every section, hero demo taken over, light and dark, before/after screenshots"
+    depends_on: ["structure-css"]
+    artifacts: []
+    status: done
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "apps/www/README layout table, and any doc that names a moved file"
+    depends_on: ["review-fixes", "live-check"]
+    artifacts: ["apps/www/README.md", "docs/coding-standards.md", "docs/architecture.md"]
+    status: done

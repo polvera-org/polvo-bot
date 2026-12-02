@@ -79,6 +79,7 @@ export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
     managedBy: w.managedByPlugin ?? null,
     signedIn: w.cloneCredentialId !== null,
     checkCommand: w.checkCommand ?? null,
+    openPrsUnasked: w.openPrsUnasked,
     createdAt: iso(w.createdAt),
     updatedAt: iso(w.updatedAt),
   };
@@ -145,6 +146,9 @@ export function agentDto(
     weeklyLimitUsd: usdOrNull(a.weekCapMicrousd),
     canLead: a.canLead,
     autonomy: a.autonomy,
+    characterStyle: a.characterStyle,
+    characterLook: a.characterLook,
+    voiceId: a.voiceId,
     isBundled: bundled,
     bundledVersion: a.sourceVersion,
     updateAvailable: bundled && !isEdited && source.updateAvailable,
@@ -203,6 +207,8 @@ export function runDto(r: Run): RunDto {
     startedAt: isoOrNull(r.startedAt),
     finishedAt: isoOrNull(r.finishedAt),
     createdAt: iso(r.createdAt),
+    memory:
+      r.memorySha && r.memoryFiles ? { files: r.memoryFiles, undone: r.memoryUndoSha !== null } : null,
   };
 }
 
@@ -386,17 +392,20 @@ export function threadDto(f: ThreadFacts): ThreadDtoOutput {
     archived: t.archivedAt !== null,
     child: f.child ?? null,
     otherChats: t.isDefault ? (f.otherChats ?? 0) : 0,
-    canDelete: canDeleteThread(t),
+    canDelete: canDeleteThread(t, f.agentDeleted === true),
   };
 }
 
-/** Whether the owner may delete the chat; the engine checks it again (`threads.delete`). */
+/**
+ * Whether the owner may delete the chat; the engine checks it again (`threads.delete`). A deleted
+ * agent's chat may go even when it is the main chat or a plugin kept it.
+ */
 export const canDeleteThread = (
   t: Pick<Thread, "kind" | "isDefault" | "protectedBy" | "origin" | "parentThreadId">,
+  agentDeleted = false,
 ): boolean =>
   t.kind === "agent" &&
-  !t.isDefault &&
-  t.protectedBy === null &&
+  (agentDeleted || (!t.isDefault && t.protectedBy === null)) &&
   t.origin !== "child" &&
   t.parentThreadId === null;
 

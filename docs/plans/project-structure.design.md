@@ -2,6 +2,14 @@
 
 Status: draft revised after review, awaiting owner sign-off. No code has been moved yet.
 
+Revised by the specs: [`project-structure/`](project-structure/README.md) turns the four steps
+into sub-steps and departs from this plan in five places, each an open owner decision there
+(L1, L3, M1, M2, X1): a local lint rule instead of `no-restricted-imports` blocks; seven
+back-edges, not six; `market/`, `push/` and `plugins/registry.ts` stay outside `modules/`, so
+step 4 no longer waits for step 2; step 2 covers every process, not only those of a run user;
+two guards this plan does not have (a package table, a path-keys check). Where they differ, the
+specs are newer.
+
 The first draft split `@polvo/engine` and `@polvo/kernel` into five new packages. A review against
 the code, and a read of Sandcrab itself, reduced it: **no new packages now**. The seam Sandcrab
 needs is an interface, not a package, and most of the code the new packages would have held is
@@ -226,6 +234,13 @@ does not provide them.
 ---
 
 ## Prerequisites on the Sandcrab side
+
+> **Status, 2026-11-26.** Sandcrab has since shipped a host server and a TypeScript SDK. Items 1
+> and 2 below are met, and so is every smaller gap of item 3 except the template, which is polvo
+> work. Decision 7's "a Rust SDK and a one-shot CLI today" and decision 8's spike are settled the
+> same way: polvo talks to a host daemon over a Unix socket; Docker on Linux, libkrun on a Mac.
+> The text below is kept as it was written. The current state, with evidence, is in
+> [`sandcrab-adoption.design.md`](sandcrab-adoption.design.md).
 
 Polvo moves to Sandcrab only after these exist. None of them is polvo work.
 

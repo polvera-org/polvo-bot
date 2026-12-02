@@ -97,6 +97,14 @@ export const CLAUDE_ADAPTER_ENV: Readonly<Record<string, string>> = {
   // DISABLE_AUTOUPDATER stops only the background check; this also refuses `claude update` and
   // `claude install`, which would otherwise put a second ~350 MB copy in the run's HOME (spike S6).
   DISABLE_UPDATES: "1",
+  // No background commands: the run ends with its turn and its processes are stopped then, so a
+  // command left running would die unread. Takes `run_in_background` off the Bash tool and runs
+  // every command in the foreground (read in the 2.1.332 bundle, not yet run for real).
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+  // With background off, the Bash tool still kills a command at its default 2-minute timeout
+  // unless the agent passes one, and a check can take several minutes. Ten minutes, the CLI's
+  // own maximum (BASH_MAX_TIMEOUT_MS is not set: its default is never below this one; 2.1.332).
+  BASH_DEFAULT_TIMEOUT_MS: "600000",
 };
 
 export interface ClaudeHarnessOptions {

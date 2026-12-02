@@ -1,7 +1,8 @@
 # The workspace image
 
 One image runs polvo: the API, the web app, the engine and its proxies, and every agent run as a
-child process dropped to a pool user. The design is
+child process dropped to a pool user. With `POLVO_ISOLATION=sandcrab` the harness runs start in
+Sandcrab sandboxes beside the container instead ([Same path for Sandcrab](#same-path-for-sandcrab)). The design is
 [docs/plans/workspace-container.design.md](../../docs/plans/workspace-container.design.md)
 (sections 3, 4, 5 and the amendments in 14). `compose.yaml` runs it with its database; see
 [Run the stack](#run-the-stack). `install.sh` sets all of it up on a Mac or a Linux machine; see
@@ -14,6 +15,8 @@ child process dropped to a pool user. The design is
 | `seccomp.json` | The seccomp profile to run it with, on every runtime. |
 | `compose.yaml` | The stack: `workspace` (this image, its database SQLite in the data volume) and `test-db` (the runs' test Postgres). |
 | `compose.postgres.yaml` | Postgres instead of SQLite, on top of it: `db` (live Postgres) and its volume. See [Database](#database). |
+| `compose.voice.yaml` | On top of it when polvo.env sets `POLVO_VOICE_URL`: the voice listener's port on `127.0.0.1:${POLVO_HOST_VOICE_PORT:-4440}`, for a Tailscale Funnel or reverse proxy to forward ElevenLabs to. `bin/polvo` and `pnpm dev:stack` add it then. |
+| `compose.sandcrab.yaml` | On top of it, for Sandcrab: data and harness in host folders at the same path instead of volumes, the Sandcrab server's socket folder, and `POLVO_ISOLATION` from `.env`. See [Same path for Sandcrab](#same-path-for-sandcrab). |
 | `compose.dev.yaml` | The development stack `pnpm dev:stack` runs (target `base`, the repository mounted read-only with its secret files covered, project `polvo-dev`). See docs/dev.md. |
 | `compose.isolation.yaml` | The stack `pnpm test:isolation` runs the isolation suites in (target `base`, the repository mounted read-only, project `polvo-isolation`). See CONTRIBUTING.md. |
 | `install.sh` | The installer: finds or (with your yes) installs a runtime, writes the install dir, starts the stack, checks isolation. See [Install](#install). |
@@ -23,7 +26,7 @@ child process dropped to a pool user. The design is
 | `postgres.env.example` | Template of `postgres.env`: the live database's password, on Postgres only. |
 | `test-postgres.env.example` | Template of `test-postgres.env`: the test database's superuser password. |
 | `../../.dockerignore` | The build context, as an allowlist: what the image needs, minus secrets and host builds. |
-| `../../.github/workflows/image.yml` | Builds and publishes the image for both architectures on a release tag. |
+| `../../.github/workflows/image.yml` | Builds and publishes the image for both architectures, and the sandbox template image for amd64, on a release tag. |
 | `polvo.nft` | The firewall template, copied into the image unchanged; the entrypoint renders it. |
 
 ## Build
@@ -53,8 +56,15 @@ docker build -f deploy/workspace/Dockerfile \
 The app lives at `/opt/polvo/current` with the layout of a built checkout (the repository
 tree, `apps/api/dist`, `apps/web/dist`, production `node_modules`), root-owned and read-only to
 everyone else. No harness CLI is in the image: they are installed at run time, as `polvo`, under
-`/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them); see
+`/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them; the
+entrypoint hands a root-owned one to `polvo`); see
 [Harness CLIs](#harness-clis-install-then-sign-in).
+
+`/opt/polvo/site-kit` holds the page toolchain for Sandcrab runs: `kit/`, `@polvo/site-kit` with
+its production dependencies as `pnpm deploy` lays it out (made in the `prod` stage, which also
+scaffolds and builds a page with it, so a broken kit fails the image build), and `build-id`, a
+hash of that tree. Only `POLVO_ISOLATION=sandcrab` uses it: the API copies it to
+`/opt/polvo-harness/polvo-site/<build id>/` at start ([docs/pages.md](../../docs/pages.md#where-polvo-site-comes-from)).
 
 The agent's computer has its own folder, `/opt/polvo/agent`, root-owned, read and execute only for
 every run user: the GitHub CLI pinned by version and sha256 per architecture (`GH_VERSION`,
@@ -82,8 +92,9 @@ pushes `ghcr.io/polvera-org/polvo:<version>`, one manifest for both, with proven
 attestations. It runs on a tag `v<version>` (or by hand, given the version), never on pull
 requests. `<version>` must equal the version the API reports (`API_VERSION` in
 `apps/api/src/compose.ts`, what `/health` and `/api/about` return; 0.1.0 today); the root
-`package.json` says 0.0.0 and is not used. A release therefore needs: `API_VERSION` raised, that
-commit tagged `v<version>`, and the tag pushed. A version already published is refused, so a tag
+`package.json` says 0.0.0 and is not used. A release therefore needs: `API_VERSION` raised, and
+`DEFAULT_VERSION` in `install.sh` with it (a test holds them equal), that commit tagged
+`v<version>`, and the tag pushed. A version already published is refused, so a tag
 is never moved; there is no `latest`.
 
 Each architecture is built on a native runner, pushed by digest (untagged), pulled back, and
@@ -98,39 +109,60 @@ reads names and those files only; a secret inside another file is not found. The
 prints the digest to pin (`POLVO_IMAGE_DIGEST`). A failed run leaves its untagged digests in the
 package; delete them there.
 
-A run by hand must run on the tag itself ("Use workflow from: `v<version>`"); a run from a branch
-is refused. Every job that pushes or writes (`build`, which pushes untagged digests, `publish` and
-`release`) runs in the GitHub environment `release`, so nothing reaches the registry before its
-rules pass; the workflow's own tag check is not a gate, since a tag runs its own commit's copy of
-the workflow. The environment's protection is the owner's to set in the repository's settings,
-and until it is, anyone who can push a `v*` tag can publish: required reviewers on the
-environment, deployments only from tags `v*`, and a tag ruleset that lets only maintainers create
-`v*` tags.
+Alongside, the `template` job builds the `base` target (the runtime without the app) for
+`linux/amd64` only, the image a Sandcrab sandbox runs
+([../sandcrab/templates/polvo/sandcrab.toml](../sandcrab/templates/polvo/sandcrab.toml)), and
+pushes it to `ghcr.io/polvera-org/polvo-isolation` by digest, with provenance and SBOM. It pulls
+that digest back and checks it lists `linux/amd64` alone with its attestation, that `polvo`
+(60999) and the first agent pool user (61000) each run `node`, `npm`, `pnpm` and `git` with no
+network and the image's entrypoint replaced, as a sandbox runs it, and that the app is not in it.
+`publish` tags it `polvo-isolation:<version>` only after both architectures of the app image passed
+too, and reads the tag back to check it is the tested digest. There is no arm64 template: the
+sandboxed path is refused on arm64 for now.
 
-Whether the package is public is the owner's decision (design D1), set in the package's settings
-on GitHub, not by the workflow. Until then it is private, and pulling it needs a `docker login
-ghcr.io` with a token that may read it. The workflow has not run yet.
+A run by hand must run on the tag itself ("Use workflow from: `v<version>`"); a run from a branch
+is refused, and so is a version for which either image is already tagged. Every job that pushes
+or writes (`build` and `template`, which push untagged digests, `publish` and `release`) runs in
+the GitHub environment `release`, so nothing reaches the registry before its rules pass; the
+workflow's own tag check is not a gate, since a tag runs its own commit's copy of the workflow.
+The environment's protection is set in the repository's settings, not by the workflow: required
+reviewers on the environment, deployments only from tags `v*`, and a tag ruleset that lets only
+maintainers create, move or delete `v*` tags. All three are in place.
+
+Whether the packages (`polvo`, `polvo-isolation`) are public is the owner's decision (design D1),
+set in each package's settings on GitHub, not by the workflow. Both are public, so an install
+pulls them without a login; a new package starts private. The steps of a release, in order:
+[docs/releasing.md](../../docs/releasing.md).
 
 ### Releases
 
 After `publish`, the `release` job makes the files `install.sh --source release` fetches, with
-`release-assets.sh <version> <digest> <out dir>` from this folder:
+`release-assets.sh <version> <digest> <sandbox digest> <out dir>` from this folder, given the app
+image's digest from `publish` and the template's from `template`:
 
-- the ten files an install holds (`compose.yaml`, `compose.postgres.yaml`, `seccomp.json`, the
+- the twelve files an install holds (`install.sh`'s `SHIPPED_FILES`: `compose.yaml`,
+  `compose.postgres.yaml`, `compose.sandcrab.yaml`, `compose.voice.yaml`, `seccomp.json`, the
   three `*.example` templates, `polvo`, `install.sh`, `backup.sh`, `restore.sh`);
-- `install.sh` stamped with `DEFAULT_VERSION`, `DEFAULT_DIGEST` (the image digest just published)
-  and `RELEASE_SUMS` (the sha256 of the nine other files), so the one file you fetch over TLS
-  pins the image and anchors the rest, provided that file is the release's own: someone who can
-  replace the release's files can replace it too, with sums and a digest to match. Check it with
-  `gh attestation verify` (below) before you run it;
-- `SHA256SUMS` of all ten.
+- the four Sandcrab files, from `deploy/sandcrab/` under flat names (`install.sh`'s
+  `SANDCRAB_FILES`): `sandcrab-server.toml`, `sandcrab-server.service`, `sandcrab-polvo.conf`,
+  `sandcrab-template.toml`;
+- `install.sh` stamped with `DEFAULT_VERSION`, `DEFAULT_DIGEST` (the image digest just published),
+  `DEFAULT_SANDBOX_DIGEST` (the sandbox template image's digest, `DEFAULT_SANDBOX_IMAGE`),
+  `SANDCRAB_VERSION`, `SANDCRAB_ARCHIVE` and `SANDCRAB_SHA256` (from
+  `deploy/sandcrab/sandcrab.pin`), and `RELEASE_SUMS` (the sha256 of the fifteen other files), so
+  the one file you fetch over TLS pins the images and anchors the rest, provided that file is the
+  release's own: someone who can replace the release's files can replace it too, with sums and a
+  digest to match. Check it with `gh attestation verify` (below) before you run it;
+- `SHA256SUMS` of all sixteen.
 
 It signs them with a GitHub artifact attestation (`actions/attest-build-provenance`: keyless
 Sigstore, the workflow's own identity, nothing to keep secret), and attaches the files and the
 signature bundle `SHA256SUMS.sigstore.json` to a **draft** release `v<version>`. The owner reads
-it and publishes it; nothing can be fetched from a draft. The release notes carry the digest and
-the commands below. Artifact attestations on a private repository need GitHub Enterprise Cloud;
-on a public one they are free.
+it and publishes it; nothing can be fetched from a draft. A version with a pre-release part
+(`0.2.0-rc.1`) is drafted as a pre-release, which GitHub's `latest` (the install command's, and
+`polvo upgrade`'s with no version) never serves. The release notes carry both images'
+digests and the commands below. Artifact attestations on a private repository need GitHub
+Enterprise Cloud; on a public one they are free.
 
 To check the script before you run it, with the GitHub CLI:
 
@@ -160,7 +192,8 @@ It runs as root, and every failure exits non-zero before any app code runs.
 4. Renders `polvo.nft` into `/run/polvo/polvo.nft` from `POLVO_AGENT_POOL` (required),
    `POLVO_UNTRUSTED_POOL`, `POLVO_MAX_RUNS` (default 4), the port of `POLVO_TEST_PG_URL` (which
    must name a loopback address) and the container's `net.ipv4.ip_local_port_range` (refused when
-   it overlaps polvo's ports, the test Postgres port or the run slots), and fills in the image's two reserved uids:
+   it overlaps polvo's ports, the voice listener's 4440 when `POLVO_VOICE_URL` is set, the test
+   Postgres port or the run slots), and fills in the image's two reserved uids:
    `polvo-harness-check` (`IMAGE_CHECK_UID`, refused every packet) and `polvo-harness-login`
    (`IMAGE_LOGIN_UID`, the egress proxy on 127.0.0.1/::1 port 4422 only). Then `nft -c -f`,
    `nft -f` and `nft list table inet polvo`. Both uids are passed to the API as
@@ -266,7 +299,9 @@ pool uid. Not yet run under Podman.
 
 `HEALTHCHECK` calls `GET /health` on `127.0.0.1:${POLVO_PORT:-4420}` inside the container: 200
 with the database up, 503 without. Migrations run before the port opens, hence the 120 s start
-period.
+period. compose.yaml's own check gives the workspace longer: `POLVO_START_PERIOD` in `.env`
+(default `600s`), since a first start on a slow host can take minutes; a healthy answer ends the
+wait at once. While `polvo` waits for it, it says every minute that the stack is still starting.
 
 ## Check the walls
 
@@ -287,7 +322,16 @@ passed." means runs may get the computer; "FAILED. No run gets the computer." me
 With the switch off the group is one line: `Agent's computer: off (POLVO_COMPUTER is not on).`
 Settings › Security in the app shows the same lines.
 
-Exit 0: every line passed. 1: a line failed, or the test does not apply. 2: the API did not
+With `POLVO_ISOLATION=sandcrab` it also prints a `Sandcrab:` line: the server reachable and its
+template's self-test passed, or what is wrong.
+
+Last comes a `Harness folder:` line, whatever the isolation: whether the user that runs `verify`
+(`polvo`) can write `/opt/polvo-harness`, where the API installs the harness CLIs and the page
+toolchain. The entrypoint gives a root-owned one (the host folder of a server install) to `polvo`
+at every start.
+
+Exit 0: every line passed (and the Sandcrab server is fine, when there is one). 1: a line failed,
+or the test does not apply. 2: the API did not
 answer. It asks the running API over its ops socket (`/var/lib/polvo/ops/api.sock`, the `polvo`
 user's alone), so it must run as `polvo`.
 
@@ -380,8 +424,7 @@ curl -fsS http://127.0.0.1:4420/health
 ```
 
 Without the repository, step 3 pulls a published release instead of building. Take the version
-and the digest from the release's job summary (`.github/workflows/image.yml`); no release has been
-published yet:
+and the digest from the release's job summary (`.github/workflows/image.yml`) or its notes:
 
 ```sh
 echo "POLVO_VERSION=<version>" >> .env
@@ -612,6 +655,185 @@ Desktop, after `kill -9` of the API (twice) and a `docker restart`, `/health` an
 3 to 4 s and the test databases were back within about 10 s. `docker kill` or `docker stop` of the
 workspace is a deliberate stop: nothing restarts, and `docker compose up -d` starts it again.
 
+### Same path for Sandcrab
+
+[Sandcrab](../sandcrab/README.md) runs on the host and mounts a folder by its host path, and
+polvo hands it the paths it sees inside its container. So before polvo can use it
+(`POLVO_ISOLATION=sandcrab`), polvo's data and its harness CLIs must be host folders bound at the
+same path on both sides. `compose.sandcrab.yaml`, on top of `compose.yaml` (and
+`compose.postgres.yaml` on Postgres), does that:
+
+- `/var/lib/polvo` and `/opt/polvo-harness` on the host, bound at the same paths, instead of the
+  two volumes. The paths are fixed: another host path would break the rule. A missing folder is
+  an error at start, never an empty folder.
+- `/run/sandcrab-server` bound read-only at the same path: the server's socket folder, not the
+  socket file, so a server restart does not lose it. It sits on top of the `/run` tmpfs, like
+  `/run/polvo-tmp`. Docker makes the folder when it is missing (after a reboot polvo may start
+  before the server). No extra group: the socket's group is polvo's own gid.
+- `POLVO_ISOLATION` from `.env`: `users` when unset, or `sandcrab`. The API still refuses `none`
+  in the container.
+
+It is opt-in: `.env`'s `COMPOSE_FILE` names it, which a plain `docker compose` in the stack's
+folder reads, and `bin/polvo` and `install.sh` read too (polvo adds it to every compose call,
+passes the folder to backup and restore, and checks the folders instead of the volumes). Without
+it nothing changes: the named volumes, `POLVO_ISOLATION=users`.
+
+Limits: Linux with rootful Docker. One stack per host can use it, since the paths are fixed; a
+development or test stack on the same host stays on volumes. `install.sh` ships the file in every
+install, and a server install ([On a server](#on-a-server-root-on-linux)) runs on it from the
+start, with `POLVO_LAYOUT=host-folders` in `.env`; nothing below is needed there, and `polvo
+sandbox on` does [Turning Sandcrab on](#turning-sandcrab-on) and the Sandcrab service in one
+command. The move below is for a stack on volumes, by hand or made by `install.sh` as yourself;
+`install.sh` does not move an install onto it, and a re-run of `install.sh` as yourself keeps the
+layout `.env` names. Not tested: Postgres with the overlay (only SQLite has run on it), a server
+install on a real server (only with stubs), and a host reboot (the order Docker, the Sandcrab
+server, polvo).
+
+#### The move, once
+
+A maintenance window: polvo is stopped while the volumes are copied. How long depends on the
+disk and the number of files, which step 1 prints. Done on a live server (2026-11-27, SQLite):
+the copy kept owners, modes, hard links and extended attributes.
+The volumes are copied, never moved or changed: they stay as the way back. As root on the host,
+in the stack's folder (the one that holds `compose.yaml`, `.env` and `polvo.env`). On an install
+made by `install.sh`, the same, with `polvo stop` and `polvo start` (as the install's owner) for
+the `docker compose` lines of steps 3 and 6:
+
+```sh
+# 0. The overlay beside compose.yaml, from a clone of the same version.
+cp <clone>/deploy/workspace/compose.sandcrab.yaml .
+test ! -e /var/lib/polvo && test ! -e /opt/polvo-harness && echo "both paths free"
+
+# 1. What the stack runs on now, read from the running workspace container.
+ws=$(docker compose ps -q workspace)
+project=$(docker inspect "$ws" --format '{{index .Config.Labels "com.docker.compose.project"}}')
+docker inspect "$ws" --format '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}'
+data=polvo_data; harness=polvo_harness      # the two volume names it printed
+src_data=$(docker volume inspect -f '{{.Mountpoint}}' "$data")
+src_harness=$(docker volume inspect -f '{{.Mountpoint}}' "$harness")
+du -sh "$src_data" "$src_harness"; df -h /var/lib /opt      # room for a second copy?
+find "$src_data" | wc -l                                    # files to copy
+
+# 2. A backup, while it runs (bin/polvo installs: polvo backup).
+POLVO_COMPOSE_FILE=$PWD/compose.yaml POLVO_CONFIG_DIR=$PWD POLVO_DATA_VOLUME=$data \
+  POLVO_COMPOSE_PROJECT=$project bash <clone>/deploy/workspace/backup.sh --volume \
+  --out /root/polvo-before-same-path.tar
+
+# 3. Stop the whole project, and check that nothing has the volumes open.
+docker compose stop
+docker ps -q --filter volume="$data" --filter volume="$harness"     # must print nothing
+
+# 4. Copy: owners and modes, numeric ids, hard links, xattrs and ACLs, times.
+cp -a "$src_data" /var/lib/polvo
+cp -a "$src_harness" /opt/polvo-harness
+
+# 5. Compare the copies with the volumes: owner, group, mode, links, type, size, time, path.
+list() { (cd "$1" && find . -printf '%U %G %m %n %y %s %T@ %p\n' | LC_ALL=C sort); }
+diff <(list "$src_data") <(list /var/lib/polvo) && echo "data: same"
+diff <(list "$src_harness") <(list /opt/polvo-harness) && echo "harness: same"
+#    and the extended attributes, where python3 is installed:
+xattrs() { python3 -c 'import os, sys
+r = sys.argv[1]
+for d, ds, fs in os.walk(r):
+    for p in [d] + [os.path.join(d, f) for f in fs]:
+        for a in sorted(os.listxattr(p, follow_symlinks=False)):
+            print(os.path.relpath(p, r), a, os.getxattr(p, a, follow_symlinks=False).hex())' "$1" | LC_ALL=C sort; }
+diff <(xattrs "$src_data") <(xattrs /var/lib/polvo) && echo "data xattrs: same"
+
+# 6. Point the stack at the folders. SQLite (no COMPOSE_FILE line in .env yet):
+grep '^COMPOSE_FILE=' .env
+echo 'COMPOSE_FILE=compose.yaml:compose.sandcrab.yaml' >> .env
+#    On Postgres, change the line to compose.yaml:compose.postgres.yaml:compose.sandcrab.yaml.
+docker compose config --quiet && docker compose up -d --wait
+
+# 7. Check it.
+ws=$(docker compose ps -q workspace)
+docker inspect "$ws" --format '{{range .Mounts}}{{.Type}} {{.Source}} {{.Destination}}{{println}}{{end}}'
+#    bind /var/lib/polvo, bind /opt/polvo-harness, bind /run/sandcrab-server, and no volume
+docker compose logs workspace | grep '"database opened"'
+docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs db-user-count
+docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
+```
+
+Then sign in and run an agent once. Never `chown` the folders: they keep the volumes' numeric
+owners (polvo is 60999, each run user its own uid), and the entrypoint refuses a data folder that
+is not polvo's. A copy taken while the stack runs is not consistent (SQLite's `-wal` file changes
+under it): only after `docker compose stop` has returned.
+
+If anything looks wrong, go back (below) to the volumes: they are the fallback, not a restore.
+
+After the move, backups and restores read the folder: `polvo backup` does it by itself; by hand
+pass `POLVO_DATA_VOLUME=/var/lib/polvo` to `backup.sh` and `restore.sh` (with
+`compose.sandcrab.yaml` beside `compose.yaml`, which they then add to their compose calls).
+
+#### The way back to volumes
+
+To the volumes as they were at the move. Whatever changed since (chats, memory, checkouts) is in
+the folders, not in them:
+
+```sh
+docker compose stop
+#    .env: COMPOSE_FILE as it was: delete the line on SQLite, compose.yaml:compose.postgres.yaml
+#    on Postgres.
+docker compose up -d --wait
+```
+
+Keeping what changed: copy the folders into a new volume and run on that (the old one stays as it
+was):
+
+```sh
+docker compose stop
+docker volume create polvo_data_2       # bin/polvo installs add: --label org.polvera.polvo.install=<POLVO_INSTALL_ID of .env>
+dst=$(docker volume inspect -f '{{.Mountpoint}}' polvo_data_2)
+cp -a /var/lib/polvo/. "$dst"/
+diff <(list /var/lib/polvo) <(list "$dst") && echo "same"
+#    .env: POLVO_DATA_VOLUME=polvo_data_2, and COMPOSE_FILE as above.
+docker compose up -d --wait
+```
+
+The harness volume can stay the old one: it holds only the CLIs, which the plugin's page installs
+again. The folders are left in place either way; remove them once you are sure
+(`rm -rf /var/lib/polvo /opt/polvo-harness`, cannot be undone).
+
+#### Turning Sandcrab on
+
+On a server install, `sudo polvo sandbox on` does all of this, the Sandcrab service included, and
+`sudo polvo sandbox off` goes back ([The polvo command](#the-polvo-command)). By hand:
+
+With the overlay in place, `POLVO_ISOLATION=sandcrab` in `.env` and `docker compose up -d`; back
+with `POLVO_ISOLATION=users` (or no line) and the same command. Both ways were tried on a live
+server. The Sandcrab server must run with polvo's folders as mount roots first
+([deploy/sandcrab](../sandcrab/README.md#phase-2-polvos-data-folders-as-mount-roots)).
+
+```sh
+echo 'POLVO_ISOLATION=sandcrab' >> .env     # or change the line that is there
+docker compose up -d --wait
+docker compose logs workspace | grep 'sandcrab: harness runs start in Sandcrab sandboxes'
+docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
+#    ... Sandcrab: reachable, self-test passed (...)
+#          pass  polvo-site in a sandbox: it runs, so agents can build pages.
+```
+
+Then each harness run starts in a sandbox of its own, and Settings › About says so. What a
+sandbox holds and what it does not wall off: [docs/security.md](../../docs/security.md#sandcrab-sandboxes-one-per-harness-run).
+
+- **No fallback.** Under `sandcrab` the API does not start when the server cannot be reached,
+  refuses polvo, is incompatible or has no passed self-test for the template; the log says what to
+  check. Switch back to `users` to run without it.
+- **Its settings** go in `polvo.env`, all optional: `POLVO_SANDCRAB_SOCKET`,
+  `POLVO_SANDCRAB_TEMPLATE`, `POLVO_SANDCRAB_OWNER` ([apps/api](../../apps/api/README.md#configuration)).
+  A second stack that uses the same Sandcrab server must set its own `POLVO_SANDCRAB_OWNER`: at
+  start and stop polvo destroys every sandbox with its owner label.
+- **A Sandcrab restart** ends the runs in flight, each with one error ("… was lost: its sandbox
+  went away …"); the next run works. Stop polvo's runs first, or pick a time with none.
+- **A polvo restart** destroys its own sandboxes; the chat shows "The app restarted while this
+  run was active".
+- **Pages.** At start polvo copies the page toolchain into `/opt/polvo-harness/polvo-site/` and
+  tries `polvo-site` in a sandbox. When that fails, the API starts anyway, its log has
+  `sandcrab: polvo-site cannot run in a sandbox`, and `polvo verify` fails with the reason
+  ([docs/pages.md](../../docs/pages.md#where-polvo-site-comes-from)). An image built before the
+  toolchain was added has none: rebuild it.
+
 ### Settings Compose reads
 
 **The agent's computer** is switched in `polvo.env`, not in the compose `.env`: set
@@ -632,22 +854,26 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_IMAGE` | `ghcr.io/polvera-org/polvo` | The image name. |
 | `POLVO_IMAGE_DIGEST` | empty | `sha256:...` from the release's job summary: pins the pulled image, so `POLVO_VERSION` alone cannot change what runs. Leave empty when building here. |
 | `POLVO_BUILD` | empty | Build id passed to `docker compose build` (`version.json`, image label). |
+| `POLVO_START_PERIOD` | `600s` | How long the workspace may take to start before failed health checks count (the migrations of a first start on a slow host). `polvo start`, `upgrade` and the installer wait that long, then three failed checks. |
 | `POLVO_HOST_PORT` | `4420` | Host port of the app, on `127.0.0.1`. Change `POLVO_PUBLIC_URL` with it. |
 | `POLVO_HOST_PAGES_PORT` | `4430` | Host port of published pages, on `127.0.0.1`. Change `POLVO_PAGES_URL` with it. |
+| `POLVO_HOST_VOICE_PORT` | `4440` | Host port of the voice listener, on `127.0.0.1`. Read only with `compose.voice.yaml` (polvo.env sets `POLVO_VOICE_URL`). |
 | `POLVO_NET_SUBNET` | `172.30.44.0/24` | The stack's bridge network. Change it, and the gateway, when it collides with a network of yours or with another polvo stack on the same runtime (`docker network inspect`). |
 | `POLVO_NET_GATEWAY` | `172.30.44.1` | Its gateway: every request through a published port comes from it. |
 | `POLVO_TRUSTED_PROXY` | `POLVO_NET_GATEWAY` | The API's trusted proxies. The API refuses loopback in the container, `192.168.65.1` and anything wider than /24. |
 | `POLVO_MEMORY` | `6g` | The container's memory cap (`/tmp`, 2 GB of tmpfs, counts against it). |
 | `POLVO_CPUS` | `0` (no cap) | A CPU cap, like `2`. |
 | `POLVO_CONFIG_DIR` | `.` | Folder of `polvo.env`, `postgres.env` and `test-postgres.env`. |
-| `POLVO_DATA_VOLUME` | `polvo_data` | Volume mounted at `/var/lib/polvo`. |
-| `POLVO_HARNESS_VOLUME` | `polvo_harness` | Volume mounted at `/opt/polvo-harness`, so installed CLIs survive recreation. |
+| `POLVO_DATA_VOLUME` | `polvo_data` | Volume mounted at `/var/lib/polvo`. Not used with `compose.sandcrab.yaml`. |
+| `POLVO_HARNESS_VOLUME` | `polvo_harness` | Volume mounted at `/opt/polvo-harness`, so installed CLIs survive recreation. Not used with `compose.sandcrab.yaml`. |
+| `POLVO_ISOLATION` | `users` | Read only with `compose.sandcrab.yaml`: `users` or `sandcrab` ([Same path for Sandcrab](#same-path-for-sandcrab)). |
 | `POLVO_PG_VOLUME` | `polvo_pgdata` | The live database's volume (an older install's existing one has this name). |
 | `POLVO_PG_IMAGE` | `pgvector/pgvector:0.8.0-pg17` | Image of `db` and `test-db`. |
 | `POLVO_INSTALL_ID` | empty | The install's id (32 hex, written by `install.sh`): the value of the label `org.polvera.polvo.install` on every container and the network. Volumes get it from `install.sh`. Empty when you run compose by hand. |
 
 Fixed in `compose.yaml`, whatever `polvo.env` says: `POLVO_DATA_DIR`, `POLVO_WEB_DIST`,
-`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`, `POLVO_ISOLATION=users`.
+`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`, `POLVO_VOICE_PORT=4440`, `POLVO_ISOLATION=users` (with
+`compose.sandcrab.yaml`, `users` or `sandcrab` from `.env`).
 `POLVO_WORKSPACE` is set only by the entrypoint. `POLVO_ISOLATION=none`, the explicit unsafe option
 (design 14, amendment 2), exists only for the by-hand host path with `POLVO_UNSAFE_NO_ISOLATION=1`;
 the API refuses it inside the container, with or without that flag.
@@ -679,8 +905,13 @@ deploy/workspace/install.sh --dry-run    # every action printed, nothing changed
 deploy/workspace/install.sh              # asks before anything that changes your machine
 ```
 
-Run it as yourself, not as root or with `sudo` (refused unless `--allow-root`): it installs into
-your HOME and asks for `sudo` itself only to install Docker on Linux, after your yes.
+Run it as yourself, not as root or with `sudo`: it installs into your HOME and asks for `sudo`
+itself only to install Docker on Linux, after your yes. On macOS root is refused unless
+`--allow-root`. On Linux, root (`sudo bash install.sh`, or `curl … | sudo bash`) is a different
+install: polvo as the server's service, in `/opt/polvo`, with its data in host folders and the
+option of a Sandcrab sandbox per agent run ([On a server](#on-a-server-root-on-linux); the guide
+for it is [docs/install.md](../../docs/install.md)). An install as yourself on Linux says so in
+one line.
 
 Where the files come from, said on the `files` step of every run: the clone only when the script
 you run is that clone's own `deploy/workspace/install.sh`; else, on a re-run, the source the install
@@ -694,8 +925,9 @@ From a release, the script fetches its files from `POLVO_RELEASE_BASE_URL` (defa
 `https://github.com/polvera-org/polvo-bot/releases/download`) + `/v<version>/` (see
 [Releases](#releases)), and checks them before anything is installed:
 
-1. a release's own `install.sh` checks the eight other files against the sums built into it, and
-   pins the image by the digest built into it. For another version (`polvo upgrade <version>`,
+1. a release's own `install.sh` checks every other file it fetches (the eleven other files of an
+   install, and on a server the four Sandcrab files too) against the sums built into it, and pins
+   the image by the digest built into it. For another version (`polvo upgrade <version>`,
    `--version`), the files are checked against the sums built into that release's `install.sh`.
    Those come from the same place as the files, so they catch files swapped without their
    `install.sh`, not a release replaced whole: only the signature (3) does that;
@@ -704,17 +936,13 @@ From a release, the script fetches its files from `POLVO_RELEASE_BASE_URL` (defa
 3. with the GitHub CLI (`gh`) installed, the signature: `gh attestation verify SHA256SUMS
    --bundle SHA256SUMS.sigstore.json` must show it was made by `.github/workflows/image.yml` on
    the tag `v<version>`, on a GitHub-hosted runner. A failure stops the install
-   (`--allow-unverified` goes on with the checksums only). Without `gh` it says plainly that the
-   signature was **not** checked. Whether `gh` needs a login for a check with `--bundle` has not
-   been tried; if it asks, `gh auth login`.
+   (`--allow-unverified` goes on with the checksums only). Without `gh`, or with a `gh` older than
+   2.49 (no `attestation` command; Ubuntu 24.04's own package is 2.45), it says plainly that the
+   signature was **not** checked. The check with `--bundle` needs no `gh` login (tried with gh
+   2.83 in the rc.1 live QA).
 
 A release install with no image digest (neither built in, nor `--digest`, nor in `.env` for that
 version) is refused: a tag alone can be moved. `--allow-unpinned` installs by tag anyway.
-
-**No release is published yet**, so this path fails with a message that says so; install from a
-clone until then. The image itself is not published either (see
-[Published images](#published-images)): the install stops at the image step with "could not
-pull" until it is.
 
 ### What it does, in order
 
@@ -726,9 +954,15 @@ pull" until it is.
    or a standalone `docker-compose`; `podman-compose` is refused). OrbStack, Rancher, Podman, Lima,
    snap Docker and rootless runtimes get a warning; rootless on Linux also needs 62100 ids in
    `/etc/subuid`. Installed but not running: it says how to start it and stops (exit 3), or waits
-   when you say so (`--wait-runtime`). It never starts or stops a runtime it did not install.
+   when you say so (`--wait-runtime`). Running, but its socket refuses you (Linux, not in the
+   `docker` group): it says that and how to get access, and stops (exit 3) without waiting. It
+   never starts or stops a runtime it did not install.
 3. **No runtime at all.** It explains the choices and installs one only after your yes, typed at
-   the prompt or given as `--install-runtime=<choice>`; `--yes` alone never installs a runtime.
+   the prompt (Enter takes the suggested one, which the prompt names; a terminal closed without
+   an answer is `none`) or given as `--install-runtime=<choice>`; `--yes` alone never installs a
+   runtime. On Linux, get-docker then asks once more before it runs Docker's script with sudo. On
+   macOS that answer is the only question: Enter at `(Enter: colima)` runs the `brew install`
+   below at once.
    - macOS, `colima`: `brew install colima docker docker-compose`, then
      `colima start polvo --activate=false --ssh-config=false --runtime docker --cpu <n> --memory <n>
      --disk 40` (half the Mac's CPUs and memory, 2-4 CPUs, 4-8 GB). A profile of its own; your
@@ -770,11 +1004,13 @@ pull" until it is.
    on the install's disk.
 6. **Install dir** (`--dir`, default `~/.polvo`, or `POLVO_HOME`): mode 0700. A non-empty folder
    that is not a polvo install is refused.
-7. **Files**: `compose.yaml`, `compose.postgres.yaml`, `seccomp.json`, the three `*.example`
-   templates, `install.sh`, `backup.sh`, `restore.sh` and `bin/polvo`, from the clone or the
-   release.
-8. **Ports**: 4420 and 4430 on 127.0.0.1 (`--port`, `--pages-port`). A port something else
-   listens on is left alone; the next free one is offered (taken with `--yes`). The stack's
+7. **Files**: `compose.yaml`, `compose.postgres.yaml`, `compose.sandcrab.yaml`,
+   `compose.voice.yaml`, `seccomp.json`, the three `*.example` templates, `install.sh`,
+   `backup.sh`, `restore.sh` and `bin/polvo` (`SHIPPED_FILES` in `install.sh`), from the clone or
+   the release. A file that is already the same is not written again.
+8. **Ports**: 4420 and 4430 on 127.0.0.1 (`--port`, `--pages-port`), and 4440 for the voice
+   listener (`POLVO_HOST_VOICE_PORT` in `.env`) only when polvo.env sets `POLVO_VOICE_URL`. A port
+   something else listens on is left alone; the next free one is offered (taken with `--yes`). The stack's
    network: 172.30.44.0/24, or the next free 172.30.50-59.0/24 when another Docker network has it
    (`--subnet`). A host route that overlaps it (a VPN, a LAN; `ip route` on Linux, `netstat -rn`
    on a Mac) gets a warning.
@@ -820,15 +1056,72 @@ removes anything refuses. Compose settings exported in your shell (`COMPOSE_PROJ
 and every variable of [Settings Compose reads](#settings-compose-reads)) are ignored by `polvo`:
 `.env` in the install dir is its only source.
 
+### On a server (root on Linux)
+
+As root on Linux, `install.sh` installs polvo as the server's service. The guide for the person
+installing it (the questions, the proxy or Tailscale, the claim, the sandbox, troubleshooting) is
+[docs/install.md](../../docs/install.md); this is what differs from the steps above.
+
+- **Fixed paths.** The install is `/opt/polvo` (`--dir` is refused), the command is linked as
+  `/usr/local/bin/polvo` (left alone, with a warning, when something else is there), and the data
+  is in the host folders `/var/lib/polvo` and `/opt/polvo-harness`: `.env` gets
+  `COMPOSE_FILE=compose.yaml:compose.sandcrab.yaml`, `POLVO_LAYOUT=host-folders` and
+  `POLVO_ISOLATION=users` ([Same path for Sandcrab](#same-path-for-sandcrab)). No volume is made.
+  The folders are made root 0755 before the first start, and the entrypoint gives them to polvo.
+  A non-empty one that no install here recorded stops it (exit 6), as does a non-empty
+  `/opt/polvo` that is not a polvo install, or an install there without
+  `POLVO_LAYOUT=host-folders`; all before any question or change. SQLite only: `--postgres` is refused.
+- **Before anything changes**, it reads: the host's memory (`/proc/meminfo`) for `POLVO_MEMORY`
+  and `POLVO_MAX_RUNS`, the free disk on Docker's root and on `/var/lib` (under 5 GB stops it,
+  under 20 GB warns), whether `github.com` (a release install only) and `ghcr.io` answer over
+  HTTPS, and the ports.
+- **Three questions** (`--public-url`, `--pages-url`, `--sandbox`), then one summary and
+  `Go ahead? [Y/n]`. The addresses go into `polvo.env` as `POLVO_PUBLIC_URL` and
+  `POLVO_PAGES_URL`; polvo itself still listens on `127.0.0.1` only. With no terminal every
+  default and the flags are taken (`--yes` does the same on a terminal); Docker is still installed
+  only with `--install-runtime=get-docker`, and then run as root, with no `sudo`, and the install
+  carries on.
+- **The sandbox** is offered when `polvo sandbox check` says yes (run from the release's own
+  `polvo`, fetched to a temp folder and checked against the sums in `install.sh`) and this
+  `install.sh` has the release's pins (a clone's has none). The default is yes, or no under
+  3.5 GiB of memory (a server sold as 4 GB reports about 3.8 GiB, so it gets yes). Chosen, it is
+  turned on after the wall check with `polvo sandbox on --yes`, and `POLVO_MAX_RUNS` is sized so
+  `POLVO_MEMORY` plus 2 GB a run fits in memory (1 to 4); `.env` records the value written as
+  `POLVO_MAX_RUNS_AUTO`, so `polvo sandbox on|off` may size it again (never a value set by hand;
+  `on` warns in one line when the value it keeps is above the formula's).
+  When it fails and polvo falls back (`polvo sandbox on` exit 10 or 11), polvo runs on `users`; the
+  run warns and exits 0, or exits 7 when `--sandbox yes` asked for it by name, unless you answer `y`
+  or `yes` to `Continue without the sandbox? [y/N]` on a terminal (asked only without `--yes`; Enter or no
+  answer means no, and `--yes` never answers it). Any other exit of `polvo sandbox on` means `users` failed too: the install fails
+  (exit 5 when its isolation check failed, else 1) and prints no final block; polvo's own lines
+  say whether the stack was stopped. A re-run with `--sandbox no` fails the same way when `polvo
+  sandbox off` does (5 passed through, else 1). `--sandbox yes` on a host
+  that cannot run it is refused before any change (exit 1).
+- **Web Push keys**: when `POLVO_PUBLIC_URL` is `https://`, made once by the image (`polvo.mjs
+  vapid-keys` in a container with no network) into `polvo.env`, never printed.
+- **The end** prints the URL, the pages address, the isolation, a warning while polvo is not
+  claimed, the claim URL, the setup code (only when stdout and stderr are both a terminal, so it
+  never lands in a kept log) and the next steps. A repair on `users` where `polvo sandbox check`
+  says yes adds one line: `The sandbox is off, and this server supports it: sudo polvo sandbox on`.
+  A second run of an older version is refused, release candidates included (`0.2.0-rc.1` <
+  `0.2.0-rc.2` < `0.2.0`, polvo's own order). The text, word
+  for word: [docs/install.md, "When it ends"](../../docs/install.md#when-it-ends).
+
+The flags `--public-url`, `--pages-url` and `--sandbox` are refused (exit 2) in an install as
+yourself. `POLVO_SERVER_ROOT`, counted only with `POLVO_INSTALL_TEST=1`, puts every server path
+under a test folder.
+
 ### Flags
 
 | Flag | What |
 | --- | --- |
-| `--dir <path>` | Install dir (default `~/.polvo`). |
+| `--dir <path>` | Install dir (default `~/.polvo`). Refused on a server, which is `/opt/polvo`. |
 | `--version <v>`, `--digest sha256:<hex>`, `--image <name>` | What to run. Default: the clone's `API_VERSION`, or the release's. |
 | `--project <name>` | Compose project, and the volume prefix (default `polvo-ws`). A second install on one runtime needs its own, plus its own ports and `--subnet`. A project or volume of that name that this install did not create is refused (exit 6). |
 | `--port`, `--pages-port`, `--subnet` | See step 8. |
-| `--postgres` | A new install on Postgres (`compose.postgres.yaml`, `postgres.env`, the volume `<project>_pgdata`) instead of SQLite in the data volume. An existing install keeps its database; on a SQLite one the flag is refused. |
+| `--postgres` | A new install on Postgres (`compose.postgres.yaml`, `postgres.env`, the volume `<project>_pgdata`) instead of SQLite in the data volume. An existing install keeps its database; on a SQLite one the flag is refused. Refused on a server. |
+| `--public-url <url>`, `--pages-url <url>` | A server only: the addresses polvo is reached at ([On a server](#on-a-server-root-on-linux)). `localhost` (the default), a name (served as `https://`) or `https://<name>[:port]`; `http://` only for `localhost` and `127.0.0.1`. The pages address must be another origin. |
+| `--sandbox yes\|no` | A server only: each agent run in a Sandcrab sandbox of its own. `yes` where the host cannot run it is refused before any change (exit 1). |
 | `--install-runtime=colima\|docker-desktop\|get-docker\|none` | Your consent to install that runtime when none is there. |
 | `--wait-runtime[=<secs>]` | Wait for an installed runtime to start (default 300 s). |
 | `--source <clone dir>\|release` | Where the files come from (default: see [Install](#install)). Files from a clone get none of the release checks. |
@@ -840,17 +1133,34 @@ and every variable of [Settings Compose reads](#settings-compose-reads)) are ign
 | `--delete-orphan-volumes` | With `--project`: delete the volumes a removed install left behind. See [Uninstall](#uninstall). |
 | `--allow-unpinned` | A release install with no image digest (by tag only). |
 | `--allow-unverified` | A release install although `gh` could not verify its signature. |
-| `--allow-root` | Run as root anyway (refused by default). |
+| `--allow-root` | macOS: run as root anyway (refused by default). On Linux, root is the server install. |
 
-Exit codes: 0 done; 1 failed; 2 bad usage (also: run as root, or an install dir of another user);
-3 no usable runtime (none, declined or not running); 4 a runtime was installed and needs a step of
-yours, then a re-run; 5 the isolation check failed (the stack was stopped, or the message says to
-stop it); 6 the Compose project or a volume of that name exists and is not this install's (choose
-`--project`).
+Exit codes: 0 done; 1 failed; 2 bad usage (also: root on macOS, an install dir of another user,
+or a server flag in an install as yourself); 3 no usable runtime (none, declined or not running);
+4 a runtime was installed and needs a step of yours, then a re-run; 5 the isolation check failed
+(the stack was stopped, or the message says to stop it); 6 the Compose project or a volume of that
+name exists and is not this install's (choose `--project`), or, on a server, a data folder or an
+install in `/opt/polvo` that is not this server install's; 7 (a server) polvo is installed and
+runs on `users` although `--sandbox yes` asked for the sandbox, which could not be turned on.
+
+Where the files come from, for mirrors: `POLVO_RELEASE_BASE_URL` (a release's files, above),
+`POLVO_RELEASE_LATEST_URL` (where `polvo upgrade` with no version reads the newest release's
+`install.sh`; default `https://github.com/polvera-org/polvo-bot/releases/latest/download`),
+`POLVO_RELEASE_LIST_URL` (the list of releases that call reads instead on a pre-release install;
+default `https://api.github.com/repos/polvera-org/polvo-bot/releases?per_page=100`; with
+`POLVO_RELEASE_LATEST_URL` set and this one not, the latest one is read on a pre-release too) and
+`POLVO_SANDCRAB_BASE_URL` (where `polvo sandbox on` downloads Sandcrab's archive; default
+`https://github.com/polvera-org/sandcrab/releases/download`). The file checks do not change with
+them: the sums built into `install.sh`, the signature, the Sandcrab archive's pinned sha256. The
+image digest `polvo upgrade` pins is the one in the `install.sh` it read from
+`POLVO_RELEASE_LATEST_URL`, so point that only at a mirror you trust.
 
 Test hooks: `POLVO_TTY` (a file of answers instead of the terminal) counts only with
 `POLVO_INSTALL_TEST=1`, so a file can never stand in for your yes; `POLVO_NONINTERACTIVE=1` turns
-every question off (as with no terminal). `polvo` honours both the same way.
+every question off (as with no terminal). `polvo` honours both the same way. Also only with
+`POLVO_INSTALL_TEST=1`: `POLVO_SERVER_ROOT` (install.sh) and `POLVO_SANDBOX_ROOT` (polvo) put the
+host paths under a test folder, and `POLVO_SANDCRAB_WAIT` shortens polvo's wait for the Sandcrab
+socket.
 
 ### Run it again: repair
 
@@ -858,16 +1168,26 @@ Running the installer again on an install of the same version is a repair: the f
 missing volumes are created, settings you changed in `.env` stay, the secrets are never rewritten,
 and the stack is started. With another `--version` it hands over to `polvo upgrade`.
 
+On a server, a second run shows what is installed and asks once: `Repair? [Y/n]` for the same
+version; `Go ahead? [Y/n]` after listing what `--public-url`, `--pages-url` or `--sandbox` change
+(a changed address restarts polvo; `--sandbox yes|no` runs `polvo sandbox on|off`); `Upgrade <old>
+-> <new>? [Y/n]` for a newer release's `install.sh`, which then runs `polvo upgrade`, and refuses
+the three flags on that run. An older release's `install.sh` is refused. A run cut short before
+its settings were written starts over as a new install; one cut short after them is a repair, and
+a sandbox that was chosen but not yet turned on stays off (`polvo sandbox on`).
+
 ## The polvo command
 
 `<install dir>/bin/polvo`. It finds its install dir from where it is (or `POLVO_HOME`), and runs
-only as the user who owns that dir. It acts only on what carries this install's id: when the
+only as the user who owns that dir: on a server that is root, so `sudo polvo …` (the link
+`/usr/local/bin/polvo` is followed). It acts only on what carries this install's id: when the
 project holds a container or network without it, `start`, `stop`, `restart`, `upgrade`,
 `rollback`, `restore` and `uninstall` refuse and change nothing. A start that fails because the
 API's boot self-test of the walls failed stops the stack and exits 5.
 
 One command that changes the stack runs at a time on an install: `start`, `stop`, `restart`,
-`upgrade`, `rollback`, `restore`, `uninstall` and an `install.sh` run (not `--dry-run`) take
+`upgrade`, `rollback`, `restore`, `uninstall`, `sandbox on|off|repin` and an `install.sh` run
+(not `--dry-run`) take
 `<install dir>/.polvo.lock`, and a second one stops with the pid of the first (exit 1). What one
 of them runs itself (the `polvo start` of `install.sh`, the `install.sh` of `polvo upgrade`)
 shares its lock. A lock whose pid no longer runs (after a `kill -9` or a crash) is taken over with
@@ -883,8 +1203,9 @@ a warning; one with no pid in it is refused, with the `rm -r` to remove it.
 | `polvo verify` | The isolation self-test, line by line ([Check the walls](#check-the-walls)). |
 | `polvo doctor` | OS, runtime and endpoint, engine and Compose versions, image, ports, the database (SQLite or Postgres) and its volumes, free disk, the secret files' modes (never their content), health and the self-test. |
 | `polvo pull` | The pinned image (and Postgres) when missing. |
-| `polvo upgrade [version] [--digest sha256:…] [--no-backup] [--allow-unpinned]` | See [Upgrade](#upgrade). |
-| `polvo rollback` | Back to the version before the last upgrade, then `/health` and `polvo verify` (a failure stops the stack, exit 5). Migrations are not undone; `polvo.env` stays as it is now. |
+| `polvo upgrade [version] [--digest sha256:…] [--no-backup] [--allow-unpinned]` | See [Upgrade](#upgrade). With no version: the newest published release (a release install), or the clone's version. |
+| `polvo rollback` | Back to the version before the last upgrade, then `/health` and `polvo verify` (a failure stops the stack, exit 5). Migrations are not undone; `polvo.env` stays as it is now, and so do `POLVO_ISOLATION` and `POLVO_MAX_RUNS_AUTO` in `.env`: a sandbox turned on or off since the upgrade stays so. With the sandbox on, the previous template is pinned again; Sandcrab itself is never downgraded. |
+| `polvo sandbox check\|on [--yes]\|off\|repin\|status` | A server install only (root, Linux, host folders): each agent run in a Sandcrab sandbox of its own. `check` exits 0, or 10 with the one sentence why not; `on` installs Sandcrab at this release's pin (archive by sha256, template image by digest), starts `sandcrab-server`, switches `POLVO_ISOLATION=sandcrab`, restarts and verifies, and on a failure goes back to `users` (exit 11), restarted and verified there: when polvo does not start again on `users` it stops the stack and exits 1, and when its wall check fails there it stops the stack and exits 5; `off` goes back to `users`, restarts and verifies, and leaves the service installed; `on`, `off` and a fallback size `POLVO_MAX_RUNS` in `polvo.env` again for the isolation, by the installer's formula, only while it is the value `POLVO_MAX_RUNS_AUTO` in `.env` records (a value set by hand, or the app's default of 4 when unset, is kept, and `on` warns in one line when it is above the formula's); `repin` brings Sandcrab and the template to this release's pins (nothing when off); `status` prints `state=on\|off supported=yes\|no sandcrab=<version\|none> template=<digest\|none>`. The steps are [deploy/sandcrab](../sandcrab/README.md)'s; what is installed is recorded in `.env` (`POLVO_SANDCRAB_*`, `POLVO_SANDBOX_*`). |
 | `polvo backup [file] [--include-secrets]` | See [Backup and restore](#backup-and-restore). |
 | `polvo restore <file> [--force] [--yes]` | The same; ends with `polvo verify`. |
 | `polvo uninstall [--delete-data] [--yes]` | See [Uninstall](#uninstall). |
@@ -892,25 +1213,46 @@ a warning; one with no pid in it is refused, with the `rm -r` to remove it.
 ## Upgrade
 
 ```sh
-polvo upgrade <version> --digest sha256:<digest>   # both from the release notes
+polvo upgrade                                      # the newest published release
+polvo upgrade <version> --digest sha256:<digest>   # a given one; both from the release notes
 ```
+
+With no version, on a release install, it reads the newest published release's `install.sh`
+(`<POLVO_RELEASE_LATEST_URL>/install.sh`, GitHub's `latest` redirect, not the API: no rate
+limit), takes its `DEFAULT_VERSION` and `DEFAULT_DIGEST` without running it, and upgrades only
+when that version is newer (`1.2.10` after `1.2.9`, `1.2.3` after `1.2.3-rc.2`); one without a
+digest is refused. When none is published, or the machine is offline, it says so and changes
+nothing. GitHub's `latest` never names a pre-release, so on an install of one (`0.1.0-rc.1`) it
+reads GitHub's list of releases instead (`POLVO_RELEASE_LIST_URL`, the API), takes the newest tag,
+pre-releases included, and reads that release's own `install.sh`
+(`<POLVO_RELEASE_BASE_URL>/v<version>/install.sh`) the same way; when nothing newer is published
+it says so and exits 0. `polvo upgrade <the installed version>` without `--digest` does nothing;
+to repair an install, run its install command again.
 
 In order: a backup (no secrets) into `<install dir>/backups/pre-upgrade-<old>-to-<new>-<time>.tar`
 (on Postgres, when the database is not running it is started for that; when it does not start,
 the upgrade is refused and nothing changes; `--no-backup` is the explicit way past that, and says
 so; on SQLite a stopped stack is backed up through a one-off container); a copy of
-`.env`, `polvo.env`, the compose and seccomp files and the scripts into `<install dir>/rollback/`;
+`.env`, `polvo.env`, the compose and seccomp files, the scripts and the Sandcrab files of
+`sandcrab/` into `<install dir>/rollback/`;
 the new version's files and settings (through `install.sh --no-start`, so secrets are untouched);
-the new image pulled before anything stops; `up -d --wait`, `/health` and `polvo verify`. When the
+the new image pulled before anything stops; with the sandbox on (`POLVO_ISOLATION=sandcrab`),
+polvo stopped and Sandcrab and the template brought to the new release's pins (`polvo sandbox
+repin`'s steps; Sandcrab is never downgraded); `up -d --wait`, `/health` and `polvo verify`.
+When that re-pin fails, `.env` goes to `users`, the upgrade carries on and ends with exit 0 and the
+warning `The sandbox could not be re-pinned: <why>. Polvo runs with users isolation. Fix that and
+run: sudo polvo sandbox on`; check `polvo sandbox status` after an upgrade. When the
 pull fails nothing has stopped and `.env` is put back. When start, health or verify fails, the
-files from `rollback/` come back and the previous image starts again. Ctrl-C, a closed terminal or
+files from `rollback/` come back and the previous image starts again, then `/health` and `polvo
+verify` on it: a failed wall check stops the stack (exit 5), and a start that fails is handled as
+`polvo start`'s. Ctrl-C, a closed terminal or
 a kill after the snapshot puts the files and `.env` back too (if the new version had started, run
 `polvo start`). One command that changes the stack runs at a time on an install (see
 [The polvo command](#the-polvo-command)). The migrations the new version ran are not undone, and nothing checks that the previous version runs on the migrated schema; the backup
 taken first is the way back for the database (`polvo restore --force`). `polvo rollback` does the
 switch by hand and keeps today's `polvo.env`. On an install from a clone, `polvo upgrade` with no
-version takes the clone's. On a release install, give the digest from the release notes; without
-one the upgrade is refused unless `--allow-unpinned`.
+version takes the clone's. On a release install with a version, give the digest from the release
+notes; without one the upgrade is refused unless `--allow-unpinned`.
 
 ## Backup and restore
 
@@ -923,7 +1265,7 @@ polvo restore ~/polvo-backup.tar --force       # onto one in use; a backup of it
 
 The archive is one file, mode 0600, made by `backup.sh --volume`: the database, the
 data volume (GNU tar with numeric owners, ACLs and xattrs, run in a throwaway `pgvector/pgvector`
-container and streamed out, so it works the same on every runtime; `runs/` and `tmp/` left out, and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
+container and streamed out, so it works the same on every runtime; `runs/`, `tmp/` and a leftover `db-restore-copy.*/` left out, and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
 `.cargo/registry`, `.cargo/git`, `go` and `tool-cache`, which are reinstallable), and a manifest
 (`database=sqlite|postgres` among its lines). The harness volume is not in it: the CLIs are
 installed again from the plugin's page.
@@ -981,8 +1323,11 @@ the lock, says 0 for no database and fails on anything else); prints the plan, i
 saved logins will be readable; asks you to type `restore` (`--yes` skips that, for scripts); stops
 `workspace` and `test-db`; then the database:
 
-- **SQLite**: unpacks `sqlite.tar` into the volume's `tmp/` and runs `polvo db-restore` in a
-  one-off container of the workspace image. It takes the database's lock (so the API must be
+- **SQLite**: unpacks `sqlite.tar` into a new folder `db-restore-copy.<time>.<pid>/` at the
+  volume's top (not `tmp/`, which the entrypoint of a one-off container removes) and runs
+  `polvo db-restore` in a one-off container of the workspace image. The copy is made `0700`,
+  none of it the group's or others' (an archive packed by hand may say `0755`), and is removed
+  after, whether that worked or not, and on an interrupt. It takes the database's lock (so the API must be
   stopped), refuses a file of a newer schema than this polvo's or one its manifest does not
   describe, copies and checks every file (`integrity_check`) into a new folder beside `db/`, then
   moves `db/` aside to `db.before-restore-<time>/` (kept; the command to remove it is printed)
@@ -1007,6 +1352,17 @@ they do not make a stranger's archive safe.
 polvo uninstall                    # or: install.sh --uninstall
 polvo uninstall --delete-data      # asks you to type "delete"; --yes skips that
 ```
+
+On a server: `sudo bash /opt/polvo/install.sh --uninstall` also removes the link
+`/usr/local/bin/polvo`, only when it points to `/opt/polvo/bin/polvo`; `sudo polvo uninstall`
+leaves it. When polvo installed Sandcrab (`POLVO_SANDCRAB_OWNED=1` in `.env`), the uninstall
+stops and removes `sandcrab-server` and every Sandcrab file ([deploy/sandcrab,
+"Uninstall"](../sandcrab/README.md#uninstall-the-way-back)) and sets `POLVO_ISOLATION=users`; a
+Sandcrab it did not install is left alone; the template image stays in Docker. The data is in the
+host folders `/var/lib/polvo` and `/opt/polvo-harness`, which polvo never deletes, and there is no
+data volume: it asks nothing about deleting data (`--delete-data` deletes nothing there) and prints
+what to remove by hand, `sudo rm -rf /var/lib/polvo /opt/polvo-harness; sudo rm
+/usr/local/bin/polvo`. Backups are in `/opt/polvo/backups/`, inside the install dir.
 
 The containers and the network go; the volumes and the install dir stay. It first checks that
 every container and network of the project carries this install's id, and refuses otherwise. With
@@ -1058,6 +1414,22 @@ out of the data archive, db-user-count, db-restore and a failed one, a backup of
 database, a stray name in `sqlite.tar`), `--postgres` (and refused on a SQLite install), upgrade (a failed pull, an interrupt, the database down, `--no-backup`, a failed
 wall check), rollback, the lock (held by a live pid for every command that takes it, and a stale
 one taken over), uninstall.
+The server install, the same way (`S5` in that file): no terminal (every default, no setup code
+printed), the wizard on a terminal and the final block word for word, `localhost` and its tunnel,
+a host that cannot run the sandbox (and `--sandbox yes` refused there), the memory default, a
+sandbox that cannot be turned on (a warning and exit 0; exit 7 when asked for by name, `--yes`
+and Enter included, unless a `y` or `yes` on a terminal), `users` failing too after that (exit 1 or 5, no final
+block), the setup code with the output redirected, Docker installed as root, a repair (and its one
+line when the sandbox is off), a changed flag on a second run, an upgrade, an older release
+(release candidates in order) and a non-server install in `/opt/polvo` refused, the Sandcrab files against the
+built-in sums, `--json`, the link on uninstall, an install from a clone, and S4's `polvo sandbox
+on` on an install made by `install.sh`. `polvo sandbox` and the upgrade's re-pin
+(`node --test scripts/workspace-sandbox.test.mjs`), with stubs for systemctl, Docker and the
+Sandcrab binary: check on each kind of unsupported host, on (a second time, a repair, every step
+that fails, the question, a fallback whose restart or wall check on `users` fails), off, status,
+repin, the run limit on and off (and one set by hand), the newest-release upgrade, an upgrade and
+rollback with a new template or a new Sandcrab pin, a rollback that keeps the isolation of now, a
+re-pin that fails, and the uninstall (no question about volumes on host folders).
 Not covered: an upgrade whose new version fails health (same path as a failed wall check, but the
 stub would wait 180 s).
 
@@ -1065,4 +1437,6 @@ For real, on Docker Desktop for Mac, before the review fixes: `--dry-run` (no ch
 the disk), and one install from a clone into a throwaway dir, which stopped at the image step (not
 published) and was then uninstalled. None of the review fixes has run against a real runtime yet. Not tried yet: a fresh Mac with Colima or Docker Desktop installed by
 the script, a Linux machine (get.docker.com, rootless, Podman), a whole install with a published
-image, and a real backup and restore.
+image, and a real backup and restore. The server install and `polvo sandbox` have run against stubs
+only: not yet on a real server, with a real Sandcrab archive, the published template image or a
+real `systemctl`.

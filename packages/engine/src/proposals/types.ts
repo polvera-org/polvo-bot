@@ -102,6 +102,17 @@ export const MERGED_UNKNOWN_NOTE =
 export const REMOTE_MOVED_NOTE =
   "New commits landed on its branch on GitHub (a fix merged into it). Sync with GitHub so this chat has them, then the next update goes out on top of them.";
 export const BLOCKED_NOTE = "The pull request under it will not land.";
+/**
+ * What the chat is told when a proposal the host approved (the folder's "Open pull requests
+ * without asking") went out: the pull request's number, else its branch.
+ */
+export const unaskedOpenedNote = (number: number | null, remoteBranch: string): string =>
+  number !== null
+    ? `Opened pull request #${number} without asking, as this folder's settings allow.`
+    : `Opened a pull request for ${remoteBranch} without asking, as this folder's settings allow.`;
+/** The same, when only the branch went out (no token to open the pull request with). */
+export const unaskedPushedNote = (remoteBranch: string): string =>
+  `Pushed ${remoteBranch} without asking, as this folder's settings allow. Open the pull request from the link.`;
 export const INTERRUPTED = "A restart interrupted the push. Retry it.";
 
 // --- types --------------------------------------------------------------------------------------
@@ -117,6 +128,12 @@ export type ProposalActor =
       agentId: string;
       /** The run's lease of its own copy: unsaved work there is committed under it. */
       lease?: Release;
+      /**
+       * The run works without asking (its scope's `autonomous`, the engine's one gate for "Work
+       * without asking"). With the folder's "Open pull requests without asking" on, its proposal
+       * is approved by the host (`unaskedAllowed`).
+       */
+      autonomous?: boolean;
     };
 
 export interface ProposeInput {
@@ -219,7 +236,7 @@ export interface ProposalChange {
 
 export type AuditActor = { kind: "owner" | "agent" | "system"; ref?: string | null };
 
-/** What the service needs from the session actions (they create it). */
+/** What the service needs from the session actions (`createProposalExtension` passes them). */
 export interface ProposalSessionOps {
   load(
     space: SpaceRef,
@@ -251,8 +268,6 @@ export interface ProposalSessionOps {
     ref: CheckoutRef,
     o: { slug: string; tipSha: string; pushedBefore: boolean },
   ): Promise<string>;
-  /** Throws `merged_into_lead` for a stacked child its lead merged. */
-  refuseOnMergedChild(space: SpaceRef, session: Session): Promise<void>;
   /**
    * `base..tip` of a folder's mirror, patches redacted (the checkout's `.env` values too, when
    * `checkoutPath` is given) and size-capped: a proposal's "View changes".

@@ -13,7 +13,6 @@ import {
   refusalWords,
   workBranch,
   workPushed,
-  workSummary,
 } from "../src/lib/work";
 import { createMockServer, type MockServer } from "../src/mock";
 import { spaceEgress, type RunEgressRow } from "../src/mock/domains/work";
@@ -27,8 +26,8 @@ import { user } from "./chat-helpers";
 import { renderApp, startMockServer } from "./helpers";
 
 /*
- * The agent's computer in the web (agent-computer design 8.5, 10): the read-only Work strip above
- * a chat's message box, a run's Network section and Settings › Security, on the mock
+ * The agent's computer in the web (agent-computer design 8.5, 10): the read-only rows of a chat's
+ * work on GitHub (in its Changes sheet), a run's Network section and Settings › Security, on the mock
  * (`mock/domains/work.ts`, fixtures in `mock/fixtures/work.ts`).
  */
 
@@ -83,10 +82,7 @@ describe("work words", () => {
     );
   });
 
-  it("sums the strip and the network up", () => {
-    expect(workSummary([{ unpushed: 1, pr: pr() }, { unpushed: 0, pr: null }])).toBe(
-      "Work: 2 branches · 1 pull request open · 1 not pushed yet",
-    );
+  it("sums the network up", () => {
     const h = (host: string, allowed: boolean) => ({ host, allowed });
     expect(networkSummary([h("github.com", true), h("github.com", true), h("a.io", true)])).toBe(
       "Reached 2 hosts",
@@ -153,15 +149,23 @@ describe("the mock's network log", () => {
   });
 });
 
-describe("the Work strip", () => {
+/** The chat's work on GitHub: in the Changes sheet, which the line under the message box opens. */
+async function openWork() {
+  const u = user();
+  renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
+  await u.click(await screen.findByTestId("status-open", {}, { timeout: 3000 }));
+  const work = await screen.findByTestId("work-rows", {}, { timeout: 3000 });
+  return { u, work };
+}
+
+describe("the chat's work on GitHub, in the Changes sheet", () => {
   it("lists the chat's branch, then its helpers', read-only", async () => {
-    const u = user();
-    renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
-    const strip = await screen.findByTestId("work-strip", {}, { timeout: 3000 });
-    const summary = within(strip).getByRole("button", { expanded: false });
-    expect(summary).toHaveTextContent("Work: 3 branches · 2 pull requests open · 1 not pushed yet");
-    await u.click(summary);
-    const rows = within(strip).getAllByTestId("work-row");
+    const { work } = await openWork();
+    // No strip above the message box: the rows are in the sheet, under a small heading.
+    expect(screen.queryByTestId("work-strip")).toBeNull();
+    expect(work.closest('[role="dialog"]')).toHaveAccessibleName("Changes");
+    expect(within(work).getByRole("heading", { name: "On GitHub" })).toBeInTheDocument();
+    const rows = within(work).getAllByTestId("work-row");
     expect(rows).toHaveLength(3);
     const rowWith = (text: string) => rows.find((r) => r.textContent?.includes(text))!;
     // The chat's own row first; its helpers' after it.
@@ -191,19 +195,15 @@ describe("the Work strip", () => {
 
     // Nothing to approve: the only buttons look, they change nothing.
     expect(
-      within(strip)
+      within(work)
         .getAllByRole("button")
-        .map((b) => b.textContent)
-        .filter((t) => t !== summary.textContent),
+        .map((b) => b.textContent),
     ).toEqual(["View changes", "View changes", "View changes"]);
   });
 
   it("opens the folder's changes from a row", async () => {
-    const u = user();
-    renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
-    const strip = await screen.findByTestId("work-strip", {}, { timeout: 3000 });
-    await u.click(within(strip).getByRole("button", { expanded: false }));
-    const own = within(strip).getAllByTestId("work-row")[0]!;
+    const { u, work } = await openWork();
+    const own = within(work).getAllByTestId("work-row")[0]!;
     await u.click(within(own).getByRole("button", { name: "View changes" }));
     const sheet = await screen.findByRole("dialog", { name: "Changes in polvo/chapter-4-sprint" });
     // Pushed: the branch base to tip, from the host's mirror.

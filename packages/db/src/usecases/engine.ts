@@ -4,10 +4,11 @@
  * the engine: it reaches these through callbacks that run inside the transaction, so a throw
  * from one rolls the transaction back.
  */
+import { ts } from "../codec.js";
 import type { SpaceRef } from "../db.js";
 import { getAgent } from "../repos/agents.js";
 import type { Agent } from "../repos/agents.js";
-import type { Session, Thread } from "../repos/conversation-rows.js";
+import type { Message, Run, Session, Thread } from "../repos/conversation-rows.js";
 import {
   createCredential,
   getCredential,
@@ -22,10 +23,14 @@ import type {
   CredentialPatch,
   CredentialSecret,
 } from "../repos/credentials.js";
+import { listSessionMessages } from "../repos/messages.js";
+import { listSessionRuns } from "../repos/runs.js";
 import {
   deleteSessionWorkspace,
   getSession,
   getSessionWorkspace,
+  listChildSessions,
+  listSessionTree,
   moveSessionWorkspaces,
   updateSession,
 } from "../repos/sessions.js";
@@ -34,6 +39,7 @@ import {
   countOpenChildrenOf,
   createThread,
   deleteChats,
+  deleteSessionTree,
   ensureCurrentSegment,
   getThread,
   listChatSessions,
@@ -42,11 +48,14 @@ import {
 } from "../repos/threads.js";
 import type { DeletedChats, SegmentStart } from "../repos/threads.js";
 import { getWorkspace } from "../repos/workspaces.js";
-import type { SessionChanges, ThreadOrigin } from "../types.js";
+import { BUSY_CHILD_STATES } from "../types.js";
+import type { ChildState, SessionChanges, ThreadOrigin } from "../types.js";
 import type { Workspace } from "../repos/workspaces.js";
 import { isUniqueViolation } from "../errors.js";
 import { PROPOSAL_LIVE_UQ } from "../repos/proposals.js";
-import { inSpaceTx } from "../scope.js";
+import { num, stamp } from "../repos/rows.js";
+import { inSpaceTx, onSpace } from "../scope.js";
+import { sql } from "../sql.js";
 
 // ── Credentials ────────────────────────────────────────────────────────────
 
@@ -217,6 +226,81 @@ export function deleteChatThread(
   });
 }
 
+// ── Calls ──────────────────────────────────────────────────────────────────
+
+/** What `deleteCallSession`'s guard sees before anything is deleted. */
+export interface CallDeleteFacts {
+  call: Session;
+  /** The call session first, then every session handed off from it, at any depth. */
+  sessions: Session[];
+  /** A queued or running run in any of them, or null. */
+  activeRunId: string | null;
+}
+
+/** What a deleted call left on disk to remove: its sessions' folders and its run ids. */
+export interface DeletedCall extends DeletedChats {
+  /** The call session and the sessions under it, as they were before the delete. */
+  sessions: Session[];
+}
+
+/**
+ * Deletes a voice call (a session of kind `call`) and the sessions handed off from it (their
+ * `root_session_id` names it), in one transaction (`deleteSessionTree`): the walk chat deletion
+ * does from a chat's segments, started from the call. `guard` runs first, on the facts read in
+ * the transaction; it throws to refuse, and then nothing is deleted. Null: no such call.
+ */
+export function deleteCallSession(
+  space: SpaceRef,
+  sessionId: string,
+  guard: (facts: CallDeleteFacts) => void,
+): Promise<DeletedCall | null> {
+  return inSpaceTx(space, async (db) => {
+    const sessions = await listSessionTree(db, sessionId);
+    const call = sessions[0];
+    if (!call || call.kind !== "call") return null;
+    guard({
+      call,
+      sessions,
+      activeRunId: await activeRunOfSessions(
+        db,
+        sessions.map((s) => s.id),
+      ),
+    });
+    const removed = await deleteSessionTree(db, sessions, `call:${call.id}`);
+    return { ...removed, sessions };
+  });
+}
+
+/** A session handed off from a call, with its latest run (null before its first run exists). */
+export interface CallChild {
+  session: Session;
+  run: Run | null;
+}
+
+/** One call: its session, its transcript and the work handed off from it. */
+export interface CallDetail {
+  session: Session;
+  /** The call's messages in transcript order. */
+  messages: Message[];
+  /** The sessions started from the call (`parent_session_id`), oldest first. */
+  children: CallChild[];
+}
+
+/** A call with its messages and its child sessions with their runs. Null: no such call. */
+export function readCallSession(space: SpaceRef, sessionId: string): Promise<CallDetail | null> {
+  return onSpace(space, async (db) => {
+    const session = await getSession(db, sessionId);
+    if (!session || session.kind !== "call") return null;
+    const messages = await listSessionMessages(db, session.id);
+    const children: CallChild[] = [];
+    for (const child of await listChildSessions(db, session.id)) {
+      const runs = await listSessionRuns(db, child.id);
+      children.push({ session: child, run: runs.at(-1) ?? null });
+    }
+    return { session, messages, children };
+  });
+}
+
 /**
  * Starts a thread's next segment in one transaction and settles its folders. The ended
  * segment (`fromSessionId`, re-read here: its folder fields may have changed just before) hands
@@ -264,6 +348,82 @@ export function startSegmentWithFolders(
     // One folder, one owner: the ended segment keeps its branch name for the record, not the path.
     await updateSession(db, from.id, { checkoutPath: null });
     return moved ?? created;
+  });
+}
+
+// ── Work status ────────────────────────────────────────────────────────────
+
+/** What the `work_status` tool reads (daily loop design 2.1). Every count is space-wide. */
+export interface WorkCounts {
+  /** Runs with a slot (`running`), of any agent and origin. */
+  runsActive: number;
+  /** Runs waiting for a slot (`queued`). */
+  runsQueued: number;
+  /** Open children, chat not archived, in `queued`, `running` or `waiting`. */
+  childrenWorking: number;
+  /** Open children, chat not archived, in `failed`, `conflicts` or `stopped`. */
+  childrenStuck: number;
+  /** Children created at or after `since`, closed ones included. */
+  childrenStartedToday: number;
+  /**
+   * Open review items, approvals still pending and not past their time, and children with a pull
+   * request open and no open review item: an open `pr_open` child, or a child whose own chat has
+   * a pull request GitHub reports open (`session_work`, a computer run's `gh pr create`).
+   */
+  awaitingOwner: number;
+}
+
+const WORKING: readonly ChildState[] = BUSY_CHILD_STATES;
+const STUCK: readonly ChildState[] = ["failed", "conflicts", "stopped"];
+
+/**
+ * The counts behind `work_status`. `since` is the local midnight the caller computed;
+ * `exceptRunId` leaves out the calling run (an agent asking from its own run is not "busy" by
+ * asking). A pure read.
+ */
+export function readWorkCounts(
+  space: SpaceRef,
+  o: { since: Date; exceptRunId?: string | null },
+): Promise<WorkCounts> {
+  return onSpace(space, async (db) => {
+    const notMine = o.exceptRunId ? sql`AND id <> ${o.exceptRunId}` : sql``;
+    // The IN list as `runs_one_active_uq`'s WHERE has it, so SQLite can use that partial index.
+    const runs = await db.one<{ active: unknown; queued: unknown }>(sql`
+      SELECT
+        coalesce(sum(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS active,
+        coalesce(sum(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0) AS queued
+      FROM runs WHERE status IN ('queued', 'running') ${notMine}`);
+    const kids = await db.one<{ working: unknown; stuck: unknown; started: unknown }>(sql`
+      SELECT
+        coalesce(sum(CASE WHEN c.closed_at IS NULL AND t.archived_at IS NULL
+          AND c.state IN ${sql.in([...WORKING])} THEN 1 ELSE 0 END), 0) AS working,
+        coalesce(sum(CASE WHEN c.closed_at IS NULL AND t.archived_at IS NULL
+          AND c.state IN ${sql.in([...STUCK])} THEN 1 ELSE 0 END), 0) AS stuck,
+        coalesce(sum(CASE WHEN c.created_at >= ${ts.enc(o.since, db.kind)}
+          THEN 1 ELSE 0 END), 0) AS started
+      FROM children c LEFT JOIN threads t ON t.id = c.child_thread_id`);
+    // The app clock, as approvals are stamped and expired with (`decideApproval`, the sweeper).
+    const at = stamp(db.kind);
+    const waiting = await db.one<{ review: unknown; approvals: unknown; prs: unknown }>(sql`
+      SELECT
+        (SELECT count(*) FROM review_items WHERE state = 'open') AS review,
+        (SELECT count(*) FROM approvals WHERE status = 'pending' AND expires_at > ${at}) AS approvals,
+        (SELECT count(*) FROM children c
+          WHERE NOT EXISTS (
+              SELECT 1 FROM review_items r WHERE r.child_id = c.id AND r.state = 'open')
+            AND ((c.state = 'pr_open' AND c.closed_at IS NULL)
+              OR EXISTS (
+                SELECT 1 FROM sessions s JOIN session_work w ON w.session_id = s.id
+                WHERE s.thread_id = c.child_thread_id AND w.pr_state = 'open'))) AS prs`);
+    return {
+      runsActive: num(runs?.active ?? 0),
+      runsQueued: num(runs?.queued ?? 0),
+      childrenWorking: num(kids?.working ?? 0),
+      childrenStuck: num(kids?.stuck ?? 0),
+      childrenStartedToday: num(kids?.started ?? 0),
+      awaitingOwner:
+        num(waiting?.review ?? 0) + num(waiting?.approvals ?? 0) + num(waiting?.prs ?? 0),
+    };
   });
 }
 

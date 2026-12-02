@@ -23,10 +23,11 @@ export const GITHUB_EXPIRING_DAYS = 7;
 
 /** Fine-grained token permissions the plugin uses. */
 /**
- * The repository permissions the bot's token is checked for. `statuses` (Commit statuses) and
- * `actions` are wanted, not required: without them the Work strip's checks line says "not
- * readable" and an agent cannot read why CI failed. `actions` write is wanted too: it lets the
- * review loop re-run a failed CI job once per head.
+ * The repository permissions the bot's token is checked for. `statuses` (Commit statuses) is
+ * wanted, not required: without it the Work strip's checks line says "not readable". `actions`
+ * read is not required by the connection either, but the review loop needs it (`loopMissing`):
+ * without it the loop cannot see whether CI ran, and an agent cannot read why CI failed.
+ * `actions` write is wanted: it lets the review loop re-run a failed CI job once per head.
  */
 export const GITHUB_PERMISSIONS = [
   "metadata",
@@ -71,6 +72,15 @@ export const githubConnectionSchema = z.object({
   scopes: z.array(githubScopeSchema),
   /** What an enabled automation needs and the token lacks (contents write once a fix is possible). */
   missing: z.array(githubScopeSchema),
+  /**
+   * What the review loop needs and the token is known to lack (Actions read, learned from a 403).
+   * Not part of `status`: the token still works for chat tools and Work. While it is not empty the
+   * loop holds every pull request: it calls none ready, starts no CI fix and re-runs no job. Where
+   * GitHub CI checks the fixes, a fix of the review's findings and a base sync wait too; elsewhere
+   * they run on the repository's own checks in the sandbox. Empty when the permission is there or
+   * was never probed.
+   */
+  loopMissing: z.array(githubScopeSchema),
   /** From `github-authentication-token-expiration`. Null: never expires, or not known. */
   expiresAt: isoDate.nullable(),
   /** GitHub's token page with the permissions prefilled where GitHub allows it. */

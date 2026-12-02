@@ -1,5 +1,6 @@
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
+import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
@@ -16,6 +17,7 @@ import {
   SegmentedControl,
   Select,
   Sheet,
+  Switch,
   FormField,
   FormStack,
   useToast,
@@ -76,6 +78,7 @@ export function WorkspacesSettings() {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Workspace | null>(null);
   const [editingCheck, setEditingCheck] = useState<Workspace | null>(null);
+  const [editingBranch, setEditingBranch] = useState<Workspace | null>(null);
   const [checks, setChecks] = useState<Record<string, CheckState>>({});
 
   const runCheck = (w: Workspace) => {
@@ -126,69 +129,85 @@ export function WorkspacesSettings() {
               const cloning = w.status === "cloning";
               const trouble = w.status === "missing" || w.status === "error";
               return (
-                <div className="set-row" key={w.id}>
-                  <span className="set-row__lead">
-                    <span className="set-tile">
-                      <Icon icon={FolderIcon} size={22} />
+                <div className="set-folder" key={w.id}>
+                  <div className="set-row">
+                    <span className="set-row__lead">
+                      <span className="set-tile">
+                        <Icon icon={FolderIcon} size={22} />
+                      </span>
                     </span>
-                  </span>
-                  <div className="set-row__text">
-                    <span className="set-row__label">
-                      {w.name}
-                      {cloning ? <Badge variant="accent">Copying…</Badge> : null}
-                    </span>
-                    <span className="set-row__line">{whereFrom(w)}</span>
-                    <span className="set-row__line">{usedBy(w, agents.data ?? [])}</span>
-                    <span className="set-row__line" data-testid="check-command">
-                      {checkCommandWords(w)}
-                    </span>
-                    <span
-                      className={`set-row__line ${c?.state === "bad" || (!c && trouble) ? "set-row__line--bad" : ""}`}
-                      role="status"
-                    >
-                      {c?.state === "checking" ? "Checking…" : null}
-                      {c?.state === "ok" ? "polvo can reach it" : null}
-                      {c?.state === "bad"
-                        ? `polvo can't reach it: ${c.message}${c.fix ? ` ${c.fix}` : ""}`
-                        : null}
-                      {!c && trouble ? "polvo couldn't reach it last time. Check it again." : null}
-                    </span>
+                    <div className="set-row__text">
+                      <span className="set-row__label">
+                        {w.name}
+                        {cloning ? <Badge variant="accent">Copying…</Badge> : null}
+                      </span>
+                      <span className="set-row__line">{whereFrom(w)}</span>
+                      <span className="set-row__line">{usedBy(w, agents.data ?? [])}</span>
+                      <span className="set-row__line" data-testid="target-branch">
+                        {targetBranchWords(w)}
+                      </span>
+                      <span className="set-row__line" data-testid="check-command">
+                        {checkCommandWords(w)}
+                      </span>
+                      <span
+                        className={`set-row__line ${c?.state === "bad" || (!c && trouble) ? "set-row__line--bad" : ""}`}
+                        role="status"
+                      >
+                        {c?.state === "checking" ? "Checking…" : null}
+                        {c?.state === "ok" ? "polvo can reach it" : null}
+                        {c?.state === "bad"
+                          ? `polvo can't reach it: ${c.message}${c.fix ? ` ${c.fix}` : ""}`
+                          : null}
+                        {!c && trouble
+                          ? "polvo couldn't reach it last time. Check it again."
+                          : null}
+                      </span>
+                    </div>
+                    <div className="set-row__end">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={c?.state === "checking"}
+                        onClick={() => runCheck(w)}
+                        aria-label={`Check ${w.name}`}
+                      >
+                        Check
+                      </Button>
+                      <Menu
+                        aria-label={`Actions for ${w.name}`}
+                        trigger={(p) => (
+                          <IconButton
+                            {...p}
+                            variant="ghost"
+                            icon={<Icon icon={DotsThreeIcon} />}
+                            aria-label={`More for ${w.name}`}
+                          />
+                        )}
+                      >
+                        <MenuItem
+                          icon={<Icon icon={GitBranchIcon} />}
+                          onSelect={() => setEditingBranch(w)}
+                        >
+                          Target branch…
+                        </MenuItem>
+                        <MenuItem
+                          icon={<Icon icon={ListChecksIcon} />}
+                          onSelect={() => setEditingCheck(w)}
+                        >
+                          Check command…
+                        </MenuItem>
+                        <MenuItem
+                          icon={<Icon icon={TrashIcon} />}
+                          danger
+                          onSelect={() => setRemoving(w)}
+                        >
+                          Remove…
+                        </MenuItem>
+                      </Menu>
+                    </div>
                   </div>
-                  <div className="set-row__end">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={c?.state === "checking"}
-                      onClick={() => runCheck(w)}
-                      aria-label={`Check ${w.name}`}
-                    >
-                      Check
-                    </Button>
-                    <Menu
-                      aria-label={`Actions for ${w.name}`}
-                      trigger={(p) => (
-                        <IconButton
-                          {...p}
-                          variant="ghost"
-                          icon={<Icon icon={DotsThreeIcon} />}
-                          aria-label={`More for ${w.name}`}
-                        />
-                      )}
-                    >
-                      <MenuItem
-                        icon={<Icon icon={ListChecksIcon} />}
-                        onSelect={() => setEditingCheck(w)}
-                      >
-                        Check command…
-                      </MenuItem>
-                      <MenuItem
-                        icon={<Icon icon={TrashIcon} />}
-                        danger
-                        onSelect={() => setRemoving(w)}
-                      >
-                        Remove…
-                      </MenuItem>
-                    </Menu>
+                  <div className="set-folder__body">
+                    <PrsUnasked workspace={w} />
                   </div>
                 </div>
               );
@@ -200,6 +219,8 @@ export function WorkspacesSettings() {
       <AddWorkspaceSheet open={adding} onClose={() => setAdding(false)} />
 
       <CheckCommandDialog workspace={editingCheck} onClose={() => setEditingCheck(null)} />
+
+      <TargetBranchDialog workspace={editingBranch} onClose={() => setEditingBranch(null)} />
 
       <ConfirmDialog
         open={removing !== null}
@@ -227,6 +248,45 @@ export function WorkspacesSettings() {
         }}
       />
     </PageScaffold>
+  );
+}
+
+/** The words of the folder's "Open pull requests without asking" switch, pinned in tests. */
+export const PRS_UNASKED_LABEL = "Open pull requests without asking";
+export const PRS_UNASKED_HELP =
+  "When an agent that works without asking, or you, open a pull request from this folder, it goes out with no approval card: polvo pushes the branch and opens the pull request. You review it on GitHub or in the review queue. polvo never merges it.";
+
+/**
+ * "Open pull requests without asking" for one folder. Off by default; only the space's owner may
+ * change it (the server says so to anyone else), and the change is audited.
+ */
+function PrsUnasked({ workspace: w }: { workspace: Workspace }) {
+  const update = useUpdateWorkspace();
+  const { toast } = useToast();
+  return (
+    <Switch
+      label={
+        <>
+          {PRS_UNASKED_LABEL}
+          <span className="polvo-sr-only"> for {w.name}</span>
+        </>
+      }
+      description={PRS_UNASKED_HELP}
+      checked={w.openPrsUnasked ?? false}
+      disabled={update.isPending}
+      onCheckedChange={(on) =>
+        update.mutate(
+          { id: w.id, patch: { openPrsUnasked: on } },
+          {
+            onError: (err) =>
+              toast({
+                title: errorMessage(err, "Couldn't change that. Try again."),
+                variant: "danger",
+              }),
+          },
+        )
+      }
+    />
   );
 }
 
@@ -298,6 +358,90 @@ function CheckCommandDialog({
           autoFocus
           spellCheck={false}
           error={tooLong ? "At most 500 characters." : undefined}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </form>
+    </Dialog>
+  );
+}
+
+/** The folder's branch, in one line: where new work starts and where pull requests go. */
+export function targetBranchWords(w: Workspace): string {
+  return `Work starts from ${w.defaultBranch}, and pull requests go into it`;
+}
+
+/** What git refuses in a branch name, near enough to catch a slip before the server does. */
+const BAD_BRANCH = /[\s~^:?*[\\]|\.\.|^[-/.]|[/.]$|@\{/;
+
+/**
+ * The branch new conversations start from and pull requests go into ("dev" where "main" only
+ * takes tested work). Pull requests already open keep the branch they were opened against.
+ */
+function TargetBranchDialog({
+  workspace,
+  onClose,
+}: {
+  workspace: Workspace | null;
+  onClose: () => void;
+}) {
+  const update = useUpdateWorkspace();
+  const { toast } = useToast();
+  const [text, setText] = useState("");
+  const [shownFor, setShownFor] = useState<string | null>(null);
+  // Every time it opens, it starts from the folder's saved branch.
+  if ((workspace?.id ?? null) !== shownFor) {
+    setShownFor(workspace?.id ?? null);
+    if (workspace) setText(workspace.defaultBranch);
+  }
+  const name = text.trim();
+  const error =
+    name.length > 200
+      ? "At most 200 characters."
+      : name && BAD_BRANCH.test(name)
+        ? "That is not a branch name."
+        : undefined;
+  const blocked = !name || error !== undefined;
+  const save = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!workspace || blocked) return;
+    if (name === workspace.defaultBranch) return onClose();
+    update.mutate(
+      { id: workspace.id, patch: { defaultBranch: name } },
+      {
+        onSuccess: () => {
+          toast({ title: "Saved", variant: "success" });
+          onClose();
+        },
+        onError: (err) =>
+          toast({ title: errorMessage(err, "Couldn't save that. Try again."), variant: "danger" }),
+      },
+    );
+  };
+  return (
+    <Dialog
+      open={workspace !== null}
+      onClose={onClose}
+      title={`Target branch for ${workspace?.name ?? "this folder"}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={update.isPending} disabled={blocked} onClick={() => save()}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={save}>
+        <Input
+          label="Target branch"
+          hint="New conversations start from this branch and pull requests go into it. It must exist in the project already. Pull requests that are open keep their branch."
+          placeholder="dev"
+          value={text}
+          autoFocus
+          spellCheck={false}
+          error={error}
           onChange={(e) => setText(e.target.value)}
         />
       </form>

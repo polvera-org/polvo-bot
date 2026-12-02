@@ -3,7 +3,7 @@ import { z } from "zod";
 import { isoDate } from "./common.js";
 
 /**
- * Users and spaces. Ported from dex (`apps/web/src/api/types.ts`, there web-only) into shared so
+ * Users and spaces. Ported from ref-a (`apps/web/src/api/types.ts`, there web-only) into shared so
  * web and API agree. v1 is single-owner: one user, the owner of every space. `role` stays in the
  * shape so teammates are a later feature, not a migration.
  */

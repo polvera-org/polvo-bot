@@ -1,6 +1,7 @@
 // Session actions that go out: pushing a branch and opening a pull request. Nothing leaves until
 // the owner approves the card, and the approval is bound to the exact branch, commit and remote
-// (CHAT-27). The owner's "Open a pull request" on a chat's main folder goes through its proposal.
+// (CHAT-27). The owner's "Open a pull request" on a chat's main folder goes through its proposal
+// when an extension provides pull request proposals (`SessionActionsDeps.pullRequests`).
 import type { Approval, SpaceRef } from "@polvo/kernel";
 import {
   appendMessage,
@@ -16,9 +17,9 @@ import type { CheckoutRef, CheckoutStatus, Workspaces } from "@polvo/workspaces"
 
 import type { ApprovalView } from "../../approvals/index.js";
 import { EngineError } from "../../core/errors.js";
-import { publishBranch, remoteNameCandidates } from "../../proposals/publish.js";
 import { asEngineError } from "../errors.js";
-import { branchSlug, composePrBody } from "../writeup.js";
+import { publishBranch, remoteNameCandidates } from "../publish.js";
+import { branchSlug, composePrBody, folderLeftRefusal } from "../writeup.js";
 import type { Writeup } from "../writeup.js";
 import type { SessionActionsCtx } from "./ctx.js";
 import {
@@ -27,7 +28,6 @@ import {
   load,
   need,
   refuseOnHelper,
-  refuseOnMergedChild,
   tellPublished,
   writeupOf,
 } from "./ctx.js";
@@ -85,7 +85,9 @@ export async function remoteNameFor(
  * The owner's "Open a pull request" on a chat's main folder (pr-proposals design 2.3): the
  * chat's proposal is made (or updated: re-pinned to this commit) on its lead chat, and the card
  * is its approval, so the button keeps working end to end. A stacked child's proposal stacks on
- * its lead's and goes out after it. `pushOnly` and extra folders keep the plain card.
+ * its lead's and goes out after it. With the folder's "Open pull requests without asking" on, the
+ * card is approved at once in the owner's name: no second confirmation. `pushOnly`, extra
+ * folders, and an engine with no proposals registered keep the plain card, which always asks.
  */
 export async function requestPr(
   c: SessionActionsCtx,
@@ -101,7 +103,7 @@ export async function requestPr(
 ): Promise<{ approvalId: string }> {
   const { session, ref: maybe, folder } = await load(c, space, sessionId, o.workspaceId);
   refuseOnHelper(session);
-  await refuseOnMergedChild(space, session);
+  await c.d.pullRequests?.()?.refuse(space, session);
   const ref = need(maybe);
   const workspaceId = folder ? folder.workspaceId : session.workspaceId!;
   const workspace = await getWorkspace(space, workspaceId);
@@ -123,8 +125,9 @@ export async function requestPr(
   const remote = stripUserInfo(workspace.remoteUrl);
   const at = folder ?? session;
 
-  if (!o.pushOnly && !folder && session.threadId) {
-    const p = await c.proposals.propose(space, {
+  const proposals = c.d.pullRequests?.() ?? null;
+  if (!o.pushOnly && !folder && session.threadId && proposals) {
+    const p = await proposals.propose(space, {
       sourceThreadId: session.threadId,
       sessionId: session.id,
       ...(o.title?.trim() ? { title: o.title } : {}),
@@ -148,7 +151,7 @@ export async function requestPr(
       textVersion: p.textVersion,
     };
     const stacked = p.baseKind === "stack";
-    return c.approvals.request(space, {
+    const asked = await c.approvals.request(space, {
       origin: { kind: "session_action", sessionId: session.id, action: "pr" },
       sessionId: session.id,
       ...(session.agentId ? { agentId: session.agentId } : {}),
@@ -168,6 +171,15 @@ export async function requestPr(
       binding,
       expiresInMs: settings.chatApprovalMinutes * 60_000,
     });
+    // The folder opens pull requests without asking: the owner's own click is the approval, so
+    // the card is answered at once in their name and goes out the way an approved card does
+    // (`executeApproved`). It stays in the chat as the record of what was sent.
+    if (workspace.openPrsUnasked)
+      await c.approvals.decide(space, asked.approvalId, "approve", {
+        userId: o.by.userId,
+        via: "app",
+      });
+    return asked;
   }
 
   // The writeup (decisions 11-15): asked before the card, so the owner approves what goes out.
@@ -197,6 +209,8 @@ export async function requestPr(
       files,
       baseBranch: workspace.baseBranch,
     });
+    // The ask changed files polvo could not put back: no card on this attempt.
+    if (written.writeup.folderLeft) throw folderLeftRefusal(written.writeup.folderLeft, "pr");
   }
   const slug = (title ? branchSlug(title) : null) ?? written?.writeup.branch ?? "changes";
   const remoteBranch = await remoteNameFor(c, space, workspace, ref, {
@@ -379,9 +393,13 @@ export async function executeApproved(
   }
 }
 
+/** Said when a card bound to a proposal is approved and no extension provides proposals. */
+const NO_PROPOSALS_ERROR = "pull request proposals are not available on this server";
+
 /**
  * An approved card of a proposal: the owner's approval of that proposal at the card's commit.
- * The publish itself tells the chat how it went; here only what did not start is said.
+ * The publish itself tells the chat how it went; here only what did not start is said. With no
+ * proposals registered (a server that dropped them while such a card waited) nothing goes out.
  */
 export async function approvedProposal(
   c: SessionActionsCtx,
@@ -396,7 +414,18 @@ export async function approvedProposal(
     );
   let error: string | null = null;
   try {
-    const outcome = await c.proposals.approveFromCard(space, proposalId, {
+    const proposals = c.d.pullRequests?.() ?? null;
+    if (!proposals) {
+      error = NO_PROPOSALS_ERROR;
+      await say(`The push did not go through: ${error}.`).catch((sayErr: unknown) => {
+        c.d.log.warn(
+          { err: sayErr, sessionId: b.sessionId },
+          "could not tell the chat about its push",
+        );
+      });
+      return;
+    }
+    const outcome = await proposals.approveFromCard(space, proposalId, {
       userId: approval.decidedBy ?? "",
       tipSha: b.tipSha,
       title: b.title,

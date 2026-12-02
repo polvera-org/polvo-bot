@@ -33,16 +33,18 @@ import {
   type ScopedServices as Services,
 } from "@polvo/kernel";
 import {
+  GITHUB_DEFAULT_CAPS,
   GITHUB_FIX_BRANCH_RE,
   githubFindingsSchema,
+  type GithubAnswerer,
   type GithubFindings,
   type GithubHarness,
   type GithubReviewRubric,
   type GithubRunReason,
 } from "@polvo/shared";
 
-import { isGithubError, type GhPull } from "./api.js";
-import { isFork, PLUGIN_ID, shortError } from "./common.js";
+import { isGithubError, type GhComment, type GhPull } from "./api.js";
+import { isFork, isInsider, PLUGIN_ID, shortError } from "./common.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
 import { countFindings, droppedText, findingKeys, heldBackText, parseFindings, scopeReReview } from "./findings.js";
@@ -74,6 +76,11 @@ export interface ReviewRequest {
   model?: string;
   reviewsPerDay: number;
   reviewsPerPr: number;
+  /**
+   * Reviews a day of pull requests from forks, counted apart: a fork's review never takes from
+   * `reviewsPerDay` (#116). Absent: `GITHUB_DEFAULT_CAPS.forkReviewsPerDay`.
+   */
+  forkReviewsPerDay?: number;
   /** Absent: no size limit. Over it, the review is skipped (`too_large`) and the PR told once. */
   maxDiffLines?: number;
   origin: Origin;
@@ -84,13 +91,15 @@ export interface ReviewRequest {
   hint?: { title: string; url: string; fromFork: boolean };
   /** Absent: `standard`. The tool always reviews with the standard rubric. */
   rubric?: GithubReviewRubric;
+  /** "Who may answer" (#116): the reviewer reads their comments too, matched by id. Absent: none. */
+  answerers?: GithubAnswerer[];
 }
 
 export type ReviewStep = { kind: "waiting"; row: GhRun } | { kind: "done"; row: GhRun };
 
 const automationOf = (o: Origin) => (o.kind === "automation" ? o : null);
 
-function message(reason: GithubRunReason, o: { day?: number; pr?: number; lines?: number; limit?: number } = {}): string {
+function message(reason: GithubRunReason, o: { day?: number; pr?: number; lines?: number; limit?: number; fork?: boolean } = {}): string {
   switch (reason) {
     case "paused":
       return "GitHub runs are paused.";
@@ -105,7 +114,9 @@ function message(reason: GithubRunReason, o: { day?: number; pr?: number; lines?
     case "pr_cap":
       return `This pull request had its ${o.pr ?? 0} reviews.`;
     case "daily_cap":
-      return `Today's ${o.day ?? 0} reviews for this repo are used. More tomorrow.`;
+      return o.fork
+        ? `Today's ${o.day ?? 0} reviews of pull requests from forks for this repo are used. More tomorrow.`
+        : `Today's ${o.day ?? 0} reviews for this repo are used. More tomorrow.`;
     case "too_large":
       return tooLargeText(o.lines ?? 0, o.limit ?? 0);
     case "budget":
@@ -212,6 +223,17 @@ export async function landedHead(s: Scope, pr: { fullName: string; number: numbe
   return row !== null;
 }
 
+/**
+ * The daily cap a review of this pull request counts against: a fork's has its own (#116), so
+ * outsiders' pull requests never use up the owner's reviews. At it, the review is skipped quietly,
+ * like the owner's daily cap: a ledger row, no comment on the pull request.
+ */
+function dailyCap(req: ReviewRequest, pull: GhPull): { kind: "review" | "fork_review"; perDay: number; fork: boolean } {
+  return isFork(pull)
+    ? { kind: "fork_review", perDay: req.forkReviewsPerDay ?? GITHUB_DEFAULT_CAPS.forkReviewsPerDay, fork: true }
+    : { kind: "review", perDay: req.reviewsPerDay, fork: false };
+}
+
 /** Gates 4 to 8. Null: go on. `source` may become `manual` (an owner's re-run). */
 async function counters(c: Ctx, pull: GhPull): Promise<{ stop: ReviewStep } | { source: "automation" | "tool" | "manual" }> {
   const { s, req } = c;
@@ -236,8 +258,9 @@ async function counters(c: Ctx, pull: GhPull): Promise<{ stop: ReviewStep } | { 
     await sayReviewsUsed(c, stop.row.id);
     return { stop };
   }
-  if (daily.reviews >= req.reviewsPerDay)
-    return { stop: await end(c, "skipped", "daily_cap", message("daily_cap", { day: req.reviewsPerDay })) };
+  const cap = dailyCap(req, pull);
+  if ((cap.fork ? daily.forkReviews : daily.reviews) >= cap.perDay)
+    return { stop: await end(c, "skipped", "daily_cap", message("daily_cap", { day: cap.perDay, fork: cap.fork })) };
   const lines = (pull.additions ?? 0) + (pull.deletions ?? 0);
   if (req.maxDiffLines !== undefined && lines > req.maxDiffLines) {
     const stop = await end(c, "skipped", "too_large", message("too_large", { lines, limit: req.maxDiffLines }));
@@ -322,16 +345,18 @@ async function launch(c: Ctx, pull: GhPull, source: "automation" | "tool" | "man
     if (isUniqueViolation(err)) return end(c, "skipped", "duplicate", message("duplicate"));
     throw err;
   }
+  const cap = dailyCap(req, pull);
   const refused = await claimGhQuota(s.space, {
     fullName: req.repo,
     prNumber: req.prNumber,
     day: dayOf(s.deps.now(), s.space.timezone),
-    kind: "review",
-    perDay: req.reviewsPerDay,
+    kind: cap.kind,
+    perDay: cap.perDay,
     perPr: req.reviewsPerPr,
   });
   if (refused) {
-    const done = step(await settle(c, row.id, { state: "skipped", reason: refused, message: message(refused, { day: req.reviewsPerDay, pr: req.reviewsPerPr }), finishedAt: s.deps.now() }));
+    const said = message(refused, { day: cap.perDay, pr: req.reviewsPerPr, fork: cap.fork });
+    const done = step(await settle(c, row.id, { state: "skipped", reason: refused, message: said, finishedAt: s.deps.now() }));
     if (refused === "pr_cap") await sayReviewsUsed(c, row.id);
     return done;
   }
@@ -398,11 +423,7 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     title: pull.title,
     body: pull.body ?? "",
     author: pull.user?.login ?? "",
-    // polvo's own comments (the bot's id AND a marker, R-05) are never fed back. An owner token's
-    // own comments, and a marker posted by anyone else, are the PR's discussion like any other.
-    comments: comments
-      .filter((k) => !(bot !== null && k.user?.id === bot && POLVO_MARKER_RE.test(k.body ?? "")))
-      .map((k) => ({ author: k.user?.login ?? "", body: k.body ?? "" })),
+    comments: discussionOf(comments, { bot, author: pull.user ?? null, listed: req.answerers }),
   });
   try {
     const started = await services.get(Runs).start(s.space, {
@@ -424,6 +445,31 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     if (code === "unavailable" || code === "harness_unavailable") return fail("harness_error", shortError(err));
     return fail("checkout_failed", shortError(err));
   }
+}
+
+/**
+ * The PR's comments the reviewer reads. polvo's own (the bot's id AND a marker, R-05) are never fed
+ * back. Of the rest, only the words of the PR's author, of the token's own account (polvo's
+ * unmarked comments, or an owner token's), of the accounts in "Who may answer" (`listed`, by id),
+ * and of people inside the repository (`isInsider`): on a public repository anyone can comment,
+ * and an outsider's comment must not steer a finding a fix then acts on. GitHub gives
+ * `author_association` as the token sees it, so a member whose organisation membership is private
+ * reads as CONTRIBUTOR; the list is how their words still reach the reviewer. A marker posted by
+ * anyone else is discussion like any other, under the same rule.
+ */
+export function discussionOf(
+  comments: GhComment[],
+  o: { bot: number | null; author: { login: string; id?: number | undefined } | null; listed?: GithubAnswerer[] | undefined },
+): { author: string; body: string }[] {
+  const byAuthor = (k: GhComment) =>
+    o.author !== null && k.user !== null && (o.author.id !== undefined ? k.user.id === o.author.id : k.user.login === o.author.login);
+  const byBot = (k: GhComment) => o.bot !== null && k.user?.id === o.bot;
+  const listed = new Set((o.listed ?? []).map((a) => a.id));
+  const byListed = (k: GhComment) => k.user !== null && listed.has(k.user.id);
+  return comments
+    .filter((k) => !(byBot(k) && POLVO_MARKER_RE.test(k.body ?? "")))
+    .filter((k) => byBot(k) || byAuthor(k) || byListed(k) || isInsider(k.author_association))
+    .map((k) => ({ author: k.user?.login ?? "", body: k.body ?? "" }));
 }
 
 /**
@@ -520,7 +566,8 @@ export async function finishReview(
     settle(c, row.id, { costUsd: cost, finishedAt: s.deps.now(), ...patch }).then(step);
   if (outcome.state !== "succeeded")
     return done({ state: "failed", reason: "harness_error", message: `The review run ended ${outcome.state}${outcome.endReason ? ` (${outcome.endReason})` : ""}.` });
-  const parsed = parseFindings(outcome.summary, rubric);
+  // The whole answer: the summary is clipped, and a long one loses its findings block's end.
+  const parsed = parseFindings(outcome.answer ?? outcome.summary, rubric);
   if (!parsed.ok) return done({ state: "failed", reason: "invalid_output", message: parsed.error });
   for (const d of parsed.dropped)
     s.ctx.log.warn({ ledgerId: row.id, path: d.path, issue: d.issue }, "github: dropped a malformed finding");

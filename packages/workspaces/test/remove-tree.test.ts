@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { NO_USERNS, PYTHON_BIN } from "@polvo/kernel/harness";
+import { NO_USERNS, PYTHON_BIN, createLocalLauncher } from "@polvo/kernel/harness";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { createWorkspaces } from "../src/index.js";
@@ -54,7 +54,7 @@ function setup(o: { runUserDoesNothing?: boolean } = {}) {
     ].join("\n"),
     { mode: 0o755 },
   );
-  const ws = createWorkspaces({ dataDir: data, setprivBin: fake });
+  const ws = createWorkspaces({ dataDir: data, launcher: createLocalLauncher({ bins: { setpriv: fake } }) });
   const calls = () =>
     existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
   return { root, data, ws, calls };

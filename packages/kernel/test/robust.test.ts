@@ -6,10 +6,12 @@ import { setImmediate as tick } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  AgentFiles,
   Approvals,
   Audit,
   BundledAgents,
   definePlugin,
+  FastModel,
   KernelError,
   Runs,
   Sandbox,
@@ -19,7 +21,13 @@ import {
   type SpaceContext,
   validateManifest,
 } from "../src/index.js";
-import { createFakeBundledAgents, createFakeSandbox, createTestHost, type TestHost } from "../src/testing/index.js";
+import {
+  createFakeBundledAgents,
+  createFakeFastModel,
+  createFakeSandbox,
+  createTestHost,
+  type TestHost,
+} from "../src/testing/index.js";
 import { createSamplePlugin, echoTool } from "./support/samples.js";
 
 const DEADLINE_MS = 40;
@@ -431,6 +439,33 @@ describe("scoped services (H-05, design §5.2)", () => {
     await expect(agents.ensure(host.space, { pluginId: "github", key: "github/x" })).rejects.toMatchObject({ code: "foreign_space" });
     await expect(agents.ensure(host.space, { pluginId: "scoped", key: "scoped/x" })).resolves.toHaveProperty("agentId");
     await expect(agents.ensure(host.space, { pluginId: "bundles", key: "core/wren" })).resolves.toHaveProperty("agentId");
+  });
+
+  it("streams from the fast model for the plugin's own space only", async () => {
+    const { host, two, ctx } = await scoped(["fast-model"]);
+    const fake = createFakeFastModel({ turns: [{ text: "Hello there." }] });
+    host.kernel.services.provide(FastModel, fake);
+    const model = ctx.services.get(FastModel);
+    const req = { agentId: "a", model: "m", reasoning: false, messages: [{ role: "user" as const, content: "hi" }] };
+    expect(() => model.stream(two, req)).toThrow(/another space/);
+    await expect(model.ready(two, {})).rejects.toMatchObject({ code: "foreign_space" });
+    expect(fake.calls).toHaveLength(0);
+    const events = [];
+    for await (const e of model.stream(host.space, req)) events.push(e);
+    expect(events.at(-1)).toMatchObject({ type: "done", text: "Hello there." });
+    expect(fake.calls).toEqual([expect.objectContaining({ spaceId: host.space.id, agentId: "a" })]);
+  });
+
+  it("reads agent files for the plugin's own space only", async () => {
+    const { host, two, ctx } = await scoped(["agent-files"]);
+    host.fakes.agentFiles.put("a", "memory/MEMORY.md", "- tea\n");
+    const files = ctx.services.get(AgentFiles);
+    await expect(files.roots(two, "a")).rejects.toMatchObject({ code: "foreign_space" });
+    await expect(files.read(two, "a", "memory/MEMORY.md")).rejects.toMatchObject({ code: "foreign_space" });
+    await expect(files.search(two, "a", "tea")).rejects.toMatchObject({ code: "foreign_space" });
+    expect(host.fakes.agentFiles.calls).toEqual([]);
+    await expect(files.roots(host.space, "a")).resolves.toEqual(["memory"]);
+    await expect(files.read(host.space, "a", "memory/MEMORY.md")).resolves.toMatchObject({ ok: true, text: "- tea" });
   });
 
   it("audits an undeclared service once, and refuses it in strict mode", async () => {

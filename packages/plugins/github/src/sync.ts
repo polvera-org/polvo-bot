@@ -11,6 +11,9 @@
 //   up to `attempts`), and lands it with `publishFix` merge: parents exactly [head, base], every
 //   guarded path as the base has it, a leased fast-forward of the head. Counts as a fix run of the
 //   day. What cannot be resolved this way escalates (`base_conflict`) with one comment on the PR.
+// Where GitHub CI checks what lands and GitHub did not start it on the head, or its workflow runs
+// could not be read there, the sync waits for CI (`ci_not_run`, `ci-pause.ts`); the CI watch starts
+// it again once CI runs.
 // Every outcome is a `kind: "sync"` ledger row.
 import {
   findGhRunOfNode,
@@ -26,6 +29,7 @@ import type { GithubRunReason, GithubSyncNodeConfig, GithubSyncNodeOutput } from
 
 import { isGithubError, type GhPull } from "./api.js";
 import { checkFailuresPrompt, checksOutcome, failuresOf, ledgerChecks, saveBaseline, type CheckFailure } from "./checks.js";
+import { ciPaused } from "./ci-pause.js";
 import { isFork, PLUGIN_ID, shortError } from "./common.js";
 import { TOKEN_SLOT } from "./connection.js";
 import { cannotPush, ciGated, isOwnBranch, openedByPolvo, sayStop } from "./deliver.js";
@@ -208,6 +212,10 @@ export async function runSync(s: Scope, ctx: Ctx): Promise<Result> {
   const state = pull.mergeable_state;
   if (state !== "behind" && state !== "dirty")
     return y.end("skipped", "nothing_to_fix", "The pull request is not behind its base and has no conflict with it.");
+  // GitHub CI checks the merge and did not run on this head, or cannot be read there: the sync
+  // waits for it (`ci-pause.ts`).
+  const pause = await ciPaused(s, cfg, { fullName: cfg.repo, prNumber: cfg.prNumber, headSha: head }, ctx.log);
+  if (pause) return y.end("skipped", "ci_not_run", pause.text);
   let refused: string | null;
   try {
     refused = await mayChange(y, pull);

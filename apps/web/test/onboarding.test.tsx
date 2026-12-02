@@ -100,9 +100,9 @@ describe("first run", () => {
   it("goes from nothing to a main agent with a team, and a first message in its chat", async () => {
     const user = userEvent.setup();
     const { router, server } = await fresh({ at: "/automations" });
-    // Polvo hosts, big and short: who it is, what this is, how long.
-    expect(await h1()).toHaveTextContent("Hi, I'm Polvo! Let's get you set up.");
-    expect(await h1()).toHaveAccessibleName("Hi, I'm Polvo! Let's get you set up.");
+    // Polvo hosts, big and short: who it is, what it sets up, what this is, how long.
+    expect(await h1()).toHaveTextContent("Hi, I'm Polvo! Let's set up your main agent.");
+    expect(await h1()).toHaveAccessibleName("Hi, I'm Polvo! Let's set up your main agent.");
     expect(
       screen.getByText("Your own team of AI agents, running on this computer."),
     ).toBeInTheDocument();
@@ -119,12 +119,16 @@ describe("first run", () => {
     // Right after the account: the main agent, never a worker agent.
     expect(await h1()).toHaveTextContent("Meet your main agent.");
     expect(screen.getByText("Step 2 of 6")).toBeInTheDocument();
+    // An agent of its own, not Polvo, and its name is the owner's to change.
+    expect(
+      screen.getByText("Not Polvo: the agent you'll talk to. Rename it any time."),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "The deal" })).toBeNull();
     const name = screen.getByLabelText("Name");
-    expect(name).toHaveValue("Polvo");
+    expect(name).toHaveValue("Ori");
     expect(name).toHaveFocus();
-    // The host is the main agent from here on: Polvo, until the owner makes it someone else.
-    expect(screen.getByRole("img", { name: "Polvo, idle" })).toBeInTheDocument();
+    // The host is the main agent from here on: Ori, until the owner makes it someone else.
+    expect(screen.getByRole("img", { name: "Ori, idle" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Another name" }));
     expect(name).toHaveValue("Mara");
     // A look from the grid, and a personality; the preview follows both.
@@ -136,7 +140,7 @@ describe("first run", () => {
     expect(within(looks).getByRole("radio", { name: /^Look 3:/ })).toBeChecked();
     // The host takes the name and the look as they are picked.
     expect(screen.getByRole("img", { name: "Mara, idle" })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: /^Polvo,/ })).toBeNull();
+    expect(screen.queryByRole("img", { name: /^Ori,/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "More looks" }));
     // The chosen look stays, first; Polvo's own stays on offer; the others are new.
     expect(within(looks).getAllByRole("radio")).toHaveLength(6);
@@ -161,9 +165,18 @@ describe("first run", () => {
     const boxes = within(team).getAllByRole("checkbox");
     expect(boxes).toHaveLength(4);
     for (const b of boxes) expect(b).toBeChecked();
-    await user.click(within(team).getByRole("checkbox", { name: /Noor/ }));
-    await user.click(within(team).getByRole("checkbox", { name: /Wren/ }));
-    expect(within(team).getByRole("checkbox", { name: /Noor/ })).not.toBeChecked();
+    // Vero and Ayan are the GitHub plugin's reviewer and fixer too: one line says so.
+    expect(
+      screen.getByText(
+        "Once GitHub is connected, Vero can review your pull requests and Ayan can fix what the review found.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(team).getByRole("checkbox", { name: /Iza/ }));
+    await user.click(within(team).getByRole("checkbox", { name: /Vero/ }));
+    expect(
+      screen.getByText("Once GitHub is connected, Ayan can fix what a pull request review found."),
+    ).toBeInTheDocument();
+    expect(within(team).getByRole("checkbox", { name: /Iza/ })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(await h1()).toHaveTextContent("Nice to meet you, Ana. Name your first space.");
@@ -182,7 +195,7 @@ describe("first run", () => {
     expect(
       screen.getByRole("button", { name: /Main agent.*Mara · Calm & thorough/ }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Its team.*Bram and Scout/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Its team.*Ayan and Mila/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /First space.*Padaria Souza/ })).toBeInTheDocument();
     const box = screen.getByLabelText<HTMLTextAreaElement>("Your first message to Mara");
     // Ready to send as it is: what it and its team can do, questions back, a first thing to do.
@@ -216,11 +229,11 @@ describe("first run", () => {
         }[];
       }>(server, "/agents")
     ).items;
-    expect(agents.map((a) => a.name).sort()).toEqual(["Bram", "Mara", "Scout"]);
+    expect(agents.map((a) => a.name).sort()).toEqual(["Ayan", "Mara", "Mila"]);
     const mara = agents.find((a) => a.name === "Mara")!;
     expect(mara.avatarSeed).toBe(FIRST_LOOKS[1]);
     expect(mara.instructions).toMatch(/^You are the owner's main agent\./);
-    expect(mara.instructions).not.toContain("Polvo");
+    expect(mara.instructions).not.toContain("Ori");
     expect(mara.traits).toEqual(["plain", "thorough", "asks-first"]);
     const edges = (
       await inSpace<{ items: { fromAgentId: string; toAgentId: string }[] }>(server, "/team/edges")
@@ -228,7 +241,7 @@ describe("first run", () => {
     const nameOf = new Map(agents.map((a) => [a.id, a.name]));
     expect(
       edges.map((e) => `${nameOf.get(e.fromAgentId)}>${nameOf.get(e.toAgentId)}`).sort(),
-    ).toEqual(["Mara>Bram", "Mara>Scout"]);
+    ).toEqual(["Mara>Ayan", "Mara>Mila"]);
     const threads = (await inSpace<{ items: { agentId: string | null }[] }>(server, "/threads"))
       .items;
     expect(threads[0]!.agentId).toBe(mara.id);
@@ -247,9 +260,9 @@ describe("first run", () => {
     expect(name).toHaveAccessibleDescription(
       "Give your main agent a name. You can change it later.",
     );
-    await user.type(name, "scout{Enter}");
+    await user.type(name, "mila{Enter}");
     expect(
-      await screen.findByText(/Scout is a ready-made agent's name\. Pick another/),
+      await screen.findByText(/Mila is a ready-made agent's name\. Pick another/),
     ).toBeInTheDocument();
     expect(await h1()).toHaveTextContent("Meet your main agent.");
     await user.clear(name);
@@ -336,7 +349,7 @@ describe("first run", () => {
     await user.click(await button("Another name"));
     await user.click(screen.getByRole("radio", { name: /Playful/ }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(await screen.findByRole("checkbox", { name: /Noor/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Iza/ }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await spaceStep(user);
     expect(await h1()).toHaveTextContent("This computer is ready");
@@ -358,7 +371,7 @@ describe("first run", () => {
     expect(await h1()).toHaveTextContent("Mara is ready to meet you.");
     expect(screen.getByRole("button", { name: /Main agent.*Mara · Playful/ })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Its team.*Bram, Wren and Scout/ }),
+      screen.getByRole("button", { name: /Its team.*Ayan, Vero and Mila/ }),
     ).toBeInTheDocument();
   });
 
@@ -388,14 +401,14 @@ describe("first run", () => {
     await user.keyboard("{Enter}");
     // The team: a step with nothing to type puts focus on its question (script-only focus, so
     // it is a heading, not a tab stop); Space unticks.
-    expect(await h1()).toHaveTextContent("Who's on Polvo's team?");
+    expect(await h1()).toHaveTextContent("Who's on Ori's team?");
     await focused(heading);
     expect(await h1()).toHaveAttribute("tabindex", "-1");
     await user.tab();
-    expect(screen.getByRole("checkbox", { name: /Noor/ })).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: /Iza/ })).toHaveFocus();
     await user.keyboard(" ");
-    expect(screen.getByRole("checkbox", { name: /Noor/ })).not.toBeChecked();
-    for (let i = 0; i < 5; i++) await user.tab(); // Bram, Wren, Scout, Back, Continue
+    expect(screen.getByRole("checkbox", { name: /Iza/ })).not.toBeChecked();
+    for (let i = 0; i < 5; i++) await user.tab(); // Ayan, Vero, Mila, Back, Continue
     expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await user.keyboard("Padaria{Enter}");
@@ -407,12 +420,12 @@ describe("first run", () => {
     await user.tab();
     expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
     await user.keyboard("{Enter}");
-    expect(await h1()).toHaveTextContent("Polvo is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Ori is ready to meet you.");
     await focused(heading);
     for (let i = 0; i < 6; i++) await user.tab(); // five summary rows, then the message
-    expect(screen.getByLabelText("Your first message to Polvo")).toHaveFocus();
+    expect(screen.getByLabelText("Your first message to Ori")).toHaveFocus();
     await user.keyboard("{Tab}{Tab}{Tab}");
-    expect(screen.getByRole("button", { name: "Say hi to Polvo" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Say hi to Ori" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
   });
@@ -429,7 +442,7 @@ describe("first run: the harness check", () => {
     expect(screen.getByText("Claude Code is not installed.")).toBeInTheDocument();
     expect(screen.getByText("None is ready yet.")).toBeInTheDocument();
     // The host's state says it is the owner's turn.
-    expect(screen.getByRole("img", { name: "Polvo, needs you" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Ori, needs you" })).toBeInTheDocument();
 
     // The pretend host plays the owner fixing it: installed, then signed in.
     await user.click(screen.getByRole("button", { name: "Check again" }));
@@ -442,7 +455,7 @@ describe("first run: the harness check", () => {
     expect(await screen.findByText("Claude Code is installed and signed in.")).toBeInTheDocument();
     expect(screen.getByText("Checked again: Claude Code is ready.")).toBeInTheDocument();
     expect(await h1()).toHaveTextContent("This computer is ready.");
-    expect(screen.getByRole("img", { name: "Polvo, idle" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Ori, idle" })).toBeInTheDocument();
   });
 
   it("carrying on without one still sets up, and the agent's chat waits", async () => {
@@ -453,10 +466,10 @@ describe("first run: the harness check", () => {
     await spaceStep(user);
     expect(await h1()).toHaveTextContent("Your agents need a program to think with.");
     await user.click(screen.getByRole("button", { name: "Continue without one" }));
-    expect(await h1()).toHaveTextContent("Polvo is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Ori is ready to meet you.");
     expect(screen.queryByLabelText(/Your first message/)).toBeNull();
-    expect(screen.getByText("Polvo's chat will be waiting.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open Polvo's chat" }));
+    expect(screen.getByText("Ori's chat will be waiting.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Ori's chat" }));
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
   });
 });
@@ -575,7 +588,7 @@ describe("demo switches (mock only)", () => {
   it("offers the catalog's four starter agents with a first message each", async () => {
     const server = startMockServer();
     const status = (await (await server.fetch("/api/setup")).json()) as SetupStatus;
-    expect(status.starters.map((s) => s.name)).toEqual(["Noor", "Bram", "Wren", "Scout"]);
+    expect(status.starters.map((s) => s.name)).toEqual(["Iza", "Ayan", "Vero", "Mila"]);
     for (const s of status.starters) expect(s.firstMessage.length).toBeGreaterThan(10);
   });
 
@@ -585,7 +598,7 @@ describe("demo switches (mock only)", () => {
     expect(status.lead).toBeNull();
     await server.fetch("/api/__mock/fresh-install", { method: "POST" });
     status = (await (await server.fetch("/api/setup")).json()) as SetupStatus;
-    expect(status.lead).toMatchObject({ id: "core/lead", name: "Polvo", avatarSeed: "otto-lead" });
+    expect(status.lead).toMatchObject({ id: "core/lead", name: "Ori", avatarSeed: "otto-lead" });
     expect(status.lead!.firstMessage).toMatch(/^Hi\. /);
   });
 
@@ -599,13 +612,13 @@ describe("demo switches (mock only)", () => {
         email: "ana@example.com",
         password: "correct horse",
         spaceName: "Padaria",
-        lead: { name: "Bram", avatarSeed: "x", traits: [] },
+        lead: { name: "Ayan", avatarSeed: "x", traits: [] },
         team: ["core/bram"],
       }),
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: { message: string } }).error.message).toBe(
-      "Bram is on the team already. Give your main agent another name.",
+      "Ayan is on the team already. Give your main agent another name.",
     );
   });
 });
@@ -669,8 +682,8 @@ describe("first run: the steps", () => {
     expect(problems("space", { ...done, spaceName: "" }).spaceName).toMatch(/even a short one/);
     expect(problems("check", emptyAnswers())).toEqual({});
     expect(problems("lead", { ...done, leadName: " " }).leadName).toMatch(/Give your main agent/);
-    expect(problems("lead", { ...done, leadName: "juno" }, { taken: ["Juno"] }).leadName).toBe(
-      "Juno is a ready-made agent's name. Pick another, so the two don't get mixed up.",
+    expect(problems("lead", { ...done, leadName: "iza" }, { taken: ["Iza"] }).leadName).toBe(
+      "Iza is a ready-made agent's name. Pick another, so the two don't get mixed up.",
     );
   });
 });
@@ -704,7 +717,7 @@ describe("first run: the page's styles", () => {
 
 describe("first run: the main agent", () => {
   it("suggests names that are not taken, in turn", () => {
-    expect(nextName("Polvo")).toBe("Mara");
+    expect(nextName("Ori")).toBe("Mara");
     expect(nextName("Mara", ["Theo"])).toBe("Iris");
     expect(nextName("someone else")).toBe(NAME_IDEAS[0]);
     expect(nextName(NAME_IDEAS[NAME_IDEAS.length - 1]!)).toBe(NAME_IDEAS[0]);

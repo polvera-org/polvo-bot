@@ -22,10 +22,12 @@ import {
 } from "../../src/index.js";
 import type { ProposalLine, Proposals } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import { until } from "../support/engine.js";
 import type { TestDb } from "../support/safety-db.js";
 import {
   family,
   gitIn,
+  hangScript,
   outputOf,
   put,
   refusalOf as refusalPayload,
@@ -35,6 +37,7 @@ import {
 } from "../orchestration/support.js";
 import type { Crew } from "../orchestration/support.js";
 import type { RunScope } from "../../src/tools/scope.js";
+import type { HostToolContext } from "../../src/extension/index.js";
 
 const TOOLS = [
   "git_status",
@@ -106,7 +109,7 @@ describe.skipIf(!reachable)("pull request tools", () => {
   let db: TestDb;
   let t: Crew;
   let restore: () => void;
-  const p = (): Proposals => t.engine.internals.actions.proposals;
+  const p = (): Proposals => t.orch.proposals;
   const by = () => ({ userId: t.ownerId });
   /** What a card shows now: its commit and its text version. */
   const seenOf = (v: { tipSha: string; textVersion: string }) => ({ tipSha: v.tipSha, textVersion: v.textVersion });
@@ -237,7 +240,7 @@ describe.skipIf(!reachable)("pull request tools", () => {
       agentId: agent.id,
       checkoutPath: t.dataDir,
     } as unknown as RunScope;
-    const tools = proposalTools(t.engine);
+    const tools = proposalTools(t.engine, { proposals: t.orch.proposals });
     expect(tools.map((x) => x.name)).toEqual(expect.arrayContaining(TOOLS));
     for (const tool of tools) {
       expect(await tool.available?.(scope), tool.name).toBe(true);
@@ -292,6 +295,95 @@ describe.skipIf(!reachable)("pull request tools", () => {
       message: expect.stringContaining("do not try to push it yourself"),
     });
     expect(refusal("update_pull_request").reason).toBe("invalid");
+  });
+
+  it("without asking: a run that asks still waits for the owner, and its guide says both cases", async () => {
+    const remote = await withRemote();
+    const agent = await t.member("Dev");
+    await updateWorkspace(t.space, t.ws.id, { openPrsUnasked: true });
+    try {
+      // Every run of these engines asks (they cannot prove their walls): the folder's switch alone
+      // sends nothing.
+      const sent = await play(agent, [
+        { writeFile: { path: "asked.md", content: "asked\n" } },
+        toolStep("propose_pull_request", { title: "Asked", body: "" }),
+      ]);
+      const made = last<ProposalOutput>("propose_pull_request");
+      expect(made.proposal.state).toBe("proposed");
+      expect(made.message).toContain("Nothing is pushed until the owner approves it in the app.");
+      expect(heads(remote)).toBe("");
+      const run = t.fake.runs.find((r) => r.runId === sent.runId)!;
+      expect(run.instructions).toContain(
+        "This folder lets pull requests open without asking when your run works without asking",
+      );
+      expect(run.instructions).toContain("except a pull request as the last line says");
+      await p().withdraw(t.space, made.proposal.id, { by: { kind: "owner", userId: t.ownerId } });
+    } finally {
+      await updateWorkspace(t.space, t.ws.id, { openPrsUnasked: false });
+    }
+  });
+
+  it("without asking: a run that works without asking opens it, and the answer has the link", async () => {
+    const remote = await withRemote();
+    const agent = await t.member("Dev");
+    const tool = proposalTools(t.engine, { proposals: p() }).find((x) => x.name === "propose_pull_request")!;
+    // A run held open, so its lease of the copy is live as it is during a real tool call.
+    const hang = hangScript();
+    t.script(agent, hang.script);
+    const sent = await t.ask(agent);
+    await hang.playing;
+    try {
+      const workdir = (await until(() => t.fake.runs.find((r) => r.runId === sent.runId), "the run")).workdir;
+      put(workdir, "unasked.md", "unasked\n");
+      // The scope as the proxy holds it, with the engine's "Work without asking" answer on it.
+      const scope = {
+        space: t.space,
+        runId: sent.runId,
+        sessionId: sent.sessionId,
+        threadId: sent.threadId,
+        agentId: agent.id,
+        depth: 0,
+        checkoutPath: workdir,
+        workspaceId: t.ws.id,
+        autonomous: true,
+      } as unknown as RunScope;
+      const ctx: HostToolContext = {
+        scope,
+        toolCallId: "call",
+        signal: new AbortController().signal,
+      };
+      const input = { title: "Unasked note", body: "Why: asked for." };
+
+      // The folder's switch off: the card, as always, even for a run that works without asking.
+      expect(await tool.describe!(scope)).toContain("Nothing is pushed: the owner approves it");
+      const waits = (await tool.call(input, ctx)) as { ok: true; output: ProposalOutput };
+      expect(waits.output.proposal.state).toBe("proposed");
+      expect(heads(remote)).toBe("");
+      await p().withdraw(t.space, waits.output.proposal.id, { by: { kind: "owner", userId: t.ownerId } });
+
+      await updateWorkspace(t.space, t.ws.id, { openPrsUnasked: true });
+      expect(await tool.describe!(scope)).toContain("without asking: this folder's settings allow it for this run");
+      expect(await tool.describe!({ ...scope, autonomous: false })).toContain(
+        "Nothing is pushed: the owner approves it",
+      );
+      const r = (await tool.call(input, ctx)) as { ok: true; output: ProposalOutput };
+      expect(r.ok).toBe(true);
+      const line = r.output.proposal;
+      expect(line).toMatchObject({ state: "open", waitingOnOwner: false, branch: "polvo/unasked-note" });
+      expect(line.url).toContain("/pull/");
+      // Truthful: opened, with the number and the link, not "waiting for approval".
+      expect(r.output.message).toContain(
+        `Opened pull request #${line.number} without asking, as this folder's settings allow: ${line.url}.`,
+      );
+      expect(r.output.message).toContain("polvo never merges it");
+      expect(r.output.message).not.toContain("Nothing is pushed until the owner approves it");
+      expect(heads(remote)).toBe("polvo/unasked-note");
+    } finally {
+      await updateWorkspace(t.space, t.ws.id, { openPrsUnasked: false });
+      await t.engine.runs.stop(t.space, sent.runId, { userId: t.ownerId });
+      await t.done(sent.runId);
+      await t.settle();
+    }
   });
 
   it("a lead proposes a stacked child's work on top of its own; the child only reads", async () => {

@@ -12,13 +12,11 @@ import type {
   RunHandle,
   RunRequest,
 } from "../points/harness.js";
-import {
-  RUN_OOM_SCORE,
-  binOutsideHomeError,
-  eventQueue,
-  spawnHarness,
-  type SpawnFn,
-} from "./proc.js";
+import { currentRunLauncher } from "./bound.js";
+import { linesOf } from "./jsonl.js";
+import { binOutsideHomeError, launchSpecOf } from "./launch-spec.js";
+import type { LaunchHandle, Launcher } from "./launcher.js";
+import { eventQueue } from "./queue.js";
 import { cleanupRun, exitErrorEvent, failedHandle } from "./run.js";
 
 /** A peer that talks in lines for its whole life. Nothing here says it is a local process. */
@@ -50,7 +48,8 @@ export interface DuplexRunOptions {
   /** Called once, synchronously, when `RunHandle.cancel` is called, before the kill. */
   onCancel?(): void;
   settleMs?: number;
-  spawnFn?: SpawnFn;
+  /** Default: the launcher bound for harness runs (`currentRunLauncher`). */
+  launcher?: Launcher;
 }
 
 const DEFAULT_SETTLE_MS = 2000;
@@ -65,7 +64,7 @@ const AFTER_DRIVE_GRACE_MS = 500;
  */
 export function runHarnessDuplex(o: DuplexRunOptions): RunHandle {
   const { req, prepared } = o;
-  const [bin, ...args] = prepared.argv;
+  const [bin] = prepared.argv;
   if (!bin) return failedHandle(`${o.name}: prepare returned an empty command line`, prepared);
   const unsafe = binOutsideHomeError(bin, prepared.env);
   if (unsafe) return failedHandle(`${o.name}: ${unsafe}`, prepared);
@@ -81,39 +80,29 @@ export function runHarnessDuplex(o: DuplexRunOptions): RunHandle {
     q.put(ev);
   };
 
-  const lines = eventQueue<string>();
-  const proc = spawnHarness({
-    bin,
-    args,
-    cwd: req.workdir,
-    env: prepared.env,
-    runAs: req.runAs,
-    limits: req.processLimits ?? null,
-    oomScore: req.runAs ? RUN_OOM_SCORE : null,
-    stdinMode: "open",
-    ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
-    onLine: (line) => lines.put(line),
-  });
-  void proc.exit.then(() => lines.close());
+  let handle: LaunchHandle;
+  try {
+    handle = (o.launcher ?? currentRunLauncher()).spawn(launchSpecOf(req, prepared, { stdin: "open" }));
+  } catch (err) {
+    return failedHandle(`${o.name}: ${errorMessage(err)}`, prepared);
+  }
 
-  const stdin = proc.stdin!;
   const transport: HarnessTransport = {
-    lines: lines.iterable,
+    lines: linesOf(handle.stdout),
     write(line) {
-      if (stdin.writable) stdin.write(`${line}\n`);
+      handle.write(`${line}\n`);
     },
     end() {
-      if (stdin.writable) stdin.end();
+      handle.end();
     },
-    kill: (graceMs) => proc.cancel(graceMs),
-    closed: proc.exit.then((r) => ({ code: r.code, signal: r.signal, stderrTail: r.stderrTail })),
+    kill: (graceMs) => handle.cancel(graceMs),
+    closed: handle.exit.then((r) => ({ code: r.code, signal: r.signal, stderrTail: r.stderrTail })),
   };
 
-  // A child that never started (ENOENT, EACCES) has no pid: `drive` is not called.
-  const driven =
-    proc.pid === undefined ? Promise.resolve() : driveThenStop(o, transport, emit, proc);
+  // A child that never started (ENOENT, EACCES): `drive` is not called.
+  const driven = handle.started ? driveThenStop(o, transport, emit, handle) : Promise.resolve();
 
-  const exit = proc.exit.then(async (r): Promise<HarnessExit> => {
+  const exit = handle.exit.then(async (r): Promise<HarnessExit> => {
     // Let `drive` say why the peer went (its own fatal error), unless the host stopped the run.
     if (!cancelled) await Promise.race([driven, sleep(o.settleMs ?? DEFAULT_SETTLE_MS)]);
     const cleanupFailed = await cleanupRun(o.name, prepared);
@@ -131,12 +120,12 @@ export function runHarnessDuplex(o: DuplexRunOptions): RunHandle {
         cancelled = true;
         callOnCancel(o, emit);
       }
-      await proc.cancel(graceMs);
+      await handle.cancel(graceMs);
       await exit;
     },
     exit,
-    // spawnHarness starts the child detached: it leads its own process group.
-    ...(proc.pid !== undefined ? { pid: proc.pid, command: bin } : {}),
+    // What recovery needs after a crash of the host: the leader of the run's own process group.
+    ...(handle.orphan ? { pid: handle.orphan.pid, command: handle.orphan.command } : {}),
   };
 }
 

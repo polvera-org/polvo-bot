@@ -5,13 +5,46 @@
 // Types are inferred from the schemas, so the two cannot drift.
 import { z } from "zod";
 
-import { END_REASONS, RUN_STATES } from "./harness.js";
+import { END_REASONS, RUN_STATES, STEP_KINDS } from "./harness.js";
 
 export const runStateSchema = z.enum(RUN_STATES);
 export const endReasonSchema = z.enum(END_REASONS);
 
 const count = z.number().int().nonnegative();
 const detailSchema = z.strictObject({ label: z.string(), value: z.string() });
+
+// --- tool rows -------------------------------------------------------------------------------
+
+/** What kind of work a tool call is (`STEP_KINDS`), set on the server per transport. */
+export const stepKindSchema = z.enum(STEP_KINDS);
+
+/** One file of an edit. Text: the changed region plus 3 lines of context. */
+export const toolDiffSchema = z.union([
+  z.strictObject({
+    path: z.string(),
+    /** Absent: a new file, or the harness did not say (cli Write). */
+    oldText: z.string().optional(),
+    newText: z.string(),
+    /**
+     * 1-based line within the oldText the harness sent where this oldText starts; it is the file's
+     * line only when the harness sent the whole file (an Edit sends a fragment). Absent: unknown or 1.
+     */
+    startLine: z.number().int().positive().optional(),
+  }),
+  /** Path only. sensitive: SAFE-5 path. binary: a NUL in either text. too_large: over a cap. */
+  z.strictObject({ path: z.string(), omitted: z.enum(["sensitive", "binary", "too_large"]) }),
+]);
+export type ToolDiff = z.infer<typeof toolDiffSchema>;
+
+/** What a terminal call printed: its redacted tail. */
+export const toolOutputSchema = z.strictObject({
+  /** The last ≤4096 characters, redacted. */
+  text: z.string(),
+  /** True when earlier output was cut. */
+  truncated: z.boolean(),
+  exitCode: z.number().int().optional(),
+});
+export type ToolOutput = z.infer<typeof toolOutputSchema>;
 
 // --- cards -----------------------------------------------------------------------------------
 
@@ -40,9 +73,30 @@ export const cardSchema = z.discriminatedUnion("kind", [
     automationId: z.string(),
     automationRunId: z.string(),
   }),
+  /**
+   * A voice call that ended (voice design 7), posted in the agent's chat at hang-up: the call
+   * session, when it started and how long it took, the work handed off in it, whether the engine
+   * has carried it to the agent's next turn yet, and the voice model's summary of it when one was
+   * written (optional: older cards have none).
+   */
+  z.strictObject({
+    kind: z.literal("call"),
+    callSessionId: z.string(),
+    startedAt: z.string(),
+    durationMs: count,
+    tasks: z.array(
+      z.strictObject({
+        title: z.string(),
+        state: z.enum(["running", "done", "failed", "stopped"]),
+        sessionId: z.string(),
+      }),
+    ),
+    carried: z.boolean(),
+    summary: z.string().optional(),
+  }),
 ]);
 export type Card = z.infer<typeof cardSchema>;
-export const CARD_KINDS = ["document", "link", "page", "approval", "automation_run"] as const;
+export const CARD_KINDS = ["document", "link", "page", "approval", "automation_run", "call"] as const;
 export type CardKind = Card["kind"];
 
 // --- final report ----------------------------------------------------------------------------
@@ -150,6 +204,20 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     origin: z.enum(["harness", "app"]),
     summary: z.string(),
     input: z.unknown().optional(),
+    kind: stepKindSchema.optional(),
+    diff: z.array(toolDiffSchema).optional(),
+  }),
+  /**
+   * What an open call learned after it started. Each field it carries replaces that field on the
+   * step; a field it leaves out stays as it was. Never after the call's `tool.finished`.
+   */
+  z.strictObject({
+    type: z.literal("tool.updated"),
+    toolCallId: z.string(),
+    summary: z.string().optional(),
+    kind: stepKindSchema.optional(),
+    input: z.unknown().optional(),
+    diff: z.array(toolDiffSchema).optional(),
   }),
   z.strictObject({
     type: z.literal("tool.progress"),
@@ -164,6 +232,8 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     summary: z.string().optional(),
     error: z.string().optional(),
     durationMs: z.number().nonnegative().optional(),
+    /** A terminal call's output only. */
+    output: toolOutputSchema.optional(),
   }),
   z.strictObject({
     type: z.literal("approval.requested"),
@@ -258,7 +328,13 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     trigger: z.enum(["auto", "manual"]),
     preTokens: count.optional(),
   }),
-  z.strictObject({ type: z.literal("notice"), code: noticeCodeSchema, message: z.string() }),
+  z.strictObject({
+    type: z.literal("notice"),
+    code: noticeCodeSchema,
+    message: z.string(),
+    /** `auto_approved` only: the call the host allowed, when the harness named it. */
+    toolCallId: z.string().optional(),
+  }),
   /** Immediately before the terminal `run.status`. */
   z.strictObject({ type: z.literal("report"), report: finalReportSchema }),
   z.strictObject({ type: z.literal("error"), message: z.string() }),
@@ -292,6 +368,7 @@ export const RUN_EVENT_TYPES = [
   "text.delta",
   "text.done",
   "tool.started",
+  "tool.updated",
   "tool.progress",
   "tool.finished",
   "approval.requested",

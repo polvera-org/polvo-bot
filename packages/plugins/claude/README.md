@@ -88,7 +88,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   [--append-system-prompt-file <runDir>/claude-instructions.md] [--plugin-dir <runDir>/claude-plugin]
 ```
 
-Prompt and attachment paths go on stdin, behind the run's context (`req.context`: the time, a carried summary, the record) in a nonce-tagged `<polvo-context-N>` block and the message in `<owner-message-N>`; the instructions file holds `req.instructions` alone, the same bytes every run of a session. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
+Prompt and attachment paths go on stdin, behind the run's context (`req.context`: the time, the agent's `MEMORY.md` and the space's `INDEX.md` on a fresh conversation, a carried summary, the record) in a nonce-tagged `<polvo-context-N>` block and the message in `<owner-message-N>`; the instructions file holds `req.instructions` alone, the same bytes every run of a session. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, `BASH_DEFAULT_TIMEOUT_MS=600000` (`req.env` wins over these; the background switch keeps every shell command in the foreground, since a run's processes are stopped when it ends, and the timeout gives a foreground command ten minutes, the CLI's maximum, instead of two), and `POLVO_BUILD_PATH` in front of the run's PATH.
 
 `--settings` applies even with `--setting-sources ""`; it is the only settings layer a run sees. It always holds `autoMemoryEnabled: false`, and `permissions.disableBypassPermissionsMode: "disable"` on every run except one the engine's gate let work without asking (`RunRequest.autonomy`, see below). Verified: with both off switches, `system/init` lists no memory paths; through a logging CONNECT proxy only `api.anthropic.com` was reached (nonessential traffic on, a telemetry host was reached too).
 
@@ -125,8 +125,10 @@ default stays `cli`, whose code is unchanged.
   (`CLAUDE_CODE_OAUTH_TOKEN`/`ANTHROPIC_API_KEY`, or the proxy's `ANTHROPIC_BASE_URL` and run
   token), then the adapter variables the run's env does not set (`MCP_TOOL_TIMEOUT`,
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
-  `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES`), `CLAUDE_CODE_EXECUTABLE=<polvo's pinned CLI>` (never
-  the CLI the adapter bundles), `CLAUDE_CODE_THINKING_DISPLAY=summarized` and
+  `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`,
+  `BASH_DEFAULT_TIMEOUT_MS`),
+  `CLAUDE_CODE_EXECUTABLE=<polvo's pinned CLI>` (never the CLI the adapter bundles),
+  `CLAUDE_CODE_THINKING_DISPLAY=summarized` and
   `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai account connectors, no
   `mcp-proxy.anthropic.com` egress; spike 3). `IS_SANDBOX` is
   removed. A missing adapter, CLI or node refuses the run (`retry: false`).
@@ -140,12 +142,16 @@ default stays `cli`, whose code is unchanged.
   the MCP headers on argv), `strictMcpConfig: true`, `tools`/`allowedTools`/`disallowedTools` from
   `claudeRules` (exactly what `buildClaudeArgs` puts on the CLI's argv), `settings` from
   `claudeSettings` inline (bypass always disabled), `maxTurns`, `maxBudgetUsd` (the cap alone:
-  the SDK counts this process only), `model`, and `plugins` with the skills folder (`<runDir>/claude-plugin`,
-  written before the run and removed before its exit).
+  the SDK counts this process only), and `plugins` with the skills folder (`<runDir>/claude-plugin`,
+  written before the run and removed before its exit). No `model`: started with
+  `model: "claude-fable-5-2"`, adapter 0.112.0 listed Fable under that id only and would not take
+  it back through `set_config_option` (probed 2026-11-30, no network).
 - **Hardening** (by `@polvo/acp`): mode `acceptEdits` for an edit run, `default` otherwise;
-  `auto` and `bypassPermissions` are fatal. The model is set by the adapter's alias
-  (`claude-haiku-5-5` → `haiku`: the adapter lists the current models under their aliases and
-  echoes the alias), every time, so a loaded session does not keep its transcript's model.
+  `auto` and `bypassPermissions` are fatal. The model is set once, through `set_config_option`,
+  by the adapter's alias (`claude-haiku-5-5` → `haiku`: the adapter lists the current models
+  under their aliases and echoes the alias), every time, so a loaded session does not keep its
+  transcript's model. An echo of the alias or the full id of the model asked passes
+  (`claudeSameModel`); any other model is fatal.
 - **Events.** polvo's tools by `_meta.claudeCode.toolName` (`mcp__polvo__<tool>` → `origin:
   "app"`); card tool names are the CLI's (`Bash`, `Edit`), so rules made on `cli` keep matching;
   cost from `usage_update.cost` (exact; cumulative per process and from zero after a resume in a
@@ -196,7 +202,7 @@ Verified on 2.1.322 with the settings this package writes: `npm run`, `pnpm --ve
 
 ## Memory folder
 
-`RunRequest.memoryDir` is the agent's own memory folder (`$POLVO_DATA_DIR/memory/<space hex>/<agent>`), linked into the workdir at `.polvo/memory/<agent-slug>`. Seatbelt and the CLI's permission rules check the link's target, so when it lies outside the workdir (`memoryDirOf`) the adapter gives it the workdir's rules: `Read(/<memoryDir>/**)` and, for `edit`, `Edit(/<memoryDir>/**)` in the allow list; the folder in the sandbox's `allowRead` and `allowWrite`; its root kept out of the outside-root denies. Writes to `<memoryDir>/.git` and `<memoryDir>/.claude` are denied: the memory root's git history is the host's record. Only the agent's own folder is opened, never the memory root. The CLI's own auto-memory stays off. See [docs/memory-and-sandbox.md](../../docs/memory-and-sandbox.md).
+`RunRequest.memoryDir` is the agent's own memory folder (`$POLVO_DATA_DIR/memory/<space hex>/<agent>`), linked into the workdir at `.polvo/memory/<agent-slug>`. Seatbelt and the CLI's permission rules check the link's target, so when it lies outside the workdir (`memoryDirOf`) the adapter gives it the workdir's rules: `Read(/<memoryDir>/**)` and, for `edit`, `Edit(/<memoryDir>/**)` in the allow list; the folder in the sandbox's `allowRead` and `allowWrite`; its root kept out of the outside-root denies. Writes to `<memoryDir>/.git` and `<memoryDir>/.claude` are denied: the memory root's git history is the host's record. `RunRequest.knowledgeDir`, the space's shared folder (`<memory root>/_shared`, linked at `.polvo/memory/_shared`), gets exactly the same rules (`memoryDirsOf`). Only these two folders are opened, never the memory root. The CLI's own auto-memory stays off. See [docs/memory-and-sandbox.md](../../docs/memory-and-sandbox.md).
 
 `RunRequest.extraDirs` (capability `extraDirs: true`) are the session's checkouts of the agent's extra folders, siblings of the workdir under the space's checkouts root. Each gets `--add-dir <path>` (checked on CLI 2.1.322 `--help`; the flag takes several values, so a flag always follows the last one), the workdir's rules (`Read(/<dir>/**)`, `Edit(/<dir>/**)` for `edit`), its root kept out of the outside-root denies, and in development the sandbox's `allowRead`/`allowWrite` with `<dir>/.claude` denied for writing. Never for an untrusted run (`extraDirsOf`). A real run with `--add-dir` has not been checked end to end.
 
@@ -219,7 +225,7 @@ What the engine's MCP proxy must implement for it:
 | `stream_event` `text_delta`                   | `text`, `delta: true`, `messageId` = `<api message id>:<block index>`                    |
 | `assistant` text block                        | `text`, `delta: false` (closes it)                                                       |
 | first `assistant` of a message id             | `turn`, and `context` = input + cache read + cache creation + output tokens of that call |
-| `assistant` `tool_use` / `user` `tool_result` | `tool` start / end; `origin: app` for `mcp__polvo__*`; `ok = !is_error`                  |
+| `assistant` `tool_use` / `user` `tool_result` | `tool` start / end; `origin: app` for `mcp__polvo__*`; `ok = !is_error`; start carries `stepKind` (`src/step-kind.ts`) and a `diff` from an Edit, MultiEdit or Write input; end carries `output` from the result's text, no exit code. No `update`: the input is whole at the start |
 | `system` `compact_boundary`                   | `compacted` (`trigger`, `preTokens`), then `context` with `post_tokens`                  |
 | `system` `status` `compact_result: failed`    | non-fatal `error`                                                                        |
 | `result`                                      | `usage` (total for this process), `cost` (exact, this process), `result`                 |

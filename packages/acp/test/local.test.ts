@@ -144,6 +144,17 @@ describe("stripControlFiles", () => {
     });
   });
 
+  it("keeps the delete's reason whole past the old 200-character cut: the engine redacts it, then cuts", async () => {
+    const r = req();
+    mkdirSync(join(r.workdir, ".git"));
+    put(join(r.workdir, ".testagent", "hooks.json"));
+    // An obviously fake key across the old cut stays whole for the redactor.
+    const stderr = `rm: ${"x".repeat(190)} sk-fake-not-a-real-key-0000\n`;
+    await expect(
+      stripControlFiles({ roots: [r.workdir], paths: [".testagent"], runAs: fakeRunAs(), ops: { exec: fakeExec([], false, stderr) } }),
+    ).rejects.toSatisfy((err: unknown) => String((err as Error).message).includes("sk-fake-not-a-real-key-0000"));
+  });
+
   it.skipIf(process.getuid?.() === 0)("a control folder an earlier run made 0500, with a 0000 folder inside, is removed (review N2)", async () => {
     const r = req();
     mkdirSync(join(r.workdir, ".git"));

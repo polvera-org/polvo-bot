@@ -4,9 +4,11 @@
 //
 // Nothing here pushes, merges, force-pushes, deletes, or picks a base or a branch name: a proposal
 // waits in the app, and only the owner's approval there sends anything out (`service.ts` `decide`,
-// behind the owner's route). Who may propose is the service's rule; the tools offer the writing
-// ones only where it can say yes (a chat that is not a child: a lead or a root chat), and turn its
-// refusals into sentences the agent can act on (`refusals.ts`).
+// behind the owner's route). The one exception is the folder's "Open pull requests without asking"
+// for a run that works without asking: `propose_pull_request` then has the host approve it at once
+// (`openUnasked`) and answers how the publish ended. Who may propose is the service's rule; the
+// tools offer the writing ones only where it can say yes (a chat that is not a child: a lead or a
+// root chat), and turn its refusals into sentences the agent can act on (`refusals.ts`).
 import type { SpaceRef } from "@polvo/kernel";
 import { ensureCurrentSegment, getChildByThread, getThread, getWorkspace } from "@polvo/db";
 import type { Child, Thread } from "@polvo/db";
@@ -14,14 +16,14 @@ import type { KeyedMutex } from "@polvo/workspaces";
 import { z } from "zod";
 
 import type { Engine } from "../compose/index.js";
-import type { EngineExtension, HostTool, HostToolResult } from "../extension/index.js";
+import type { HostTool, HostToolResult } from "../extension/index.js";
 import { reasonsInWords } from "../orchestration/limits.js";
 import { childOf } from "../orchestration/service.js";
 import type { RunScope } from "../tools/scope.js";
 import { refuse, refusalOf, sentences } from "./refusals.js";
 import type { ProposalToolRefusal } from "./refusals.js";
 import { PROPOSAL_BODY_MAX, PROPOSAL_TITLE_MAX, isWaiting } from "./service.js";
-import type { ProposalActor, ProposalView } from "./service.js";
+import type { ProposalActor, ProposalView, Proposals } from "./service.js";
 
 const proposalField = z
   .string()
@@ -137,6 +139,46 @@ export const lineOfProposal = (p: ProposalView): ProposalLine => ({
 const WAITS =
   "Nothing is pushed until the owner approves it in the app. When it goes out, a note appears in this chat. Do not wait or poll for it: tell the owner it is ready for review, and end your turn.";
 
+const PROPOSE_DESCRIPTION =
+  "Proposes this chat's branch as a GitHub pull request, with your title and body. Unsaved work is committed first. Nothing is pushed: the owner approves it in the app, and only then is the branch pushed and the pull request opened. A lead can propose a child's work with child; a stacked child's pull request sits on the lead's. Use this whenever you are asked to open a pull request.";
+/** The same tool for a run that works without asking in a folder that opens pull requests so. */
+const PROPOSE_UNASKED_DESCRIPTION =
+  "Opens this chat's branch as a GitHub pull request, with your title and body, without asking: this folder's settings allow it for this run. Unsaved work is committed first, then the branch is pushed and the pull request opened before the answer comes back with its link or the error. polvo never merges it. A lead can propose a child's work with child; a stacked child's pull request sits on the lead's. Use this whenever you are asked to open a pull request.";
+
+/** After a pull request opened without asking: what the agent tells the owner. */
+const OPENED_UNASKED =
+  "The owner reviews it on GitHub or in the review queue; polvo never merges it. Tell the owner it is open, with the link.";
+
+/**
+ * Where a proposal the host approved (`openUnasked`) ended, in sentences the agent can act on. The
+ * publish ran before this answer: open, failed, waiting on the pull request under it, or (the
+ * branch moved first) back with the owner.
+ */
+function unaskedSentences(p: ProposalView): string[] {
+  switch (p.state) {
+    case "open":
+      return p.prUrl
+        ? [
+            `Opened pull request${p.prNumber !== null ? ` #${p.prNumber}` : ""} without asking, as this folder's settings allow: ${p.prUrl}.`,
+            OPENED_UNASKED,
+          ]
+        : [
+            `Pushed ${p.remoteBranch ?? "the branch"} without asking, as this folder's settings allow, but no pull request could be opened. The owner opens it from the link in this chat.`,
+          ];
+    case "failed":
+      return [
+        `It was approved without asking, but publishing it failed${p.error ? `: ${p.error}` : ""}. Nothing is retried by itself. Tell the owner; they can retry it in the app.`,
+      ];
+    case "approved":
+    case "publishing":
+      return [
+        "It was approved without asking, as this folder's settings allow; it goes out once the pull request under it is open. A note appears in this chat then.",
+      ];
+    default:
+      return [stateSentence(p), WAITS];
+  }
+}
+
 /** Where a proposal stands, in a sentence the agent can act on. */
 export function stateSentence(p: ProposalView): string {
   switch (p.state) {
@@ -196,9 +238,14 @@ export interface ProposalToolsOptions {
   leadLocks?: KeyedMutex;
 }
 
-export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): HostTool[] {
+/** The tools' options and the service they call (`createProposalExtension` makes it). */
+export interface ProposalToolsDeps extends ProposalToolsOptions {
+  proposals: Proposals;
+}
+
+export function proposalTools(engine: Engine, o: ProposalToolsDeps): HostTool[] {
   const { actions, deps } = engine.internals;
-  const proposals = actions.proposals;
+  const { proposals } = o;
   const redact = (s: string) => deps.redactor.redact(s);
   const log = deps.log.child({ area: "proposals" });
   const locked = <T>(key: string, fn: () => Promise<T>): Promise<T> =>
@@ -219,6 +266,8 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
       threadId,
       agentId: scope.agentId,
       ...(lease ? { lease } : {}),
+      // The engine's own "Work without asking" gate, decided when the run started.
+      ...(scope.autonomous === true ? { autonomous: true } : {}),
     };
   };
 
@@ -339,8 +388,16 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
 
   const propose: HostTool = {
     name: "propose_pull_request",
-    description:
-      "Proposes this chat's branch as a GitHub pull request, with your title and body. Unsaved work is committed first. Nothing is pushed: the owner approves it in the app, and only then is the branch pushed and the pull request opened. A lead can propose a child's work with child; a stacked child's pull request sits on the lead's. Use this whenever you are asked to open a pull request.",
+    description: PROPOSE_DESCRIPTION,
+    // Read after the run's "Work without asking" gate answered: says what a call really does here.
+    async describe(scope) {
+      const workspace = scope.workspaceId
+        ? await getWorkspace(scope.space, scope.workspaceId)
+        : null;
+      return workspace?.openPrsUnasked === true && scope.autonomous === true
+        ? PROPOSE_UNASKED_DESCRIPTION
+        : PROPOSE_DESCRIPTION;
+    },
     input: proposePullRequestInput,
     available: writable,
     summarize: (input) => {
@@ -355,7 +412,7 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
       if (chat.child) return refuse("not_allowed", sentences.childCannot);
       if (!engine.runs.leaseOf(scope.runId)) return refuse("unavailable", sentences.noLease);
       const space = scope.space;
-      return locked(chat.thread.id, async () => {
+      const made = await locked(chat.thread.id, async () => {
         let source = chat.thread.id;
         let child: Child | null = null;
         if (input.child) {
@@ -365,9 +422,8 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
           source = found.childThreadId;
         }
         const lowerBefore = child ? await proposals.liveOf(space, chat.thread.id) : null;
-        let view: ProposalView;
         try {
-          view = await proposals.propose(space, {
+          const view = await proposals.propose(space, {
             sourceThreadId: source,
             title: input.title,
             body: input.body,
@@ -376,34 +432,59 @@ export function proposalTools(engine: Engine, o: ProposalToolsOptions = {}): Hos
             ifExists: "refuse",
             by: actor(scope, chat.thread.id),
           });
+          return { view, child, lowerBefore };
         } catch (err) {
           return refused(err, child?.title);
         }
-        const parent = view.parentId ? await proposals.get(space, view.parentId) : null;
-        const where =
-          view.baseKind === "stack" && parent
-            ? `stacked on "${parent.title}" (it shows only this branch's changes, and goes out after that one is open)`
-            : `into ${view.baseBranch}`;
-        const lines = [
-          `Proposed "${view.title}"${child ? ` for ${child.title}` : ""}: ${size(view)}, ${where}, as ${view.remoteBranch ?? "a polvo/ branch"}.`,
-        ];
-        if (parent && !lowerBefore && parent.source.threadId === chat.thread.id)
-          lines.push(
-            `Your own branch had no proposal, so one was made under it too: "${parent.title}" (${size(parent)}). The owner approves each.`,
-          );
-        if (view.reasons.length > 0)
-          lines.push(`The owner sees these warnings: ${reasonsInWords(view.reasons)}.`);
-        if (child)
-          lines.push(
-            `Do not merge ${child.title} with merge_child: it goes out as its own pull request.`,
-          );
-        lines.push(WAITS);
-        return {
-          ok: true,
-          output: { proposal: lineOfProposal(view), message: lines.join(" ") },
-          summary: `${view.title}: ${view.state}`,
-        };
       });
+      if ("ok" in made) return made;
+      const { child, lowerBefore } = made;
+      // The folder opens pull requests without asking, and this run works without asking: the
+      // host approves it now and the publish (push, pull request) runs before this answer.
+      // Outside the lead's lock: it talks to the remote.
+      let view = made.view;
+      let unasked = false;
+      if (view.state === "proposed") {
+        try {
+          // The lower proposal goes too only when this call made it: one made earlier still
+          // waits for the owner, and this one waits on it.
+          const madeLower = child && !lowerBefore && view.parentId ? [view.parentId] : [];
+          const opened = await proposals.openUnasked(space, view.id, {
+            by: actor(scope, chat.thread.id),
+            made: madeLower,
+          });
+          if (opened) {
+            view = opened.proposal;
+            unasked = true;
+          }
+        } catch (err) {
+          return refused(err, child?.title);
+        }
+      }
+      const parent = view.parentId ? await proposals.get(space, view.parentId) : null;
+      const where =
+        view.baseKind === "stack" && parent
+          ? `stacked on "${parent.title}" (it shows only this branch's changes, and goes out after that one is open)`
+          : `into ${view.baseBranch}`;
+      const lines = [
+        `Proposed "${view.title}"${child ? ` for ${child.title}` : ""}: ${size(view)}, ${where}, as ${view.remoteBranch ?? "a polvo/ branch"}.`,
+      ];
+      if (parent && !lowerBefore && parent.source.threadId === chat.thread.id)
+        lines.push(
+          `Your own branch had no proposal, so one was made under it too: "${parent.title}" (${size(parent)}). ${unasked ? stateSentence(parent) : "The owner approves each."}`,
+        );
+      if (view.reasons.length > 0)
+        lines.push(`The owner sees these warnings: ${reasonsInWords(view.reasons)}.`);
+      if (child)
+        lines.push(
+          `Do not merge ${child.title} with merge_child: it goes out as its own pull request.`,
+        );
+      lines.push(...(unasked ? unaskedSentences(view) : [WAITS]));
+      return {
+        ok: true,
+        output: { proposal: lineOfProposal(view), message: lines.join(" ") },
+        summary: `${view.title}: ${view.state}`,
+      };
     },
   };
 
@@ -579,27 +660,30 @@ Nothing you do leaves this machine without the owner's approval. Your copy has n
 - withdraw_pull_request takes back one that still waits. list_pull_requests shows each proposal's state.
 - Polvo picks the branch name and the base. A refusal says what to do next: do that, never work around it.`;
 
+/**
+ * Added for a folder whose "Open pull requests without asking" is on. Whether this run works
+ * without asking is decided after the guide is written, so it says both cases.
+ */
+const UNASKED_GUIDE = `- This folder lets pull requests open without asking when your run works without asking: then propose_pull_request pushes the branch and opens the pull request at once, and its answer has the link or the error. Otherwise the owner approves it as above. Either way polvo never merges it.`;
+
 /** What a run that may propose is told about pull requests. */
-export function proposalsGuide(): string {
-  return GUIDE;
+export function proposalsGuide(o: { unasked?: boolean } = {}): string {
+  if (!o.unasked) return GUIDE;
+  return `${GUIDE.replace(
+    "without the owner's approval.",
+    "without the owner's approval, except a pull request as the last line says.",
+  )}\n${UNASKED_GUIDE}`;
 }
 
 /**
- * The `proposals` extension: the tools above, and the guide for a chat that may propose (a lead or
- * a root chat with a repository folder; a child's lead proposes for it).
+ * The guide for a run that may propose (a lead or a root chat with a repository folder; a child's
+ * lead proposes for it). Null for any other run.
  */
-export function createProposalExtension(
-  engine: Engine,
-  o: ProposalToolsOptions = {},
-): EngineExtension {
-  return {
-    name: "proposals",
-    hostTools: proposalTools(engine, o),
-    async guide(scope) {
-      // A computer run is not offered these tools (agent's computer design 7): no guide either.
-      if (scope.computer?.box) return null;
-      const chat = await chatOf(scope);
-      return chat && !chat.child ? GUIDE : null;
-    },
-  };
+export async function proposalsGuideFor(scope: RunScope): Promise<string | null> {
+  // A computer run is not offered these tools (agent's computer design 7): no guide either.
+  if (scope.computer?.box) return null;
+  const chat = await chatOf(scope);
+  if (!chat || chat.child) return null;
+  const workspace = scope.workspaceId ? await getWorkspace(scope.space, scope.workspaceId) : null;
+  return proposalsGuide({ unasked: workspace?.openPrsUnasked === true });
 }

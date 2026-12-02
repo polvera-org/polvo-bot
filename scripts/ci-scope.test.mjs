@@ -16,6 +16,7 @@ import {
   inputFrom,
   outputLines,
   parseTurboLs,
+  pathsRegex,
   repo,
   resolveBase,
   scope,
@@ -54,7 +55,8 @@ describe("decide: skip", () => {
     assert.equal(s.mode, "skip");
     assert.deepEqual(s.groups, []);
     assert.equal(s.code, false);
-    for (const k of ["lint_root", "isolation", "scripts", "macos"]) assert.equal(s[k], false, k);
+    for (const k of ["lint_root", "isolation", "scripts", "macos", "image"])
+      assert.equal(s[k], false, k);
   });
 
   test("agent instructions, packs and issue templates are documentation", () => {
@@ -116,6 +118,76 @@ describe("decide: changed packages only", () => {
     assert.equal(run(["packages/workspaces/src/index.ts"]).isolation, true);
     assert.equal(run(["packages/engine/src/sandbox/slot.ts"]).isolation, true);
     assert.equal(run(["packages/engine/src/core/context.ts"]).isolation, false);
+    // What apps/api/test/isolation runs for real.
+    assert.equal(run(["apps/api/src/purge.ts"]).isolation, true);
+    assert.equal(run(["apps/api/src/ops/isolation.ts"]).isolation, true);
+    // The launcher bound and proven, the sign-in uid's sweep, and the conformance the pool-uid suite runs.
+    for (const f of [
+      "apps/api/src/compose.ts",
+      "apps/api/src/compose/harness.ts",
+      "packages/kernel/src/testing/conformance/launcher.ts",
+    ])
+      assert.equal(run([f]).isolation, true, f);
+    assert.equal(run(["apps/api/src/compose/spaces.ts"]).isolation, false);
+    assert.equal(run(["packages/kernel/src/testing/conformance/harness.ts"]).isolation, false);
+    // What starts processes as other users (01-launcher spec, finding F2).
+    for (const f of [
+      "packages/engine/src/checks/index.ts",
+      "packages/engine/src/harness-login/session.ts",
+      "packages/engine/src/harness-install/installer.ts",
+      "packages/engine/src/recovery/index.ts",
+      "packages/acp/src/local.ts",
+    ])
+      assert.equal(run([f]).isolation, true, f);
+    assert.equal(run(["packages/acp/src/bridge.ts"]).isolation, false);
+  });
+
+  test("what the app image is built from turns the image build on", () => {
+    for (const f of [
+      "deploy/workspace/Dockerfile",
+      "deploy/workspace/entrypoint.sh",
+      "packages/site-kit/bin/polvo-site.mjs",
+      "packages/site-kit/template/src/pages/Home.tsx",
+      "packages/site-kit/README.md",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "package.json",
+      ".dockerignore",
+      ".github/workflows/ci.yml",
+      // The kit's workspace dependencies: `pnpm deploy --prod` lays out their production output,
+      // and the smoke step builds a page from it. Their manifests, sources and assets.
+      "packages/ui/package.json",
+      "packages/character/package.json",
+      "packages/base/package.json",
+      "packages/ui/src/index.ts",
+      "packages/character/src/index.ts",
+      "packages/character/assets/dither-mesh.json",
+      "packages/base/src/index.ts",
+    ])
+      assert.equal(run([f]).image, true, f);
+    for (const f of [
+      "apps/api/src/compose/site-kit-export.ts",
+      "apps/web/src/App.tsx",
+      "apps/www/package.json",
+      "packages/engine/package.json",
+      "apps/api/package.json",
+      "deploy/agent/bin/gh",
+      ".github/workflows/image.yml",
+      "scripts/ci-scope.mjs",
+      "turbo.json",
+    ])
+      assert.equal(run([f]).image, false, f);
+    // With other changes alongside: still on.
+    assert.equal(run(["apps/web/src/App.tsx", "pnpm-lock.yaml"]).image, true);
+  });
+
+  test("an isolation path is a folder (everything under it) or one file (only itself)", () => {
+    const re = pathsRegex(["deploy/workspace/", "scripts/test-isolation.mjs"]);
+    assert.ok(re.test("deploy/workspace/a/b.sh"));
+    assert.ok(re.test("scripts/test-isolation.mjs"));
+    assert.ok(!re.test("scripts/test-isolation.mjs.bak"));
+    assert.ok(!re.test("deploy/workspacex/a"));
+    assert.ok(!re.test("x/deploy/workspace/a"));
   });
 
   test("root files (workflows, scripts): script tests only", () => {
@@ -177,6 +249,21 @@ describe("decide: changed packages only", () => {
     const s = run(["docs/design/moodboard-a/polvo-engine.js"]);
     assert.deepEqual(s.packages, ["@polvo/ui"]);
     assert.equal(run(["docs/design/notes.md"]).packages[0], "@polvo/ui");
+    assert.equal(s.scripts, false);
+  });
+
+  test("the entrypoint counts as @polvo/engine and still runs the script and isolation tests", () => {
+    const s = run(["deploy/workspace/entrypoint.sh"]);
+    assert.deepEqual(s.packages, ["@polvo/engine"]);
+    assert.equal(s.scripts, true);
+    assert.equal(s.isolation, true);
+  });
+
+  test("the Dockerfile counts as @polvo/engine (its ENV block is read by the settings test)", () => {
+    const s = run(["deploy/workspace/Dockerfile"]);
+    assert.deepEqual(s.packages, ["@polvo/engine"]);
+    assert.equal(s.scripts, true);
+    assert.equal(s.isolation, true);
   });
 
   test("a file under packages/ that no package owns: a root change", () => {
@@ -208,11 +295,18 @@ describe("decide: changed packages only", () => {
     assert.equal(full.find((g) => g.id === "frontend").serial, "--filter=@polvo/web");
   });
 
+  test("full mode builds the image too", () => {
+    const s = scope({ event: "workflow_dispatch" }, {});
+    assert.equal(s.mode, "full");
+    assert.equal(s.image, true);
+  });
+
   test("full mode needs no package list: the rest group excludes the named ones", () => {
     const rest = groupsFor([], { full: true }).find((g) => g.group === "rest");
     assert.equal(
       rest.filter,
-      "--filter=!@polvo/engine --filter=!@polvo/api --filter=!@polvo/web --filter=!@polvo/ui --filter=!@polvo/www",
+      "--filter=!@polvo/engine --filter=!@polvo/api --filter=!@polvo/web --filter=!@polvo/ui " +
+        "--filter=!@polvo/character --filter=!@polvo/www",
     );
   });
 });
@@ -376,6 +470,8 @@ describe("inputs and outputs", () => {
       ["frontend"],
     );
     assert.equal(out.macos, "false");
+    assert.equal(out.image, "false");
+    assert.equal(outputLines(run(["deploy/workspace/Dockerfile"])).includes("image=true\n"), true);
     assert.ok(Array.isArray(JSON.parse(out.reasons)));
   });
 });

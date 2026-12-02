@@ -1,6 +1,7 @@
 // The run lifecycle against the scripted agent: hardening fails closed, the model is set and
-// checked, a resumed session is hardened again, sign-in and protocol refusals, the bearer token
-// stays off argv and env, a refused request that ends the turn reads "Stopped: …".
+// checked (another name of it per `sameModel`), a resumed session is hardened again, sign-in and
+// protocol refusals, the bearer token stays off argv and env, a refused request that ends the turn
+// reads "Stopped: …".
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
@@ -115,10 +116,60 @@ describe("hardening", () => {
 
   it("sends the profile's value for the model and checks the echo against it", async () => {
     const profile = { ...TEST_PROFILE, modelValue: (m: string) => (m === "deep" ? "deep-alias" : m) };
-    const req = fakeAcpRequest({ profile, turn: FAKE_ACP_TURNS.reply, made, request: { model: "deep" } });
+    const req = fakeAcpRequest({ profile, turn: FAKE_ACP_TURNS.reply, made, request: { model: "deep" }, script: { models: ["fast", "deep-alias"] } });
     const { events } = await collectRun(await createAcpHarness(profile, testOptions()).start(req));
     expect(last(events)).toMatchObject({ kind: "result", ok: true });
     expect(sent(req, "session/set_config_option")[0]).toEqual({ sessionId: "sess-1", configId: "model", value: "deep-alias" });
+  });
+
+  describe("another name of the model sent (`sameModel`)", () => {
+    const names: Record<string, string> = { "deep-alias": "deep", deep: "deep", fast: "fast" };
+    const profile = {
+      ...TEST_PROFILE,
+      modelValue: (m: string) => (m === "deep" ? "deep-alias" : m),
+      sameModel: (a: string, b: string) => (names[a] ?? a) === (names[b] ?? b),
+    };
+    const go = async (script: Record<string, unknown>) => {
+      const req = fakeAcpRequest({ profile, turn: FAKE_ACP_TURNS.reply, made, request: { model: "deep" }, script });
+      const { events } = await collectRun(await createAcpHarness(profile, testOptions()).start(req));
+      return { req, events };
+    };
+
+    it("the alias sent, the full id echoed: passes", async () => {
+      const { req, events } = await go({ models: ["fast", "deep-alias"], configEcho: { "deep-alias": "deep" } });
+      expect(last(events)).toMatchObject({ kind: "result", ok: true });
+      expect(sent(req, "session/set_config_option")[0]).toMatchObject({ configId: "model", value: "deep-alias" });
+    });
+
+    it("a session that lists the full id and not the alias gets the full id; the alias echoed passes", async () => {
+      const { req, events } = await go({ models: ["fast", "deep"], configEcho: { deep: "deep-alias" } });
+      expect(last(events)).toMatchObject({ kind: "result", ok: true });
+      expect(sent(req, "session/set_config_option")[0]).toMatchObject({ configId: "model", value: "deep" });
+    });
+
+    it("another model echoed is fatal, retry false, and no prompt is sent", async () => {
+      const { req, events } = await go({ models: ["fast", "deep-alias"], configEcho: { "deep-alias": "fast" } });
+      expect(last(events)).toEqual({
+        kind: "error",
+        message: 'Test agent did not accept the model "deep-alias" polvo set, so the run was not started.',
+        fatal: true,
+        retry: false,
+      });
+      expect(methods(req)).not.toContain("session/prompt");
+    });
+
+    it("without `sameModel` an echo under another name is fatal", async () => {
+      const own = { ...TEST_PROFILE, modelValue: profile.modelValue };
+      const req = fakeAcpRequest({
+        profile: own,
+        turn: FAKE_ACP_TURNS.reply,
+        made,
+        request: { model: "deep" },
+        script: { models: ["fast", "deep-alias"], configEcho: { "deep-alias": "deep" } },
+      });
+      const { events } = await collectRun(await createAcpHarness(own, testOptions()).start(req));
+      expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    });
   });
 
   it("a refused model is fatal, retry false", async () => {

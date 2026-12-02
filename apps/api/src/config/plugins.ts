@@ -30,7 +30,10 @@ export function harnessBins(
 
 /** `HostContext.env`: the keys compose's `kernelEnv` emitted, from the configuration. */
 export function pluginHostEnv(
-  config: Pick<ApiConfig, "isolation" | "hostEnv" | "harness" | "slackApiBase" | "github" | "credentialsMasterKey">,
+  config: Pick<
+    ApiConfig,
+    "isolation" | "hostEnv" | "harness" | "slackApiBase" | "elevenlabsApiBase" | "github" | "credentialsMasterKey" | "voice"
+  >,
   o: { buildPath: string[]; installer: Pick<HarnessInstaller, "binPath" | "ids"> | null },
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {
@@ -51,6 +54,10 @@ export function pluginHostEnv(
     POLVO_SLACK_API_BASE: config.slackApiBase,
     POLVO_GITHUB_API_BASE: config.github.apiBase,
     POLVO_GITHUB_GIT_BASE: config.github.gitBase,
+    // The Voice calls plugin: ElevenLabs' API base (a fake in dev and tests), and the voice
+    // listener's public address, which every ElevenLabs agent is pointed at. Host env only.
+    POLVO_ELEVENLABS_API_BASE: config.elevenlabsApiBase,
+    POLVO_VOICE_URL: config.voice?.url ?? null,
   };
   for (const [k, v] of Object.entries(passthrough)) if (v) out[k] = v;
   // The GitHub plugin's loop-guard mark key (review R-05): HKDF-SHA256 of the credentials master

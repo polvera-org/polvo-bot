@@ -12,6 +12,7 @@ export { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
 export { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 export { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 export { LightbulbIcon } from "@phosphor-icons/react/dist/csr/Lightbulb";
+export { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 export { SealWarningIcon } from "@phosphor-icons/react/dist/csr/SealWarning";
 export { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
 export { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";

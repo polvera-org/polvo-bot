@@ -99,7 +99,7 @@ for (or one the owner left open) looks exactly the same. A no is remembered for 
 | Welcome to the newsletter | never published; publish waiting for your OK |
 | About polvera | never published; you said no to version 2; warnings on 2 |
 | Spring zine sale | taken down |
-| (CACI space) | no pages |
+| (COBU space) | no pages |
 
 A preview link in the mock lasts three minutes (the real one, seven days), so staying on a page
 for two minutes shows the renewal.

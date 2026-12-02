@@ -1,10 +1,10 @@
 # polvo-bot v1: architecture
 
-Flow step `architecture`, 2026-11-10. Author: Turing. Inputs: `polvo-bot.brief.md`, `polvo-bot.requirements.md`, `polvo-bot.flow.yaml`, the agentd and dex-assistant sources, and the provisional `packages/shared` on the `proto-shell` branch.
+Flow step `architecture`, 2026-11-10. Author: Turing. Inputs: `polvo-bot.brief.md`, `polvo-bot.requirements.md`, `polvo-bot.flow.yaml`, the agentd and ref-a sources, and the provisional `packages/shared` on the `proto-shell` branch.
 
 **Who reads this.** About a dozen implementers build the engine in parallel, one flow step each, without talking to each other. This document fixes two things for them: the interfaces between packages, and which files each step owns. Where a section says "port", copy the cited file and adapt it. Where it says **[verify: step]**, the named step must confirm an assumption against the real binary or system before building on it, and report back if it is false.
 
-**Source shorthand.** `cib:` is `/Users/nicolas/workspace/code/polvera-org/company-in-a-box/`. `dex:` is `/Users/nicolas/workspace/code/dex/dex-assistant/`. Both are read-only.
+**Source shorthand.** `cib:` is an earlier Polvera repository (agentd, pulse). `ref-a:` is an earlier assistant app. Both are read-only reference repositories, not public.
 
 **Reading map.** The whole document is longer than one sitting, because it carries the interfaces and table definitions a dozen steps build from. Nobody needs all of it.
 
@@ -58,7 +58,7 @@ Flow step `architecture`, 2026-11-10. Author: Turing. Inputs: `polvo-bot.brief.m
 | `packages/plugin-slack` | Slack channel, Slack trigger and send nodes. Socket-mode hub. | `kernel` | `db`, `engine` |
 | `packages/plugin-research` | Research tools ported from pulse, research and markets, plus the bundled routine and skills. | `kernel`, `db` (its own tables only) | `engine`, `automations` |
 | `packages/pages` | Deploy store, validation, publish transitions, publish-target interface, local target, page tools, the pages HTTP routes. | `kernel`, `db`, `fastify` (types) | `engine`, `apps/*` |
-| `packages/site-kit` | The page template and `polvo-site` CLI an agent runs in its checkout. Ported from `dex:packages/site-kit`. | `ui`, `vite` | everything else |
+| `packages/site-kit` | The page template and `polvo-site` CLI an agent runs in its checkout. Ported from `ref-a:packages/site-kit`. | `ui`, `vite` | everything else |
 | `packages/ui` | Exists. Not touched by the engine track. | | |
 | `apps/api` | Composition root. Fastify, auth, routes, DTO mapping, boot and shutdown. The only place that knows every package. | all packages | (nothing imports it) |
 | `apps/web` | The app. | `shared`, `ui` | every server package |
@@ -98,7 +98,7 @@ Two packages are new relative to the flow: `packages/workspaces` and `packages/p
                  └────────────────────────────────┘
 ```
 
-**Why one process.** One owner, a handful of concurrent runs. A single process makes the live event hub an in-memory map (as `dex:apps/api/src/services/runs.ts` and `cib:apps/agentd/src/runner.ts` both do), removes a queue, and gives one thing to start, watch and upgrade. The cost is that an API restart ends active runs. Section 5.5 makes that recoverable: the checkout is kept, the conversation id is kept, and the owner's next message resumes.
+**Why one process.** One owner, a handful of concurrent runs. A single process makes the live event hub an in-memory map (as `ref-a:apps/api/src/services/runs.ts` and `cib:apps/agentd/src/runner.ts` both do), removes a queue, and gives one thing to start, watch and upgrade. The cost is that an API restart ends active runs. Section 5.5 makes that recoverable: the checkout is kept, the conversation id is kept, and the owner's next message resumes.
 
 **The seam for later.** Nothing outside `engine` calls the runner directly. Callers use the `Runs` service key. Moving runs to a worker process later means a second implementation of that key and a shared hub, with no change in `automations`, the plugins or the routes.
 
@@ -355,7 +355,7 @@ Section 4.
 
 ### 3.2 Tool provider
 
-Ported from `dex:packages/tools/src/tool.ts` (`defineTool`, `ConfirmRequest.binding`) with the sandbox and multi-user capabilities removed and an explicit effect added.
+Ported from `ref-a:packages/tools/src/tool.ts` (`defineTool`, `ConfirmRequest.binding`) with the sandbox and multi-user capabilities removed and an explicit effect added.
 
 ```ts
 // packages/kernel/src/points/tool.ts
@@ -499,7 +499,7 @@ export interface BundledAutomation extends BundledBase {
 }
 ```
 
-Installing an entry copies it into the space's tables with `source_plugin`, `source_key`, `source_version` and `source_hash` (sha-256 of the canonical JSON of the bundled content). Every save recomputes `content_hash`. "Edited" means `content_hash <> source_hash`. "Update available" means the bundle's `version` is higher than `source_version`. An unedited copy is replaced on request in one step; an edited copy is only replaced after the owner sees the difference (PLG-7). This replaces dex's approach of upgrading unedited copies by matching exact prior text in tenant migrations (`dex:packages/db/src/seed/bundled.ts`), which does not scale past a few entries.
+Installing an entry copies it into the space's tables with `source_plugin`, `source_key`, `source_version` and `source_hash` (sha-256 of the canonical JSON of the bundled content). Every save recomputes `content_hash`. "Edited" means `content_hash <> source_hash`. "Update available" means the bundle's `version` is higher than `source_version`. An unedited copy is replaced on request in one step; an edited copy is only replaced after the owner sees the difference (PLG-7). This replaces ref-a's approach of upgrading unedited copies by matching exact prior text in tenant migrations (`ref-a:packages/db/src/seed/bundled.ts`), which does not scale past a few entries.
 
 ### 3.6 How the bundled plugins fit
 
@@ -526,7 +526,7 @@ Evolved from `cib:apps/agentd/src/types.ts` (`Harness`, `RunRequest`, `HarnessEv
 | --- | --- |
 | `prepare()` added | Each harness takes instructions, skills and MCP config in a different place. The adapter owns that knowledge; the engine passes values. |
 | `instructions`, `skills`, `mcp`, `model`, `attachments`, `permission` are fields | agentd baked these into the Claude adapter and an `orchestrator` field. |
-| `text` events carry `messageId` and `delta` | The web transcript streams deltas (dex's `text.delta`). |
+| `text` events carry `messageId` and `delta` | The web transcript streams deltas (ref-a's `text.delta`). |
 | `tool` events carry `callId`, `input`, `origin` | To pair start and end, and to drop the harness's echo of app tools (section 5.3). |
 | `usage` event added, `cost` kept | Estimation needs tokens when a harness reports them and nothing else. |
 | `probe()` and `models()` added | HAR-6, the router's candidate list, the manual picker. |
@@ -624,7 +624,7 @@ export interface Harness {
 
 **Who enforces limits.** The engine, not the adapter: wall-clock timeout, idle timeout (no event for `idleTimeoutMs`), turn count from `turn` events, cost cap from `cost` events or the estimator. An adapter may pass a limit to the CLI as well (`hardBudget`), as a second line.
 
-**Defaults.** `timeoutMs` 30 min, `idleTimeoutMs` 5 min (paused while the proxy is holding a tool call for that run), `maxTurns` 80, `killGraceMs` 10 s (CHAT-14), `maxCostMicrousd` from the agent.
+**Defaults.** `timeoutMs` 2 h (30 min until 0.1.0), `idleTimeoutMs` 5 min (paused while the proxy is holding a tool call for that run), `maxTurns` 320 (80 until 0.1.0), `killGraceMs` 10 s (CHAT-14), `maxCostMicrousd` from the agent.
 
 ### 4.1 Claude Code mapping
 
@@ -770,13 +770,13 @@ Invariants every writer keeps:
 
 **One writer per run.** The engine holds a `RunLog` per active run. `append(body)` is the only way to add an event.
 
-**Coalesce before numbering.** `RunLog` buffers consecutive `text.delta` bodies of one message for up to 50 ms, or until any other event arrives, and merges them into one body. Only then is a `seq` assigned. So **what is stored is exactly what was shown**, and replay needs no reconciliation. This differs from `dex:apps/api/src/services/runs.ts` (`createEventPersister`), which shows every delta and stores a merged row, so a finished run replays differently from how it streamed. dex's way cannot meet NFR-5 as an exact equality; this way can.
+**Coalesce before numbering.** `RunLog` buffers consecutive `text.delta` bodies of one message for up to 50 ms, or until any other event arrives, and merges them into one body. Only then is a `seq` assigned. So **what is stored is exactly what was shown**, and replay needs no reconciliation. This differs from `ref-a:apps/api/src/services/runs.ts` (`createEventPersister`), which shows every delta and stores a merged row, so a finished run replays differently from how it streamed. ref-a's way cannot meet NFR-5 as an exact equality; this way can.
 
 **Store, then show (CHAT-9).** A per-run flush loop takes the pending batch, inserts it into `run_events` in one statement, and only then publishes it to subscribers. A failed insert is retried five times with backoff (as agentd's persist). If it still fails, the harness is stopped and the run ends `failed` / `error`.
 
-**Table.** `run_events (run_id uuid, seq int, type text, data jsonb, created_at timestamptz, primary key (run_id, seq))`, unchanged from `dex:packages/db/src/schema/tenant.ts`.
+**Table.** `run_events (run_id uuid, seq int, type text, data jsonb, created_at timestamptz, primary key (run_id, seq))`, unchanged from `ref-a:packages/db/src/schema/tenant.ts`.
 
-**Replay and resume.** `GET /api/runs/:id/events` is SSE, ported from `dex:apps/api/src/routes/chats.ts:223-279`: headers, the `: stream open` comment, a `: ping` every 15 s, frames `id: <seq>\nevent: <type>\ndata: <json>\n\n`. The cursor is `?after=<seq>`, else `Last-Event-ID`, else 0. Because events are stored before they are published, joining is simple and holds nothing in memory but subscribers:
+**Replay and resume.** `GET /api/runs/:id/events` is SSE, ported from `ref-a:apps/api/src/routes/chats.ts:223-279`: headers, the `: stream open` comment, a `: ping` every 15 s, frames `id: <seq>\nevent: <type>\ndata: <json>\n\n`. The cursor is `?after=<seq>`, else `Last-Event-ID`, else 0. Because events are stored before they are published, joining is simple and holds nothing in memory but subscribers:
 
 1. Subscribe to the run's live feed and buffer what arrives.
 2. Select rows with `seq > after` in order and send them. Let `m` be the last seq sent.
@@ -979,7 +979,7 @@ The token maps to a `RunScope` in memory and is revoked when the run ends. What 
 3. **Validate** the input with the tool's zod schema.
 4. **Budget.** `estimateCost` → `Budget.check`. Over a cap → `refused` with reason `budget` (SAFE-9, AUTO-13).
 5. **Approval.** Needed when `effect === 'outward'` or the estimate exceeds the per-call cap. Without an `approvalId`: call `confirm()`; `{ blocked }` → `refused`; else store an approval with the binding and return `needs_approval`. With an `approvalId`: the row must be `approved`, for this tool and this origin, and not yet consumed; it is marked consumed in the same statement.
-6. **Execute** with `ctx.approved.binding`, a timeout (default 120 s) and the idempotency key. A tool acts on the binding, not on its input (the dex rule: the card describes, execute does only what the card showed; `dex:apps/api/src/services/sites/publish.ts`).
+6. **Execute** with `ctx.approved.binding`, a timeout (default 120 s) and the idempotency key. A tool acts on the binding, not on its input (the ref-a rule: the card describes, execute does only what the card showed; `ref-a:apps/api/src/services/sites/publish.ts`).
 7. **Output.** Validate, redact, wrap in the untrusted-content block when `untrusted` (SAFE-12, `cib:apps/agentd/src/tools/untrusted.ts`), cut to 64 KB.
 8. **Record** the cost against the run or node, and an audit row when the tool is outward (SAFE-11).
 
@@ -989,7 +989,7 @@ For an agent's call the proxy wraps this with `tool.started` and `tool.finished`
 
 An approval is a row (section 11.2, `approvals`). The decision is one statement: `update approvals set status = $2, decided_at = now(), … where id = $1 and status = 'pending' returning *`. Zero rows returned means someone already decided; the API returns the existing row and the card shows that decision (CHAT-19). A sweeper expires rows past `expires_at` every 30 s (15 min for chat, CHAT-20; 24 h for automation nodes, AUTO-11).
 
-dex parks a promise in memory (`dex:apps/api/src/services/runs.ts:70-72`: "Pending confirmations die with the process"). Here the row is the truth and the in-memory waiter is only a wake-up.
+ref-a parks a promise in memory (`ref-a:apps/api/src/services/runs.ts:70-72`: "Pending confirmations die with the process"). Here the row is the truth and the in-memory waiter is only a wake-up.
 
 **What "survives a restart" means in each case.**
 
@@ -1025,7 +1025,7 @@ Per-call approval covers app tools only. A harness's own shell and file tools ru
 
 ### 7.5 Secrets
 
-**Storage.** Ported from `dex:apps/api/src/services/credentials/` (`service.ts`, `crypto.ts`, `hints.ts`) into `packages/engine/src/secrets/`: AES-256-GCM, key from `CREDENTIALS_MASTER_KEY` (64 hex) in the host env, never in the database (SAFE-1). `withSecrets` stays the single decrypt path. Missing key → credential routes answer 503 `not_configured`.
+**Storage.** Ported from `ref-a:apps/api/src/services/credentials/` (`service.ts`, `crypto.ts`, `hints.ts`) into `packages/engine/src/secrets/`: AES-256-GCM, key from `CREDENTIALS_MASTER_KEY` (64 hex) in the host env, never in the database (SAFE-1). `withSecrets` stays the single decrypt path. Missing key → credential routes answer 503 `not_configured`.
 
 ```ts
 // packages/kernel/src/points/secrets.ts
@@ -1051,7 +1051,7 @@ export interface PluginSecrets {
 | Tool output | Pipeline step 7, before the harness sees it |
 | Automation node input and output, audit detail | Before insert |
 | Channel output | Before `Channel.send` |
-| Logs | pino serializers (`dex:apps/api/src/app.ts` pattern) |
+| Logs | pino serializers (`ref-a:apps/api/src/app.ts` pattern) |
 | Diffs and commits | `isSensitivePath` hides and skips files (SAFE-5) |
 
 SAFE-4 is a mandatory test (section 15).
@@ -1083,7 +1083,7 @@ wait({ handle: string })   // section 7.3; also serves approvals
 **The child run.**
 
 - A new session (`origin_kind = 'delegation'`, `parent_session_id`, `depth`) and a run with `parent_run_id` and `root_run_id`. It is hidden from the main chat list, opens from the delegation card, and is read-only for the owner (DEL-7).
-- **Grants** (DEL-4): tools = parent's ∩ child agent's, credentials likewise, plus the child agent's own `helperKeeps` tools (the page tools, which belong to the helper's job). A page card the helper emits is relayed to the parent's log, so it shows in the thread the owner is in. This is `effectiveTools` from `dex:packages/tools/src/grants.ts`, applied to both lists. The result is stored on the run (`runs.grants`) and is what the child's proxy token carries. `delegate` and `wait` are not grants; they follow from edges.
+- **Grants** (DEL-4): tools = parent's ∩ child agent's, credentials likewise, plus the child agent's own `helperKeeps` tools (the page tools, which belong to the helper's job). A page card the helper emits is relayed to the parent's log, so it shows in the thread the owner is in. This is `effectiveTools` from `ref-a:packages/tools/src/grants.ts`, applied to both lists. The result is stored on the run (`runs.grants`) and is what the child's proxy token carries. `delegate` and `wait` are not grants; they follow from edges.
 - **Cap**: `min(child agent's run cap, parent's remaining cap)`.
 - **Prompt**: the task, the optional context, and one host line naming the parent agent.
 
@@ -1266,7 +1266,7 @@ export function createAssist(o: { apiKey: string | null; fetch?: typeof fetch })
 
 ## 11. Database
 
-Layout is dex's, unchanged: a landlord in `public` and one Postgres schema per space named `space_<32 hex of the space id>`, created and migrated by code (`dex:packages/db/src/tenant.ts`, `migrate.ts`, `pool.ts`). All ids are `uuid` with `gen_random_uuid()` unless shown. All tables have `created_at timestamptz not null default now()`; `updated_at` where rows change. Money is `bigint` micro-USD.
+Layout is ref-a's, unchanged: a landlord in `public` and one Postgres schema per space named `space_<32 hex of the space id>`, created and migrated by code (`ref-a:packages/db/src/tenant.ts`, `migrate.ts`, `pool.ts`). All ids are `uuid` with `gen_random_uuid()` unless shown. All tables have `created_at timestamptz not null default now()`; `updated_at` where rows change. Money is `bigint` micro-USD.
 
 ### 11.1 Landlord (`public`)
 
@@ -1290,7 +1290,7 @@ workspaces          id pk · name unique · source_kind (path|clone) · source_p
                     base_branch · network (off|on, default off) · clone_credential_id → credentials
                     push_credential_id → credentials · status (cloning|ready|error) · status_detail · archived_at
 
-agents              ported from dex + : description · harness · model · default_workspace_id → workspaces
+agents              ported from ref-a + : description · harness · model · default_workspace_id → workspaces
                     run_cap_microusd · week_cap_microusd · direct_chat bool · source_plugin · source_key
                     source_version · source_hash · content_hash · deleted_at          (slug unique where deleted_at is null)
 agent_credentials   (agent_id, credential_id) pk                                      AGT-5
@@ -1301,7 +1301,7 @@ delegation_edges    (from_agent_id, to_agent_id) pk · check (from <> to)       
 credentials         ported + : plugin_id · slot · type adds ssh_key, token            unique (plugin_id, slot) where plugin_id is not null
 plugin_state        plugin_id text pk · enabled · config jsonb · error · enabled_at · updated_at
 
-sessions            (dex `chats`) id pk · title · kind (chat|routine) · agent_id → agents · workspace_id → workspaces null
+sessions            (ref-a `chats`) id pk · title · kind (chat|routine) · agent_id → agents · workspace_id → workspaces null
                     harness · model · picked_by (owner|router|fallback|agent_default) · pick_reason · conversation_id
                     slug · branch · base_sha · tip_sha · checkout_path · changes (none|uncommitted|committed|pr_open|discarded)
                     pr_url · parent_session_id · root_session_id · depth · origin_kind · origin_ref jsonb
@@ -1342,8 +1342,8 @@ spend               id pk · kind (router|assist|node) · ref · microusd · est
 channel_bindings    (channel_id, conversation_key) pk · session_id                           a Slack thread ↔ a session
 channel_inbound     (channel_id, external_id) pk                                             dedup of delivered messages (SLK-5)
 
-pages               (dex `sites`) id pk · name unique · title · status · live_deployment_id · workspace_id · session_id · target_kind
-page_deployments    (dex `site_deployments`) id pk · page_id · version int · checksum · size_bytes · file_count · status
+pages               (ref-a `sites`) id pk · name unique · title · status · live_deployment_id · workspace_id · session_id · target_kind
+page_deployments    (ref-a `site_deployments`) id pk · page_id · version int · checksum · size_bytes · file_count · status
                     preview_token_hash · created_by_run_id · published_at        unique (page_id, version)
 
 audit_log           id pk · actor_kind · actor_ref · action · target · detail jsonb          SAFE-11; append-only
@@ -1353,17 +1353,17 @@ audit_log           id pk · actor_kind · actor_ref · action · target · deta
 
 ### 11.3 Ported, new, dropped
 
-- **Ported from dex:** the landlord tables, `agents`, `skills`, `agent_skills`, `credentials`, `run_events`, `chats` → `sessions`, `sites` → `pages`, `site_deployments` → `page_deployments`.
+- **Ported from ref-a:** the landlord tables, `agents`, `skills`, `agent_skills`, `credentials`, `run_events`, `chats` → `sessions`, `sites` → `pages`, `site_deployments` → `page_deployments`.
 - **Ported from cib:** the research tables. agentd's SQLite store (`cib:apps/agentd/src/store.ts`) is not ported as tables; its run and job fields are folded into `runs` and `automation_runs`.
 - **New:** `space_settings`, `workspaces`, `agent_credentials`, `delegation_edges`, `plugin_state`, `messages`, `approvals`, `automations`, `automation_runs`, `automation_node_runs`, `spend`, `channel_bindings`, `channel_inbound`, `audit_log`.
-- **Dropped from dex:** `tasks`, `task_comments`, `workspace_lease`, `media`, `companies`, `contacts`, `addresses`, `deals`, `activities`, `transactions`, the site route and moderation tables, and the `is_bundled` / `bundled_version` columns.
+- **Dropped from ref-a:** `tasks`, `task_comments`, `workspace_lease`, `media`, `companies`, `contacts`, `addresses`, `deals`, `activities`, `transactions`, the site route and moderation tables, and the `is_bundled` / `bundled_version` columns.
 - **Dropped from cib:** `cost_ledger`, `item_brands`, `pillar_embeddings`, the curation tables (002, 003, 005, 007), `schema_migrations`.
 
 **Spend is computed, not kept in a ledger.** Space week = `sum(runs.cost_microusd + runs.tool_cost_microusd)` plus `sum(spend.microusd)` since Monday 00:00 in the space's time zone. Agent week = the same sum over that agent's runs. A run's cap compares `cost + tool_cost + delegated_cost` with its limit. Active runs checkpoint their cost at least every 5 s, so a crash loses at most that.
 
 ### 11.4 Migrations
 
-- Two drizzle-kit folders, as dex: `packages/db/drizzle/landlord` and `packages/db/drizzle/tenant`. Both start from a fresh `0000` baseline; dex's history is not carried over.
+- Two drizzle-kit folders, as ref-a: `packages/db/drizzle/landlord` and `packages/db/drizzle/tenant`. Both start from a fresh `0000` baseline; ref-a's history is not carried over.
 - `migrateLandlord()` then `migrateAllSpaces()` run at boot before the API listens, each space in its own transaction with `search_path` set. A failure stops the boot and names the space. Creating a space creates and migrates its schema in the same request.
 - **Plugins do not own migrations in v1.** Every table of every bundled plugin is in the one tenant folder, so every space has the research tables whether or not Research is on. This costs about twenty empty tables per space and saves a per-plugin migration runner, version table and ordering rules. Plugin-specific **queries** live in the plugin (`packages/plugin-research/src/store/`), written against table objects exported from `@polvo/db/research`.
 - Repositories in `packages/db/src/repos/` are plain functions taking a tenant-scoped handle. The engine and automations call repos; they do not write SQL of their own.
@@ -1398,10 +1398,10 @@ export interface DiffStat { files: number; additions: number; deletions: number 
 
 ### 12.1 Rules
 
-- **Prefix** `/api`. JSON in and out, zod-validated through `fastify-type-provider-zod`. Errors are `{ error: { code, message, details? } }` with the codes in shared's `API_ERROR_STATUS`; the mapping is ported from `dex:apps/api/src/app.ts`.
-- **Auth** (AUTH-1 to AUTH-3). BetterAuth, email and password, cookie session, same origin (the API serves the built web app; Vite proxies in development). `POST /api/setup` claims the instance once with `POLVO_SETUP_TOKEN` and creates the owner; after that, sign-up is closed. Password reset is a CLI command on the host, ported from `dex:apps/api/src/ops/cli.ts`. dex's bearer tokens and its `?access_token=` query parameter are dropped: there is one first-party client and it has a cookie.
+- **Prefix** `/api`. JSON in and out, zod-validated through `fastify-type-provider-zod`. Errors are `{ error: { code, message, details? } }` with the codes in shared's `API_ERROR_STATUS`; the mapping is ported from `ref-a:apps/api/src/app.ts`.
+- **Auth** (AUTH-1 to AUTH-3). BetterAuth, email and password, cookie session, same origin (the API serves the built web app; Vite proxies in development). `POST /api/setup` claims the instance once with `POLVO_SETUP_TOKEN` and creates the owner; after that, sign-up is closed. Password reset is a CLI command on the host, ported from `ref-a:apps/api/src/ops/cli.ts`. ref-a's bearer tokens and its `?access_token=` query parameter are dropped: there is one first-party client and it has a cookie.
 - **CSRF.** State-changing requests must carry an `Origin` equal to `POLVO_PUBLIC_URL`, and JSON content type.
-- **The `x-space-id` rule.** Every route requires the header `x-space-id: <uuid>` **except**: `GET /health`, `/api/auth/*`, `/api/setup`, `/api/me`, and `GET`/`POST /api/spaces`. The guard (ported from `dex:apps/api/src/plugins/api-guard.ts`) resolves the space, checks the owner, opens the tenant handle and puts `req.space` on the request. A route opts out with `config: { space: 'none' }`; forgetting to opt in is impossible because requiring it is the default. Ids in paths are always looked up inside `req.space`'s schema, so an id from another space is a 404 (WS-4).
+- **The `x-space-id` rule.** Every route requires the header `x-space-id: <uuid>` **except**: `GET /health`, `/api/auth/*`, `/api/setup`, `/api/me`, and `GET`/`POST /api/spaces`. The guard (ported from `ref-a:apps/api/src/plugins/api-guard.ts`) resolves the space, checks the owner, opens the tenant handle and puts `req.space` on the request. A route opts out with `config: { space: 'none' }`; forgetting to opt in is impossible because requiring it is the default. Ids in paths are always looked up inside `req.space`'s schema, so an id from another space is a 404 (WS-4).
 - **SSE routes** take `?space=<uuid>` instead of the header, because `EventSource` cannot set headers. They are `GET`, cookie-authenticated, and the guard treats the parameter exactly like the header.
 - **Typed commands** (UX-3) such as `/commit` or `/stop` are parsed in one place on the server, `parseCommand` in the engine, used by the message route and by channel intake. A message that is a command returns `run: null`.
 
@@ -1440,14 +1440,14 @@ Three points that are easy to get wrong:
 
 ## 13. Pages
 
-`packages/pages` is new. It holds what dex keeps in `dex:apps/api/src/services/sites/` so the step that builds it owns a directory of its own.
+`packages/pages` is new. It holds what ref-a keeps in `ref-a:apps/api/src/services/sites/` so the step that builds it owns a directory of its own.
 
 ### 13.1 Build, deploy, publish
 
-1. **Build, by the agent, in its checkout** (PAGE-1). The agent writes the page source under `site/` and runs `polvo-site build`, which writes `.polvo/out/site/`. `polvo-site` is `packages/site-kit` (ported from `dex:packages/site-kit`, renamed), installed once on the host with its own `node_modules` and on the harness users' `PATH`. Nothing is installed inside the checkout, so a build works with workspace network off. **[verify: pages]** that Vite builds with its root in the checkout while resolving `vite` and `@polvo/ui` from the CLI's install, and that the output uses a relative asset base (`base: './'`); section 13.3 depends on the second point.
-2. **Deploy: tool `page_deploy { name, title? }`**, effect `write`, no approval. The host, not the agent, packs `.polvo/out/site/` from the run's checkout: it walks the tree with `lstat`, accepts regular files only, and refuses symlinks and anything resolving outside the directory. Then validation (PAGE-2), ported from `validate.ts`, `scan.ts` and `html-scan.ts`: size and file-count quota, allowed file types, path safety, HTML scan. The accessibility check is ported from `a11y.ts` as far as it is static; **[verify: pages]** if dex's check needs a browser runtime, v1 keeps the static rules and the report says which were not run. On failure nothing is written and the tool result lists the reasons. On success: an immutable directory `deploys/<deploymentId>/` (written under a temp name, renamed into place, made read-only; `store.ts`), a `page_deployments` row with the next `version` and the checksum, a preview token, and a `page` card in the transcript (PAGE-3, PAGE-10).
+1. **Build, by the agent, in its checkout** (PAGE-1). The agent writes the page source under `site/` and runs `polvo-site build`, which writes `.polvo/out/site/`. `polvo-site` is `packages/site-kit` (ported from `ref-a:packages/site-kit`, renamed), installed once on the host with its own `node_modules` and on the harness users' `PATH`. Nothing is installed inside the checkout, so a build works with workspace network off. **[verify: pages]** that Vite builds with its root in the checkout while resolving `vite` and `@polvo/ui` from the CLI's install, and that the output uses a relative asset base (`base: './'`); section 13.3 depends on the second point.
+2. **Deploy: tool `page_deploy { name, title? }`**, effect `write`, no approval. The host, not the agent, packs `.polvo/out/site/` from the run's checkout: it walks the tree with `lstat`, accepts regular files only, and refuses symlinks and anything resolving outside the directory. Then validation (PAGE-2), ported from `validate.ts`, `scan.ts` and `html-scan.ts`: size and file-count quota, allowed file types, path safety, HTML scan. The accessibility check is ported from `a11y.ts` as far as it is static; **[verify: pages]** if ref-a's check needs a browser runtime, v1 keeps the static rules and the report says which were not run. On failure nothing is written and the tool result lists the reasons. On success: an immutable directory `deploys/<deploymentId>/` (written under a temp name, renamed into place, made read-only; `store.ts`), a `page_deployments` row with the next `version` and the checksum, a preview token, and a `page` card in the transcript (PAGE-3, PAGE-10).
 3. **Publish: tool `page_publish { name, version? }`**, effect `outward` (PAGE-6, N-7). `confirm()` returns a binding `{ pageId, deploymentId, checksum }` and a summary naming the page, the version and the target URL. `execute` acts on the binding only and re-checks the checksum on disk. The owner's Publish button in the pages list raises the same approval through the API (`describe.ts`, `publish.ts`, `transitions.ts`).
-4. **Pointer switch** (PAGE-4). `pages/<spaceHex>/<pageId>/current` is a symlink to `deploys/<id>`. Publish creates a new symlink beside it and renames it over `current` (`symlinkSwap` in `dex:apps/api/src/services/sites/fsafe.ts`), then updates `pages.live_deployment_id`. The file server resolves `current` once per request, so a request is answered wholly from one version. At boot the symlinks are reconciled to the database, which wins.
+4. **Pointer switch** (PAGE-4). `pages/<spaceHex>/<pageId>/current` is a symlink to `deploys/<id>`. Publish creates a new symlink beside it and renames it over `current` (`symlinkSwap` in `ref-a:apps/api/src/services/sites/fsafe.ts`), then updates `pages.live_deployment_id`. The file server resolves `current` once per request, so a request is answered wholly from one version. At boot the symlinks are reconciled to the database, which wins.
 5. **Rollback** (PAGE-5) is a publish of an older deployment: same approval, same switch, no rebuild. **Unpublish** removes `current` and keeps the deploys (PAGE-9). Old deploys are kept; pruning is manual in v1.
 
 ### 13.2 Publish target
@@ -1466,7 +1466,7 @@ export interface PublishTarget {
 }
 ```
 
-v1 ships `local`: `activate` is the symlink swap. dex's wildcard-domain publisher fits as `domain`: the same swap plus a row in its own routes table. It is not built.
+v1 ships `local`: `activate` is the symlink swap. ref-a's wildcard-domain publisher fits as `domain`: the same swap plus a row in its own routes table. It is not built.
 
 ### 13.3 Serving locally
 
@@ -1498,14 +1498,14 @@ Development keeps the ports the repository already uses: www 4400, web (Vite) 44
 
 **HTTPS** (DEP-5). `tailscale serve` terminates TLS with a tailnet certificate, which makes the PWA installable with no certificate handling in the app and no reverse proxy to run. The API binds loopback only, which is stricter than DEP-6 asks. An owner without Tailscale sets `POLVO_HOST` and puts his own TLS proxy in front; the runbook gives that one paragraph.
 
-**Node 22.** No blocker found. dex already builds on 22. The cib code being ported runs on Node 26 type stripping with `.ts` import specifiers; each ported file is converted to `.js` specifiers and compiled with `tsc`, which is mechanical.
+**Node 22.** No blocker found. ref-a already builds on 22. The cib code being ported runs on Node 26 type stripping with `.ts` import specifiers; each ported file is converted to `.js` specifiers and compiled with `tsc`, which is mechanical.
 
 ### 14.2 OS users and the isolation boundary
 
 - `polvo`: the service user. Owns the data directory. Has no login shell.
 - `polvo-agent-01` … `polvo-agent-08`: a **pool** of harness users, each with its own primary group. `polvo` is a member of all eight groups. A space takes the lowest free pool entry when it is created (`spaces.harness_uid`, `harness_gid`). A ninth space is refused with a message that says how to extend the pool (`POLVO_AGENT_POOL`).
 
-One user per space, not one for all: with a single harness user, a run in the caci space could read polvera's checkouts and conversation store, which WS-4 and HAR-7 forbid. One user per run would be stricter still and would break `resume`, since the CLIs keep conversations in HOME.
+One user per space, not one for all: with a single harness user, a run in another company's space could read polvera's checkouts and conversation store, which WS-4 and HAR-7 forbid. One user per run would be stricter still and would break `resume`, since the CLIs keep conversations in HOME.
 
 **Privilege drop.** `polvo-api.service` has `AmbientCapabilities=CAP_SETUID CAP_SETGID` and the same `CapabilityBoundingSet`. A harness is spawned through:
 
@@ -1687,7 +1687,7 @@ Each has a recommendation. "Cost to change later" is what it would take after v1
 | 1 | **Where agent memory lives (N-2).** In the workspace on the session's branch (decision 5 as written), or outside it. | Outside: `memory/<space>/<agent>/`, markdown, its own git history, linked into each checkout at `.polvo/memory/<agent>`. On a branch, memory reaches the next session only after a merge. This bends decision 5. | Low. One directory and a symlink. |
 | 2 | **Workspaces are mirrors the app owns.** The app never writes into your own checkout. An agent's branch lives in the app's mirror; you get it with `git fetch polvo`, or through a PR. Decision 5 says "worktree"; this is a clone that borrows objects. | Accept. A real worktree would let an agent plant a git hook that later runs as you. | Medium. Changes `packages/workspaces` and where branches appear. |
 | 3 | **Network for agents.** Enforce it in v1 (firewall rule plus allowlist proxy), with new workspaces defaulting to network **off**. Without it, "nothing outward without approval" covers credentials but not `curl`. | Build it in v1, default off. About 200 lines plus one nftables file. With network on, an agent can still send what it reads to any public host; that is stated in the UI. | Medium to add later, and SAFE-6 is weaker than it reads until then. |
-| 4 | **One OS user per space**, from a pool of eight, instead of one harness user for everything. | Per space. It is what keeps caci's runs out of polvera's files. | Medium. Re-own directories and move HOMEs. |
+| 4 | **One OS user per space**, from a pool of eight, instead of one harness user for everything. | Per space. It is what keeps another space's runs out of polvera's files. | Medium. Re-own directories and move HOMEs. |
 | 5 | **Harness sign-in by token** (`claude setup-token`, Cursor API key) stored as a credential, instead of logging in interactively as a service user. | Token. One paste per harness, works for every space. Whether Cursor's key bills differently from your subscription is unverified. | Low. |
 | 6 | **Approval behaviour in two edge cases.** (a) An outward node in an automation always asks for its own approval, even after a "wait for approval" node. (b) A chat approval pending when the app restarts is cancelled; you ask the agent again. Automation approvals survive. | Accept both. (a) is one extra tap and closes a hole. (b) cannot be done from outside a harness. Also confirms N-1 and N-7 defaults. | Low for (a). (b) is a property of wrapping a harness. |
 | 7 | **Cursor budgets on estimates (N-3).** Labelled "est.", API-equivalent prices; hard stops are turns and time. | Accept Kepler's default. | Low. |

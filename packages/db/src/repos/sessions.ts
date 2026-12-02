@@ -148,15 +148,25 @@ export async function touchSession(db: Db, id: string): Promise<void> {
   );
 }
 
-/** Top-level sessions (no parent), most recently active first. */
+/**
+ * Top-level sessions (no parent), most recently active first. `excludeKinds` leaves those kinds
+ * out (the session list leaves out calls, which have their own list).
+ */
 export async function listSessions(
   db: Db,
-  opts: { agentId?: string; threadId?: string; includeArchived?: boolean; limit?: number } = {},
+  opts: {
+    agentId?: string;
+    threadId?: string;
+    includeArchived?: boolean;
+    excludeKinds?: readonly SessionKind[];
+    limit?: number;
+  } = {},
 ): Promise<Session[]> {
   const where = [sql`parent_session_id IS NULL`];
   if (opts.agentId) where.push(sql`agent_id = ${opts.agentId}`);
   if (opts.threadId) where.push(sql`thread_id = ${opts.threadId}`);
   if (!opts.includeArchived) where.push(sql`archived_at IS NULL`);
+  if (opts.excludeKinds?.length) where.push(sql`kind NOT IN ${sql.in(opts.excludeKinds)}`);
   const rows = await db.all(sql`
     SELECT * FROM sessions WHERE ${sql.join(where, sql` AND `)}
     ORDER BY last_activity_at DESC, id DESC LIMIT ${opts.limit ?? 100}`);
@@ -168,6 +178,113 @@ export async function listThreadSegments(db: Db, threadId: string): Promise<Sess
   const rows = await db.all(
     sql`SELECT * FROM sessions WHERE thread_id = ${threadId} ORDER BY segment_index`,
   );
+  return rows.map((r) => sessionRow(r, db.kind));
+}
+
+/** A row of the Calls list: the call session, its first line and how much work it handed off. */
+export interface CallSessionRow extends Session {
+  /** The first line said in the call (the owner's or the agent's), or null. */
+  firstLine: string | null;
+  /** Sessions handed off from the call. */
+  taskCount: number;
+}
+
+/**
+ * A space's voice calls (sessions of kind `call`), newest first; one agent's with `agentId`.
+ * `before` (and `beforeId`, the last row's id) pages: only calls that come after that row. One query for the page: each row's first line
+ * is one probe of `messages_session_seq_idx` (the hang-up's transcript, key
+ * `call:<id>:transcript`, is not a line), its task count one of `sessions_parent_idx`.
+ */
+export async function listCallSessions(
+  db: Db,
+  opts: { agentId?: string; before?: Date; beforeId?: string; limit?: number } = {},
+): Promise<CallSessionRow[]> {
+  const where = [sql`s.kind = 'call'`];
+  if (opts.agentId) where.push(sql`s.agent_id = ${opts.agentId}`);
+  if (opts.before) {
+    const at = ts.enc(opts.before, db.kind);
+    // With `beforeId`, a call begun in the same millisecond as the page's last one is kept apart by
+    // its id (the list's second sort key), so none is lost at a page edge.
+    where.push(
+      opts.beforeId
+        ? sql`(s.created_at < ${at} OR (s.created_at = ${at} AND s.id < ${opts.beforeId}))`
+        : sql`s.created_at < ${at}`,
+    );
+  }
+  const rows = await db.all(sql`
+    SELECT s.*,
+      (SELECT m.text FROM messages m
+        WHERE m.session_id = s.id AND m.author_kind IN ('owner', 'agent')
+          AND (m.idempotency_key IS NULL
+            OR m.idempotency_key <> 'call:' || CAST(s.id AS TEXT) || ':transcript')
+        ORDER BY m.seq LIMIT 1) AS first_line,
+      (SELECT count(*) FROM sessions c WHERE c.parent_session_id = s.id) AS task_count
+    FROM sessions s WHERE ${sql.join(where, sql` AND `)}
+    ORDER BY s.created_at DESC, s.id DESC LIMIT ${opts.limit ?? 50}`);
+  return rows.map((r) => ({
+    ...sessionRow(r, db.kind),
+    firstLine: typeof r.first_line === "string" ? r.first_line : null,
+    taskCount: Number(r.task_count ?? 0),
+  }));
+}
+
+/**
+ * A session outside any thread and every session under it (`root_session_id` names it), the
+ * root first, then the others oldest first. Empty when the session does not exist.
+ */
+export async function listSessionTree(db: Db, rootId: string): Promise<Session[]> {
+  const root = await getSession(db, rootId);
+  if (!root) return [];
+  const rows = await db.all(sql`
+    SELECT * FROM sessions WHERE root_session_id = ${rootId} AND id <> ${rootId}
+    ORDER BY created_at, id`);
+  return [root, ...rows.map((r) => sessionRow(r, db.kind))];
+}
+
+/** Sets `ended_at`, only while it is not set. Null: no such session, or it had ended. */
+export async function endSession(db: Db, id: string): Promise<Session | null> {
+  const at = stamp(db.kind);
+  const row = await db.one(sql`
+    UPDATE sessions SET ended_at = ${at}, updated_at = ${at}
+    WHERE id = ${id} AND ended_at IS NULL RETURNING *`);
+  return row ? sessionRow(row, db.kind) : null;
+}
+
+/**
+ * Ends every call session still open (a restart: no call outlives the process), at its last
+ * activity. Answers the sessions it ended.
+ */
+export async function endOpenCallSessions(db: Db): Promise<Session[]> {
+  const at = stamp(db.kind);
+  // A call cut off by a restart ended when it last heard something: its last line (a message
+  // bumps `last_activity_at`), else its start. Not now, which may be hours later.
+  const rows = await db.all(sql`
+    UPDATE sessions SET ended_at = last_activity_at, updated_at = ${at}
+    WHERE kind = 'call' AND ended_at IS NULL RETURNING *`);
+  return rows.map((r) => sessionRow(r, db.kind));
+}
+
+/**
+ * Call sessions active since `activeSince` that have no message keyed `<keyPrefix><id><keySuffix>`,
+ * oldest first: the calls the API's hang-up never wrote up (its transcript key is
+ * `call:<id>:transcript`). Cheap at every start-up on both backends: the calls are read by range
+ * on `sessions_activity_idx` (a call has no parent, and a call that ended has its last activity at
+ * or just before its end), and each is checked by one equality probe of the messages' unique
+ * idempotency-key index (`NOT EXISTS`), never by a scan of every message.
+ */
+export async function listCallSessionsWithout(
+  db: Db,
+  o: { keyPrefix: string; keySuffix: string; activeSince: Date },
+): Promise<Session[]> {
+  const rows = await db.all(sql`
+    SELECT * FROM sessions s
+    WHERE s.parent_session_id IS NULL
+      AND s.last_activity_at >= ${ts.enc(o.activeSince, db.kind)}
+      AND s.kind = 'call'
+      AND NOT EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.idempotency_key = ${o.keyPrefix} || CAST(s.id AS TEXT) || ${o.keySuffix})
+    ORDER BY s.created_at, s.id`);
   return rows.map((r) => sessionRow(r, db.kind));
 }
 

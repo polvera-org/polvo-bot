@@ -1,27 +1,24 @@
 import {
   useCallback,
-  useEffect,
   useId,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 
 import { cx } from "../../internal/cx.js";
-import { CaretDownIcon, CheckIcon } from "../../internal/icons.js";
+import { CaretDownIcon } from "../../internal/icons.js";
 import { useAnchoredPosition } from "../../internal/position.js";
 import { Icon } from "../Icon/index.js";
 import type { FieldVariant } from "../Input/index.js";
+import { edge, filtered, type SelectOption } from "./options.js";
+import { SelectPopup, usePopupEffects } from "./SelectPopup.js";
+import { useSelectKeys } from "./useSelectKeys.js";
 
-export interface SelectOption {
-  value: string;
-  label: string;
-  disabled?: boolean;
-  /** Decorative visual before the label, in the list and the trigger (e.g. an avatar). */
-  icon?: ReactNode;
-}
+export type { SelectOption } from "./options.js";
 
 export interface SelectProps {
   options: readonly SelectOption[];
@@ -41,23 +38,119 @@ export interface SelectProps {
   id?: string;
   className?: string;
   "aria-label"?: string;
+  /** A search field at the top of the list that narrows it as you type: for long lists. */
+  searchable?: boolean;
+  /** The search field's accessible name. */
+  searchLabel?: string;
+  searchPlaceholder?: string;
+  /** Shown when the search matches nothing. */
+  noMatches?: ReactNode;
 }
 
-const TYPEAHEAD_RESET_MS = 600;
-
-/** Step to the next enabled option from `from` in `dir`, clamped (no wrap). */
-function step(options: readonly SelectOption[], from: number, dir: 1 | -1): number {
-  for (let i = from + dir; i >= 0 && i < options.length; i += dir) {
-    if (!options[i]?.disabled) return i;
-  }
-  return from;
+/** What the trigger shows: the selected option (with its icon), or the placeholder. */
+function TriggerValue({ selected, placeholder }: { selected: SelectOption | undefined; placeholder: string }) {
+  return (
+    <>
+      {selected?.icon != null && (
+        <span className="polvo-select__icon" aria-hidden="true">
+          {selected.icon}
+        </span>
+      )}
+      <span className={selected ? "polvo-select__value" : "polvo-select__placeholder"}>
+        {selected ? selected.label : placeholder}
+      </span>
+      <span className="polvo-select__chevron" aria-hidden="true">
+        <Icon icon={CaretDownIcon} />
+      </span>
+    </>
+  );
 }
 
-function edge(options: readonly SelectOption[], dir: 1 | -1): number {
-  const idxs = options.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0);
-  return (dir === 1 ? idxs.at(0) : idxs.at(-1)) ?? -1;
+/** The combobox button that opens the list; the field's label and notes describe it. */
+function Trigger({
+  ref,
+  id,
+  listId,
+  open,
+  activeId,
+  labelId,
+  ariaLabel,
+  describedBy,
+  error,
+  ghost,
+  disabled,
+  onClick,
+  onKeyDown,
+  children,
+}: {
+  ref: Ref<HTMLButtonElement>;
+  id: string;
+  listId: string;
+  open: boolean;
+  /** The highlighted option of a plain list (a searchable one points from its search field). */
+  activeId: string | undefined;
+  labelId: string | undefined;
+  ariaLabel: string | undefined;
+  /** The ids of the hint and the error, space-separated; empty when neither is there. */
+  describedBy: string;
+  error: ReactNode;
+  ghost: boolean;
+  disabled: boolean | undefined;
+  onClick: () => void;
+  onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      ref={ref}
+      id={id}
+      type="button"
+      role="combobox"
+      className={cx(
+        "polvo-select__trigger",
+        ghost && "polvo-select__trigger--ghost",
+        error != null && error !== false && "polvo-select__trigger--invalid",
+      )}
+      disabled={disabled}
+      aria-haspopup="listbox"
+      aria-expanded={open}
+      aria-controls={listId}
+      aria-activedescendant={activeId}
+      aria-labelledby={labelId ? `${labelId} ${id}` : undefined}
+      aria-label={labelId ? undefined : ariaLabel}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={describedBy || undefined}
+      onClick={onClick}
+      onKeyDown={onKeyDown}
+    >
+      {children}
+    </button>
+  );
 }
 
+/** The hint and the error under the field, each with the id the trigger points to. */
+function FieldNotes({ baseId, hint, error }: { baseId: string; hint: ReactNode; error: ReactNode }) {
+  return (
+    <>
+      {hint && (
+        <span id={`${baseId}-hint`} className="polvo-field__hint">
+          {hint}
+        </span>
+      )}
+      {error && (
+        <span id={`${baseId}-error`} className="polvo-field__error">
+          {error}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
+ * The kit's dropdown: a combobox trigger and a portaled listbox, never the browser's `<select>`.
+ * The keyboard is `useSelectKeys`; what opens (the list, and the search over a searchable one) is
+ * `SelectPopup`.
+ */
 export function Select({
   options,
   value,
@@ -67,231 +160,150 @@ export function Select({
   label,
   hint,
   error,
-  disabled = false,
-  variant = "default",
+  disabled,
+  variant,
   name,
   id,
   className,
   "aria-label": ariaLabel,
+  searchable,
+  searchLabel,
+  searchPlaceholder,
+  noMatches,
 }: SelectProps) {
   const autoId = useId();
   const baseId = id ?? autoId;
   const listId = `${baseId}-list`;
   const optionId = (i: number) => `${baseId}-opt-${i}`;
+  const off = disabled === true;
+  const search = searchable === true;
 
   const isControlled = value !== undefined;
   const [inner, setInner] = useState(defaultValue ?? "");
   const current = isControlled ? value : inner;
   const selectedIndex = options.findIndex((o) => o.value === current);
-  const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined;
 
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const [query, setQuery] = useState("");
+  // What the list shows: every option, or what the search keeps. `active` indexes this.
+  const shown = search ? filtered(options, query) : options;
+
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
-  const { style: listStyle, placement } = useAnchoredPosition(open, triggerRef, listRef, {
+  /** The floating element: the list itself, or the box holding the search and the list. */
+  const popRef = useRef<HTMLElement | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const { style: listStyle, placement } = useAnchoredPosition(open, triggerRef, popRef, {
     placement: "bottom-start",
     matchWidth: true,
   });
-  const typed = useRef({ text: "", at: 0 });
 
-  const openList = useCallback(() => {
-    if (disabled) return;
-    setActive(selectedIndex >= 0 ? selectedIndex : edge(options, 1));
-    setOpen(true);
-  }, [disabled, options, selectedIndex]);
+  const openList = useCallback(
+    (initial = "") => {
+      if (off) return;
+      const list = search ? filtered(options, initial) : options;
+      const at = list.findIndex((o) => o.value === current);
+      setQuery(initial);
+      setActive(at >= 0 && !list[at]?.disabled ? at : edge(list, 1));
+      setOpen(true);
+    },
+    [off, options, current, search],
+  );
+
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    if (refocus) triggerRef.current?.focus();
+  };
 
   const commit = (i: number) => {
-    const opt = options[i];
+    const opt = shown[i];
     if (!opt || opt.disabled) return;
     if (!isControlled) setInner(opt.value);
     onChange?.(opt.value);
-    setOpen(false);
-    triggerRef.current?.focus();
+    close(true);
   };
 
-  // click-outside closes (the list is portaled, so check it separately)
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (rootRef.current?.contains(target) || listRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [open]);
+  const keys = useSelectKeys({
+    disabled: off,
+    searchable: search,
+    open,
+    options,
+    shown,
+    active,
+    setActive,
+    selectedIndex,
+    openList,
+    commit,
+    close,
+  });
 
-  // keep highlighted option in view
-  useEffect(() => {
-    if (!open || active < 0) return;
-    const el = listRef.current?.children[active];
-    if (el instanceof HTMLElement && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({ block: "nearest" });
-    }
-  }, [open, active]);
+  usePopupEffects({ open, searchable: search, active, rootRef, popRef, listRef, searchRef, setOpen });
 
-  const typeahead = (char: string) => {
-    const now = Date.now();
-    const t = typed.current;
-    t.text = now - t.at > TYPEAHEAD_RESET_MS ? char : t.text + char;
-    t.at = now;
-    const q = t.text.toLowerCase();
-    // repeated single letter cycles through matches
-    const start = t.text.length === 1 ? (open ? active : selectedIndex) + 1 : Math.max(active, 0);
-    const ordered = [...options.keys()].map((_, k) => (start + k) % options.length);
-    const hit = ordered.find((i) => {
-      const o = options[i];
-      return o && !o.disabled && o.label.toLowerCase().startsWith(q);
-    });
-    if (hit === undefined) return;
-    if (open) setActive(hit);
-    else commit(hit);
-  };
+  const labelId = label ? `${baseId}-label` : undefined;
+  const describedBy = [hint ? `${baseId}-hint` : "", error ? `${baseId}-error` : ""]
+    .filter(Boolean)
+    .join(" ");
 
-  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (disabled) return;
-    switch (e.key) {
-      case "ArrowDown":
-      case "ArrowUp": {
-        e.preventDefault();
-        if (!open) return openList();
-        setActive((a) => step(options, a, e.key === "ArrowDown" ? 1 : -1));
-        return;
-      }
-      case "Home":
-      case "End": {
-        e.preventDefault();
-        if (!open) return openList();
-        setActive(edge(options, e.key === "Home" ? 1 : -1));
-        return;
-      }
-      case "Enter":
-      case " ": {
-        e.preventDefault();
-        if (open) commit(active);
-        else openList();
-        return;
-      }
-      case "Escape": {
-        if (open) {
-          e.preventDefault();
-          setOpen(false);
-        }
-        return;
-      }
-      case "Tab": {
-        setOpen(false);
-        return;
-      }
-      default: {
-        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typeahead(e.key);
-      }
-    }
-  };
-
-  const hintId = hint ? `${baseId}-hint` : undefined;
-  const errorId = error ? `${baseId}-error` : undefined;
+  const popup = (
+    <SelectPopup
+      searchable={search}
+      listId={listId}
+      optionId={optionId}
+      labelledBy={labelId}
+      ariaLabel={ariaLabel}
+      shown={shown}
+      active={active}
+      selected={shown.findIndex((o) => o.value === current)}
+      placement={placement}
+      style={listStyle}
+      popRef={popRef}
+      listRef={listRef}
+      searchRef={searchRef}
+      query={query}
+      searchLabel={searchLabel}
+      searchPlaceholder={searchPlaceholder}
+      noMatches={noMatches}
+      onActive={setActive}
+      onPick={commit}
+      onSearch={(text) => {
+        setQuery(text);
+        setActive(edge(filtered(options, text), 1));
+      }}
+      onSearchKey={keys.onSearchKey}
+    />
+  );
 
   return (
     <div className="polvo-field">
       {label && (
-        <span className="polvo-field__label" id={`${baseId}-label`}>
+        <span className="polvo-field__label" id={labelId}>
           {label}
         </span>
       )}
       <div ref={rootRef} className={cx("polvo-select", className)}>
-        <button
+        <Trigger
           ref={triggerRef}
           id={baseId}
-          type="button"
-          role="combobox"
-          className={cx(
-            "polvo-select__trigger",
-            variant === "ghost" && "polvo-select__trigger--ghost",
-            error != null && error !== false && "polvo-select__trigger--invalid",
-          )}
+          listId={listId}
+          open={open}
+          activeId={open && !search && active >= 0 ? optionId(active) : undefined}
+          labelId={labelId}
+          ariaLabel={ariaLabel}
+          describedBy={describedBy}
+          error={error}
+          ghost={variant === "ghost"}
           disabled={disabled}
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          aria-controls={listId}
-          aria-activedescendant={open && active >= 0 ? optionId(active) : undefined}
-          aria-labelledby={label ? `${baseId}-label ${baseId}` : undefined}
-          aria-label={label ? undefined : ariaLabel}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={[hintId, errorId].filter(Boolean).join(" ") || undefined}
           onClick={() => (open ? setOpen(false) : openList())}
-          onKeyDown={onKeyDown}
+          onKeyDown={keys.onTriggerKey}
         >
-          {selected?.icon != null && (
-            <span className="polvo-select__icon" aria-hidden="true">
-              {selected.icon}
-            </span>
-          )}
-          <span className={selected ? "polvo-select__value" : "polvo-select__placeholder"}>
-            {selected ? selected.label : placeholder}
-          </span>
-          <span className="polvo-select__chevron" aria-hidden="true">
-            <Icon icon={CaretDownIcon} />
-          </span>
-        </button>
-        {open && typeof document !== "undefined"
-          ? createPortal(
-              <ul
-                ref={listRef}
-                id={listId}
-                role="listbox"
-                tabIndex={-1}
-                aria-labelledby={label ? `${baseId}-label` : undefined}
-                aria-label={label ? undefined : ariaLabel}
-                className="polvo-select__list polvo-scroll"
-                data-placement={placement}
-                style={listStyle}
-                // keep focus on the trigger while interacting with the list
-                onMouseDown={(e) => e.preventDefault()}
-              >
-                {options.map((o, i) => (
-                  <li
-                    key={o.value}
-                    id={optionId(i)}
-                    role="option"
-                    aria-selected={i === selectedIndex}
-                    aria-disabled={o.disabled || undefined}
-                    data-active={i === active || undefined}
-                    className="polvo-select__option"
-                    onMouseEnter={() => !o.disabled && setActive(i)}
-                    onClick={() => commit(i)}
-                  >
-                    {o.icon != null && (
-                      <span className="polvo-select__icon" aria-hidden="true">
-                        {o.icon}
-                      </span>
-                    )}
-                    <span className="polvo-select__option-label">{o.label}</span>
-                    {i === selectedIndex ? (
-                      <span className="polvo-select__check" aria-hidden="true">
-                        <Icon icon={CheckIcon} />
-                      </span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>,
-              document.body,
-            )
-          : null}
+          <TriggerValue selected={options[selectedIndex]} placeholder={placeholder} />
+        </Trigger>
+        {open && typeof document !== "undefined" ? createPortal(popup, document.body) : null}
         {name && <input type="hidden" name={name} value={current} />}
       </div>
-      {hint && (
-        <span id={hintId} className="polvo-field__hint">
-          {hint}
-        </span>
-      )}
-      {error && (
-        <span id={errorId} className="polvo-field__error">
-          {error}
-        </span>
-      )}
+      <FieldNotes baseId={baseId} hint={hint} error={error} />
     </div>
   );
 }

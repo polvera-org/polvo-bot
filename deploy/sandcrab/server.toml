@@ -1,0 +1,98 @@
+# /etc/sandcrab/server.toml for polvo's Sandcrab service (Linux, Docker backend), Sandcrab 0.1.0.
+# Every key is described in Sandcrab's docs/server.md at the tag v0.1.0; an unknown key stops the
+# server. Check the file with:
+#   sudo SANDCRAB_HOME=/var/lib/sandcrab SANDCRAB_CRABD=/usr/local/lib/sandcrab/crabd \
+#     sandcrab doctor --server-config /etc/sandcrab/server.toml
+#
+# The numbers below are polvo's, from deploy/workspace/Dockerfile, not the host's: they are the
+# uids and gids the host kernel sees for processes in polvo's container (rootful Docker, no
+# user namespace remapping).
+
+# The socket's directory holds the socket and nothing else. polvo's container will bind-mount
+# the DIRECTORY (not the socket file): the server replaces the socket at every start.
+socket = "/run/sandcrab-server/server.sock"
+socket_mode = "0660"
+# The client reaches the socket through this group: polvo's own gid, the main group of its
+# container, so the container needs no extra group. The uid check (allow_uids) stays.
+socket_group = "60999"
+# Only polvo may connect: POLVO_UID. Checked on every connection, by the peer's credentials.
+allow_uids = [60999]
+
+backend = "docker"
+state_dir = "/var/lib/sandcrab"
+templates_dirs = ["/etc/sandcrab/templates"]
+default_template = "polvo"
+# Prove the template's isolation once at start. On a root server it runs as the first uid of
+# allow_uids (60999) with its gid (60999: no host user of that number, so the gid is the uid).
+selftest_on_start = ["polvo"]
+allow_root_user = false
+
+# A sandbox runs as polvo's uid:gid unless polvo names another user. polvo names the space's
+# own run user (decision Q3), so the server must allow polvo's pools, and nothing else:
+#   60997          LOGIN_UID       the harness sign-in
+#   60998          CHECK_UID       the harness version check
+#   60999          POLVO_UID       polvo itself (its own uid is always allowed; listed for gids)
+#   61000-61255    AGENT_UIDS      the agent run users
+#   62000-62063    UNTRUSTED_UIDS  the sandbox slots (checks of untrusted code)
+# Each pool user has a group of the same number. 61256-61999 is not polvo's and stays out.
+# A sandbox can leave a setuid file in a read-write mount, which the host would honour as that
+# uid. These uids own nothing on the host outside polvo's data.
+allow_sandbox_uids = [[60997, 61255], [62000, 62063]]
+allow_sandbox_gids = [[60997, 61255], [62000, 62063]]
+
+[limits]
+max_sandboxes = 64
+default_ttl_secs = 1800
+max_ttl_secs = 86400
+max_disk_mb = 32768
+
+# Host directories a sandbox may mount, at the same absolute path. The first read-write root is
+# where the self-test makes its scratch directory. Every read-write root also goes into the unit's
+# drop-in (polvo.conf, ReadWritePaths=), in the same order.
+#
+# This is the phase 2 form (decision Q4): the scratch root, then polvo's data folders by name,
+# never the data directory itself (it holds the database and the keys), and the harness root
+# read-only. polvo's folders exist only once its data is in host folders at the same path
+# (deploy/workspace/compose.sandcrab.yaml) and polvo has started on them once: install this file
+# after that move (README.md, "Phase 2"). Phase 1, before the move, had the scratch root alone.
+
+# Owned by polvo's uid, so polvo can make folders in it; the self-test writes here.
+[[mount_roots]]
+path = "/srv/sandcrab-scratch"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/repos"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/checkouts"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/scratch"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/memory"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/agent-home"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/harness-state"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/runs"
+mode = "rw"
+
+[[mount_roots]]
+path = "/var/lib/polvo/untrusted"
+mode = "rw"
+
+[[mount_roots]]
+path = "/opt/polvo-harness"
+mode = "ro"

@@ -183,7 +183,7 @@ describe.skipIf(!reachable)("the review queue", () => {
     expect(await getLiveReviewItem(t.space, f.child.id)).toBeNull();
   });
 
-  it("no tool decides an item: the lead's tools are the seven of orchestration", () => {
+  it("no tool decides an item: the lead's tools are the eight of orchestration", () => {
     expect(t.orch.extension.hostTools!.map((h) => h.name).sort()).toEqual(
       [
         "children",
@@ -193,8 +193,16 @@ describe.skipIf(!reachable)("the review queue", () => {
         "spawn",
         "stop_child",
         "sync_child",
+        "work_status",
       ].sort(),
     );
+  });
+
+  it("spawn names the task's first line whole: the run log redacts the summary, then cuts it", () => {
+    // An obviously fake key across the old 80-character cut stays whole for the redactor.
+    const task = `${"x".repeat(70)} sk-fake-not-a-real-key-0000\nmore`;
+    const spawn = t.orch.extension.hostTools!.find((h) => h.name === "spawn")!;
+    expect(spawn.summarize!({ task })).toBe(`Spawning: ${"x".repeat(70)} sk-fake-not-a-real-key-0000`);
   });
 
   it("approve while the lead runs is queued, and merges when the lead goes idle", async () => {
@@ -361,7 +369,7 @@ describe.skipIf(!reachable)("an independent child", () => {
     await leadRun(t, f.lead, [merge(f)]);
     return { f, remote };
   }
-  const proposals = () => t.engine.internals.actions.proposals;
+  const proposals = () => t.orch.proposals;
   /** The child's pull request proposal, on its lead's chat. */
   const proposalOf = async (f: Family) =>
     (await proposals().forThread(t.space, f.leadThreadId)).find(

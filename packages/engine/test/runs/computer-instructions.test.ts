@@ -2,8 +2,15 @@
 // exactly what it was before.
 import { describe, expect, it } from "vitest";
 
+import { COMPUTER_HIDDEN_TOOLS } from "../../src/computer/tools.js";
 import { leadGuide } from "../../src/orchestration/guide.js";
-import { COMPUTER_LINES, runInstructions } from "../../src/runs/instructions.js";
+import {
+  COMPUTER_LINES,
+  COMPUTER_RUN_LINE,
+  RUN_ENDS_LINE,
+  runContext,
+  runInstructions,
+} from "../../src/runs/instructions.js";
 
 const base = {
   agent: { name: "Ada", slug: "ada", instructions: "Be brief." },
@@ -26,6 +33,25 @@ describe("a computer run's instructions", () => {
     expect(text).toContain("pnpm approve-builds");
     expect(text).toContain("/opt/polvo/agent/README.md");
     expect(text).toContain('on branch agent/fix-login');
+  });
+
+  it("say the run's commands stop when its turn ends: foreground only, no promise to report later", () => {
+    const text = runInstructions({ ...base, computer: true });
+    expect(COMPUTER_LINES).toContain(`\n- ${RUN_ENDS_LINE}\n`);
+    expect(RUN_ENDS_LINE).toContain("Every shell command you start is stopped when your turn ends");
+    expect(RUN_ENDS_LINE).toContain("in the foreground and wait for them");
+    expect(text.split(RUN_ENDS_LINE)).toHaveLength(2); // once
+  });
+
+  // A lead's run gets the lead guide after its instructions (request.ts joins them): the line is
+  // about shell commands only, so it cannot contradict "you are woken when children report".
+  it.each([false, true])("leave a lead woken by its children (computer: %s)", (computer) => {
+    const text = [runInstructions({ ...base, computer }), leadGuide({ computer })].join("\n\n");
+    expect(text).toContain(RUN_ENDS_LINE);
+    expect(text).toContain("You are woken when they report.");
+    expect(text).toContain("you are woken when children report");
+    expect(text).not.toContain("Nothing wakes you");
+    expect(text).not.toContain("never tell the owner something is running");
   });
 
   it("drop the lines that no longer hold: uncommitted changes, file tools only, no curl", () => {
@@ -61,6 +87,44 @@ describe("a standard run's instructions are as before", () => {
     expect(before).toContain("never with shell commands");
     expect(before).toContain("Do not use curl");
     expect(before).not.toContain("This is your computer.");
+    // A standard edit run has a shell too: its commands stop with the turn as well.
+    expect(before).toContain(`approving.\n${RUN_ENDS_LINE}\n`);
+  });
+});
+
+describe("a computer run's context", () => {
+  // A chat can start with standard runs (the pull request tools offered and their guide given) and
+  // go on with computer runs; the instructions of the later runs say nothing about tools the
+  // history still shows, so the context, fresh on every run, says it.
+  it("says, on every run, that pull requests go out with git push and gh pr create", () => {
+    const resumed = runContext({ ...base, computer: true });
+    expect(resumed).toContain(COMPUTER_RUN_LINE);
+    expect(runContext({ ...base, carrySummary: true, computer: true })).toContain(COMPUTER_RUN_LINE);
+    expect(COMPUTER_RUN_LINE).toContain("git push and gh pr create (as a draft until the tests pass)");
+    expect(COMPUTER_RUN_LINE).toContain("Never hand a pull request back to the owner");
+  });
+
+  it("names only tools a computer run is really not offered", () => {
+    const named = COMPUTER_RUN_LINE.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [];
+    expect(named).toEqual([
+      "propose_pull_request",
+      "update_pull_request",
+      "withdraw_pull_request",
+      "list_pull_requests",
+      "git_status",
+    ]);
+    for (const name of named) expect(COMPUTER_HIDDEN_TOOLS.has(name)).toBe(true);
+  });
+
+  it("a standard run's context is as before", () => {
+    const before = runContext(base);
+    expect(runContext({ ...base, computer: false })).toBe(before);
+    expect(before).not.toContain(COMPUTER_RUN_LINE);
+  });
+
+  it("the line is not in the instructions, which stay the same bytes on every run", () => {
+    expect(runInstructions({ ...base, computer: true })).not.toContain(COMPUTER_RUN_LINE);
+    expect(runInstructions(base)).not.toContain(COMPUTER_RUN_LINE);
   });
 });
 

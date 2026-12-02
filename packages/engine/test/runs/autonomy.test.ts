@@ -8,7 +8,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
-import { ISOLATION_CHECK_IDS, type IsolationReport } from "../../src/isolation/index.js";
+import type { EngineConfig } from "../../src/core/context.js";
+import { ISOLATION_CHECK_IDS, isolationProof, type IsolationReport } from "../../src/isolation/index.js";
 import { RUN_PROCESS_LIMITS } from "../../src/runs/limits.js";
 import {
   AUTONOMY_YIELDS,
@@ -54,13 +55,20 @@ const report = (over: Partial<IsolationReport> = {}): IsolationReport => ({
 });
 const selfTest = (r: IsolationReport | null) => (r ? { report: () => r } : null);
 
+type HostConfig = Pick<EngineConfig, "isolation" | "workspaceContainer">;
+/** The host the gate says yes on: users isolation, in the workspace container. */
+const HOST: HostConfig = { isolation: "users", workspaceContainer: true };
+/** The launcher's `isolation` capability, as the host proves it from its config and self-test. */
+const proven = (host: Partial<HostConfig> = {}, r: IsolationReport | null = report()) =>
+  isolationProof({ ...HOST, ...host }, selfTest(r)).isolation;
+
 const CLAUDE = { name: "Claude Code", capabilities: { autonomy: true } };
 const CURSOR = { name: "Cursor", capabilities: { autonomy: false } };
 
 /** Everything holds: the one input for which the gate says yes. */
 const ok = (): AutonomyInput => ({
-  config: { isolation: "users", workspaceContainer: true, autonomyOff: false, dataDir: root },
-  selfTest: selfTest(report()),
+  config: { autonomyOff: false, dataDir: root },
+  isolation: proven(),
   agentSetting: true,
   harness: CLAUDE,
   profile: "standard",
@@ -104,7 +112,7 @@ describe("the autonomy gate", () => {
     expect(approvalsAskGate({ approvals: "auto", capabilities: {} })).toBe(false);
   });
 
-  it.each<[string, Partial<AutonomyInput["config"]>, IsolationReport | null, RegExp]>([
+  it.each<[string, Partial<HostConfig & { autonomyOff: boolean }>, IsolationReport | null, RegExp]>([
     ["POLVO_AUTONOMY=off", { autonomyOff: true }, report(), /switched off on this server/],
     ["isolation none", { isolation: "none" }, report(), /without isolation/],
     ["outside the container", { workspaceContainer: false }, report(), /workspace container/],
@@ -118,7 +126,8 @@ describe("the autonomy gate", () => {
       /self-test has not passed/,
     ],
   ])("the host cannot prove its walls (%s): no", async (_name, config, r, why) => {
-    const d = await decideAutonomy({ ...ok(), config: { ...ok().config, ...config }, selfTest: selfTest(r) });
+    const { autonomyOff = false, ...host } = config;
+    const d = await decideAutonomy({ ...ok(), config: { ...ok().config, autonomyOff }, isolation: proven(host, r) });
     expect(d.on).toBe(false);
     expect(d.reason).toMatch(why);
   });
@@ -171,7 +180,7 @@ describe("the autonomy gate", () => {
     expect((await decideAutonomy({ ...own, runAs: null })).on).toBe(false);
     expect((await decideAutonomy({ ...own, runAs: { uid: 0, gid: 0 } })).on).toBe(false);
     expect((await decideAutonomy({ ...own, agentSetting: false })).on).toBe(false);
-    expect((await decideAutonomy({ ...own, config: { ...own.config, workspaceContainer: false } })).on).toBe(false);
+    expect((await decideAutonomy({ ...own, isolation: proven({ workspaceContainer: false }) })).on).toBe(false);
     expect((await decideAutonomy({ ...own, folders: [outside] })).on).toBe(false);
     // The capability is still required.
     expect((await decideAutonomy({ ...own, harness: { ...CODEX_ON, capabilities: {} } })).on).toBe(false);
@@ -287,7 +296,7 @@ describe("the gate on a built request (decideRunAutonomy)", () => {
     );
     expect((await decide(built({ permission: "read" }))).on).toBe(false);
     expect((await decide(built({ runAs: null }))).on).toBe(false);
-    for (const out of [{ memoryDir: outside }, { stateDir: outside }, { extraDirs: [outside] }])
+    for (const out of [{ memoryDir: outside }, { knowledgeDir: outside }, { stateDir: outside }, { extraDirs: [outside] }])
       expect((await decide(built(out))).reason).toBe(
         "A folder of this run is outside polvo's data, so it asks as usual.",
       );
@@ -296,10 +305,12 @@ describe("the gate on a built request (decideRunAutonomy)", () => {
 
 describe("POLVO_AUTONOMY", () => {
   it("the host half alone: null only in the container with a passed self-test", () => {
-    const config = { isolation: "users" as const, workspaceContainer: true, autonomyOff: false };
-    expect(hostAutonomy(config, selfTest(report()))).toBeNull();
-    expect(hostAutonomy({ ...config, autonomyOff: true }, selfTest(report()))).toMatch(/POLVO_AUTONOMY/);
-    expect(hostAutonomy(config, null)).toMatch(/polvo verify/);
+    const config = { autonomyOff: false };
+    expect(hostAutonomy(config, { isolation: proven() })).toBeNull();
+    expect(hostAutonomy({ ...config, autonomyOff: true }, { isolation: proven() })).toMatch(/POLVO_AUTONOMY/);
+    expect(hostAutonomy(config, { isolation: proven({}, null) })).toMatch(/polvo verify/);
+    // A capability that is not ok and gives no reason still says no, with the self-test's sentence.
+    expect(hostAutonomy(config, { isolation: { ok: false, reason: null } })).toMatch(/polvo verify/);
   });
 });
 

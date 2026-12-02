@@ -5,7 +5,7 @@
 // show as "answered, not started" and fire again once the cap resets.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, listGhQuestions, saveGhChecks, saveGhIdentity, takeGhQuota, type GhRun } from "@polvo/db/github";
+import { getGhPr, listGhQuestions, saveGhChecks, saveGhIdentity, setGhPrCi, takeGhQuota, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import {
@@ -213,6 +213,15 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await all()).toEqual([
       expect.objectContaining({ kind: "loop", loop: expect.objectContaining({ waitingOn: "idle", round: { used: 1, of: 3 }, tries: null }) }),
     ]);
+    // A head held because GitHub refused its workflow runs: the loop entry carries what was not read.
+    const before = (await getGhPr(w.space, REPO, 1))!;
+    const refused = [{ source: "workflow runs", denied: true, needs: "actions" }];
+    // The row keeps the head the poll last saw; the CI watch's columns are set for that one.
+    expect(await setGhPrCi(w.space, REPO, 1, before.headSha, { ciSha: before.headSha, ciState: "unknown", ciUnread: refused })).toBe(true);
+    expect(await all()).toEqual([
+      expect.objectContaining({ kind: "loop", loop: expect.objectContaining({ waitingOn: "ci" }), ci: { state: "unknown", unread: refused } }),
+    ]);
+    await setGhPrCi(w.space, REPO, 1, before.headSha, { ciSha: before.ciSha, ciState: before.ciState, ciUnread: null });
 
     const verifying = await review(head, v2([]));
     expect(verifying).toMatchObject({ state: "posted", headSha: head });
@@ -232,9 +241,18 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
         fixed: 1,
         decisions: 0,
         checks: expect.arrayContaining([{ command: "pnpm test", install: false, passed: true }]),
+        // CI as sayReady read it on the head, kept on the PR: none here, every source read.
+        ci: { state: "none", unread: [] },
         automationId: AUTOMATION,
       }),
     ]);
+    // What the CI watch could not read on the head reaches the entry; another head's does not.
+    const unread = [{ source: "check runs", denied: true }];
+    await setGhPrCi(w.space, REPO, 1, head, { ciState: "green", ciUnread: unread });
+    expect((await queue())[0]!.ci).toEqual({ state: "green", unread });
+    await setGhPrCi(w.space, REPO, 1, head, { ciSha: sha("d") });
+    expect((await queue())[0]!.ci).toEqual({ state: null, unread: [] });
+    await setGhPrCi(w.space, REPO, 1, head, { ciSha: head, ciState: "none", ciUnread: null });
 
     // Asked again (a re-run, a retry): never a second comment.
     expect(await sayReady(w.scope, verifying)).toBe(true);

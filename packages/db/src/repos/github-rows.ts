@@ -47,6 +47,8 @@ export interface GhPr {
   ciNextAt: Date | null;
   ciReranSha: string | null;
   ciFiredSha: string | null;
+  /** What the CI watch could not read on `ciSha` (the GitHub plugin's shape); null when all of it was read, or not recorded. */
+  ciUnread: unknown;
   closedAt: Date | null;
   updatedAt: Date;
 }
@@ -105,8 +107,11 @@ export type GhNewRun = Pick<GhRun, GhRunRequired> & Partial<Omit<GhRun, GhRunReq
 export interface GhDaily {
   fullName: string;
   day: string;
+  /** Reviews of pull requests from the repository itself: the owner's daily cap. */
   reviews: number;
   fixes: number;
+  /** Reviews of pull requests from forks: a cap of their own (#116). */
+  forkReviews: number;
 }
 
 export interface GhIdentity {
@@ -204,6 +209,7 @@ export const PR = table<GhPr>("gh_prs", {
   ciNextAt: ["ci_next_at", nts],
   ciReranSha: "ci_reran_sha",
   ciFiredSha: "ci_fired_sha",
+  ciUnread: ["ci_unread", anyJson],
   closedAt: ["closed_at", nts],
   updatedAt: ["updated_at", ts],
 });
@@ -251,6 +257,7 @@ export const DAILY = table<GhDaily>("gh_daily", {
   day: ["day", day],
   reviews: "reviews",
   fixes: "fixes",
+  forkReviews: "fork_reviews",
 });
 
 export const IDENTITY = table<GhIdentity>("gh_identity", {

@@ -10,6 +10,7 @@ import {
   type MarketEntryDto,
   type MarketInstallResult,
   type MarketRemoval,
+  checkDelegationLine,
 } from "@polvo/shared";
 
 import { OWNER } from "../fixtures";
@@ -18,6 +19,7 @@ import {
   catalogEntry,
   installSet,
   marketCatalog,
+  marketLead,
   marketStarters,
   marketTeam,
   slugOf,
@@ -321,6 +323,44 @@ export function installEntry(ctx: MockContext, entryId: string): MarketInstallRe
   added.sort((a, b) => (a.entryId === entryId ? -1 : b.entryId === entryId ? 1 : 0));
   const first = added.find((c) => c.entryId === entryId) as MarketChange;
   return { entry: toDto(ctx, entry), kind: entry.kind, id: first.id, added };
+}
+
+/**
+ * The core agents a plugin needs (GitHub's Vero and Ayan), by entry id, as the API's `bundleDeps`:
+ * one in the space is reused; a missing one is added, and each one added gets a line from the
+ * main agent (the space's copy of `core/lead`, if it has one). A line that would make a loop or
+ * too long a chain is left out. An agent that was there already gets no line: the owner's team
+ * is left as they drew it.
+ */
+export function ensurePluginAgents(ctx: MockContext, entryIds: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const created: string[] = [];
+  for (const entryId of entryIds) {
+    const entry = catalogEntry(entryId);
+    if (!entry || entry.kind !== "agent") continue;
+    const had = installOf(ctx, entry);
+    const id = had ? had.installedId : installEntry(ctx, entryId)?.id;
+    if (!id) continue;
+    out[entryId] = id;
+    if (!had) created.push(id);
+  }
+  const leadEntry = catalogEntry(marketLead.entryId);
+  const lead = leadEntry ? installOf(ctx, leadEntry)?.installedId : undefined;
+  if (!lead) return out;
+  const table = ctx.db.table<EdgeRow>(T.edges);
+  const current = inSpace<EdgeRow>(ctx, T.edges).map((x) => ({
+    fromAgentId: x.fromAgentId,
+    toAgentId: x.toAgentId,
+  }));
+  for (const id of created) {
+    const line = { fromAgentId: lead, toAgentId: id };
+    if (id === lead) continue;
+    if (current.some((x) => x.fromAgentId === lead && x.toAgentId === id)) continue;
+    if (checkDelegationLine(current, line)) continue;
+    table.insert({ id: ctx.uuid(), spaceId: ctx.space(), ...line, createdAt: ctx.now() });
+    current.push(line);
+  }
+  return out;
 }
 
 /* ---- taking out ---- */
@@ -647,7 +687,7 @@ function runScenario(ctx: MockContext, scenario: (typeof DEMO_SCENARIOS)[number]
     overridesOf(ctx).remove(`${spaceId}:core/scout`);
     newer(
       "core/scout",
-      "Scout now says how sure it is about each source.",
+      "Mila now says how sure it is about each source.",
       "\n\nAfter each source, say how sure you are about it: sure, probably, or unsure.",
     );
     return;

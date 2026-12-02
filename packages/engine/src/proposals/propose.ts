@@ -15,8 +15,9 @@ import {
 import type { Proposal, ProposalPatch, ProposalState, Proposer } from "@polvo/db";
 
 import { EngineError, isEngineError } from "../core/errors.js";
+import { refuseOnMergedChild } from "../orchestration/refusals.js";
 import { asEngineError } from "../sessions/errors.js";
-import { branchSlug, composePrBody } from "../sessions/writeup.js";
+import { branchSlug, composePrBody, folderLeftRefusal } from "../sessions/writeup.js";
 import type { Writeup } from "../sessions/writeup.js";
 import type { ProposalCtx } from "./ctx.js";
 import {
@@ -117,7 +118,7 @@ export async function proposeLocked(
       "refused",
       "This is a helper's part of the work. Propose the pull request from the chat that asked for it.",
     );
-  await c.session.refuseOnMergedChild(space, session);
+  await refuseOnMergedChild(space, session);
   if (child?.closedAt)
     throw refused(
       "closed",
@@ -225,6 +226,10 @@ export async function proposeLocked(
         baseBranch: workspace.baseBranch,
         lease,
       });
+    // The ask changed files polvo could not put back. The owner's click makes no proposal on this
+    // attempt. An agent's goes on: its commit was pinned above, so nothing the ask changed is in it.
+    if (written?.writeup.folderLeft && input.by.kind === "owner")
+      throw folderLeftRefusal(written.writeup.folderLeft, "pr");
     const rawBody =
       input.body ??
       (keepText

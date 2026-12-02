@@ -1,4 +1,4 @@
-# Crystallized Brief: polvo-bot (company-in-a-box as its own app)
+# Crystallized Brief: polvo-bot (an earlier internal repository as its own app)
 
 Brainstorm output, 2026-11-10. Source: `PIVOT.md`. Input for Kepler (requirements) and Turing (design). `polvo-bot` is a placeholder name.
 
@@ -8,12 +8,12 @@ Nicolas directs a team of agents across his companies from one chat app. He defi
 
 ## Decisions made
 
-1. **Shell and engine.** `dex-assistant` is the shell: web app, `@dex/ui`, API, SSE with replay, auth, spaces, agents and skills, sites. agentd from this repo is the engine: Harness contract, worktrees, MCP tool proxy, scheduler, budget ledger, redaction. dex's in-process loop (`packages/agent`, pi + OpenRouter) is not the core. It can return later as a third harness plugin.
+1. **Shell and engine.** `ref-a` (an earlier assistant app, private) is the shell: web app, its UI package, API, SSE with replay, auth, spaces, agents and skills, sites. agentd from this repo is the engine: Harness contract, worktrees, MCP tool proxy, scheduler, budget ledger, redaction. ref-a's in-process loop (`packages/agent`, pi + OpenRouter) is not the core. It can return later as a third harness plugin.
 2. **New product repo**, placeholder `polvo-bot`. This repo keeps the brand content and becomes the first workspace the agents operate on.
-3. **Solo v1.** One owner across spaces (caci, polvera, muse). Single-owner auth, no roles. dex's membership tables stay in the schema so teammates are a later feature, not a migration.
-4. **Chat-only v1.** No tasks surface. Task trackers (Linear, Asana, Notion) come later as plugins. dex CRM, finance, voice and geo are not ported. Invitations and members UI stay hidden.
+3. **Solo v1.** One owner across spaces (polvera and others). Single-owner auth, no roles. ref-a's membership tables stay in the schema so teammates are a later feature, not a migration.
+4. **Chat-only v1.** No tasks surface. Task trackers (Linear, Asana, Notion) come later as plugins. ref-a CRM, finance, voice and geo are not ported. Invitations and members UI stay hidden.
 5. **A space has N workspaces.** A workspace is a git repo, by local path or clone URL. A session picks one, defaulting per agent and overridable at chat start, and gets its own worktree on an `agent/<slug>` branch. Chats with no repo run in a per-space scratch directory. Agent memory is markdown files in the workspace.
-6. **Pages publish locally by default.** The harness builds a site inside the session worktree from `site-kit`. The API keeps dex's publish pipeline: validate the tarball, write an immutable `deploy/<id>`, switch a pointer atomically, roll back by moving it. On a homelab the app serves pages privately on the LAN or tailnet. The publish target is a small provider interface, so dex's wildcard-domain publisher fits the dual-VPS deploy and external hosts can be added as plugins.
+6. **Pages publish locally by default.** The harness builds a site inside the session worktree from `site-kit`. The API keeps ref-a's publish pipeline: validate the tarball, write an immutable `deploy/<id>`, switch a pointer atomically, roll back by moving it. On a homelab the app serves pages privately on the LAN or tailnet. The publish target is a small provider interface, so ref-a's wildcard-domain publisher fits the dual-VPS deploy and external hosts can be added as plugins.
 7. **Homelab first.** Single-PC deploy is the first target and gets the best documentation. Dual-VPS follows.
 8. **Router model.** `cloudflare/clef-flash` on OpenRouter. The alternative is `openai/gpt-6-luna-decisions`.
 9. **Automations are core.** In his words: "simple nodal workflows that I can configure trigger/actions". A flow (DAG) runner is a must. A routine is an automation that has been installed and switched on. The research pipeline is one such routine, and the Research plugin is the example of a data-only plugin: enabling it installs the automation.
@@ -29,8 +29,8 @@ These came out of the brainstorm as recommendations. Nicolas has not confirmed t
 - **The four bundled plugins cover different points**, which is the test of the abstraction: Claude (harness), Cursor (harness), Slack (channel and trigger), Research (action nodes from pulse, research and markets, plus a bundled automation and skills; data-only where possible).
 - **Delegation goes through the host**, as an MCP tool, rather than through a harness's own subagents. It then works across harnesses, enforces the edges drawn in the hierarchy view, limits a child to the grants it shares with its parent, and shows up in the transcript.
 - **Router behaviour.** The router model reads the first prompt and picks harness and model. The choice is pinned to the session.
-- **Avatars.** Agents are plain small octopuses. The wizard hat and round glasses belong to polvera alone. Reuse dex's `AgentAvatar` seed and traits and replace the renderer.
-- **Stack.** dex's stack wins by size (about 60k lines against 5.7k): Fastify, Drizzle, vitest, BetterAuth, React 19 and Vite.
+- **Avatars.** Agents are plain small octopuses. The wizard hat and round glasses belong to polvera alone. Reuse ref-a's `AgentAvatar` seed and traits and replace the renderer.
+- **Stack.** ref-a's stack wins by size (about 60k lines against 5.7k): Fastify, Drizzle, vitest, BetterAuth, React 19 and Vite.
 - **Orchestrator-mode leftovers** (QA review, live Slack check, docs) are frozen. Its role prompts become bundled agents.
 
 ## Key Assumptions
@@ -39,7 +39,7 @@ These came out of the brainstorm as recommendations. Nicolas has not confirmed t
 2. We can only observe and steer a wrapped harness through its event stream, its MCP tools and its launch flags. Hooks inside the loop (per step, per tool call) are out of reach, so the extension points are coarser than in harnesses that own their loop.
 3. Tools the app provides reach every harness through the MCP proxy agentd already has.
 4. A worktree plus a separate OS user is enough isolation for one owner on their own machine.
-5. dex's shell code ports cleanly once its tool calls are routed through the proxy instead of an in-process loop.
+5. ref-a's shell code ports cleanly once its tool calls are routed through the proxy instead of an in-process loop.
 
 ## What This Is NOT
 
@@ -73,6 +73,6 @@ Then, in order: agents and skills UI with bundles and octopus avatars; delegatio
 
 1. Can a hosted product drive customers' Claude Code or Cursor subscriptions? Unverified licensing risk. Self-hosting with the owner's own harness looks safe. If hosting is blocked, the dual-VPS product needs the native harness.
 2. What does Cursor CLI report for cost and usage? If nothing, budgets for Cursor runs are estimates.
-3. How much of dex's `apps/api` depends on the in-process loop, and what is the cost of routing its tools through the MCP proxy?
-4. Does dex's confirmation-card flow map onto each harness's permission mode, or do approvals have to live in the proxy?
-5. Which Node version suits both codebases (dex on 22 with a build, this repo on 26 with type stripping)?
+3. How much of ref-a's `apps/api` depends on the in-process loop, and what is the cost of routing its tools through the MCP proxy?
+4. Does ref-a's confirmation-card flow map onto each harness's permission mode, or do approvals have to live in the proxy?
+5. Which Node version suits both codebases (ref-a on 22 with a build, this repo on 26 with type stripping)?

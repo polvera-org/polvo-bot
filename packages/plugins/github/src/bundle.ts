@@ -1,7 +1,7 @@
 // Bundled content (contract §4): the three automations the repo switches install per repository,
 // as instances (G10): review only, "Fix small things" and "Review and fix issues". They run the
-// roster's own agents, not agents of this plugin: Wren (`core/wren`) reviews and Bram
-// (`core/bram`) fixes and syncs, so a PR review and a chat review share Wren's rubric, and the
+// roster's own agents, not agents of this plugin: Vero (`core/wren`) reviews and Ayan
+// (`core/bram`) fixes and syncs, so a PR review and a chat review share Vero's rubric, and the
 // owner's model and caps on each apply. Installing an automation installs them from the core
 // catalog when missing (`bundleDeps`). Every GitHub run is under the untrusted profile, which the
 // engine enforces whatever the agent: no tools, no skills, no memory, no shell; the host commits
@@ -29,6 +29,7 @@ function reviewNodes(): GraphNode[] {
         agentId: KEYS.reviewer,
         harness: P("harness"),
         reviewsPerDay: P("reviewsPerDay"),
+        answerers: P("answerers"),
       },
       position: at(1),
     },
@@ -113,7 +114,7 @@ const RESOLVE_ATTEMPTS = 4;
  */
 export const RESOLVE_RETRY_MODEL = "claude-sonnet-5-5";
 
-/** The fix steps of "Review and fix issues": the fixer (Bram), its tries, landing, checks required. */
+/** The fix steps of "Review and fix issues": the fixer (Ayan), its tries, landing, checks required. */
 const resolveFix = (o: { reviewId: string; findings: "all" | "answered" | "ci" }) => ({
   reviewId: o.reviewId,
   findings: o.findings,
@@ -135,6 +136,10 @@ const resolveFix = (o: { reviewId: string; findings: "all" | "answered" | "ci" }
  * github-loop design §4.1–4.3: `ci_failed` fixes what GitHub CI found on the head (`ci` scope,
  * a fix round like any other); `base_sync`, fired instead of the review for a head behind or in
  * conflict with its base, brings it up to date (`github.sync`), and the merged head is reviewed.
+ * `ci_resumed` (version 5): the head's fix waited for GitHub CI, which GitHub had not started, and
+ * CI has run since; the review's findings are fixed then, with no second review of the head.
+ * Version 6 (#116, and version 3 of the other two): the review step gets "Who may answer", whose
+ * comments its prompt then reads as well.
  */
 export const reviewResolvePrsGraph: AutomationGraph = {
   nodes: [
@@ -144,7 +149,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
       label: "A pull request changes, or I answer",
       config: {
         repo: P("repo"),
-        events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync"],
+        events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync", "ci_resumed"],
         answerers: P("answerers"),
       },
       position: at(0),
@@ -168,6 +173,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
         harness: P("harness"),
         reviewsPerDay: P("reviewsPerDay"),
         rubric: "autonomous",
+        answerers: P("answerers"),
       },
       position: at(2),
     },
@@ -188,7 +194,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
     {
       id: "is_ci",
       type: "core.branch",
-      label: "Did CI fail?",
+      label: "Started by a CI failure?",
       config: { left: "{{trigger.event}}", op: "eq", right: "ci_failed" },
       position: { x: 240, y: 320 },
     },
@@ -201,6 +207,23 @@ export const reviewResolvePrsGraph: AutomationGraph = {
         headSha: "{{trigger.headSha}}",
       },
       position: { x: 480, y: 320 },
+    },
+    {
+      id: "is_resumed",
+      type: "core.branch",
+      label: "Did CI run after the fix waited for it?",
+      config: { left: "{{trigger.event}}", op: "eq", right: "ci_resumed" },
+      position: { x: 240, y: 640 },
+    },
+    {
+      id: "fix_resumed",
+      type: T.fix,
+      label: "Fix what the review found, now CI runs",
+      config: {
+        ...resolveFix({ reviewId: "{{trigger.reviewId}}", findings: "all" }),
+        headSha: "{{trigger.headSha}}",
+      },
+      position: { x: 480, y: 640 },
     },
     {
       id: "is_base",
@@ -244,7 +267,9 @@ export const reviewResolvePrsGraph: AutomationGraph = {
     { id: "e1", source: "when", target: "is_answer" },
     { id: "e2", source: "is_answer", sourcePort: "false", target: "is_ci" },
     { id: "e6", source: "is_ci", sourcePort: "true", target: "fix_ci" },
-    { id: "e7", source: "is_ci", sourcePort: "false", target: "is_base" },
+    { id: "e7", source: "is_ci", sourcePort: "false", target: "is_resumed" },
+    { id: "e10", source: "is_resumed", sourcePort: "true", target: "fix_resumed" },
+    { id: "e11", source: "is_resumed", sourcePort: "false", target: "is_base" },
     { id: "e8", source: "is_base", sourcePort: "true", target: "sync" },
     { id: "e9", source: "is_base", sourcePort: "false", target: "review" },
     { id: "e3", source: "review", sourcePort: "reviewed", target: "has_fixable" },
@@ -255,7 +280,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
 
 export const reviewPrs: BundledAutomation = {
   key: KEYS.reviewPrs,
-  version: 2,
+  version: 3,
   name: "Review new PRs",
   summary: "Reviews each new commit on a pull request and asks you about anything that needs a person.",
   tags: ["github"],
@@ -265,7 +290,7 @@ export const reviewPrs: BundledAutomation = {
 
 export const reviewFixPrs: BundledAutomation = {
   key: KEYS.reviewFixPrs,
-  version: 2,
+  version: 3,
   name: "Review and fix PRs",
   summary:
     "Reviews each new commit, opens a small PR with fixes for the minor findings, and asks you about the rest.",
@@ -276,7 +301,7 @@ export const reviewFixPrs: BundledAutomation = {
 
 export const reviewResolvePrs: BundledAutomation = {
   key: KEYS.reviewResolvePrs,
-  version: 3,
+  version: 6,
   name: "Review and fix issues",
   summary:
     "Reviews each new commit and fixes what it finds, with tests and checks. Asks you only about architecture and product, on the pull request, and goes on when you answer.",

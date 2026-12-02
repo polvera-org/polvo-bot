@@ -92,6 +92,53 @@ describe("github entries", () => {
     expect(githubEntry(item({ kind: "rounds", automationId: a, automationRunId: r }), null).link).toBe(`/automations/${a}/runs/${r}`);
   });
 
+  // Live: CI passed on GitHub, polvo ran no checks of its own, the token was refused the check
+  // runs, and the card said "None ran on this pull request".
+  it("the ready entry's checks say GitHub CI and what could not be read, never none when CI ran", () => {
+    const line = (o: Partial<GithubQueueItem>) =>
+      githubEntry(item({ kind: "ready", fixed: 0, decisions: 0, checks: null, ...o }), null).details.find((d) => d.label === "Checks")!.value;
+    const refused = [{ source: "check runs", denied: true }];
+    const HINT =
+      "Fine-grained tokens cannot be given access to check runs; a classic token needs the repo scope. Checks from apps other than GitHub Actions are not seen.";
+    // Read, and none exist: none ran.
+    expect(line({ ci: { state: "none", unread: [] } })).toBe("None ran on this pull request");
+    // Read, with results.
+    expect(line({ ci: { state: "green", unread: [] } })).toBe("GitHub CI passed.");
+    expect(line({ checks, ci: { state: "green", unread: [] } })).toBe("pnpm lint passed, pnpm test passed. GitHub CI passed.");
+    expect(line({ checks, ci: { state: "none", unread: [] } })).toBe("pnpm lint passed, pnpm test passed");
+    // Could not be read: refused, then any other failure.
+    expect(line({ ci: { state: "green", unread: refused } })).toBe(`GitHub CI passed. Could not read the check runs: the GitHub token has no access to them. ${HINT}`);
+    expect(line({ ci: { state: "none", unread: refused } })).toBe(
+      `No GitHub CI found on this commit. Could not read the check runs: the GitHub token has no access to them. ${HINT}`,
+    );
+    expect(line({ ci: { state: "green", unread: [{ source: "check runs", denied: false }] } })).toBe("GitHub CI passed. Could not read the check runs.");
+    expect(
+      line({
+        ci: {
+          state: "none",
+          unread: [
+            { source: "workflow runs", denied: true, needs: "actions" },
+            { source: "commit statuses", denied: true },
+          ],
+        },
+      }),
+    ).toBe(
+      "No GitHub CI found on this commit. Could not read the workflow runs and the commit statuses: the GitHub token has no access to them. Give the token Actions: Read. Give the token Commit statuses: Read.",
+    );
+    // Actions: Read is asked for only when GitHub named it on the refusal.
+    expect(line({ ci: { state: "none", unread: [{ source: "workflow runs", denied: true }] } })).toBe(
+      "No GitHub CI found on this commit. Could not read the workflow runs: the GitHub token has no access to them.",
+    );
+    // CI not kept for this head: only polvo's own checks are known.
+    expect(line({ ci: { state: null, unread: [] } })).toBe("Polvo ran none on this pull request");
+    // GitHub started none of the head's jobs (an account whose Actions billing failed).
+    expect(line({ checks, ci: { state: "not_run", unread: [] } })).toBe(
+      "pnpm lint passed, pnpm test passed. GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.",
+    );
+    // A fix entry is as it was.
+    expect(githubEntry(item({ kind: "fix", checks: null }), null).details).toContainEqual({ label: "Checks", value: "None ran on this pull request" });
+  });
+
   it("a base conflict waits on the owner; the loop in progress shows where it stands and does not count", () => {
     const conflict = githubEntry(item({ kind: "conflict", message: "It conflicts with its base, and pnpm-lock.yaml" }), null);
     expect(conflict).toMatchObject({ title: "Base not merged: Add chat tabs", state: "waiting", actions: ["open"] });
@@ -111,11 +158,55 @@ describe("github entries", () => {
         { label: "Round", value: "2 of 3" },
         { label: "Try", value: "1 of 4" },
         { label: "CI", value: "red" },
-        { label: "Last stop", value: "attempts_used: Broke it." },
+        { label: "Last stop", value: "Broke it." },
       ]),
     );
     const stopped = githubEntry(item({ kind: "loop", loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: null, lastStop: null } }), null);
     expect(waitsOnOwner(stopped)).toBe(true);
+  });
+
+  it("a loop held because the workflow runs could not be read names the permission only when GitHub named it; other waits on CI say nothing", () => {
+    const loop = { waitingOn: "ci" as const, round: { used: 0, of: null }, tries: null, ci: "The review loop waits until the token has Actions: Read.", lastStop: null };
+    const held = githubEntry(item({ kind: "loop", loop, ci: { state: "unknown", unread: [{ source: "workflow runs", denied: true, needs: "actions" }] } }), null);
+    // Only the owner can unblock it: it waits on the owner and counts in the badge, not under way.
+    expect(held.title).toBe("Waiting on you: Add chat tabs");
+    expect(held.state).toBe("waiting");
+    expect(waitsOnOwner(held)).toBe(true);
+    expect(held.asks).toBe(
+      "Polvo is waiting: it cannot see whether CI ran on this pull request until the GitHub token has Actions: Read. Give the token that permission on GitHub, then check the connection again in Settings.",
+    );
+    expect(held.details).toContainEqual({ label: "Waiting on", value: "You: Polvo cannot read GitHub CI" });
+    expect(held.details).toContainEqual({ label: "CI", value: loop.ci });
+    expect(held.actions).toEqual(["open"]);
+    const working = "Polvo is still working on this pull request. Nothing to do yet.";
+    const asks = (ci: GithubQueueItem["ci"], over: Partial<typeof loop> = {}) => githubEntry(item({ kind: "loop", loop: { ...loop, ...over }, ...(ci ? { ci } : {}) }), null).asks;
+    // CI still runs, with a source the token cannot be given (check runs).
+    expect(asks({ state: "pending", unread: [{ source: "check runs", denied: true }] }, { ci: "pending" })).toBe(working);
+    // Unknown with no proof of the missing permission: a 403 that named none, a 404, a row kept
+    // before `needs`. Held all the same, and no permission is named.
+    const generic =
+      "Polvo is waiting: it could not read this pull request's workflow runs, so it cannot see whether CI ran. Check the bot token's access to this repository and its Actions permission. Polvo reads again by itself.";
+    expect(asks({ state: "unknown", unread: [{ source: "workflow runs", denied: true }] })).toBe(generic);
+    expect(asks({ state: "unknown", unread: [{ source: "workflow runs", denied: false }] })).toBe(generic);
+    expect(asks({ state: "unknown", unread: [{ source: "commit statuses", denied: true }] })).toBe(generic);
+    expect(asks({ state: "unknown", unread: [] })).toBe(generic);
+    // Both tiers wait on the owner; CI that still runs, or was not read on this head, does not.
+    const entry = (ci: GithubQueueItem["ci"], over: Partial<typeof loop> = {}) => githubEntry(item({ kind: "loop", loop: { ...loop, ...over }, ...(ci ? { ci } : {}) }), null);
+    const unnamed = entry({ state: "unknown", unread: [{ source: "workflow runs", denied: false }] });
+    expect(unnamed).toMatchObject({ title: "Waiting on you: Add chat tabs", state: "waiting", actions: ["open"] });
+    expect(unnamed.details).toContainEqual({ label: "Waiting on", value: "You: Polvo cannot read GitHub CI" });
+    expect(waitingCount([held, unnamed])).toBe(2);
+    const running = entry({ state: "pending", unread: [] }, { ci: "pending" });
+    expect(running).toMatchObject({ title: "In the loop: Add chat tabs", state: "in_progress" });
+    expect(running.details).toContainEqual({ label: "Waiting on", value: "GitHub CI" });
+    expect(waitsOnOwner(running)).toBe(false);
+    expect(entry(undefined).state).toBe("in_progress");
+    // A review running on such a head is under way: the loop waits on the review, not on CI.
+    const reviewing = githubEntry(item({ kind: "loop", loop: { ...loop, waitingOn: "review" }, ci: { state: "unknown", unread: [] } }), null);
+    expect(reviewing).toMatchObject({ title: "In the loop: Add chat tabs", state: "in_progress" });
+    // CI not kept for this head, or an item without it.
+    expect(asks({ state: null, unread: [] })).toBe(working);
+    expect(asks(undefined)).toBe(working);
   });
 
   it("a loop stopped by a skip waits on the owner, says why and what to do, never in progress", () => {
@@ -132,7 +223,7 @@ describe("github entries", () => {
     expect(large.details).toEqual(
       expect.arrayContaining([
         { label: "Waiting on", value: "You: the loop stopped" },
-        { label: "Last stop", value: "too_large: 3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request." },
+        { label: "Last stop", value: "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request." },
       ]),
     );
     expect(waitsOnOwner(large)).toBe(true);
@@ -142,6 +233,46 @@ describe("github entries", () => {
     expect(cap.asks).toContain("raise Reviews per pull request");
     expect(cap).toMatchObject({ actions: ["retry", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
     expect(stop("needs_human", "1 finding needs a person.").asks).toContain("Last stop says why");
+  });
+
+  // Owner decision 2026-11-26: where GitHub CI checks the fixes and GitHub did not start it, the
+  // fix waits for CI. The entry keeps the CI stop and says the fixes are paused.
+  it("a loop whose fix waits for CI GitHub did not start: the CI stop, and fixes paused in its details", () => {
+    const notRun =
+      "GitHub did not start CI for this commit (no job ran). Check the repository's Actions billing or spending limit, then re-run CI.";
+    const loop = (fixesPaused: boolean) =>
+      githubEntry(
+        item({
+          kind: "loop",
+          loop: { waitingOn: "owner", round: { used: 0, of: 3 }, tries: null, ci: notRun, lastStop: null, fixesPaused },
+        }),
+        null,
+      );
+    const paused = loop(true);
+    expect(paused).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", asks: notRun, actions: ["open"] });
+    expect(paused.details).toEqual(
+      expect.arrayContaining([
+        { label: "CI", value: notRun },
+        { label: "Fixes", value: "Fixes are paused until CI runs." },
+      ]),
+    );
+    expect(waitsOnOwner(paused)).toBe(true);
+    // Nothing waited (a clean review): CI alone is said.
+    expect(loop(false).details.map((d) => d.label)).not.toContain("Fixes");
+    // On a head whose workflow runs could not be read, CI may have run: the words say read, not run.
+    const unread = githubEntry(
+      item({
+        kind: "loop",
+        loop: { waitingOn: "ci", round: { used: 0, of: 3 }, tries: null, ci: "polvo could not read this commit's workflow runs.", lastStop: null, fixesPaused: true },
+        ci: { state: "unknown", unread: [{ source: "workflow runs", denied: false }] },
+      }),
+      null,
+    );
+    expect(unread.details).toContainEqual({ label: "Fixes", value: "Fixes are paused until CI on this commit can be read." });
+    // Answers whose fix waits for CI go on by themselves once it runs.
+    const answered = githubEntry(item({ kind: "answered", count: 1, reason: "ci_not_run", message: `Fixes are paused until CI runs. ${notRun}` }), null);
+    expect(answered.asks).toContain("starts it again by itself");
+    expect(answered.problem).toBe(`Answered, not started: Fixes are paused until CI runs. ${notRun}`);
   });
 
   it("only a stop a re-run can get past carries retry", () => {

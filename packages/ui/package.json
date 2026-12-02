@@ -48,6 +48,7 @@
     "@fontsource-variable/figtree": "^5.3.0",
     "@fontsource/dm-mono": "^5.3.0",
     "@phosphor-icons/react": "2.1.10",
+    "@polvo/character": "workspace:*",
     "katex": "0.19.1",
     "leaflet": "1.9.4",
     "mermaid": "12.2.0",

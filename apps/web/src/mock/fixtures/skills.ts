@@ -17,15 +17,15 @@ const skill = (s: SkillFixture): SkillRow => ({
 
 export const skills = (): SkillRow[] => [
   skill({
-    id: SKILL.caciListing,
-    spaceId: SPACE.caci,
+    id: SKILL.cobuListing,
+    spaceId: SPACE.cobu,
     name: "product-listing",
     description: "Draft a product listing: title, three bullets, care notes.",
     body: "# Product listing\n\n1. A title under 60 characters.\n2. Three bullets: material, size, use.\n3. Care notes in one line.\n",
   }),
   skill({
-    id: SKILL.caciVoice,
-    spaceId: SPACE.caci,
+    id: SKILL.cobuVoice,
+    spaceId: SPACE.cobu,
     name: "brand-voice",
     description: "Warm, plain, a little playful. No hype words.",
     body: '# Brand voice\n\n- Short sentences.\n- Concrete details over adjectives.\n- Never "amazing", "game-changing", "must-have".\n',
@@ -70,15 +70,15 @@ export const skills = (): SkillRow[] => [
     createdById: "market",
   }),
   skill({
-    id: SKILL.museReview,
-    spaceId: SPACE.muse,
+    id: SKILL.mavuReview,
+    spaceId: SPACE.mavu,
     name: "code-review",
     description: "Review a diff: correctness, tests, then readability.",
     body: "# Code review\n\n1. Does it do what it says?\n2. Is it tested?\n3. Would a newcomer follow it?\n",
   }),
   skill({
-    id: SKILL.museNotes,
-    spaceId: SPACE.muse,
+    id: SKILL.mavuNotes,
+    spaceId: SPACE.mavu,
     name: "release-notes",
     description: "Turn merged changes into user-facing release notes.",
     body: "# Release notes\n\nGroup by New, Improved, Fixed. Lead with what the user can now do.\n",

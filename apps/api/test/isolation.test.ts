@@ -1,7 +1,7 @@
 // The isolation self-test as the API runs it (workspace container W3): the boot verdict, which
 // stops the boot only with POLVO_REQUIRE_ISOLATION=1; `polvo verify` over the ops socket; and the
 // owner-only instance route. The checks themselves are tested in @polvo/engine.
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -282,7 +282,7 @@ describe("POLVO_ISOLATION and POLVO_UNSAFE_NO_ISOLATION", () => {
 
   it("refuses any other value, without also asking for the pool", () => {
     const p = problems({ POLVO_AGENT_POOL: "", POLVO_ISOLATION: "off" });
-    expect(p).toMatch(/POLVO_ISOLATION must be "users" or "none" \(got "off"\)/);
+    expect(p).toMatch(/POLVO_ISOLATION must be "users", "sandcrab" or "none" \(got "off"\)/);
     expect(p).not.toMatch(/POLVO_AGENT_POOL/);
   });
 });
@@ -346,6 +346,10 @@ describe("polvo verify", () => {
     };
   };
   const env = { POLVO_ISOLATION: "users", POLVO_WORKSPACE: "container", POLVO_DATA_DIR: dir };
+  // The harness install root the API writes into, here a folder this user owns.
+  const harnessRoot = mkdtempSync(path.join(tmpdir(), "polvo-verify-harness-"));
+  afterAll(() => rmSync(harnessRoot, { recursive: true, force: true }));
+  const o = { harnessRoot };
 
   it("asks the running API, which tests again; prints each line; exit 0 only on a pass", async () => {
     let probes = holding();
@@ -366,22 +370,26 @@ describe("polvo verify", () => {
       expect(statSync(opsSocketPath(dir)).mode & 0o777).toBe(0o600);
 
       let c = capture();
-      expect(await verify(env, c.out)).toBe(0);
+      expect(await verify(env, c.out, o)).toBe(0);
       expect(childCaps).toHaveBeenCalledTimes(1);
       expect(c.lines[0]).toMatch(/^Isolation self-test passed, as uid 61001/);
+      // Every wall, and the harness folder.
       expect(c.lines.filter((l) => l.startsWith("  pass  "))).toHaveLength(
-        ISOLATION_CHECK_IDS.length,
+        ISOLATION_CHECK_IDS.length + 1,
+      );
+      expect(c.lines.at(-1)).toBe(
+        `  pass  Harness folder: ${harnessRoot} is writable by this user, so harness CLIs can be installed.`,
       );
 
       // `docker compose exec` gets the container's environment, not the API's: no POLVO_WORKSPACE.
       // The socket is there, so the API is asked and its own answer printed (review m2).
       c = capture();
-      expect(await verify({ POLVO_ISOLATION: "users", POLVO_DATA_DIR: dir }, c.out)).toBe(0);
+      expect(await verify({ POLVO_ISOLATION: "users", POLVO_DATA_DIR: dir }, c.out, o)).toBe(0);
       expect(c.lines[0]).toMatch(/^Isolation self-test passed/);
 
       probes = failing;
       c = capture();
-      expect(await verify(env, c.out)).toBe(1);
+      expect(await verify(env, c.out, o)).toBe(1);
       expect(childCaps).toHaveBeenCalledTimes(3);
       expect(c.lines.some((l) => l.startsWith("  FAIL  A run user reaches the egress proxy"))).toBe(
         true,
@@ -391,6 +399,34 @@ describe("polvo verify", () => {
       expect(isolationReportSchema.parse(await askIsolation(opsSocketPath(dir)))).toMatchObject({
         status: "failed",
       });
+    } finally {
+      await socket.close();
+    }
+  });
+
+  it("fails (exit 1) when this user cannot write the harness folder, though every wall holds", async () => {
+    const isolation = createIsolationSelfTest({
+      config: CONTAINER,
+      probeAs: { uid: 61001, gid: 61001 },
+      egressPort: 4422,
+      probes: holding(),
+    });
+    const socket = createOpsSocket({ socketPath: opsSocketPath(dir), isolation, log: fakeLog() });
+    await socket.listen();
+    const locked = path.join(harnessRoot, "locked");
+    mkdirSync(locked, { mode: 0o555 });
+    try {
+      // Missing, and (unless this runs as root, who writes anywhere) owned without write.
+      const cases = [path.join(harnessRoot, "missing")];
+      if (process.getuid?.() !== 0) cases.push(locked);
+      for (const root of cases) {
+        const c = capture();
+        expect(await verify(env, c.out, { harnessRoot: root })).toBe(1);
+        expect(c.lines[0]).toMatch(/^Isolation self-test passed/);
+        const last = c.lines.at(-1) ?? "";
+        expect(last.startsWith(`  FAIL  Harness folder: ${root} is not writable by this user (`)).toBe(true);
+        expect(last).toMatch(/\((EACCES|ENOENT)\), so harness CLIs cannot be installed/);
+      }
     } finally {
       await socket.close();
     }

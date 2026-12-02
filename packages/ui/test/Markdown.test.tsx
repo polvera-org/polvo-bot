@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -212,6 +215,57 @@ describe("Markdown: code", () => {
     const { container } = render(<Markdown>{"```\nconst a = 1;\n```"}</Markdown>);
     expect(container.querySelector(".hljs-keyword")).toBeNull();
     expect(container.querySelector(".polvo-md__code-lang")?.textContent).toBe("");
+  });
+});
+
+/*
+ * A reply must never be wider than the column it is given (#146). The case that was: a fenced
+ * command in a list item. The list is a grid, and a grid item will not shrink below its content
+ * unless its track says so, so the <pre> widened the item, the list's one column and every bullet
+ * in it. jsdom lays nothing out, so the rules that keep it in are read from the stylesheet, and the
+ * long line is drawn to check it lands in the elements those rules are about.
+ */
+describe("Markdown: wide content stays in its column", () => {
+  const LONG = `curl -fsSL https://raw.githubusercontent.com/org/repo/${"x".repeat(400)}/install.sh | bash`;
+  const css = readFileSync(
+    join(import.meta.dirname, "../src/components/Markdown/Markdown.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+
+  /** The declarations of every rule whose selector list is exactly `selector`. */
+  function rule(selector: string): string {
+    const out: string[] = [];
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+      if (m[1]!.trim().replace(/\s+/g, " ") === selector) out.push(m[2]!);
+    expect(out, `no rule for ${selector}`).not.toHaveLength(0);
+    return out.join("\n");
+  }
+
+  it("draws a long fence in a list item and in an alert inside its own scroller", () => {
+    const { container } = render(
+      <Markdown>{`- Installer:\n\n  \`\`\`bash\n  ${LONG}\n  \`\`\`\n\n> [!NOTE]\n> \`\`\`bash\n> ${LONG}\n> \`\`\``}</Markdown>,
+    );
+    const pres = [...container.querySelectorAll("pre")];
+    expect(pres).toHaveLength(2);
+    expect(pres[0]!.closest("li")?.parentElement?.closest(".polvo-md")).toBe(container.firstChild);
+    expect(pres[1]!.closest(".polvo-md__alert")).not.toBeNull();
+    for (const pre of pres) {
+      expect(pre).toHaveTextContent(LONG);
+      expect(pre).toHaveClass("polvo-scroll");
+    }
+  });
+
+  it("gives every grid it lays out one column that takes the width it is given", () => {
+    for (const grid of [".polvo-md", ".polvo-md ul, .polvo-md ol", ".polvo-md__alert"]) {
+      expect(rule(grid)).toMatch(/display:\s*grid/);
+      expect(rule(grid)).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\)/);
+    }
+  });
+
+  it("scrolls a fence sideways inside its box and wraps everything else", () => {
+    expect(rule(".polvo-md__code pre")).toMatch(/overflow-x:\s*auto/);
+    expect(rule(".polvo-md__code pre")).toMatch(/white-space:\s*pre;/);
+    expect(rule(".polvo-md")).toMatch(/overflow-wrap:\s*anywhere/);
   });
 });
 

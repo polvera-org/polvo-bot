@@ -23,11 +23,11 @@ import {
 import { Disclosure } from "../../components/Disclosure";
 import { Section } from "../../components/Section";
 import { safeHref } from "../../lib/links";
-import { needsNewToken, tokenState } from "./githubWords";
+import { loopWaits, needsNewToken, tokenState } from "./githubWords";
 
 /**
- * What to tick on GitHub's token page, and why. Repository permissions only. The same token serves
- * reviews and the agent's computer.
+ * What to tick on GitHub's token page, and why: repository permissions, and one organization
+ * permission for a project board. The same token serves reviews and the agent's computer.
  */
 export const TOKEN_PERMISSIONS = [
   { name: "Metadata", access: "Read-only", why: "GitHub ticks this one for you." },
@@ -43,7 +43,16 @@ export const TOKEN_PERMISSIONS = [
   },
   { name: "Issues", access: "Read and write", why: "For issues, labels and comments." },
   { name: "Commit statuses", access: "Read-only", why: "To show whether checks pass." },
-  { name: "Actions", access: "Read-only", why: "So an agent can read why CI failed." },
+  {
+    name: "Actions",
+    access: "Read and write",
+    why: "The review loop needs to read whether CI ran. Write lets it re-run a failed CI job once.",
+  },
+  {
+    name: "Projects (Organization permissions)",
+    access: "Read and write",
+    why: "Optional. Lets agents on their computer read and move items on the organization's project board.",
+  },
 ] as const;
 
 /** What the token must never have, said once under the list. */
@@ -185,6 +194,7 @@ function Connected({ connection: c }: { connection: GithubConnection }) {
   const [leaving, setLeaving] = useState(false);
   const state = tokenState(c);
   const broken = needsNewToken(c);
+  const waits = loopWaits(c);
   const name = c.login ?? "The bot account";
 
   return (
@@ -205,6 +215,7 @@ function Connected({ connection: c }: { connection: GithubConnection }) {
             <StatusPill tone={state.tone}>{state.label}</StatusPill>
           </span>
           <span className="set-row__line">{c.message}</span>
+          {waits ? <span className="set-row__line set-row__line--warn">{waits}</span> : null}
           {c.fix ? (
             <span className={`set-row__line ${broken ? "set-row__line--bad" : ""}`}>{c.fix}</span>
           ) : null}

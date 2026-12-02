@@ -1,0 +1,67 @@
+/* The top bar (page/TopBar.tsx). */
+
+/* ------------------------------------------------------------------ */
+/* Top bar                                                             */
+/* ------------------------------------------------------------------ */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 60px;
+  padding: 8px max(20px, calc((100% - 1120px) / 2));
+  background: var(--polvo-bg);
+  border-bottom: 1px solid var(--polvo-border);
+  transition: background-color 0.25s ease;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  color: var(--polvo-text);
+  text-decoration: none;
+}
+.top__nav {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.top__nav a {
+  padding: 8px 10px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--polvo-text-muted);
+  text-decoration: none;
+}
+.top__nav a:hover {
+  color: var(--polvo-text);
+  background: var(--polvo-surface-2);
+}
+.top__nav a:active {
+  background: var(--polvo-border);
+}
+.top__tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.top__open {
+  margin-left: 4px;
+}
+@media (max-width: 959px) {
+  .top__nav {
+    display: none;
+  }
+  .top__tools {
+    margin-left: auto;
+  }
+}
+@media (max-width: 559px) {
+  .top__open {
+    display: none;
+  }
+}

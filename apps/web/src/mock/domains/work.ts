@@ -13,10 +13,10 @@ import { ORCH, type ChildRow } from "./orchestration";
 import { getInSpace, inSpace } from "./util";
 
 /**
- * The agent's computer (agent-computer design 8.5 and 10, the API's `routes/work.ts` and
- * `routes/runs.ts`): a chat's Work strip and where runs' network went. Both are reads: the mock
- * keeps the rows the work watcher and the egress proxy would have written, seeded in
- * `fixtures/work.ts`, and changes nothing.
+ * The agent's computer (agent-computer design 8.5 and 10, the API's `modules/work/work.routes.ts`
+ * and `modules/runs/runs.routes.ts`): a chat's work on GitHub and where runs' network went. Both are
+ * reads: the mock keeps the rows the work watcher and the egress proxy would have written, seeded
+ * in `fixtures/work.ts`, and changes nothing.
  */
 
 /** Table names. A work row's `id` is its session id; an egress row's is run, host, port, verdict. */

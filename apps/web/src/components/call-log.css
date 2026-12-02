@@ -1,0 +1,35 @@
+/* A finished call's transcript: printed lines, who and when in small mono caps above each. Tokens only. */
+
+.call-log {
+  display: grid;
+  gap: var(--polvo-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-log__line {
+  display: grid;
+  gap: var(--polvo-space-1);
+}
+.call-log__who {
+  display: flex;
+  gap: var(--polvo-space-2);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+.call-log__text {
+  color: var(--polvo-text);
+  line-height: var(--polvo-leading-normal);
+  overflow-wrap: anywhere;
+}
+.call-log__scroll:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.call-log__empty {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}

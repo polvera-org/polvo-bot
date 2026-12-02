@@ -119,6 +119,8 @@ describe("claude plugin", () => {
           "DISABLE_AUTOUPDATER",
           "DISABLE_UPDATES",
           "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+          "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+          "BASH_DEFAULT_TIMEOUT_MS",
           ...Object.keys(sandboxCacheEnv(req)),
         ]),
       ].sort(),
@@ -262,6 +264,47 @@ describe("claude plugin", () => {
       const allow = p.argv.slice(p.argv.indexOf("--allowedTools") + 1);
       expect(allow).toEqual(
         expect.arrayContaining([`Read(/${dirs.memoryDir}/**)`, `Edit(/${dirs.memoryDir}/**)`]),
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("development: the space's shared folder gets the agent folder's sandbox entries", async () => {
+    const home = mkdtempSync(join(tmpdir(), "polvo-fake-home-"));
+    const data = join(home, ".polvo-dev");
+    const memoryRoot = join(data, "memory", "abcd");
+    const dirs = {
+      workdir: join(data, "scratch", "abcd", "s1"),
+      home: join(data, "agent-home", "abcd"),
+      runDir: join(data, "runs", "r1"),
+      memoryDir: join(memoryRoot, "scout"),
+      knowledgeDir: join(memoryRoot, "_shared"),
+    };
+    for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
+    try {
+      const { p, settings } = await prepared({
+        env: { POLVO_ISOLATION: "none", HOME: home, USER: "dev" },
+        req: dirs,
+      });
+      const fs = settings.sandbox!.filesystem;
+      expect(fs.allowRead).toContain(dirs.knowledgeDir);
+      expect(fs.allowWrite).toEqual([
+        dirs.workdir,
+        dirs.memoryDir,
+        dirs.knowledgeDir,
+        sandboxCacheRoot(dirs),
+      ]);
+      expect(fs.denyWrite).toContain(join(dirs.knowledgeDir, ".claude"));
+      expect(fs.denyWrite).toContain(join(dirs.knowledgeDir, ".git"));
+      for (const list of [fs.allowRead!, fs.allowWrite!])
+        expect(list.filter((x) => x === memoryRoot || x.startsWith(memoryRoot + sep))).toEqual([
+          dirs.memoryDir,
+          dirs.knowledgeDir,
+        ]);
+      const allow = p.argv.slice(p.argv.indexOf("--allowedTools") + 1);
+      expect(allow).toEqual(
+        expect.arrayContaining([`Read(/${dirs.knowledgeDir}/**)`, `Edit(/${dirs.knowledgeDir}/**)`]),
       );
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -570,7 +613,7 @@ describe("billing", () => {
         expect(host.registry.harness("claude")!.billing).toEqual({
           mode: "subscription",
           maxTurns: 20,
-          timeoutMs: 30 * 60_000,
+          timeoutMs: 2 * 60 * 60_000,
         });
       } finally {
         await host.dispose();
@@ -582,7 +625,7 @@ describe("billing", () => {
     const host = await hosted({ secrets: { token: API_KEY }, config: SUBSCRIPTION });
     try {
       const h = host.registry.harness("claude")!;
-      expect(h.billing).toEqual({ mode: "metered", maxTurns: 20, timeoutMs: 30 * 60_000 });
+      expect(h.billing).toEqual({ mode: "metered", maxTurns: 20, timeoutMs: 2 * 60 * 60_000 });
       expect(JSON.stringify(h.billing)).not.toContain(API_KEY);
     } finally {
       await host.dispose();

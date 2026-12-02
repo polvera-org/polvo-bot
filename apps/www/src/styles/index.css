@@ -1,0 +1,25 @@
+/*
+ * The landing, in direction A (docs/design/moodboard-a). No raw colours here: every colour is a
+ * `--polvo-*` token from the kit (packages/ui/src/theme/tokens.css), the same source the app
+ * reads. Rules are unlayered, so where they restyle a kit component they win over the kit's
+ * layers, and they only load in apps/www.
+ *
+ * The page is printed on its paper. Nothing is boxed unless the box carries meaning: a screen has
+ * an edge because it is a screen, an approval has one because it is an object you act on.
+ * Diagrams, lists and Polvo are drawn straight on the page.
+ * Motion has one switch: `.no-motion` on .page (set from the system preference, and by the
+ * pause button in the top bar).
+ *
+ * One file per concern, imported in cascade order. The order is part of the styles: a later file
+ * may override an earlier one, so do not sort these lines.
+ */
+@import "./base.css";
+@import "./kit.css";
+@import "./top.css";
+@import "./hero.css";
+@import "./screen.css";
+@import "./demo.css";
+@import "./scenes.css";
+@import "./diagrams.css";
+@import "./sections.css";
+@import "./last.css";

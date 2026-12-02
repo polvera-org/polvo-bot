@@ -3,7 +3,7 @@
  * and delete (PAGE-9), and the lookups the file server needs. Tools, routes and the server are
  * thin layers over it. It never decides on approval: `describePublish` builds the card and the
  * binding, the engine's tool pipeline stores the approval, and `publish` acts on an approved
- * binding only (the dex rule from `publish.ts`: the card describes, execution does only what
+ * binding only (the ref-a rule from `publish.ts`: the card describes, execution does only what
  * the card showed).
  */
 import type { ConfirmRequest, EventBus, Logger, SpaceRef } from "@polvo/kernel";

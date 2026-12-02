@@ -1,5 +1,5 @@
 /**
- * Symlink-refusing filesystem helpers, ported from dex `fsafe.ts`. Every path is `root` plus a
+ * Symlink-refusing filesystem helpers, ported from ref-a `fsafe.ts`. Every path is `root` plus a
  * relative path whose segments are validated here; no helper follows a symlink below `root`:
  * existing components are `lstat`ed and must be real directories, files are opened with
  * `O_NOFOLLOW` (and `O_EXCL` on create), removal unlinks links instead of descending.

@@ -37,13 +37,14 @@ import {
   cursorPlugin,
   fixedAuth as fixedCursorAuth,
 } from "@polvo/plugin-cursor";
+import { createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
 import { createGithubPlugin } from "@polvo/plugin-github";
 import { createResearchPlugin } from "@polvo/plugin-research";
 import { slackPlugin } from "@polvo/plugin-slack";
 
 /**
- * The GitHub plugin's process-wide services, for `routes/github.ts` (contract §1). Re-exported here
- * so no other file imports a plugin package.
+ * The GitHub plugin's process-wide services, for `modules/github/github.routes.ts` (contract
+ * §1). Re-exported here so no other file imports a plugin package.
  */
 export {
   GitHubControl,
@@ -60,6 +61,25 @@ export {
   type InAppAnswer,
 } from "@polvo/plugin-github";
 
+/**
+ * The Voice calls plugin's process-wide service, for the calls routes (voice calls plan §8). The
+ * voice route reads the kernel's `VoiceKeys` and `VoiceControl`, which the plugin also provides.
+ * `modelSettings` reads the plugin's fast model from its settings, for the hang-up's summary. The
+ * prompt's caps size what a call start reads for the talker (`CallContext`).
+ */
+export {
+  ElevenLabsControl,
+  MAX_PROMPT_MEMORY_CHARS,
+  PLUGIN_ID as ELEVENLABS_PLUGIN_ID,
+  isElevenLabsError,
+  modelSettings as voiceModelSettings,
+  type CallContext,
+  type ElevenLabsControlService,
+  type ElevenLabsErrorCode,
+  type EnsuredAgent,
+  type VoiceStatus,
+} from "@polvo/plugin-elevenlabs";
+
 /** The settings key of a harness plugin's approvals choice (`ask` or `auto`), for the plugins route. */
 export { APPROVALS_KEY };
 
@@ -70,6 +90,8 @@ export interface FirstPartyOverrides {
   slack?: Plugin;
   /** Replaces Research (tests: one over the plugin's fake clients). */
   research?: Plugin;
+  /** Replaces Voice calls (tests: one pointed at the plugin's fake ElevenLabs). Null leaves it out. */
+  voice?: Plugin | null;
 }
 
 /** The plugins this host ships, in load order. `bundles` is the core catalog (the market). */
@@ -81,6 +103,8 @@ export function firstPartyPlugins(o: FirstPartyOverrides = {}): Plugin[] {
     o.research ?? createResearchPlugin(),
     // GitHub reads POLVO_GITHUB_API_BASE / _GIT_BASE from the host env at load (tests: the fake).
     createGithubPlugin(),
+    // Voice calls, off until switched on: POLVO_VOICE_URL and POLVO_ELEVENLABS_API_BASE at load.
+    ...(o.voice === null ? [] : [o.voice ?? createElevenLabsPlugin()]),
     bundles,
   ];
 }

@@ -180,7 +180,7 @@ describe.skipIf(!reachable)("subscription billing", () => {
     expect(run).toMatchObject({ costMicrousd: outcome.costMicrousd, apiEquivMicrousd: null });
     const req = metered.runs.find((r) => r.runId === sent.runId)!;
     expect(Number.isFinite(req.limits.maxCostMicrousd)).toBe(true);
-    expect(req.limits.maxTurns).toBe(80);
+    expect(req.limits.maxTurns).toBe(DEFAULT_RUN_LIMITS.maxTurns);
     const last = usages(await t.events(sent.runId)).at(-1);
     expect(last).toMatchObject({ costMicrousd: run.costMicrousd });
     expect(last && "apiEquivalentMicrousd" in last).toBe(false);

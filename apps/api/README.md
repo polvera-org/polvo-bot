@@ -3,7 +3,8 @@
 The HTTP API: Fastify 5 with zod schemas, BetterAuth for a single owner, thin routes over
 `@polvo/engine`, `@polvo/kernel`, `@polvo/automations`, `@polvo/pages`, `@polvo/bundles` and
 `@polvo/router`. `createApp(deps)` builds the app from one `ApiDeps` object (`src/deps.ts`). The
-process entry (`src/main.ts`) and the wiring (`src/compose.ts`) live in the `assemble` step.
+process entry (`src/main.ts`) and the composition root (`src/compose.ts`, `src/compose/`) wire
+everything into one process.
 
 ## Run in development
 
@@ -21,6 +22,8 @@ file (`src/ops/env-file.ts`).
 - `polvo migrate` runs every migration.
 - `polvo reset-password --email <email>` reads the new password from stdin, rehashes it and ends
   every session for that user.
+- `polvo vapid-keys` prints a fresh Web Push VAPID key pair as `POLVO_VAPID_*` env lines.
+- `polvo push-test --email <email>` sends a test notification to every device of that user.
 - `polvo verify` asks the running API to test its walls again (the isolation self-test) and
   prints pass or fail per line; exit 0 only when every line passes. Only in the workspace
   container (`POLVO_WORKSPACE=container`), run as the API's own user: it talks to the API over
@@ -77,6 +80,8 @@ with code 3, "polvo could not start".
 | `DATABASE_URL` | `postgres://…`, Postgres (installs from before SQLite was the default) | see `POLVO_DB` |
 | `POLVO_PUBLIC_URL` | URL, required. Its origin is the one sign-in and CSRF check | missing or not a URL: problem |
 | `POLVO_PAGES_URL` | URL. Unset: pages are local-only | not a URL: problem |
+| `POLVO_VOICE_URL` | https URL: the public address of the voice listener (ElevenLabs' `POST /v1/responses` only; it carries the voice key). `http://` only for `localhost` or `127.0.0.1`. Unset: the voice listener does not start | not a URL, or `http://` on another host: problem |
+| `POLVO_VOICE_PORT` | whole number 0–65535 (0 picks a free port), default `4440`. Read only with `POLVO_VOICE_URL` set | problem |
 | `POLVO_ALLOWED_HOSTS` | host names, comma-separated. The hosts of the two URLs above and loopback names are always allowed | not a host name (a scheme, port or path): problem |
 | `POLVO_HOST` | default `127.0.0.1` | |
 | `POLVO_PORT` | whole number 0–65535, default `4420` | problem |
@@ -97,10 +102,11 @@ with code 3, "polvo could not start".
 
 | Variable | Type and default | Bad value |
 | --- | --- | --- |
-| `POLVO_ISOLATION` | `users` (default) or `none` | any other value: problem. `none` without `POLVO_UNSAFE_NO_ISOLATION=1`, or inside the workspace container: problem |
+| `POLVO_ISOLATION` | `users` (default), `sandcrab` or `none`. `sandcrab` is `users` with each harness run in a Sandcrab sandbox (`src/sandcrab.ts`) | any other value: problem. `none` without `POLVO_UNSAFE_NO_ISOLATION=1`, or inside the workspace container: problem |
+| `POLVO_SANDCRAB_SOCKET`, `POLVO_SANDCRAB_TEMPLATE`, `POLVO_SANDCRAB_OWNER` | with `sandcrab` only: the server's socket (default `/run/sandcrab-server/server.sock`), the template (`polvo`), the owner label of this install's sandboxes (`polvo`; required to differ for each stack that shares one Sandcrab server, since a start or stop destroys every sandbox with its label) | not an absolute path, or not a plain name: problem. Set with another mode: warning, ignored |
 | `POLVO_UNSAFE_NO_ISOLATION` | `1` or `0` | problem |
 | `POLVO_WORKSPACE` | `container`, set by the workspace entrypoint once the firewall loaded. Never set it by hand | |
-| `POLVO_AGENT_POOL` | uid range `first-last`, spaces allowed, `1 ≤ first ≤ last`. Required with `users` | problem, including a range that starts at 0 |
+| `POLVO_AGENT_POOL` | uid range `first-last`, spaces allowed, `1 ≤ first ≤ last`. Required with `users` and `sandcrab` | problem, including a range that starts at 0 |
 | `POLVO_UNTRUSTED_POOL` | uid range, as above. Unset: no sandbox slots (GitHub Auto fix cannot run checks) | problem, also when it overlaps `POLVO_AGENT_POOL` |
 | `POLVO_HARNESS_CHECK_UID`, `POLVO_HARNESS_LOGIN_UID` | uid 1–65533, outside both pools, not the same. Set by the workspace entrypoint | problem |
 | `POLVO_REQUIRE_ISOLATION` | `1` or `0`, default `0`. `1`: the API does not start unless the walls' self-test passes | not `1`/`0`, or `1` with `POLVO_ISOLATION=none`: problem |
@@ -121,11 +127,12 @@ with code 3, "polvo could not start".
 | Variable | Type and default | Bad value |
 | --- | --- | --- |
 | `POLVO_<ID>_BIN` | path of a harness CLI, by installer recipe id upper-cased, `-` as `_`: `POLVO_CLAUDE_BIN`, `POLVO_CLAUDE_ACP_BIN` (the Claude Code ACP adapter's entry), `POLVO_CURSOR_BIN`, `POLVO_CODEX_BIN` (the Codex ACP adapter's `dist/index.js`), `POLVO_ANTIGRAVITY_BIN` (`agy`). Read by name, so a new harness needs no change here. Unset: the installed one in the container, else the plugin's default on `PATH` | |
-| `POLVO_BUILD_PATH` | directories, separated by `:`, put first on every run's `PATH`. Unset: derived from node, pnpm, npm and git | |
+| `POLVO_BUILD_PATH` | directories, separated by `:`, put first on every run's `PATH` (after `polvo-site`'s). Unset: derived from node, pnpm, npm and git. With `POLVO_ISOLATION=sandcrab` they must exist in the sandbox image too | |
 | `POLVO_HARNESS_AUTO_INSTALL` | harness recipe ids, comma-separated: `claude`, `claude-acp`, `cursor`, `codex`, `antigravity`. Container only | not an id's shape: problem. An id no recipe has: warning at start |
 | `POLVO_SANDBOX_DOMAINS` | passed to the plugins as written (the Claude plugin parses it) | |
 | `POLVO_PLUGIN_STRICT` | `1`: a plugin's undeclared service use is refused, not only audited | not `1`/`0`: warning, off |
 | `POLVO_SLACK_API_BASE` | the Slack plugin's API base (tests: its fake). Unset: slack.com | |
+| `POLVO_ELEVENLABS_API_BASE` | the Voice calls plugin's ElevenLabs API base (dev and tests: its fake). Unset: api.elevenlabs.io. The plugin is also handed `POLVO_VOICE_URL` | |
 | `POLVO_GITHUB_API_BASE`, `POLVO_GITHUB_GIT_BASE` | `http(s)://` URL, trailing `/` removed. Dev and test setups only (a fake GitHub); never set them on an install. Plain http to the git base is allowed only to a loopback address outside production | not an `http(s)://` URL: problem |
 | `HOME`, `USER`, `PATH` | the process's own, handed to plugins as set | |
 
@@ -160,32 +167,45 @@ missing acknowledgement is not an error.
 
 | Domain | Routes |
 | --- | --- |
-| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/isolation` (owner only: the boot self-test), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
+| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/capacity` (run slot counts), `GET /api/instance/isolation` (owner only: the boot self-test), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
 | Spaces | `GET/POST /api/spaces`, `PATCH /api/spaces/:id`, `POST /api/spaces/:id/archive`, `DELETE /api/spaces/:id` (hard delete), `GET/PATCH /api/space/settings` |
-| Threads | `GET /api/threads`, `GET/PATCH/DELETE /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read` |
-| Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/pr` |
-| Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE), `GET /api/runs/:id/egress` (the run's hosts) |
+| Threads | `GET /api/threads`, `GET/PATCH/DELETE /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read`, `GET /api/threads/:id/children`, `GET/POST /api/threads/:id/proposals` |
+| Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `GET /api/sessions/:id/freshness`, `GET /api/sessions/:id/work/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/sync`, `POST /api/sessions/:id/pr` |
+| Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE), `GET /api/runs/:id/egress` (the run's hosts), `GET /api/runs/:id/memory` (what the run changed in its agent's memory, with diffs), `POST /api/runs/:id/memory/undo` (owner only; see [docs/memory-and-sandbox.md](../../docs/memory-and-sandbox.md#api)) |
 | Work | `GET /api/threads/:id/work` (the chat's Work strip, its children's rows after), `GET /api/space/egress?days=7&refused=false` (the space's hosts, 30 days at most) |
+| Office | `GET /api/office` (who is working now in this space, plus instance run capacity) |
+| Children | `POST /api/children/:id/merge`, `POST /api/children/:id/stop` |
+| Review | `GET /api/review` (the owner's unified review queue), `POST /api/review/:id/decision` |
+| Proposals | `GET /api/proposals`, `GET/PATCH /api/proposals/:id`, `GET /api/proposals/:id/diff`, `POST /api/proposals/:id/decision`, `POST /api/proposals/:id/approve-stack`, `POST /api/proposals/:id/sync`, `POST /api/proposals/:id/withdraw` |
 | Approvals | `GET /api/approvals`, `GET /api/approvals/:id`, `POST /api/approvals/:id/decision`, alias `POST /api/runs/:id/approvals/:approvalId` |
-| Agents | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET /api/agents/:id/profile`, `POST /api/agents/:id/pause`, `GET /api/agent-status`, `GET /api/agent-editor/options`, `POST /api/agent-editor/draft`, `POST /api/agent-editor/revise` |
+| Agents | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET /api/agents/:id/profile`, `GET /api/agents/:id/memory` (its memory folder, read-only), `POST /api/agents/:id/pause`, `POST /api/agents/:id/chat`, `GET/POST /api/agents/:id/threads`, `GET /api/agent-status`, `GET /api/agent-editor/options`, `POST /api/agent-editor/draft`, `POST /api/agent-editor/revise` |
 | Skills | `GET/POST /api/skills`, `GET/PATCH/DELETE /api/skills/:id`, `POST /api/skill-editor/draft` |
 | Team | `GET/POST/PUT /api/team/edges`, `DELETE /api/team/edges/:id`, `GET /api/team/suggested` |
 | Workspaces | `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id`, `POST /api/workspaces/:id/check` |
 | Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets) |
 | Budget | `GET/PATCH /api/budget` |
 | Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action`, `GET/POST /api/plugins/:id/install`, `GET/POST /api/plugins/:id/sign-in`, `POST /api/plugins/:id/sign-in/code`, `POST /api/plugins/:id/sign-in/cancel`, `POST /api/plugins/:id/sign-out` (a sign-in kept as a file: Codex, Antigravity) |
+| GitHub | `GET/POST/DELETE /api/plugins/github/connection`, `POST /api/plugins/github/connection/check`, `GET /api/plugins/github/overview`, `GET /api/plugins/github/limits`, `POST /api/plugins/github/pause`, `GET /api/plugins/github/repos`, `PATCH /api/plugins/github/repos/:owner/:repo`, `POST /api/plugins/github/repos/:owner/:repo/pause`, `POST /api/plugins/github/repos/:owner/:repo/automation/reset`, `GET /api/plugins/github/repos/:owner/:repo/check-suggestions`, `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`, `GET /api/plugins/github/runs`, `GET /api/plugins/github/runs/:id`, `POST /api/plugins/github/questions/:id/answer`, `POST /api/plugins/github/questions/:id/answer/post` |
 | Market | `GET /api/market`, `GET /api/market/extras`, `POST /api/market/team`, `GET/DELETE /api/market/:id`, `POST /api/market/:id/install`, `POST /api/market/:id/undo`, `POST /api/market/:id/update` |
 | Automations | `GET/POST /api/automations`, `GET/PATCH/DELETE /api/automations/:id`, `GET /api/automations/node-types`, `GET /api/automations/catalog`, `POST /api/automations/validate`, `GET /api/automations/bundled`, `POST /api/automations/bundled/install`, `POST /api/automations/:id/run`, `GET /api/automations/:id/runs`, `POST /api/automations/:id/duplicate`, `GET /api/automations/:id/update-preview`, `POST /api/automations/:id/update`, `GET /api/automation-runs/:id`, `POST /api/automation-runs/:id/cancel`, `POST /api/automation-runs/:id/retry`, `POST /api/automation-runs/:id/steps/:nodeId/decision` |
 | Pages | Mounted from `@polvo/pages` (`pagesRoutes`) under `/api/pages`; publishing asks for approval (202 `needs_approval`). `GET /api/pages/open/<slug>/<name>/…` (no space header) is the pages listener's sign-in hand-off: signed in, 302 to the page's `/_v/<token>/…` address under the pages address (`POLVO_PAGES_URL`, or the local pages port when unset); signed out, 302 to `/`; a page that is not live or is in a space the caller is not a member of, an HTML 404 ("This page is not published.") |
-| Push (per owner, no space) | `GET /api/push`, `POST /api/push/subscriptions`, `DELETE /api/push/subscriptions/:id`, `POST /api/push/unsubscribe`, `PATCH /api/push/prefs`, `POST /api/push/test`, `POST /api/push/presence`. Off (503 `not_configured` on subscribe and test) without `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT`. `src/push/` holds the sender (RFC 8291/8292 on node:crypto) and the notifier, which listens to `approval.requested` and `run.finished` |
+| Voice (voice listener only) | `POST /v1/responses`, on its own port (`POLVO_VOICE_PORT`) when `POLVO_VOICE_URL` is set; not on the app's port. No session, cookie or space header: a voice key (`Authorization: Bearer pvk_…`, 401 when missing or wrong) and a live call for `X-Conversation-Id` in the key's space (404 otherwise, the same 404 as any other path). Body up to 1 MiB (413), per minute 300 refused keys per client address and 300 requests per accepted key (429; the key is checked first, so bad keys never slow the good one). A good key writes the audit row `voice.key_used` once per conversation per minute (401 when it cannot be written). The keys and calls come from the plugin that provides `VoiceKeys` and `VoiceControl` (`@polvo/kernel`); without it every request is a 404 |
+| Calls | `GET /api/calls/voices`: `{ items: [{ voiceId, name, category, previewUrl }], truncated, defaultVoiceId }`, the ElevenLabs account's voices for the agent editor's picker, read by the Voice calls plugin (`ElevenLabsControl.voices`, up to 5 pages of 100; `truncated` when there are more). `previewUrl` is HTTPS or null; `defaultVoiceId` is the plugin's Default voice setting, or null. The same 409 `conflict` with `details.reason` `off` or `no_api_key` as dictation; 502 `upstream_error` when ElevenLabs fails |
+| Calls: the call | `POST /api/calls` `{ agentId, threadId? }` → 201 `{ callId, conversationId, token, agent: { id, name, avatarSeed, characterStyle, characterLook } }`: a WebRTC conversation token for the agent's ElevenLabs agent (`ElevenLabsControl.conversationToken`), a call session (`Sessions.createCall`; `threadId` is kept in its origin, so the write-up finds the chat after a restart), the live call registered with the plugin (with the summary of `threadId`'s current segment, if it has one, and the session for the transcript), and the audit row `call.started`. A failure after the token undoes the rest. 409 `conflict` with `details.reason`: `calls_off` (plugin off, no key, Calls on switched off or locked: the message says which), `no_direct_chat`, `paused`, `too_many_calls` (2 live calls per space, `MAX_LIVE_CALLS`), or `no_key` (no OpenRouter key the agent may use: none at all, or one granted to other agents only; refused before the token, so no session, live call or audit row is made); 404 for a missing agent, or a `threadId` that is not that agent's chat; 502 when ElevenLabs fails. `GET /api/calls/:id/events` (SSE, `?space=` allowed): the plugin's `CallEvent`s (`thinking`, `tool`, `task`, `approval`, `timing`, `ended`) for the caller's own live call, one frame per event named by its type, closing after `ended`; 404 for a call that is not live or not theirs. `POST /api/calls/:id/end` → 204: hang-up (the plugin's call ends and its streams hear `ended`, the session's end time is set, audit row `call.ended`); a second one, or one after a restart, answers 204 too for the caller's own call (except a call nobody spoke in that a restart cut off: start-up deleted it, so 404), and 404 for anyone else's. At start-up, before any request, every call the last process left open is ended at its last line, and every call without its transcript message (`call:<id>:transcript`) is listed (`callsLeft`); once the server listens they are written up in the background as a hang-up would (`call-write-up.ts`, `writeUpCalls`): the summary (`call-summary.ts`: the fast model's, on the call session, once), the transcript and the card, once by their keys, or the session deleted when nobody spoke. The hang-up waits up to 20 s for the summary (`CALL_SUMMARY_TIMEOUT_MS`) and goes on without one; a call ended by the server shutting down is written up without a summary. The transcript is written by the plugin's talker, not sent by the page. A call with no event stream open for 30 s and no turn from ElevenLabs for 60 s is ended by the server (`live-calls.ts`; audit `call.ended` with `by: abandoned`), as is one whose plugin was switched off |
+| Calls: the screen | `PUT /api/calls/:id/screen` `{ onCallScreen, page: { area, label }, cards: [{ id, kind, title }], focusedCardId }` (`callScreenSchema`: `area` one of `CALL_SCREEN_AREAS`, `kind` `page` or `sources`, at most 12 cards, `label` up to 80 characters, `title` 120, ids 64; unknown fields refused) → 204: what the owner sees now, for the talker's next turn (`ElevenLabsControl.setScreen`). Kept in the live call's memory only, never stored or logged, gone at the hang-up. 404 for a call that is not live or not the caller's; 400 for a body out of shape; 413 over 8 KB; 429 with `retry-after` after 30 reports a minute from one call |
+| Calls: the list | `GET /api/calls` (`agentId?`, `before?` the previous page's `nextCursor`, `limit` 1–100) → `{ items: [{ id, agentId, startedAt, endedAt, durationMs, live, firstWords, taskCount }], nextCursor }`, the space's calls newest first, paged by start time and id. `GET /api/calls/:id` → the same fields plus `lines` (`speaker` `owner` or `agent`, `at`, `text`) and `tasks` (the work handed off, with the state of its latest run). `DELETE /api/calls/:id` → 204: the call, its transcript and the sessions handed off from it, with their runs and folders (audit `call.delete`); 409 `live` while the call is going, 409 `busy` while work from it runs; the chat's copy of the transcript stays. List, read and delete are open to any member of the space, as chats are; 404 for an unknown id |
+| Dictation | `GET /api/dictation` (`{ available, reason?, calls }`: `reason` `off` or `no_api_key`; `calls` true while the Voice calls plugin's Calls on is switched on with its lock open, which shows the chat's Call button), `POST /api/dictation`: the raw recording as the body, `Content-Type` `audio/webm`, `audio/ogg` or `audio/mp4` (parameters allowed; else 415), up to 10 MB (413), 20 per account per minute (429). Answers `{ text }`, written out by the Voice calls plugin (`ElevenLabsControl.transcribe`, ElevenLabs speech-to-text with the plugin's key). 409 `conflict` with `details.reason` `off` or `no_api_key` when the plugin cannot take it, checked before the body is read; 502 `upstream_error` when ElevenLabs fails. The audio is not stored or logged, and nothing is sent as a message |
+| Push (per owner, no space) | `GET /api/push`, `POST /api/push/subscriptions`, `DELETE /api/push/subscriptions/:id`, `POST /api/push/unsubscribe`, `PATCH /api/push/prefs`, `POST /api/push/test`, `POST /api/push/presence`. Off (503 `not_configured` on subscribe and test) without `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT`. `src/push/` holds the sender (RFC 8291/8292 on node:crypto) and the notifier, which listens to `approval.requested`, `run.finished` and `review.requested` |
 
 `DELETE /api/threads/:id` deletes a chat for good, with its messages, runs and files, and answers
 204. Its runs' cost moves to spend (kind `deleted_chat`), so budget caps still count it, and the
 audit log gets `thread.delete`. Closed child chats under it go with it. A chat it refuses answers
 409 with `details.reason`: `not_a_chat` (a routine's thread), `default_chat` (the agent's main
 chat), `protected` (a plugin keeps it; `details.by` is its id), `child_chat` (it goes with its
-lead's chat), `lead_chat` (stop or merge its children first) or `busy` (a run is active). A
-thread's `canDelete` says beforehand whether the owner may delete it.
+lead's chat), `lead_chat` (stop or merge its children first) or `busy` (a run is active). Once
+the chat's agent is deleted, nothing keeps the chat: its main chat and a chat a plugin kept can
+be deleted too, while `child_chat`, `lead_chat` and `busy` still refuse. A thread's `canDelete`
+says beforehand whether the owner may delete it.
 
 `GET /api/agent-editor/options` lists each harness with `autonomy` and `autonomyReason` (whether
 "Work without asking" may be on for it, and why not) and `autonomyWarning`: for Codex and
@@ -200,24 +220,10 @@ Drafting helpers (`*-editor/*`) answer 503 `not_configured` when `POLVO_OPENROUT
 When `POLVO_WEB_DIST` is set, the web build is served with history fallback: a GET outside `/api`
 without a file extension gets `index.html`.
 
-## Pending DTOs
+## Pending DTOs and mapping notes
 
-Shapes the API uses that `packages/shared` does not have yet live in `src/dto/pending.ts`, each
-with a one-line note. They move to shared at contract freeze:
-
-- `threadResetInputExt`, `threadSettingsInputExt`: `decision` (commit, discard, carry) and
-  `commitMessage` for the unsaved-work question.
-- `unsavedWorkDetails`: the 409 `details` for unsaved work.
-- `automationEdgeExt`, `automationNodeExt`, `automationInputExt`, `automationPatchExt`: edge
-  `sourcePort`, and `dailyCapMicrousd`.
-- `automationFactsExt`: `issues`, `runnable`, `triggerSummary`, `nextRunAt`, `updateAvailable`, `edited`.
-- `automationRunActionInput`: the empty body of cancel and retry.
-- `healthSchema`: `GET /health`.
-- `approvalDecisionInputExt`: `remember`.
-- `discardInput`: `confirm`.
-- `storedAttachmentPending`, `threadClearedPending`: internal shapes.
-- Notes with no shape change: `lastMessage.from` is inferred; typed slash commands have no
-  engine entry point.
+`src/dto/pending.ts` is the holding spot for shapes the API uses before they move into
+`@polvo/shared`. It is currently empty: every previous gap has moved into `packages/shared`.
 
 Mapping decisions in the manage and settings routes (no shape change): the budget is stored
 weekly and shown monthly (x 52/12; "no limit" is a 100,000 USD sentinel); agent `traits` are kept

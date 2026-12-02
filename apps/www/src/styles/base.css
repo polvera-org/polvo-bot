@@ -1,0 +1,240 @@
+/* The page itself: paper, type, links, and the helpers every part shares (reveal, enter, a line
+   Polvo says, the beats of a scene). */
+
+/* ------------------------------------------------------------------ */
+/* Base                                                                */
+/* ------------------------------------------------------------------ */
+html.polvo-a {
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: var(--polvo-border-strong) transparent;
+  -webkit-text-size-adjust: 100%;
+}
+html.polvo-a::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+html.polvo-a::-webkit-scrollbar-thumb {
+  background: var(--polvo-border-strong);
+  border-radius: 999px;
+}
+html.polvo-a:has(.no-motion) {
+  scroll-behavior: auto;
+}
+.polvo-a body {
+  margin: 0;
+  background: var(--polvo-bg);
+  color: var(--polvo-text);
+  font-family: var(--polvo-font-sans);
+  font-size: 16px;
+  line-height: 1.55;
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease;
+}
+.polvo-a ::selection {
+  background: var(--polvo-lime);
+  color: var(--polvo-on-lime);
+}
+
+.page {
+  min-height: 100vh;
+  overflow-x: clip;
+}
+.page :is(h1, h2, h3, h4, p, ul, ol, dl, dd, figure) {
+  margin: 0;
+}
+.page :is(ul, ol) {
+  padding: 0;
+  list-style: none;
+}
+.page :is(h1, h2, h3, h4) {
+  text-wrap: balance;
+}
+.page :is(p, li, dd) {
+  text-wrap: pretty;
+}
+/* plain links only: a link that is a kit button keeps the button's own colour and focus ring
+   (these rules are unlayered, so they would otherwise beat the kit's) */
+:where(.page) a:where(:not(.polvo-button)) {
+  color: inherit;
+}
+:where(.page) :where(a:not(.polvo-button), summary):focus-visible {
+  outline: 2px solid var(--polvo-text);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.page section {
+  scroll-margin-top: 76px;
+}
+
+.wrap {
+  width: min(1120px, 100% - 40px);
+  margin-inline: auto;
+}
+.block {
+  padding-block: clamp(56px, 9vw, 112px);
+  border-top: 1px solid var(--polvo-border);
+}
+.block-head {
+  display: grid;
+  gap: 10px;
+  max-width: 720px;
+  margin-bottom: clamp(28px, 4vw, 48px);
+}
+.block-head--center {
+  justify-items: center;
+  margin-inline: auto;
+  text-align: center;
+}
+.eyebrow,
+.m-label {
+  font-family: var(--polvo-font-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.page h2 {
+  font-size: clamp(28px, 4.2vw, 42px);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  font-weight: 800;
+}
+.page h3 {
+  font-size: 19px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-weight: 700;
+}
+.lede {
+  font-size: clamp(17px, 1.6vw, 19px);
+  color: var(--polvo-text-muted);
+  max-width: 62ch;
+}
+.small {
+  font-size: 14px;
+  color: var(--polvo-text-muted);
+}
+.mono {
+  font-family: var(--polvo-font-mono);
+  font-size: 13px;
+}
+.quote {
+  font-weight: 700;
+  color: var(--polvo-text);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+}
+.row--center {
+  justify-content: center;
+}
+.icon {
+  display: block;
+  flex: none;
+}
+.skip {
+  position: absolute;
+  left: 12px;
+  top: -80px;
+  z-index: 30;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+  font-weight: 700;
+  text-decoration: none;
+}
+.page .skip {
+  color: var(--polvo-on-solid);
+}
+.skip:focus {
+  top: 12px;
+}
+
+/* a line Polvo says: each word lights as it is spoken */
+.w {
+  display: inline-block;
+  transition:
+    opacity 0.18s ease,
+    transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+}
+
+/* content eases in the first time it comes on screen */
+.reveal {
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    opacity 0.5s ease,
+    transform 0.5s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.reveal.is-seen {
+  opacity: 1;
+  transform: none;
+}
+
+/* something new in a scene: a message, a card, a result */
+.enter {
+  animation: enter 0.36s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Polvo in one state, and the line it says */
+.says {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.says__line {
+  max-width: 22ch;
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+/* you, wherever you appear in a diagram: a small ink disc */
+.you-dot {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+}
+
+/* the beats of a scene, in words, with the current one marked */
+.beats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  font-family: var(--polvo-font-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.beats li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+.beats li.is-past {
+  color: var(--polvo-text);
+}
+.beats li.is-on {
+  background: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+}

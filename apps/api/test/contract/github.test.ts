@@ -115,6 +115,8 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(githubConnectionSchema.parse(await web.connectGithub({ token: SOON })).status).toBe("expiring");
     const ok = githubConnectionSchema.parse(await web.connectGithub({ token: TOKEN }));
     expect(ok).toMatchObject({ status: "ok", login: BOT.login, userId: BOT.id, tokenKind: "fine_grained" });
+    // What the review loop lacks comes over the wire; nothing is known to be missing here.
+    expect(ok.loopMissing).toEqual([]);
     const checked = githubConnectionSchema.parse(await web.checkGithubConnection());
     expect(checked.status).toBe("ok");
 

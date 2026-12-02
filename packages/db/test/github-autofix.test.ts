@@ -288,6 +288,7 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
       ciNextAt: null,
       ciReranSha: null,
       ciFiredSha: null,
+      ciUnread: null,
     });
     const now = new Date("2026-11-23T10:00:00Z");
     expect((await listGhPrsCiDue(db, "acme/app", now)).map((p) => p.number)).toEqual([7]); // never read
@@ -311,5 +312,13 @@ describe.skipIf(!reachable || pgOnly)("tenant 0016: github autofix", () => {
     await client.query(`update gh_prs set head_sha = $1 where number = 7`, ["c".repeat(40)]);
     expect((await listGhPrsCiDue(db, "acme/app", now)).map((p) => p.number)).toEqual([7]);
     await client.query(`update gh_prs set head_sha = $1 where number = 7`, [SHA]);
+  });
+
+  it("tenant 0026: keeps what the CI watch could not read, and clears it", async () => {
+    const unread = [{ source: "check runs", denied: true }];
+    expect(await setGhPrCi(db, "acme/app", 7, SHA, { ciState: "green", ciUnread: unread })).toBe(true);
+    expect(await getGhPr(db, "acme/app", 7)).toMatchObject({ ciState: "green", ciUnread: unread });
+    await setGhPrCi(db, "acme/app", 7, SHA, { ciUnread: null });
+    expect((await getGhPr(db, "acme/app", 7))?.ciUnread).toBeNull();
   });
 });

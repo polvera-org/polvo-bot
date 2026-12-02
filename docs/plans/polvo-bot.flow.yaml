@@ -7,7 +7,7 @@ slug: polvo-bot
 name: polvo-bot v1
 summary: >
   A chat app with automations for directing a team of agents across companies. One persistent thread per agent,
-  setup tucked into settings. dex-assistant is the shell, agentd is the engine, and the app never owns the agent loop.
+  setup tucked into settings. An earlier assistant app is the shell, agentd is the engine, and the app never owns the agent loop.
   After the first review the UI is redesigned agent-first, one designer per screen, while the engine is built in parallel;
   the two meet at contract-freeze and the flow stops at Nicolas's local acceptance test.
 created: "2026-11-10"

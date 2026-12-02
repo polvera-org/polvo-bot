@@ -2,206 +2,234 @@
 
 <h1 align="center">Polvo</h1>
 
-<p align="center">A chat app you run yourself, where one main agent leads a small team of agents for you.</p>
+<p align="center">Your own team of AI agents, on your own server, in an app on your phone.</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue" alt="Licence: AGPL-3.0-only"></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D26-brightgreen" alt="Node 26 or newer">
+  <a href="https://github.com/polvera-org/polvo-bot/releases/latest"><img src="https://img.shields.io/github/v/release/polvera-org/polvo-bot" alt="Latest release"></a>
 </p>
 
-## What it is
+Polvo is a self-hosted chat app. You talk to one main agent, and it hands work to a small team:
+a builder, a reviewer, a researcher, and others you pick. The agents run on the coding agent you
+already pay for (**Claude Code**, **Codex**, **Antigravity** or **Cursor**), signed in with your
+own login.
 
-You talk to one agent, called Polvo. It answers simple things itself and hands the rest to its
-team: a page builder, a planner, a researcher, a writer, and others you pick. Each agent has its own
-chat, its own memory and its own spending limit.
+- **Work from your phone.** Install Polvo on a server, add it to your Home Screen, and get a
+  notification when an agent finishes or needs your OK.
+- **Nothing leaves without you.** Publishing, sending, pushing and permission requests wait for
+  your approval in the app.
+- **It is yours.** No account with us and no model of ours. Your chats, keys and files stay on
+  your server, and what the agents spend comes out of your own plan.
 
-Anything that publishes, sends, or needs a permission waits for your OK.
+It is for one person who wants agents working on their code and projects while they are away from
+the keyboard, on a machine they control.
 
-Polvo does not contain an AI model, and it does not run the agent loop itself. It wraps a coding
-agent you already have, **Claude Code**, **Codex**, **Antigravity** or **Cursor**, signed in with
-your own login. What the
-agents spend comes out of your own plan.
+## Install
 
-It runs on your computer. There is no account with us, and your chats do not pass through a server
-of ours.
+On a Linux server, as root:
 
-A hosted version is coming. Join the waitlist at [polvo.work](https://polvo.work).
+```sh
+curl -fsSL https://github.com/polvera-org/polvo-bot/releases/latest/download/install.sh | sudo bash
+```
 
-## What it does
+The installer asks for the address Polvo will have, shows a summary, and changes nothing before
+you say yes. When it ends you have:
 
-- **One chat to start from.** Ask the main agent. It decides who on the team should do the work.
-- **A team you choose.** Add ready-made agents, skills and automations from the Market, or write
-  your own. You decide who may hand work to whom.
-- **Approvals.** Publishing, sending, pushing and anything that needs a permission stop and ask you
-  in the app.
+1. **A running Polvo and a setup code.** Open the claim address it prints (your URL plus
+   `/welcome`) and enter the code. Whoever enters it becomes the owner, so do this first.
+2. **Your first agent.** Setup asks for your account, your main agent's name and look, its team
+   and your first space. Then install a coding agent's CLI from its plugin page in the app and
+   sign in.
+3. **An app on your phone.** Open your URL, add it to the Home Screen (iPhone: Share, Add to Home
+   Screen; Android: Install app), and turn on notifications under Settings › Notifications.
+
+### What you need
+
+- A Linux server, x86_64 or arm64, with root.
+- Docker with Compose v2. When Docker is missing, the installer offers to install it and asks
+  first.
+- 5 GB of free disk; 20 GB or more is recommended.
+- A plan or API key for Claude Code, Codex, Antigravity or Cursor.
+- An address, in one of the three ways below.
+
+[The full list](docs/install.md#what-you-need) has the details.
+
+### Three ways to reach it
+
+Polvo listens on `127.0.0.1` only. You choose what makes it reachable:
+
+- **A domain and a reverse proxy.** Two DNS names, ports 80 and 443, and Caddy or nginx in front.
+  Public HTTPS, works from any device. [Reverse proxy and TLS](docs/install.md#reverse-proxy-and-tls)
+- **Tailscale.** No domain and no open ports; only your own devices can reach it.
+  [Private with Tailscale](docs/install.md#private-with-tailscale)
+- **localhost.** Reachable from the server only, through an SSH tunnel. Good for a first look; a
+  phone cannot use it. [localhost](docs/install.md#localhost-only-through-an-ssh-tunnel)
+
+Later: `sudo polvo upgrade`, `sudo polvo rollback`, `sudo polvo backup`.
+[docs/install.md](docs/install.md) covers every question the installer asks, checking the script
+before you run it, upgrades, uninstall and troubleshooting.
+
+The same script also installs on a Mac, or on Linux as a normal user, into your home folder. That
+path has been run against test stubs far more than against real machines:
+[deploy/workspace](deploy/workspace/README.md#install).
+
+## What you can do with it
+
+- **Hand off work.** Ask the main agent; it decides who on the team does it. A lead agent can run
+  several children in parallel. [docs/orchestration.md](docs/orchestration.md)
 - **Work in your own code.** Agents work in separate git checkouts of your repositories. You
   review, commit, discard, or turn the result into a pull request.
-- **Pages.** Agents build small websites. You get a private preview first. Publishing needs your OK.
-- **Automations.** Routines that run on a schedule or when you start them.
-- **Budgets.** A spending limit for each agent and for the space. Agents stop at the limit.
-- **Web tools.** `search_web` and `ask_web`, when you add the keys for them.
-- **Plugins.** Slack and a research pipeline are optional. You can write your own.
+- **Pick your team.** Add ready-made agents, skills and automations from the Market, or write
+  your own. [docs/market.md](docs/market.md)
+- **Build pages.** Agents build small websites. You get a private preview first.
+  [docs/pages.md](docs/pages.md)
+- **Automate.** Routines run on a schedule or when you start them.
+- **Set limits.** A spending limit for each agent and for the space. Agents stop at the limit.
+- **Review pull requests.** A bot account reviews and fixes pull requests on GitHub.
+  [docs/github.md](docs/github.md)
+- **Talk.** Dictation and voice calls, with your own ElevenLabs account.
+  [docs/voice.md](docs/voice.md)
+- **Search the web.** `search_web` and `ask_web`, when you add your own keys.
+  [docs/web-tools.md](docs/web-tools.md)
 
 ## How it works
 
+### The system at a glance
+
 ```mermaid
 flowchart LR
-  you([You]) --> app[Polvo app<br/>in your browser]
-  app --> api[Polvo API<br/>on your computer]
-  api --> harness[Claude Code, Codex,<br/>Antigravity or Cursor<br/>your own login]
-  harness --> proxy[Tool proxy]
-  proxy --> gate{Needs your OK?}
-  gate -- no --> tools[Tools: pages, web,<br/>hand-offs, plugins]
-  gate -- yes --> you
-  api --> db[(SQLite or Postgres<br/>on your computer)]
+  phone(["Phone or desktop<br/>installed app (PWA)"]) -- "HTTPS" --> front["Reverse proxy<br/>or Tailscale"]
+  front --> api
+  subgraph server["Your server: one container"]
+    api["API and web app"] --> engine["Engine<br/>runs, approvals, budgets"]
+    engine --> db[("SQLite")]
+    engine --> memory[("Agent memory<br/>git repository")]
+    api --> pages["Pages<br/>own address"]
+    proxy["Tool proxy"] --> engine
+  end
+  engine -- "starts a process" --> harness
+  subgraph box["Isolated: own Linux user, or a sandbox per run"]
+    harness["Harness CLI<br/>Claude Code, Codex,<br/>Antigravity or Cursor"]
+  end
+  harness -- "tool calls" --> proxy
+  api -. "Web Push" .-> phone
 ```
 
-1. You send a message in the app.
-2. The API starts a run: it launches the agent's coding program (Claude Code, Codex, Antigravity
-   or Cursor), in that agent's own folder.
-3. When the agent wants to use one of Polvo's tools, the call goes through the tool proxy. The
-   proxy checks the agent's permissions and budget.
-4. If the call publishes, sends, or needs a permission, it waits. You approve or refuse in the app.
-5. Everything the agent does is saved as a stream of events, so the chat can replay it.
+Polvo does not run the agent loop. It starts the coding agent's CLI as a child process, gives it
+a prompt, a folder and a short list of tools, and records what it does. Everything around that
+process is Polvo's job: chats, approvals, budgets, secrets, automations and pages. The one
+exception is a voice call, where a small fast model speaks for the agent and hands real work to
+its harness.
 
-[docs/architecture.md](docs/architecture.md) has the full picture.
+[docs/architecture.md](docs/architecture.md) has the full map.
 
-## Quick start
+### A message becomes a run
 
-This is the development setup. It has been run on macOS. See [Status](#status) for what has not
-been run.
+```mermaid
+sequenceDiagram
+  participant You as App
+  participant API
+  participant Engine
+  participant CLI as Harness CLI
+  participant Tools as Tool proxy
+  You->>API: send a message
+  API->>Engine: start a run, or queue it
+  Engine->>CLI: start or resume the process
+  CLI-->>Engine: events (text, tool calls, usage)
+  CLI->>Tools: call one of Polvo's tools
+  Tools-->>You: needs your OK? ask and wait
+  Tools-->>CLI: result
+  Engine-->>You: events, redacted and stored, then streamed
+  Engine->>Engine: finish: record cost, commit memory, free the slot
+```
 
-### You need
+- **One run at a time for each conversation.** A message sent during a run waits behind it. Two
+  chats of one agent can run at once, up to the server's limit of runs.
+- **The log is the source.** Each event is redacted, numbered and stored before it is streamed,
+  so a reload or a dropped connection loses nothing.
+- **A restart keeps your work.** Folders, branches and the harness conversation stay, and the
+  next message resumes it.
 
-- **Node 26 or newer** and **pnpm 10** (the repo pins `pnpm@10.30.3`; Node 26 has no corepack,
-  so install it with `npm install -g pnpm@10.30.3`).
-- **Docker**, to run the development stack (the API, its Postgres and a test Postgres).
-- **Claude Code** (`claude`), installed and signed in. Or the Cursor CLI (`cursor-agent`); see the
-  note on Cursor under [Status](#status).
-- **git**.
+More in [docs/architecture.md](docs/architecture.md#a-message-becomes-a-run).
 
-### Steps
+### Isolation
 
-1. Get the code and install it.
+```mermaid
+flowchart TB
+  subgraph users["users: every server"]
+    u1["Each space's agents run as<br/>their own Linux user"] --> u2["Network only through<br/>Polvo's egress proxy"]
+  end
+  subgraph sandcrab["Sandcrab sandbox: x86_64, added on top"]
+    s1["Each run starts in<br/>a sandbox of its own"] --> s2["Holds only the run's folders,<br/>destroyed when the run ends"]
+  end
+  users --> sandcrab
+```
 
-   ```sh
-   git clone https://github.com/polvera-org/polvo-bot.git
-   cd polvo-bot
-   pnpm install
-   pnpm build
-   ```
+- **Two modes.** Every server install runs `users` isolation. On an x86_64 server that supports
+  it, the installer also turns on a Sandcrab sandbox for each run: the run sees only its own
+  folders and has no network except Polvo's own proxies.
+  [Which servers get the sandbox](docs/install.md#which-servers-get-the-sandbox)
+- **The walls are checked.** The API tests its isolation at start and refuses to run when the
+  test fails. `sudo polvo verify` runs it again.
+- **Keys stay out of reach.** Saved keys and logins are encrypted with AES-256-GCM under a key
+  for each space. Known secrets are masked before an event is stored or streamed.
+- **Approvals fail closed.** No answer in time means no.
+- **Pages have an address of their own**, so a page's scripts cannot reach your session or the
+  app.
+- **The install is pinned.** `install.sh` checks every file it downloads against checksums it
+  carries and pulls the image by digest. With the GitHub CLI it also checks the release's
+  signature.
 
-2. Start everything.
+**Built on [Sandcrab](https://github.com/polvera-org/sandcrab).** Sandcrab is our own sandbox
+runtime, a separate project with its own releases. Polvo runs its sandboxed agent runs on it, and
+you can use it by itself as the sandboxing layer in your own projects.
 
-   ```sh
-   pnpm dev:stack
-   ```
+Some agents sign in with their own login and can work without asking; read what that allows
+before you turn it on. [docs/security.md](docs/security.md) says what each mode protects, what is
+enforced and what is only declared, and lists the
+[known limits](docs/security.md#known-limits).
 
-   The first time, this writes the stack's settings with fresh random secrets into
-   `~/.polvo-dev-stack/`, starts the API with its own Postgres (on `127.0.0.1:5440`) in a
-   container, runs the database migrations, and starts the app and the landing page.
+### Memory
 
-3. Open **http://localhost:4410**. The first visit runs setup: your account, your main agent, its
-   team, and your first space.
+Each agent has a memory folder that lasts across conversations, and the agents of a space share
+one more. An agent's `MEMORY.md` is loaded at the start of each conversation. Every change a run
+makes to memory is a git commit: you see it under the turn, with the diff, and can undo it.
+[docs/memory-and-sandbox.md](docs/memory-and-sandbox.md)
 
-Use `localhost`, not `127.0.0.1`, in the browser. The sign-in cookie belongs to a host name.
-
-### Day to day
-
-| Command | What it does |
-| --- | --- |
-| `pnpm dev:stack` | Start everything. Safe to run again. |
-| `pnpm dev:stack:status` | Show what is running. |
-| `pnpm dev:stack:stop` | Stop what `dev:stack` started. The data (the stack's volumes) stays. |
-| `pnpm dev:stack:reset --yes` | Stop, then delete the stack's three volumes (data, harness CLIs, database): a fresh install. The settings in `~/.polvo-dev-stack/` and the image are kept. Without `--yes` it only says what it would delete. |
-| `pnpm polvo reset-password --email <email>` | Set a new owner password (read from standard input). |
-
-| Port | What |
-| --- | --- |
-| 4400 | Landing page |
-| 4410 | The app. Open this one. |
-| 4420 | API |
-| 4421 | Tool proxy for agents |
-| 4430 | Published pages and previews |
-
-[docs/dev.md](docs/dev.md) covers logs, resetting by hand, and what development mode means.
-
-## Configuration: bring your own keys
-
-Polvo ships with no keys and no model. You connect your own.
-
-| What | How | Needed? |
-| --- | --- | --- |
-| Claude Code | Sign in to `claude` on this computer, or save a token or an Anthropic API key in the Claude plugin's settings | One of the four |
-| Codex | Sign in with your ChatGPT account from the Codex plugin's page, or save an OpenAI API key in its settings. Off until you switch it on under Settings › Plugins | One of the four |
-| Antigravity | Sign in with Google from the Antigravity plugin's page, or save a Gemini API key in its settings. Off until you switch it on under Settings › Plugins | One of the four |
-| Cursor | Sign in to `cursor-agent`, or save an API key in the Cursor plugin's settings. Off until you switch it on under Settings › Plugins | One of the four |
-| Tavily | A key for `search_web` | Optional |
-| OpenRouter | A key for `ask_web`, the model router and the writing helpers | Optional |
-
-Save the Tavily and OpenRouter keys in the app under **Settings › Keys & logins**, or set
-`POLVO_TAVILY_API_KEY` and `POLVO_OPENROUTER_API_KEY` in the server settings (below). Without them those
-features are off and everything else works. Searches and questions cost money on your own accounts;
-[docs/web-tools.md](docs/web-tools.md) has the numbers.
-
-Server settings live in `~/.polvo-dev-stack/polvo.env` (`POLVO_DEV_STACK_DIR` moves the folder).
-`pnpm dev:stack` writes it once, with fresh secrets, outside the checkout; after an edit, run
-`pnpm dev:stack:stop && pnpm dev:stack`. `apps/api/.env.example` lists every setting with a
-comment. Never commit or paste that file.
-
-## Security and privacy
-
-- **It runs on your computer.** In the development setup every port listens on `127.0.0.1` only.
-  Nothing is reachable from your network.
-- **Your keys are stored encrypted.** Saved keys and logins are encrypted with AES-256-GCM, under a
-  key derived for each space. Agents never see a stored key.
-- **Secrets stay out of logs.** Known secrets are redacted before an event is stored or logged.
-- **Approval gates.** Publishing, sending, pushing and permission requests wait for you.
-- **Limits.** Each agent has a budget. Hand-offs between agents only follow the lines you drew.
-
-Read this before you point agents at your own folders. In development mode agents run as your own
-user, with your own Claude Code login. There is no separate system user and no network filter.
-Claude Code's own sandbox, edits limited to the agent's folder, and Polvo's approvals still apply.
-The stricter mode (`POLVO_ISOLATION=users`), which gives agents their own system users and a
-network filter, is written for Linux and has not been run. "What development mode means" in
-[docs/dev.md](docs/dev.md) says this in full.
-
-Found a security problem? Please report it privately. [SECURITY.md](SECURITY.md) says how.
-
-## Docs
+### More docs
 
 - [Every doc, in one list](docs/README.md)
-- [Running it locally](docs/dev.md)
 - [First run: your main agent and its team](docs/onboarding.md)
-- [Architecture](docs/architecture.md)
-- [Coding standards](docs/coding-standards.md) and [patterns](docs/patterns.md)
-- [Licensing in plain words](docs/licensing.md)
+- [Notifications](docs/notifications.md)
+- [Deleting data](docs/deleting-data.md)
+- [Writing a plugin](docs/writing-a-plugin.md)
+- [Roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md)
 
 ## Status
 
-This is the first version. Please read it as early software.
+0.1.0 is the first release. Read it as early software.
 
-- It has been run and accepted on one developer's Mac. Linux and Windows are untested.
-- **Claude Code** is the tested path.
-- **Codex** and **Antigravity** (new) run through the Agent Client Protocol and were checked live
-  on a Linux server. Their READMEs ([codex](packages/plugins/codex/README.md),
-  [antigravity](packages/plugins/antigravity/README.md)) say what was and was not run. Their agents
-  hold their own sign-in: an agent that works without asking can read and copy it.
-- **Cursor** support is written from the CLI's help text and public docs. No prompt has been run
-  through it. A Cursor agent also cannot ask for approval or use Polvo's tools.
-  [packages/plugins/cursor](packages/plugins/cursor/README.md) lists the limits.
-- An installed polvo ([deploy/workspace](deploy/workspace/README.md), one container) keeps its
-  database in SQLite files in its data volume by default; Postgres is opt-in
-  (`install.sh --postgres`).
-
-[docs/roadmap.md](docs/roadmap.md) says what comes next. Open an issue to propose a change.
-[CHANGELOG.md](CHANGELOG.md) says what has changed.
+- **Claude Code** is the most tested harness. Codex and Antigravity are off until you switch them
+  on. Cursor has more limits; [its README](packages/plugins/cursor/README.md) lists them.
+- A server install keeps its database in SQLite.
+- Notifications on a phone that reaches Polvo only through Tailscale are not yet verified.
+- Windows is not supported.
 
 ## Contributing
 
-Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests and the pull
-request checklist. First-time contributors agree to the [contributor licence agreement](CLA.md).
-Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+Contributions are welcome. First-time contributors agree to the
+[contributor licence agreement](CLA.md), and everyone follows the
+[code of conduct](CODE_OF_CONDUCT.md).
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): setup, tests and the pull request checklist.
+- [docs/dev.md](docs/dev.md): the development stack. `pnpm dev:stack` starts everything.
+- [AGENTS.md](AGENTS.md): the rules for a coding agent working in this repository.
+- [docs/testing-installs.md](docs/testing-installs.md): testing the installer in throwaway VMs.
+- [docs/releasing.md](docs/releasing.md): publishing a version.
+
+## Security
+
+Found a security problem? Please report it privately. [SECURITY.md](SECURITY.md) says how.
 
 ## Licence
 

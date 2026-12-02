@@ -79,7 +79,10 @@ sandbox.
 
 The service ids are the `serviceKey` ids in `packages/kernel/src/services.ts`: `runs`, `tools`,
 `approvals`, `sessions`, `budget`, `channel-intake`, `audit`, `redact`, `bundled-agents`,
-`managed-workspaces` and `sandbox`, plus `plugin-failures` in `packages/kernel/src/guard.ts`.
+`managed-workspaces`, `sandbox`, `run-network`, `run-permissions` and `fast-model` (a voice call's
+model turn, provided by the API), plus `plugin-failures` in `packages/kernel/src/guard.ts` and
+`voice-keys` and `voice-control` in `packages/kernel/src/points/voice.ts` (which the Voice calls
+plugin provides rather than uses).
 
 ### Scoped services
 
@@ -91,10 +94,13 @@ What `ctx.services` hands a plugin in `enable` is a per-space proxy
 - `approvals` has `request`, `get` and `wait`. There is no `decide`: only the owner decides;
 - `tools.invoke` refuses `grants.credentials: "plugin_slots"`, and any origin that is not an
   automation's: a plugin invokes tools only from its nodes;
+- `tools.invokeForCall` (a voice call's lookups) runs only a tool whose registered effect is
+  `read`, with the called agent's own grants, and refuses anything that would need an approval;
+  `tools.readToolsFor` lists those tools;
 - there is no `provide`. A process-wide service is provided in `load`, through `host.services`.
 
 The GitHub plugin provides `GitHubControl` in `load` (`plugin.ts`, `host.services.provide(...)`)
-for its API routes in `apps/api/src/routes/github.ts`. That service is process-wide by design.
+for its API routes in `apps/api/src/modules/github/github.routes.ts`. That service is process-wide by design.
 
 ## 2. The registry and facts
 
@@ -118,7 +124,8 @@ Host-side environment reaches a plugin only through `host.env` in `load`, and on
 host passes (`pluginHostEnv` in `apps/api/src/config/plugins.ts`, built from the parsed
 configuration, so every value is already canonical). The GitHub plugin reads
 `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` there (`src/env.ts`), never from its
-settings, so a settings edit cannot send the token somewhere else.
+settings, so a settings edit cannot send the token somewhere else. The Voice calls plugin reads
+`POLVO_ELEVENLABS_API_BASE` and `POLVO_VOICE_URL` the same way.
 
 ## 3. Per-space state
 
@@ -273,6 +280,7 @@ GitHub nodes in `packages/plugins/github/src/nodes.ts`:
 | `github.review` | action | Starts the review run; waits on it; ports `reviewed`, `skipped` |
 | `github.escalate` | action | Comment, label, approval; waits on it; ports `approved`, `denied` |
 | `github.fix` | action | The fix flow; ports `fixed`, `not_fixed` |
+| `github.sync` | action | Brings a pull request up to date with its base (GitHub update or a checked merge commit); ports `synced`, `not_synced` |
 | `github.comment`, `github.label`, `github.list_prs` | action | Made from the tools with `nodeFromTool` |
 
 Rules that matter:
@@ -316,7 +324,7 @@ An **instance** is one installed copy of a bundled automation, with its slots fi
 
 The GitHub screen is a view over these. One repository is one instance, keyed by its full name.
 The switches call `installInstance`, `updateInstanceParams` and `setEnabled`
-(`applySwitches` in `apps/api/src/routes/github.ts`), and **Reset…** calls `resetInstance`. Once
+(`applySwitches` in `apps/api/src/modules/github/github.routes.ts`), and **Reset…** calls `resetInstance`. Once
 the owner edits an instance, it shows as custom and the switches step aside.
 
 Instances and bundle installs always land switched off. No agent tool creates or enables an
@@ -331,7 +339,7 @@ audit.
 
 | `effect` | Meaning | Approval |
 | --- | --- | --- |
-| `read` | Reads, changes nothing | None |
+| `read` | Reads, changes nothing. A voice call's talker may run it (`invokeForCall`) | None |
 | `write` | Changes something inside Polvo | None |
 | `outward` | Leaves the app: posts, sends, publishes | **Always**, and `confirm` is required |
 
@@ -355,20 +363,26 @@ was not approved as it stands.
 Mark a tool `untrusted: true` when its output is someone else's text (titles, comments, web
 pages): the model then sees it wrapped as data.
 
+**Label the effect honestly.** The effect is read from your registration, and the host trusts it:
+a tool marked `read` can be called by an agent's voice call without any approval. A tool that
+changes anything is `write` or `outward`.
+
 **Nodes and approvals.** `github.review`, `github.fix` and `github.escalate` post without a
 per-post approval: switching the repository's automation on is the owner's consent, and each of
 those nodes can only make one narrow, host-built post. Anything broader goes through an
 `outward` tool with `confirm`. If you add a node that acts outward without asking, keep it that
 narrow, and write down why.
 
-## 8. Agents a plugin ships: `BundledAgents`
+## 8. Bundled agents a plugin uses: `BundledAgents`
 
-A bundled agent (`reviewer` in `bundle.ts`) is data: name, instructions, tools, skills. When a
-node or tool needs its id in a space, it asks the `BundledAgents` service:
+A plugin can ship its own bundled agents in `bundle.ts` (as `packages/plugins/research` ships
+`research/editor`), or reuse agents from the core catalog (`@polvo/bundles`, plugin id `"bundles"`),
+as GitHub does for Vero (`core/wren`) and Ayan (`core/bram`). When a node or tool needs a bundled
+agent's id in a space, it asks the `BundledAgents` service:
 
 ```ts
 const { agentId } = await ctx.services.get(BundledAgents)
-  .ensure(ctx.space, { pluginId: "github", key: GITHUB_BUNDLE_KEYS.reviewer });
+  .ensure(ctx.space, { pluginId: GITHUB_AGENT_SOURCE, key: GITHUB_BUNDLE_KEYS.reviewer });
 ```
 
 `ensure` installs the agent if it is missing and returns its id. It is idempotent. See

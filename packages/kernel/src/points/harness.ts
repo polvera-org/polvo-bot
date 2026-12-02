@@ -39,6 +39,30 @@ export type EndReason = (typeof END_REASONS)[number];
 export const isTerminalRunState = (s: RunState): boolean =>
   (TERMINAL_RUN_STATES as readonly string[]).includes(s);
 
+/**
+ * What kind of work a tool call is, set on the server by each transport (it knows its own tool
+ * names), so the web app reads one closed list instead of matching every harness's names.
+ */
+export const STEP_KINDS = [
+  "terminal",
+  "edit",
+  "read",
+  "search",
+  "web",
+  "skill",
+  "app",
+  "other",
+] as const;
+export type StepKind = (typeof STEP_KINDS)[number];
+
+/** One file a tool call changes, as the harness saw it. Raw, uncapped: the engine's RunLog bounds it. */
+export interface HarnessDiff {
+  path: string;
+  /** Absent: a new file, or the harness did not say. */
+  oldText?: string;
+  newText: string;
+}
+
 export const HARNESS_ID_RE = /^[a-z][a-z0-9-]{1,30}$/;
 
 export interface HarnessCapabilities {
@@ -100,6 +124,13 @@ export interface HarnessCapabilities {
    * list still holds, checked on the pinned CLI. Absent = false, and the engine never asks.
    */
   autonomy?: boolean;
+  /**
+   * Changes files in its folder without a permission request (Antigravity), so it cannot run
+   * `permission: "read"`: its adapter refuses such a run. The engine then asks it nothing but a
+   * guarded summary run (`permission: "edit"`, `purpose: "summary"`: every request refused) whose
+   * folder is compared before and after and put back if it changed. Absent = false.
+   */
+  unaskedWrites?: boolean;
 }
 
 /** The credential the engine's model proxy adds on the host side (S-01). */
@@ -134,7 +165,7 @@ export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
 export interface RunLimits {
   timeoutMs: number;
-  /** No event for this long ends the run. Paused while the proxy holds a tool call for the run. */
+  /** No event for this long ends the run. Stands still while a tool call is in flight or held. */
   idleTimeoutMs: number;
   maxTurns: number;
   maxCostMicrousd: number;
@@ -143,9 +174,9 @@ export interface RunLimits {
 
 /** Architecture section 4 defaults. `maxCostMicrousd` comes from the agent. */
 export const DEFAULT_RUN_LIMITS: Omit<RunLimits, "maxCostMicrousd"> = {
-  timeoutMs: 30 * 60_000,
+  timeoutMs: 2 * 60 * 60_000,
   idleTimeoutMs: 5 * 60_000,
-  maxTurns: 80,
+  maxTurns: 320,
   killGraceMs: 10_000,
 };
 
@@ -227,11 +258,24 @@ export interface RunRequest {
    */
   memoryDir?: string | null;
   /**
+   * The space's shared knowledge folder (absolute, real path; `<memory root>/_shared`, agent
+   * memory design 3.1), which every trusted run of the space reads and writes. Like `memoryDir` it
+   * lives outside `workdir`, linked in at `.polvo/memory/_shared`: an adapter allows it exactly
+   * like `memoryDir`. Null for an untrusted run.
+   */
+  knowledgeDir?: string | null;
+  /**
    * More folders the run may read and change besides `workdir`: the session's checkouts of the
    * agent's extra folders (absolute, real paths, all under the space's checkouts root). Set only for
    * a harness with `capabilities.extraDirs`; an adapter allows each exactly like `workdir`.
    */
   extraDirs?: string[];
+  /**
+   * The git mirrors of `workdir` and of each extra folder (absolute, real paths, under the space's
+   * repos root), whose objects those checkouts borrow (`git clone --shared`). Read-only for the run.
+   * An adapter has nothing to do with them; a sandbox launcher mounts them so git works inside.
+   */
+  mirrorDirs?: string[];
   /** Private per-run directory for config files. Whatever `prepare` writes there is removed by `cleanup`. */
   runDir: string;
   /**
@@ -327,16 +371,26 @@ export type HarnessEvent =
   | { kind: "conversation"; id: string }
   /** `delta: true` appends to `messageId`; `delta: false` is the whole message and closes it. */
   | { kind: "text"; messageId: string; text: string; delta: boolean }
-  /** `origin: 'app'` marks the harness's echo of an MCP tool call; the engine drops it (architecture 5.3). */
+  /**
+   * `origin: 'app'` marks the harness's echo of an MCP tool call; the engine drops it (architecture 5.3).
+   * `update`: what an open call learned after its start (input, summary, kind, diff); never after
+   * its `end`. Each field it carries replaces the one before.
+   */
   | {
       kind: "tool";
       callId: string;
       name: string;
-      phase: "start" | "end";
+      phase: "start" | "update" | "end";
       origin: "harness" | "app";
       summary: string;
       input?: unknown;
       ok?: boolean;
+      /** start/update. Named stepKind because `kind` is this union's tag. */
+      stepKind?: StepKind;
+      /** start/update: every file the call changes, latest text per path. */
+      diff?: HarnessDiff[];
+      /** end only: what the call printed. Raw: the engine redacts and cuts it. */
+      output?: { text: string; exitCode?: number };
     }
   | { kind: "turn"; n: number }
   | { kind: "usage"; inputTokens: number; outputTokens: number; mode: "delta" | "total" }
@@ -525,11 +579,18 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("tool"),
     callId: z.string().min(1),
     name: z.string().min(1),
-    phase: z.enum(["start", "end"]),
+    phase: z.enum(["start", "update", "end"]),
     origin: z.enum(["harness", "app"]),
     summary: z.string(),
     input: z.unknown().optional(),
     ok: z.boolean().optional(),
+    stepKind: z.enum(STEP_KINDS).optional(),
+    diff: z
+      .array(
+        z.strictObject({ path: z.string(), oldText: z.string().optional(), newText: z.string() }),
+      )
+      .optional(),
+    output: z.strictObject({ text: z.string(), exitCode: z.number().int().optional() }).optional(),
   }),
   z.strictObject({ kind: z.literal("turn"), n: z.number().int().positive() }),
   z.strictObject({
@@ -587,6 +648,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   extraDirs: z.boolean().optional(),
   fork: z.boolean().optional(),
   autonomy: z.boolean().optional(),
+  unaskedWrites: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({

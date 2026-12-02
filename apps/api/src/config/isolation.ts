@@ -3,7 +3,19 @@
 // CLI reads a partial env by hand and uses the lenient `isolationOf`.
 import type { Env, Reader } from "./read.js";
 
+/** The walls every package reads: `users` (per-space OS users) or `none`. */
 export type Isolation = "none" | "users";
+/**
+ * `POLVO_ISOLATION` as written. `sandcrab` is `users` (the pools, the firewall, the holds, every
+ * process that is not a harness run on the local launcher) plus each harness run in a Sandcrab
+ * sandbox of its own, as the space's uid (`config/sandcrab.ts`, `src/sandcrab.ts`).
+ */
+export type IsolationMode = Isolation | "sandcrab";
+
+/** The mode a parsed config runs in: `sandcrab` when its Sandcrab settings are there. */
+export function isolationModeOf(c: { isolation: Isolation; sandcrab?: object | null }): IsolationMode {
+  return c.sandcrab ? "sandcrab" : c.isolation;
+}
 
 /** The acknowledgement `POLVO_ISOLATION=none` needs. Nothing in the repository sets it. */
 export const UNSAFE_NO_ISOLATION = "POLVO_UNSAFE_NO_ISOLATION";
@@ -26,25 +38,30 @@ export function isolationOf(raw: string | undefined): Isolation {
 }
 
 /**
- * `POLVO_ISOLATION`. Unset: `users`, on every install. `none` runs every agent as this OS user,
- * with its files, its logins and its network, so it is refused unless `POLVO_UNSAFE_NO_ISOLATION=1`
- * says the owner means it; inside the workspace container it is refused even then, since the
- * container exists to isolate. The flag has no effect with `users`. `valid`: the value itself
- * was readable (an unreadable one is not also reported as a missing pool).
+ * `POLVO_ISOLATION`. Unset: `users`, on every install. `sandcrab` is `users` with harness runs in
+ * Sandcrab sandboxes (`mode`); everything `users` needs, it needs. `none` runs every agent as this
+ * OS user, with its files, its logins and its network, so it is refused unless
+ * `POLVO_UNSAFE_NO_ISOLATION=1` says the owner means it; inside the workspace container it is
+ * refused even then, since the container exists to isolate. The flag has no effect with `users`
+ * or `sandcrab`. `valid`: the value itself was readable (an unreadable one is not also reported as
+ * a missing pool).
  */
 export function isolationFrom(
   r: Reader,
   container: boolean,
   problems: string[],
-): { isolation: Isolation; valid: boolean } {
+): { isolation: Isolation; mode: IsolationMode; valid: boolean } {
   const raw = r.str("POLVO_ISOLATION");
   const ack = r.str(UNSAFE_NO_ISOLATION);
   if (ack !== null && ack !== "0" && ack !== "1")
     problems.push(`${UNSAFE_NO_ISOLATION} must be 1 or 0 (got "${ack}").`);
-  if (raw === null || raw === "users") return { isolation: "users", valid: true };
+  if (raw === null || raw === "users") return { isolation: "users", mode: "users", valid: true };
+  if (raw === "sandcrab") return { isolation: "users", mode: "sandcrab", valid: true };
   if (raw !== "none") {
-    problems.push(`POLVO_ISOLATION must be "users" or "none" (got "${raw}"). Leave it unset for "users".`);
-    return { isolation: "users", valid: false };
+    problems.push(
+      `POLVO_ISOLATION must be "users", "sandcrab" or "none" (got "${raw}"). Leave it unset for "users".`,
+    );
+    return { isolation: "users", mode: "users", valid: false };
   }
   if (container)
     problems.push(
@@ -54,7 +71,7 @@ export function isolationFrom(
     problems.push(
       `POLVO_ISOLATION=none is unsafe: every agent runs as this OS user, with its files, its logins and its network, and no wall between spaces. Remove it to run isolated (the default), or set ${UNSAFE_NO_ISOLATION}=1 as well if you mean it.`,
     );
-  return { isolation: "none", valid: true };
+  return { isolation: "none", mode: "none", valid: true };
 }
 
 /** `POLVO_REQUIRE_ISOLATION`: 1 or 0, default 0. 1 makes sense only with `users` isolation. */

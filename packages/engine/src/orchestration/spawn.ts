@@ -161,7 +161,9 @@ async function spawnLocked(
     return refuse("budget", sentences.budget(target.name, describeRefusal(plan, space.timezone)));
 
   // 7. The title (before step 6: the lead's commit message names it).
-  const title = input.title?.trim() || firstLine(input.task, TITLE_FROM_TASK) || "Child";
+  // The task redacted whole before any cut: a cut first can split a secret past matching.
+  const task = deps.redactor.redact(input.task);
+  const title = input.title?.trim() || firstLine(task, TITLE_FROM_TASK) || "Child";
 
   // 6. A stacked child starts from the lead's tip, with the lead's unsaved work in it.
   let from: { branch: string } | undefined;
@@ -271,7 +273,7 @@ async function spawnLocked(
     title,
     kind,
     branch,
-    task: clip(input.task, MAX_TASK_SHOWN),
+    task: clip(task, MAX_TASK_SHOWN),
   });
   const output: SpawnOutput = {
     child: child.id,

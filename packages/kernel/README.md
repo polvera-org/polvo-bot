@@ -5,8 +5,8 @@ The plugin runtime, and every contract a plugin, the engine or the automation ru
 | Import | What is in it |
 | --- | --- |
 | `@polvo/kernel` | `createKernel`, the extension-point contracts, the service keys and their interfaces, run-event types and schemas |
-| `@polvo/kernel/harness` | Process helpers for harness adapters: env, spawn, JSON lines, timeouts, kill trees |
-| `@polvo/kernel/testing` | Fakes for everything above and the conformance suites. No database, no network, no test-runner dependency |
+| `@polvo/kernel/harness` | The `Launcher` every process starts through, and the helpers for harness adapters: env, JSON lines, timeouts |
+| `@polvo/kernel/testing` | Fakes for everything above and the conformance suites. No database, no network, no test-runner dependency. Tests only: ESLint refuses it in production sources |
 
 Build it before another package's tests import it (`turbo` does: `test` depends on `^build`).
 
@@ -75,7 +75,7 @@ What `enable` gets (`SpaceContext`):
 | `space` | `{ id, schemaName, slug, timezone }` |
 | `config` | The plugin's non-secret settings for this space, defaults applied, frozen. A settings save disposes the scope and calls `enable` again; there is no change callback |
 | `secrets` | `has(slot)` and `use(slot, fn)`. The slot is the settings key of a `secret` field. The value exists only inside `fn` |
-| `services` | Services by key: `ctx.services.get(Intake)`. The engine provides the keys in [Service keys](#service-keys). Scoped: bound to this space (another space's `SpaceRef` throws `foreign_space`), no `provide`, no `approvals.decide`, no `plugin_slots` grants on `tools.invoke`. A key missing from `manifest.uses.services` is audited as `plugin.undeclared_service`, or refused with `POLVO_PLUGIN_STRICT=1` |
+| `services` | Services by key: `ctx.services.get(Intake)`. The engine provides the keys in [Service keys](#service-keys). Scoped: bound to this space (another space's `SpaceRef` throws `foreign_space`), no `provide`, no `approvals.decide`, no `plugin_slots` grants on `tools.invoke`, and `tools.invokeForCall` only for a tool whose registered effect is `read` (else `effect_refused`). A key missing from `manifest.uses.services` is audited as `plugin.undeclared_service`, or refused with `POLVO_PLUGIN_STRICT=1` |
 | `events` | The event bus, filtered to this space. A subscription ends with the scope. `emit` takes only the keys in `manifest.uses.emits` |
 | `register` | `harness`, `tool`, `channel`, `node`. Each returns a disposer; the scope disposes it too |
 | `jobs` | Kernel-owned background work: `poller(spec)` and `run(key, fn, { timeoutMs })`. Single-flight, backed off, aware of a machine that slept, stopped with the scope (`runtime/jobs.ts`) |
@@ -152,7 +152,7 @@ declare module "@polvo/kernel" {
 }
 ```
 
-Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`, `page.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
+Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `agent.deleted` (the API emits it after an agent's row is soft-deleted), `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`, `page.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
 
 **Errors.** Everything the kernel throws is a `KernelError` with a `code` (`unknown_plugin`, `unknown_space`, `requirement_disabled`, `invalid_config`, `duplicate_registration`, ...).
 
@@ -176,6 +176,8 @@ interface Harness {
   approvals?: "ask" | "auto";                       // the same: who answers the agent's permission requests
   ownLoginAutonomy?: boolean;                       // the same: no model-proxy route, and the sign-in in use is the space's own or a stored key
   permissionToolFor?(req: RunRequest): boolean;     // per run: offered the MCP `permission` tool (default: capabilities.permissionPrompt)
+  withUpstreamAuth?<T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null>;  // lends model-proxy upstream auth
+  contractVersion?: number;                         // checked against HARNESS_CONTRACT_VERSION when set
 }
 ```
 
@@ -197,9 +199,13 @@ interface Harness {
 | `compaction` | `self`: the CLI compacts its own context and the adapter emits `compacted`. `engine`: it does not, and the engine summarises and starts a new conversation ([Threads and compaction](#threads-and-compaction)) |
 | `permissionPrompt?` | Optional. `true`: the CLI sends the prompts it would show a person to the proxy's `permission` tool, which is then listed for its runs. `false` or absent: it does not, and the tool is not listed |
 | `hostPrompts?` | Optional. `true`: the adapter answers its agent's own permission requests in the host, through the `RunPermissions` service (ACP). Independent of `permissionPrompt`: unless it also sets that, the MCP `permission` tool is neither listed nor served for its runs |
+| `untrusted?` | Optional. `true`: implements `RunRequest.profile: "untrusted"` (read/edit tools only, no shell, no app tools, no skills, no memory). Absent or `false`: refused for untrusted runs |
 | `extraDirs?` | Optional. `true`: the adapter gives the run `RunRequest.extraDirs` besides its cwd, with the same rules as the cwd (Claude: `--add-dir`). Absent or `false`: the engine sends none, and the agent works in its default folder only |
+| `fork?` | Optional. `true`: supports `RunRequest.fork` (resumes a copy of the conversation without modifying the original, e.g. Claude `--fork-session`). Absent or `false`: cannot fork |
+| `autonomy?` | Optional. `true`: implements `RunRequest.autonomy` (skips harness permission prompts while deny rules and host walls hold). Absent or `false`: the engine never enables autonomy |
+| `unaskedWrites?` | Optional. `true`: the agent changes files in its folder without a permission request (Antigravity), so the adapter refuses `permission: "read"`. The engine then asks it nothing but a guarded summary run with `permission: "edit"` (every request refused) whose folder it compares before and after. Absent or `false`: read runs work |
 
-**Permission modes.** `edit` (may change files in the workdir) and `read` (may not). v1 runs every chat turn in `edit`; the summary run uses `read`. `edit` maps to the CLI's "accept edits" mode with an explicit tool allowlist, never to a mode that bypasses permissions (direction file, section 3).
+**Permission modes.** `edit` (may change files in the workdir) and `read` (may not). v1 runs every chat turn in `edit`; the summary run uses `read` (on a harness with `unaskedWrites`, the one guarded ask uses `edit`). `edit` maps to the CLI's "accept edits" mode with an explicit tool allowlist, never to a mode that bypasses permissions (direction file, section 3).
 
 **The request.** `RunRequest` carries everything; the adapter reads nothing from `process.env` or the host's config.
 
@@ -207,8 +213,11 @@ interface Harness {
 | --- | --- |
 | `runId`, `prompt`, `attachments` | The prompt goes on stdin where the CLI allows, never on argv if avoidable |
 | `workdir`, `home`, `runDir` | cwd, the space's harness HOME, and a private per-run directory for config files |
+| `memoryDir?` | The agent's own memory folder (absolute real path, linked at `.polvo/memory/<agent>`). Adapters confining file access to `workdir` allow this folder too |
+| `knowledgeDir?` | The space's shared memory folder (absolute real path, `<memory root>/_shared`, linked at `.polvo/memory/_shared`). Allow it exactly like `memoryDir`. Null for an untrusted run |
 | `stateDir?` | The space's folder for state a harness keeps across runs (a chat store), host-owned, outside `home`; the run's group may enter it, not write it. The adapter makes its own folder inside (named for the harness) and gives it to `runAs.gid`. Never for an untrusted run |
 | `extraDirs?` | The session's checkouts of the agent's extra folders, absolute. Only for a harness with `capabilities.extraDirs`; allow each like `workdir` |
+| `mirrorDirs?` | The git mirrors of `workdir` and each extra folder, read-only. Nothing for an adapter to do: `launchSpecOf` declares them, so a sandbox launcher can mount them |
 | `conversationId` | Null on the first run of a session (a thread segment) |
 | `model`, `instructions`, `skills` | Where each goes is the adapter's knowledge. `instructions` is the same bytes on every run of a session (send it as the system prompt each time; the model's prompt cache holds) |
 | `context?` | What changes between runs of a session (the time, a carried summary or hand-over note, the record of earlier turns). Goes with this run's prompt, at its start, in a framed block; never in the system prompt |
@@ -219,6 +228,12 @@ interface Harness {
 | `priorCostMicrousd` | For a CLI whose reported cost is cumulative across resume |
 | `runAs` | `{ uid, gid }` or null (development only) |
 | `purpose` | `turn` (default) or `summary` |
+| `fork?` | Resume only, for a harness with `capabilities.fork`: continue a copy of the conversation without changing the original |
+| `profile?` | `standard` (default) or `untrusted` (requires `capabilities.untrusted`) |
+| `modelProxy?` | `{ url, token }` or null: when set, the adapter points the CLI at the engine's model proxy |
+| `autonomy?` | Set only by the engine's fail-closed gate (requires `capabilities.autonomy`): skips the harness's own permission prompts |
+| `computer?` | `{ box, credential }` or null: set only by the engine's gate on top of `autonomy` for a computer run |
+| `processLimits?` | Per-process limits (`processes`, `dataBytes`, `fileBytes`, `openFiles`), applied by the local launcher for run users on Linux |
 
 **The handle.** `RunHandle` is `{ events, cancel(graceMs?), exit, pid?, command? }`. `pid` is the harness process, the leader of its own process group, and `command` the binary started as it; `runHarnessProcess` fills both. The engine records them so that recovery after a host crash can stop that group, after checking `ps` still shows that binary. Both are optional: a handle without them is fine.
 
@@ -228,8 +243,10 @@ interface Harness {
 type HarnessEvent =
   | { kind: "conversation"; id: string }                                   // at most once, before any text
   | { kind: "text"; messageId: string; text: string; delta: boolean }      // delta false = the whole message, closes it
-  | { kind: "tool"; callId: string; name: string; phase: "start" | "end"; origin: "harness" | "app";
-      summary: string; input?: unknown; ok?: boolean }                     // origin "app" = echo of an MCP call
+  | { kind: "tool"; callId: string; name: string; phase: "start" | "update" | "end"; origin: "harness" | "app";
+      summary: string; input?: unknown; ok?: boolean;                      // origin "app" = echo of an MCP call
+      stepKind?: StepKind; diff?: HarnessDiff[];                           // start/update; HarnessDiff = { path, oldText?, newText }, raw
+      output?: { text: string; exitCode?: number } }                       // end only; raw, the engine redacts and cuts it
   | { kind: "turn"; n: number }
   | { kind: "usage"; inputTokens: number; outputTokens: number; mode: "delta" | "total" }
   | { kind: "cost"; microusd: number; mode: "delta" | "total"; estimated: boolean }
@@ -240,7 +257,7 @@ type HarnessEvent =
 ```
 
 - A run that ends by itself emits exactly one `result`, last. A crashed or cancelled run emits none; a crash ends with a fatal `error`.
-- Every tool `start` has an `end` with the same `callId`, and the `end` carries `ok`.
+- Every tool `start` has an `end` with the same `callId`, and the `end` carries `ok`. An `update` (input, summary, kind or diff learned after the start) comes only between them.
 - `cancel(graceMs)` sends SIGTERM to the process group and SIGKILL after the grace period, resolves when the tree is dead, and is safe to call twice or after the end.
 - `resume` without a conversation id is a fatal `error` event (`failedHandle`), not a throw and not a process.
 - A run refused before it started (`failedHandle(message, prepared, { retry: false })`) carries `retry: false`: the engine does not start a resumed run over as a fresh one, and shows the refusal as it is.
@@ -291,14 +308,18 @@ const handle = runHarnessDuplex({
 | Export | Use |
 | --- | --- |
 | `buildHarnessEnv({ home, path?, user?, proxyUrl?, noProxy?, extra? })` | The whole child env, built from nothing: PATH, HOME, git transports set to `never`, `GIT_ASKPASS=/bin/false`, `GIT_CONFIG_GLOBAL=/dev/null`, `core.hooksPath=/dev/null`. `extra` adds by name and cannot override what the builder sets. The engine calls it to fill `RunRequest.env` |
-| `spawnHarness(opts)` | Exact env, own process group, privilege drop through `setpriv` when `runAs` is set, line-buffered stdout, last 4096 characters of stderr, `cancel` that kills the tree |
-| `runHarnessProcess(opts)`, `failedHandle(message)` | Above |
+| `Launcher`, `LaunchSpec`, `ExecSpec`, `LaunchHandle`, `LaunchIdentity`, `HOST`, `runIdentity(runAs)`, `LauncherError` | The one way a process starts: `spawn` (long-lived, stdout as chunks, `cancel` that stops the tree), `exec` (bounded, captured), `sweep` (every process of a run user), `reap` (an orphan after a crash), `capabilities()` (what isolation is proven). A spec says what runs, as `host` or a `run` identity, and declares the folders and network it needs; never how. The local launcher checks that declaration's shape and does not enforce it: file modes, one uid per space and the firewall are the walls |
+| `createLocalLauncher({ bins?, spawnFn? })`, `LocalLauncher` | The launcher on this host (`src/harness/local/`), the only code that starts a process: exact env, own process group, the privilege drop through `setpriv` for a run user, prlimit and choom, a run-user hold around every `exec` with a run user. `prove(fn)` says who earns its capabilities |
+| `bindLauncher(launcher)`, `currentLauncher()` | The process's launcher, bound once by the host (`apps/api` compose); everything that was not handed one asks here. Before a bind: a local launcher that has proven nothing |
+| `bindRunLauncher(launcher)`, `currentRunLauncher()` | What harness runs (`runHarnessProcess`, `runHarnessDuplex`) start through: the launcher bound for runs (`POLVO_ISOLATION=sandcrab`: the Sandcrab launcher), else `currentLauncher()`. Every other process keeps `currentLauncher()` |
+| `launchSpecOf(req, prepared, { stdin })`, `launchNetworkOf(env, urls)` | A run's request as a spec: label `run:<runId>`, its folders with their `role` (nested ones dropped; the mirrors read-only), the loopback ports it was told to use (the tool and model proxies, the egress proxy, the test database). Never an `open` network for a run user |
+| `runHarnessProcess(opts)`, `failedHandle(message)` | Above. Starts through `opts.launcher`, else the bound one |
 | `runHarnessDuplex(opts)`, `HarnessTransport`, `DuplexRunOptions` | Above: a child that talks over stdin for its whole life |
-| `RunPermissions`, `RunPermissionsService`, `RunPermissionRequest` | Service key (beside `RunNetwork`, read with `services.maybe`) a duplex adapter asks when its agent requests a permission: `ask(space, runId, request)` resolves `{ allow, message }` and never rejects; `allowed(space, runId, request)` records an approval the host gave itself (`approvals: "auto"`) |
 | `parseJsonLine(line)`, `createJsonLineParser()` | One line to an object or undefined; a chunked stream to objects |
-| `createRunWatchdog({ timeoutMs, idleTimeoutMs }, onExpire)` | Wall-clock and idle timers for the engine: `touch()` on every event, `pause()`/`resume()` around a held tool call, `stop()`, `expired` |
-| `execCapture(bin, args, { env, timeoutMs })` | A short command for `probe` (`--version`). Never rejects: `{ ok, code, stdout, stderr, error }` |
-| `dropPrivileges`, `probeChildCaps`, `eventQueue`, `SETPRIV_BIN` | The pieces, for the engine and deploy checks |
+| `createRunWatchdog({ timeoutMs, idleTimeoutMs }, onExpire)` | Wall-clock and idle timers for the engine: `touch(event)` on every event (the idle timer stands still from a tool's `start` to its `end`), `pause()`/`resume()` around a held tool call, `stop()`, `expired` |
+| `execCapture(bin, args, { env, timeoutMs, runAs?, launcher? })` | A short command for `probe` (`--version`), through `launcher.exec`: the tree killed at the timeout and when the command ends, stdout capped at 8 MiB. Never rejects for a command that fails: `{ ok, code, stdout, stderr, error }` |
+| `eventQueue`, `linesOf`, `createLineSplitter` | The queue, and a byte stream to lines |
+| `addRunUserHold`, `NO_USERNS`, `PYTHON_BIN`, `SpawnFn`, `ProcExit` | The few local launcher pieces callers still name: the engine's sweep guard registers its hold, a sandbox step's network setup uses the filter and the python, tests hand `createLocalLauncher` a spawn stand-in. The rest (`dropPrivileges`, `spawnHarness`, `holdRunUser`, `SETPRIV_BIN`, prlimit and choom) stays inside `src/harness/local/`; `@polvo/kernel/testing` exports `dropPrivileges`, `spawnHarness`, `withRunUser`, `SETPRIV_BIN` and `probeChildCaps` for tests that assert a command line |
 | `billingSettingsFields(help)`, `billingFromSettings(config, { estimateFactor? })` | The plugin's billing settings (metered or subscription, and the subscription turn and minute limits), and the `Harness.billing` they make |
 
 ---
@@ -333,7 +354,7 @@ const publish = defineTool({
 - `effect`: `read` changes nothing, `write` changes the space's own data, `outward` leaves the app. `defineTool` throws for an outward tool without `confirm`.
 - A tool also needs approval when `estimateCost` exceeds the space's per-call cap.
 - After approval `execute` acts on `ctx.approved.binding`, not on `input`. The card describes, `execute` does only what the card showed.
-- `ToolCallContext`: `callId`, `space`, `origin`, `run?` (`{ runId, sessionId, agentId, checkoutPath, credentialIds }` when an agent called; `credentialIds` = the run's granted credential ids), `signal`, `idempotencyKey`, `approved?`, `secrets` (the tool's own plugin), `services`, `emit` (a card or a progress line, never a secret), `log`.
+- `ToolCallContext`: `callId`, `space`, `origin`, `run?` (`{ runId, sessionId, agentId, checkoutPath, credentialIds }` when an agent called; `credentialIds` = the run's granted credential ids), `call?` (`{ callSessionId, agentId, credentialIds }` when a voice call's talker called through `invokeForCall`: no run, the agent on the call and its granted credential ids; never set with `run`), `signal`, `idempotencyKey`, `approved?`, `secrets` (the tool's own plugin), `services`, `emit` (a card or a progress line, never a secret), `log`.
 - `surface: ["agent"]` or `["automation"]` limits where it is offered; the default is both.
 - Nothing calls `execute` directly. Agents reach tools through the MCP proxy, automations through `Tools.invoke`.
 
@@ -366,7 +387,12 @@ enable(ctx) {
 }
 ```
 
-`inboundMessageSchema` and `outboundMessageSchema` are the zod forms. `OutboundMessage` is `{ placeId, text, conversationKey? }`.
+`inboundMessageSchema` and `outboundMessageSchema` are the zod forms. `OutboundMessage` is `{ placeId, text, conversationKey? }`. Optional methods on `Channel`:
+
+- `trustedSenders?(): readonly string[]`: sender ids (from `TRUSTED_SENDERS_KEY` / `parseTrustedSenders`) whose messages may start a computer run.
+- `answeringAgent?(): string | null`: the agent id that answers this channel (from `ANSWERING_AGENT_KEY` / `parseAnsweringAgent`), overriding the space's default agent for new chats.
+
+Set `keepChat: true` on `InboundMessage` when the chat it creates should be protected from deletion in the app (marked with the plugin's id).
 
 ---
 
@@ -399,7 +425,7 @@ const branch = defineNode({
 | `waiting` | `wait: { kind: "approval" \| "run" \| "until", ref }`. The node holds no worker. On a wake-up the runner calls `resume(ctx, wait)`, which may answer `waiting` again |
 | `failed` | `error`, `reason?: "budget" \| "denied" \| "expired" \| "timeout" \| "error"` |
 
-`NodeRunContext`: `space`, `automation`, `automationRunId`, `nodeId`, `attempt`, `idempotencyKey` (`<automationRunId>:<nodeId>:<attempt>`, pass it to every side effect), `config` (templates resolved), `trigger`, `services`, `signal`, `log`.
+`NodeRunContext`: `space`, `automation`, `automationRunId`, `nodeId`, `attempt`, `idempotencyKey` (`<automationRunId>:<nodeId>:<attempt>`, pass it to every side effect), `config` (templates resolved), `trigger`, `services`, `signal`, `log`, `holdTimeout?`, and `deadline?`: the attempt's start plus the step's `timeoutMs`. The runner times each `run` and `resume` call on its own, so a node that answers `until` and asks again later checks `deadline` to bound its whole wait.
 
 A trigger defines `arm` instead of `run`:
 
@@ -479,8 +505,17 @@ type Card =
   | { kind: "link"; title: string; url: string }
   | { kind: "page"; pageName: string; version: number; previewUrl: string; liveUrl?: string }
   | { kind: "approval"; approvalId: string }
-  | { kind: "automation_run"; automationId: string; automationRunId: string };
+  | { kind: "automation_run"; automationId: string; automationRunId: string }
+  | { kind: "call"; callSessionId: string; startedAt: string; durationMs: number;
+      tasks: { title; state: "running" | "done" | "failed"; sessionId }[]; carried: boolean;
+      summary?: string };
 ```
+
+`call` is the voice call card the host posts in the agent's chat at hang-up; `summary` is the fast
+model's summary of the call, absent when none was written and on older cards. The schema accepts
+it from anyone, but the engine carries a call to the agent (its summary from the call session, else
+its transcript) only for the host's own card message (`call:<id>:card`) of a call of that chat's
+agent (`packages/engine/src/runs/carried.ts`).
 
 ---
 
@@ -491,18 +526,29 @@ The seams between packages. The engine provides them; everyone else consumes the
 | Key | Interface | Used for |
 | --- | --- | --- |
 | `Runs` | `RunService` | `start`, `wait` (null = still running), `cancel` |
-| `Tools` | `ToolInvoker` | `invoke`: the only way a tool runs |
-| `Approvals` | `ApprovalService` | `request`, `get`, `decide` (first decision wins), `wait` |
-| `Sessions` | `SessionService` | `post`, `routineThread`, `agentThread`, `startSegment` |
+| `Tools` | `ToolInvoker` | `invoke`: the only way a tool runs. For a voice call's talker: `readToolsFor(space, agentId)` (the agent's granted `read` tools, as model tools) and `invokeForCall(space, { tool, input, userId, agentId, callSessionId, idempotencyKey? })` (the agent's own grants, `read` only, origin the owner, no approval: what would need one is refused; an audit row and spend `voice` per call) |
+| `Approvals` | `ApprovalService` | `request`, `get`, `decide` (first decision wins), `wait`. An `Approval` carries `runId` (the run that asked) and read-only `rootRunId` (the top of that run's chain: itself when nobody delegated to it), so a voice call can match approvals from runs its hand-off started in turn |
+| `Sessions` | `SessionService` | `post`, `routineThread`, `agentThread`, `startSegment`; for voice calls `createCall(space, { agentId, userId, threadId? })` (a session of kind `call`, harness label `CALL_HARNESS` = `polvo-voice`, outside any thread, origin the owner; no run starts in it) and `endCall` (sets its end; a second call changes nothing) |
 | `Budget` | `BudgetService` | `check`, `record` (an entry may name the `agentId` whose week it counts toward) |
 | `Intake` | `ChannelIntake` | `receive` (channel plugins), `listen` (triggers) |
 | `Audit` | `AuditLog` | `write` |
 | `Redact` | `Redactor` | `redact`, `redactJson`, `isSensitivePath` |
+| `BundledAgents` | `BundledAgentService` | `ensure(space, { pluginId, key })`: installs a bundled agent if missing and returns its id (provided by the host) |
+| `ManagedWorkspaces` | `ManagedWorkspaceService` | `ensure`, `remove`, `commitFix`, `publishFix`, `discardFix`: plugin-owned workspaces and untrusted fix branches |
+| `Sandbox` | `SandboxService` | `available`, `exec`, `dropCache`: runs repository check commands as an untrusted slot user |
+| `RunNetwork` | `RunNetworkService` | For a host-side tool: `network(space, runId)` is the live run's network policy (`on` or `off`) and `profile(space, runId)` its profile; both null outside a live run. Read with `services.maybe` |
+| `RunPermissions` | `RunPermissionsService` | For a duplex adapter whose agent requests a permission: `ask(space, runId, request)` (a `RunPermissionRequest`) resolves `{ allow, message }` and never rejects; `allowed(space, runId, request)` records an approval the host gave itself (`approvals: "auto"`). Read with `services.maybe`; absent, the adapter refuses what it would have asked |
+| `FastModel` | `FastModelService` | A voice call's fast model (provided by the API, not the engine): `stream(space, { agentId, model, fallbackModel?, reasoning, messages, tools?, signal?, ref? })` gives `text` deltas, `usage`, whole `tool_call`s, then one `done` or `error` (`no_key`, `budget` with `cap`, `timeout`, `aborted`, ...), and never throws; `ready(space, { agentId? })` says whether a key is there: with an agent, a key that agent may use (else `no_key`, whose message tells "not granted to this agent" from "no key"); without one, any key, with `someAgentsOnly` when only keys granted to some agents exist. The host finds the OpenRouter key, checks the agent's budget first and records the cost as spend `voice`; the plugin never sees the key. Fake: `createFakeFastModel` |
+| `AgentFiles` | `AgentFilesService` | What a voice call's talker may read (provided by the engine): `roots(space, agentId)` (`memory`, the agent's own memory folder, and `shared`, the space's shared folder, when they exist), `list(space, agentId, path)`, `read(space, agentId, path, { fromLine?, maxLines? })` (lines of a text file, at most 500 a read, of its first 256 KB) and `search(space, agentId, query, { path?, maxHits? })` (plain text, any case, at most 50 hits). Paths are `memory/...` or `shared/...`; refusals are answers (`{ ok: false, reason }`: `not_found`, `not_allowed`, `not_a_folder`, `not_a_file`, `binary`, `unreadable`). Every path rule is in `@polvo/workspaces` (`memory-files.ts`): no `..`, absolute path, link, dotfile or sensitive file; read as the run user; text redacted. Fake: `createFakeAgentFiles` (in `createFakeServices`) |
+| `PluginFailures` | `PluginFailureSink` | `report(spaceId, pluginId, op, error)`, `ok(spaceId, pluginId, op)`: where plugin failures go (from `src/guard.ts`; provided by the host, whose ledger is `FailureLedger` in `src/runtime/failures.ts`) |
+| `VoiceKeys` | `VoiceKeyStore` | The voice route's keys (`src/points/voice.ts`): `lookup(keyId)` in any space, `put(space, entry)` replaces the space's entry. Provided in `load` by the plugin that keeps them; the API's voice route reads it with `services.maybe` and answers 404 without it. `createVoiceKey`, `checkVoiceKey` (shape, key id, then a constant-time SHA-256 compare) and `rotateVoiceKey` (publish the new key, then store its hash, then audit) are the helpers both sides use; only the hash is ever stored |
+| `VoiceControl` | `VoiceControlService` | The voice route's second lock: `reached(space, at)` for every request whose key passed, then `respond({ space, conversationId, body, signal })`, which answers a `VoiceReply` (a string or a stream) for a live call, or null (the route's 404) |
 
 ```ts
 const { sessionId, runId, threadId, segmentIndex } = await services.get(Runs).start(space, {
   agentId, prompt, origin: { kind: "automation", automationId, automationRunId, nodeId },
   threadId,            // continue this thread's current segment; or sessionId for one exact session; or neither
+                       // or parentSessionId: a new child session under the same agent's live call session (a voice hand-off)
   workspaceId: null,   // null = scratch
   idempotencyKey,      // a repeat returns the first result
 });
@@ -534,24 +580,28 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `run.status` | `status`, `endReason?`, `error?` |
 | `segment.started` | `threadId`, `segmentIndex`, `reason`, `previousSessionId`, `summary?` |
 | `router.picked` | `harness`, `model`, `source: owner \| router \| fallback \| agent_default`, `reason` |
-| `text.delta`, `text.done` | `messageId`, `text` |
-| `tool.started` | `toolCallId`, `name`, `origin: harness \| app`, `summary`, `input?` |
+| `text.delta` | `messageId`, `text` |
+| `text.done` | `messageId` |
+| `tool.started` | `toolCallId`, `name`, `origin: harness \| app`, `summary`, `input?`, `kind?` (one of `STEP_KINDS`), `diff?: ToolDiff[]` |
+| `tool.updated` | `toolCallId`, `summary?`, `kind?`, `input?`, `diff?`: what an open call learned after it started. Each field it carries replaces the step's; one it leaves out stays |
 | `tool.progress` | `toolCallId`, `message` |
-| `tool.finished` | `toolCallId`, `name`, `ok`, `summary?`, `error?`, `durationMs?` |
+| `tool.finished` | `toolCallId`, `name`, `ok`, `summary?`, `error?`, `durationMs?`, `output?: ToolOutput` (a terminal call's redacted tail) |
 | `approval.requested` | `approvalId`, `toolCallId?`, `action`, `summary`, `details?`, `expiresAt` |
 | `approval.resolved` | `approvalId`, `status: approved \| denied \| expired \| cancelled`, `via?` |
 | `delegation.started` | `delegationId`, `toAgentId`, `childSessionId`, `childRunId`, `task` |
 | `delegation.finished` | `delegationId`, `state`, `summary`, `costMicrousd` |
 | `run.queue` | `ahead`: queued runs that start before this one (0 = next) |
-| `child.started` | `childId`, `childThreadId`, `agentId`, `title`, `kind: stacked \| independent`, `branch`, `task` |
+| `child.started` | `childId`, `childThreadId`, `agentId`, `title`, `kind: stacked \| independent \| scratch`, `branch`, `task` |
 | `child.merged` | `childId`, `childThreadId`, `title`, `sha`, `files`, `additions`, `deletions` |
 | `review.requested` | `reviewItemId`, `childId`, `childThreadId`, `title`, `kind: child_merge \| pull_request`, `reasons`, `files`, `lines` |
 | `card` | `toolCallId?`, `card` |
-| `usage` | `turns`, `costMicrousd`, `estimated`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
+| `usage` | `turns`, `costMicrousd`, `estimated`, `apiEquivalentMicrousd?`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
 | `context.compacted` | `trigger: auto \| manual`, `preTokens?` |
-| `notice` | `code` (one of `NOTICE_CODES`), `message`. Delegation adds `delegation_refused`, `delegation_stopped`, `delegation_interrupted`; a run's test database adds `test_db_unavailable`; an approval the host gave itself (`approvals: "auto"`) adds `auto_approved` |
+| `notice` | `code` (one of `NOTICE_CODES`), `message`, `toolCallId?` (`auto_approved` only). Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `delegation_refused`, `delegation_stopped`, `delegation_interrupted`, `test_db_unavailable`, `autonomy`, `auto_approved` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
+
+Tool rows: `STEP_KINDS` is `terminal`, `edit`, `read`, `search`, `web`, `skill`, `app`, `other`, set on the server per transport. `ToolDiff` is `{ path, oldText?, newText, startLine? }` (the changed region plus 3 lines of context; `startLine` 1-based within the `oldText` the harness sent, which is the file's line only when the harness sent the whole file) or `{ path, omitted: sensitive | binary | too_large }`. `ToolOutput` is `{ text, truncated, exitCode? }`: at most the last 4096 characters, redacted. Every one of these fields is optional, so stored runs still parse.
 
 Run states: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `capped`, `timed_out`. End reasons: `user`, `timeout`, `idle`, `cap`, `turns`, `budget`, `restart`, `shutdown`, `parent`, `error`. Money is integer micro-USD.
 
@@ -569,7 +619,7 @@ Invariants every writer keeps; `checkRunLog(events)` and `assertRunLog(events)` 
 
 ## Threads and compaction
 
-The product's unit is a **thread**: one per (space, agent) and one per routine. A thread is an ordered list of **segments**. A segment is one engine session: one harness conversation, one checkout, one pinned harness and model. `segmentIndex` is 0-based with no gaps. This is where the kernel's contracts carry it:
+The product's unit is a **thread**: one default chat per (space, agent) plus any number of extra chats (owner chats, channel threads, children), and one per routine. A thread is an ordered list of **segments**. A segment is one engine session: one harness conversation, one checkout, one pinned harness and model. `segmentIndex` is 0-based with no gaps. This is where the kernel's contracts carry it:
 
 | Where | What |
 | --- | --- |
@@ -631,13 +681,25 @@ Options: `enable: "all" | "defaults" | string[]` (default all), `host` (contribu
 | Fake | Behaviour | Test hooks |
 | --- | --- | --- |
 | `runs` | Idempotency by key; `threadId` resolves to the thread's current segment; every run succeeds at once with summary `ok` | `started`, `cancelled`, `respond(fn)` (return null to leave a run running), `finish(runId, outcome)`, `outcome(runId)` |
-| `tools` | `add(tool)` runs a real `ToolDef` through grants, input validation, budget, approval with `confirm` and the binding, consume-once, execute, output validation and redaction. `handle(name, fn)` scripts an outcome instead | `calls`, `emitted`, `perCallCapMicrousd` |
+| `tools` | `add(tool)` runs a real `ToolDef` through grants, input validation, budget, approval with `confirm` and the binding, consume-once, execute, output validation and redaction. `handle(name, fn)` scripts an outcome instead. `readToolsFor` and `invokeForCall` use the added tools an agent lists (`agentTools`) plus every added `everyAgent` one | `calls`, `callCalls`, `emitted`, `perCallCapMicrousd`, `agentTools(agentId, names)` |
 | `approvals` | Compare-and-set decision; waiters wake | `all()`, `pending()`, `settle(id, "expired" \| "cancelled")`, `consume(id)` |
-| `sessions` | One thread per agent and per routine; `startSegment` increments the index; `post` is idempotent by key | `messages`, `segments`, `current(threadId)` |
+| `sessions` | One thread per agent and per routine; `startSegment` increments the index; `post` is idempotent by key; `createCall` and `endCall` keep call sessions | `messages`, `segments`, `current(threadId)`, `calls` |
 | `budget` | Allows everything | `refuse(cap, resetsAt?)`, `allow()`, `checks`, `recorded` |
 | `audit` | Records | `rows` |
 | `redact` | Replaces known values with `[redacted]`; `.env*`, `*.pem`, `*.key`, `id_*` are sensitive paths | `addSecret(value)` |
 | `intake` | Offers a message to listeners of its space and channel; the first that returns true claims it | `received`, `unclaimed` |
+
+Also for the voice route: `createMemoryVoiceKeys()` (a `VoiceKeyStore` in memory, `entries` by space id) and `createFakeVoiceControl()` (`open(spaceId, conversationId, reply?)`, `end`, `requests`, `lastReached`).
+
+### Fake fast model
+
+`createFakeFastModel({ turns?, reply?, ready?, wordMs? })` plays scripted turns with no network: each
+turn's `text` word by word, then `usage`, its `toolCalls` (arguments given as objects are sent as JSON
+text) and `done`; `error: { code }` ends a turn with that error instead. Queued turns (`turns`, `push`)
+play first, then `reply(request, space)` answers (default `FAKE_FAST_MODEL_REPLY`). An aborted signal
+ends the stream with `aborted`. `setReady("message")` makes `ready` and every stream answer `no_key`.
+Provide it as the sandbox fake is: `host.kernel.services.provide(FastModel, createFakeFastModel())`;
+`calls` holds every request.
 
 ### The fake harness
 
@@ -718,6 +780,7 @@ The queue is first in, first out, and a script is taken when a run starts. If a 
   "modeReply": "update",                    // set_mode answers {} then sends current_mode_update; "none": no update
   "models": ["fast", "deep"],               // configOptions "model"; set_config_option echoes currentValue
   "modelAfterLoad": "deep",
+  "configEcho": { "claude-deep-1": "deep" },  // set_config_option stores (and echoes) that value for the one sent
   "stringIds": false,                       // its own requests (request_permission) use string ids
   "turn": [ /* steps, played on session/prompt */ ]
 }

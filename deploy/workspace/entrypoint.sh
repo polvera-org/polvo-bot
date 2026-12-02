@@ -7,6 +7,7 @@
 #      from the image's (data mounted in place from an older install, design 5.3).
 #   2. The data folder: the top level as root (chmod BEFORE chown: root has no CAP_FOWNER once
 #      polvo owns it, spike S1 item 5), every missing subfolder as polvo. Nothing recursive.
+#      The harness install root, when root owns it (a new host folder), is given to polvo the same way.
 #   3. Render polvo.nft from POLVO_AGENT_POOL, POLVO_UNTRUSTED_POOL, POLVO_MAX_RUNS,
 #      POLVO_TEST_PG_URL and the container's ephemeral port range, then nft -c, nft -f and
 #      nft list. Any failure exits non-zero: no harness ever runs without the filter.
@@ -24,6 +25,7 @@ umask 022
 
 WS=/opt/polvo/workspace
 DATA=/var/lib/polvo
+HARNESS=/opt/polvo-harness
 CAPS=+setuid,+setgid,+setpcap,+kill,+chown
 SETPRIV=/usr/bin/setpriv
 NFT=/usr/sbin/nft
@@ -109,7 +111,7 @@ if [[ $want_uid != "$cur_uid" || $want_gid != "$cur_gid" ]]; then
   fi
   sed -i "s/^polvo:\([^:]*\):$cur_uid:$cur_gid:/polvo:\1:$want_uid:$want_gid:/" /etc/passwd
   # The harness install root follows its owner (top folder only; CAP_CHOWN, no recursion).
-  chown polvo:polvo /opt/polvo-harness
+  chown polvo:polvo "$HARNESS"
   log "polvo: $cur_uid:$cur_gid -> $want_uid:$want_gid"
 fi
 [[ $(id -u polvo) == "$want_uid" && $(id -g polvo) == "$want_gid" ]] || die "could not set polvo to $want_uid:$want_gid"
@@ -124,6 +126,16 @@ if [[ $owner == 0 ]]; then
   log "$DATA: new, given to polvo (0711)"
 elif [[ $owner != "$want_uid" ]]; then
   die "$DATA belongs to uid $owner, but polvo is $want_uid: set POLVO_UID and POLVO_GID to the owner of the data (design 5.3)"
+fi
+# The harness install root, by the same rule: a named volume starts as the image's polvo-owned
+# folder, but a server install binds the host folder /opt/polvo-harness (compose.sandcrab.yaml),
+# which install.sh makes root 0755. polvo installs the harness CLIs into it and builds the page
+# toolchain there, so a root-owned one is new and becomes polvo's (top folder only). Any other
+# owner is left as it is; `polvo verify` says when polvo cannot write it.
+if [[ $(stat -c %u "$HARNESS") == 0 ]]; then
+  chmod 0755 "$HARNESS"
+  chown polvo:polvo "$HARNESS"
+  log "$HARNESS: new, given to polvo (0755)"
 fi
 
 parse_range POLVO_AGENT_POOL "${POLVO_AGENT_POOL:-}" "$IMAGE_AGENT_UIDS"
@@ -199,6 +211,8 @@ if [[ ! $eph_first =~ ^[0-9]+$ || ! $eph_last =~ ^[0-9]+$ ]] || ((eph_first < 10
 fi
 overlaps() { (($1 <= eph_last && $2 >= eph_first)); }
 ! overlaps 4420 4430 || die "the ephemeral port range $eph_first-$eph_last overlaps polvo's ports 4420-4430"
+# The voice listener (4440, compose.voice.yaml) listens only when polvo.env sets POLVO_VOICE_URL.
+[[ -z ${POLVO_VOICE_URL:-} ]] || ! overlaps 4440 4440 || die "the ephemeral port range $eph_first-$eph_last holds the voice listener's port 4440"
 [[ -z $testport ]] || ! overlaps "$testport" "$testport" || die "the ephemeral port range $eph_first-$eph_last holds the test Postgres port $testport"
 ! overlaps "$run_first" "$run_last" || die "the ephemeral port range $eph_first-$eph_last overlaps the run slots' ports $run_first-$run_last (lower POLVO_MAX_RUNS)"
 

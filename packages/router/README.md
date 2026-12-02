@@ -1,6 +1,6 @@
 # @polvo/router
 
-First-prompt router and instruction-drafting help over OpenRouter chat completions (architecture section 10). Pure functions plus one `fetch`-based client. Imports node builtins and `zod` only. Reads no environment: the caller passes the key and model ids in.
+First-prompt router, instruction-drafting help and the voice call's streaming fast model, over OpenRouter chat completions (architecture section 10, voice plan section 5). Pure functions plus one `fetch`-based client. Imports `@polvo/base`, `zod` and node builtins only. Reads no environment: the caller passes the key and model ids in.
 
 ## API
 
@@ -20,6 +20,16 @@ createAssist(o: { apiKey: string | null; fetch?; baseUrl?; primary?; fallback?; 
 }
 
 routerConfigFromEnv(env: Record<string, string | undefined>): { apiKey, primary?, fallback? }
+
+createStreamChat(o?: {
+  fetch?; baseUrl?;
+  timeoutMs?;           // the whole turn, every attempt included, default 30000
+  firstTokenTimeoutMs?; // per attempt, until the first text or tool call, default 10000
+  redact?;              // over every outgoing message text and tool argument
+}): { stream(req: StreamChatRequest): AsyncGenerator<StreamEvent> }
+
+StreamChatRequest: { apiKey: string | null; model; fallbackModel?; reasoning?: boolean /* default false */;
+  messages: StreamMessage[]; tools?: { name, description, parameters }[]; signal? }
 ```
 
 `RouterDecision`: `{ candidate, source: 'router' | 'fallback' | 'agent_default' | 'owner', reason (<=140), costMicrousd, modelUsed, latencyMs, skipped?: { code, detail }, attempts[] }`.
@@ -43,3 +53,29 @@ Nothing throws. `skipped` is present exactly when `source === 'agent_default'`; 
 | Both fail | 2 | `agent_default`, `all_failed`, accumulated cost |
 
 Assist: no key gives `{ ok: false, reason: 'unavailable' }` with no call; bad input gives `invalid_input`; both models failing gives `timeout`, `error` or `invalid_output` (the last attempt's cause). Assist never overwrites text itself; the caller shows the result as a suggestion.
+
+## Streaming (`createStreamChat`)
+
+The fast model behind a voice call; the host's `FastModel` service (`@polvo/kernel`) wraps it with the
+key and the budget. `POST {baseUrl}/chat/completions` with `stream: true`, `provider: { sort: "latency" }`,
+`usage: { include: true }`, and, unless `reasoning` is true, `reasoning: { effort: "none" }`. A model that
+answers 400 naming reasoning is asked again with `reasoning: { enabled: false }`, and the client remembers
+which way each model accepted.
+
+Events, in order: `text` (`delta`) as it arrives; `usage` (`model`, `inputTokens`, `outputTokens`,
+`costMicrousd`) once per call that reported it; `tool_call` (`{ id, name, arguments }`, arguments as JSON text,
+`"{}"` when empty) once each call is complete; then exactly one `done` (`model`, `text`, `toolCalls`,
+`costMicrousd`, `usageKnown`, `attempts`) or `error` (`code`, `message`, `detail`, `costMicrousd`, `usageKnown`,
+`attempts`). Nothing throws.
+
+| Situation | Result |
+| --- | --- |
+| No key (null, empty, blank) | `error` `no_key`, no call |
+| Primary fails before any text or tool call (HTTP error, network, empty answer, nothing within `firstTokenTimeoutMs`) | `fallbackModel` tried once |
+| Fails after text was sent | `error` (`provider`, `network`); no retry, the words are already out |
+| `timeoutMs` passed | `error` `timeout`, no retry |
+| `signal` aborted, or the consumer stops reading | the request stops at once; `error` `aborted` when still read |
+
+The key goes only in the Authorization header; it is replaced by `[redacted]` in every `detail`, which also
+passes `redact` and is cut to 200 characters. Cost is integer micro-USD from `usage.cost`, summed over every
+attempt. An aborted turn usually has no usage yet (`usageKnown: false`).

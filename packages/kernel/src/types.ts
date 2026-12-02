@@ -55,6 +55,11 @@ export interface Approval extends Omit<ApprovalDraft, "expiresInMs"> {
   createdAt: string;
   /** The run that asked, when an agent's run asked: that run finishes it, nobody else. */
   runId?: string | null;
+  /**
+   * The root of the run that asked: the run itself when nobody delegated to it, else the run at
+   * the top of its delegation chain (a voice call's hand-off for its delegates). Read-only.
+   */
+  rootRunId?: string | null;
 }
 
 export interface PluginStatus {

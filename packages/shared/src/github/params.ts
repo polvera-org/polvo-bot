@@ -17,6 +17,11 @@ export const GITHUB_DEFAULT_CAPS = {
   reviewsPerPr: 10,
   /** Fix PRs opened into one PR. */
   fixPrsPerPr: 3,
+  /**
+   * Reviews a day of pull requests from forks, for a trigger that reviews them (`forks: review`).
+   * A cap of their own: an outsider's pull requests never use up the owner's `reviewsPerDay`.
+   */
+  forkReviewsPerDay: 3,
 } as const;
 /** Hard ceilings, enforced by the node schemas: a custom automation cannot go past them. */
 export const GITHUB_MAX_CAPS = {
@@ -24,6 +29,7 @@ export const GITHUB_MAX_CAPS = {
   fixesPerDay: 100,
   reviewsPerPr: 50,
   fixPrsPerPr: 10,
+  forkReviewsPerDay: 100,
 } as const;
 
 /** A check command, run in the sandbox (no network, no secrets) before a fix PR opens. */

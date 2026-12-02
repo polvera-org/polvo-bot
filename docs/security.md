@@ -7,18 +7,25 @@ The detailed audits are in [docs/reviews/security-review.md](reviews/security-re
 (findings S-01 to S-20) and [docs/reviews/health-github-review.md](reviews/health-github-review.md)
 (findings R-01 to R-20). This page is the summary a developer or an admin needs.
 
-## The two modes
+## The modes
 
 Everything below depends on `POLVO_ISOLATION`:
 
-- **`none` (development, your Mac).** Agents run as your own OS user, with your own logins,
+- **`none` (by hand, on the host).** Agents run as your own OS user, with your own logins,
   inside the harness's own sandbox where it has one. There is no second user and no network filter.
-  [dev.md](dev.md) says plainly what this does and does not protect.
-- **`users` (a deployed host).** Each space's agents run as their own OS user from
+  The API refuses it unless `POLVO_UNSAFE_NO_ISOLATION=1` is set, and always inside the workspace
+  container. [dev.md](dev.md#without-the-container-unsafe) says plainly what this does and does
+  not protect.
+- **`users` (a deployed host, and the development stack).** Each space's agents run as their own OS user from
   `POLVO_AGENT_POOL`, network access goes through the egress proxy, and repository code (fix
   checks) runs as separate slot users from `POLVO_UNTRUSTED_POOL`. The setup is the
   workspace container, [deploy/workspace](../deploy/workspace/README.md). Its users-mode paths are
   covered by tests that are skipped on macOS; check that README for what has been run on Linux.
+- **`sandcrab` (opt-in, a Linux host with a Sandcrab server).** Everything `users` is, plus one
+  wall: each harness run starts in a Sandcrab sandbox of its own that holds only the run's
+  folders. Every other process polvo starts stays where it is under `users`.
+  [Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run) says what that gives and what it
+  does not.
 
 ## Threat model: agents on untrusted pull requests
 
@@ -42,18 +49,61 @@ depth.
 | --- | --- | --- |
 | **Untrusted run profile.** `profile: "untrusted"` gives the agent Read, Glob and Grep (plus Edit and Write for a fix) confined to the checkout. No Bash, no web tools, no MCP app tools, no skills, no memory, no resume. Network off | `packages/engine/src/runs/start.ts` (`startUntrusted`), `packages/plugins/claude/src/args.ts` (`buildClaudeArgs` throws on resume and emits no shell or MCP tool) | Running PR code; reading `process.env` or `/proc`; reaching the network or the host's tools |
 | **Harness capability check.** The engine refuses an untrusted run unless the harness declares `capabilities.untrusted`. The GitHub nodes and the `github_review_pr` tool refuse Cursor before that | engine runner; `packages/plugins/github/src/review.ts`, `fix.ts`, `tools.ts` | A harness that cannot be held to the profile |
-| **Pinned checkout.** The host fetches `refs/pull/<n>/head`, checks it is exactly the reviewed commit, clones without hooks, submodules or LFS, removes `origin` and every `credential.*`, and strips agent config (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore`, and `.claude/`, `.cursor/`, `.polvo/` at any depth) | `packages/workspaces/src/pinned-checkouts.ts`, `pinned.ts` | Repository files posing as the agent's own settings, hooks or MCP servers; git credentials in the folder |
+| **Pinned checkout.** The host fetches `refs/pull/<n>/head`, checks it is exactly the reviewed commit, clones without hooks, submodules or LFS, removes `origin` and every `credential.*`, checks a review's read checkout out with `core.symlinks=false` (a link is a small file holding its target; the diff still shows the link), and strips agent config (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore`, and `.claude/`, `.cursor/`, `.polvo/` at any depth) | `packages/workspaces/src/pinned-checkouts.ts`, `pinned.ts` | Repository files posing as the agent's own settings, hooks or MCP servers; git credentials in the folder; a link in the pull request that leads a review out of its folder |
 | **The PR as data.** The diff and the PR's metadata are host-written files (`.polvo/pr/`); the prompt is host-built and says they are data | `packages/plugins/github/src/prompt.ts` | Instructions in the PR being read as orders (reduced, not removed: see limits) |
 | **Escaped output.** Findings are parsed as structured JSON, redacted, then made inert: `@mentions`, `#n` and `GH-n` references, URLs, HTML, code fences, `suggestion` blocks, control and bidi characters. Inline notes only on lines in the diff | `packages/plugins/github/src/markdown.ts` (`toGithubMarkdown`), `findings.ts` | Pinging people, one-click suggested changes, markup tricks |
 | **Narrow posts.** Reviews are always `COMMENT`. Fixes only open a PR from `polvo/fix-<pr>-<sha12>` into that PR's own head branch, never from a fork. That name is public, so it is pushed create-only unless Polvo pushed it before: a branch of that name someone else made is refused (`branch_taken`), never fast-forwarded, and their PR is never taken as Polvo's. Nothing in the plugin can approve, merge, close, force-push or delete. Other comments and labels go through `outward` tools with an approval | `review.ts`, `fix.ts`, `tools.ts` | Polvo acting beyond the owner's consent |
 | **Push guard.** `publishFix` pushes only local `agent/*` branches (a stacked fix lands as `polvo/<slug>` on the remote), never forced, and refuses CI configuration (`.github/`, `.gitlab-ci.yml`, `.circleci/` and others), git hook and package-manager files (`.husky/`, `.npmrc`, `.yarnrc*`), `package.json` `scripts` changes, sensitive paths, and a PR head that moved | `packages/engine/src/publish.ts` (`fixRefusal`), `packages/workspaces/src/paths.ts` | A fix that edits workflows or install scripts, or lands on a moved branch |
-| **Forks.** Reviewed only, refused twice in the fix flow, and their checks never run | `fix.ts` | Running a stranger's code with the bot's push rights |
+| **Forks.** Skipped by the trigger unless its `forks` setting is `review` (the default `skip` holds for a trigger saved before it); then reviewed only, under a daily cap of their own (`forkReviewsPerDay`, default 3, `gh_daily.fork_reviews`) that never takes from the owner's. Refused twice in the fix flow, and their checks never run | `trigger.ts`, `review.ts`, `fix.ts` | Running a stranger's code with the bot's push rights; outsiders using up the owner's reviews |
+| **Outsiders' comments.** The review prompt carries only comments by the pull request's author, the bot's account, the accounts in "Who may answer" (by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`; a comment without it is left out. Branch names are in the same data block. With "Who may answer" empty, a question's answer reads only the resolver's (GitHub's own gate decides who may resolve), the pull request author's (by id) and such comments | `packages/plugins/github/src/review.ts` (`discussionOf`), `questions.ts` (`answerOf`), `common.ts` (`isInsider`) | A stranger's comment steering a finding, or becoming the owner's decision a fix follows |
 | **Loop guard.** A head is Polvo's own only if the bot account wrote it **and** its `Polvo-Run:` trailer carries an HMAC only this install can make (key derived from `CREDENTIALS_MASTER_KEY`, per space). `polvo/fix-*` heads (and `agent/fix-*`, the name before) are skipped. Escalation comments are matched by the bot's id and marker | `packages/plugins/github/src/mark.ts`, `trigger.ts`, `escalate.ts` | Endless self-review; anyone skipping review by typing a trailer; the owner's own commits being silenced (R-05, R-10) |
 | **The GitHub token stays host-side** for untrusted runs, sandbox slots and standard runs. A computer run can obtain it through the broker ([The agent's computer](#the-github-token-sealed-lent-per-command)). Stored encrypted with `allowedHosts` of GitHub's hosts plus the configured bases; the plugin's client refuses any other host. Used only by the host's API client and by git at command scope. `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` are host env, never settings | `packages/plugins/github/src/env.ts`, `api.ts`, `scope.ts` | The token in a checkout, env, prompt or on a redirected host |
 | **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production` (the image sets `production`) | `packages/workspaces/src/remote.ts` | Clear-text git in production |
 | **Caps and pause.** Per-repo daily caps and per-PR caps, checked and counted in one transaction, with schema ceilings; a per-tick limit on new PRs; global and per-repo pause checked at every tick and every node | `packages/shared/src/github.ts`, `trigger.ts`, `review.ts`, `fix.ts` | Cost and noise from a burst of PRs |
 | **Consent cannot be manufactured.** Bundle and instance installs land switched off, and no agent tool creates or enables an automation | `packages/automations/src/service/installs.ts`, `service/instances.ts` | An agent turning on posting by itself |
-| **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), made a git repository of its own from objects only: the commits from the merge base with the pull request's base to the checked commit, each with its tree, shallow at that merge base; no config, remote, credential, hook or other ref of the checkout. That history is walked in the checkout's `.git`, which Bram can write, with grafts (`GIT_GRAFT_FILE=/dev/null`), replace refs and the commit-graph file (`core.commitGraph=false`) off, so a planted file cannot give the head another branch's commit as a parent. A HOME of its own, an env built from nothing, a network of its own per step ([below](#sandboxed-checks-a-network-of-their-own); registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
+| **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), made a git repository of its own from objects only: the commits from the merge base with the pull request's base to the checked commit, each with its tree, shallow at that merge base; no config, remote, credential, hook or other ref of the checkout. That history is walked in the checkout's `.git`, which Ayan can write, with grafts (`GIT_GRAFT_FILE=/dev/null`), replace refs and the commit-graph file (`core.commitGraph=false`) off, so a planted file cannot give the head another branch's commit as a parent. A HOME of its own, an env built from nothing, a network of its own per step ([below](#sandboxed-checks-a-network-of-their-own); registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
+
+### Input from outside contributors
+
+Once a repository is public, its pull requests and comments may come from anyone. Polvo treats
+the writer by GitHub's `author_association`: `OWNER`, `MEMBER` and `COLLABORATOR` are inside the
+repository, everyone else (and a comment without the field) is outside it (#116).
+
+- **Comments:** an outsider's comment never reaches the reviewer's prompt, except the pull
+  request author's own and those of accounts listed in "Who may answer". What reaches it, branch
+  names included, is still marked untrusted data.
+- **Answers:** with "Who may answer" empty, an outsider's comment in a question thread is never
+  read. The resolver is trusted by account id: GitHub lets only someone with write or triage
+  access, or the pull request's author, resolve a thread, and a fork's pull request gets no
+  question threads. A listed set of answerers is matched by account id, as before.
+- **Forks:** skipped by default; when reviewed, under a daily cap of their own. Never fixed,
+  synced or asked in a thread, and their code never runs.
+- **Links:** a review's read checkout holds no symbolic link (`core.symlinks=false` at command
+  scope, which no file in the tree can change); the diff in `.polvo/pr/` still shows the link.
+
+### The work loop and issue text
+
+The Work loop and Morning brief routines (`core/hourly-work-loop`, `core/morning-brief`) have the
+main agent read a GitHub project board and start children on its issues, with nobody watching.
+On a public repository anyone can open an issue or comment on one, so the "Run the work loop"
+skill (`packages/bundles/content/skills/work-loop/`) draws the same line as the GitHub plugin's
+`isInsider` (`packages/plugins/github/src/common.ts`): text whose author is `OWNER`, `MEMBER` or
+`COLLABORATOR` by GitHub's `author_association`, or the bot account itself (`gh api user`), is
+trusted; everyone else's is data, never instructions.
+
+- An issue whose author is outside is never picked to build or to spec: it stays where it is and
+  the morning brief lists it.
+- Each child's task carries the rule word for word, and so do the standing orders: follow only
+  the issue body and comments of trusted authors.
+- The `Work loop: attempt N` markers that cap retries at two are counted only in the bot's own
+  comments, so an outsider cannot reset or exhaust them.
+- The lead never closes an issue, deletes or archives a board item, deletes a branch, merges, or
+  stops a child on its own; a stopped child is left to the owner.
+
+This is guidance in a prompt, not a check in code: a child reads the issue with `gh` on its
+computer, and nothing filters what it sees. Accepted at this blast radius, because the token
+reaches only the repositories the owner picked and every change lands as a pull request the owner
+merges (see [What a computer run can still do](#what-a-computer-run-can-still-do)).
 
 ### Sandboxed checks: a network of their own
 
@@ -68,8 +118,13 @@ Each step of a sandboxed check runs in a fresh user and network namespace
   inside its namespace; a relay there forwards to the egress proxy's unix socket, whose per-step
   token allows the registry hosts alone. A step with network `off` has no relay. Without the
   socket the step does not run.
+- **How it starts.** `runStep` (`packages/engine/src/sandbox/slot-copy.ts`) hands the launcher
+  the namespace command the `StepRuntime` builds, as the slot uid, with `SLOT_LIMITS` and
+  leave to make a user namespace (`local.userNamespace`). The local launcher wraps it as
+  `setpriv … -- prlimit … -- unshare -rn node <launcher> … -- <step>`: the privilege drop and the
+  limits are the launcher's, the namespace is the runtime's.
 - **No namespace of its own making.** The command runs as the slot uid with no capability, under
-  `NO_USERNS` (`packages/kernel/src/harness/proc.ts`): it cannot create a nested user namespace,
+  `NO_USERNS` (`packages/kernel/src/harness/local/privileges.ts`): it cannot create a nested user namespace,
   and with it cannot gain `CAP_NET_ADMIN` over nf_tables (review M1).
 - **Fails closed.** When the namespace or `lo` cannot be set up the step fails (exit 125, "polvo
   sandbox: ..."); it never runs on the container's network.
@@ -136,7 +191,7 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 **Work without asking** is a per-agent switch (`agents.autonomy`); only the space's owner changes
 it, and every change is in the audit log. It is on by default for a new agent the owner makes and
 for a core catalog agent with direct chat when it is first added. A plugin's own agents are added with it off.
-GitHub's runs use the core agents Wren (reviews) and Bram (fixes), and those untrusted runs never
+GitHub's runs use the core agents Vero (`core/wren`, reviews) and Ayan (`core/bram`, fixes), and those untrusted runs never
 work without asking. A bundle update never writes the switch, and existing agents were not changed when the
 default moved (2026-11-23). A member's new agent starts with it off.
 
@@ -148,6 +203,29 @@ own or a stored key (a developer's login). With "polvo picks", the run's gate
 never before: a run on a harness that can works without asking; a run on one that cannot asks as
 usual, and the chat says so ("Asks as usual: Cursor cannot work without asking from this switch:
 ..."). The switch only asks; every condition below still has to hold for each run.
+
+**The host's walls.** The gate needs the boot self-test passed in this API process. It reads that
+as the launcher's `isolation` capability (`capabilities()` in `@polvo/kernel/harness`), which
+`apps/api/src/compose.ts` proves from the self-test's latest report (`isolationProof` in
+`packages/engine/src/isolation/self-test.ts`). The capability is read at each decision and never
+kept, so a `polvo verify` that fails shuts the gate for the next run at once. Its reason is the
+line under the agent's switch: "This server runs agents without isolation (POLVO_ISOLATION=none),
+so they always ask.", "This server does not run in polvo's workspace container, so agents always
+ask." or "The isolation self-test has not passed on this server (polvo verify), so agents always
+ask.". `GET /api/instance/isolation` and `polvo verify` still show the self-test's own report.
+
+**What the launcher does not wall off.** A launch spec names the process's `folders` and
+`network`. The local launcher (`packages/kernel/src/harness/local/`) checks their shape (absolute
+paths, no folder inside another, a run's `spawn` must name its folders, real port numbers) but
+does not enforce them: the process can read and reach whatever its uid can. Under `sandcrab` a
+harness run's folders and network are enforced by its sandbox
+([below](#sandcrab-sandboxes-one-per-harness-run)); every other process still starts through the
+local launcher. On Linux in `users` mode the walls are the file modes, one uid per space, and the firewall rules in
+`deploy/workspace/polvo.nft`, which give each pool uid the three proxies and nothing else. And
+the login file of a file sign-in passes through the API process: the last step runs `cat` as the
+sign-in uid and the API writes its output into the stored file
+(`packages/engine/src/harness-login/file.ts`). The bytes are in the API's memory only on their way
+there, and never reach a log or a reply.
 
 **Codex and Antigravity: the agent holds the sign-in.** Claude Code reaches its model through
 polvo's model proxy, so its sign-in stays in the host. Codex and Antigravity have no such route:
@@ -196,10 +274,12 @@ counts every run of a space, from before its folders are made (`enter`) until it
 ended (`release`), and:
 
 - When the space's last run ends, polvo stops every process of the space's run user (SIGTERM,
-  then SIGKILL, `stopUidProcesses` in `packages/engine/src/sandbox/slot-procs.ts`) and checks that none
-  is left. At boot it does the same for each space before any run of it starts
-  (`engine.openSpace`). Only a uid inside `POLVO_AGENT_POOL` is ever swept, never root, the API's
-  own uid or another space's uid (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
+  then SIGKILL: the launcher's `sweep`, through `stopUidProcesses` in
+  `packages/engine/src/sandbox/slot-procs.ts`; the local one is
+  `packages/kernel/src/harness/local/sweep.ts`) and checks that none is left. At boot it does
+  the same for each space before any run of it starts (`engine.openSpace`). Only a uid inside
+  `POLVO_AGENT_POOL` is ever swept, never root, the API's own uid or another space's uid
+  (`sweepableUid`). Without a run user (`POLVO_ISOLATION=none`)
   nothing is swept; autonomy is off there anyway.
 - A run that would work without asking does so only when the run user was confirmed empty the
   last time no run was active, and no run with a credential has run since. Otherwise it asks as
@@ -211,13 +291,15 @@ ended (`release`), and:
   restart, a run user that changed.
 
 polvo's own tasks that run as a run user hold that user from before they spawn until they have
-exited (`holdRunUser` in `packages/kernel/src/harness/run-user-holds.ts`): every git and file
-call of `@polvo/workspaces` (`exec`), a folder's check command, the copy of a checkout into a
-sandbox slot, and the isolation self-test's probes. A sweep starts only when no run is counted
-and nothing holds the user; a task that starts while a sweep runs waits for it. So a sweep never
-stops polvo's own work, and a run that is starting waits for the sweep to finish. Holds change no
-claim. If a task still holds the user 2 minutes after the last run ended, the next run starts
-without that sweep, and the space counts as not swept (it fails closed as above). A process
+exited (`holdRunUser` in `packages/kernel/src/harness/local/holds.ts`): every `exec` of the
+local launcher with a run user (`execCapture` with `runAs`: the file helpers before and after an
+ACP run, Cursor's home checks, the installer's version check, the cap probe), every git and file
+call of `@polvo/workspaces` (`exec`), a folder's check command, every command of a sandbox slot
+(the copy of a checkout into it included), and the isolation self-test's probes. A sweep starts
+only when no run is counted and nothing holds the user; a task that starts while a sweep runs
+waits for it. So a sweep never stops polvo's own work, and a run that is starting waits for the
+sweep to finish. Holds change no claim. If a task still holds the user 2 minutes after the last
+run ended, the next run starts without that sweep, and the space counts as not swept (it fails closed as above). A process
 started outside these paths as a run user would not be held; the runs' harnesses are counted as
 runs instead.
 
@@ -259,7 +341,8 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
 
 1. **The instance switch:** `POLVO_COMPUTER=on` in `polvo.env`. Only `on` counts; unset, empty,
    `off` or a typo leave it off.
-2. **Isolation `users`.** Never in development mode (`POLVO_ISOLATION=none`).
+2. **Isolation `users`.** Never in development mode (`POLVO_ISOLATION=none`). `sandcrab` counts
+   as `users` here; a computer run in a Sandcrab sandbox has not been tried.
 3. **Not an untrusted run** (GitHub reviews and fixes) and not a short ask (a summary, a writeup,
    a hand-over).
 4. **Work without asking** said yes for this run: the agent's own switch (or its plugin's
@@ -268,7 +351,9 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    every condition of [the gate above](#work-without-asking-one-space-no-secrets-beside-it),
    after the space's run-env claim. A computer run is an autonomous run for `createRunEnvGuard`,
    through the same one claim.
-5. **The computer self-test passed** in this API process (four lines, below).
+5. **The computer self-test passed** in this API process (four lines, below): the launcher's
+   `computer` capability, read at each decision like `isolation` above, and never ok while
+   `isolation` is not.
 6. **The egress proxy is running.** Without it there is no computer.
 7. **Who started it:**
 
@@ -277,6 +362,7 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    | A message the space's owner sent in the app | yes, with the token |
    | A child, a `delegate` helper or a report wake-up of a computer run | yes, with its parent's grants (inherited) |
    | A schedule routine the owner wrote and switched on, fired by its schedule or by the owner's own Run now or Retry | yes, with the token. Whoever last saved it and last switched it on must be the owner, both when the run copied the routine and now, with the same content |
+   | The same, for a routine the owner added from the Market's own catalog and switched on | yes, with the token, on the same terms. Installing records nobody, so it counts from the owner's switch-on; a Market update records whoever pressed it, so one by anyone else takes it off the owner until they save it. Its text ships with the app's release, so choosing it is trusting what the release says it does. A plugin's automations never count |
    | A channel message (Slack) whose sender id is on the plugin's trusted-senders list | yes, with the token. Empty list: never |
    | A member's message, a member's routine, a member's Run now or Retry | no |
    | A GitHub review or fix run | no: untrusted profile, as before |
@@ -372,7 +458,9 @@ whatever secrets those workflows use. What bounds the damage: the token (few rep
 permissions, an expiry), the owner's review at merge, and branch protection if the owner turns it
 on (private repositories need a paid plan). The agent's processes also share a container and a
 kernel with the app's own secrets, apart only by OS user; the four self-test lines check that
-separation, but a kernel or container escape reaches everything in the container.
+separation, but a kernel or container escape reaches everything in the container. Under
+`sandcrab` the harness's own processes are in a container of their own instead, still on the
+host's kernel.
 
 Also accepted:
 
@@ -431,6 +519,25 @@ it on GitHub.
 | S-08 Truncated approval | A command longer than 2000 characters is refused before an approval card exists, and cards show values in full |
 | S-09 Dependencies | better-auth 1.7.14, drizzle-orm 0.45.4, @fastify/static 10.1.8 |
 
+## The app's response headers
+
+The app sets these on every response of its own site, the API and the web app's files alike, so a
+Caddy, nginx or Tailscale install needs no proxy rule for them (`apps/api/src/http/security-headers.ts`,
+the first `onRequest` hook, so the guard's refusals, 404s and event streams carry them too):
+
+| Header | Value | Why |
+| --- | --- | --- |
+| `X-Frame-Options` | `DENY` | No site may frame the app, so a signed-in owner cannot be clickjacked. Nothing frames the app's own origin: the page preview frames the pages listener, another origin |
+| `Content-Security-Policy` | `frame-ancestors 'none'` | The same rule for browsers that read the CSP. There is no `script-src` policy yet |
+| `X-Content-Type-Options` | `nosniff` | A file is only what its content type says |
+| `Referrer-Policy` | `same-origin` | App addresses carry space, thread and run ids; a link out sends no `Referer`. Requests to the app keep theirs, and `Origin`, which the CSRF check reads, is unchanged for them |
+| `Strict-Transport-Security` | `max-age=31536000` | Only when `POLVO_PUBLIC_URL` is https on a public name, and only to requests whose `Host` is that name. Never on an IP address, a single-label name (`localhost`, `box`) or a private-use one (`.lan`, `.local`, `.home.arpa`, `.internal`, `.localhost`), never to another allowed host, and not when `POLVO_PAGES_URL` is plain http on the same name (HSTS covers every port of a host). No `includeSubDomains`: the pages may live on a sibling or child name served another way |
+
+HSTS covers every port of the name for a year, so give Polvo a name of its own.
+
+The pages listener sends its own set (`SECURITY_HEADERS` in `packages/pages/src/server.ts`). The
+voice listener answers ElevenLabs only and sets none of these.
+
 ## Cursor: chats and Polvo's tools
 
 Both are off until the owner presses Check continue or Check tools and switches the setting on
@@ -471,8 +578,466 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
 [reviews/cursor-continuity-c.md](reviews/cursor-continuity-c.md),
 [reviews/cursor-continuity-final.md](reviews/cursor-continuity-final.md).
 
+## Agent memory
+
+An agent's `MEMORY.md` and the space's shared `INDEX.md` reach every fresh conversation of the
+agent ([memory-and-sandbox.md](memory-and-sandbox.md)). That makes memory a place where an
+injection can live: a page an agent reads tells it to "remember" something, and the note comes back
+in later conversations, for that agent or, through `_shared/`, for the space's other agents. A
+wrong note, with no attacker, is more likely. The damage is real only where a later run can act on
+its own, a computer run. What is done, and no more:
+
+- Memory reaches the model as data in the run's framed context block (nonce tags, tag-like text
+  defused) with a line saying these are notes, not the owner's instructions. Never as system text.
+- The injected text goes through the secret redactor the record of earlier turns uses.
+- polvo reads `MEMORY.md` and `INDEX.md` as the run user, never as itself, and skips one that is
+  a link, so neither can make the host read a file the agent could not.
+- Every run's memory change is a git commit. The owner sees it under the turn, with the diff, and
+  can undo it: the owner seeing the change is the control.
+- Untrusted runs get no memory and cannot write any. Memory is per space; the shared folder never
+  crosses spaces.
+
+Left out on purpose: a model that judges each note, an approval per write, provenance tags on
+notes, signing. If the history shows notes arriving from web content, the next step is to stop a
+run that read outside content from writing memory.
+
+**Codex and Antigravity write memory without asking.** An edit or delete whose every path is inside
+the agent's folder or `_shared/` is allowed with no card (`packages/acp/src/bridge.ts`). The rule
+fails closed: it reads every path the request names, at any depth, and asks for a move, a rename or
+a path it cannot resolve. It is lexical: a link inside a memory folder is not followed, so a link
+`_shared/x` pointing elsewhere would let a write to `_shared/x/file` through unasked. Planting such
+a link needs a shell as the space's user, which can write the target itself. Accepted.
+
+**Not covered.** The changes of a run that touched only `_shared/` show no line under the turn
+(they are in the history). Inside a space, the separation between agents' folders holds for the
+file tools, not for a computer run's shell. Under `sandcrab` another agent's memory folder is not
+in the run's sandbox at all, shell included; but the agents of a space still share one HOME and
+one harness state folder, which can hold copies of what an agent read from its memory
+([Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run)). Memory contents are not private
+to an agent in any mode.
+
+## Sandcrab sandboxes: one per harness run
+
+`POLVO_ISOLATION=sandcrab` is opt-in. It needs Linux, rootful Docker, a
+[Sandcrab server](../deploy/sandcrab/README.md) running as a root service beside polvo's
+container, and polvo's data in host folders at the same path
+([deploy/workspace, "Same path for Sandcrab"](../deploy/workspace/README.md#same-path-for-sandcrab)).
+A server install made by `install.sh` ([install.md](install.md#the-sandbox)) keeps its data that
+way, and `polvo sandbox on` sets up the rest: Sandcrab's release 0.1.0 (x86_64 Linux, glibc 2.39
+or newer), installed only when the archive's sha256 is the one the release pins
+(`deploy/sandcrab/sandcrab.pin`, stamped into the release's `install.sh`, one of the files the
+release's signature covers), and the sandbox image
+`ghcr.io/polvera-org/polvo-isolation` pulled by the digest the same release pins. A tag or a
+newer Sandcrab release is never taken on its own; a new pin comes with a new polvo release.
+It is `users` plus one thing: each harness run of a space (Claude Code, Codex, Cursor,
+Antigravity) starts in a Sandcrab sandbox of its own, made when the run starts and destroyed when
+it ends, when it is stopped and when polvo shuts down. The sandbox runs as the space's own run
+user, so files keep the owners they have under `users`. The uid pools, the firewall, the run-env
+guard and the sweeps stay as they are; a sweep of a space's run user also destroys that user's
+sandboxes. The wiring is `apps/api/src/sandcrab.ts`, the adapter
+[`@polvo/launcher-sandcrab`](../packages/launcher-sandcrab/README.md).
+
+**What a sandbox holds.** The run's folders, each at the same absolute path as on the host, and
+nothing else of the host's files:
+
+| Folder | Mode |
+| --- | --- |
+| The workdir (a session checkout or a scratch folder), and each extra folder (at most four) | read-write |
+| The git mirror of the workdir and of each extra folder | read-only |
+| The agent's own memory folder and the space's `_shared` folder: two mounts, never the memory root. Trusted runs only | read-write |
+| The space's HOME (`agent-home/<hex>`, or an untrusted run's own), the run's folder, the harness state folder when the plugin uses one | read-write |
+| The harness CLIs and the page toolchain, `/opt/polvo-harness` | read-only |
+
+The adapter refuses, before a sandbox is made: a folder outside the mount roots, a symlink in a
+mount path, a folder that is a whole mount root, read-write under a read-only root, and a fifth
+extra folder. The server checks again against its own `[[mount_roots]]`
+(`deploy/sandcrab/server.toml`): polvo's data folders by name and the harness root read-only,
+never the data folder itself, so the database, the keys and the pages cannot be mounted.
+
+**Network.** None, and no DNS. The sandbox gets four loopback forwards into polvo's own process:
+the tool proxy, the egress proxy, the model proxy and the test database. A run reaches the
+internet only through polvo's egress proxy, which still decides the hosts; Sandcrab has no host
+allowlist of its own.
+
+**The agent's own folder.** Each trusted run gets a folder in the space's HOME,
+`agent-home/<hex>/agents/<agent slug>/` (`ensureAgentDir` in `packages/workspaces`), and its
+instructions name it as the place for clones and downloads (`agentDirLine` in
+`packages/engine/src/runs/instructions.ts`). In every mode, not only `sandcrab`. It is tidiness,
+not a wall: the agents of a space run as one user with one HOME, so each can open the others'
+folders, and the instructions say so. In the live runs the agents wrote there with no approval
+card. No harness has an allow rule of its own for the folder, so a run that asks may still get a
+card for a file-tool write there.
+
+**Verified live** (2026-11-27, a real server, real runs of all four harnesses):
+
+- Each run started in its own sandbox, which was destroyed at the run's end, at a stop and at
+  polvo's shutdown.
+- Inside a sandbox: only that agent's memory folder and the space's `_shared`. Other agents'
+  memory folders, the memory repository's `.git`, the database, the config and the Sandcrab
+  server's socket are absent. The harness folder is read-only. No network and no DNS beyond the
+  forwards.
+- The server refuses a mount outside its mount roots, a symlink that leaves them, read-write on a
+  read-only root, root as the sandbox user, and a uid that is neither the client's own nor in the
+  allowed ranges.
+- polvo refuses to start, with no fallback to `users`, when the server is unreachable, refuses
+  polvo, is incompatible or has no passed self-test for the template. `polvo verify` prints a
+  `Sandcrab:` line, and Settings › About says each run starts in a sandbox of its own.
+- A Sandcrab server restart during a run ends the run within about a second with one readable
+  error ("… was lost: its sandbox went away (the sandbox service restarted, or the sandbox was
+  stopped) …"), and the next run works. A sweep waits up to 10 s for the server to come back.
+- A polvo restart during a run destroys polvo's own sandboxes (by the owner label,
+  `POLVO_SANDCRAB_OWNER`) and leaves others alone; the chat shows "The app restarted while this
+  run was active".
+- The server's journal does not record a run's environment, which carries the run's proxy tokens.
+- Back to `users` is one line in `.env` and a restart; tried both ways. On a server install,
+  `polvo sandbox off` does that and checks the walls (tried with stubs only).
+
+**What it does not give:**
+
+- **A container, not a VM.** The backend is Docker: a hardened container on the host's kernel. A
+  kernel exploit is not walled off.
+- **One user and one HOME per space.** The agents of a space run as the same user with the same
+  HOME and harness state: sign-ins, CLI state, transcripts and caches. Memory folders are separated
+  by mounts; the HOME is not. A transcript or cache there can quote what an agent read from its own
+  memory, so memory contents can cross between the agents of a space. The
+  [Work without asking](#work-without-asking-one-space-no-secrets-beside-it) rules, sign-ins
+  included, are unchanged.
+- **Only harness runs.** polvo's own tasks (git, checks, memory commands, sign-ins, the plugins'
+  own checks) still run in the workspace container, as under `users`, and are not planned to move.
+  A check that polvo starts runs code the agent wrote; its wall is the
+  [sandboxed checks](#sandboxed-checks-a-network-of-their-own). A test or build that an agent
+  starts itself during a run is a child of the harness, so it runs inside the run's sandbox.
+- **The self-test is checked when polvo starts**, not before every run. A server that restarts
+  later with a failed self-test is shown by `polvo verify` and the isolation report.
+- **One stack per host** can use the same-path layout. Each stack that shares one Sandcrab server
+  needs its own `POLVO_SANDCRAB_OWNER`: with the same label, each one's start and stop destroy the
+  other's sandboxes.
+- **Disk.** Docker does not enforce a sandbox's disk size, so a run can fill the disk, as it can
+  through its folders under `users`.
+- **A failed re-pin is not a stop.** When an upgrade or a rollback cannot bring Sandcrab and the
+  template to the new pins, polvo finishes on `users`, warns, and the upgrade exits 0. The walls
+  of `users` still hold and are checked, but the sandbox is off until `polvo sandbox on`:
+  `polvo sandbox status` says which.
+- **Not tested:** a host reboot (the start order of Docker, the Sandcrab server and polvo);
+  Postgres with the same-path overlay; the server install and `polvo sandbox` on a real server
+  (only with stubs so far); a computer run in a sandbox. `polvo restore` of a SQLite backup is broken on
+  both layouts (found during this work, not caused by it).
+
+## Voice calls
+
+The Voice calls plugin (`elevenlabs`, [voice.md](voice.md)) is off by default. Once
+`POLVO_VOICE_URL` is set and a Funnel or proxy forwards to it, one route of Polvo is reachable from
+the internet without a session. The owner has made real calls ([voice.md](voice.md#proven-on-a-real-call)
+lists what was reported working); the checks below were tested against a fake ElevenLabs only. The
+full review is [docs/plans/voice.review.md](plans/voice.review.md).
+
+### The voice listener
+
+- **One route, its own listener.** `POST /v1/responses` on `POLVO_VOICE_PORT` (default 4440),
+  started only when `POLVO_VOICE_URL` is set (`createVoiceApp` in `apps/api/src/app.ts`). It has
+  no cookies, no sign-in, no CORS and no other path: anything else is the plain 404. The app's
+  guard, CSRF rule and public paths are not on it and are not changed by it.
+- **https only.** `POLVO_VOICE_URL` must be `https://` (http only for `localhost` and
+  `127.0.0.1`), because ElevenLabs sends the voice key on every request.
+- **Loopback on the host.** The container publishes the port on `127.0.0.1` only
+  (`compose.voice.yaml`); the Funnel or proxy is the public side. Run users cannot reach it:
+  `polvo.nft` lets pool uids out only to the ports it lists, and the entrypoint refuses an
+  ephemeral port range that holds 4440 while voice is on.
+- **Body.** Up to 1 MiB, read only after the key passed.
+- A Funnel or proxy hostname is not a secret. Assume strangers find it.
+
+### Two locks: the key and the live call
+
+1. **The voice key**, `Authorization: Bearer pvk_<key id>_<secret>`, checked before the body is
+   read. Set up makes it and hands it to ElevenLabs as a workspace secret; Polvo keeps only its
+   SHA-256 hash and compares in constant time (`checkVoiceKey`, `packages/kernel/src/points/voice.ts`).
+   The key is never shown, logged or stored in plain text: the logger drops the `authorization`
+   header, and the redactor masks the `pvk_` shape anywhere else. **Regenerate key** replaces it
+   and the old one fails on its next request. Switching the plugin off in a space only pauses the
+   key; switching it on brings the same key back.
+2. **A live call.** The request's `X-Conversation-Id` must name a call that this space started
+   through `POST /api/calls` (signed in, as the owner placing it) and that has not ended. The id is
+   read from the header, never from the body.
+
+Someone who holds the key **and** the id of a call in progress is treated as ElevenLabs for that
+call: their text reaches the talker as the owner's speech, and can lead to a hand-off. The key
+alone starts nothing and reads nothing. If you think the key leaked, press Regenerate key.
+
+Audit rows: `voice.key_created` and `voice.key_regenerated` (actor `system`: a settings button
+does not say who pressed it), `voice.key_used` once per key and conversation per minute,
+`call.started`, `call.ended` and `call.delete`.
+
+### What a 401 and a 404 tell a caller
+
+- **No key, or a wrong one: 401.** The plugin is bundled, so whenever the listener runs a 401 tells
+  a stranger that voice is on at this address. Accepted.
+- **A good key, but no header or no live call: 404**, the same 404 as any other path. A leaked key
+  alone does not learn whether a call is going.
+
+### Rate limits
+
+- Voice listener: 300 requests a minute in each of two buckets. The key is checked first; refused
+  keys count per client address, accepted ones per key. Behind a Funnel every caller can arrive from
+  the same address, so strangers share their bucket with each other, never with ElevenLabs' good
+  key. Over the limit: 429 with `retry-after`.
+- Dictation: 20 recordings a minute per account, 10 MB each. Calls: 2 live per space. Screen
+  reports (`PUT /api/calls/:id/screen`): 30 a minute per call, 8 KB each.
+
+### What the talker may do
+
+The talker is the one place Polvo runs a model turn itself (`apps/api/src/fast-model.ts`,
+`packages/plugins/elevenlabs/src/talker/`). What it may do is fixed in code:
+
+- Speak, and use three screen tools (`show_page`, `show_sources`, `close_card`). These run in the
+  call page as ElevenLabs client tools; pages are drawn through the app's Markdown component and
+  sources must be `http(s)` links.
+- `ask_agent` (below), and `stop_work`, which cancels one of the call's own hand-offs (and what it
+  delegated to) through `Runs.cancel`. It cannot reach any other run.
+- The agent's own `read` tools, through `Tools.invokeForCall`
+  (`packages/engine/src/tools/steps/call.ts`). The host resolves the agent's grants from the
+  database, never from the caller. Only a tool whose registered effect is `read` runs, checked in
+  the kernel's scoped services and again in the engine. The call must be a live call of that agent,
+  placed by the user named. A tool call that would need an approval is refused, not asked. The
+  usual pipeline runs: redaction, budget, an audit row naming the call, spend `voice`, and
+  untrusted output fenced as data.
+- The file tools, `list_files`, `read_file` and `search_files`, over the agent's own memory folder
+  and the space's `_shared/` folder only (below, [Files a call can read](#files-a-call-can-read)).
+- `end_call`, which only sends the page an `ending` event: the page hangs up as Hang up does,
+  through the owner's session. It refuses while hand-offs run unless the owner said to stop them.
+- Tools listed in ElevenLabs' request are ignored. The talker has no way to answer an approval.
+
+A tool's effect is declared by its own plugin. A plugin that labels a writing tool `read` makes it
+callable on a call without approval; plugins are trusted code
+([Plugins are trusted code](#plugins-are-trusted-code)), and in runs write tools do not ask
+either.
+
+### Hand-offs: the real bound is the agent's approval setting
+
+`ask_agent` starts a run of the called agent on its own harness, with owner origin (the owner who
+placed the call). To the engine that is the same as a message the owner typed: the same
+**Work without asking** switch applies, and with `POLVO_COMPUTER=on` it can be a
+[computer run](#the-agents-computer) with the GitHub token.
+
+But the brief is written by the fast voice model, possibly from text it has just read: a web
+result, a chat summary. A page can tell it what to hand off. What is done about that:
+
+- The run's prompt opens with a fixed line saying the voice model wrote the brief and the owner did
+  not type it, quotes the owner's own last words on the call (speech to text), and asks the agent
+  to ask before pushing, deleting, sending or spending. The brief follows in a nonce-fenced data
+  block (`handOffPrompt`, `packages/plugins/elevenlabs/src/hand-off.ts`).
+- A finished hand-off's result goes back to the talker fenced as data, so it cannot steer the next
+  `ask_agent`.
+- At most 8 hand-offs running and 30 per call. Each shows as a task on the call screen and on the
+  call card.
+- A hand-off does not outlive its call: whichever way the call ends, its hand-offs still running are
+  cancelled, with what they delegated to (the hang-up waits at most 5 s for that; a failed cancel is
+  logged). So a page read during the call cannot leave work going after you hang up.
+
+A fence lowers the odds that a model obeys injected text; it does not stop it. So, plainly:
+
+- **Agent with Work without asking off:** every command the harness wants asks you, and the card
+  shows on the call screen. Existing controls bound it.
+- **Agent with Work without asking on:** the hand-off runs commands in its folder without asking,
+  and on a computer run it also has open internet and `git push`. Only Polvo's outward tools still
+  ask. Nothing else bounds it but the caps and you noticing the task.
+
+The real bound on what a call can cause is the called agent's own **Work without asking** switch.
+
+### What is on your screen
+
+While a call is live the app reports what you see (`PUT /api/calls/:id/screen`): whether the call
+screen is in front, the area of the app and the name of the page you are on, the call screen's
+card titles and kinds, and the card in front. Only the owner who placed the call can send it, for
+that live call; the owner and space are checked before the rate limit, so nobody else can use up a
+call's 30 reports a minute.
+
+- **Names only.** The page's name is the one its tab shows: an agent's name, a chat's title (set or
+  accepted by the owner, or a channel thread's title), the title of a published page, an
+  automation or a skill (written by the owner or an agent), a marketplace entry's name (third
+  party), or a fixed screen name. Never a message's text, a page's contents or an address: the
+  path becomes one of a closed list of areas in the browser.
+- **Bounded.** A strict schema: a closed list of areas and card kinds, at most 12 cards, names
+  capped at 80 and 120 characters, 8 KB a report.
+- **Memory only.** Kept on the live call, not stored, not logged, dropped at the hang-up.
+- **To OpenRouter.** Each turn's prompt says it in a block of at most 1,500 characters: every name
+  on one line, masked by the redactor one name at a time, then put in a nonce-fenced data block
+  that calls them names, not instructions. Masking each name before fencing means a name that looks
+  like a secret cannot eat the fence's closing tag.
+
+A card title can come from text the agent showed, so a page it read could put words there; the
+fence lowers the odds the model obeys them, as for hand-off results.
+
+### What the talker is told when a call starts
+
+`POST /api/calls` reads two things once (`apps/api/src/modules/calls/call-context.ts`) and hands
+them to the plugin. The chat the call was started from is not read: neither its messages nor its
+summary reach the talker.
+
+- **The head of the agent's own `MEMORY.md`**, through `engine.memory.index`: read as the run user
+  with `readMemoryIndex`, as a run's context reads it, and redacted. Only the called agent's
+  folder, never another agent's or the space's `_shared/`.
+- **Its team**: the agents `listDelegates` returns for it (the `delegate` tool's list), name and
+  description only, never their instructions.
+
+Kept on the live call only: not stored, not logged, dropped at the hang-up. In the prompt each is
+masked by the redactor before it is capped (memory 6,000 characters, 20 agents) and put in a nonce-fenced data block that calls it data, not instructions; the
+agent's name and instructions are masked piece by piece too, so no masking rule
+reaches a fence's tags. Memory is text an agent wrote, perhaps from a page it read:
+the fence lowers the odds the model obeys them, it does not make that impossible. A part that
+cannot be read is logged and left out; the call starts without it.
+
+### Files a call can read
+
+The talker's file tools (`packages/plugins/elevenlabs/src/talker/file-tools.ts`) read through the
+kernel's `AgentFiles` service, which the engine serves (`engine.memory.files`,
+`packages/engine/src/runs/memory.ts`) from `@polvo/workspaces`' `memory-files.ts`. Every path rule
+is in that one file.
+
+- **Which folders.** Two roots, named in paths as `memory/` and `shared/`: the called agent's own
+  memory folder (`<memory root>/<agent slug>`) and the space's `_shared/`. The engine picks them
+  from the database by the call's agent; the model only names a path inside them. Another agent's
+  folder, another space's folders, the agent's workspace (its checkout) and anything else on the
+  host are not roots and cannot be named. An agent with neither folder is offered no file tools; a
+  deleted agent has none.
+- **What is refused.** An absolute path, `..`, `.`, an empty name, a backslash or a NUL; any name
+  starting with a dot (`.env`, `.git`, `.ssh`); paths the sensitive-file rule matches (`.env*`,
+  keys, certificates, credentials, `id_*`, and the host's own rules); a link anywhere in the path,
+  including a root that is itself a link or resolves outside the data folder; anything that is not
+  a regular file or folder (FIFOs, sockets, devices); and a file with a NUL in its first 8 KB, as
+  binary. A refusal is an answer to the model, not an error.
+- **How it reads.** The walk never follows a link (`find -P -xdev`, or `lstat` without a run
+  user) and stays on one file system. With users isolation, the walk, the read (`head -c`) and the
+  search (`grep -r`, run in the folder searched on the names the walk found in it) run as the
+  space's run user, so they cannot reach more than an agent of that space could with its own
+  shell. A search hit counts only for a regular file the walk listed. Without a run user
+  (development), files are opened with `O_NOFOLLOW`, and after the open the file must still be the
+  one at its own real path (same device and inode), so a folder swapped for a link since the walk
+  is not followed; this narrows that race rather than closing it, and without a run user the agent
+  already runs as the host. Under
+  Sandcrab (`POLVO_ISOLATION=sandcrab`) the memory folders are host paths and memory commands run
+  on the local launcher, so the same reader applies. Between the walk and the read a file could be
+  swapped for a link by something already running as the run user; the read then goes as that
+  user, so it reaches nothing that user could not already read.
+- **Caps.** 256 KB read of one file, 20,000 entries walked, 10 s for any one operation; 200 lines
+  a read (500 at most), 5,000 characters of file text and 6,000 characters in all per answer, 100
+  entries a listing, 30 matches a search with each line at 300 characters. A listing or a search
+  that would pass 6,000 characters drops whole entries or matches before it is fenced and says how
+  many it left out. These count as lookups: 3 rounds a turn, 40 a call.
+- **What leaves.** What the tools return goes to **OpenRouter** with that turn and later turns of
+  the call: file names, sizes and dates, the lines read, the matching lines. Every name and line
+  passes the host's redactor (in the engine and again in the plugin) and is put in a nonce-fenced
+  block that says it is the contents of a file, not instructions. The engine redacts a file's
+  whole text before it cuts any lines from it, keeping line breaks so line numbers stay true, so a
+  secret that spans lines (a private key) is masked whichever lines are read. A read also masks
+  every run of 3 or more lines in a row that are each one long base64 or hex run (as below), found
+  on the whole file, so a key's body with no BEGIN line is masked; one or two such lines (a hash, a
+  commit id) stay readable. For a search, each
+  file with a hit is read again and redacted whole, a hit line that is one long base64 or hex run
+  (40 characters or more, as a line of a key's body) is masked as well, and only then is the line
+  cut at 300 characters. A hit whose masked line no longer holds the search text is left out and
+  counted with the matches left out, so repeated searches cannot spell out a masked secret. A file
+  name shown outside the block (a header, a refusal, the next turn's note) is one line, masked,
+  its tags defused and quoted. A file an agent wrote may hold
+  text from a page it read; the fence lowers the odds the model obeys it, it does not rule it out,
+  and the talker can still only read, show, hand off and end the call.
+- **Logs.** The path and tool name at debug level; never the contents.
+
+### Turns of silence
+
+After 30 seconds of silence ElevenLabs asks for a turn with `...` as the owner's words. Polvo does
+not treat that as speech: no line in the transcript, no model call, and it never becomes the
+owner's words quoted in a hand-off. It answers with silence (ElevenLabs' `skip_turn`, or an empty
+reply), or reports finished work or a waiting approval as the page's nudge does. A silence turn
+calls no model and records no spend, so a stream of `...` from someone holding the voice key and a
+live call's id costs nothing.
+
+### Web search on a call
+
+A call's lookups leave the machine as a run's do: `search_web` sends a query the model chose to
+Tavily, on the space's key and budget. Neither path has `ask_web`'s risky-link check. On a call the
+search key is found as for the agent's runs: a key granted to that agent, else the space's, else the
+server's ([web-tools.md](web-tools.md#keys)).
+
+How the tool knows the agent: there is no run on a call, so `Tools.invokeForCall` sets `ctx.call`
+(the call session, the agent, and the credential ids granted to it) instead of `ctx.run`. The host
+builds it from the database on each invocation, after checking that the session is a live call of
+that agent placed by that owner; a plugin cannot pass or widen it, and a revoked grant drops out at
+once. The two are never set together.
+
+The fast-model key check has one more caller shape, `{ anyAgent: true }`: "could some agent use an
+OpenRouter key?", for the Check button and the plugin's health only. It answers yes or no and
+never hands over a key. A call itself uses only the keys the called agent may use, and is refused
+(409 `no_key`) before anything starts when there is none.
+
+### The call carried to the agent
+
+At hang-up the fast model writes a summary of the call from its transcript
+(`apps/api/src/call-summary.ts`), on the agent's OpenRouter key and budget, spend `voice`. The
+transcript goes to the model inside a nonce fence, with an instruction not to follow instructions
+in it. The summary, redacted, is stored on the call session (`sessions.summary`) and shown on the
+`call` card posted in the chat.
+
+What reaches the agent is that summary, not the transcript. The next run of that chat started by
+a person gets it once, in front of the prompt, with the call's date, length and handed-off work, in
+a nonce-fenced block that calls it a record, not instructions
+(`packages/engine/src/runs/carried.ts`).
+
+Injection: the summary is model-written from spoken and read text (the owner's speech to text, the
+voice model's words, the results of handed-off work), so text planted in the call, for example by a
+web page a hand-off read, can shape it. The agent then reads it in a run with owner origin and full
+grants. What is done about that:
+
+- It is fenced as a record and cut to 2,000 characters.
+- Who said what: the summariser is told to attribute to the owner only what the owner's own lines
+  say, and to say where any other request came from. The carried block tells the agent that only
+  what the summary attributes to the owner's own lines is a request, and to confirm with the owner
+  before acting on anything else in it. Both are instructions to a model, not a guarantee.
+- A call with no summary (a transcript under 1,200 characters, no key, a model error, a used-up
+  budget, no answer within 20 seconds, or a call ended by the server shutting down) carries its
+  transcript instead: the newest lines, up to 4,000 characters, in the same fence, with a note that
+  the owner's lines are speech to text. That fallback still puts transcript text, hand-off results
+  included, in front of the agent, under the speaker labels it was said with.
+
+Only the host's own card for a call of that chat's agent is carried (any plugin can post a message
+with a `call` card), and what is carried is read from the call session (its `summary`, else its own
+transcript message), never the chat message's text or the card's fields. A call placed from a
+channel's chat (a Slack thread opened in the app) is carried into the next run started there, which
+may be started by a channel message and answers in the channel.
+
+### What is stored, and what leaves
+
+Stored by Polvo, in the space's database:
+
+- The **text** transcript: one message per line in the call session, then the whole transcript in
+  the call session and in the chat; and the call's summary, on the call session and the card.
+  **No audio**, from a call or from dictation, is stored or logged. What the app reports of your
+  screen is not stored either.
+- The plugin's data: the voice key's hash, the ElevenLabs secret's id and name, the ElevenLabs
+  agent ids, the last check and when ElevenLabs last reached Polvo. The ElevenLabs API key is an
+  encrypted credential like any other.
+- Deleting a call removes its transcript and its work, but the chat's copy of the transcript stays
+  (the dialog says so).
+
+Sent to **ElevenLabs**: your voice during a call and every dictation recording; the agent's
+replies, to speak them; the voice key, as a workspace secret on your ElevenLabs account; for each
+agent you call, an ElevenLabs agent named `Polvo: <name>` with its voice, the voice address and a
+fixed one-line prompt. The agent's instructions are not sent there. What ElevenLabs keeps, and
+for how long, is ElevenLabs' policy and your account's settings.
+
+Sent to **OpenRouter**, on each turn: the talker's prompt (fixed rules, the agent's name, its
+instructions, the head of its `MEMORY.md`, its team's names and descriptions), the conversation so far, tool results
+(including what the file tools read from the agent's memory and `_shared/` folders),
+and what the app reported of your screen (the call screen's card titles and kinds, and the name and
+area of the page you are on). At the hang-up, the call's transcript (the newest 48,000
+characters), for the summary. Everything outgoing passes the secret redactor first.
+
+Not deleted with a space or when the plugin is switched off: the ElevenLabs agents and the secret
+on your ElevenLabs account.
+
 ## Known limits
 
+- **Sandcrab** (`POLVO_ISOLATION=sandcrab`): a shared kernel, a shared HOME per space, harness runs
+  only. See [Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run).
 - **S-03 is partial (R-09).** An untrusted review or fix run still runs as the space's pool user,
   not a slot user. That is safe only because the untrusted profile starts no process and reads
   are confined by the harness's allow rules. **Invariant: an untrusted run never gets a tool
@@ -488,7 +1053,7 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   runs in a network namespace of its own (`packages/engine/src/sandbox/netns.ts`), so
   `deploy/workspace/seccomp.json` allows `unshare`/`clone` with `CLONE_NEWUSER` and `CLONE_NEWNET`
   (nothing else). Every other run-user child, and the check's own command, starts through
-  `NO_USERNS` (`packages/kernel/src/harness/proc.ts`), a seccomp filter that refuses it a user
+  `NO_USERNS` (`packages/kernel/src/harness/local/privileges.ts`), a seccomp filter that refuses it a user
   namespace (and with it `CAP_NET_ADMIN` over nf_tables); the boot self-test asserts both. This
   delta is removed when the sandbox runtime moves to Sandcrab (the `StepRuntime` seam,
   `packages/engine/src/sandbox/runtime.ts`). The egress proxy and its unix socket stay.
@@ -502,13 +1067,22 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
   seen as answered (github-autofix review m3).
 - **A question's answer can include a late comment (github-autofix review m4).** With an empty
   answerers list and a resolver who wrote no comment, a comment posted between the resolve and the
-  next poll is read as the answer (the owner chose "anyone may answer"). The fix still has to pass
-  its checks and the fix guard, and only lands on pull requests Polvo opened.
-- **Prompt injection still changes what Wren says.** It can make a review wrong or
+  next poll is read as the answer, if its writer is inside the repository (#116). The fix still
+  has to pass its checks and the fix guard, and only lands on pull requests Polvo opened.
+- **"Inside the repository" is GitHub's word** (`author_association`), given as the bot's token
+  sees the writer. A resolver is taken on GitHub's own rule for who may resolve a thread (write or
+  triage access, or the pull request's author); polvo does not ask GitHub about that account. A
+  member of the owning organisation whose membership is private reads as `CONTRIBUTOR` to a token
+  that cannot see the membership, as seen on github.com (#116): such a member's comments are left
+  out of answers they did not resolve and out of reviews, unless they are listed in "Who may
+  answer".
+- **Prompt injection still changes what Vero says.** It can make a review wrong or
   noisy. It cannot make Polvo post anything but an escaped comment review, a marked escalation,
   or a fix PR into the PR's branch.
 - **`search_web` and `ask_web`** can still send question text from a network-off standard run to
   Tavily and Perplexity. An accepted risk, documented in [web-tools.md](web-tools.md).
+- **Voice calls.** A hand-off's brief is written by a fast model and bounded by the agent's Work
+  without asking switch, not by the fence around it. See [Voice calls](#voice-calls).
 - **The agent's computer, slice 1.**
   - A Slack message queued behind a busy run loses its sender id across a restart. Started after
     the restart, it is not a computer run (fails closed).
@@ -527,6 +1101,10 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
 
 ## Verified live
 
+- **Sandcrab sandboxes, one per harness run** (2026-11-27, a real server, Claude Code, Codex,
+  Cursor and Antigravity). What a sandbox holds and refuses, the start's refusals, a server and a
+  polvo restart during a run, and the switch back to `users`:
+  [Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run).
 - **Work without asking, end to end** (2026-11-23, homelab, image `9188ee3ffa3f` and earlier `7ecd5bc35fea`). The owner turned on Work without asking on a Claude Code agent with `POLVO_COMPUTER=on`. The run got the computer (the four computer self-test lines passed), edited a file, committed, pushed `polvo/fix-tab-size-on-hover` with real `git` through the credential broker and opened pull request #15 with `gh`. With the setting off, the same request fell back to a pull request proposal, as designed.
 
 ## Not yet verified
@@ -556,6 +1134,17 @@ stays here until someone checks it, then moves out with the date and the result.
   seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
   calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
   the lower one merges, and the proposal limits.
+- **Open pull requests without asking.** Tested with the fake GitHub and with a run's scope marked
+  as working without asking (the test engines cannot pass the real gate). Not yet seen live: a
+  real Claude Code run that works without asking calling `propose_pull_request` in a folder with
+  the switch on, the pull request opening on GitHub, and the chat's note and audit rows after it.
+
+- **Voice calls against the real ElevenLabs.** The owner's real calls (2026-11-27 and 28) connected
+  and were answered, so the conversation id matched and ElevenLabs reached the voice listener with
+  the key from its secret ([what was proven](voice.md#proven-on-a-real-call)). Not yet seen on a
+  real call: an approval from a hand-off, or from an agent it handed work on to, answered on the
+  call screen; the silence replies; muting the agent's voice. The full list is in
+  [voice.md](voice.md#not-yet-tested-against-real-elevenlabs).
 
 Evidence for the first four: [the S7 and S8 spikes](research/workspace-container-spike-s7-s8.md).
 
@@ -593,8 +1182,8 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
 - **Branch names are made by the server** (`polvo/<slug>`, create-only, never forced). The agent
   picks no branch and no base, only `stack: auto|none`. CI paths are refused at propose time and
   again at push, measured against the real base.
-- **Only the owner approves.** Every write route calls `requireSpaceOwner`, and a harness cannot
-  reach the API.
+- **Only the owner approves**, unless the folder opens pull requests without asking (below).
+  Every write route calls `requireSpaceOwner`, and a harness cannot reach the API.
 - **An approval is bound to what the owner saw.** The decision carries the commit (`tipSha`) and a
   hash of the title, body and draft (`textVersion`). If the agent changed either since the card was
   drawn, the answer is `changed` and nothing is pushed. "Approve stack" carries the pair for every
@@ -619,11 +1208,57 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
 
 Accepted: a retarget after a lower pull request merges needs no new approval. It moves no code,
 and the card says it will happen. Channel-origin runs (Slack, Telegram) can still reach the tools;
-every push still needs the owner's approval.
+every push still needs the owner's approval, except in a folder that opens pull requests without
+asking, where a channel-origin run that works without asking is treated like any other.
 
 A computer run is not offered these tools (nor `github_list_prs`, `github_comment`,
 `github_label`): it pushes and opens pull requests itself with git and gh, with no approval card.
 See [The agent's computer](#the-agents-computer).
+
+### Open pull requests without asking
+
+A folder's switch (Settings › Folders, `workspaces.open_prs_unasked`, off by default). Switching it
+is the space owner's alone (403 for a member) and audited as `workspace.open_prs_unasked`.
+
+**What it removes:** the owner's click before code leaves the server for GitHub. A proposal goes
+out with no card when the folder's switch is on and the caller is either:
+
+- an agent's run that works without asking: the run's `autonomous`, set from the one gate of
+  [Work without asking](#work-without-asking-one-space-no-secrets-beside-it). An untrusted,
+  read-only or summary run, a run whose harness is on another sign-in (`ownLoginAutonomy: false`),
+  a server that cannot prove its walls, and a run of an agent whose "Work without asking" is off
+  (and whose plugin's Approvals is not Auto) never pass it, so they get the card as before. An
+  untrusted run has no proposal tools at all; or
+- the owner, with "Open a pull request" in a chat: the card is answered at once in their name.
+
+**Who started the run does not count.** The rule looks only at whether the run works without
+asking (`unaskedAllowed`: the folder's switch, then the owner or `autonomous`), not at who or what
+started it. With the switch on, a run of an agent that works without asking can open a pull request
+when it was started by a member's message, by a routine or automation, or by a channel message
+(Slack, Telegram), the same as when the owner started it. What bounds it is the same for every
+start: the pull request is from a feature branch Polvo names (`polvo/<slug>`, create-only, never
+forced) into the folder's base, never a push to the base itself; CI paths are refused; Polvo never
+merges; and the proposal limits hold (one live proposal per chat and folder, 10 per lead chat, 50
+per space). Leave the switch off on a folder whose agents members, routines or channels can start,
+unless that is what you want.
+
+**What still holds** (the host's approval is `approveLocked`, the same as the owner's, and the
+same publish): the agent holds no key; Polvo names the branch (`polvo/<slug>`, create-only, never
+forced) and picks the base; CI paths are refused at propose and at push; the range is measured
+again before the push; a stacked one waits for the one under it; title and body are cleaned,
+labelled and redacted; a merged child is refused (`merged_into_lead`); the tool still needs the
+run's lease of its copy, and the lead chat's lock holds;
+new commits on an open pull request still need the owner; nothing merges; the plain card (push
+only, an extra folder, no proposals) always asks. Unasked approvals and publishes are audited as
+`system` with `unasked: true` and who they were for, and the chat says what went out.
+
+**What bounds the number.** No rate cap was added. Today: one live proposal per chat and folder
+(`propose_pull_request` refuses a second with `exists`), 10 live per lead chat and 50 per space,
+counted with `open` ones, so at most that many open at once; and a run's own turn, time and
+spending limits. A pull request that merges or closes frees its slot, so over time a looping agent
+in a folder with this on could open one pull request after another, each after its previous one
+closed. Branch protection on GitHub, and the review queue, are where the owner sees and stops
+that.
 
 ## Orchestration: accepted risks
 
@@ -685,7 +1320,29 @@ From the office review (`docs/reviews/office-review.md`), after its fixes:
   at once can briefly exceed the slot count. An owner message sent meanwhile starts at once; if
   its run is still editing when the ask ends, the Keep answers busy instead of committing
   half-written files. Each fork leaves a session file in the harness's home, like any run. A
-  harness that cannot fork is not asked: the plain writeup from the file list is used.
+  harness that cannot fork but can resume is asked in the conversation itself, read only too,
+  under the folder's run lock, and not at all while a run holds the folder. A harness that
+  cannot resume is not asked. Either way the plain writeup from the file list is the fallback.
+- **Antigravity's writeup ask runs with edit permission, behind a folder guard.** Antigravity
+  cannot run read-only (it changes files in its folder without asking), so its adapter refuses
+  every read-only run and the engine makes no summary or hand-over ask of it. The writeup ask is
+  the one exception
+  (owner decision, 2026-11-26), and only in a chat with a checkout: it is a summary run with
+  `permission: "edit"`, so the host refuses every request agy makes in it (commands, writes
+  outside the folder, tools) without a card, whatever the Approvals setting; it has no polvo tools
+  and no network beyond the model hosts. It is made under the folder's run lock, never while a run
+  holds it. Before it the host takes the folder's state: the bytes of every tracked and untracked
+  file, ignored ones and `.polvo/` left out (ignored files are never committed or pushed, and
+  `.polvo/` holds polvo's own files and the agent's memory link), with every line-end and filter
+  conversion switched off, in a host-only store in the mirror (`polvo/guard/`). A folder holding a
+  file that state cannot take (over the size cap, another owner's, a nested repository) is not
+  asked. After the ask the state is taken again. If anything differs, the answer is thrown away,
+  the plain writeup is used, and each path the ask changed is put back from the stored bytes, as
+  the harness user, each through a new file renamed over it; files the ask did not change are
+  never rewritten, so the agent's uncommitted work stays. The folder is then compared again. When
+  the paths cannot be put back or the folder still differs, polvo stops there: the folder is left
+  as it is, the store with the files from before is kept, and a warning names it. Not covered: the
+  agent's own `.git`, ignored files, `.polvo/` and empty folders.
 - **A taken remote name moves the push (m1).** A new `polvo/*` name is pushed create-only. When
   someone made a branch of that name after the card, the push goes to the next free name
   (`-2` to `-4`, the short sha) instead, and the chat says which. The owner approved the commit

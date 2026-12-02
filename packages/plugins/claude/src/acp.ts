@@ -6,9 +6,17 @@
 // `acp-harness.ts`, the homes and the launch by `@polvo/acp`).
 //
 // Read from the adapter's 0.112.0 source, not run here: `systemPrompt` is applied on load and
-// resume too (the base resends it, byte-identical, so the cache holds), the current models are listed under their aliases and the
-// alias is what `set_config_option` echoes (so `modelValue`), and with `CLAUDE_CODE_EXECUTABLE` set
-// MCP servers go on the CLI's argv unless `mcpServersDelivery: "initialize"` (spike 2: verified).
+// resume too (the base resends it, byte-identical, so the cache holds), and with
+// `CLAUDE_CODE_EXECUTABLE` set MCP servers go on the CLI's argv unless `mcpServersDelivery:
+// "initialize"` (spike 2: verified).
+//
+// The model (probed 2026-11-30, adapter 0.112.0, CLI 2.1.332, no network): it is set once, by
+// `session/set_config_option`, which the base checks; never as `options.model`. A session started
+// without one lists `default, sonnet, fable, opus, haiku`, and setting `fable` or
+// `claude-fable-5-2` echoes `fable` (so `modelValue` sends the alias, and `sameModel` takes either
+// name). Started with `options.model: "claude-fable-5-2"`, it listed Fable under that id only,
+// with `default` current, and setting either name made a network call ("model not changed" in the
+// probe): the run failed with "did not accept the model". Sonnet, Opus and Haiku kept their aliases.
 import { join } from "node:path";
 
 import { isRecord } from "@polvo/base";
@@ -34,6 +42,7 @@ import {
 } from "./harness.js";
 import { CLAUDE_MODEL_ALIASES, CLAUDE_MODELS } from "./models.js";
 import { claudeSettings, sandboxCacheEnv, type DevSandbox } from "./settings.js";
+import { claudeStepKind } from "./step-kind.js";
 
 /** `bins` keys: the adapter's entry (the recipe id), polvo's pinned CLI, and node. */
 export const CLAUDE_ACP_BIN = "claude-acp";
@@ -87,6 +96,13 @@ export function claudeModelValue(model: string): string {
   return alias ?? model;
 }
 
+/** The full id behind an alias (`fable` → `claude-fable-5-2`); anything else as it is. */
+const claudeModelId = (model: string): string =>
+  (Object.hasOwn(CLAUDE_MODEL_ALIASES, model) ? CLAUDE_MODEL_ALIASES[model] : undefined) ?? model;
+
+/** Whether two `model` values name the same model: an alias and its full id, or equal values. */
+export const claudeSameModel = (a: string, b: string): boolean => claudeModelId(a) === claudeModelId(b);
+
 /** The CLI's tool name: `_meta.claudeCode.toolName`, else the request's `name`. */
 function toolNameOf(call: ToolCallView): string | null {
   const own = call.meta?.claudeCode;
@@ -125,7 +141,7 @@ export function claudeAcpOptions(req: RunRequest, o: ClaudeAcpProfileOptions): R
     settings: claudeSettings({ ...req, autonomy: false }, o.sandbox),
     maxTurns: Math.max(1, Math.floor(req.limits.maxTurns)),
     ...(budget !== null ? { maxBudgetUsd: budget } : {}),
-    ...(req.model ? { model: req.model } : {}),
+    // No `model`: hardening sets it through `set_config_option` and checks it (see the header).
     // O-13: an accepted option key (spike 3, read); the plugin folder itself not yet run.
     plugins: skills ? [{ type: "local", path: acpSkillsDir(req) }] : [],
   };
@@ -181,6 +197,7 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
     forbiddenModes: [...CLAUDE_ACP_FORBIDDEN_MODES],
     modelOptions: () => [],
     modelValue: claudeModelValue,
+    sameModel: claudeSameModel,
     sessionMeta: ({ req }) => ({ claudeCode: { options: claudeAcpOptions(req, o) } }),
     persona: "std",
     attachmentsLine: CLAUDE_ATTACHMENTS_LINE,
@@ -194,6 +211,11 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
     // The CLI's own tool names, so "always allow" rules made on `cli` keep matching; its inputs
     // already use the canonical keys (`command`, `file_path`, `url`, `query`, `description`).
     describe: (call) => ({ toolName: toolNameOf(call) ?? (call.kind || "tool"), input: call.rawInput ?? {} }),
+    // A row's kind by the CLI's tool name, as on `cli`; with no name, the ACP kind's.
+    stepKind: (call) => {
+      const name = toolNameOf(call);
+      return name ? claudeStepKind(name) : null;
+    },
     // Cumulative per process, from zero after a resume in a new one (spike 3, O-2): with one
     // process per run, the last value is the run's own cost; the engine adds it to the prior.
     cost: (update) => costAmount(update),

@@ -26,7 +26,7 @@ const names = async (space: SpaceRef): Promise<string[]> =>
     (r) => r.name,
   );
 
-/** Ported from dex's tenancy suite: a pooled client always leaves clean. */
+/** Ported from ref-a's tenancy suite: a pooled client always leaves clean. */
 describe.skipIf(!reachable || pgOnly)("the Postgres adapter against real Postgres", () => {
   let t: TestSpaces;
   let A: SpaceRef;

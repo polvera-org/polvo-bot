@@ -124,11 +124,16 @@ export async function fetchBase(
 /** The chat's folders that are git checkouts, the default first. */
 export async function foldersOf(space: SpaceRef, session: Session) {
   const rows = await listSessionWorkspaces(space, session.id);
-  const out: { workspaceId: string; baseSha: string }[] = [];
+  const out: { workspaceId: string; baseSha: string; branch: string | null }[] = [];
   if (session.workspaceId && session.checkoutPath && session.baseSha)
-    out.push({ workspaceId: session.workspaceId, baseSha: session.baseSha });
+    out.push({
+      workspaceId: session.workspaceId,
+      baseSha: session.baseSha,
+      branch: session.branch,
+    });
   for (const r of rows)
-    if (r.checkoutPath) out.push({ workspaceId: r.workspaceId, baseSha: r.baseSha });
+    if (r.checkoutPath)
+      out.push({ workspaceId: r.workspaceId, baseSha: r.baseSha, branch: r.branch });
   return out;
 }
 
@@ -145,9 +150,10 @@ export async function freshness(
     const workspace = await getWorkspace(space, f.workspaceId);
     if (!workspace || workspace.archivedAt || !workspace.baseBranch) continue;
     await fetchBase(c, space, rt, workspace);
+    const mirrorPath = c.spaces.paths(rt).mirror(workspace.id);
     const behind = await c.workspaces
       .behind({
-        mirrorPath: c.spaces.paths(rt).mirror(workspace.id),
+        mirrorPath,
         baseBranch: workspace.baseBranch,
         baseSha: f.baseSha,
       })
@@ -158,11 +164,26 @@ export async function freshness(
         );
         return null;
       });
+    // The other way round: what the chat's branch holds that the base does not have (kept
+    // changes, and a merge commit a sync made). Null when the mirror cannot say.
+    const ahead = f.branch
+      ? await c.workspaces
+          .divergence({ mirrorPath, from: f.branch, into: workspace.baseBranch })
+          .then((d) => d.ahead)
+          .catch((err: unknown) => {
+            c.d.log.debug(
+              { err, workspaceId: workspace.id },
+              "could not count how far a folder is ahead",
+            );
+            return null;
+          })
+      : null;
     items.push({
       workspaceId: workspace.id,
       name: workspace.name,
       baseBranch: workspace.baseBranch,
       behind,
+      ahead,
     });
   }
   return items;
@@ -202,9 +223,10 @@ export async function sync(
     throw asEngineError(err, c.redactor);
   }
   if (res.status !== "synced" && res.status !== "current") {
+    const mirrorPath = c.spaces.paths(rt).mirror(workspace.id);
     const behind = await c.workspaces
       .behind({
-        mirrorPath: c.spaces.paths(rt).mirror(workspace.id),
+        mirrorPath,
         baseBranch: workspace.baseBranch,
         baseSha: ref.baseSha,
       })

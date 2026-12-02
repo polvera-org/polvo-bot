@@ -4,14 +4,14 @@
 
 The owner, a few times in the life of a space: "which of my agents may hand work to which?" They come from
 Settings › Who can ask whom, from an agent's editor ("Who it can hand work to"), or from a link with
-`?agent=<id>`, which opens that agent at once. Most visits are one change: let Juno ask Scout, or stop it.
+`?agent=<id>`, which opens that agent at once. Most visits are one change: let Iza ask Mila, or stop it.
 
 **Primary action:** "Add a helper" (a floating button on a phone, in the bar otherwise). It opens the same sheet
 as tapping an agent, starting with "Who needs a helper?". The real gesture is the tap on an agent.
 
 ## What they see first
 
-The org diagram from the landing page (`apps/www/src/diagrams.tsx`, `OrgDiagram`), drawn from the real team and
+The org diagram from the landing page (`apps/www/src/diagrams/OrgDiagram.tsx`, `OrgDiagram`), drawn from the real team and
 printed on the page: no boxes. You sit on top as a small ink disc ("You"), with a dotted line to every agent you
 talk to in your chats. Each agent is its engine-drawn octopus (`AgentAvatar`) with its name, placed **below
 everyone who can ask it**: direction reads from position, so there are no arrowheads to squint at. Sky curves fan
@@ -23,7 +23,7 @@ Nobody drags anything into place.
 Each octopus wears what it is doing right now, when the app knows (its chat's state and whether it can work):
 working, needs you, failed, paused. The same is a word under its name, in the state's colour: sky words for
 work in motion, a lime fill for "Needs you", flame words for a failure. A helper at work for another agent says
-"for Juno", its curve is the thickest and a small ink packet travels down it (no packet under reduced motion; the
+"for Iza", its curve is the thickest and a small ink packet travels down it (no packet under reduced motion; the
 thick line stays). An agent that is not in the owner's chats says "helper only", quietly.
 
 Hover or focus an agent and its curves thicken; the agent whose sheet is open is filled (sky tint), and hover
@@ -35,17 +35,17 @@ one helper at a time, no circles, at most three hand-offs in a row.
 
 ## The one gesture
 
-Tap an agent → a sheet: its octopus, "Juno can ask Noor and Scout for help.", "No other agent asks Juno. You talk to it in your chats.", then
-"Juno can ask" (each helper with its job line and a remove button) with "Add a helper" last, then "Who can ask
-Juno" (also removable). "Add a helper" swaps the sheet's content for the picker (a sheet never opens a sheet):
+Tap an agent → a sheet: its octopus, "Iza can ask Noor and Mila for help.", "No other agent asks Iza. You talk to it in your chats.", then
+"Iza can ask" (each helper with its job line and a remove button) with "Add a helper" last, then "Who can ask
+Iza" (also removable). "Add a helper" swaps the sheet's content for the picker (a sheet never opens a sheet):
 every other agent with its avatar and job line; a tap adds (it turns selected, the octopus smiles), a second tap
 removes. What the engine would refuse is shown before anyone tries: the row is disabled and its job line is
-replaced by the reason, "Scout can already ask Juno. That would let them pass work in a circle." or "That would
+replaced by the reason, "Mila can already ask Iza. That would let them pass work in a circle." or "That would
 make a chain of four hand-offs: … Work can be handed on at most 3 times in a row, so the last one could never be
-asked." Removing a line in use is refused with "Scout is working on something Juno handed over. You can change
+asked." Removing a line in use is refused with "Mila is working on something Iza handed over. You can change
 this once it's done."
 
-Every change applies at once (optimistic, `PUT /team/edges`), says so in a toast ("Juno can now ask Scout.") with
+Every change applies at once (optimistic, `PUT /team/edges`), says so in a toast ("Iza can now ask Mila.") with
 **Undo**, and puts the picture back if the API refuses. **Accelerator:** on a wide screen with a mouse, drag from
 one agent onto another; the target lights up, and dropping is the same "add" with the same refusals.
 
@@ -53,9 +53,9 @@ one agent onto another; the target lights up, and dropping is the same "add" wit
 
 ## Starting points (the bar's "…" menu)
 
-- **Use the suggested team…** when the bundled agents (Juno, Noor, Scout…) are in the space and their catalog
+- **Use the suggested team…** when the bundled agents (Iza, Noor, Mila…) are in the space and their catalog
   lines are not all set. Also offered by a banner. The sheet shows the shape agent by agent with the catalog's
-  reason for each helper ("Juno asks Scout to find facts before planning."), marks what is already set, says how
+  reason for each helper ("The main agent asks the researcher to look something up or check a fact."), marks what is already set, says how
   many helpers it adds and that the owner's own lines stay. If it would clash with the owner's lines (a circle),
   it says so and does nothing.
 - **Clear all…** asks first (`ConfirmDialog`), keeps any line in use, and still offers Undo.
@@ -68,11 +68,11 @@ one agent onto another; the target lights up, and dropping is the same "add" wit
 | Loading                  | Skeleton rows, no spinner                                                                                      |
 | Error                    | A banner with Try again, the frame stays                                                                       |
 | No agents                | "No agents yet", one line on what this screen is for, New agent                                                |
-| One agent                | Its octopus: "Juno is on its own for now. Add another agent and Juno can hand it work…", New agent             |
+| One agent                | Its octopus: "Iza is on its own for now. Add another agent and Iza can hand it work…", New agent             |
 | Several, no lines        | Everyone on one row under you; banner "Nobody hands work to anyone yet" with Add a helper                      |
 | Suggested team available | Banner "Your ready-made agents come with a suggested team", See it                                             |
 | Helper only              | "helper only" under the name; the sheet says it is not in the chats; with no askers, that it has nothing to do |
-| In use                   | Working face, "for Juno", the thickest curve with a packet travelling down; removal refused with the reason    |
+| In use                   | Working face, "for Iza", the thickest curve with a packet travelling down; removal refused with the reason     |
 | Needs you / failed       | The octopus's face and glyph, and a word under its name: "Needs you" on lime, "Can't start" in flame           |
 | One agent on top         | It is the lead: drawn large in the middle, a straight dotted line from you                                     |
 | Many agents              | A row that does not fit wraps onto a second row of the same tier                                               |

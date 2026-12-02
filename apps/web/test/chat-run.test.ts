@@ -21,7 +21,10 @@ import {
   newRunView,
   pendingApproval,
   replayRun,
+  stoppedLine,
+  turnItems,
   workLine,
+  workRows,
   type RunView,
 } from "../src/routes/chat/run";
 import { setActiveSpaceId } from "../src/state/activeSpace";
@@ -97,7 +100,7 @@ describe("the run reducer", () => {
     expect(activityOf(run)).toBeNull();
     // Whatever was still streaming is closed with the run.
     expect(run.parts.find((p) => p.kind === "text")).toMatchObject({ done: true });
-    expect(workLine(run)).toBe("Worked 42s · 1 step");
+    expect(workLine(run)).toBe("Worked 42s");
   });
 
   it("carries what a turn needs to explain itself: the pick, the new conversation, how it ended", () => {
@@ -123,6 +126,47 @@ describe("the run reducer", () => {
     expect(run.usage).toMatchObject({ turns: 3, costMicrousd: 420_000, estimated: true });
     // No steps, so no "Worked…" line.
     expect(workLine(run)).toBeNull();
+  });
+
+  it("says a restart ended the turn, not the owner's Stop", () => {
+    const NOTICE = "The app restarted while this run was active. Files in the working folder are kept.";
+    const start = [
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      ev(2, { type: "tool.started", toolCallId: "t1", name: "Bash", origin: "harness", summary: "Running the tests" }, t(1)),
+    ];
+    const restarted = reduce([
+      ...start,
+      ev(3, { type: "notice", code: "restart", message: NOTICE }, t(9)),
+      ev(4, { type: "tool.finished", toolCallId: "t1", name: "Bash", ok: false, error: "The run ended before this call finished." }, t(9)),
+      ev(5, { type: "run.status", status: "cancelled", endReason: "shutdown" }, t(9)),
+    ]);
+    expect(isRunning(restarted)).toBe(false);
+    expect(restarted.steps).toMatchObject([{ ok: false }]);
+    expect(restarted.parts).toMatchObject([{ kind: "notice", code: "restart", message: NOTICE }]);
+    expect(workLine(restarted)).toBe("Ended by a restart after 9s");
+    expect(stoppedLine(restarted)).toBeNull();
+
+    const stopped = reduce([
+      ...start,
+      ev(3, { type: "tool.finished", toolCallId: "t1", name: "Bash", ok: false }, t(9)),
+      ev(4, { type: "run.status", status: "cancelled", endReason: "user" }, t(9)),
+    ]);
+    expect(workLine(stopped)).toBe("Stopped after 9s");
+
+    // No steps: the line under the turn says who stopped it.
+    const quiet = (endReason: string, notice: boolean) =>
+      reduce([
+        ev(1, { type: "run.status", status: "running" }, t(0)),
+        ...(notice ? [ev(2, { type: "notice", code: "restart", message: NOTICE }, t(3))] : []),
+        ev(3, { type: "run.status", status: "cancelled", endReason }, t(3)),
+      ]);
+    expect(stoppedLine(quiet("user", false))).toBe("You stopped this.");
+    expect(stoppedLine(quiet("shutdown", true))).toBeNull();
+    // A turn stored before the engine wrote the notice still says what happened.
+    expect(stoppedLine(quiet("shutdown", false))).toBe(
+      "The app restarted while this run was active.",
+    );
+    expect(stoppedLine(reduce(start))).toBeNull();
   });
 
   it("a failed run keeps the plain-words reason", () => {
@@ -166,6 +210,142 @@ describe("the run reducer", () => {
   });
 });
 
+describe("a tool call as a row", () => {
+  const started = (seq: number, body: Record<string, unknown> = {}) =>
+    ev(seq, { type: "tool.started", toolCallId: "t1", name: "Terminal", origin: "harness", summary: "Terminal", kind: "terminal", ...body }, t(seq));
+  const updated = (seq: number, body: Record<string, unknown>) =>
+    ev(seq, { type: "tool.updated", toolCallId: "t1", ...body }, t(seq));
+
+  it("fills in what a call learns late: its command, its words, its kind and its diff", () => {
+    let run = reduce([ev(1, { type: "run.status", status: "running" }, t(0)), started(2)]);
+    expect(run.steps).toMatchObject([
+      { id: "t1", kind: "terminal", input: null, summary: "Running a command", diff: null, output: null },
+    ]);
+
+    run = applyRunEvent(run, updated(3, { summary: "`pnpm test`", input: { command: "pnpm test" } }));
+    expect(run.steps).toMatchObject([
+      { id: "t1", seq: 2, name: "Terminal", kind: "terminal", input: { command: "pnpm test" }, summary: "Running the tests", ok: null },
+    ]);
+    expect(activityOf(run)).toEqual({ tone: "working", label: "Running the tests" });
+
+    // A field the update leaves out stays as it was.
+    run = applyRunEvent(run, updated(4, { kind: "other" }));
+    expect(run.steps[0]).toMatchObject({ kind: "other", input: { command: "pnpm test" } });
+    const diff = [{ path: "src/a.ts", oldText: "a\n", newText: "b\n", startLine: 3 }];
+    run = applyRunEvent(run, updated(5, { kind: "edit", input: { file_path: "src/a.ts" }, diff }));
+    expect(run.steps[0]).toMatchObject({ kind: "edit", summary: "Writing a.ts", diff });
+
+    // An update of a call nobody started changes nothing.
+    const before = run;
+    run = applyRunEvent(run, ev(6, { type: "tool.updated", toolCallId: "nope", input: { command: "ls" } }));
+    expect(run.steps).toBe(before.steps);
+    expect(run.lastSeq).toBe(6);
+  });
+
+  it("keeps a terminal call's output and exit code, and an edit's diff from its start", () => {
+    const output = { text: "24 passed\n", truncated: true, exitCode: 0 };
+    const diff = [{ path: ".env", omitted: "sensitive" }];
+    const run = reduce([
+      started(1, { input: { command: "pnpm test" } }),
+      ev(2, { type: "tool.finished", toolCallId: "t1", name: "Terminal", ok: true, output }, t(4)),
+      ev(3, { type: "tool.started", toolCallId: "t2", name: "Edit", origin: "harness", summary: "Edit .env", kind: "edit", input: { file_path: ".env" }, diff }, t(5)),
+      ev(4, { type: "tool.finished", toolCallId: "t2", name: "Edit", ok: true }, t(6)),
+    ]);
+    expect(run.steps).toMatchObject([
+      { id: "t1", output, ok: true, durationMs: 3000 },
+      { id: "t2", kind: "edit", diff, output: null, summary: "Writing .env" },
+    ]);
+  });
+
+  it("folds a request allowed without asking into the call it names", () => {
+    const NOTE = "Run a command: Scout wants to run: pnpm test";
+    const events = [
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      started(2),
+      ev(3, { type: "notice", code: "auto_approved", message: NOTE, toolCallId: "t1" }, t(2)),
+      updated(4, { input: { command: "pnpm test" } }),
+      ev(5, { type: "tool.finished", toolCallId: "t1", name: "Terminal", ok: true }, t(5)),
+      // Names a call that never started, and no step says it: a row of its own.
+      ev(6, { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: ls", toolCallId: "t9" }, t(6)),
+      ev(7, { type: "run.status", status: "succeeded" }, t(7)),
+    ];
+    const run = reduce(events);
+    expect(run.allowed).toMatchObject([{ toolCallId: "t1" }, { toolCallId: "t9" }]);
+    expect(workRows(run)).toMatchObject([
+      { id: "t1", summary: "Running the tests", allowed: NOTE },
+      { id: "r:6", kind: "terminal", summary: "Ran a command: ls", allowed: "Run a command: Scout wants to run: ls" },
+    ]);
+    expect(workLine(run)).toBe("Worked 7s");
+
+    // Live, the note can come before the call it names: it folds once the call starts.
+    const early = reduce([
+      ev(1, { type: "notice", code: "auto_approved", message: NOTE, toolCallId: "t1" }, t(0)),
+    ]);
+    expect(workRows(early)).toMatchObject([{ id: "r:1", summary: "Ran a command: pnpm test" }]);
+    expect(workRows(applyRunEvent(early, started(2)))).toMatchObject([
+      { id: "t1", allowed: NOTE },
+    ]);
+  });
+
+  it("replays a run stored before kinds exactly as before", () => {
+    const run = reduce([
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      ev(2, { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: gh auth status" }, t(1)),
+      ev(3, { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: git status --short" }, t(1)),
+      ev(4, { type: "tool.started", toolCallId: "t1", name: "Bash", origin: "harness", summary: "Bash git status --short", input: { command: "git status --short" } }, t(2)),
+      ev(5, { type: "tool.finished", toolCallId: "t1", name: "Bash", ok: true, summary: "2 files" }, t(3)),
+      ev(6, { type: "tool.started", toolCallId: "t2", name: "read_file", origin: "harness", summary: "Reading the brief", input: { path: "brief.md" } }, t(4)),
+      ev(7, { type: "tool.finished", toolCallId: "t2", name: "read_file", ok: false, error: "Not found" }, t(5)),
+      ev(8, { type: "tool.started", toolCallId: "t3", name: "page_deploy", origin: "app", summary: "Deploy page" }, t(6)),
+      ev(9, { type: "tool.finished", toolCallId: "t3", name: "page_deploy", ok: true, durationMs: 800 }, t(7)),
+      ev(10, { type: "run.status", status: "succeeded" }, t(8)),
+    ]);
+    const step = { progress: null, result: null, error: null, diff: null, output: null };
+    expect(run.steps).toEqual([
+      { ...step, id: "t1", seq: 4, name: "Bash", origin: "harness", kind: "terminal", title: "Bash git status --short", summary: "Checking what changed", input: { command: "git status --short" }, ok: true, result: "2 files", startedAt: t(2), durationMs: 1000 },
+      { ...step, id: "t2", seq: 6, name: "read_file", origin: "harness", kind: "other", title: "Reading the brief", summary: "Reading the brief", input: { path: "brief.md" }, ok: false, error: "Not found", startedAt: t(4), durationMs: 1000 },
+      { ...step, id: "t3", seq: 8, name: "page_deploy", origin: "app", kind: "app", title: "Deploy page", summary: "Deploying the page", input: null, ok: true, startedAt: t(6), durationMs: 800 },
+    ]);
+    // The text match still decides which allowed requests are rows of their own.
+    expect(workRows(run).map((s) => [s.summary, s.allowed])).toEqual([
+      ["Ran a command: gh auth status", "Run a command: Scout wants to run: gh auth status"],
+      ["Checking what changed", undefined],
+      ["Reading the brief", undefined],
+      ["Deploying the page", undefined],
+    ]);
+    expect(run.allowed.map((n) => n.toolCallId)).toEqual([null, null]);
+  });
+
+  it("puts the agent's words and its steps in the order they happened", () => {
+    const run = reduce([
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      ev(2, { type: "text.delta", messageId: "m1", text: "Let me " }, t(1)),
+      ev(3, { type: "text.delta", messageId: "m1", text: "look." }, t(1)),
+      ev(4, { type: "text.done", messageId: "m1" }, t(1)),
+      started(5, { toolCallId: "a" }),
+      ev(6, { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: gh auth status" }, t(6)),
+      ev(7, { type: "tool.finished", toolCallId: "a", name: "Terminal", ok: true }, t(7)),
+      ev(8, { type: "text.delta", messageId: "m2", text: "Found it." }, t(8)),
+      started(9, { toolCallId: "b" }),
+      ev(10, { type: "card", card: { kind: "link", title: "Docs", url: "https://example.com" } }, t(10)),
+      ev(11, { type: "text.delta", messageId: "m2", text: " Done." }, t(11)),
+    ]);
+    expect(run.parts.map((p) => [p.kind, p.seq])).toEqual([
+      ["text", 2],
+      ["text", 8],
+      ["card", 10],
+    ]);
+    expect(turnItems(run).map((i) => (i.kind === "step" ? `step:${i.step.id}` : `${i.part.kind}:${i.seq}`))).toEqual([
+      "text:2",
+      "step:a",
+      "step:r:6",
+      "text:8",
+      "step:b",
+      "card:10",
+    ]);
+  });
+});
+
 function follow(runId: string, onApproval: (approvalId: string) => void) {
   return new Promise<RunView>((resolve, reject) => {
     let view = newRunView(runId);
@@ -195,9 +375,11 @@ const PROMPTS: Record<ScriptKind, string> = {
   delegation: "Ask the stock checker what is left",
   budget: "This will be expensive",
   failure: "Make it crash",
+  restart: "Run the tests, then restart",
   compact: "Tidy up what we know",
   image: "Draw a chart of sales",
   computer: "Check it from your own computer",
+  tools: "Show me the tools",
 };
 
 describe("what streams is what replays", () => {
@@ -216,8 +398,8 @@ describe("what streams is what replays", () => {
     "%s: the live view equals the replayed history",
     async (kind) => {
       startMockServer();
-      setActiveSpaceId(SPACE.caci);
-      const threadId = threadOf(AGENT.caciShop);
+      setActiveSpaceId(SPACE.cobu);
+      const threadId = threadOf(AGENT.cobuShop);
       const sent = await sendThreadMessage(threadId, PROMPTS[kind]);
       const run = sent.run!;
       const live = await follow(run.id, (id) => void decideApproval(id, "approve"));
@@ -237,6 +419,7 @@ describe("what streams is what replays", () => {
       const expected: Partial<Record<ScriptKind, Partial<RunView>>> = {
         budget: { status: "capped", endReason: "budget" },
         failure: { status: "failed", endReason: "error" },
+        restart: { status: "cancelled", endReason: "shutdown" },
       };
       expect(live).toMatchObject(expected[kind] ?? { status: "succeeded" });
       if (kind === "steps") expect(live.steps.length).toBeGreaterThan(4);
@@ -245,7 +428,19 @@ describe("what streams is what replays", () => {
       if (kind === "page") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "page")).toBe(true);
       if (kind === "image") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "image")).toBe(true);
       if (kind === "delegation") expect(live.parts.find((p) => p.kind === "delegation")).toMatchObject({ state: "succeeded" });
+      if (kind === "restart") {
+        expect(live.parts.find((p) => p.kind === "notice")).toMatchObject({ code: "restart" });
+        expect(live.steps).toMatchObject([{ ok: false }]);
+      }
       if (kind === "compact") expect(live.parts.some((p) => p.kind === "compacted")).toBe(true);
+      if (kind === "tools") {
+        // The allowed command is folded into its call: one row per call.
+        expect(workRows(live)).toHaveLength(live.steps.length);
+        expect(workRows(live).find((s) => s.allowed)).toMatchObject({ kind: "terminal", input: { command: expect.any(String) } });
+        expect(live.steps.some((s) => s.output !== null)).toBe(true);
+        expect(live.steps.some((s) => s.diff !== null)).toBe(true);
+        expect(new Set(live.steps.map((s) => s.kind)).size).toBeGreaterThan(3);
+      }
       if (kind === "approval") expect(live.parts.find((p) => p.kind === "approval")).toMatchObject({ status: "approved" });
       if (kind === "long") expect(live.parts.filter((p) => p.kind === "text").map((p) => (p.kind === "text" ? p.text.length : 0)).reduce((a, b) => a + b, 0)).toBeGreaterThan(1500);
     },
@@ -253,8 +448,8 @@ describe("what streams is what replays", () => {
 
   it("an approval is a resource: listed while it waits, answered once", async () => {
     startMockServer();
-    setActiveSpaceId(SPACE.caci);
-    const sent = await sendThreadMessage(threadOf(AGENT.caciShop), PROMPTS.approval);
+    setActiveSpaceId(SPACE.cobu);
+    const sent = await sendThreadMessage(threadOf(AGENT.cobuShop), PROMPTS.approval);
     const done = follow(sent.run!.id, (id) => {
       void (async () => {
         const waiting = await listApprovals("pending");

@@ -16,7 +16,7 @@ import type { SpaceRuntime } from "../../core/context.js";
 import { EngineError } from "../../core/errors.js";
 import { adoptBeforeRead } from "../adopt.js";
 import { asEngineError } from "../errors.js";
-import { commitMessageOf } from "../writeup.js";
+import { commitMessageOf, folderLeftRefusal } from "../writeup.js";
 import type { SessionActionsCtx } from "./ctx.js";
 import { changed, load, need, redactedPatches, refuseOnHelper, writeupOf } from "./ctx.js";
 import type { SessionStatus } from "./types.js";
@@ -147,19 +147,17 @@ export async function commitRef(
         files.length > 0
           ? await getWorkspace(space, folder?.workspaceId ?? session.workspaceId!)
           : null;
-      message =
-        files.length > 0
-          ? commitMessageOf(
-              (
-                await writeupOf(c, space, session, ref, {
-                  kind: "commit",
-                  files,
-                  baseBranch: workspace?.baseBranch ?? null,
-                  lease: o.lease,
-                })
-              ).writeup,
-            )
-          : "chore: save changes";
+      if (files.length > 0) {
+        const { writeup } = await writeupOf(c, space, session, ref, {
+          kind: "commit",
+          files,
+          baseBranch: workspace?.baseBranch ?? null,
+          lease: o.lease,
+        });
+        // The ask changed files polvo could not put back: nothing is committed on this attempt.
+        if (writeup.folderLeft) throw folderLeftRefusal(writeup.folderLeft, "commit");
+        message = commitMessageOf(writeup);
+      } else message = "chore: save changes";
     }
     result = await c.workspaces.commit(
       ref,

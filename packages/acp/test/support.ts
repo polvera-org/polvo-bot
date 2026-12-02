@@ -1,8 +1,12 @@
 // A neutral test profile for the base, and a RunPermissions stand-in that records what it was asked.
 import { join } from "node:path";
 
-import type { HarnessModel, RunRequest } from "@polvo/kernel";
-import type { RunPermissionRequest, RunPermissionsService } from "@polvo/kernel/harness";
+import type {
+  HarnessModel,
+  RunPermissionRequest,
+  RunPermissionsService,
+  RunRequest,
+} from "@polvo/kernel";
 import { createMemoryLogger, testSpace } from "@polvo/kernel/testing";
 
 import type { AcpPluginOptions, AcpProfile, ToolCallView } from "../src/index.js";

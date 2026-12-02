@@ -7,8 +7,7 @@ import { join } from "node:path";
 
 import { createAcpHarness, type AcpAuth, type AcpPluginOptions } from "@polvo/acp";
 import { FAKE_ACP_PATH } from "@polvo/acp/testing";
-import type { Harness } from "@polvo/kernel";
-import type { RunPermissionRequest, RunPermissionsService } from "@polvo/kernel/harness";
+import type { Harness, RunPermissionRequest, RunPermissionsService } from "@polvo/kernel";
 import { createMemoryLogger, testSpace } from "@polvo/kernel/testing";
 
 import { CODEX_ADAPTER_BIN, NODE_BIN, codexProfile } from "../src/profile.js";

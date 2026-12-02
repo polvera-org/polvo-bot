@@ -357,7 +357,7 @@ Build Cache     1   0   28.14MB   0B
 ```
 
 Scripts and logs of the runs:
-`/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/s1/`
+`<scratchpad>/s1/`
 (`entrypoint.sh`, `entrypoint2.sh`, `as-polvo.sh`, `as-polvo2.sh`, `run-nnp.log`,
 `run-no-nnp.log`).
 

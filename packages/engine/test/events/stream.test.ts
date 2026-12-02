@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { defineTool } from "@polvo/kernel";
-import type { RunEvent } from "@polvo/kernel";
+import type { HarnessEvent, RunEvent } from "@polvo/kernel";
 import { assertRunLog, createFakeHarness } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import { z } from "zod";
@@ -186,6 +186,92 @@ describe.skipIf(!reachable)("the event log", () => {
     expect(JSON.stringify(run)).not.toContain(SECRET);
   });
 
+  const bash = (phase: "start" | "update" | "end", over: Record<string, unknown> = {}): FakeStep => ({
+    emit: {
+      kind: "tool",
+      callId: "t1",
+      name: "shell",
+      phase,
+      origin: "harness",
+      summary: "shell",
+      ...over,
+    } as HarnessEvent,
+  });
+
+  it("a long-running call shows its late input before it finishes (the update is not an end)", async () => {
+    // As an ACP agent sends it: the call starts with no input, the command comes in a later frame.
+    const runId = await send([
+      bash("start", { stepKind: "terminal" }),
+      bash("update", { summary: "sleep 900", input: { command: "sleep 900" } }),
+      { hang: true },
+    ]);
+    const live = collector(t, runId, 0);
+    await until(
+      () => live.events.find((e) => e.type === "tool.updated"),
+      "the update, while the call runs",
+    );
+    expect(live.events.some((e) => e.type === "tool.finished")).toBe(false);
+    await t.engine.runs.stop(t.space, runId, { userId: t.ownerId });
+    await t.done(runId);
+    await live.ended;
+    const stored = await t.events(runId);
+    assertRunLog(stored);
+    const tools = stored.filter((e) => e.type.startsWith("tool."));
+    expect(tools.map((e) => e.type)).toEqual(["tool.started", "tool.updated", "tool.finished"]);
+    expect(tools[0]).toMatchObject({ kind: "terminal" });
+    expect(tools[0]).not.toHaveProperty("input");
+    expect(tools[1]).toMatchObject({ toolCallId: "t1", summary: "sleep 900", input: { command: "sleep 900" } });
+    expect(tools[2]).toMatchObject({ ok: false });
+  });
+
+  it("a terminal call's finish keeps its output's tail, redacted, and a diff is stored on start", async () => {
+    const runId = await send([
+      bash("start", { stepKind: "terminal", input: { command: "env" } }),
+      bash("end", { ok: false, output: { text: `PATH=/bin\nKEY=${SECRET}\n`, exitCode: 1 } }),
+      {
+        emit: {
+          kind: "tool",
+          callId: "t2",
+          name: "Edit",
+          phase: "start",
+          origin: "harness",
+          summary: "Edit a.ts",
+          stepKind: "edit",
+          diff: [{ path: "a.ts", oldText: "a\nb\n", newText: "a\nc\n" }],
+        },
+      },
+      {
+        emit: {
+          kind: "tool",
+          callId: "t2",
+          name: "Edit",
+          phase: "end",
+          origin: "harness",
+          summary: "Edit a.ts",
+          ok: true,
+          output: { text: "edited" },
+        },
+      },
+      { emit: { kind: "turn", n: 1 } },
+      { emit: { kind: "result", ok: true, text: "ok", stopReason: "end_turn" } },
+    ]);
+    await t.done(runId);
+    const stored = await t.events(runId);
+    assertRunLog(stored);
+    expect(JSON.stringify(stored)).not.toContain(SECRET);
+    const finished = stored.filter((e) => e.type === "tool.finished");
+    expect(finished[0]).toMatchObject({
+      toolCallId: "t1",
+      ok: false,
+      output: { text: "PATH=/bin\nKEY=[redacted]\n", truncated: false, exitCode: 1 },
+    });
+    expect(finished[1]).not.toHaveProperty("output");
+    expect(stored.find((e) => e.type === "tool.started" && e.toolCallId === "t2")).toMatchObject({
+      kind: "edit",
+      diff: [{ path: "a.ts", oldText: "a\nb\n", newText: "a\nc\n", startLine: 1 }],
+    });
+  });
+
   it("never lets a secret in a tool result reach the model or the log", async () => {
     const runId = await send([
       { callTool: { name: "test_leaky", input: {} } },
@@ -200,7 +286,7 @@ describe.skipIf(!reachable)("the event log", () => {
     const stored = await t.events(runId);
     expect(JSON.stringify(stored)).not.toContain(SECRET);
     const started = stored.find((e) => e.type === "tool.started");
-    expect(started).toMatchObject({ name: "test_leaky", origin: "app" });
+    expect(started).toMatchObject({ name: "test_leaky", origin: "app", kind: "app" });
     expect(stored.some((e) => e.type === "tool.finished" && e.ok)).toBe(true);
   });
 });

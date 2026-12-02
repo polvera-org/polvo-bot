@@ -7,10 +7,12 @@
 # Requirements: the same POLVO_AGENT_POOL as when the backup was taken (the archive stores numeric
 # uids). Never prints secrets.
 #
-# Volume mode (--volume), for an install whose data is a named volume. Runs as you, on macOS (bash
-# 3.2) or Linux, with the settings `polvo restore` passes (POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR,
-# POLVO_DATA_VOLUME, POLVO_PG_IMAGE, POLVO_DOCKER_BIN, POLVO_COMPOSE_BIN, POLVO_BACKUP_DIR,
-# POLVO_HEALTH_URL, POLVO_COMPOSE_PROJECT) and the runtime from DOCKER_CONTEXT/DOCKER_HOST. In order:
+# Volume mode (--volume), for an install whose data is a named volume, or a host folder bound at
+# the same path (compose.sandcrab.yaml; POLVO_DATA_VOLUME is then that folder, /var/lib/polvo).
+# Runs as you, on macOS (bash 3.2) or Linux, with the settings `polvo restore` passes
+# (POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR, POLVO_DATA_VOLUME, POLVO_PG_IMAGE, POLVO_DOCKER_BIN,
+# POLVO_COMPOSE_BIN, POLVO_BACKUP_DIR, POLVO_HEALTH_URL, POLVO_COMPOSE_PROJECT) and the runtime from
+# DOCKER_CONTEXT/DOCKER_HOST. In order:
 #   1. reads the archive as untrusted input: only its known members (manifest, data.tar.gz, the
 #      database as db.dump or sqlite.tar, secrets.env), each once and each a plain file (no link,
 #      folder or device); refuses a backup of a newer polvo than this one, and one of the other
@@ -26,9 +28,10 @@
 #   4. stops workspace and test-db; Postgres: renames the live database aside to
 #      polvo_before_restore_<time> (not deleted), creates an empty `polvo` and loads the dump into
 #      it; when loading fails, the new one is dropped and the old one renamed back. SQLite: unpacks
-#      sqlite.tar into the volume's tmp/ and runs `polvo db-restore` in a one-off container of the
-#      workspace image, which checks every file, moves db/ aside to db.before-restore-<time>/ and
-#      puts the copy in its place (packages/db/src/sqlite/backup.ts);
+#      sqlite.tar into a fresh db-restore-copy.<time>.<pid>/ at the volume's top and runs
+#      `polvo db-restore` in a one-off container of the workspace image, which checks every file,
+#      moves db/ aside to db.before-restore-<time>/ and puts the copy in its place
+#      (packages/db/src/sqlite/backup.ts); the staged copy is removed after;
 #   5. empties the data volume but db/ and db.before-restore-*/, and unpacks the archive into it,
 #      keeping numeric owners;
 #   6. with secrets.env in the archive: puts those two keys, and nothing else, into polvo.env (the
@@ -69,25 +72,83 @@ SQL
   log "database restored"
 }
 
+# data_mount <volume name or absolute folder>: the `docker run` arguments, one per line, that mount
+# the data at /var/lib/polvo. A folder (the same-path layout) is mounted with --mount, which fails
+# when it is missing instead of making an empty one.
+data_mount() {
+  case $1 in
+    /*) printf '%s\n' --mount "type=bind,source=$1,target=/var/lib/polvo" ;;
+    *) printf '%s\n' -v "$1:/var/lib/polvo" ;;
+  esac
+}
+
 sha256_stdin() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 
 # The archive is untrusted input: someone may hand you a file. These print only what is safe.
 printable() { printf '%s' "$1" | tr -cd 'A-Za-z0-9._:/+= -' | cut -c1-80; }
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
-# version_ge <a> <b>: a >= b for x.y.z versions; a -suffix is ignored.
-version_ge() {
-  local a=${1%%-*} b=${2%%-*} i x y
+# A copy of polvo's and install.sh's (scripts/workspace-install.test.mjs checks they are the same).
+# version_newer <a> <b>: a is a later version than b, the way releases are ordered:
+# 1.2.10 > 1.2.9, 1.2.3 > 1.2.3-rc.2 > 1.2.3-rc.1. A leading v and +build are ignored.
+version_newer() {
+  local a=${1#v} b=${2#v} i x y pa pb
+  # [[ > ]] compares by the locale's collation; ASCII order is C's.
+  local LC_ALL=C
+  a=${a%%+*}
+  b=${b%%+*}
+  [ "$a" != "$b" ] || return 1
   for i in 1 2 3; do
-    x=$(printf '%s' "$a" | cut -d. -f"$i")
-    y=$(printf '%s' "$b" | cut -d. -f"$i")
-    ((10#$x > 10#$y)) && return 0
-    ((10#$x < 10#$y)) && return 1
+    x=$(printf '%s' "${a%%-*}" | cut -d. -f"$i")
+    y=$(printf '%s' "${b%%-*}" | cut -d. -f"$i")
+    x=${x:-0}
+    y=${y:-0}
+    case $x$y in *[!0-9]*) return 1 ;; esac
+    [ "$x" -gt "$y" ] && return 0
+    [ "$x" -lt "$y" ] && return 1
   done
-  return 0
+  pa="" pb=""
+  case $a in *-*) pa=${a#*-} ;; esac
+  case $b in *-*) pb=${b#*-} ;; esac
+  [ -n "$pa" ] || { [ -n "$pb" ] && return 0; return 1; }
+  [ -n "$pb" ] || return 1
+  # Dot by dot: numbers as numbers and below words, words in ASCII order, a longer list later.
+  while :; do
+    x=${pa%%.*}
+    y=${pb%%.*}
+    if [ "$x" != "$y" ]; then
+      case $x in
+        *[!0-9]* | "") case $y in *[!0-9]* | "") [[ $x > $y ]]; return ;; *) return 0 ;; esac ;;
+        *) case $y in *[!0-9]* | "") return 1 ;; *) [ "$x" -gt "$y" ]; return ;; esac ;;
+      esac
+    fi
+    [ "$pa" != "$x" ] || return 1
+    [ "$pb" != "$y" ] || return 0
+    pa=${pa#*.}
+    pb=${pb#*.}
+  done
 }
+# version_ge <a> <b>: a is b or later (0.1.0 >= 0.1.0-rc.10 >= 0.1.0-rc.2).
+version_ge() { ! version_newer "$2" "$1"; }
 
 # ── Volume mode ───────────────────────────────────────────────────────────────────────────
 RESTORE_WORK=""
+# docker|volume|image|folder of the staged SQLite copy in the volume while it exists; removed on
+# exit, an interrupt included.
+RESTORE_STAGE=""
+remove_stage() {
+  local d v i f m
+  local -a mnt=()
+  [[ -n $RESTORE_STAGE ]] || return 0
+  IFS='|' read -r d v i f <<<"$RESTORE_STAGE"
+  while IFS= read -r m; do mnt+=("$m"); done < <(data_mount "$v")
+  # Forget the copy only once it is gone: a removal cut short (an interrupt while its container
+  # is being created) is tried again by the exit trap.
+  if "$d" run --rm --network none --entrypoint rm "${mnt[@]}" "$i" -rf -- "$f"; then
+    RESTORE_STAGE=""
+  else
+    warn "could not remove the database copy $f from the volume $v"
+  fi
+}
 volume_restore() {
   local file=$1 force=$2 yes=$3
   local compose_file=${POLVO_COMPOSE_FILE:-} conf=${POLVO_CONFIG_DIR:-}
@@ -97,8 +158,9 @@ volume_restore() {
   local work m names listing accounts count_out rc fp_archive fp_here key_line has_secrets=0 ts
   local old_db safety="" answer ok i made made_by ignored="" k has_dump=0 has_sqlite=0
   local database=sqlite db_member=sqlite.tar backup_db stage restored previous=""
-  local -a vcompose
+  local -a vcompose mnt=()
   read -r -a vcompose <<<"${POLVO_COMPOSE_BIN:-docker compose}"
+  while IFS= read -r m; do mnt+=("$m"); done < <(data_mount "$vol")
   [[ -r $compose_file ]] || die "POLVO_COMPOSE_FILE must name the install's compose.yaml (run it as: polvo restore)"
   [[ -r $conf/polvo.env ]] || die "POLVO_CONFIG_DIR must hold polvo.env (run it as: polvo restore)"
   [[ -f $file && -r $file ]] || die "cannot read $file"
@@ -110,6 +172,12 @@ volume_restore() {
     database=postgres
     db_member=db.dump
     [[ -f $(dirname "$compose_file")/compose.postgres.yaml ]] && cfiles+=(-f "$(dirname "$compose_file")/compose.postgres.yaml")
+  fi
+  # A folder, not a volume: the same-path layout, whose binds are in compose.sandcrab.yaml (the
+  # one-off `compose run` of db-restore must see the same data as the stack).
+  if [[ $vol == /* ]]; then
+    [[ -f $(dirname "$compose_file")/compose.sandcrab.yaml ]] || die "POLVO_DATA_VOLUME is the folder $vol, but compose.sandcrab.yaml is not beside $compose_file"
+    cfiles+=(-f "$(dirname "$compose_file")/compose.sandcrab.yaml")
   fi
   compose() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" "${cfiles[@]}" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
   psql_admin() { compose exec -T db psql -U polvo -d postgres -v ON_ERROR_STOP=1 -q; }
@@ -158,7 +226,12 @@ volume_restore() {
   mkdir -p "$bdir"
   work=$(mktemp -d "$bdir/.polvo-restore.XXXXXX")
   RESTORE_WORK=$work
-  trap 'rm -rf -- "$RESTORE_WORK"' EXIT
+  # The exit handler ignores further signals so a second Ctrl-C cannot cut its cleanup short.
+  trap 'trap "" INT TERM HUP; rm -rf -- "$RESTORE_WORK"; remove_stage' EXIT
+  # An interrupt ends through the EXIT trap, which removes what this run made.
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   if [[ $has_secrets -eq 1 ]]; then
     tar -xf "$file" -C "$work" manifest "$db_member" data.tar.gz secrets.env || die "$file cannot be read"
   else
@@ -299,17 +372,29 @@ volume_restore() {
     restore_database "$work/db.dump" "$old_db" \
       "restore of the database failed; the previous database is back and the data volume untouched. Start again with: polvo start"
   else
-    # The copy goes into the volume's tmp/ (the workspace reads it there), owned by the API's user
-    # (the owner of the volume's top folder), 0700.
-    stage=/var/lib/polvo/tmp/db-restore.$ts.$$
+    # The copy goes into a fresh folder at the volume's top (the workspace reads it there), owned
+    # by the API's user (the owner of the volume's top folder). It holds password hashes and
+    # sealed credentials, so after unpacking (tar gives the folder the archive's ./ mode, 0755 in
+    # one packed by hand) it is made 0700 and nothing in it is the group's or others'. Not in
+    # tmp/: the entrypoint of db-restore's one-off container removes the volume's tmp/ before
+    # db-restore runs (#83). Removed after db-restore, done or not, and on an interrupt; were it
+    # left, step 5 empties it with the rest.
+    stage=/var/lib/polvo/db-restore-copy.$ts.$$
+    RESTORE_STAGE="$docker|$vol|$img|$stage"
     log "loading the SQLite copy"
-    "$docker" run --rm -i --network none --entrypoint sh -v "$vol:/var/lib/polvo" "$img" -c \
-      'set -e; d=$1; o=$(stat -c %u:%g /var/lib/polvo); mkdir -p /var/lib/polvo/tmp "$d"; tar --extract --file - --no-same-owner --no-same-permissions -C "$d"; chown "$o" /var/lib/polvo/tmp; chown -R "$o" "$d"; chmod 0700 /var/lib/polvo/tmp "$d"' \
-      sh "$stage" <"$work/sqlite.tar" || die "putting the database copy into the volume failed; the database and the data volume are as they were. Start again with: polvo start"
-    restored=$(workspace_cli db-restore "$stage" 2>&1) || {
+    "$docker" run --rm -i --network none --entrypoint sh "${mnt[@]}" "$img" -c \
+      'set -e; d=$1; o=$(stat -c %u:%g /var/lib/polvo); mkdir -m 0700 "$d"; tar --extract --file - --no-same-owner --no-same-permissions -C "$d"; chown -R "$o" "$d"; chmod 0700 "$d"; chmod -R go-rwx "$d"' \
+      sh "$stage" <"$work/sqlite.tar" || {
+      remove_stage
+      die "putting the database copy into the volume failed; the database and the data volume are as they were. Start again with: polvo start"
+    }
+    rc=0
+    restored=$(workspace_cli db-restore "$stage" 2>&1) || rc=$?
+    remove_stage
+    if [[ $rc -ne 0 ]]; then
       printf '%s\n' "$restored" >&2
       die "restore of the database failed (above); the database and the data volume are as they were. Start again with: polvo start"
-    }
+    fi
     printf '%s\n' "$restored"
     previous=$(printf '%s\n' "$restored" | sed -n 's/^The database as it was is in \(\/var\/lib\/polvo\/db\.before-restore-[0-9TZ]*\);.*/\1/p' | head -n 1)
   fi
@@ -317,7 +402,7 @@ volume_restore() {
   log "replacing the contents of the volume $vol"
   # db/ is the database (restored above, or none on Postgres) and db.before-restore-*/ earlier ones:
   # kept, and never taken from the archive.
-  "$docker" run --rm -i --network none --entrypoint sh -v "$vol:/var/lib/polvo" "$img" -c \
+  "$docker" run --rm -i --network none --entrypoint sh "${mnt[@]}" "$img" -c \
     'set -e; find /var/lib/polvo -mindepth 1 -maxdepth 1 ! -name db ! -name "db.before-restore-*" -exec rm -rf -- {} +; tar --extract --gzip --file - --numeric-owner --same-permissions --acls --xattrs --exclude=./db --exclude="./db.before-restore-*" -C /var/lib/polvo' \
     <"$work/data.tar.gz" || die "unpacking the data failed; the volume may be partly restored. ${safety:+The install as it was: $safety. }The database is restored; polvo is stopped."
   log "data volume restored"

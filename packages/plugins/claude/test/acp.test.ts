@@ -16,8 +16,14 @@ import {
   fakeAcpRequest,
   permissionStep,
 } from "@polvo/acp/testing";
-import type { Harness, RunHandle, RunRequest } from "@polvo/kernel";
-import { failedHandle, type RunPermissionRequest, type RunPermissionsService } from "@polvo/kernel/harness";
+import type {
+  Harness,
+  RunHandle,
+  RunPermissionRequest,
+  RunPermissionsService,
+  RunRequest,
+} from "@polvo/kernel";
+import { failedHandle } from "@polvo/kernel/harness";
 import {
   collectRun,
   createMemoryLogger,
@@ -38,6 +44,7 @@ import {
   claudeAcpProfile,
   claudeAppTool,
   claudeModelValue,
+  claudeSameModel,
   NODE_BIN,
   type ClaudeAcpProfileOptions,
 } from "../src/acp.js";
@@ -47,6 +54,7 @@ import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
 import { belowAcpMinCli, CLAUDE_ACP_MIN_CLI, CLAUDE_ACP_PIN, CLAUDE_CLI_PIN } from "../src/pin.js";
 import { createClaudePlugin } from "../src/plugin.js";
+import { claudeStepKind } from "../src/step-kind.js";
 import { fixture } from "./support.js";
 
 const TOKEN = "sk-ant-oat01-acp-conformance-secret";
@@ -103,13 +111,16 @@ function harness(over: Partial<ClaudeAcpHarnessOptions> = {}): Harness {
   });
 }
 
+/** The `model` values adapter 0.112.0 lists for a session started without one (probed 2026-11-30). */
+const ADAPTER_MODELS = ["default", "sonnet", "fable", "opus", "haiku"];
+
 function request(o: { turn?: unknown[]; request?: Partial<RunRequest>; script?: Record<string, unknown> } = {}) {
   return fakeAcpRequest({
     profile: PROFILE,
     turn: o.turn ?? FAKE_ACP_TURNS.reply,
     made,
     request: { mcp: MCP, ...o.request },
-    ...(o.script ? { script: o.script } : {}),
+    script: { models: ADAPTER_MODELS, ...o.script },
   });
 }
 
@@ -157,6 +168,9 @@ describe("the session claude-agent-acp gets", () => {
     expect(first.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe("false");
     expect(first.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKEN);
     expect(first.env.DISABLE_UPDATES).toBe("1");
+    expect(first.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
+    expect(first.env.BASH_DEFAULT_TIMEOUT_MS).toBe("600000");
+    expect(first.env.BASH_MAX_TIMEOUT_MS).toBeUndefined();
     const opened = sent(req, "session/new")[0]!;
     expect(opened.mcpServers).toEqual([
       { type: "http", name: "polvo", url: MCP.url, headers: [{ name: "Authorization", value: `Bearer ${MCP_TOKEN}` }] },
@@ -183,7 +197,46 @@ describe("the session claude-agent-acp gets", () => {
     await run(harness(), req);
     expect(sent(req, "session/set_mode")[0]).toMatchObject({ modeId: "acceptEdits" });
     expect(sent(req, "session/set_config_option")[0]).toMatchObject({ configId: "model", value: "haiku" });
-    expect(optionsSent(req)).toMatchObject({ model: "claude-haiku-5-5" });
+    expect(optionsSent(req)).not.toHaveProperty("model");
+  });
+
+  describe("Fable (the adapter would not take it back once started with its full id)", () => {
+    const fable = (script: Record<string, unknown> = {}) => request({ request: { model: "claude-fable-5-2" }, script });
+
+    it("puts no model in the session's options, sets the alias and runs", async () => {
+      const req = fable();
+      const { events } = await run(harness(), req);
+      expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      expect(optionsSent(req)).not.toHaveProperty("model");
+      expect(sent(req, "session/set_config_option")).toEqual([{ sessionId: "sess-1", configId: "model", value: "fable" }]);
+    });
+
+    it("the full id echoed for the alias sent passes", async () => {
+      const req = fable({ configEcho: { fable: "claude-fable-5-2" } });
+      const { events } = await run(harness(), req);
+      expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    });
+
+    it("a session that lists Fable under its full id only gets the full id; the alias echoed passes", async () => {
+      const req = fable({ models: ["default", "opus", "claude-fable-5-2", "sonnet", "haiku"], configEcho: { "claude-fable-5-2": "fable" } });
+      const { events } = await run(harness(), req);
+      expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      expect(sent(req, "session/set_config_option")[0]).toMatchObject({ configId: "model", value: "claude-fable-5-2" });
+    });
+
+    it("another model echoed is fatal and nothing is prompted", async () => {
+      for (const echoed of ["default", "opus"]) {
+        const req = fable({ configEcho: { fable: echoed } });
+        const { events } = await run(harness(), req);
+        expect(events.at(-1)).toEqual({
+          kind: "error",
+          message: 'Claude Code did not accept the model "fable" polvo set, so the run was not started.',
+          fatal: true,
+          retry: false,
+        });
+        expect(sent(req, "session/prompt")).toEqual([]);
+      }
+    });
   });
 
   it("a resumed session gets the options, the model again and the same system prompt; context in the prompt", async () => {
@@ -310,6 +363,23 @@ describe("the profile's small parts", () => {
     expect(claudeModelValue("sonnet")).toBe("sonnet");
   });
 
+  it("takes an alias and its full id as the same model, never two models", () => {
+    expect(claudeSameModel("fable", "claude-fable-5-2")).toBe(true);
+    expect(claudeSameModel("claude-fable-5-2", "fable")).toBe(true);
+    expect(claudeSameModel("claude-opus-4-8", "claude-opus-4-8")).toBe(true);
+    expect(claudeSameModel("opus", "claude-fable-5-2")).toBe(false);
+    expect(claudeSameModel("default", "fable")).toBe(false);
+    expect(claudeSameModel("constructor", "fable")).toBe(false);
+  });
+
+  it("claudeAcpOptions never names the model, the summary purpose included", () => {
+    for (const purpose of ["turn", "summary"] as const) {
+      const req = tempRunRequest({ model: "claude-fable-5-2", purpose });
+      made.push(req);
+      expect(claudeAcpOptions(req, PROFILE_OPTIONS)).not.toHaveProperty("model");
+    }
+  });
+
   it("knows polvo's tools by the CLI's tool name", () => {
     const call = { toolCallId: "t", title: "polvo: page_publish", kind: "other" };
     expect(claudeAppTool({ ...call, meta: { claudeCode: { toolName: "mcp__polvo__page_publish" } } })).toBe("page_publish");
@@ -319,6 +389,42 @@ describe("the profile's small parts", () => {
       toolName: "Bash",
       input: { command: "ls" },
     });
+  });
+
+  it("a call's kind is the CLI tool name's, as on cli; no name leaves it to the ACP kind", () => {
+    const call = { toolCallId: "t", title: "x", kind: "execute" };
+    const kindOf = (over: Record<string, unknown>) => PROFILE.stepKind!({ ...call, ...over });
+    expect(kindOf({ meta: { claudeCode: { toolName: "Bash" } } })).toBe("terminal");
+    expect(kindOf({ meta: { claudeCode: { toolName: "mcp__polvo__page_publish" } } })).toBe("app");
+    expect(kindOf({ name: "WebFetch" })).toBe("web");
+    expect(kindOf({ name: "ToolSearch" })).toBe("other");
+    expect(kindOf({})).toBeNull();
+  });
+
+  it("claudeStepKind: the CLI's tool names, one kind each", () => {
+    const table: [string, string][] = [
+      ["mcp__polvo__page_publish", "app"],
+      ["Bash", "terminal"],
+      ["BashOutput", "terminal"],
+      ["KillShell", "terminal"],
+      ["KillBash", "terminal"],
+      ["Edit", "edit"],
+      ["MultiEdit", "edit"],
+      ["Write", "edit"],
+      ["NotebookEdit", "edit"],
+      ["Read", "read"],
+      ["Glob", "search"],
+      ["Grep", "search"],
+      ["LS", "search"],
+      ["WebFetch", "web"],
+      ["WebSearch", "web"],
+      ["Skill", "skill"],
+      ["Task", "other"],
+      ["TodoWrite", "other"],
+      ["mcp__github__search", "other"],
+      ["constructor", "other"],
+    ];
+    for (const [name, kind] of table) expect([name, claudeStepKind(name)]).toEqual([name, kind]);
   });
 
   it("cost: the process's own running total, whatever the prior cost (one process per run)", () => {

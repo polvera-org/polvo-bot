@@ -1,4 +1,5 @@
 import type { AgentCreateInput, AgentPatch } from "@polvo/shared";
+import { DEFAULT_STYLE_ID, listStyles } from "@polvo/ui";
 
 import type { Agent } from "../../../api";
 import { lineDiff, hasChanges } from "../../../lib/diff";
@@ -31,6 +32,10 @@ export interface EditorForm {
   canLead: boolean;
   /** Work without asking: its harness skips its own permission prompts (Claude Code only). */
   autonomy: boolean;
+  /** ElevenLabs voice id for calls; "" = the Voice calls plugin's default voice. */
+  voiceId: string;
+  /** How it is drawn: a character style id (`polvo`, `dither`). `polvo` saves as null. */
+  characterStyle: string;
 }
 
 /** What a new agent may use unless the owner says otherwise: look and search, nothing that writes. */
@@ -55,6 +60,8 @@ export const blankForm = (): EditorForm => ({
   canLead: false,
   // On by default (owner's decision, 2026-11-23); the API keeps it off where it cannot be on.
   autonomy: true,
+  voiceId: "",
+  characterStyle: DEFAULT_STYLE_ID,
 });
 
 const usd = (n: number | null | undefined) => (n == null ? "" : String(n));
@@ -77,6 +84,8 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   directChat: a.directChat,
   canLead: a.canLead ?? false,
   autonomy: a.autonomy ?? false,
+  voiceId: a.voiceId ?? "",
+  characterStyle: a.characterStyle || DEFAULT_STYLE_ID,
 });
 
 /** The seed the avatar is drawn from, and the one saved. */
@@ -104,7 +113,9 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
     sameList(a.credentialIds, b.credentialIds) &&
     a.directChat === b.directChat &&
     a.canLead === b.canLead &&
-    a.autonomy === b.autonomy
+    a.autonomy === b.autonomy &&
+    a.voiceId === b.voiceId &&
+    a.characterStyle === b.characterStyle
   );
 }
 
@@ -127,7 +138,8 @@ export function autonomyBlock(
   if (program && program.autonomy !== true)
     return program.autonomyReason ?? "This harness cannot work without asking.";
   if (!server) return "This server does not say whether it allows it, so agents always ask.";
-  if (!server.available) return server.reason ?? "This server does not allow it, so agents always ask.";
+  if (!server.available)
+    return server.reason ?? "This server does not allow it, so agents always ask.";
   return null;
 }
 
@@ -190,8 +202,17 @@ function fields(f: EditorForm) {
     credentialIds: f.credentialIds,
     perRunLimitUsd: parseUsd(f.perRunLimit) ?? null,
     weeklyLimitUsd: parseUsd(f.weeklyLimit) ?? null,
+    voiceId: f.voiceId || null,
+    characterStyle: savedStyle(f.characterStyle),
+    characterLook: null,
   };
 }
+
+/** A style as saved: null for the default (`polvo`), so those agents stay as they always were. */
+const savedStyle = (id: string): string | null => (id && id !== DEFAULT_STYLE_ID ? id : null);
+
+/** A style's name, for the changes sheet. */
+export const styleName = (id: string): string => listStyles().find((s) => s.id === id)?.name ?? id;
 
 /**
  * On, the default, is left out: the API turns it on where the harness allows it and the space's
@@ -209,6 +230,8 @@ export function toPatch(base: EditorForm, f: EditorForm): AgentPatch {
   const patch: Record<string, unknown> = {};
   for (const k of Object.keys(b))
     if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = b[k];
+  // A new style starts from the seed's look: a stored look belongs to the style it was made for.
+  if ("characterStyle" in patch) patch.characterLook = null;
   return patch;
 }
 
@@ -238,6 +261,8 @@ export interface Lookups {
   harness: (id: string) => string;
   tool: (id: string) => string;
   login: (id: string) => string;
+  /** A voice's name; absent where the voices are not read (the plugin is off). */
+  voice?: (id: string) => string;
 }
 
 export interface Change {
@@ -320,6 +345,11 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
     base.canLead ? "Yes, starts helpers and merges their work" : "No",
     f.canLead ? "Yes, starts helpers and merges their work" : "No",
   );
+  add("style", "Drawn as", styleName(base.characterStyle), styleName(f.characterStyle));
+  if (base.voiceId !== f.voiceId) {
+    const voice = (id: string) => (id ? (l.voice?.(id) ?? id) : "Default voice");
+    add("voice", "Voice", voice(base.voiceId), voice(f.voiceId));
+  }
   add(
     "autonomy",
     "Works without asking",

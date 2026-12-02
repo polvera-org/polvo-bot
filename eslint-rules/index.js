@@ -5,6 +5,8 @@
 //   polvo/log-shape         static log messages; `err` holds the thrown value itself
 //   polvo/no-helper-copies  no local copy of an @polvo/base helper
 //   polvo/no-process-env    no `process.env` outside the process entry points
+//   polvo/no-spawn          nothing starts a process outside the local launcher
+//   polvo/engine-areas      the engine's areas import one way, by group (ENGINE_AREAS)
 //
 // Tests: scripts/eslint-rules.test.mjs (`pnpm test:scripts`).
 
@@ -316,6 +318,176 @@ const noProcessEnv = {
   },
 };
 
+
+// ---------- polvo/no-spawn ----------
+
+/** The module name of a string literal, or null. */
+const literalOf = (node) => (node?.type === "Literal" && typeof node.value === "string" ? node.value : null);
+
+/** `-x`: a negated first argument, a process group to `process.kill`. */
+const isNegated = (node) => node?.type === "UnaryExpression" && node.operator === "-";
+
+const noSpawn = {
+  meta: {
+    type: "problem",
+    docs: { description: "Nothing starts a process outside the local launcher: go through a Launcher (@polvo/kernel/harness)." },
+    schema: [
+      {
+        type: "object",
+        properties: {
+          modules: { type: "array", items: { type: "string" } },
+        },
+        additionalProperties: false,
+      },
+    ],
+    messages: {
+      module: "`{{ name }}` starts processes: go through a Launcher (currentLauncher() or execCapture from @polvo/kernel/harness).",
+      groupKill: "process.kill on a process group: stop it through its LaunchHandle (cancel) or Launcher.sweep.",
+    },
+  },
+  create(context) {
+    const opts = context.options[0] ?? {};
+    const modules = new Set(opts.modules ?? []);
+    const checkSource = (source, node) => {
+      const name = literalOf(source);
+      if (name !== null && modules.has(name)) context.report({ node, messageId: "module", data: { name } });
+    };
+    return {
+      ImportDeclaration(node) {
+        checkSource(node.source, node);
+      },
+      ExportNamedDeclaration(node) {
+        if (node.source) checkSource(node.source, node);
+      },
+      ExportAllDeclaration(node) {
+        checkSource(node.source, node);
+      },
+      ImportExpression(node) {
+        checkSource(node.source, node);
+      },
+      CallExpression(node) {
+        const callee = node.callee;
+        if (callee.type === "Identifier" && callee.name === "require") checkSource(node.arguments[0], node);
+        if (
+          memberName(callee) === "kill" &&
+          callee.object.type === "Identifier" &&
+          callee.object.name === "process" &&
+          isNegated(node.arguments[0])
+        )
+          context.report({ node, messageId: "groupKill" });
+      },
+    };
+  },
+};
+
+// ---------- polvo/engine-areas ----------
+
+/** The specifier of an import-like node with a literal source, or null. */
+function importSource(node) {
+  if (node.type === "TSImportType") return literalOf(node.argument?.literal ?? node.argument);
+  return literalOf(node.source);
+}
+
+/** `a/b/../c.js` to `a/c.ts`: a relative import as the file under the root it names. */
+function resolveUnder(dir, spec) {
+  const out = dir ? dir.split("/") : [];
+  for (const part of spec.split("/")) {
+    if (part === "..") {
+      if (out.length === 0) return null; // leaves the root
+      out.pop();
+    } else if (part !== "." && part !== "") out.push(part);
+  }
+  return out.join("/").replace(/\.js$/, ".ts");
+}
+
+/** The area of a path under the root: its first folder, or the file itself when it sits in the root. */
+const areaOf = (rel) => rel.split("/")[0];
+
+const engineAreas = {
+  meta: {
+    type: "problem",
+    docs: { description: "The engine's areas import one way, by group: ENGINE_AREAS in eslint.config.js." },
+    schema: [
+      {
+        type: "object",
+        properties: {
+          root: { type: "string" },
+          /** The package's own name: an import of it (or a subpath) from under `root` is refused. */
+          package: { type: "string" },
+          groups: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
+          may: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
+          alone: { type: "array", items: { type: "string" } },
+          except: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { from: { type: "string" }, to: { type: "string" }, why: { type: "string" }, until: { type: "string" } },
+              required: ["from", "to", "why"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["root", "groups"],
+        additionalProperties: false,
+      },
+    ],
+    messages: {
+      unclassified: "Area `{{ area }}` is in no group of ENGINE_AREAS (eslint.config.js): put it in one.",
+      edge: "{{ fromGroup }} area `{{ from }}` may not import {{ toGroup }} area `{{ to }}`: `{{ file }}` imports `{{ target }}` (ENGINE_AREAS in eslint.config.js).",
+      self: "`{{ file }}` imports its own package as `{{ spec }}`: import the area by its relative path.",
+    },
+  },
+  create(context) {
+    const o = context.options[0];
+    const filename = context.filename.replaceAll("\\", "/");
+    const marker = `/${o.root}/`;
+    const at = `/${filename}`.lastIndexOf(marker);
+    if (at < 0) return {};
+    const file = `/${filename}`.slice(at + marker.length);
+    const groupOf = new Map();
+    for (const [group, areas] of Object.entries(o.groups)) for (const a of areas) groupOf.set(a, group);
+    const may = o.may ?? {};
+    const alone = new Set(o.alone ?? []);
+    const except = new Set((o.except ?? []).map((e) => `${e.from} ${e.to}`));
+    const from = areaOf(file);
+    const fromGroup = groupOf.get(from);
+    const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
+
+    const check = (node) => {
+      const spec = importSource(node);
+      if (spec === null) return;
+      // Through the package's name the import would skip every check below.
+      if (o.package && (spec === o.package || spec.startsWith(`${o.package}/`)))
+        return context.report({ node, messageId: "self", data: { file, spec } });
+      if (!spec.startsWith(".")) return;
+      const target = resolveUnder(dir, spec);
+      if (target === null || target === "") return;
+      const to = areaOf(target);
+      if (to === from) return;
+      const toGroup = groupOf.get(to);
+      if (toGroup === undefined) return context.report({ node, messageId: "unclassified", data: { area: to } });
+      if (toGroup === fromGroup && !alone.has(fromGroup)) return;
+      if ((may[fromGroup] ?? []).includes(toGroup)) return;
+      if (except.has(`${file} ${target}`)) return;
+      context.report({ node, messageId: "edge", data: { fromGroup, from, toGroup, to, file, target } });
+    };
+    return {
+      Program(node) {
+        if (fromGroup === undefined) context.report({ node, messageId: "unclassified", data: { area: from } });
+      },
+      ...(fromGroup === undefined
+        ? {}
+        : {
+            ImportDeclaration: check,
+            ExportNamedDeclaration: (node) => node.source && check(node),
+            ExportAllDeclaration: check,
+            ImportExpression: check,
+            TSImportType: check,
+          }),
+    };
+  },
+};
+
 export default {
   meta: { name: "eslint-plugin-polvo" },
   rules: {
@@ -323,5 +495,7 @@ export default {
     "log-shape": logShape,
     "no-helper-copies": noHelperCopies,
     "no-process-env": noProcessEnv,
+    "no-spawn": noSpawn,
+    "engine-areas": engineAreas,
   },
 };

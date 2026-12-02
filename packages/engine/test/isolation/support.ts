@@ -36,8 +36,8 @@ const pool = IN_CONTAINER ? uidPool(process.env.POLVO_AGENT_POOL) : null;
 const untrusted = IN_CONTAINER ? uidPool(process.env.POLVO_UNTRUSTED_POOL) : null;
 if (IN_CONTAINER && (!pool || pool.last - pool.first < 1))
   throw new Error("POLVO_AGENT_POOL must hold at least two uids for the isolation suites");
-if (IN_CONTAINER && !untrusted)
-  throw new Error("POLVO_UNTRUSTED_POOL must be set for the isolation suites");
+if (IN_CONTAINER && (!untrusted || untrusted.last - untrusted.first < 2))
+  throw new Error("POLVO_UNTRUSTED_POOL must hold at least three uids for the isolation suites");
 
 const runAs = (uid: number): RunAs => ({ uid, gid: uid });
 
@@ -45,6 +45,18 @@ const runAs = (uid: number): RunAs => ({ uid, gid: uid });
 export const A = runAs(pool?.first ?? 61001);
 export const B = runAs((pool?.first ?? 61001) + 1);
 export const UNTRUSTED = runAs(untrusted?.first ?? 62001);
+/**
+ * A pool uid no other suite runs as: the launcher conformance (privilege-drop.test.ts) sweeps it,
+ * which stops every process of that uid, so it must not be one another suite file uses meanwhile.
+ */
+export const SWEPT = runAs(Math.min((pool?.first ?? 61001) + 4, pool?.last ?? 61008));
+/**
+ * A sandbox slot uid no other suite runs as, for SWEPT's reason: sandbox-network.test.ts stops
+ * every process of it, while self-test.test.ts runs its sandbox step as UNTRUSTED in another
+ * worker meanwhile (a sweep of UNTRUSTED once killed that step with SIGKILL on GitHub CI).
+ * Neither UNTRUSTED nor the slot after it, which sandbox-network.test.ts uses as a second slot.
+ */
+export const UNTRUSTED_SWEPT = runAs(Math.min((untrusted?.first ?? 62001) + 3, untrusted?.last ?? 62004));
 /** The last uid of the pool: the firewall matches the whole range, so both ends are checked. */
 export const LAST = runAs(pool?.last ?? 61008);
 /**
@@ -223,6 +235,7 @@ async function build(who: RunAs, hex: string, runId: string): Promise<SpaceFixtu
     root: p.memoryRoot,
     agentSlug: "polvo",
     gid: who.gid,
+    runAs: who,
   });
   const scratch = await workspaces.createScratch({
     path: p.scratch(randomUUID()),

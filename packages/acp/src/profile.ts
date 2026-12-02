@@ -4,13 +4,15 @@
 import type {
   HarnessBilling,
   HarnessCapabilities,
+  HarnessDiff,
   HarnessModel,
   Logger,
+  RunPermissionsService,
   RunRequest,
   SpaceRef,
+  StepKind,
   UpstreamAuth,
 } from "@polvo/kernel";
-import type { RunPermissionsService } from "@polvo/kernel/harness";
 
 /**
  * How a run signs in. Lent for the length of one call, never returned (`AcpAuthLender`).
@@ -92,7 +94,15 @@ export interface ToolCallView {
   /** A non-standard field some agents send (Antigravity). */
   name?: string;
   locations?: { path: string }[];
+  /** The first diff of the call, for the owner's card. */
   diff?: { path: string; oldText?: string; newText: string };
+  /** Every diff the call carried, across its updates: the latest text per path, for its row. */
+  diffs?: HarnessDiff[];
+  /**
+   * The path of every diff the call carried, across its updates; "" for a diff with no usable
+   * path. For the bridge's rules, which must see every file a call changes (review S1).
+   */
+  diffPaths?: string[];
 }
 
 /** What the owner reads about a JSON-RPC error, and whether a fresh attempt could help. */
@@ -140,9 +150,16 @@ export interface AcpProfile {
   /**
    * The `model` config value for a polvo model id, when the agent lists it under another value
    * (Claude: `claude-haiku-5-5` is the option `haiku`, and the agent echoes `haiku`). Default: the
-   * id itself. Hardening checks the echo against this value.
+   * id itself. When the session's `model` option lists the id itself but not this value, the id
+   * is sent instead. Hardening checks the echo against what was sent (and `sameModel`).
    */
   modelValue?(model: string): string;
+  /**
+   * True when two `model` values name the same model (Claude: `fable` and `claude-fable-5-2`), so
+   * an agent that echoes another name of the model sent still passes hardening. Never true for two
+   * different models. Absent: the echo must be the value sent.
+   */
+  sameModel?(a: string, b: string): boolean;
 
   /** session/new|load|resume `_meta`, built per run (Claude's options, Antigravity's persona). */
   sessionMeta(i: SessionInput): Record<string, unknown> | undefined;
@@ -160,6 +177,11 @@ export interface AcpProfile {
   appTool(call: ToolCallView): string | null;
   /** A stable tool name for rules and cards ("Bash", "shell", "edit"), and the card's input. */
   describe(call: ToolCallView): { toolName: string; input: Record<string, unknown> };
+  /**
+   * The kind of a call's row when the agent's own tool names say it better than the ACP `kind`
+   * (Claude: its CLI tool names), or null for the ACP kind's. Asked after `appTool`.
+   */
+  stepKind?(call: ToolCallView): StepKind | null;
 
   /** USD cost of the run so far from a `usage_update`, or null. Absent: capability cost "none". */
   cost?(update: Record<string, unknown>, req: RunRequest): number | null;

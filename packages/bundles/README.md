@@ -1,6 +1,6 @@
 # @polvo/bundles
 
-The core catalog: ready-made agents, skills and automations, as data. It is the one data-only kernel plugin (id `bundles`): a manifest and a bundle, no `enable`, nothing registered. Depends on `@polvo/kernel` only.
+The core catalog: ready-made agents, skills and automations, as data. It is the one data-only kernel plugin (id `bundles`): a manifest and a bundle, no `enable`, nothing registered. Depends on `@polvo/kernel` and `@polvo/base`.
 
 ```ts
 import { bundles, catalog, sourceHash } from "@polvo/bundles";
@@ -17,46 +17,53 @@ catalog.lead;                        // the main agent first run sets up (core/l
 
 ## The catalog
 
-Agents (9). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger. The default team is a small software factory: the main agent plans and hands out work, Noor pins down done, Bram builds, Wren reviews, Scout looks things up, and the owner merges.
+Agents (9). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger. The default team is a small software factory: the main agent plans and hands out work, Iza designs, Ayan builds, Vero reviews, Mila looks things up, and the owner merges.
+
+The names below are what a new install gets. Keys never change, and a Market update never renames an installed agent: a space set up before this roster keeps the names it has (its main agent as named at setup, Polvo by default; Juno, Bram, Wren, Quill, Scout) until the owner renames them, and any agent can be renamed in its editor.
 
 | Key | Name | Job | Skills |
 | --- | --- | --- | --- |
-| `core/lead` | Polvo | The main agent: the one you talk to; answers simple things, hands the rest to the team with `delegate`, reports back | break-down-a-request, keep-memory-tidy |
-| `core/juno` | Juno | The planner: returns an ordered plan and does not run it | break-down-a-request, keep-memory-tidy |
+| `core/lead` | Ori | The main agent and thinking partner: the one you talk to; answers simple things, hands the rest to the team with `delegate`, checks what comes back, reports back | break-down-a-request, catch-me-up, keep-memory-tidy, work-loop |
+| `core/juno` | Iza | The architect: designs how a change fits together and splits it into steps; returns a design and does not run it | system-architect, break-down-a-request, keep-memory-tidy |
 | `core/noor` | Noor | Pins down what you mean, so everyone knows when it is done | define-done, keep-memory-tidy |
-| `core/bram` | Bram | Writes and fixes code in your workspace | make-a-code-change, keep-memory-tidy |
-| `core/wren` | Wren | Checks a change and says plainly what is wrong | review-a-change, keep-memory-tidy |
-| `core/quill` | Quill | Writes posts, emails, docs and changelogs in your voice | house-voice, write-a-changelog, update-the-docs, keep-memory-tidy |
-| `core/scout` | Scout | Looks things up and answers in one page, with sources | research-brief, keep-memory-tidy |
+| `core/bram` | Ayan | Writes and fixes code in your workspace, test first | make-a-code-change, systematic-debug, keep-memory-tidy |
+| `core/wren` | Vero | Checks a change, runs it, and says plainly what is wrong | review-a-change, live-qa, keep-memory-tidy |
+| `core/quill` | Pena | Writes posts, emails, pitches, docs and changelogs in your voice | house-voice, comms-craft, write-a-changelog, update-the-docs, keep-memory-tidy |
+| `core/scout` | Mila | Looks things up, checks facts and keeps the docs true, with sources | research-brief, update-the-docs, keep-memory-tidy |
 | `core/pixel` | Pixel | Builds a small website and asks you before it goes live (tools `page_deploy`, `page_publish`, `page_list`) | build-a-page, house-voice, keep-memory-tidy |
 | `core/sweep` | Sweep | Tidies up notes, memory and loose ends, and asks before deleting | tidy-a-workspace, keep-memory-tidy |
 
-Skills (11): `core/build-a-page`, `core/house-voice`, `core/review-a-change`, `core/break-down-a-request`, `core/define-done`, `core/research-brief`, `core/write-a-changelog`, `core/keep-memory-tidy`, `core/make-a-code-change`, `core/update-the-docs`, `core/tidy-a-workspace`. `build-a-page` is the page skill from `packages/site-kit/AGENT_GUIDE.md` plus a short craft section; a test checks its commands, tool names and error codes against the guide.
+Skills (17): `core/build-a-page`, `core/house-voice`, `core/review-a-change`, `core/break-down-a-request`, `core/define-done`, `core/research-brief`, `core/write-a-changelog`, `core/keep-memory-tidy`, `core/make-a-code-change`, `core/update-the-docs`, `core/tidy-a-workspace`, `core/system-architect`, `core/systematic-debug`, `core/live-qa`, `core/catch-me-up`, `core/comms-craft`, `core/work-loop`. The engineering and writing skills carry their depth in `references/` beside SKILL.md (checklists, report shapes, examples); a test checks that each SKILL.md names every file it ships and ships every file it names. `build-a-page` is the page skill from `packages/site-kit/AGENT_GUIDE.md` plus a short craft section; a test checks its commands, tool names and error codes against the guide.
 
-Automations (4), all core node types only, all installed switched off:
+Automations (6), all core node types only, all installed switched off:
 
 | Key | Trigger | What it does when on |
 | --- | --- | --- |
 | `core/morning-summary` | weekdays 08:00 | The main agent posts what matters today to the routine's thread |
 | `core/weekly-memory-tidy` | Sundays 18:00 | The main agent tidies its own memory and posts a short report |
-| `core/friday-changelog` | Fridays 16:00 | Quill drafts the week's changelog in the thread (draft only; no file changes) |
+| `core/friday-changelog` | Fridays 16:00 | Pena (`core/quill`) drafts the week's changelog in the thread (draft only; no file changes) |
 | `core/plan-my-day` | manual | The main agent plans the rest of your day on request |
+| `core/morning-brief` | daily 08:00 | Reads `work_status`, then wakes the main agent in its own chat (`thread: "agent"`), which briefs the owner from the GitHub board and the loop's ledger. Starts nothing. Needs `github` |
+| `core/hourly-work-loop` | every hour | Reads `work_status` (06:00 to 22:00, 8 children a day, under 6 things waiting on the owner) and only on `go` wakes the main agent in its own chat, which claims the next Ready issues and starts one child each. Needs `github` |
+
+The work loop (`core/work-loop`, "Run the work loop"; the "Work loop" and "Morning brief" routines) is the main agent keeping a GitHub project board moving. The graphs stay thin: a schedule, the `work_status` read (a kernel tool under `core`), for the loop a `core.branch` on its `go`, and one `core.prompt_agent` into the main agent's own chat, where it may lead. Each of those steps sets its own `timeoutMs` (1 hour for the loop, 2 hours for the brief), because a busy chat makes the step wait its turn and the 2-minute default would give up (tested). The procedure lives in the skill, with its depth in `references/`: the `gh` commands for the board, the brief's shape, a template of the owner's `work-loop.md` settings note in shared memory, and the generic standing orders each child gets. The skill finds the board from that note, or from the repository's linked board; no board, owner or organisation is named in the content. Both routines list `needs: [github]`.
 
 There is no keyword-message automation: the only message trigger is `slack.message`, which belongs to the Slack plugin.
 
-Bram and Wren are also the GitHub plugin's fixer and reviewer: its automations name `core/bram` and `core/wren`, and installing one installs them when missing. Those runs are untrusted (no skills, tools or memory reach them), so what both need on a pull request is in their instructions, and the PR-specific rules are in the GitHub prompts.
+Ayan and Vero are also the GitHub plugin's fixer and reviewer: its automations name `core/bram` and `core/wren`, and installing one installs them when missing. Those runs are untrusted (no skills, tools or memory reach them), so what both need on a pull request is in their instructions, and the PR-specific rules are in the GitHub prompts.
 
 The routines that read the owner's priorities, and the memory tidy-up, run as the main agent (`core/lead`): it is the agent the owner talks to, so its memory holds the priorities. On install `core/lead` resolves to the space's main agent, whatever it was renamed to.
 
-Team shape (`content/team.json`): the main agent (`core/lead`) may hand work to every other bundled agent; Juno to Noor and Scout (inputs to a plan; Juno returns plans and runs none); Noor to Scout; Bram to Wren; Pixel to Quill; Quill to Scout. It is acyclic, and no chain from the main agent is longer than the 3 hops `delegate` allows (tested).
+Team shape (`content/team.json`): hub and spoke. The main agent (`core/lead`) may hand work to every other bundled agent, and no other agent hands work to anyone: the main agent routes between them (a finished change goes to the reviewer through it). The agents' instructions never name another agent, because names differ per install. It is acyclic, and no chain from the main agent is longer than the 3 hops `delegate` allows (tested).
 
-Starter picks (`content/starters.json`): Noor, Bram, Wren, Scout, each with a one-line blurb and a suggested first message about the owner's project. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. When a plugin installs core agents it needs (Bram and Wren with the GitHub plugin, when missing), the main agent gets a line to each agent that install created, unless the line would make a loop or a chain longer than 3 hops. An agent the owner adds from the Market gets no line on its own: the team screen suggests the main agent's line to it from `team.json`.
+Starter picks (`content/starters.json`): `core/juno`, `core/bram`, `core/wren`, `core/scout` (architect, builder, reviewer, researcher), each with a one-line blurb and a suggested first message about the owner's project. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. When a plugin installs core agents it needs (Ayan and Vero with the GitHub plugin, when missing), the main agent gets a line to each agent that install created, unless the line would make a loop or a chain longer than 3 hops. An agent the owner adds from the Market gets no line on its own: the team screen suggests the main agent's line to it from `team.json`.
 
 ## What lives where
 
 ```
 content/agents/<name>.md          front matter + the agent's instructions as the body
 content/skills/<slug>/SKILL.md    front matter + the skill body
+content/skills/<slug>/<files>     optional: references/, scripts/, templates beside SKILL.md
 content/automations/<slug>.json   one automation: metadata and graph
 content/team.json                 delegation lines
 content/starters.json             first-run picks
@@ -65,6 +72,17 @@ test/versions.lock.json           version and hash of every entry
 ```
 
 The loader reads `content/` once when the package loads. Nothing is generated at run time.
+
+A skill's other files ship with it as `files` (path relative to the skill folder, UTF-8 text). Install and update copy them into the space, and each run writes them beside the skill's SKILL.md, so SKILL.md can point at `references/guide.md` or `scripts/check.mjs`. Rules the loader enforces, failing the package load otherwise:
+
+- Names use only letters, digits, `.`, `-` and `_`, and do not start with `-` or `.`. Names starting with a dot (`.DS_Store`, `.gitkeep`) are left out.
+- Each entry under `content/skills/` is a real folder, not a symlink or a file.
+- No symlinks, to files or folders, wherever they point.
+- No name the image build leaves out (`.dockerignore`): `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.log`, `*.sqlite`, `*.sqlite3`, `*.tsbuildinfo`, `auth.json`, `id_rsa*` and the other key names, `coverage`, `dist`, `node_modules`, `test-results`, `playwright-report`. The image would ship the skill without them.
+- Text only: a file that is not valid UTF-8 (an image, an archive) is refused. A byte order mark is kept as it is.
+- At most 64 files, 256 KiB each and 1 MiB together (`SKILL_FILES_MAX`, `SKILL_FILE_MAX_BYTES`, `SKILL_FILES_MAX_BYTES` in `src/load.ts`).
+- Files are written without the executable bit: SKILL.md runs a script through its interpreter (`node scripts/check.mjs`, `sh scripts/run.sh`).
+- The files are part of the skill's content hash, so changing, adding or removing one needs a version bump like any other edit.
 
 Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line for cards), `pitch` (one line, why you would want it), `tags`, `needs` (plugin ids; `[]` for none). Skills add `description` (must start "Use this when"). Agents add `description` (the router sees it), `avatarSeed`, `tools`, `skills`, `directChat`, the four traits (`role`, `tone`, `autonomy`, `detail`, plus `expertise` tags) and the suggested caps `runCapMicrousd` and `weeklyCapMicrousd` (whole micro-USD). Automations add `whenOn` (plain-language account of what happens when it is on), `agents`, `skills`, `graph`.
 
@@ -80,7 +98,7 @@ Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line f
 2. Agents list only skill keys that exist; automations list the agent and skill keys they use, and every `core.prompt_agent` `agentId` must be one of the automation's `agents`.
 3. To change an existing entry, edit it and raise its `version` by one.
 4. Run `pnpm --filter @polvo/bundles lock` to refresh `test/versions.lock.json`, then `pnpm --filter @polvo/bundles test`. The tests check the bundle with `checkBundle`, automation graphs (core nodes only, one trigger, no cycle, templates point upstream, valid schedules), the team shape, starter picks, listings and the kernel's plugin conformance suite.
-5. Keep text plain: short instructions, a "When unsure:" paragraph for agents, a "Use this when" line for skills, no real company or person names, no secrets.
+5. Keep text plain: short instructions, a "When unsure:" paragraph for agents, a "Use this when" line for skills, no real company or person names, no secrets. Everything under `content/` is public and harness-neutral: no personal paths, hosts, vault or tool names of one setup, and no mechanics of one coding tool. A denylist test in `test/content.test.ts` reads every content file and fails on them; it keeps its patterns, not the docs.
 
 ## Things the installer must do (decisions)
 

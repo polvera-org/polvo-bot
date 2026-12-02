@@ -65,7 +65,7 @@ Output of `pnpm check:changed`, ANSI stripped (gh_runs.checks of the fix):
 
 # soak1 — loop after s1–s4 (2026-11-24), **invalid, re-run needed**
 
-- VPS build `2abcafb564e8`. Deploy checks passed: "Migrations applied", "Isolation self-test passed", "Agent's computer: passed", "slack socket connected", https://local.polvo.work 200.
+- VPS build `2abcafb564e8`. Deploy checks passed: "Migrations applied", "Isolation self-test passed", "Agent's computer: passed", "slack socket connected", https://app.example 200.
 - Automation "Review and fix issues · polvera-org/polvo-bot": `enabled=t`, `landFixes: same_repo`, checks `["pnpm check:changed"]`. The owner had to set it twice. After the first re-enable it read `own_prs`. See defect 5.
 - PRs into `dev`, opened 02:18:21–02:18:27 UTC:
   - **A** #38 `soak/loop-a`: `truncateText` (can return `max+1` chars) and `clampInt` (`hi - 1`), no tests. GitHub CI green.
@@ -118,7 +118,7 @@ The PAT has Actions:read and Commit statuses:read. Defects 2 and 3 are fixed. Sa
 
 # soak1 (re-run): build `26d3eff43e8a` (2026-11-24), **fail**
 
-- Deploy at 03:09:41 UTC, rollback not needed. https://local.polvo.work 200. Logs show "Migrations applied", "Isolation self-test passed", "Agent's computer: passed", "slack socket connected". `POLVO_SANDBOX_CONCURRENCY=1`, workspace memory limit 5 GiB.
+- Deploy at 03:09:41 UTC, rollback not needed. https://app.example 200. Logs show "Migrations applied", "Isolation self-test passed", "Agent's computer: passed", "slack socket connected". `POLVO_SANDBOX_CONCURRENCY=1`, workspace memory limit 5 GiB.
 - Preconditions: automation `3c22a663…` had `enabled=t`, and `landFixes=same_repo` in `source_params` and in all 4 graph nodes. It stayed that way at every 2-minute snapshot from 03:10 to 04:42 (soak1 defect 5 did not come back). Answerers are now `[nicolasleao]`.
 - **CI is readable now.** `ci_state` went `pending` → `green` (#41, #43) / `red` (#42). Nothing was `unknown` at any point (soak1 defect 1 fixed).
 - PRs into `dev`, opened 03:10:04: **A** #41 `soak/loop-a2` (`truncateText` returns max+1 chars, `clampInt` uses `hi - 1`, no tests), **B** #42 `soak/loop-b2` (`backoffDelay` returns a string from a `number` function (TS2322), and its exponent is off by one), **C** #43 `soak/loop-c2` (based on `b631792`, edits the github `plugin.ts` `hosts:` line that dev has changed since → conflict).

@@ -19,14 +19,17 @@ import { GITHUB_SCENARIOS } from "../src/mock/fixtures/github";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { GITHUB_DEMO_STATES } from "../src/routes/settings/GithubSettings";
 import {
-  ANYONE_MAY_ANSWER,
+  INSIDERS_ANSWER,
   NEEDS_CHECKS,
+  PRIVATE_MEMBERS,
   approvalHref,
   autoFixBlocked,
   checkLimit,
   filterRepos,
   findingsText,
   fixModesBlocked,
+  LOOP_WAITS,
+  loopWaits,
   parseChecks,
   parseLogins,
   runFace,
@@ -68,6 +71,7 @@ const connection = (over: Partial<GithubConnectionDto>): GithubConnectionDto => 
   tokenKind: "fine_grained",
   scopes: [],
   missing: [],
+  loopMissing: [],
   expiresAt: null,
   tokenPageUrl: "https://github.com/settings/personal-access-tokens/new",
   checkedAt: null,
@@ -110,6 +114,18 @@ describe("github settings: the rules and the words", () => {
     expect(tokenState(connection({ status: "missing" })).tone).toBe("quiet");
     expect(tokenWorks(connection({ status: "expiring" }))).toBe(true);
     expect(tokenWorks(connection({ status: "expired" }))).toBe(false);
+  });
+
+  it("says the review loop waits only while Actions: Read is known to be missing; the token still counts as connected", () => {
+    const held = connection({ loopMissing: [{ permission: "actions", access: "read" }] });
+    expect(loopWaits(held)).toBe(
+      "The review loop is waiting: polvo can't see whether CI ran until the token has Actions: Read.",
+    );
+    expect(tokenState(held)).toEqual({ tone: "done", label: "Connected" });
+    expect(tokenWorks(held)).toBe(true);
+    // Never probed, or there: nothing is said.
+    expect(loopWaits(connection({}))).toBeNull();
+    expect(loopWaits(connection({ scopes: [{ permission: "actions", access: "unknown" }] }))).toBeNull();
   });
 
   it("keeps Auto fix off until Auto review is on and the bot can push", () => {
@@ -280,7 +296,7 @@ describe("github settings: the mock speaks the contract", () => {
 
   it("asks for the plugin to be switched on first", async () => {
     const { server } = renderApp("/", polvera);
-    expect((await api(server, "/overview", {}, SPACE.caci)).status).toBe(409);
+    expect((await api(server, "/overview", {}, SPACE.cobu)).status).toBe(409);
   });
 });
 
@@ -359,12 +375,15 @@ describe("github settings: the screen", () => {
     await user.click(await screen.findByRole("option", { name: "Polvo sandbox" }));
     expect(await within(bot).findByText(/polvo runs your checks in its own sandbox/)).toBeInTheDocument();
 
-    // Empty answerers: anyone, said plainly, with the stricter option named.
+    // Empty answerers: the repository's people, said plainly, with the stricter option named, and
+    // what to do for a member GitHub does not show as one (#116).
     const who = await within(bot).findByRole("textbox", { name: new RegExp(`^Who may answer for ${BOT}`) });
-    expect(within(bot).getByText(ANYONE_MAY_ANSWER)).toBeInTheDocument();
+    expect(within(bot).getByText(INSIDERS_ANSWER)).toBeInTheDocument();
     expect(within(bot).getByText(/For a stricter rule, list the GitHub accounts/)).toBeInTheDocument();
+    expect(within(bot).getByText(PRIVATE_MEMBERS)).toBeInTheDocument();
+    expect(PRIVATE_MEMBERS).toMatch(/membership is private/);
     await user.type(who, "nobody-x");
-    expect(within(bot).queryByText(ANYONE_MAY_ANSWER)).toBeNull();
+    expect(within(bot).queryByText(INSIDERS_ANSWER)).toBeNull();
     await user.click(within(bot).getByRole("button", { name: "Save" }));
     expect(await within(bot).findByText(/GitHub has no user called nobody-x/)).toBeInTheDocument();
     await user.clear(who);
@@ -436,6 +455,24 @@ describe("github settings: the screen", () => {
     expect(screen.getByLabelText("Bot account token")).toBeInTheDocument();
   });
 
+  it("says the review loop waits for Actions: Read, on a token that is still connected, with no face", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    await screen.findByText("polvo-bot");
+    // A token with the permission says nothing about the loop.
+    expect(screen.queryByText(LOOP_WAITS)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Demo states" }));
+    await user.click(screen.getByRole("button", { name: "Review loop waits for Actions: Read" }));
+    const line = await screen.findByText(LOOP_WAITS);
+    const row = line.closest(".gh-conn") as HTMLElement;
+    expect(within(row).getByText("Connected")).toBeInTheDocument();
+    expect(within(row).queryByText("Missing a permission")).toBeNull();
+    expect(within(row).getByText("On GitHub, give the token Actions: Read, then check again.")).toBeInTheDocument();
+    expect(faces(row)).toHaveLength(0);
+    // The token works: the repositories stay.
+    expect(await repoGroup(BOT)).toBeInTheDocument();
+  });
+
   it("disconnects after asking, with no face on the question", async () => {
     const user = userEvent.setup();
     renderApp("/settings/github", polvera);
@@ -483,7 +520,7 @@ describe("github settings: the screen", () => {
   });
 
   it("asks to switch the plugin on where it is off", async () => {
-    renderApp("/settings/github", { spaceId: SPACE.caci });
+    renderApp("/settings/github", { spaceId: SPACE.cobu });
     expect(await screen.findByText("The GitHub plugin is switched off")).toBeInTheDocument();
   });
 });

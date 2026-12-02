@@ -13,7 +13,8 @@ import { EngineError } from "../core/errors.js";
 import { Tasks } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
 import type { EngineExtension } from "../extension/index.js";
-import { createProposalExtension } from "../proposals/tools.js";
+import { createProposalExtension } from "../proposals/extension.js";
+import type { Proposals } from "../proposals/service.js";
 import { createProposalWatcher } from "../proposals/watch.js";
 import { leadGuide } from "./guide.js";
 import { listenMerge, mergeApproved, ownerMerge } from "./merge.js";
@@ -34,10 +35,16 @@ import {
 import type { Ctx, OrchestrationConfig, Reports } from "./service.js";
 import { spawnTools } from "./tools.js";
 import { listViews, viewOf } from "./views.js";
+import { workStatusTool } from "./work-status.js";
 import type { ChildView } from "./views.js";
 
 export interface Orchestration {
   extension: EngineExtension;
+  /**
+   * Pull request proposals (pr-proposals design 2.3): made with the `proposals` extension this
+   * registers. The API's proposal and review routes call it.
+   */
+  proposals: Proposals;
   /** The lead chat's open children and its ten most recently closed ones, oldest first. */
   children(space: SpaceRef, leadThreadId: string): Promise<ChildView[]>;
   child(space: SpaceRef, childId: string): Promise<ChildView | null>;
@@ -73,16 +80,21 @@ export function createOrchestration(
   config: Partial<OrchestrationConfig> = {},
 ): Orchestration {
   const { deps, spaces, workdirs, actions } = engine.internals;
+  const leadLocks = new KeyedMutex();
+  // The agents' pull request tools (pr-proposals design 2.6), under the same lead-chat lock, and
+  // the owner's cards: the `proposals` extension and the service it makes.
+  const proposals = createProposalExtension(engine, { leadLocks });
   const ctx: Ctx = {
     engine,
     deps,
     spaces,
     workdirs,
     actions,
+    proposals: proposals.proposals,
     workspaces: deps.workspaces,
     config: { ...DEFAULT_ORCHESTRATION_CONFIG, ...config },
     log: deps.log.child({ area: "orchestration" }),
-    leadLocks: new KeyedMutex(),
+    leadLocks,
     eventLocks: new KeyedMutex(),
     flushLocks: new KeyedMutex(),
     tasks: new Tasks(),
@@ -92,11 +104,10 @@ export function createOrchestration(
   };
   ctx.reports = createReports(ctx);
   const handles = [...listen(ctx), ...listenMerge(ctx)];
-  // The agents' pull request tools (pr-proposals design 2.6), under the same lead-chat lock.
-  engine.extend(createProposalExtension(engine, { leadLocks: ctx.leadLocks }));
+  engine.extend(proposals.extension);
   // Their pull requests on GitHub, read about once a minute (merged, closed, retargeted).
   const watcher = createProposalWatcher({
-    proposals: actions.proposals,
+    proposals: ctx.proposals,
     workspaces: deps.workspaces,
     credentials: deps.credentials,
     redactor: deps.redactor,
@@ -107,7 +118,7 @@ export function createOrchestration(
 
   const extension: EngineExtension = {
     name: "orchestration",
-    hostTools: [...spawnTools(ctx), ...mergeTools(ctx)],
+    hostTools: [...spawnTools(ctx), ...mergeTools(ctx), workStatusTool()],
     recoverSpace: (space) => recoverSpace(ctx, space),
     spaceOpened: (space) => spaceOpened(ctx, space),
     // Design 11.7: a child's runs are background work, with the lead's limits on tools, also
@@ -141,6 +152,7 @@ export function createOrchestration(
 
   return {
     extension,
+    proposals: ctx.proposals,
     children: (space, leadThreadId) => listViews(ctx, space, leadThreadId),
     async child(space, childId) {
       const child = await getChild(space, childId);
@@ -180,6 +192,7 @@ export function createOrchestration(
       void watcher.stop();
       for (const h of handles) void h.dispose();
       ctx.reports.dispose();
+      proposals.dispose();
     },
   };
 }
@@ -199,3 +212,15 @@ export { childrenInput, messageChildInput, spawnInput, stopChildInput } from "./
 export type { MessageChildInput, SpawnInput, StopChildInput } from "./tools.js";
 export { batchKey } from "./reports.js";
 export { leadGuide } from "./guide.js";
+export {
+  WORK_STATUS_TOOL,
+  decideWorkStatus,
+  inHours,
+  localClock,
+  readWorkStatus,
+  workStatusHost,
+  workStatusInput,
+  workStatusKernelTool,
+  workStatusOutput,
+} from "./work-status.js";
+export type { WorkStatus, WorkStatusInput } from "./work-status.js";

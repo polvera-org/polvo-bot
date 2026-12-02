@@ -184,6 +184,7 @@ async function startNode(
     type,
     config: prepared.config,
     attempt,
+    startedAt: p.at,
     policy,
     pluginId: pluginOf(p.core, p.space, node),
   });

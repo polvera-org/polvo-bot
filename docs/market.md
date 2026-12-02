@@ -4,6 +4,27 @@ The Market lists the ready-made agents, skills and automations from the catalog
 ([packages/bundles](../packages/bundles/README.md)), plus the bundles of plugins you have switched
 on. Adding one installs it into the current space; automations are installed switched off.
 
+## Ready-made routines that need a plugin
+
+Most catalog routines need nothing but the agent they ask. Two need the GitHub plugin, and the
+Market says so on their page:
+
+- **Work loop** (`core/hourly-work-loop`): every hour from 06:00 to 22:00 in the space's time
+  zone, it reads `work_status` and, only when it says go, wakes the main agent in its own chat.
+  The main agent follows the "Run the work loop" skill: it reads the GitHub project board with
+  `gh`, tends stuck children, moves the next Ready issues to In progress and starts one child per
+  issue, readies two Backlog issues a day, and keeps a daily ledger in shared memory. Children
+  open pull requests; you merge.
+- **Morning brief** (`core/morning-brief`): every day at 08:00 it wakes the main agent in its own
+  chat, even with work in flight, and the main agent briefs you from the board and the ledger. It
+  starts nothing. Morning summary stays the plain note that needs no GitHub.
+
+Both are added switched off, with the main agent and the "Run the work loop" skill. Before you
+switch them on: the GitHub plugin on, the main agent with Can lead on and running on its computer
+([github.md](github.md#the-agents-computer-real-git-and-gh)), a token that can read and move the
+board's items, and a note `work-loop.md` in shared memory naming the board, the folders in scope
+and your goals. The skill ships a template of that note.
+
 ## When a newer version is out
 
 Each catalog entry has a version. When the catalog has a higher version than the one you installed,
@@ -20,9 +41,9 @@ update is offered cleanly.
 
 ## Work without asking on a bundled agent
 
-A core agent you chat with (Polvo, Juno, Quill, Scout, Pixel and the rest of the core catalog) is
+A core agent you chat with (Ori, Iza, Pena, Mila, Pixel and the rest of the core catalog, by their names on a new install) is
 added with **Work without asking** on. An agent from a plugin's bundle is added with it off.
-GitHub's reviews run as Wren and its fixes as Bram, core agents the plugin installs when they are
+GitHub's reviews run as Vero (`core/wren`) and its fixes as Ayan (`core/bram`), core agents the plugin installs when they are
 missing; their GitHub runs are untrusted and never work without asking, whatever the switch says. The setting is written only when the agent is first added: an
 update never changes it, so an agent you turned off stays off. Agents already in a space are not
 changed. Whether a run really works without asking is decided per run; see

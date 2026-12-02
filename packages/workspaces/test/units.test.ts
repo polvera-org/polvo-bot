@@ -1,12 +1,24 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { dropPrivileges } from "@polvo/kernel/harness";
+import { createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
-  SETPRIV_BIN,
   CheckoutLocks,
   KeyedMutex,
   assertPushable,
@@ -18,7 +30,6 @@ import {
   isSensitivePath,
   makeSlug,
   parseGithubRemote,
-  privilegedCommand,
   pushFailureDetail,
   pushFailureHint,
   pushRefspec,
@@ -26,7 +37,7 @@ import {
   sniffImage,
   stripUserInfo,
 } from "../src/index.js";
-import { uploadPackFor } from "../src/proc.js";
+import { SAFE_PATH, assertRunAs, git, hostGit, uploadPackFor } from "../src/proc.js";
 import { makeFixture, newCheckout, sh, type Fixture } from "./helpers.js";
 
 const PNG = Buffer.concat([
@@ -42,21 +53,11 @@ const WEBP = Buffer.concat([
 ]);
 
 describe("pure helpers", () => {
-  test("privilege drop is the kernel's dropPrivileges, whose flags its own test asserts", () => {
-    const runAs = { uid: 1001, gid: 2001 };
-    expect(privilegedCommand("git", ["status"], null)).toEqual({ bin: "git", args: ["status"] });
-    expect(privilegedCommand("git", ["status"], runAs)).toEqual(
-      dropPrivileges("git", ["status"], runAs),
-    );
-    expect(privilegedCommand("git", ["status"], runAs).bin).toBe(SETPRIV_BIN);
-    expect(privilegedCommand("git", ["status"], runAs, "/fake/setpriv")).toEqual(
-      dropPrivileges("git", ["status"], runAs, "/fake/setpriv"),
-    );
-    expect(privilegedCommand("unshare", [], runAs, SETPRIV_BIN, { allowUserNamespace: true })).toEqual(
-      dropPrivileges("unshare", [], runAs, SETPRIV_BIN, { allowUserNamespace: true }),
-    );
-    expect(() => privilegedCommand("git", [], { uid: -1, gid: 0 })).toThrow();
-    expect(() => privilegedCommand("git", [], { uid: 1.5, gid: 0 })).toThrow();
+  test("a run user is refused before anything starts unless both ids are non-negative integers", () => {
+    expect(() => assertRunAs({ uid: 1001, gid: 2001 })).not.toThrow();
+    expect(() => assertRunAs(null)).not.toThrow();
+    expect(() => assertRunAs({ uid: -1, gid: 0 })).toThrow(/invalid runAs/);
+    expect(() => assertRunAs({ uid: 1.5, gid: 0 })).toThrow(/invalid runAs/);
   });
 
   test("git env is built from scratch with hooks, fsmonitor and protocols off", () => {
@@ -339,6 +340,97 @@ describe("memory and attachments", () => {
     });
   });
 
+  test("the space's shared folder sits beside the agents', is linked in, and is committed", async () => {
+    const root = path.join(f.data, "memory", "space2");
+    const { dir, knowledgeDir } = await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    expect(knowledgeDir).toBe(path.join(root, "_shared"));
+    expect(statSync(knowledgeDir).isDirectory()).toBe(true);
+    // a second agent of the space gets the same shared folder
+    expect((await f.ws.ensureMemory({ root, agentSlug: "kepler", gid: null })).knowledgeDir).toBe(
+      knowledgeDir,
+    );
+    const c = await newCheckout(f, { memory: { agentSlug: "ada", dir, knowledgeDir } });
+    const link = path.join(c.checkoutPath, ".polvo", "memory", "_shared");
+    expect(readlinkSync(link)).toBe(knowledgeDir);
+    writeFileSync(path.join(link, "INDEX.md"), "- deploy.md: how the box is deployed\n");
+    writeFileSync(path.join(dir, "MEMORY.md"), "# Memory\n");
+    const one = await f.ws.commitMemory({ root, message: "run 1" });
+    expect(one.files.sort()).toEqual(["_shared/INDEX.md", "ada/MEMORY.md"]);
+    // without a shared folder given, none is linked
+    const scratch = path.join(f.data, "scratch", "space2", "chat1");
+    await f.ws.createScratch({ path: scratch, gid: null, memory: { agentSlug: "ada", dir } });
+    expect(existsSync(path.join(scratch, ".polvo", "memory", "_shared"))).toBe(false);
+    await f.ws.linkMemory({ path: scratch, agentSlug: "ada", memoryDir: dir, knowledgeDir, runAs: null });
+    expect(readlinkSync(path.join(scratch, ".polvo", "memory", "_shared"))).toBe(knowledgeDir);
+  });
+
+  test("an agent's folder always has a MEMORY.md: an empty seed that no commit takes on its own", async () => {
+    const root = path.join(f.data, "memory", "space4");
+    const { dir, knowledgeDir } = await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    const hub = path.join(dir, "MEMORY.md");
+    expect(readFileSync(hub, "utf8")).toBe("");
+    // The shared folder gets no INDEX.md.
+    expect(existsSync(path.join(knowledgeDir, "INDEX.md"))).toBe(false);
+    // Nothing but the seed: no commit, whole root or the run's folders.
+    expect(await f.ws.commitMemory({ root, folders: ["ada", "_shared"] })).toMatchObject({ sha: null, files: [] });
+    expect(await f.ws.commitMemory({ root })).toMatchObject({ sha: null, files: [] });
+    // Another file is committed, the empty seed still is not.
+    writeFileSync(path.join(dir, "notes.md"), "- tabs\n");
+    expect((await f.ws.commitMemory({ root, folders: ["ada"] })).files).toEqual(["ada/notes.md"]);
+    // Once written, it is committed; emptied later, that is a change too.
+    writeFileSync(hub, "# Memory\n");
+    expect((await f.ws.commitMemory({ root, folders: ["ada"] })).files).toEqual(["ada/MEMORY.md"]);
+    writeFileSync(hub, "");
+    expect((await f.ws.commitMemory({ root, folders: ["ada"] })).files).toEqual(["ada/MEMORY.md"]);
+    // Never overwritten, and a link in its place is left as it is, never followed.
+    writeFileSync(hub, "# Memory\n- mine\n");
+    await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    expect(readFileSync(hub, "utf8")).toBe("# Memory\n- mine\n");
+    const kepler = (await f.ws.ensureMemory({ root, agentSlug: "kepler", gid: null })).dir;
+    rmSync(path.join(kepler, "MEMORY.md"));
+    const target = path.join(f.tmp, "seed-target.md");
+    symlinkSync(target, path.join(kepler, "MEMORY.md"));
+    await f.ws.ensureMemory({ root, agentSlug: "kepler", gid: null });
+    expect(lstatSync(path.join(kepler, "MEMORY.md")).isSymbolicLink()).toBe(true);
+    expect(existsSync(target)).toBe(false);
+  });
+
+  // root writes into a 0555 folder anyway.
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a seed that cannot be written is logged, and ensureMemory still resolves",
+    async () => {
+      const log = createMemoryLogger();
+      const g = makeFixture({ ws: { log } });
+      try {
+        const root = path.join(g.data, "memory", "space5");
+        const { dir } = await g.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+        rmSync(path.join(dir, "MEMORY.md"));
+        chmodSync(dir, 0o555);
+        try {
+          await expect(g.ws.ensureMemory({ root, agentSlug: "ada", gid: null })).resolves.toMatchObject({ dir });
+          expect(existsSync(path.join(dir, "MEMORY.md"))).toBe(false);
+          const line = log.entries.find((e) => e.msg === "could not seed MEMORY.md; the run goes on");
+          expect(line).toMatchObject({ level: "warn", data: { dir } });
+          expect(line?.data.err).toBeInstanceOf(Error);
+        } finally {
+          chmodSync(dir, 0o755);
+        }
+      } finally {
+        g.cleanup();
+      }
+    },
+  );
+
+  test("a link in place of the shared folder is refused", async () => {
+    const root = path.join(f.data, "memory", "space3");
+    await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    rmSync(path.join(root, "_shared"), { recursive: true });
+    symlinkSync(f.data, path.join(root, "_shared"));
+    await expect(f.ws.ensureMemory({ root, agentSlug: "ada", gid: null })).rejects.toMatchObject({
+      code: "confinement",
+    });
+  });
+
   test("relinking memory into a carried checkout or scratch folder", async () => {
     const root = path.join(f.data, "memory", "space1");
     const { dir } = await f.ws.ensureMemory({ root, agentSlug: "nova", gid: null });
@@ -453,5 +545,61 @@ describe("credentials", () => {
         () => Promise.resolve(),
       ),
     ).rejects.toMatchObject({ code: "config" });
+  });
+});
+
+/** True while `pid` runs. A zombie waiting for its parent counts as gone (Linux reads its state). */
+function running(pid: number): boolean {
+  if (existsSync("/proc/self/stat")) {
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch {
+      // ignore: no such process
+      return false;
+    }
+    return stat.charAt(stat.lastIndexOf(")") + 2) !== "Z";
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    // ignore: no such process
+    return false;
+  }
+}
+
+describe("processes", () => {
+  test.skipIf(process.platform === "win32")(
+    "a git child that leaves a background process has it killed at exit (its whole group)",
+    async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), "polvo-group-"));
+      try {
+        const pidFile = path.join(dir, "pid");
+        // A shell alias: git starts sh, which leaves `sleep` running and exits at once.
+        const alias = `alias.linger=!sleep 30 >/dev/null 2>&1 & echo $! > '${pidFile}'`;
+        const r = await git(["-c", alias, "linger"], { cwd: dir });
+        expect(r.code).toBe(0);
+        const pid = Number(readFileSync(pidFile, "utf8").trim());
+        expect(pid).toBeGreaterThan(0);
+        const until = Date.now() + 2000;
+        while (running(pid) && Date.now() < until) await new Promise((res) => setTimeout(res, 20));
+        expect(running(pid)).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("hostGit finds git on the host's PATH even when that PATH reaches into HOME", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "polvo-home-"));
+    try {
+      mkdirSync(path.join(home, "bin"));
+      // The launcher refuses a bare program name here (it could be one a run planted in HOME).
+      const r = await hostGit(home, ["--version"], { home, path: `${home}/bin:${SAFE_PATH}` });
+      expect(r.stdout).toMatch(/^git version /);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

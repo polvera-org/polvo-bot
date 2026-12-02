@@ -34,14 +34,14 @@ describe("danger zone: what the dialog lists", () => {
 describe("danger zone: the mock speaks the delete contract", () => {
   it("refuses a phrase that does not match, deletes on the exact one", async () => {
     const server = startMockServer();
-    const wrong = await del(server, `/spaces/${SPACE.caci}`, { confirm: "sudo delete caci", password: "x" });
+    const wrong = await del(server, `/spaces/${SPACE.cobu}`, { confirm: "sudo delete cobu", password: "x" });
     expect(wrong.status).toBe(400);
     expect(await wrong.json()).toMatchObject({ error: { code: "validation_error", details: { reason: "phrase" } } });
-    const ok = await del(server, `/spaces/${SPACE.caci}`, { confirm: " sudo delete CACI ", password: "x" });
+    const ok = await del(server, `/spaces/${SPACE.cobu}`, { confirm: " sudo delete COBU ", password: "x" });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ leftovers: [] });
     const spaces = (await (await server.fetch("/api/spaces")).json()) as { items: { id: string }[] };
-    expect(spaces.items.map((s) => s.id)).not.toContain(SPACE.caci);
+    expect(spaces.items.map((s) => s.id)).not.toContain(SPACE.cobu);
   });
 
   it("deleting the account puts the install back to first-run setup", async () => {
@@ -108,8 +108,8 @@ describe("danger zone: the screens", () => {
     const user = userEvent.setup();
     const { server } = renderApp("/settings/about", polvera);
     for (const [id, name] of [
-      [SPACE.caci, "CACI"],
-      [SPACE.muse, "Muse"],
+      [SPACE.cobu, "COBU"],
+      [SPACE.mavu, "Mavu"],
     ] as const)
       expect((await del(server, `/spaces/${id}`, { confirm: `sudo delete ${name}`, password: "x" })).status).toBe(200);
     await user.click(await screen.findByRole("button", { name: /Delete this space/ }));

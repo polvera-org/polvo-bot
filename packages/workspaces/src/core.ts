@@ -21,6 +21,7 @@ import type { Logger } from "@polvo/kernel";
 
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex } from "./locks.js";
+import { SHARED_DIR } from "./memory-index.js";
 import {
   AGENT_BRANCH_RE,
   assertBranchName,
@@ -170,7 +171,7 @@ export function createCore(opts: WorkspacesOptions = {}) {
     knownHostsFile: opts.knownHostsFile,
     tmpRoot: opts.tmpDir,
   });
-  const setprivBin = opts.setprivBin;
+  const launcher = opts.launcher;
   const fetchImpl = opts.fetch ?? globalThis.fetch;
   const apiBase = opts.githubApiBase ?? "https://api.github.com";
   const isHidden = (p: string) => baseIsSensitive(p) || Boolean(opts.isSensitivePath?.(p));
@@ -190,7 +191,7 @@ export function createCore(opts: WorkspacesOptions = {}) {
 
   /** git against a repository the host owns (mirror, memory). */
   const hostGit = (gitDir: string, args: string[], c: Omit<GitCall, "gitDir"> = {}) =>
-    git(args, { setprivBin, ...c, gitDir });
+    git(args, { launcher, ...c, gitDir });
 
   async function mirrorOf(mirrorPath: string): Promise<string> {
     return realDir(mirrorPath, await dataDir(), "mirror");
@@ -286,8 +287,8 @@ export function createCore(opts: WorkspacesOptions = {}) {
       await rm(real, { recursive: true, force: true });
       return;
     }
-    await util("/bin/chmod", ["-R", "u+rwX", "--", real], { runAs, setprivBin, ok: [0, 1] });
-    await util(FIND, emptyArgs(real), { runAs, setprivBin, ok: [0, 1] });
+    await util("/bin/chmod", ["-R", "u+rwX", "--", real], { runAs, launcher, ok: [0, 1] });
+    await util(FIND, emptyArgs(real), { runAs, launcher, ok: [0, 1] });
     await util(FIND, emptyArgs(real), { runAs: null, ok: [0, 1] });
     await rmdir(real).catch((err: unknown) => {
       if (isErrno(err, "ENOENT")) return;
@@ -303,20 +304,29 @@ export function createCore(opts: WorkspacesOptions = {}) {
   /** mkdir inside an agent-writable directory, as the harness user. */
   async function mkdirsAs(dirs: string[], runAs: RunAs | null, gid: number | null): Promise<void> {
     const mode = gid === null ? [] : ["-m", "2770"];
-    await util("/bin/mkdir", ["-p", ...mode, "--", ...dirs], { runAs, setprivBin });
+    await util("/bin/mkdir", ["-p", ...mode, "--", ...dirs], { runAs, launcher });
   }
 
+  /**
+   * Links the agent's memory folder in at `.polvo/memory/<agent>`, and the space's shared
+   * knowledge folder, when given, at `.polvo/memory/_shared` (agent memory design 3.1).
+   */
   async function linkMemoryAs(
     root: string,
     agentSlug: string,
     memoryDir: string,
     runAs: RunAs | null,
+    knowledgeDir?: string | null,
   ) {
     assertSlug(agentSlug, "agent slug");
-    if (!path.isAbsolute(memoryDir))
+    if (!path.isAbsolute(memoryDir) || (knowledgeDir && !path.isAbsolute(knowledgeDir)))
       throw new WorkspaceError("config", "memory dir must be absolute");
-    const link = path.join(root, ".polvo", "memory", agentSlug);
-    await util("/bin/ln", ["-sfn", "--", memoryDir, link], { runAs, setprivBin });
+    const links: [string, string][] = [[memoryDir, agentSlug]];
+    if (knowledgeDir) links.push([knowledgeDir, SHARED_DIR]);
+    for (const [target, name] of links) {
+      const link = path.join(root, ".polvo", "memory", name);
+      await util("/bin/ln", ["-sfn", "--", target, link], { runAs, launcher });
+    }
   }
 
   return {
@@ -330,7 +340,7 @@ export function createCore(opts: WorkspacesOptions = {}) {
     allowLocal,
     allowHttp,
     remoteOpts,
-    setprivBin,
+    launcher,
     fetchImpl,
     apiBase,
     isHidden,

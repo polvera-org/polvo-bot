@@ -135,6 +135,7 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
         ...(ctx.config.model ? { model: ctx.config.model } : {}),
         reviewsPerDay: ctx.config.reviewsPerDay,
         reviewsPerPr: ctx.config.reviewsPerPr,
+        forkReviewsPerDay: ctx.config.forkReviewsPerDay,
         // Absent: no size limit (the switch "Skip large pull requests" is off).
         ...(ctx.config.maxDiffLines !== undefined ? { maxDiffLines: ctx.config.maxDiffLines } : {}),
         origin: automationOrigin(ctx),
@@ -142,6 +143,7 @@ function reviewNode(scopeOf: ScopeOf): NodeType<GithubReviewNodeConfig, GithubRe
         // A trigger that fired on a draft had `includeDrafts` on.
         allowDraft: trigger.success && trigger.data.draft,
         rubric: ctx.config.rubric,
+        answerers: ctx.config.answerers,
       });
       return reviewResult(step);
     },

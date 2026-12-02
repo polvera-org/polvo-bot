@@ -2,8 +2,7 @@
 // input) and an ACP agent's (kind, title, input, diff). One card for both, Claude's byte for byte
 // as it was; one `askRequest` behind the MCP tool and the `RunPermissions` service.
 import { describe, expect, it } from "vitest";
-import type { SpaceRef } from "@polvo/kernel";
-import type { RunPermissionRequest } from "@polvo/kernel/harness";
+import type { RunPermissionRequest, SpaceRef } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 
 import {
@@ -12,6 +11,7 @@ import {
   createMemoryRuleStore,
   createPermissionTool,
   createRunPermissions,
+  createSecretRedactor,
   describePermission,
   parseClaudeRequest,
   tooLongForCard,
@@ -19,7 +19,10 @@ import {
 import type { EngineApprovals, PermissionCard, PermissionRequestView, RunScope } from "../../src/index.js";
 
 const WORKDIR = "/work/checkout";
-const card = (request: PermissionRequestView) => describePermission("Scout", request, WORKDIR);
+const SK = "sk-fake-not-a-real-key-0000";
+const redactor = createSecretRedactor({ secrets: [] });
+const redact = (text: string) => redactor.redact(text);
+const card = (request: PermissionRequestView) => describePermission("Scout", request, WORKDIR, redact);
 const acp = (over: Partial<RunPermissionRequest>): RunPermissionRequest => ({
   toolCallId: "call_1",
   toolName: "tool",
@@ -226,6 +229,22 @@ describe("describePermission, an ACP agent's shape: the kind decides first", () 
   it("cuts a long title on the card", () => {
     expect(card(acp({ title: "t".repeat(300) })).action).toBe(`Use ${"t".repeat(199)}…`);
   });
+
+  it("redacts what it cuts whole first: a key across a cut leaves no piece on the card", () => {
+    // An obviously fake key starting 9 characters before each cut: cut first, `sk-fake-` stays.
+    const across = (cut: number, head = "") => `${head}${"x".repeat(cut - 10 - head.length)} ${SK}`;
+    const detail = (c: PermissionCard, label: string) => c.details.find((d) => d.label === label)!.value;
+    const run = card(acp({ kind: "execute", input: { command: across(300), description: across(500) } }));
+    const cut = [
+      run.summary,
+      detail(run, "Why"),
+      card(acp({ kind: "fetch", input: { url: across(300, "https://example.test/?q=") } })).summary,
+      card(acp({ toolName: "web_search", input: { query: across(200) } })).summary,
+      card(acp({ title: across(200) })).action,
+      detail(card(acp({ kind: "edit", diff: { path: "a.ts", text: across(MAX_APPROVAL_CHARS) } })), "Change"),
+    ];
+    for (const text of cut) expect(text).not.toContain("sk-fake");
+  });
 });
 
 describe("tooLongForCard with a kind", () => {
@@ -268,7 +287,7 @@ describe("askRequest", () => {
         throw new Error(`approvals.${String(name)} was called`);
       },
     });
-    const tool = createPermissionTool({ approvals: untouched, rules: createMemoryRuleStore() });
+    const tool = createPermissionTool({ approvals: untouched, rules: createMemoryRuleStore(), redactor });
     const answer = await tool.askRequest({ autonomous: true } as unknown as RunScope, acp({ kind: "execute", input: { command: "ls" } }));
     expect(answer).toEqual({ allow: false, message: AUTONOMOUS_NO_PROMPTS });
   });
@@ -292,6 +311,7 @@ describe("createRunPermissions", () => {
     const service = createRunPermissions({
       scopes: { byRun: (id) => (id === "r1" ? scope : undefined) },
       permission: { askRequest },
+      redactor,
       log,
     });
     return { service, scope, appended, log };
@@ -325,8 +345,21 @@ describe("createRunPermissions", () => {
     service.allowed(space, "nope", request);
     service.allowed(other, "r1", request);
     expect(appended).toEqual([
-      { type: "notice", code: "auto_approved", message: "Run a command: Scout wants to run: npm test" },
+      {
+        type: "notice",
+        code: "auto_approved",
+        message: "Run a command: Scout wants to run: npm test",
+        toolCallId: "call_1",
+      },
     ]);
+  });
+
+  it("allowed: the summary is redacted whole before its cut", () => {
+    const { service, appended } = setup(() => Promise.reject(new Error("must not be asked")));
+    // The file path puts an obviously fake key across the notice's 300-character cut.
+    const file = `src/${"x".repeat(264)} ${SK}`;
+    service.allowed(space, "r1", acp({ kind: "edit", input: { file_path: file } }));
+    expect((appended[0] as { message: string }).message).not.toContain("sk-fake");
   });
 
   it("allowed: the summary is cut at 300 characters", () => {

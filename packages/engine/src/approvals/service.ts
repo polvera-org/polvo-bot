@@ -37,6 +37,8 @@ import type { SecretRedactor } from "../redact/index.js";
 export interface ApprovalView extends Approval {
   /** The run that asked, for an agent's tool call. */
   runId: string | null;
+  /** The root of the run that asked (itself when not delegated). */
+  rootRunId: string | null;
   /** The thread whose `waiting` state it drives, when it belongs to one. */
   threadId: string | null;
 }
@@ -153,6 +155,7 @@ export function createApprovals(deps: {
   const waiters = new Map<string, Set<() => void>>();
   const origins = new Map<string, Origin>(); // approvals raised in this process
   const threads = new Map<string, string | null>();
+  const roots = new Map<string, string | null>(); // pending approvals' root runs
   const resolved = new Set<ResolvedListener>();
   const requested = new Set<(space: SpaceRef, a: ApprovalView) => void | Promise<void>>();
   let sweeper: NodeJS.Timeout | null = null;
@@ -183,6 +186,16 @@ export function createApprovals(deps: {
     }
     if (row.status === "pending") threads.set(row.id, threadId);
     return threadId;
+  }
+
+  /** The root of the run that asked: the run's own root, or the run when nobody delegated to it. */
+  async function rootOf(space: SpaceRef, row: ApprovalRow): Promise<string | null> {
+    if (!row.runId) return null;
+    if (roots.has(row.id)) return roots.get(row.id) ?? null;
+    const run = await getRun(space, row.runId);
+    const root = run ? (run.rootRunId ?? run.id) : null;
+    if (row.status === "pending") roots.set(row.id, root);
+    return root;
   }
 
   async function originOf(space: SpaceRef, row: ApprovalRow): Promise<Approval["origin"]> {
@@ -241,6 +254,7 @@ export function createApprovals(deps: {
       expiresAt: row.expiresAt.toISOString(),
       createdAt: row.createdAt.toISOString(),
       runId: row.runId,
+      rootRunId: await rootOf(space, row),
       threadId: await threadOf(space, row),
     };
   }
@@ -275,6 +289,7 @@ export function createApprovals(deps: {
       for (const fn of [...resolved]) notify(view.id, () => fn(space, view, opts));
       origins.delete(view.id);
       threads.delete(view.id);
+      roots.delete(view.id);
     }
   }
 

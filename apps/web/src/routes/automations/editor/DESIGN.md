@@ -41,7 +41,7 @@ arrives filled in from the one before it ("Send me Reviewer's answer"; a check o
 its settings. Settings come from the step type's schema with hints (agent, workspace, tool and its inputs,
 schedule, long text); **Advanced** holds the workspace, where the conversation goes, the program it thinks
 with, the model, how long to wait for an OK, and another conversation to post in: a newcomer can ignore
-all of them. Text fields hold earlier results as readable chips (`⟨Scout's answer⟩`) via _Insert_; they
+all of them. Text fields hold earlier results as readable chips (`⟨Mila's answer⟩`) via _Insert_; they
 are stored as real references. A step that reaches outside polvo says _Asks you first_; any other step
 offers _Wait for my OK before this_. Dragging a step onto a connection moves it there, but nothing needs
 dragging: the list's "…" menu moves steps up and down.

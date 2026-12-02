@@ -13,12 +13,13 @@ import {
   updateSession,
 } from "@polvo/db";
 import type { Proposal, ProposalState, Workspace } from "@polvo/db";
+import type { Release } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
 import { shortReason } from "../sessions/errors.js";
+import { publishBranch } from "../sessions/publish.js";
 import type { ProposalCtx } from "./ctx.js";
 import { measure, move, mustRow } from "./ctx.js";
-import { publishBranch } from "./publish.js";
 import { BLOCKABLE, baseOfRow, lowerUnpushed, lowerWontLand, parentReady } from "./stack.js";
 import {
   BASE_MOVED_NOTE,
@@ -26,6 +27,8 @@ import {
   MERGED_UNKNOWN_NOTE,
   NEEDS_SYNC_NOTE,
   REMOTE_MOVED_NOTE,
+  unaskedOpenedNote,
+  unaskedPushedNote,
 } from "./types.js";
 import type { AuditActor, ProposalView } from "./types.js";
 
@@ -47,10 +50,11 @@ export async function startPublish(
   space: SpaceRef,
   row: Proposal,
   wait: boolean,
+  lease?: Release,
 ): Promise<void> {
   c.state.inFlight.add(row.id);
   const run = () =>
-    publish(c, space, row.id).finally(() => {
+    publish(c, space, row.id, lease).finally(() => {
       c.state.inFlight.delete(row.id);
     });
   if (wait) {
@@ -118,10 +122,18 @@ export async function sendText(
  * The source chat hears how it went (as the approval cards did), and the proposals that waited
  * on this one go out next, bottom-up.
  */
-export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Promise<void> {
+export async function publish(
+  c: ProposalCtx,
+  space: SpaceRef,
+  id: string,
+  lease?: Release,
+): Promise<void> {
   const row = await getProposal(space, id);
   if (!row || row.state !== "publishing") return;
-  const by: AuditActor = { kind: "owner", ref: row.decidedBy ?? null };
+  // `decidedBy` null: the host approved it, as the folder's "Open pull requests without asking"
+  // allows (`openUnasked`). The chat and the audit say so.
+  const unasked = row.decidedBy === null;
+  const by: AuditActor = unasked ? { kind: "system" } : { kind: "owner", ref: row.decidedBy };
   const update = row.pushedSha !== null;
   let sessionId: string | null = row.sessionId;
   let threadForInfo: string | null = row.sourceThreadId;
@@ -203,6 +215,7 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
       body: row.body,
       draft: row.draft,
       openPr: true,
+      ...(lease ? { lease } : {}),
     });
     const prUrl = out.prUrl ?? row.prUrl;
     const prNumber = out.prNumber ?? row.prNumber;
@@ -228,9 +241,13 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
     await say(
       space,
       pin.session.id,
-      out.prUrl
-        ? `Opened a pull request for ${out.remoteBranch}.`
-        : `Pushed ${out.remoteBranch}. Open the pull request from the link.`,
+      unasked && !update
+        ? out.prUrl
+          ? unaskedOpenedNote(prNumber, out.remoteBranch)
+          : unaskedPushedNote(out.remoteBranch)
+        : out.prUrl
+          ? `Opened a pull request for ${out.remoteBranch}.`
+          : `Pushed ${out.remoteBranch}. Open the pull request from the link.`,
       link
         ? { kind: "link", title: out.prUrl ? row.title : `Compare ${out.remoteBranch}`, url: link }
         : undefined,
@@ -260,7 +277,13 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
         : {}),
       actor: by,
       action: "proposal.publish",
-      detail: { ok: true, remoteBranch: out.remoteBranch, prUrl, update },
+      detail: {
+        ok: true,
+        remoteBranch: out.remoteBranch,
+        prUrl,
+        update,
+        ...(unasked ? { unasked } : {}),
+      },
     });
     await c.audit.record(space, {
       actor: by,
@@ -272,6 +295,7 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
         remoteBranch: out.remoteBranch,
         sha: row.tipSha,
         prUrl: out.prUrl,
+        ...(unasked ? { unasked } : {}),
       },
     });
     await c.session.tellPublished(space, {
@@ -292,7 +316,7 @@ export async function publish(c: ProposalCtx, space: SpaceRef, id: string): Prom
       patch: { error: message },
       actor: by,
       action: "proposal.publish",
-      detail: { ok: false, error: message, update },
+      detail: { ok: false, error: message, update, ...(unasked ? { unasked } : {}) },
     });
     if (sessionId) {
       await say(space, sessionId, `The push did not go through: ${message}`).catch(

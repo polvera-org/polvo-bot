@@ -1,0 +1,118 @@
+/*
+ * The parts the page's own sections share: a link that looks like a button, the way into the
+ * app, content that eases in, a line Polvo says, and a section's heading.
+ */
+import { PolvoCharacter, type PolvoExpression } from "@polvo/ui";
+import { Fragment, type ReactNode } from "react";
+
+import { APP_URL, OPEN_APP } from "../content";
+import { useSeen } from "../lib/hooks";
+
+/** A link that looks like the kit's Button: the same classes, on an anchor. */
+export function LinkButton({
+  href,
+  look = "secondary",
+  size = "lg",
+  children,
+}: {
+  href: string;
+  look?: "sky" | "secondary" | "ghost";
+  size?: "sm" | "md" | "lg";
+  children: ReactNode;
+}) {
+  const outbound = !href.startsWith("#");
+  return (
+    <a
+      className={`polvo-button polvo-button--${look} polvo-button--${size}`}
+      href={href}
+      {...(outbound ? { rel: "noopener noreferrer" } : {})}
+    >
+      {children}
+    </a>
+  );
+}
+
+export function OpenApp({ size = "lg" }: { size?: "sm" | "lg" }) {
+  return (
+    <LinkButton href={APP_URL} look="sky" size={size}>
+      {OPEN_APP.label}
+    </LinkButton>
+  );
+}
+
+/** Content that eases in the first time it comes on screen. Still, and shown, with motion off. */
+export function Reveal({ className, children }: { className?: string; children: ReactNode }) {
+  const [ref, seen] = useSeen<HTMLDivElement>();
+  return (
+    <div ref={ref} className={["reveal", seen && "is-seen", className].filter(Boolean).join(" ")}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * A line Polvo says: each word lights as it is spoken. `lit` is how many words are lit. `mark`
+ * is one word to underline.
+ */
+export function SpokenLine({ text, lit, mark }: { text: string; lit: number; mark?: string }) {
+  return (
+    <>
+      {text.split(" ").map((word, i) => (
+        <Fragment key={`${i}-${word}`}>
+          <span
+            className={["w", i < lit && "is-on", word === mark && "u"].filter(Boolean).join(" ")}
+          >
+            {word}
+          </span>{" "}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** Polvo in one state, with the line it says. The state is in the drawing and in its name. */
+export function Says({
+  state,
+  label,
+  says,
+}: {
+  state: PolvoExpression;
+  label: string;
+  says: string;
+}) {
+  return (
+    <div className="says" data-state={state}>
+      <PolvoCharacter size={88} expression={state} label={`Polvo, ${label.toLowerCase()}`} />
+      <p className="says__line">“{says}”</p>
+    </div>
+  );
+}
+
+export function Head({
+  id,
+  eyebrow,
+  heading,
+  lede,
+  body = [],
+  center = false,
+}: {
+  id: string;
+  eyebrow: string;
+  heading: string;
+  lede?: string;
+  body?: readonly string[];
+  center?: boolean;
+}) {
+  return (
+    <header className={center ? "block-head block-head--center" : "block-head"}>
+      <p className="eyebrow">{eyebrow}</p>
+      <h2 id={id}>{heading}</h2>
+      {lede ? <p className="lede">{lede}</p> : null}
+      {body.map((text) => (
+        <p key={text} className="lede">
+          {text}
+        </p>
+      ))}
+    </header>
+  );
+}

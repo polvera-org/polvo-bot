@@ -181,6 +181,7 @@ export type {
   AgentCreate,
   AgentPatch,
   AgentWithGrants,
+  CharacterLook,
   DelegationEdge,
 } from "./repos/agents.js";
 
@@ -263,6 +264,11 @@ export const {
   listSessions,
   listThreadSegments,
   listChildSessions,
+  listCallSessions,
+  listSessionTree,
+  endSession,
+  endOpenCallSessions,
+  listCallSessionsWithout,
   listStaleSessions,
   listSessionWorkspaces,
   deleteSessionWorkspace,
@@ -272,6 +278,7 @@ export const {
   moveSessionWorkspaces,
 } = spaceFns(sessions);
 export type {
+  CallSessionRow,
   SessionCreate,
   SessionPatch,
   SessionWorkspacePatch,
@@ -282,11 +289,13 @@ export type {
 export const {
   appendMessage,
   getMessage,
+  getMessageByKey,
   listSessionMessages,
   listQueuedMessages,
   settleQueuedMessage,
   setMessageRun,
   setMessageCard,
+  listUncarriedCallMessages,
 } = spaceFns(messages);
 export type { MessageAppend, Message } from "./repos/messages.js";
 
@@ -301,6 +310,8 @@ export const {
   markRunRunning,
   finishRun,
   setRunHarness,
+  setRunMemory,
+  setRunMemoryUndo,
   setRunProcess,
   checkpointRunUsage,
   addRunToolCost,
@@ -309,6 +320,7 @@ export const {
   listRunEvents,
   listAgentRunsSince,
   lastContextTokens,
+  lastRunCompacted,
   requireRun,
 } = spaceFns(runs);
 export { runSpend } from "./repos/runs.js";

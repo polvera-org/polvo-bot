@@ -18,7 +18,11 @@ import { allowedHostsFrom, egressAllowFrom, githubFrom, sidePortsFrom, trustedPr
 import type { GithubBases, SidePorts } from "./config/network.js";
 import { createReader } from "./config/read.js";
 import type { Env, Reader, UidRange } from "./config/read.js";
+import { sandcrabFrom } from "./config/sandcrab.js";
+import type { SandcrabSettings } from "./config/sandcrab.js";
 import { vapidFrom } from "./config/vapid.js";
+import { voiceFrom } from "./config/voice.js";
+import type { VoiceSettings } from "./config/voice.js";
 import type { VapidKeys } from "./push/webpush.js";
 
 export { engineConfigOf, engineSettingsFrom, TOOL_TIMEOUT_MS } from "./config/engine.js";
@@ -26,10 +30,13 @@ export {
   UNSAFE_NO_ISOLATION,
   isWorkspaceContainer,
   isolationFrom,
+  isolationModeOf,
   isolationOf,
   requireIsolationFrom,
 } from "./config/isolation.js";
-export type { Isolation } from "./config/isolation.js";
+export type { Isolation, IsolationMode } from "./config/isolation.js";
+export { SANDCRAB_DEFAULTS, sandcrabFrom } from "./config/sandcrab.js";
+export type { SandcrabSettings } from "./config/sandcrab.js";
 export {
   allowedHostsFrom,
   egressAllowFrom,
@@ -43,6 +50,8 @@ export { harnessBinVar, harnessBins, pluginHostEnv } from "./config/plugins.js";
 export { createReader } from "./config/read.js";
 export type { Env, Reader, UidRange } from "./config/read.js";
 export { vapidFrom, vapidFromEnv } from "./config/vapid.js";
+export { voiceFrom } from "./config/voice.js";
+export type { VoiceSettings } from "./config/voice.js";
 
 export interface ApiConfig {
   /**
@@ -58,6 +67,11 @@ export interface ApiConfig {
   publicOrigin: string;
   /** `POLVO_PAGES_URL`: where published pages are served. Null: pages are local-only. */
   pagesUrl: string | null;
+  /**
+   * `POLVO_VOICE_URL` and `POLVO_VOICE_PORT` (4440): the voice listener, ElevenLabs'
+   * `POST /v1/responses` only. Null (and absent, in hand-built configs): it does not start.
+   */
+  voice?: VoiceSettings | null;
   /** `POLVO_HOST`, default `127.0.0.1`. */
   host: string;
   /** `POLVO_PORT`, default 4420. */
@@ -92,6 +106,12 @@ export interface ApiConfig {
    * never inside the workspace container (design 7.3 and 14, amendment 2).
    */
   isolation: Isolation;
+  /**
+   * `POLVO_ISOLATION=sandcrab`: `isolation` is `users`, and each harness run starts in a Sandcrab
+   * sandbox of its own (`src/sandcrab.ts`); every other process stays on the local launcher. Null
+   * (and absent, in hand-built configs) with `users` or `none`: nothing of Sandcrab is touched.
+   */
+  sandcrab?: SandcrabSettings | null;
   /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids from 1 up. Null with isolation `none`. */
   agentPool: UidRange | null;
   /**
@@ -179,6 +199,8 @@ export interface ApiConfig {
   };
   /** `POLVO_SLACK_API_BASE`: the Slack plugin's API base (tests: its fake). Null: slack.com. */
   slackApiBase: string | null;
+  /** `POLVO_ELEVENLABS_API_BASE`: the Voice calls plugin's API base (dev and tests: its fake). Null: api.elevenlabs.io. */
+  elevenlabsApiBase: string | null;
   /** `POLVO_PLUGIN_STRICT=1`: a plugin's undeclared service use is refused, not only audited. */
   pluginStrict: boolean;
   /** `HOME`, `USER`, `PATH` of this process, as set (untrimmed). Null: unset. */
@@ -241,6 +263,7 @@ export function loadConfig(env: Env): ApiConfig {
       problems.push(`POLVO_PAGES_URL is not a URL (got "${pagesUrl}").`);
     }
   }
+  const voice = voiceFrom(r, problems);
   const host = str("POLVO_HOST") ?? "127.0.0.1";
   const port = r.int("POLVO_PORT", 4420, 0, 65535);
   const production = env.NODE_ENV === "production";
@@ -254,7 +277,8 @@ export function loadConfig(env: Env): ApiConfig {
     problems.push("CREDENTIALS_MASTER_KEY must be 64 hex characters (32 bytes).");
 
   const workspaceContainer = isWorkspaceContainer(env);
-  const { isolation, valid: isolationValid } = isolationFrom(r, workspaceContainer, problems);
+  const { isolation, mode: isolationMode, valid: isolationValid } = isolationFrom(r, workspaceContainer, problems);
+  const sandcrab = sandcrabFrom(r, isolationMode, problems, warnings);
 
   const agentPool = r.uidRange("POLVO_AGENT_POOL");
   if (!str("POLVO_AGENT_POOL") && isolation === "users" && isolationValid)
@@ -325,6 +349,7 @@ export function loadConfig(env: Env): ApiConfig {
     publicUrl,
     publicOrigin,
     pagesUrl,
+    voice,
     host,
     port,
     authSecret,
@@ -337,6 +362,7 @@ export function loadConfig(env: Env): ApiConfig {
     maxRuns,
     testPgUrl,
     isolation,
+    sandcrab,
     agentPool,
     harnessCheckUid,
     harnessLoginUid,
@@ -362,6 +388,7 @@ export function loadConfig(env: Env): ApiConfig {
       sandboxDomains: str("POLVO_SANDBOX_DOMAINS"),
     },
     slackApiBase: str("POLVO_SLACK_API_BASE"),
+    elevenlabsApiBase: str("POLVO_ELEVENLABS_API_BASE"),
     pluginStrict,
     hostEnv: { home: env.HOME ?? null, user: env.USER ?? null, path: env.PATH ?? null },
     warnings,

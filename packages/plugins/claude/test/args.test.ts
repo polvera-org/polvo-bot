@@ -89,7 +89,7 @@ describe("claude argv", () => {
       ]),
     );
     expect(deny.some((d) => d.includes(r.runDir))).toBe(true);
-    expect(value(args, "--max-turns")).toBe("80");
+    expect(value(args, "--max-turns")).toBe("320");
     expect(value(args, "--max-budget-usd")).toBe("5.000000");
     expect(value(args, "--append-system-prompt-file")).toBe(base.instructionsFile);
     expect(args.join(" ")).not.toMatch(/bypass|dangerously|tok-secret/i);
@@ -117,7 +117,7 @@ describe("claude argv", () => {
       req: { ...r, limits: { ...r.limits, maxCostMicrousd: Number.POSITIVE_INFINITY } },
     });
     expect(args).not.toContain("--max-budget-usd");
-    expect(value(args, "--max-turns")).toBe("80");
+    expect(value(args, "--max-turns")).toBe("320");
   });
 
   it("a fork resumes a copy with --fork-session; a start never forks", () => {
@@ -202,6 +202,37 @@ describe("claude argv", () => {
     );
     expect(read).toContain(`Read(/${memoryDir}/**)`);
     expect(read).not.toContain(`Edit(/${memoryDir}/**)`);
+  });
+
+  it("the space's shared folder gets the agent folder's rules, never the memory root's", () => {
+    const memoryDir = "/var/lib/polvo/memory/abcd/scout";
+    const knowledgeDir = "/var/lib/polvo/memory/abcd/_shared";
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", memoryDir, knowledgeDir });
+    const allow = values(buildClaudeArgs({ ...base, req: r }), "--allowedTools");
+    expect(allow).toEqual(
+      expect.arrayContaining([
+        `Read(/${memoryDir}/**)`,
+        `Edit(/${memoryDir}/**)`,
+        `Read(/${knowledgeDir}/**)`,
+        `Edit(/${knowledgeDir}/**)`,
+      ]),
+    );
+    expect(allow.some((a) => a.includes("/memory/abcd/**"))).toBe(false);
+    const read = values(
+      buildClaudeArgs({ ...base, req: req({ ...r, permission: "read" }) }),
+      "--allowedTools",
+    );
+    expect(read).toContain(`Read(/${knowledgeDir}/**)`);
+    expect(read).not.toContain(`Edit(/${knowledgeDir}/**)`);
+    // On another root, that root stays open as for the agent's folder.
+    const deny = values(
+      buildClaudeArgs({
+        ...base,
+        req: req({ workdir: "/home/polvo/work/s1", knowledgeDir: "/srv/polvo/memory/abcd/_shared" }),
+      }),
+      "--disallowedTools",
+    );
+    expect(deny).not.toContain("Read(//srv/**)");
   });
 
   it("a memory folder on another root keeps that root open; one inside the workdir adds nothing", () => {

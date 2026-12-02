@@ -19,6 +19,7 @@ import {
   channelConformance,
   collectRun,
   createFakeHarness,
+  createFakeLauncher,
   createFakeServices,
   createMemoryLogger,
   fakeScripts,
@@ -70,6 +71,8 @@ const byScenario =
     ({ ...scenarioScripts, ...scripts })[req.env.FAKE_SCENARIO as HarnessScenario] ??
     fakeScripts.reply();
 const fakeFixtures = {
+  // The fake plays its script in this process: it starts no child for the launcher to see.
+  inProcess: true,
   request(scenario: HarnessScenario) {
     const req = request(scenario === "resume" ? { conversationId: "conv-earlier" } : {});
     req.env.FAKE_SCENARIO = scenario;
@@ -108,6 +111,35 @@ describe("fake harness", () => {
     registerConformance(
       harnessConformance(() => fake, { ...fakeFixtures, skip: ["tool", "error"] }),
       it,
+    );
+  });
+
+  it("lets a tool call send updates between its start and end, and catches a stray update", async () => {
+    // The default tool script, with an update put before the call's end (or a stray one after).
+    const [start, end, ...rest] = fakeScripts.harnessTool("Bash", "Run a command");
+    const update = (callId: string): FakeStep => ({
+      emit: {
+        kind: "tool",
+        callId,
+        name: "Bash",
+        phase: "update",
+        origin: "harness",
+        summary: "Run sleep 900",
+        input: { command: "sleep 900" },
+        stepKind: "terminal",
+      },
+    });
+    const pairs = (tool: FakeStep[]) =>
+      harnessConformance(
+        () => createFakeHarness({ defaultScript: byScenario({ tool }) }),
+        fakeFixtures,
+      ).find((c) => c.name === "harness: tool calls come in pairs")!;
+    await expect(pairs([start!, update("t1"), end!, ...rest]).run()).resolves.toBeUndefined();
+    await expect(pairs([start!, end!, update("t1"), ...rest]).run()).rejects.toThrow(
+      /tool update t1 is not of an open call/,
+    );
+    await expect(pairs([update("t9"), start!, end!, ...rest]).run()).rejects.toThrow(
+      /tool update t9 is not of an open call/,
     );
   });
 
@@ -347,7 +379,7 @@ describe("harness conformance catches adapters that break the contract", () => {
       createFakeHarness({ defaultScript: byScenario() }),
       fakeFixtures,
     );
-    expect(passed).toHaveLength(12);
+    expect(passed).toHaveLength(13);
   });
 
   it("a secret on argv, a leaked host env and files left behind", async () => {
@@ -358,7 +390,7 @@ describe("harness conformance catches adapters that break the contract", () => {
       token: "t".repeat(64),
       tools: [],
     };
-    const withMcp: HarnessFixtures = { request: (s) => ({ ...fakeFixtures.request(s), mcp }) };
+    const withMcp: HarnessFixtures = { inProcess: true, request: (s) => ({ ...fakeFixtures.request(s), mcp }) };
     const patched = (prepare: Harness["prepare"]): Harness =>
       Object.assign(Object.create(fake) as Harness, { prepare });
 
@@ -647,6 +679,17 @@ describe("fake services", () => {
     ).toEqual({ messageId });
     expect(fakes.sessions.messages).toHaveLength(1);
 
+    // A call session: made, ended once; an unknown call is refused.
+    const call = await fakes.sessions.createCall(space, { agentId: "a1", userId: "o" });
+    await fakes.sessions.endCall(space, call.sessionId);
+    const ended = fakes.sessions.calls[0]!.endedAt;
+    expect(ended).not.toBeNull();
+    await fakes.sessions.endCall(space, call.sessionId);
+    expect(fakes.sessions.calls).toEqual([
+      { spaceId: space.id, sessionId: call.sessionId, agentId: "a1", userId: "o", endedAt: ended },
+    ]);
+    await expect(fakes.sessions.endCall(space, "nope")).rejects.toThrow(/unknown call/);
+
     expect(await fakes.budget.check(space, { estimateMicrousd: 10 })).toEqual({ ok: true });
     fakes.budget.refuse("agent_week", "2026-11-16T00:00:00Z");
     expect(await fakes.budget.check(space, { agentId: "a", estimateMicrousd: 10 })).toEqual({
@@ -913,5 +956,50 @@ describe("tool, channel and plugin conformance", () => {
     await expect(runConformance(pluginConformance(mute, { actions: true }))).rejects.toThrow(
       /an empty message tells the owner nothing/,
     );
+  });
+});
+
+describe("fake launcher", () => {
+  const spec = { label: "t", cwd: "/", env: { PATH: "/usr/bin:/bin" }, timeoutMs: 15_000 };
+
+  it("records every call and answers from its handlers", async () => {
+    const fake = createFakeLauncher({
+      exec: (s) => (s.argv[0] === "/usr/bin/stat" ? { code: 1, stderr: "No such file or directory" } : undefined),
+      sweep: () => false,
+      reap: () => "stopped",
+    });
+    const as = { kind: "run" as const, runAs: { uid: 61001, gid: 61001 } };
+    expect(await fake.exec({ ...spec, argv: ["/usr/bin/stat", "/x"], as })).toMatchObject({
+      code: 1,
+      stderr: "No such file or directory",
+      timedOut: false,
+      spawnError: null,
+    });
+    expect(await fake.sweep(as, { graceMs: 0 })).toBe(false);
+    expect(await fake.reap({ label: "run:1", since: new Date(), graceMs: 0 })).toBe("stopped");
+    expect(fake.calls.map((c) => c.kind)).toEqual(["exec", "sweep", "reap"]);
+    expect(fake.execs()[0]!.as).toEqual(as);
+  });
+
+  it("passes what it does not answer through, as the current user, a run user's spec included", async () => {
+    const fake = createFakeLauncher();
+    const as = { kind: "run" as const, runAs: { uid: 61001, gid: 61001 } };
+    const r = await fake.exec({ ...spec, argv: [process.execPath, "-e", "process.stdout.write(String(process.getuid?.() ?? ''))"], as });
+    expect(r.code).toBe(0);
+    expect(Buffer.from(r.stdout).toString()).toBe(String(process.getuid?.() ?? ""));
+    const h = fake.spawn({ ...spec, argv: [process.execPath, "-e", "process.stdout.write('ok')"], as, folders: [] });
+    let out = "";
+    for await (const c of h.stdout) out += Buffer.from(c).toString();
+    expect(out).toBe("ok");
+    expect((await h.exit).code).toBe(0);
+    // What the caller asked for is what was recorded: the run user, not the current one.
+    expect(fake.spawns()[0]!.as).toEqual(as);
+  });
+
+  it("proves what a test says, and nothing by default", () => {
+    const fake = createFakeLauncher({ capabilities: { isolation: { ok: true, reason: null } } });
+    expect(fake.capabilities()).toMatchObject({ isolation: { ok: true }, computer: { ok: false } });
+    fake.setCapabilities({ isolation: { ok: false, reason: "a wall failed" } });
+    expect(fake.capabilities().isolation).toEqual({ ok: false, reason: "a wall failed" });
   });
 });

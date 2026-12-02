@@ -1,6 +1,7 @@
 // The core node types: the kernel's node conformance suite for each, then what each one does.
 import { randomUUID } from "node:crypto";
 
+import { CodedError } from "@polvo/base";
 import type { NodeType, WaitRef } from "@polvo/kernel";
 import {
   createFakeServices,
@@ -19,12 +20,15 @@ import {
   evaluateBranch,
   extrasOf,
 } from "../src/index.js";
+import { busyChat } from "./support/busy.js";
 import { lookupOf, lookupTool, publishTool } from "./support/env.js";
 import { createClock } from "./support/world.js";
 
 const clock = createClock("2031-03-03T07:59:00.000Z");
 const hub = createScheduleHub({ now: clock.now, log: createMemoryLogger() });
-const nodes = new Map(createCoreNodes({ hub }).map((n) => [n.type, n as NodeType]));
+const nodes = new Map(
+  createCoreNodes({ hub, now: clock.now }).map((n) => [n.type, n as NodeType]),
+);
 const get = (type: string): NodeType => nodes.get(type)!;
 const by = { userId: "owner", via: "app" as const };
 
@@ -84,6 +88,23 @@ describe("conformance", () => {
         services: f.services,
         settle: approving(f),
       }),
+      it,
+    );
+  }
+  {
+    // Into the owner's chat while it is busy: a wait on a time, then the run once it is free.
+    const f = fakes();
+    const chat = busyChat(f.runs);
+    registerConformance(
+      nodeConformance(get("core.prompt_agent"), {
+        pluginId: "core",
+        config: { agentId: randomUUID(), prompt: "Write the digest.", thread: "agent" },
+        services: f.services,
+        settle: async (wait) => {
+          if (wait.kind === "until") chat.free();
+          else await approving(f)(wait);
+        },
+      }).map((c) => ({ ...c, name: `${c.name} (busy chat)` })),
       it,
     );
   }
@@ -310,6 +331,151 @@ describe("core.prompt_agent", () => {
     await agent.run!(ctx);
     const thread = await f.sessions.agentThread(ctx.space, config.agentId);
     expect(f.runs.started[0]!.input.threadId).toBe(thread.threadId);
+  });
+
+  describe("with thread: agent, into a busy chat", () => {
+    const inChat = { ...config, thread: "agent" as const };
+    const minute = 60_000;
+    const iso = (ms: number) => new Date(ms).toISOString();
+
+    it("waits its turn, asks again each minute, and starts one run under the step's key", async () => {
+      const f = createFakeServices();
+      f.runs.respond(() => null);
+      const chat = busyChat(f.runs);
+      const ctx = createNodeRunContext(inChat, { services: f.services });
+      const t0 = clock.now().getTime();
+
+      const first = await agent.run!(ctx);
+      expect(first).toEqual({
+        status: "waiting",
+        wait: { kind: "until", ref: iso(t0 + minute) },
+        summary: "Waiting for the chat to be free.",
+      });
+      expect(f.runs.started).toHaveLength(0);
+
+      clock.advance(minute);
+      const second = await agent.resume!(ctx, (first as { wait: WaitRef }).wait);
+      expect(second).toMatchObject({
+        status: "waiting",
+        wait: { kind: "until", ref: iso(t0 + 2 * minute) },
+      });
+      expect(chat.refused).toBe(2);
+
+      chat.free();
+      clock.advance(minute);
+      const third = (await agent.resume!(ctx, (second as { wait: WaitRef }).wait)) as {
+        status: string;
+        wait: WaitRef;
+        runId: string;
+        sessionId: string;
+      };
+      expect(third).toMatchObject({ status: "waiting", wait: { kind: "run" } });
+      expect(third.runId).toBe(third.wait.ref);
+      expect(f.runs.started).toHaveLength(1);
+      const thread = await f.sessions.agentThread(ctx.space, config.agentId);
+      expect(f.runs.started[0]!.input).toMatchObject({
+        idempotencyKey: ctx.idempotencyKey,
+        threadId: thread.threadId,
+      });
+
+      f.runs.finish(third.runId, { summary: "Brief." });
+      expect(await agent.resume!(ctx, third.wait)).toMatchObject({
+        status: "succeeded",
+        output: { text: "Brief.", runId: third.runId },
+      });
+    });
+
+    it("never waits past the step's deadline: the last check is at it, then it fails as a timeout", async () => {
+      const f = createFakeServices();
+      busyChat(f.runs);
+      const t0 = clock.now().getTime();
+      const deadline = new Date(t0 + 90_000);
+      const ctx = createNodeRunContext(inChat, { services: f.services, deadline });
+
+      const first = (await agent.run!(ctx)) as { wait: WaitRef };
+      expect(first.wait).toEqual({ kind: "until", ref: iso(t0 + minute) });
+      clock.advance(minute);
+      const second = (await agent.resume!(ctx, first.wait)) as { wait: WaitRef };
+      expect(second.wait).toEqual({ kind: "until", ref: deadline.toISOString() });
+
+      clock.advance(30_000);
+      const last = (await agent.resume!(ctx, second.wait)) as {
+        status: string;
+        reason: string;
+        error: string;
+      };
+      expect(last).toMatchObject({ status: "failed", reason: "timeout" });
+      expect(last.error).toMatch(/chat was busy.*time limit/i);
+      expect(f.runs.started).toHaveLength(0);
+    });
+
+    it("a chat that frees up at the deadline still gets the run", async () => {
+      const f = createFakeServices();
+      f.runs.respond(() => null);
+      const chat = busyChat(f.runs);
+      const t0 = clock.now().getTime();
+      const ctx = createNodeRunContext(inChat, {
+        services: f.services,
+        deadline: new Date(t0 + minute),
+      });
+      const first = (await agent.run!(ctx)) as { wait: WaitRef };
+      chat.free();
+      clock.advance(minute);
+      expect(await agent.resume!(ctx, first.wait)).toMatchObject({
+        status: "waiting",
+        wait: { kind: "run" },
+      });
+    });
+
+    it("a run that already ended by the time it started is answered at once", async () => {
+      const f = createFakeServices(); // every run succeeds at once
+      const chat = busyChat(f.runs);
+      const ctx = createNodeRunContext(inChat, { services: f.services });
+      const first = (await agent.run!(ctx)) as { wait: WaitRef };
+      chat.free();
+      clock.advance(minute);
+      expect(await agent.resume!(ctx, first.wait)).toMatchObject({
+        status: "succeeded",
+        output: { text: "ok" },
+      });
+    });
+
+    it("the budget is checked again before it asks: gone meanwhile, it fails and starts nothing", async () => {
+      const f = createFakeServices();
+      const chat = busyChat(f.runs);
+      const ctx = createNodeRunContext(inChat, { services: f.services });
+      const first = (await agent.run!(ctx)) as { wait: WaitRef };
+      chat.free();
+      f.budget.refuse("agent_week");
+      clock.advance(minute);
+      expect(await agent.resume!(ctx, first.wait)).toMatchObject({
+        status: "failed",
+        reason: "budget",
+      });
+      expect(f.runs.started).toHaveLength(0);
+    });
+
+    it("only busy is waited on: another refusal still fails the step", async () => {
+      const f = createFakeServices();
+      f.runs.start = () =>
+        Promise.reject(new CodedError("agent_unavailable", "This chat's agent is paused."));
+      const ctx = createNodeRunContext(inChat, { services: f.services });
+      await expect(agent.run!(ctx)).rejects.toThrow("paused");
+    });
+
+    it("a separate conversation is never waited for", async () => {
+      const f = createFakeServices();
+      busyChat(f.runs);
+      const ctx = createNodeRunContext(config, { services: f.services });
+      await expect(agent.run!(ctx)).rejects.toMatchObject({ code: "busy" });
+      const own = createNodeRunContext({ ...config, thread: "separate" as const }, {
+        services: f.services,
+      });
+      await expect(agent.run!(own)).rejects.toMatchObject({ code: "busy" });
+      expect(
+        await agent.resume!(own, { kind: "until", ref: clock.now().toISOString() }),
+      ).toMatchObject({ status: "failed" });
+    });
   });
 
   it.each([

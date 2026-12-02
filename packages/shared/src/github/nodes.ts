@@ -57,9 +57,19 @@ export const GITHUB_PR_HEAD_EVENTS = ["opened", "new_commit", "ready_for_review"
  * on the PR's head finished red (after its one re-run, where the token may re-run jobs); fired
  * once per head, keyed `<repo>#<n>@<sha>:ci`. `base_sync` (github-loop design §4.2): a new head
  * is behind its base where branch protection wants it up to date, or conflicts with it; fired
- * instead of the review, keyed `<repo>#<n>@<sha>:base:<base sha>`.
+ * instead of the review, keyed `<repo>#<n>@<sha>:base:<base sha>`. `ci_resumed`: the head's fix
+ * waited for GitHub CI, which GitHub had not started or polvo could not read (skip reason
+ * `ci_not_run`), and CI there has now run green (or the head has none); fired once per waiting fix, keyed
+ * `<repo>#<n>@<sha>:resume:<the refused fix's ledger id>`, so the review's findings get their fix.
  */
-export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered", "ci_failed", "base_sync"] as const;
+export const GITHUB_PR_EVENTS = [...GITHUB_PR_HEAD_EVENTS, "answered", "ci_failed", "base_sync", "ci_resumed"] as const;
+
+/**
+ * Pull requests from forks: `skip` (the default) fires nothing for them; `review` fires their head
+ * changes like any other, reviewed under a daily cap of their own (`forkReviewsPerDay` on the
+ * review step). Fixes, syncs, CI reactions and question threads never act on a fork either way.
+ */
+export const GITHUB_FORK_PRS = ["skip", "review"] as const;
 
 /** `github.pull_request` (trigger). Polls the repo's open PRs through the kernel poller. */
 export const githubPullRequestTriggerConfig = z.strictObject({
@@ -76,6 +86,16 @@ export const githubPullRequestTriggerConfig = z.strictObject({
     advanced: true,
   }),
   includeDrafts: z.boolean().default(false).meta({ title: "Include drafts", advanced: true }),
+  /**
+   * #116: absent in an automation saved before the setting existed, which then reads as `skip`
+   * when it is armed, with no edit.
+   */
+  forks: z.enum(GITHUB_FORK_PRS).default("skip").meta({
+    title: "Pull requests from forks",
+    description:
+      "Skip: anyone outside the repository can open one, so none is reviewed. Review: reviewed under their own daily cap, never fixed.",
+    advanced: true,
+  }),
   /** A head commit must have been seen this long before it fires. */
   debounceMinutes: z.number().int().min(1).max(60).default(3).meta({
     title: "Wait for pushes to settle (minutes)",
@@ -88,12 +108,16 @@ export const githubPullRequestTriggerConfig = z.strictObject({
   /** After a wake-up, at most this many PRs fire from the backlog, newest head first. */
   catchUp: z.number().int().min(1).max(20).default(5).meta({ title: "Catch-up limit", advanced: true }),
   /**
-   * `answered` only: whose resolved thread answers the bot's question, matched by id. Empty: anyone
-   * who resolves it, and every comment in the thread after the question is read.
+   * `answered` only: whose resolved thread answers the bot's question, matched by id. Empty:
+   * whoever GitHub let resolve it; only their comments in the thread after the question, the PR
+   * author's, and those of the repository's owners, members and collaborators (GitHub's
+   * `author_association`) are read (#116). The managed automations pass the same list to the
+   * review step, whose prompt then reads those people's comments too.
    */
   answerers: answerersField.default([]).meta({
     title: "Who may answer",
-    description: "GitHub users whose resolved thread answers polvo's question. Empty: anyone who can resolve it.",
+    description:
+      "GitHub users whose resolved thread answers polvo's question; the reviewer reads their comments too. Empty: whoever resolves the thread, and comments from the PR's author and the repository's owners, members and collaborators. A member whose organisation membership is private may not show as a member: list them, with everyone else who may answer.",
     advanced: true,
   }),
 });
@@ -122,7 +146,8 @@ export const githubPullRequestPayload = z.strictObject({
   questionIds: z.array(z.uuid()).min(1).max(50).optional(),
   /**
    * `answered`: the newest review those questions came from, for the fix step's `reviewId`.
-   * `ci_failed`: the newest review of the PR, if any.
+   * `ci_failed`: the newest review of the PR, if any. `ci_resumed`: the head's review whose fix
+   * waited for CI.
    */
   reviewId: z.uuid().optional(),
   /** `base_sync` only: the base commit to bring in, and how the head stands against it. */
@@ -160,6 +185,18 @@ export const githubReviewNodeConfig = z.strictObject({
     .max(GITHUB_MAX_CAPS.reviewsPerPr)
     .default(GITHUB_DEFAULT_CAPS.reviewsPerPr)
     .meta({ title: "Reviews per pull request", advanced: true }),
+  /** Reviews a day of pull requests from forks: counted apart, never against `reviewsPerDay`. */
+  forkReviewsPerDay: z
+    .number()
+    .int()
+    .min(0)
+    .max(GITHUB_MAX_CAPS.forkReviewsPerDay)
+    .default(GITHUB_DEFAULT_CAPS.forkReviewsPerDay)
+    .meta({
+      title: "Reviews a day of pull requests from forks",
+      description: "Only when the trigger reviews forks. Counted apart from the reviews above.",
+      advanced: true,
+    }),
   /**
    * Absent: no limit, every pull request is reviewed whatever its size. A number: a pull request
    * with more changed lines is skipped (`too_large`). Before the limit was optional, absent meant
@@ -186,6 +223,18 @@ export const githubReviewNodeConfig = z.strictObject({
   rubric: z.enum(GITHUB_REVIEW_RUBRICS).default("standard").meta({
     title: "How strict about asking",
     description: "Standard asks about anything unsure. Autonomous asks only about architecture and product.",
+    advanced: true,
+  }),
+  /**
+   * The trigger's "Who may answer" (#116): their comments on the PR reach the reviewer as well as
+   * the author's and the repository's people's, matched by id. GitHub's `author_association`
+   * depends on what the token can see, so a member whose organisation membership is private
+   * reads as CONTRIBUTOR; listing them is how their words still count.
+   */
+  answerers: answerersField.default([]).meta({
+    title: "Also read comments from",
+    description:
+      "GitHub users whose comments the reviewer reads besides the author's and the repository's owners, members and collaborators. The same list as Who may answer.",
     advanced: true,
   }),
 });

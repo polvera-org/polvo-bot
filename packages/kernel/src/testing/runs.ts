@@ -123,9 +123,9 @@ export function checkRunLog(events: RunEvent[], o: { complete?: boolean } = {}):
       if (!openTools.has(ev.toolCallId))
         problems.push(`event ${i + 1}: tool.finished for ${ev.toolCallId} without tool.started`);
       openTools.delete(ev.toolCallId);
-    } else if (ev.type === "tool.progress") {
+    } else if (ev.type === "tool.progress" || ev.type === "tool.updated") {
       if (!openTools.has(ev.toolCallId))
-        problems.push(`event ${i + 1}: tool.progress for ${ev.toolCallId} outside its call`);
+        problems.push(`event ${i + 1}: ${ev.type} for ${ev.toolCallId} outside its call`);
     } else if (ev.type === "text.delta") {
       openText.add(ev.messageId);
     } else if (ev.type === "text.done") {

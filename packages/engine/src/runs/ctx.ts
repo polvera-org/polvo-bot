@@ -33,6 +33,7 @@ import type { ExtensionRunPlan } from "../extension/index.js";
 import type { PinnedWorkdir, Workdir } from "../sessions/workdir.js";
 import type { RunScope } from "../tools/scope.js";
 import type { AutonomyDecision, RunEnvGuard } from "./autonomy.js";
+import type { CarriedCalls } from "./carried.js";
 import type { ComputerOrigin, ComputerRuns } from "./computer.js";
 import type { DiskWatermark } from "./limits.js";
 import type { RunDirOps } from "./run-dir.js";
@@ -153,6 +154,13 @@ export const STATE_OF_REASON: Record<EndReason, RunState> = {
 };
 
 export const MAX_SUMMARY = 8000;
+/**
+ * The final answer kept whole for a caller that parses it (`RunOutcome.answer`); only a bound on
+ * the stored row. The report's `summary` is its first `MAX_SUMMARY` characters.
+ */
+export const MAX_ANSWER = 200_000;
+/** A run's error as stored and shown, cut after it is redacted. */
+export const MAX_ERROR = 1000;
 
 /** A run's estimator: its models, with the harness's estimate factor (`Harness.billing`). */
 export const estimatorOf = (
@@ -188,7 +196,8 @@ export function outcomeOf(
   run: Run,
   session: Pick<Session, "threadId" | "segmentIndex">,
 ): RunOutcome {
-  const report = run.report as { summary?: unknown } | null;
+  const report = run.report as { summary?: unknown; answer?: unknown } | null;
+  const summary = typeof report?.summary === "string" ? report.summary : "";
   return {
     runId: run.id,
     sessionId: run.sessionId,
@@ -196,7 +205,9 @@ export function outcomeOf(
     segmentIndex: session.segmentIndex,
     state: run.status as RunState,
     endReason: (run.endReason as EndReason | null) ?? null,
-    summary: typeof report?.summary === "string" ? report.summary : "",
+    summary,
+    // Stored only when the summary is clipped from it.
+    answer: typeof report?.answer === "string" ? report.answer : summary,
     costMicrousd: run.costMicrousd + run.toolCostMicrousd + run.delegatedCostMicrousd,
     estimated: run.costEstimated,
   };
@@ -258,6 +269,11 @@ export interface RequestInput {
   computerOrigin?: ComputerOrigin | null;
   /** A helper in its caller's folder: the folder's remote is its caller's to set. */
   sharedWorkdir?: boolean;
+  /**
+   * Voice calls of the chat not carried to the agent yet (`carried.ts`): their summaries (else
+   * their capped transcripts) go in front of the prompt, in what the harness receives only.
+   */
+  carried?: CarriedCalls | null;
   /**
    * Called once the run is a computer run, before its instructions are written: the scope
    * learns its grants, and the extensions' guides are asked again for it.

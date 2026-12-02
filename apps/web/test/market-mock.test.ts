@@ -50,23 +50,23 @@ const names = async (s: Server, what: "agents" | "skills") =>
 afterEach(() => undefined);
 
 describe("market mock: the catalog", () => {
-  it("lists the real catalog: 9 agents (the main agent first), 11 skills, 4 automations, and what plugins ship", async () => {
+  it("lists the real catalog: 9 agents (the main agent first), 16 skills, 4 automations, and what plugins ship", async () => {
     const s = server();
     const all = await list(s);
     const core = all.filter((e) => e.id.startsWith("core/"));
     expect(core.filter((e) => e.kind === "agent").map((e) => e.name)).toEqual([
-      "Polvo",
-      "Juno",
+      "Ori",
+      "Iza",
       "Noor",
-      "Bram",
-      "Wren",
-      "Quill",
-      "Scout",
+      "Ayan",
+      "Vero",
+      "Pena",
+      "Mila",
       "Pixel",
       "Sweep",
     ]);
-    expect(core.filter((e) => e.kind === "skill")).toHaveLength(11);
-    expect(core.filter((e) => e.kind === "automation")).toHaveLength(4);
+    expect(core.filter((e) => e.kind === "skill")).toHaveLength(17);
+    expect(core.filter((e) => e.kind === "automation")).toHaveLength(6);
     expect(all.filter((e) => !e.id.startsWith("core/")).map((e) => e.id)).toEqual([
       "agent.researcher",
       "skill.research-digest",
@@ -79,17 +79,18 @@ describe("market mock: the catalog", () => {
     const s = server();
     const juno = await find(s, "core/juno");
     expect(juno.adds.map((a) => a.name)).toEqual([
-      "Juno",
+      "Iza",
+      "Design a change",
       "Break down a request",
       "Keep memory tidy",
     ]);
     expect(juno.addsText).toBe(
-      "Adds the agent Juno and 2 skills (Break down a request, Keep memory tidy).",
+      "Adds the agent Iza and 3 skills (Design a change, Break down a request, Keep memory tidy).",
     );
     const friday = await find(s, "core/friday-changelog");
     expect(friday.adds[0]?.name).toBe("Friday changelog");
     expect(friday.addsText).toMatch(
-      /^Adds the automation Friday changelog \(switched off\) and 1 agent \(Quill\)/,
+      /^Adds the automation Friday changelog \(switched off\) and 1 agent \(Pena\)/,
     );
   });
 
@@ -99,8 +100,8 @@ describe("market mock: the catalog", () => {
       content: { kind: string; instructions: string; firstMessage: string };
     }>(s, "GET", `/market/${enc("core/bram")}`);
     expect(bram.body.content.kind).toBe("agent");
-    expect(bram.body.content.instructions).toMatch(/^You are Bram/);
-    expect(bram.body.content.firstMessage).toMatch(/^Hi Bram/);
+    expect(bram.body.content.instructions).toMatch(/^You are Ayan/);
+    expect(bram.body.content.firstMessage).toMatch(/^Hi Ayan/);
     const skill = await call<{ content: { body: string; description: string } }>(
       s,
       "GET",
@@ -173,7 +174,7 @@ describe("market mock: the catalog", () => {
       expect(mine?.needsPlugins).toEqual(l.needsPlugins);
     }
     expect(marketTeam).toEqual(catalog.team);
-    expect(catalog.listings).toHaveLength(24);
+    expect(catalog.listings).toHaveLength(32);
     expect({ ...marketLead }).toEqual({
       entryId: catalog.lead.agent,
       blurb: catalog.lead.blurb,
@@ -192,14 +193,15 @@ describe("market mock: adding, undoing, removing", () => {
     }>(s, "POST", `/market/${enc("core/juno")}/install`);
     expect(res.status).toBe(201);
     expect(res.body.added.map((a) => a.name)).toEqual([
-      "Juno",
+      "Iza",
+      "Design a change",
       "Break down a request",
       "Keep memory tidy",
     ]);
-    expect(await names(s, "agents")).toContain("Juno");
+    expect(await names(s, "agents")).toContain("Iza");
     // skill records are named after the key: a slug
     expect(await names(s, "skills")).toEqual(
-      expect.arrayContaining(["break-down-a-request", "keep-memory-tidy"]),
+      expect.arrayContaining(["system-architect", "break-down-a-request", "keep-memory-tidy"]),
     );
     const agent = (
       await call<{
@@ -210,9 +212,9 @@ describe("market mock: adding, undoing, removing", () => {
       }>(s, "GET", `/agents/${res.body.id}`)
     ).body;
     expect(agent.isBundled).toBe(true);
-    expect(agent.bundledVersion).toBe("3");
-    expect(agent.skills).toHaveLength(2);
-    expect(agent.traits).toEqual(["warm", "quick", "asks-first"]);
+    expect(agent.bundledVersion).toBe("5");
+    expect(agent.skills).toHaveLength(3);
+    expect(agent.traits).toEqual(["plain", "quick", "asks-first"]);
     const again = await call(s, "POST", `/market/${enc("core/juno")}/install`);
     expect(again.status).toBe(409);
     const entry = await find(s, "core/juno");
@@ -229,8 +231,9 @@ describe("market mock: adding, undoing, removing", () => {
       `/market/${enc("core/scout")}/install`,
     );
     expect(scout.body.added.map((a) => [a.name, a.alreadyHad])).toEqual([
-      ["Scout", false],
+      ["Mila", false],
       ["Research brief", false],
+      ["Update the docs", false],
       ["Keep memory tidy", true],
     ]);
     expect((await names(s, "skills")).filter((n) => n === "keep-memory-tidy")).toHaveLength(1);
@@ -255,7 +258,7 @@ describe("market mock: adding, undoing, removing", () => {
     // the routine runs as the main agent, which holds the owner's priorities
     const lead = (
       await call<{ items: { id: string; name: string }[] }>(s, "GET", "/agents")
-    ).body.items.find((a) => a.name === "Polvo");
+    ).body.items.find((a) => a.name === "Ori");
     expect(lead).toBeTruthy();
     expect(auto.nodes.find((n) => n.config.agentId)?.config.agentId).toBe(lead?.id);
   });
@@ -270,8 +273,8 @@ describe("market mock: adding, undoing, removing", () => {
     );
     const ids = scout.body.added.filter((a) => !a.alreadyHad).map((a) => a.id);
     expect((await call(s, "POST", `/market/${enc("core/scout")}/undo`, { ids })).status).toBe(204);
-    expect(await names(s, "agents")).toContain("Juno");
-    expect(await names(s, "agents")).not.toContain("Scout");
+    expect(await names(s, "agents")).toContain("Iza");
+    expect(await names(s, "agents")).not.toContain("Mila");
     expect(await names(s, "skills")).toContain("keep-memory-tidy");
     expect((await find(s, "core/scout")).installed).toBe(false);
   });
@@ -285,27 +288,34 @@ describe("market mock: adding, undoing, removing", () => {
       "GET",
       `/market/${enc("core/juno")}`,
     );
-    expect(detail.body.removal.goes[0]).toBe("Juno, and your conversation with it");
-    expect(detail.body.removal.stays.join(" ")).toMatch(/keep-memory-tidy \(also used by Scout\)/);
+    expect(detail.body.removal.goes[0]).toBe("Iza, and your conversation with it");
+    expect(detail.body.removal.stays.join(" ")).toMatch(/keep-memory-tidy \(also used by Mila\)/);
     const res = await call(s, "DELETE", `/market/${enc("core/juno")}`);
     expect(res.status).toBe(200);
-    expect(await names(s, "agents")).not.toContain("Juno");
+    expect(await names(s, "agents")).not.toContain("Iza");
     expect(await names(s, "skills")).toContain("break-down-a-request");
     expect((await call(s, "DELETE", `/market/${enc("core/juno")}`)).status).toBe(409);
   });
 
   it("lets the added agents hand work to each other, only when asked", async () => {
     const s = server();
-    await call(s, "POST", `/market/${enc("core/juno")}/install`);
-    await call(s, "POST", `/market/${enc("core/scout")}/install`);
-    await call(s, "POST", `/market/${enc("core/quill")}/install`);
+    for (const k of ["core/lead", "core/juno", "core/scout"])
+      await call(s, "POST", `/market/${enc(k)}/install`);
     const edges = async () =>
       (await call<{ items: unknown[] }>(s, "GET", "/team/edges")).body.items.length;
     const before = await edges();
+    // Hub and spoke: the specialists alone get no line to each other.
+    expect(
+      (
+        await call<{ added: number }>(s, "POST", "/market/team", {
+          entryIds: ["core/juno", "core/scout"],
+        })
+      ).body.added,
+    ).toBe(0);
     const res = await call<{ added: number }>(s, "POST", "/market/team", {
-      entryIds: ["core/juno", "core/scout", "core/quill"],
+      entryIds: ["core/lead", "core/juno", "core/scout"],
     });
-    // juno -> scout, quill -> scout (Juno plans; it hands no writing to Quill)
+    // lead -> juno, lead -> scout
     expect(res.body.added).toBe(2);
     expect(await edges()).toBe(before + 2);
     expect(
@@ -337,7 +347,7 @@ describe("market mock: updates", () => {
       installed: true,
       edited: false,
       updateAvailable: true,
-      version: "3",
+      version: "4",
     });
     expect(before.whatChanged).toMatch(/how sure/);
     const res = await call<{ copyId: string | null; entry: Entry }>(
@@ -347,7 +357,7 @@ describe("market mock: updates", () => {
       { keepCopy: true },
     );
     expect(res.body.copyId).toBeNull(); // nothing of the owner's to keep
-    expect(res.body.entry).toMatchObject({ updateAvailable: false, installedVersion: "3" });
+    expect(res.body.entry).toMatchObject({ updateAvailable: false, installedVersion: "4" });
     const agent = (
       await call<{ instructions: string; bundledVersion: string }>(
         s,
@@ -355,7 +365,7 @@ describe("market mock: updates", () => {
         `/agents/${before.installedId}`,
       )
     ).body;
-    expect(agent.bundledVersion).toBe("3");
+    expect(agent.bundledVersion).toBe("4");
     expect(agent.instructions).toMatch(/sure, probably, or unsure/);
     expect((await call(s, "POST", `/market/${enc("core/scout")}/update`, {})).status).toBe(409);
   });
@@ -425,7 +435,7 @@ describe("market mock: plugins and demo states", () => {
     expect((await list(s)).filter((e) => e.installed)).toHaveLength(0);
     await call(s, "POST", "/market/demo", { scenario: "some" });
     const some = (await list(s)).filter((e) => e.installed).map((e) => e.name);
-    expect(some).toEqual(expect.arrayContaining(["Juno", "Scout", "Plan my day now"]));
+    expect(some).toEqual(expect.arrayContaining(["Iza", "Mila", "Plan my day now"]));
     await call(s, "POST", "/market/demo", { scenario: "all" });
     const all = await list(s);
     // everything that works with the add-ons switched on right now

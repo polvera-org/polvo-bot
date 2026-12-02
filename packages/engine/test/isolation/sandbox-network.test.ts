@@ -8,13 +8,14 @@ import { spawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import path from "node:path";
 
-import { dropPrivileges, execCapture } from "@polvo/kernel/harness";
+import { execCapture } from "@polvo/kernel/harness";
+import { dropPrivileges } from "@polvo/kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { defaultIsolationProbes } from "../../src/isolation/index.js";
 import { netnsArgv } from "../../src/sandbox/netns.js";
 import { cleanSlot, defaultSlotOps, killUidProcesses, prepareSlot, runStep, sandboxEnv } from "../../src/sandbox/slot.js";
-import { DATA, IN_CONTAINER, UNTRUSTED } from "./support.js";
+import { DATA, IN_CONTAINER, UNTRUSTED, UNTRUSTED_SWEPT } from "./support.js";
 
 const probes = defaultIsolationProbes();
 const MS = 3000;
@@ -92,8 +93,9 @@ describe.skipIf(!IN_CONTAINER)("isolation: a sandbox step's own network", () => 
   });
 
   it("another slot's loopback is not this one's, and the container's loopback cannot see either", async () => {
-    // Slot A listens on 127.0.0.1:20050 in its namespace until killed.
-    const cmd = inNetns(UNTRUSTED, [
+    // Slot A listens on 127.0.0.1:20050 in its namespace until killed. Every process of its uid
+    // is killed at the end, so it is a uid no other suite file runs as meanwhile (support.ts).
+    const cmd = inNetns(UNTRUSTED_SWEPT, [
       process.execPath,
       "-e",
       "require('node:net').createServer((c)=>c.end('a\\n')).listen(20050,'127.0.0.1',()=>console.log('up'));setTimeout(()=>{},20000);",
@@ -112,7 +114,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: a sandbox step's own network", () => 
       expect(b.stdout.trim()).toBe("ECONNREFUSED");
       expect(await probes.connectSelf("127.0.0.1", 20050, MS)).toEqual({ kind: "error", code: "ECONNREFUSED" });
     } finally {
-      await killUidProcesses(UNTRUSTED.uid);
+      await killUidProcesses(UNTRUSTED_SWEPT.uid);
     }
   });
 

@@ -92,7 +92,9 @@ export function bundlesOf(c: AutomationsCtx, space: SpaceRef): Registered<Bundle
 
 /**
  * A bundled automation as it would be installed: `$param` slots filled (an instance's params,
- * or none for the single copy), then agent keys swapped for ids (G10).
+ * or none for the single copy), then agent keys swapped for ids (G10). `install: false` (a look,
+ * not a write) only finds agents already in the space: a key with none stays a key, and an agent
+ * the owner deleted is not added back.
  */
 export async function sourceOf(
   c: AutomationsCtx,
@@ -100,6 +102,7 @@ export async function sourceOf(
   pluginId: string,
   key: string,
   inst: InstanceParams | null = null,
+  o: { install?: boolean } = {},
 ): Promise<BundleSource> {
   const found = bundledAutomations(bundlesOf(c, space)).find(
     (b) => b.pluginId === pluginId && b.entry.key === key,
@@ -117,7 +120,8 @@ export async function sourceOf(
         ? `"${found.entry.name}" for ${inst.instance} needs a value for ${rendered.missing.join(", ")}.`
         : `"${found.entry.name}" is installed once per instance with its own settings (${rendered.missing.join(", ")}), not on its own.`,
     );
-  const { agents } = await (c.deps.bundleDeps ?? defaultBundleDeps)(space, {
+  const deps = o.install === false ? defaultBundleDeps : (c.deps.bundleDeps ?? defaultBundleDeps);
+  const { agents } = await deps(space, {
     pluginId,
     key,
     agents: found.entry.agents ?? [],
@@ -189,7 +193,10 @@ export async function previewUpdate(
         ? `The plugin "${status.plugin}" is switched off or no longer offers this automation, so there is nothing to update from.`
         : "This automation was made by hand; it has no source to update from.",
     );
-  const source = await sourceOf(c, space, status.plugin, status.key, instanceOf(automation));
+  // A preview is a read (the editor asks for it on opening a bundled copy): it installs nothing.
+  const source = await sourceOf(c, space, status.plugin, status.key, instanceOf(automation), {
+    install: false,
+  });
   return {
     source: status,
     current: {
@@ -206,7 +213,7 @@ export async function updateFromSource(
   c: AutomationsCtx,
   space: SpaceRef,
   automationId: string,
-  o: { force?: boolean } = {},
+  o: { force?: boolean; by?: { userId: string } } = {},
 ): Promise<AutomationView> {
   const automation = await mustGet(space, automationId);
   const preview = await previewUpdate(c, space, automationId);
@@ -215,20 +222,22 @@ export async function updateFromSource(
       "edited",
       `"${automation.name}" was changed after it was installed. Updating replaces those changes with the plugin's version. Look at the difference first, then update on purpose.`,
     );
-  const { saved, env } = await replaceWithSource(c, space, automation);
+  const { saved, env } = await replaceWithSource(c, space, automation, undefined, o.by);
   return viewOf(c, space, saved, env);
 }
 
 /**
  * Writes the source's current version over an installed copy: the latest bundled graph, an
  * instance's slots filled from `params` (default: its stored params). The caller has decided
- * the owner's edits may go.
+ * the owner's edits may go. It is a save: recorded as `by`, else null (the system), so a copy
+ * replaced by anyone but the owner loses the agent's computer until the owner saves it.
  */
 export async function replaceWithSource(
   c: AutomationsCtx,
   space: SpaceRef,
   automation: Automation,
   params?: Record<string, unknown>,
+  by?: { userId: string },
 ): Promise<{ saved: Automation; env: SpaceLookup }> {
   if (!automation.sourcePlugin || !automation.sourceKey)
     throw new AutomationError(
@@ -250,6 +259,7 @@ export async function replaceWithSource(
     sourceHash: source.hash,
     contentHash: source.hash,
     ...(inst ? { sourceParams: inst.params } : {}),
+    updatedBy: by?.userId ?? null,
   });
   // An update never leaves something running that can no longer run.
   if (saved?.enabled && !runnable)

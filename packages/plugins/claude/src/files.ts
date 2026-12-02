@@ -80,8 +80,10 @@ export async function writeSkillsPlugin(dir: string, skills: RunSkill[], req: Ru
     const root = join(dir, "skills", name);
     await writePrivate(join(root, "SKILL.md"), skillMarkdown(skill, name), req);
     for (const f of skill.files ?? []) {
-      if (f.path === "SKILL.md") continue;
-      await writePrivate(insideDir(root, f.path), f.content, req);
+      const target = insideDir(root, f.path);
+      // Compared once normalised: "./SKILL.md" or "refs/../SKILL.md" must not replace it either.
+      if (relative(root, target) === "SKILL.md") continue;
+      await writePrivate(target, f.content, req);
     }
   }
   // Every folder, not just the top one: the run user (users isolation) is only in the run's

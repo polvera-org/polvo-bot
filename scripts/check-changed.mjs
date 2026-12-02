@@ -31,6 +31,7 @@ export const SHELLCHECKED = [
   "deploy/workspace/restore.sh",
   "deploy/checks/polvo-checks",
   "deploy/checks/setup.sh",
+  "deploy/vm-lab/vm",
 ];
 
 /**
@@ -106,6 +107,13 @@ export function plan(s, { has = () => true, sandbox = false } = {}) {
   }
   if (s.macos) {
     skipped.push({ name: "script tests on macOS", why: "CI runs them; here they ran on this OS" });
+  }
+  // CI job "image".
+  if (s.image) {
+    skipped.push({
+      name: "app image",
+      why: "what the image is built from changed: CI builds its prod stage; locally `docker build --target prod -f deploy/workspace/Dockerfile .` (needs Docker)",
+    });
   }
   return { run, skipped };
 }

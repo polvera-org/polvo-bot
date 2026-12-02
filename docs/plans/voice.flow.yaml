@@ -1,0 +1,311 @@
+# ministack execution flow: voice (#64). Calls with agents and dictation in the composer, through
+# a bundled `elevenlabs` plugin. The design is docs/plans/polvo-voice-calls.md; section numbers
+# and ticket numbers below point into it.
+
+slug: voice
+name: "Voice: calls with agents and composer dictation"
+summary: >-
+  A bundled `elevenlabs` plugin gives Polvo voice in two parts. Dictation: the composer's
+  microphone records and the words land in the box as text. Calls: the owner calls an agent from
+  its chat; ElevenLabs does speech and turn-taking and calls back to a Polvo route for every
+  reply, where a small fast-model talker answers, drives the call screen and hands real work to
+  the agent's own harness. The design is docs/plans/polvo-voice-calls.md (14 tickets); this flow
+  is those tickets plus dictation, with all three migrations pulled into one early step so the
+  parallel branches do not collide on migration numbers.
+created: "2026-11-27"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Read #64 and the design, check its claims against dev, write the flow"
+    depends_on: []
+    artifacts: ["docs/plans/polvo-voice-calls.md", "docs/plans/voice.flow.yaml", "docs/plans/voice.plan.mdx"]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the flow in the browser and answers the open questions (human)"
+    depends_on: ["plan"]
+    artifacts: []
+    status: done
+
+  # ---- wave 1: four independent starts ----
+  - id: schema
+    phase: implement
+    agent: ada
+    title: "One migration per backend for all three changes: spend kind `voice`, session kind `call`, agent columns `character_style`, `character_look`, `voice_id`; types, repos, DTO, fakes"
+    depends_on: ["plan-approval"]
+    artifacts: ["packages/db/drizzle/tenant/**", "packages/db/migrations/sqlite/space/**", "packages/db/src/types.ts", "packages/db/src/repos/agents.ts", "packages/db/src/testing.ts", "packages/shared/src/agents.ts", "apps/api/src/dto/map.ts", "packages/kernel/src/services.ts"]
+    status: done
+
+  - id: character-move
+    phase: implement
+    agent: ada
+    title: "Ticket 1: new package `@polvo/character`, today's engine moved in as style `polvo`; `@polvo/ui` imports it; no behaviour change"
+    depends_on: ["plan-approval"]
+    artifacts: ["packages/character/**", "packages/ui/src/components/PolvoCharacter/**", "packages/ui/package.json", "docs/architecture.md", "docs/coding-standards.md"]
+    status: done
+
+  - id: voice-listener
+    phase: implement
+    agent: ada
+    title: "Ticket 3: the voice listener on its own port (`POLVO_VOICE_PORT`, `POLVO_VOICE_URL`), key generate, hash, constant-time check, regenerate, audit rows, body limit and rate limit"
+    depends_on: ["plan-approval"]
+    artifacts: ["apps/api/src/modules/calls/voice.routes.ts", "apps/api/src/config/**", "apps/api/src/compose/**", "apps/api/test/**"]
+    status: done
+
+  - id: fast-model
+    phase: implement
+    agent: ada
+    title: "Ticket 2: streaming chat client in `@polvo/router` (port of the spike's upstream.mjs); `FastModel` kernel service provided by the host; spend recorded as `voice`"
+    depends_on: ["schema"]
+    artifacts: ["packages/router/src/**", "packages/kernel/src/services.ts", "apps/api/src/compose/**"]
+    status: done
+
+  - id: call-sessions
+    phase: implement
+    agent: ada
+    title: "Ticket 6: sessions of kind `call` with harness `polvo-voice`; `parentSessionId` on `Runs.start`; transcript lines as messages; calls kept out of `GET /api/sessions`; deleting a call deletes its children"
+    depends_on: ["schema"]
+    artifacts: ["packages/kernel/src/services.ts", "packages/engine/src/runs/start.ts", "apps/api/src/modules/sessions/**", "packages/db/src/**"]
+    status: done
+
+  # ---- wave 2 ----
+  - id: plugin-skeleton
+    phase: implement
+    agent: ada
+    title: "Ticket 4: `packages/plugins/elevenlabs`: manifest, settings, Set up / Regenerate / Check actions, health, one ElevenLabs agent per Polvo agent, `VoiceControl` service, fake ElevenLabs in `/testing`"
+    depends_on: ["voice-listener", "schema"]
+    artifacts: ["packages/plugins/elevenlabs/**", "packages/bundles/**"]
+    status: done
+
+  - id: character-contract
+    phase: implement
+    agent: ada
+    title: "Ticket 7: the `CharacterStyle` contract, `listening` and `setLevel` on the `polvo` style, the conformance test every style must pass"
+    depends_on: ["character-move"]
+    artifacts: ["packages/character/**"]
+    status: done
+
+  - id: dictation
+    phase: implement
+    agent: ada
+    title: "Issue part 2: the composer's microphone records and transcribes through a signed-in route (ElevenLabs speech-to-text, the plugin's key); with the plugin off it says so and links to its settings"
+    depends_on: ["plugin-skeleton"]
+    artifacts: ["apps/api/src/modules/calls/dictation.routes.ts", "packages/shared/src/calls.ts", "apps/web/src/routes/chat/Composer.tsx", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts", "apps/web/src/routes/chat/DESIGN.md"]
+    status: done
+
+  - id: talker
+    phase: implement
+    agent: ada
+    title: "Ticket 5: the talker ported from the spike behind the fake model: `/v1/responses` answers, screen tools, page events, the slow-model guard, a retried turn handled once"
+    depends_on: ["fast-model", "plugin-skeleton"]
+    artifacts: ["packages/plugins/elevenlabs/src/talker/**", "apps/api/src/modules/calls/voice.routes.ts"]
+    status: done
+
+  - id: voice-picker
+    phase: implement
+    agent: ada
+    title: "Ticket 12 (UI half): `GET /api/calls/voices` and the voice picker in the agent editor; a voice change updates that agent's ElevenLabs agent"
+    depends_on: ["dictation"]
+    artifacts: ["apps/api/src/modules/calls/calls.routes.ts", "apps/web/src/routes/agents/editor/**", "apps/web/src/api/calls.ts"]
+    status: done
+
+  # ---- wave 3: the first real call ----
+  - id: calls-screen
+    phase: implement
+    agent: ada
+    title: "Ticket 8: calls routes (start, events, tool-result, end), the call screen in `apps/web/src/routes/call`, the Call button in the chat header; first call end to end against the fake ElevenLabs"
+    depends_on: ["talker", "call-sessions", "character-contract", "voice-picker"]
+    artifacts: ["apps/api/src/modules/calls/calls.routes.ts", "apps/api/test/contract/calls.test.ts", "apps/web/src/routes/call/**", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts", "packages/shared/src/calls.ts"]
+    status: done
+
+  - id: review-core
+    phase: verify
+    agent: nebula
+    title: "Security review of what faces the internet: the listener, the key, the live-call lock, the talker's fixed limits, dictation's key handling"
+    depends_on: ["calls-screen"]
+    artifacts: ["docs/plans/voice.review.md"]
+    status: done
+
+  - id: first-call
+    phase: verify
+    agent: nicolas
+    title: "First real call: owner's ElevenLabs key, a public voice address (Funnel), a microphone; settles the untested points of section 12 (human, with Nova)"
+    depends_on: ["calls-screen", "core-fixes"]
+    artifacts: []
+    status: done
+
+  # ---- wave 4 ----
+  - id: ask-agent
+    phase: implement
+    agent: ada
+    title: "Ticket 9: `ask_agent` starts a real child run, keyed by conversation and turn; report-back when it finishes; approval cards on the call screen; review-core's findings fixed"
+    depends_on: ["review-core"]
+    artifacts: ["packages/plugins/elevenlabs/src/**", "apps/web/src/routes/call/**"]
+    status: done
+
+  - id: core-fixes
+    phase: implement
+    agent: ada
+    title: "review-core fixes off the hand-off path: the voice route checks the key before counting (SF-1), audit write cannot 500, http voice address refused, regenerate failure states, open call sessions closed at start-up, an actionable foreign-key error, the dev stack publishes the voice port"
+    depends_on: ["review-core"]
+    artifacts: ["apps/api/src/modules/calls/voice.routes.ts", "apps/api/src/config/voice.ts", "packages/plugins/elevenlabs/src/keys.ts", "packages/db/src/sqlite/migrate.ts", "scripts/dev-stack.mjs", "deploy/**"]
+    status: done
+
+  - id: dither-style
+    phase: implement
+    agent: ada
+    title: "Ticket 13: the 3D `dither` style ported from the spike, loaded only when used; the style picker in the agent editor; 3D assets in `docs/licensing.md`"
+    depends_on: ["character-contract", "voice-picker"]
+    artifacts: ["packages/character/**", "apps/web/src/routes/agents/editor/**", "docs/licensing.md"]
+    status: done
+
+  - id: hang-up
+    phase: implement
+    agent: ada
+    title: "Ticket 10: hang-up writes the transcript, posts the `call` card in the agent's chat, the engine carries the transcript to the agent's next turn once; the Calls list"
+    depends_on: ["ask-agent"]
+    artifacts: ["packages/shared/src/run-events.ts", "packages/engine/src/runs/request.ts", "packages/plugins/elevenlabs/src/**", "apps/web/src/routes/chat/**", "apps/web/src/routes/call/**"]
+    status: done
+
+  - id: read-tools
+    phase: implement
+    agent: ada
+    title: "Ticket 11: the scoped `tools.invoke` lets a call's request through only for tools with effect `read`; the talker gets the agent's read tools, `search_web` among them"
+    depends_on: ["ask-agent"]
+    artifacts: ["packages/kernel/src/runtime/scoped-services.ts", "packages/plugins/elevenlabs/src/talker/**"]
+    status: done
+
+  - id: ui-fixes
+    phase: implement
+    agent: ada
+    title: "Fix round from the live checks and the review's unowned notes: an approval is fully visible on the call screen, a recording does not carry over to another chat, hang-up write-up survives a restart, small doc and deploy gaps"
+    depends_on: ["hang-up", "read-tools", "core-fixes"]
+    artifacts: ["apps/web/src/routes/call/**", "apps/web/src/routes/chat/Composer.tsx", "apps/api/src/modules/calls/**", "packages/plugins/elevenlabs/README.md", "deploy/**"]
+    status: done
+
+  # ---- gate ----
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "Full review against #64's Done-when list and the design: correctness, security, both database backends, checks green on the check host"
+    depends_on: ["ui-fixes", "dither-style", "dictation"]
+    artifacts: ["docs/plans/voice.review.md"]
+    status: done
+
+  - id: live-check
+    phase: verify
+    agent: nova
+    title: "agent-browser against the fake ElevenLabs: dictation, a call with a hand-off and an approval, hang-up card, Calls list, voice and style pickers; light and dark, muted"
+    depends_on: ["ui-fixes", "dither-style", "dictation"]
+    artifacts: []
+    status: done
+
+  - id: final-fixes
+    phase: implement
+    agent: ada
+    title: "Full-review fixes: a hand-off's brief reaches the harness marked as written by the voice model and fenced (SF-4); the chat card is posted before the transcript so a failed write-up is retried (SF-5); the notes worth closing"
+    depends_on: ["review"]
+    artifacts: ["packages/plugins/elevenlabs/src/hand-off.ts", "packages/plugins/elevenlabs/src/talker/prompt.ts", "apps/api/src/call-write-up.ts", "packages/engine/src/runs/carried.ts"]
+    status: done
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Ticket 14: Funnel and reverse-proxy setup, security notes, plugin README, architecture and patterns, changelog; the ports table in AGENTS.md"
+    depends_on: ["final-fixes", "live-check"]
+    artifacts: ["docs/**", "packages/plugins/elevenlabs/README.md", "AGENTS.md", "CHANGELOG.md"]
+    status: done
+
+  # ---- round 2: after the owner's first real call ----
+  - id: key-check
+    phase: implement
+    agent: ada
+    title: "The health check finds an OpenRouter key that is granted to agents only; calling an agent that may not use it says so"
+    depends_on: ["first-call"]
+    artifacts: ["apps/api/src/fast-model.ts", "apps/api/src/web-keys.ts", "packages/plugins/elevenlabs/src/check.ts"]
+    status: done
+
+  - id: call-summary
+    phase: implement
+    agent: ada
+    title: "The agent gets a summary of the call with the next message, written at hang-up by the fast model; the transcript stays for the owner only"
+    depends_on: ["first-call"]
+    artifacts: ["apps/api/src/call-write-up.ts", "packages/engine/src/runs/carried.ts", "apps/web/src/routes/chat/CallCard.tsx"]
+    status: done
+
+  - id: call-anywhere
+    phase: implement
+    agent: ada
+    title: "A call goes on while the owner moves through the app: the call lives in the shell, and the top of the sidebar says a call is on, with a way back and Hang up"
+    depends_on: ["first-call"]
+    artifacts: ["apps/web/src/routes/call/**", "apps/web/src/layout/**"]
+    status: done
+
+  - id: screen-context-server
+    phase: implement
+    agent: ada
+    title: "The talker knows what is on the owner's screen: the cards it has shown, the one in front, and which page of the app is open (its name, never its contents)"
+    depends_on: ["first-call"]
+    artifacts: ["packages/shared/src/calls.ts", "apps/api/src/modules/calls/calls.routes.ts", "packages/plugins/elevenlabs/src/talker/prompt.ts"]
+    status: done
+
+  - id: screen-context-web
+    phase: implement
+    agent: ada
+    title: "The app reports the screen to the call: cards open, card in front, page name; debounced"
+    depends_on: ["call-anywhere", "screen-context-server"]
+    artifacts: ["apps/web/src/routes/call/**", "apps/web/src/api/calls.ts", "apps/web/src/mock/domains/calls.ts"]
+    status: done
+
+  - id: call-web-key
+    phase: implement
+    agent: ada
+    title: "Web search on a call uses a search key granted to that agent, as a run does"
+    depends_on: ["key-check"]
+    artifacts: ["packages/web-tools/src/**", "packages/engine/src/tools/**", "apps/api/src/web-keys.ts"]
+    status: done
+
+  - id: review-2
+    phase: verify
+    agent: nebula
+    title: "Review of round 2 against the owner's requests"
+    depends_on: ["key-check", "call-summary", "screen-context-web", "call-web-key"]
+    artifacts: ["docs/plans/voice.review.md"]
+    status: done
+
+  - id: live-check-2
+    phase: verify
+    agent: nova
+    title: "Round 2 in a browser (mock), light and dark; then deployed for the owner's own call"
+    depends_on: ["key-check", "call-summary", "screen-context-web", "call-web-key"]
+    artifacts: []
+    status: done
+
+  - id: fixes-2
+    phase: implement
+    agent: ada
+    title: "Round 2 review fixes: the summary credits the owner only with the owner's own lines (SF-6); a message typed right after hang-up waits for the call's write-up, and sign-out does not (SF-7); the notes worth closing"
+    depends_on: ["review-2"]
+    artifacts: ["apps/api/src/call-summary.ts", "packages/engine/src/runs/carried.ts", "apps/web/src/routes/chat/Composer.tsx", "apps/web/src/api/auth.ts", "packages/plugins/elevenlabs/src/talker/**"]
+    status: done
+
+  - id: docs-2
+    phase: document
+    agent: rosetta
+    title: "Docs for round 2: the summary, the call bar, what the talker is told about the screen"
+    depends_on: ["fixes-2", "live-check-2"]
+    artifacts: ["docs/voice.md", "docs/security.md", "CHANGELOG.md"]
+    status: done
+
+  - id: delegate-approvals
+    phase: implement
+    agent: ada
+    title: "An approval raised by a run the hand-off delegated to (Polvo hands to Pixel) shows on the call screen and the call bar, and counts as news"
+    depends_on: ["fixes-2"]
+    artifacts: ["packages/plugins/elevenlabs/src/hand-off.ts", "packages/plugins/elevenlabs/src/control.ts"]
+    status: done

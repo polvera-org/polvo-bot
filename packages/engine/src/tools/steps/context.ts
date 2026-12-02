@@ -29,6 +29,15 @@ export function openCall(s: CallState): { live: LiveCall; close: () => void } {
           },
         }
       : {}),
+    ...(s.via
+      ? {
+          call: {
+            callSessionId: s.via.callSessionId,
+            agentId: s.via.agentId,
+            credentialIds: Array.isArray(call.grants.credentials) ? call.grants.credentials : [],
+          },
+        }
+      : {}),
     signal: abort.signal,
     idempotencyKey: call.idempotencyKey ?? callId,
     secrets: deps.credentials.toolSecrets(space, s.pluginId, call.grants.credentials),

@@ -12,9 +12,11 @@ import type { EndReason } from "../points/harness.js";
 import { AUTOMATION_APPROVAL_TTL_MS } from "../points/node.js";
 import type { SegmentReason } from "../points/run-events.js";
 import type { PluginSecrets } from "../points/secrets.js";
-import type { ToolCallContext, ToolDef, ToolEmit } from "../points/tool.js";
+import { toolParameters, type ToolCallContext, type ToolDef, type ToolEmit } from "../points/tool.js";
 import { createServices } from "../runtime/services.js";
+import { createFakeAgentFiles, type FakeAgentFiles } from "./fake-agent-files.js";
 import {
+  AgentFiles,
   Approvals,
   Audit,
   Budget,
@@ -27,7 +29,10 @@ import {
   type AuditLog,
   type BudgetCap,
   type BudgetService,
+  type CallStart,
+  type CallToolCall,
   type ChannelIntake,
+  type FastModelTool,
   type PostMessage,
   type Redactor,
   type RunOutcome,
@@ -273,6 +278,8 @@ function createFakeApprovals(events?: EventBus): FakeApprovals {
       approval.consumedAt = now();
       return true;
     },
+    // A draft may carry `runId` and `rootRunId` (cast in a test): they are kept as given, so a
+    // test can stand for an approval asked by a run, or by a run something delegated to.
     request(space, draft: ApprovalDraft) {
       const { expiresInMs, ...rest } = draft;
       const approval: Approval = {
@@ -310,6 +317,8 @@ function createFakeApprovals(events?: EventBus): FakeApprovals {
 export interface FakeSessions extends SessionService {
   /** Every posted message, in order. A repeat with a known idempotency key is not added again. */
   messages: { space: SpaceRef; sessionId: string; messageId: string; msg: PostMessage }[];
+  /** Every call session made, in order; `endedAt` is set by `endCall`. */
+  calls: { spaceId: string; sessionId: string; agentId: string; userId: string; endedAt: string | null }[];
   /** Every segment of every thread, in creation order. */
   segments: FakeSegment[];
   /** The current segment of a thread. */
@@ -318,6 +327,7 @@ export interface FakeSessions extends SessionService {
 
 function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessions {
   const messages: FakeSessions["messages"] = [];
+  const calls: FakeSessions["calls"] = [];
   const byKey = new Map<string, string>();
   const threadOf = (space: SpaceRef, owner: string): ThreadRef => {
     const k = `${space.id}:${owner}`;
@@ -327,6 +337,7 @@ function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessio
   };
   return {
     messages,
+    calls,
     segments: threads.segments,
     current: (threadId) => threads.current(threadId),
     post(space, sessionId, msg) {
@@ -342,6 +353,17 @@ function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessio
         threadId: threads.ofSession(sessionId)?.threadId ?? null,
       });
       return Promise.resolve({ messageId });
+    },
+    createCall(space, input: CallStart) {
+      const sessionId = randomUUID();
+      calls.push({ spaceId: space.id, sessionId, ...input, endedAt: null });
+      return Promise.resolve({ sessionId });
+    },
+    endCall(space, sessionId) {
+      const call = calls.find((c) => c.spaceId === space.id && c.sessionId === sessionId);
+      if (!call) return Promise.reject(new Error(`fake sessions: unknown call ${sessionId}`));
+      call.endedAt ??= now();
+      return Promise.resolve();
     },
     routineThread: (space, automationId) =>
       Promise.resolve(threadOf(space, `automation:${automationId}`)),
@@ -371,7 +393,7 @@ export interface FakeBudget extends BudgetService {
   checks: { spaceId: string; agentId?: string; estimateMicrousd: number }[];
   recorded: {
     spaceId: string;
-    kind: "router" | "assist" | "node";
+    kind: "router" | "assist" | "node" | "voice";
     microusd: number;
     estimated: boolean;
     ref?: string;
@@ -513,6 +535,13 @@ export interface FakeTools extends ToolInvoker {
   ): void;
   /** An estimate above this needs approval even for a tool that is not outward. Default: no cap. */
   perCallCapMicrousd: number;
+  /**
+   * The tools an agent lists (`agents.allowed_tools`), for `readToolsFor` and `invokeForCall`.
+   * Every added `everyAgent` tool is granted besides, as for a real run.
+   */
+  agentTools(agentId: string, names: string[]): void;
+  /** Every `invokeForCall` with its outcome, in order (also in `calls`, as the call it became). */
+  callCalls: { space: SpaceRef; call: CallToolCall; outcome: ToolOutcome }[];
 }
 
 function createFakeTools(deps: {
@@ -524,9 +553,28 @@ function createFakeTools(deps: {
   const added = new Map<string, { tool: ToolDef; secrets: PluginSecrets }>();
   const handlers = new Map<string, Parameters<FakeTools["handle"]>[1]>();
   const done = new Map<string, ToolOutcome>();
+  const listed = new Map<string, string[]>();
   const log = createMemoryLogger();
 
-  async function run(self: FakeTools, space: SpaceRef, call: ToolCall): Promise<ToolOutcome> {
+  /** What the agent's run would be granted, of the tools added: its list, then `everyAgent` ones. */
+  function agentGrants(agentId: string): string[] {
+    const onAgent = (t: ToolDef) => !t.surface || t.surface.includes("agent");
+    const out = (listed.get(agentId) ?? []).filter((n) => {
+      const t = added.get(n)?.tool;
+      return !!t && onAgent(t);
+    });
+    for (const { tool } of added.values())
+      if (tool.everyAgent && onAgent(tool) && !out.includes(tool.name)) out.push(tool.name);
+    return out;
+  }
+
+  async function run(
+    self: FakeTools,
+    space: SpaceRef,
+    call: ToolCall,
+    /** Set for a voice call's (`invokeForCall`): the tool sees it as `ctx.call`. */
+    forCall: ToolCallContext["call"] | null = null,
+  ): Promise<ToolOutcome> {
     const handler = handlers.get(call.tool);
     if (handler) return handler(call, space);
     const entry = added.get(call.tool);
@@ -557,6 +605,7 @@ function createFakeTools(deps: {
       callId: randomUUID(),
       space,
       origin: call.origin,
+      ...(forCall ? { call: forCall } : {}),
       signal: new AbortController().signal,
       idempotencyKey: call.idempotencyKey ?? randomUUID(),
       secrets: entry.secrets,
@@ -576,6 +625,13 @@ function createFakeTools(deps: {
 
     let execInput: unknown = input;
     if (tool.effect === "outward" || estimate > self.perCallCapMicrousd) {
+      // A voice call cannot ask the owner: refused, never queued.
+      if (forCall)
+        return {
+          status: "refused",
+          reason: "budget",
+          message: "This would need the owner's OK, which cannot be asked on a call.",
+        };
       if (!call.approvalId) {
         const asked = (await tool.confirm?.(input, ctx)) ?? {
           action: tool.title,
@@ -655,8 +711,48 @@ function createFakeTools(deps: {
 
   const self: FakeTools = {
     calls: [],
+    callCalls: [],
     emitted: [],
     perCallCapMicrousd: Number.POSITIVE_INFINITY,
+    agentTools(agentId, names) {
+      listed.set(agentId, [...names]);
+    },
+    readToolsFor(_space, agentId) {
+      const out: FastModelTool[] = [];
+      for (const name of agentGrants(agentId)) {
+        const tool = added.get(name)!.tool;
+        if (tool.effect === "read")
+          out.push({ name, description: tool.description, parameters: toolParameters(tool) });
+      }
+      return Promise.resolve(out);
+    },
+    async invokeForCall(space, c) {
+      const tool = added.get(c.tool)?.tool;
+      const grants = agentGrants(c.agentId);
+      const call: ToolCall = {
+        tool: c.tool,
+        input: c.input,
+        origin: { kind: "owner", userId: c.userId },
+        grants: { tools: grants, credentials: [] },
+        ...(c.idempotencyKey ? { idempotencyKey: c.idempotencyKey } : {}),
+      };
+      let outcome: ToolOutcome;
+      if (!tool)
+        outcome = { status: "refused", reason: "unavailable", message: `There is no tool "${c.tool}" in this space.` };
+      else if (tool.effect !== "read")
+        outcome = { status: "refused", reason: "grant", message: `A call may use read tools only; "${c.tool}" is not one.` };
+      else if (!grants.includes(tool.name))
+        outcome = { status: "refused", reason: "grant", message: `The tool "${tool.name}" is not granted.` };
+      else
+        outcome = await run(self, space, call, {
+          callSessionId: c.callSessionId,
+          agentId: c.agentId,
+          credentialIds: [],
+        });
+      self.calls.push({ space, call, outcome });
+      self.callCalls.push({ space, call: c, outcome });
+      return outcome;
+    },
     add(tool, opts) {
       added.set(tool.name, { tool, secrets: opts?.secrets ?? createFakeSecrets() });
     },
@@ -685,10 +781,12 @@ export interface FakeServices {
   audit: FakeAudit;
   redact: FakeRedactor;
   intake: FakeIntake;
+  /** No files until the test puts some: `roots` answers none. */
+  agentFiles: FakeAgentFiles;
 }
 
 /**
- * In-memory `Runs`, `Tools`, `Approvals`, `Sessions`, `Budget`, `Intake`, `Audit` and `Redact`.
+ * In-memory `Runs`, `Tools`, `Approvals`, `Sessions`, `Budget`, `Intake`, `Audit`, `Redact` and `AgentFiles`.
  * `into`: provide them on existing services (a kernel's) instead of new ones. `events`: also
  * emit the kernel events the real engine emits (`run.finished`, `approval.resolved`, ...).
  */
@@ -703,6 +801,7 @@ export function createFakeServices(o: { into?: Services; events?: EventBus } = {
   const redact = createFakeRedactor();
   const intake = createFakeIntake();
   const tools = createFakeTools({ services, approvals, budget, redact });
+  const agentFiles = createFakeAgentFiles();
   services.provide(Runs, runs);
   services.provide(Tools, tools);
   services.provide(Approvals, approvals);
@@ -711,5 +810,6 @@ export function createFakeServices(o: { into?: Services; events?: EventBus } = {
   services.provide(Intake, intake);
   services.provide(Audit, audit);
   services.provide(Redact, redact);
-  return { services, runs, tools, approvals, sessions, budget, audit, redact, intake };
+  services.provide(AgentFiles, agentFiles);
+  return { services, runs, tools, approvals, sessions, budget, audit, redact, intake, agentFiles };
 }

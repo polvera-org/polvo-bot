@@ -58,6 +58,7 @@ describe("createSecretRedactor", () => {
       fake("glpat-", 24),
       "AKIA" + "FAKE".repeat(4),
       `eyJ${fake("", 10)}.${fake("", 10)}.${fake("", 10)}`,
+      `pvk_${"0123456789abcdef"}_${"A1b2-C3_d".repeat(4)}${"x".repeat(7)}`,
     ];
     for (const c of cases) expect(r.redact(`before ${c} after`)).toBe(`before ${REDACTED} after`);
   });
@@ -84,6 +85,16 @@ describe("createSecretRedactor", () => {
     expect(r.redact(`a -----BEGIN RSA PRIVATE KEY-----\n${body}`)).toBe(`a ${REDACTED}`);
   });
 
+  it("masks a PGP private key block, also a truncated one, and leaves a public key block alone", () => {
+    const r = createSecretRedactor();
+    const body = `Version: FAKE\n\n${"FAKEPGPMATERIAL".repeat(4)}\n=FAKE`;
+    const block = `-----BEGIN PGP PRIVATE KEY BLOCK-----\n${body}\n-----END PGP PRIVATE KEY BLOCK-----`;
+    expect(r.redact(`a ${block} b`)).toBe(`a ${REDACTED} b`);
+    expect(r.redact(`a -----BEGIN PGP PRIVATE KEY BLOCK-----\n${body}`)).toBe(`a ${REDACTED}`);
+    const pub = `-----BEGIN PGP PUBLIC KEY BLOCK-----\n${body}\n-----END PGP PUBLIC KEY BLOCK-----`;
+    expect(r.redact(`a ${pub} b`)).toBe(`a ${pub} b`);
+  });
+
   it("leaves ordinary text alone", () => {
     const r = createSecretRedactor({ hostEnv: { HOME: "/home/x", LANG: "en_US.UTF-8" } });
     const text = "The run used 1200 tokens; max_tokens=4096. See https://example.com/docs?page=2";
@@ -108,9 +119,15 @@ describe("createSecretRedactor", () => {
 
   it("does not mask the app's own addresses (a page's link in an approval)", () => {
     const r = createSecretRedactor({
-      hostEnv: { POLVO_PAGES_URL: "http://localhost:4430", POLVO_PUBLIC_URL: "http://localhost:4410", POLVO_HOST: "127.0.0.1" },
+      hostEnv: {
+        POLVO_PAGES_URL: "http://localhost:4430",
+        POLVO_PUBLIC_URL: "http://localhost:4410",
+        POLVO_VOICE_URL: "https://voice.example.test",
+        POLVO_HOST: "127.0.0.1",
+      },
     });
     expect(r.redact("goes live at http://localhost:4430/home/hello/")).toBe("goes live at http://localhost:4430/home/hello/");
+    expect(r.redact("voice at https://voice.example.test/v1")).toBe("voice at https://voice.example.test/v1");
   });
 
   it("refreshes .env values of a checkout and forgets them", async () => {
@@ -140,6 +157,50 @@ describe("createSecretRedactor", () => {
     expect(
       parseDotenv('A="quoted value x"\nB=plain-value # trailing\n  C = spaced-value\nnot a line'),
     ).toEqual(["quoted value x", "plain-value", "spaced-value"]);
+  });
+
+  it("keeps the values of known safe .env names, masks keys, passwords and URL passwords", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "polvo-redact-"));
+    try {
+      await writeFile(
+        join(dir, ".env.example"),
+        [
+          "NODE_ENV=development",
+          'export HOST="localhost"',
+          "APP_ENV='production'",
+          "LOG_LEVEL=verbose # comment",
+          "AWS_REGION=eu-west-3",
+          `API_KEY=${fake("fake-api-")}`,
+          "DB_PASSWORD=fakedbpass",
+          "DATABASE_URL=postgres://fakeuser:fakeurlpw@db.example.test/app",
+          "VITE_HOST=http://fakehostuser:fakehostpw@localhost:5173",
+          "npm_config__authToken=fakenpmtoken",
+          "",
+        ].join("\n"),
+      );
+      const r = createSecretRedactor();
+      await r.refreshDotenv(dir);
+      expect(r.redact("development localhost production verbose eu-west-3")).toBe(
+        "development localhost production verbose eu-west-3",
+      );
+      expect(r.redact(`k ${fake("fake-api-")} p fakedbpass`)).toBe(`k ${REDACTED} p ${REDACTED}`);
+      expect(r.redact("u fakeurlpw h fakehostpw t fakenpmtoken")).toBe(
+        `u ${REDACTED} h ${REDACTED} t ${REDACTED}`,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("parses safe .env names to no value, but a URL password under one still counts", () => {
+    expect(
+      parseDotenv('NODE_ENV=development\nexport PORT=808080\nTZ="America/Sao_Paulo"\nRAILS_ENV=staging'),
+    ).toEqual([]);
+    expect(parseDotenv("HOST=redis://:fakeredispw@cache.example.test:6379")).toEqual(["fakeredispw"]);
+    expect(parseDotenv("HOST_KEY=fake-host-key\nMY_HOST=fake-my-host")).toEqual([
+      "fake-host-key",
+      "fake-my-host",
+    ]);
   });
 
   it("redactJson walks values and keys, masks sensitive keys, survives cycles and errors", () => {

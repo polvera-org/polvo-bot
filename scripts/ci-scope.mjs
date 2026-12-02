@@ -40,6 +40,7 @@
 //   isolation  true when the isolation suites run
 //   scripts    true when the script tests run on Linux
 //   macos      true when the script tests run on macOS
+//   image      true when the app image's `prod` stage is built
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -49,15 +50,83 @@ import { SERIAL } from "./test-lanes.mjs";
 
 /**
  * Paths outside every package that a package's own tests read (its turbo `inputs`): a change there
- * counts as a change of that package. A ui test reads docs/design/.
+ * counts as a change of that package, and one that is not documentation still runs what any change
+ * outside the packages runs (scripts/polvo-nft-render.test.mjs reads the entrypoint too). A ui test
+ * reads docs/design/; the engine's redact/settings test reads polvo's settings in deploy/workspace.
  */
-export const CROSS_PATHS = { "docs/design/": "@polvo/ui" };
+export const CROSS_PATHS = {
+  "docs/design/": "@polvo/ui",
+  "deploy/workspace/entrypoint.sh": "@polvo/engine",
+  "deploy/workspace/Dockerfile": "@polvo/engine",
+  "deploy/workspace/compose.yaml": "@polvo/engine",
+  "deploy/workspace/compose.sandcrab.yaml": "@polvo/engine",
+  "deploy/workspace/compose.dev.yaml": "@polvo/engine",
+  "deploy/workspace/env.example": "@polvo/engine",
+};
 /** Agent instructions and packs: read by no build, test or lint (D5, extended). */
 const DOCS_PREFIXES = ["docs/", ".github/ISSUE_TEMPLATE/", ".claude/", ".ministack/"];
 
-/** The walls' code: the isolation suites run when one of these changed (ci.yml's PR filter). */
-export const ISOLATION_PATHS =
-  /^(deploy\/workspace\/|packages\/kernel\/src\/harness\/|packages\/workspaces\/|packages\/engine\/src\/(runs|egress|sandbox|isolation)\/|packages\/engine\/test\/isolation\/|packages\/plugins\/cursor\/test\/isolation\/|apps\/api\/test\/isolation\/|scripts\/test-isolation\.mjs$)/;
+/**
+ * The walls' code: the isolation suites run when one of these changed (ci.yml's PR filter). A
+ * folder ends in "/" and covers everything under it; anything else is one file and covers itself.
+ * Each entry must match a file (scripts/path-keys.mjs, in `pnpm lint:root`).
+ */
+export const ISOLATION_PATHS = [
+  "deploy/workspace/",
+  "packages/kernel/src/harness/",
+  "packages/workspaces/",
+  "packages/engine/src/runs/",
+  "packages/engine/src/egress/",
+  "packages/engine/src/sandbox/",
+  "packages/engine/src/isolation/",
+  // They start processes as other users: a check, a sign-in, an install, recovery's group kill.
+  "packages/engine/src/checks/",
+  "packages/engine/src/harness-login/",
+  "packages/engine/src/harness-install/",
+  "packages/engine/src/recovery/",
+  "packages/acp/src/local.ts",
+  "packages/engine/test/isolation/",
+  "packages/plugins/cursor/test/isolation/",
+  "apps/api/test/isolation/",
+  // What apps/api/test/isolation runs for real: purging a space's files, and `polvo verify`.
+  "apps/api/src/purge.ts",
+  "apps/api/src/ops/",
+  // The launcher the API binds and proves, and the sweep of the sign-in uid it wires.
+  "apps/api/src/compose.ts",
+  "apps/api/src/compose/harness.ts",
+  // The Sandcrab launcher: a wall of its own (POLVO_ISOLATION=sandcrab), and where the API wires it.
+  "packages/launcher-sandcrab/",
+  "apps/api/src/sandcrab.ts",
+  // Run by the pool-uid suite (packages/engine/test/isolation/privilege-drop.test.ts).
+  "packages/kernel/src/testing/conformance/launcher.ts",
+  "scripts/test-isolation.mjs",
+];
+/** ISOLATION_PATHS as one regex. */
+export const ISOLATION = pathsRegex(ISOLATION_PATHS);
+/**
+ * What the app image's `prod` stage is built from (deploy/workspace/Dockerfile): the image build
+ * runs when one of these changed. Not every source file the build stage compiles: the static job
+ * builds those the same way. These are what only an image build exercises: the Dockerfile, its
+ * context allowlist, the install's root files, and the page kit its smoke step deploys and builds
+ * (@polvo/site-kit, and its workspace dependencies @polvo/ui, @polvo/character and @polvo/base:
+ * `pnpm deploy --prod` lays them out by their `files` with production dependencies only, and the
+ * smoke step builds a page from that production output, which no other job does). Plus this
+ * workflow. Same form as ISOLATION_PATHS.
+ */
+export const IMAGE_PATHS = [
+  "deploy/workspace/",
+  ".dockerignore",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "packages/site-kit/",
+  "packages/ui/",
+  "packages/character/",
+  "packages/base/",
+  ".github/workflows/ci.yml",
+];
+/** IMAGE_PATHS as one regex. */
+export const IMAGE = pathsRegex(IMAGE_PATHS);
 /** What install.sh and its test cover: the script tests run on macOS too (D11). */
 export const MACOS_PATHS =
   /^(deploy\/workspace\/(install\.sh|polvo|release-assets\.sh)|scripts\/workspace-install\.test\.mjs)$/;
@@ -71,7 +140,12 @@ export const MACOS_PATHS =
 export const GROUPS = [
   { name: "engine", packages: ["@polvo/engine"], shards: 2, db: true },
   { name: "api", packages: ["@polvo/api"], shards: 1, db: true },
-  { name: "frontend", packages: ["@polvo/web", "@polvo/ui", "@polvo/www"], shards: 1, db: false },
+  {
+    name: "frontend",
+    packages: ["@polvo/web", "@polvo/ui", "@polvo/character", "@polvo/www"],
+    shards: 1,
+    db: false,
+  },
   { name: "rest", packages: null, shards: 1, db: true },
 ];
 
@@ -84,6 +158,12 @@ export const ROOT_CONFIG =
 
 const PACKAGE_AREAS = ["apps/", "packages/"];
 const ZERO_SHA = /^0+$/;
+
+/** A list of folders ("x/": everything under it) and files (only itself) as one anchored regex. */
+export function pathsRegex(paths) {
+  const esc = (p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^(${paths.map((p) => (p.endsWith("/") ? esc(p) : `${esc(p)}$`)).join("|")})`);
+}
 
 /**
  * What one changed file asks for. `kind`: package (apps/, packages/), cross (a CROSS_PATHS file:
@@ -173,6 +253,7 @@ export function fullScope(base, reasons) {
     isolation: true,
     scripts: true,
     macos: true,
+    image: true,
   };
 }
 
@@ -189,7 +270,7 @@ export function decide({ base, files, packages }) {
   }
 
   const owned = new Set(byKind.cross.map((f) => classify(f).pkg));
-  const side = [...byKind.side];
+  const side = [...byKind.side, ...byKind.cross.filter((f) => !isDocs(f))];
   const config = side.filter((f) => ROOT_CONFIG.test(f));
   let workspace;
   const ws = () => (workspace ??= typeof packages === "function" ? packages() : packages);
@@ -229,9 +310,10 @@ export function decide({ base, files, packages }) {
     groups: groupsFor(names),
     // The root lint holds the database boundary check: cheap, so always.
     lint_root: true,
-    isolation: all.some((f) => ISOLATION_PATHS.test(f)),
+    isolation: all.some((f) => ISOLATION.test(f)),
     scripts: side.length > 0,
     macos: side.some((f) => MACOS_PATHS.test(f)),
+    image: all.some((f) => IMAGE.test(f)),
   };
 }
 
@@ -243,6 +325,7 @@ const SKIPPED = {
   isolation: false,
   scripts: false,
   macos: false,
+  image: false,
 };
 
 function list(files) {
@@ -401,6 +484,7 @@ export function outputLines(s) {
     "isolation",
     "scripts",
     "macos",
+    "image",
   ];
   return (
     keys.map((k) => `${k}=${value(s[k])}\n`).join("") + `reasons=${JSON.stringify(s.reasons)}\n`
@@ -415,7 +499,7 @@ export function summary(s) {
     `- Mode: **${s.mode}**${s.base ? ` (base ${s.base})` : ""}`,
     ...s.reasons.map((r) => `- ${r}`),
     `- Test groups: ${s.groups.map((g) => g.name).join(", ") || "none"}`,
-    `- Root lint: ${yes(s.lint_root)}; isolation: ${yes(s.isolation)}; scripts: ${yes(s.scripts)}; macOS: ${yes(s.macos)}`,
+    `- Root lint: ${yes(s.lint_root)}; isolation: ${yes(s.isolation)}; scripts: ${yes(s.scripts)}; macOS: ${yes(s.macos)}; image: ${yes(s.image)}`,
     "",
   ].join("\n");
 }

@@ -1,0 +1,75 @@
+---
+slug: github-ci-unreadable
+name: "Review loop: CI the token cannot read is unknown, never 'none'"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Review loop: unreadable CI is unknown — Execution Plan
+
+Issue #57. The loop tells "GitHub never started CI" from a red build by reading the Actions jobs,
+which needs **Actions: Read**. The issue asks to decide: require the permission, or find the state
+another way. This plan requires it.
+
+<PhaseTimeline src="./github-ci-unreadable.flow.yaml" />
+
+## What happens today
+
+- `neverStarted` (`packages/plugins/github/src/ci.ts:101`) reads a job's runner and steps. Only
+  the Actions jobs list has them.
+- Check runs are no way round: a fine-grained token cannot be given Checks
+  (`packages/plugins/github/src/api.ts:569`). So the issue's title names the wrong source; the
+  permission that matters is Actions: Read.
+- With Commit statuses: Read and no Actions: Read, a head on GitHub Actions reads as: runs
+  refused, statuses empty. `foldCi` returns `none` (`ci.ts:198`) and `ciLetsReady` accepts `none`
+  (`ci.ts:411`). The ready comment says "CI: none found on this head. polvo could not read
+  workflow runs", and the pull request is still called ready.
+- The 3-minute grace (`ciWithGrace`) does not help: `ghRepoHasCi` is true only for a repo where CI
+  was read before, which this token never did.
+- Actions and Commit statuses are "wanted, not required" (`connection.ts:59`).
+
+## The decision
+
+**Require Actions: Read for the review loop. No second way of detecting it.** No other endpoint
+shows "no runner, no steps" to a fine-grained token.
+
+- A head whose workflow runs GitHub **refused** (403) is `unknown`, whatever the statuses say.
+  `unknown` already means: not ready, no fix, no re-run, read again in 15 minutes, a warning in the
+  log (`trigger.ts:375`).
+- A head whose runs were read behaves exactly as today, red and not-run included.
+- The connection still counts as working without the permission (chat tools and Work do not need
+  it). Settings and the Review entry say, in one sentence, that the review loop waits until
+  Actions: Read is granted.
+
+Cost: a repo with no GitHub Actions and CI only through commit statuses is also held until the
+token gets Actions: Read. That is one checkbox on the token, and it makes the empty runs list
+readable.
+
+## Acceptance criteria
+
+1. Workflow runs refused, statuses empty or green: state `unknown`; the pull request is never
+   called ready; no fix and no re-run starts.
+2. Workflow runs refused, a status failed: still `unknown`, not `red`.
+3. Workflow runs read: every state as before (`pending`, `green`, `red`, `not_run`, `none`).
+4. Settings shows Actions: Read as needed by the review loop when it is known to be missing, in
+   light and dark, with no mascot.
+5. The Review page's entry for a held head says which permission is missing.
+6. The connection status stays "working" without the permission.
+
+## Flow
+
+<ExecutionFlowchart src="./github-ci-unreadable.flow.yaml" />
+
+`fold` and `settings` touch different files and run side by side.
+
+## Work
+
+<TodoList src="./github-ci-unreadable.flow.yaml" />
+
+## Risks & open questions
+
+- **Runs failed another way** (404, 401): today "could not read" without "refused". Plan: treat
+  as `unknown` too. Say so if a 404 should keep today's behaviour.
+- **Heads already marked ready** under the old rule stay ready; nothing is recomputed.
+- **Ships with the landing page cleanup**: both branches merge and push together; this one needs
+  a deploy to the server, the landing page one does not.

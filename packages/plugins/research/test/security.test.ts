@@ -3,8 +3,13 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { ServiceKey, SpaceRef, ToolCallContext } from "@polvo/kernel";
-import { RunNetwork, type RunNetworkService } from "@polvo/kernel/harness";
+import {
+  RunNetwork,
+  type RunNetworkService,
+  type ServiceKey,
+  type SpaceRef,
+  type ToolCallContext,
+} from "@polvo/kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { resolvePublicUrl } from "../src/clients/guard.js";

@@ -1,0 +1,49 @@
+# @polvo/ui
+
+The Polvo design kit (direction A): UI components, static-page blocks, design tokens, and the
+Polvo character components over the engine in [`@polvo/character`](../character/README.md), which
+the kit re-exports. Used by `apps/web`, `apps/www` and `packages/site-kit`.
+
+The design authority is [DESIGN-A.md](DESIGN-A.md); token semantics live in
+[src/theme/README.md](src/theme/README.md); the short guide is
+[docs/design-system.md](../../docs/design-system.md).
+
+## Exports
+
+| Import | What is in it |
+| --- | --- |
+| `@polvo/ui` | Components, page blocks, `PolvoCharacter`, `AgentAvatar`, `PolvoIcon`, `PolvoWordmark`, and the engine's exports from `@polvo/character` |
+| `@polvo/ui/styles.css` | Combined token and component stylesheet (copied into `dist/` by `scripts/copy-css.mjs`) |
+
+## Layout
+
+| Folder | What lives there |
+| --- | --- |
+| `src/theme/` | `tokens.css` (the only file with raw colour values), base reset, fonts and `README.md` |
+| `src/components/<Name>/` | App UI components: `<Name>.tsx`, `<Name>.css`, `index.ts` and `USAGE.md` (template: [USAGE.template.md](USAGE.template.md)) |
+| `src/blocks/<Name>/` | Static-site blocks used by `@polvo/site-kit` (`Hero`, `Section`, `CardGrid`, `FAQ`, `Footer` and others), each with its own `USAGE.md` |
+| `src/internal/` | Shared private utilities |
+| `test/` | Component tests, `contrast.test.ts` (WCAG contrast assertions across light and dark), `polvoTheme.test.ts` (the character tokens, and parity with the moodboard prototype) and `agent-presets.test.ts`. The engine's own tests are in `packages/character/test` |
+
+## Rules
+
+- **Tokens only:** Raw colour values belong in `src/theme/tokens.css` only. Every component reads
+  `var(--polvo-*)` for colours, spacing, radii and motion durations.
+- **Light and dark:** Every component must pass contrast and visual checks in both themes. Keep
+  selection on `background-color` and hover/pressed overlays on `background-image` so `:hover`
+  never overrides selected contrast.
+- **Icons:** Phosphor only (`@phosphor-icons/react`), rendered via `Icon`, imported per glyph
+  (`@phosphor-icons/react/dist/csr/<Name>`).
+- **Adding a component:** Create `src/components/<Name>/` with the component, CSS, `index.ts` and
+  `USAGE.md`, export it from `src/index.ts`, include its CSS in `src/styles.css`, and add a test
+  in `test/`.
+
+## Commands
+
+```sh
+pnpm --filter @polvo/ui build             # tsc + scripts/copy-css.mjs
+pnpm --filter @polvo/ui typecheck
+pnpm --filter @polvo/ui lint
+pnpm --filter @polvo/ui test
+pnpm --filter @polvo/ui preview:avatars   # interactive preview of PolvoCharacter / AgentAvatar
+```

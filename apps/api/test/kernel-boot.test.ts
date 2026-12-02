@@ -70,7 +70,7 @@ function kitPlugin(): Plugin {
     },
     async action(ctx, id) {
       if (id === "core") {
-        // A core catalog agent by key, as GitHub asks for Wren: installed once, then reused.
+        // A core catalog agent by key, as GitHub asks for Vero: installed once, then reused.
         const agents = ctx.services.get(BundledAgents);
         const q = { pluginId: "bundles", key: "core/wren" };
         const ids = await Promise.all([agents.ensure(ctx.space, q), agents.ensure(ctx.space, q)]);
@@ -158,7 +158,7 @@ describe.skipIf(!reachable)("kernel through the composed process", () => {
     const ids = new Set(res.json.message.split(","));
     expect(ids.size).toBe(1);
     const agents = await c.get<{ items: { id: string; name: string }[] }>("/api/agents");
-    expect(agents.json.items.filter((a) => a.name === "Wren").map((a) => a.id)).toEqual([...ids]);
+    expect(agents.json.items.filter((a) => a.name === "Vero").map((a) => a.id)).toEqual([...ids]);
   });
 
   it("a core agent a plugin adds gets a line from the main agent; one already in the space does not", async () => {
@@ -168,10 +168,10 @@ describe.skipIf(!reachable)("kernel through the composed process", () => {
     expect(res.json.ok, res.json.message).toBe(true);
     const bram = res.json.message;
     const agents = await c.get<{ items: { id: string; name: string }[] }>("/api/agents");
-    const wren = agents.json.items.find((a) => a.name === "Wren")!.id;
+    const wren = agents.json.items.find((a) => a.name === "Vero")!.id;
     const edges = (await c.get<{ items: { fromAgentId: string; toAgentId: string }[] }>("/api/team/edges")).json.items;
     expect(edges).toContainEqual(expect.objectContaining({ fromAgentId: lead.json.id, toAgentId: bram }));
-    // Wren was in the space before the main agent: no line is drawn for it after the fact.
+    // Vero was in the space before the main agent: no line is drawn for it after the fact.
     expect(edges.some((e) => e.toAgentId === wren)).toBe(false);
     // Asked again: the agent is reused and no second line appears.
     await c.post("/api/plugins/kit/actions/bram");

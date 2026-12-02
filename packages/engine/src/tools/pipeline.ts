@@ -5,11 +5,25 @@
 //
 // Each step is a function in ./steps (H-16) that answers a final outcome or `CONTINUE`.
 // A step that says no returns a typed outcome; nothing here throws for a tool failure.
-import type { Grants, SpaceRef, ToolCall, ToolDef, ToolInvoker, ToolOutcome } from "@polvo/kernel";
+//
+// A voice call's talker comes in through `invokeForCall` (./steps/call.ts): the same steps, with
+// the agent's own grants, `read` tools only, no approval, and an audit row for every call.
+import {
+  agentToolGrants,
+  toolParameters,
+  type FastModelTool,
+  type Grants,
+  type SpaceRef,
+  type ToolCall,
+  type ToolDef,
+  type ToolInvoker,
+  type ToolOutcome,
+} from "@polvo/kernel";
 
 import type { RunScope } from "./scope.js";
 import { settleApproval } from "./steps/approval.js";
 import { checkBudget } from "./steps/budget.js";
+import { allowedToolsOf, callGrants, checkCallEffect } from "./steps/call.js";
 import { openCall } from "./steps/context.js";
 import { executeTool } from "./steps/execute.js";
 import { failuresOf } from "./steps/failures.js";
@@ -19,13 +33,14 @@ import { recordCall } from "./steps/record.js";
 import { createReplayMemo, idempotencyKey, replay } from "./steps/replay.js";
 import type {
   CallState,
+  CallVia,
   LiveCall,
   PipelineCall,
   RunToolCall,
   StepResult,
   ToolPipelineDeps,
 } from "./steps/types.js";
-import { CONTINUE } from "./steps/types.js";
+import { CONTINUE, refused } from "./steps/types.js";
 import { validateInput } from "./steps/validate.js";
 
 export { AUTOMATION_APPROVAL_TTL_MS, MAX_TOOL_TEXT } from "./steps/types.js";
@@ -60,8 +75,8 @@ function reportExecution(s: LiveCall, outcome: ToolOutcome): void {
 
 export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
   const memo = createReplayMemo();
-  // Before the call has a context: 2 grants, the idempotency replay, 3 validate.
-  const before = [checkGrants, replay(memo), validateInput];
+  // Before the call has a context: a call's effect, 2 grants, the idempotency replay, 3 validate.
+  const before = [checkCallEffect, checkGrants, replay(memo), validateInput];
   // With a context: 4 budget, 5 approval. 6–8 always run once these pass.
   const gates = [checkBudget, settleApproval];
 
@@ -69,14 +84,16 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
     space: SpaceRef,
     call: PipelineCall,
     scope: RunScope | null,
+    via: CallVia | null = null,
   ): Promise<ToolOutcome> {
-    const found = findTool(deps, space, call, scope);
+    const found = findTool(deps, space, call, scope, via);
     if (!("value" in found)) return found;
     const state: CallState = {
       deps,
       space,
       call,
       scope,
+      via,
       tool: found.value,
       pluginId: found.pluginId,
       key: null,
@@ -112,6 +129,35 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
     invoke: (space, call: ToolCall) => run(space, call, null),
     invokeForRun: (scope, call) =>
       run(scope.space, { ...call, origin: scope.origin, grants: scope.grants }, scope),
+    async invokeForCall(space, c) {
+      const via: CallVia = { kind: "call", agentId: c.agentId, callSessionId: c.callSessionId, userId: c.userId };
+      try {
+        const grants = await callGrants(deps, space, via);
+        if (typeof grants === "string") return refused("unavailable", grants);
+        const call: PipelineCall = {
+          tool: c.tool,
+          input: c.input,
+          origin: { kind: "owner", userId: c.userId },
+          grants,
+          ...(c.idempotencyKey ? { idempotencyKey: c.idempotencyKey } : {}),
+        };
+        return await run(space, call, null, via);
+      } catch (err) {
+        return { status: "error", message: deps.redactor.redactError(err) };
+      }
+    },
+    async readToolsFor(space, agentId) {
+      const registry = deps.registry(space.id);
+      const allowed = await allowedToolsOf(deps, space, agentId);
+      if (!allowed) return [];
+      const out: FastModelTool[] = [];
+      for (const name of agentToolGrants(allowed, registry)) {
+        const tool = registry.tool(name)?.value;
+        if (tool && tool.effect === "read" && onSurface(tool, "agent"))
+          out.push({ name, description: tool.description, parameters: toolParameters(tool) });
+      }
+      return out;
+    },
     offered(spaceId, grants) {
       const registry = deps.registry(spaceId);
       const out: ToolDef[] = [];

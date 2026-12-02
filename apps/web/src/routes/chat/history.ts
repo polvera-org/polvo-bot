@@ -1,10 +1,12 @@
 import type {
   AutomationRunDto,
+  CallCard,
   ChildNoteCard,
   CompactionNumbers,
   MessageDto,
   RunDto,
   RunEvent,
+  RunMemoryDto,
   SessionDetail,
   ThreadDividerReason,
   ThreadItem,
@@ -134,9 +136,21 @@ export type Row =
       prompt: MessageDto | null;
       /** The conversation the run belongs to (whose changes it can keep). */
       sessionId: string | null;
+      /** What the run changed in its agent's memory; null when nothing. */
+      memory: RunMemoryDto | null;
     }
   | { kind: "routine"; id: string; at: string; run: AutomationRunDto; summary: string | null }
-  | { kind: "note"; id: string; at: string; note: ChildNoteCard };
+  | { kind: "note"; id: string; at: string; note: ChildNoteCard }
+  /** A voice call that ended: its card, with the message's text for a call deleted since. */
+  | {
+      kind: "call";
+      id: string;
+      at: string;
+      agentId: string;
+      card: CallCard;
+      text: string;
+      gone: boolean;
+    };
 
 /** Messages from the same side this close together read as one thought. */
 export const GROUP_WINDOW_MS = 5 * 60_000;
@@ -205,6 +219,7 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
       live: live?.runId === runId,
       prompt,
       sessionId: prompt?.sessionId ?? run?.sessionId ?? null,
+      memory: run?.memory ?? null,
     };
   };
 
@@ -229,6 +244,18 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
       rows.push({ kind: "note", id: item.id, at: item.at, note: item.note });
       const woke = item.runId ? turnOf(item.runId, item.at, null) : null;
       if (woke) rows.push(woke);
+      continue;
+    }
+    if (item.kind === "call") {
+      rows.push({
+        kind: "call",
+        id: item.id,
+        at: item.at,
+        agentId: item.agentId,
+        card: item.card,
+        text: item.text,
+        gone: item.gone,
+      });
       continue;
     }
     const { message } = item;

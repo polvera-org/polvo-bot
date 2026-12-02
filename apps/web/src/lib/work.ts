@@ -9,7 +9,7 @@ import type { StatusTone } from "@polvo/ui";
 /**
  * The agent's computer in the owner's words (agent-computer design 8.5, 10): a folder's work on
  * GitHub, its pull request and checks, and why the network refused a host. One place, so the
- * Work strip, the run's Network section and Settings › Security never say it two ways.
+ * Changes sheet's work rows, the run's Network section and Settings › Security never say it two ways.
  */
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -56,16 +56,6 @@ export function checksStatus(
         ? { label: "Checks not read yet", tone: "quiet" }
         : { label: "Checks not readable with this token", tone: "quiet" };
   }
-}
-
-/** "2 folders with work", for the strip's closed line. */
-export function workSummary(items: readonly Pick<SessionWorkDto, "unpushed" | "pr">[]): string {
-  const open = items.filter((w) => w.pr?.state === "open").length;
-  const unpushed = items.filter((w) => w.unpushed > 0).length;
-  const parts = [plural(items.length, "branch", "branches")];
-  if (open > 0) parts.push(`${plural(open, "pull request")} open`);
-  if (unpushed > 0) parts.push(`${unpushed} not pushed yet`);
-  return `Work: ${parts.join(" · ")}`;
 }
 
 const REFUSALS: Record<EgressRefusal, string> = {

@@ -154,7 +154,7 @@ steps:
   - id: deploy
     phase: verify
     agent: nova
-    title: "Merge to main, push once, deploy to nl-homelab at local.polvo.work behind Caddy (Nova)"
+    title: "Merge to main, push once, deploy to homelab at app.example behind Caddy (Nova)"
     depends_on: [live-check, docs]
     artifacts: [deploy/homelab]
     status: done

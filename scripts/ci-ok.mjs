@@ -21,6 +21,7 @@ export const EXPECTED = {
   isolation: (o) => o.isolation === "true",
   scripts: (o) => o.scripts === "true",
   "scripts-macos": (o) => o.macos === "true",
+  image: (o) => o.image === "true",
 };
 
 const PASSING = new Set(["success", "skipped"]);

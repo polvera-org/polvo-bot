@@ -16,10 +16,12 @@ export type {
   WorkspacesOptions,
 } from "./workspaces.js";
 
+export type { FolderGuard, FolderState } from "./guard.js";
+
 export { WorkspaceError, isWorkspaceError } from "./errors.js";
 export type { WorkspaceErrorCode } from "./errors.js";
 
-export { buildGitEnv, hardenedConfig, hostGit, privilegedCommand, SETPRIV_BIN } from "./proc.js";
+export { buildGitEnv, hardenedConfig, hostGit } from "./proc.js";
 export type { RunAs } from "./proc.js";
 
 export {
@@ -67,6 +69,53 @@ export { FETCH_REF_RE, isStrippedConfigPath, strippedNotice, strippedOf } from "
 
 export { attachmentPromptLine, sniffImage } from "./attachments.js";
 export type { ImageType } from "./attachments.js";
+
+export {
+  MEMORY_INDEX_FILE,
+  MEMORY_INDEX_MAX_BYTES,
+  MEMORY_INDEX_MAX_LINES,
+  SHARED_DIR,
+  SHARED_INDEX_FILE,
+  SHARED_INDEX_MAX_BYTES,
+  SHARED_INDEX_MAX_LINES,
+} from "./memory-index.js";
+export type { MemoryIndex, ReadIndexInput } from "./memory-index.js";
+
+export {
+  MEMORY_FILE_MAX_BYTES,
+  MEMORY_FILES_MAX_ENTRIES,
+  MEMORY_FILES_TIMEOUT_MS,
+  MEMORY_LIST_MAX_ENTRIES,
+  MEMORY_SEARCH_LINE_CHARS,
+  MEMORY_SEARCH_MAX_HITS,
+  MEMORY_SEARCH_MAX_QUERY,
+} from "./memory-files.js";
+export type {
+  MemoryFileHead,
+  MemoryFilesEntry,
+  MemoryFilesHit,
+  MemoryFilesHits,
+  MemoryFilesInput,
+  MemoryFilesListing,
+  MemoryFilesRefusal,
+  MemoryFilesRoot,
+  MemorySearchOptions,
+} from "./memory-files.js";
+
+export {
+  MEMORY_DIFF_MAX_FILES,
+  MEMORY_LIST_MAX_FILES,
+  MEMORY_UNDO_MAX_FILES,
+} from "./memory-history.js";
+export type {
+  ListMemoryInput,
+  MemoryChanges,
+  MemoryChangesInput,
+  MemoryFolder,
+  MemoryFolderFile,
+  UndoMemoryInput,
+  UndoMemoryResult,
+} from "./memory-history.js";
 
 export { CheckoutLocks, KeyedMutex } from "./locks.js";
 export type { LeaseOption, Release } from "./locks.js";

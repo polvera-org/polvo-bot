@@ -73,13 +73,14 @@ a deployed polvo: it is `POLVO_SETUP_TOKEN` in `~/.polvo-dev-stack/polvo.env`.
 | 4420 | API (container, published on `127.0.0.1`) | no, the app talks to it |
 | 4421 | tool proxy for agents (MCP), inside the container only | no |
 | 4430 | published pages (container, published on `127.0.0.1`) | links from the app |
+| 4440 | the voice listener, ElevenLabs only (container, published on `127.0.0.1` only while `POLVO_VOICE_URL` is set) | no, a Tailscale Funnel forwards to it ("A first real call") |
 | 5440 | the stack's Postgres (`db`), user and password `polvo` | for tools and tests |
 
 Use `localhost`, not `127.0.0.1`, in the browser: the sign-in cookie belongs to a host name, and
 `localhost` is what lets the same cookie reach the pages on 4430.
 
-An installed polvo (`deploy/workspace`, project `polvo`) uses 4420 and 4430 too: the two cannot
-run at the same time.
+An installed polvo (`deploy/workspace`, project `polvo`) uses 4420 and 4430 too (and 4440 with
+voice on): the two cannot run at the same time.
 
 ## The loop
 
@@ -225,6 +226,50 @@ Checked on the development stack (Docker Desktop, arm64, 2026-11-19): both CLIs 
 their pages, run as pool uid 61001 and could not be changed by it. No login and no agent run were
 tried.
 
+## A first real call
+
+The owner's guide, with the settings, limits and troubleshooting, is [voice.md](voice.md). This
+section is the development stack's part.
+
+A call needs ElevenLabs to reach the voice listener over public https. On the development stack
+that is a Tailscale Funnel to port 4440, which the stack publishes on `127.0.0.1` only while
+`POLVO_VOICE_URL` is set (`deploy/workspace/compose.voice.yaml`; unset, 4440 is left alone).
+
+1. Open the Funnel on the Mac (Funnel must be allowed for this machine in your tailnet's policy;
+   the command says how when it is not). It prints the public address,
+   `https://<machine>.<tailnet>.ts.net`; `tailscale funnel status` shows it again later.
+   `tailscale funnel --https=443 off` closes this one only (the command below serves on 443, the
+   default); `tailscale funnel reset` clears every serve and funnel entry of the machine:
+
+   ```sh
+   tailscale funnel --bg 4440
+   ```
+
+2. Add one line to `~/.polvo-dev-stack/polvo.env`, with that address:
+
+   ```sh
+   POLVO_VOICE_URL=https://<machine>.<tailnet>.ts.net
+   ```
+
+   It must be `https://`: the API refuses `http://` there, except for `localhost` and `127.0.0.1`.
+3. Restart the stack, so the container is made again with the new setting and the port:
+
+   ```sh
+   pnpm dev:stack:stop && pnpm dev:stack
+   ```
+
+   The start prints a `voice` line, and `pnpm dev:stack:status` shows `127.0.0.1:4440->4440/tcp`.
+4. In the app, on the Voice calls plugin's page (http://localhost:4410/plugins/elevenlabs): switch
+   it on, save the **ElevenLabs API key**, press **Set up**, then **Check**, then switch on
+   **Calls on**. The talker's fast model needs an OpenRouter key (Keys & logins, or
+   `POLVO_OPENROUTER_API_KEY` in `polvo.env`).
+5. Open a chat with an agent and press the Call button in its header.
+
+The voice listener checks no Host header (it has no cookies, CORS or host routing), so
+`POLVO_ALLOWED_HOSTS` needs no entry for the Funnel name. The steps are written from the code. The
+owner has made real calls since (2026-11-27 and 28); what they proved, and what is still untested,
+is in [voice.md](voice.md#proven-on-a-real-call).
+
 ## Without the container (unsafe)
 
 `POLVO_ISOLATION=none` still works by hand, on the host. It is the explicit unsafe option, so
@@ -320,6 +365,24 @@ still run alone. Every run goes to the hosts file's default host; `--host <name>
 another listed host by hand (a fallback while the default is kept idle), with that host's
 `limit`.
 
+**The isolation suites.** Neither scope runs them: they need Docker with privileged containers
+and the firewall, which the checks user never has. When your branch changes a path listed in
+`ISOLATION_PATHS` ([`scripts/ci-scope.mjs`](../scripts/ci-scope.mjs)), run them on the check host
+as well:
+
+```sh
+node scripts/checks-remote.mjs isolation --ref HEAD --wait    # scripts/test-isolation.mjs for a commit
+```
+
+It pushes the commit to the mirror like a check, then starts `scripts/test-isolation.mjs` as the
+ssh login (in the `docker` group) in a systemd unit `polvo-isolation-<id>`, from its own clone in
+`/opt/polvo/isolation/repo`. One isolation run at a time per host: the Compose project and its
+host ports are fixed, so a second run waits for the first one's lock. `status` shows whether the
+lock is held, and `result <run-id>` reads the run like a check. The suites' network takes the
+script's default `/24`; on a host where that subnet is already routed the run stops and says so.
+Give that host a free one in the hosts file (`"isolationSubnet": "a.b.c.0/24"`), which reaches
+the script as `POLVO_ISOLATION_SUBNET`.
+
 ## CI on GitHub
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs install, build, lint, typecheck
@@ -332,6 +395,14 @@ SQLite. The full guide is
   packages runs the script tests. The full suite only when someone runs the workflow by hand with
   "Check everything". **Docs only** (root Markdown, `docs/` except `docs/design/`): CI does not
   run. Drafts and the `dev` to `main` PR are skipped.
+- **The app image:** the `image (prod)` job builds `deploy/workspace/Dockerfile` to its `prod`
+  stage for linux/amd64 (the build, the production install, and the page kit with its smoke step),
+  no layer cache, when a PR or push changes a path in `IMAGE_PATHS` (`scripts/ci-scope.mjs`):
+  `deploy/workspace/`, `.dockerignore`, the root `package.json`, `pnpm-lock.yaml`,
+  `pnpm-workspace.yaml`, `packages/site-kit/`, `packages/ui/`, `packages/character/` and
+  `packages/base/` (the kit's workspace dependencies: the smoke step builds a page from their
+  production output, which no other job does), and `ci.yml` itself; and on every run that checks everything. Otherwise it shows as skipped. The same build by
+  hand: `docker build --target prod -f deploy/workspace/Dockerfile .` from the repository root.
 - **Postgres in CI** is a `pgvector/pgvector:0.8.0-pg17` container on `127.0.0.1:5440`, with
   `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. The SQLite leg sets `POLVO_TEST_DB=sqlite`
   and starts no container. Locally the database suites skip when

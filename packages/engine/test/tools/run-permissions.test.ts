@@ -3,8 +3,8 @@
 // rules, card, hold and consume-once as Claude's `permission` tool. An approval the host gave
 // itself (`approvals: "auto"`) is one notice on the run, redacted like every run event.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { RunPermissions } from "@polvo/kernel/harness";
-import type { RunPermissionRequest, RunPermissionsService } from "@polvo/kernel/harness";
+import { RunPermissions } from "@polvo/kernel";
+import type { RunPermissionRequest, RunPermissionsService } from "@polvo/kernel";
 import { assertRunLog, createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import type { Agent } from "@polvo/db";
@@ -160,6 +160,9 @@ describe.skipIf(!reachable)("the RunPermissions service", () => {
       action: "Run a command",
       summary: "Scout wants to run: npm ls",
       toolCallId: "call_2",
+      // Nobody delegated to the run: it is its own root.
+      runId,
+      rootRunId: runId,
     });
     await t.engine.approvals.decide(t.space, approval.id, "approve", by());
     expect(await asked).toEqual({ allow: true, message: "The owner allowed this." });
@@ -208,8 +211,21 @@ describe.skipIf(!reachable)("the RunPermissions service", () => {
     expect(notices).toHaveLength(1);
     const message = (notices[0] as { message: string }).message;
     expect(message.startsWith("Run a command: Scout wants to run: curl")).toBe(true);
+    // It names its call, so the app folds it into that call's row.
+    expect(notices[0]).toMatchObject({ toolCallId: "call_1" });
     expect(JSON.stringify(events)).not.toContain(SECRET);
     // No card for it.
     expect(await t.engine.approvals.list(t.space, { runId })).toEqual([]);
+  });
+
+  it("a host approval of a call the harness did not name has a notice with no call id", async () => {
+    const runId = await live();
+    service.allowed(t.space, runId, { ...execute("npm test"), toolCallId: null });
+    await end(runId);
+    const events = await t.events(runId);
+    assertRunLog(events);
+    const notice = events.find((e) => e.type === "notice" && e.code === "auto_approved");
+    expect(notice).toBeDefined();
+    expect(notice).not.toHaveProperty("toolCallId");
   });
 });

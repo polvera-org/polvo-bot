@@ -151,7 +151,7 @@ export async function startFakeGithub(
     if (path === "/graphql" && method === "POST") {
       const m = threadMutation(state.threads, body, t.user, () => nextId++);
       if (m) return send(res, m.status, m.body, h);
-      const a = threadsAnswer(state.threads, body, (full) => !!state.repos[full]);
+      const a = threadsAnswer(state.threads, body, (full) => state.repos[full]);
       return send(res, a.status, a.body, h);
     }
     const um = /^\/users\/([^/]+)$/.exec(path);
@@ -376,12 +376,9 @@ export async function startFakeGithub(
       if (method === "POST") {
         const id = nextId++;
         const text = (body as { body?: unknown } | null)?.body;
-        const c = {
-          id,
-          body: typeof text === "string" ? text : "",
-          user: { login: t.user.login, id: t.user.id },
-          html_url: `${url}/${repo.full_name}/pull/${n}#issuecomment-${id}`,
-        };
+        // The token's account is a collaborator of the repository, as the bot account is.
+        const user = { login: t.user.login, id: t.user.id };
+        const c = { id, body: typeof text === "string" ? text : "", user, html_url: `${url}/${repo.full_name}/pull/${n}#issuecomment-${id}`, author_association: "COLLABORATOR" };
         list.push(c);
         return send(res, 201, c, h);
       }

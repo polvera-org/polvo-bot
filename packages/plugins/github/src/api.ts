@@ -2,13 +2,30 @@
 // replies (github-loop design §5). Host-side only: the token is attached here and nowhere else, to
 // the configured API host only, and redirects are never followed with it (design §6.8, S-15). A CI
 // job's log is the one redirect followed, without the token, to GitHub's log hosts only
-// (github-loop design §3.1). Every answer is parsed with a
-// small schema of the fields the plugin reads; everything GitHub sends is untrusted text.
+// (github-loop design §3.1). Every answer is parsed with a small schema of the fields the plugin
+// reads; the review threads' GraphQL shapes are in `threads-gql.ts`. Everything GitHub sends is
+// untrusted text.
 import { CodedError } from "@polvo/base";
 import { z } from "zod";
 
 import type { GithubEnv } from "./env.js";
 import { isLogHost, JOB_LOG_BYTES, lastBytes } from "./log-hosts.js";
+import {
+  actorOf,
+  REPLY_MUTATION,
+  RESOLVE_MUTATION,
+  THREAD_PAGES,
+  threadReply,
+  threadResolve,
+  THREADS_QUERY,
+  threadsPage,
+  type GhActor,
+  type GhThread,
+  type ThreadList,
+  type ThreadsPage,
+} from "./threads-gql.js";
+
+export type { GhActor, GhThread } from "./threads-gql.js";
 
 export type GithubErrorKind =
   | "unauthorized"
@@ -70,11 +87,7 @@ const repo = z.object({
   archived: z.boolean().default(false),
   permissions: z.object({ push: z.boolean().optional() }).partial().optional(),
 });
-const branchRef = z.object({
-  ref: z.string(),
-  sha: z.string(),
-  repo: z.object({ full_name: z.string() }).nullable().optional(),
-});
+const branchRef = z.object({ ref: z.string(), sha: z.string(), repo: z.object({ full_name: z.string() }).nullable().optional() });
 const pull = z.object({
   number: z.number(),
   title: z.string(),
@@ -108,45 +121,11 @@ const comment = z.object({
   html_url: z.string(),
   body: z.string().nullable().optional(),
   user: z.object({ login: z.string(), id: z.number() }).nullable(),
+  /** The writer's tie to the repository (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`…). */
+  author_association: z.string().optional(),
 });
 const review = z.object({ id: z.number(), html_url: z.string() });
 const reviewComment = z.object({ id: z.number(), html_url: z.string() });
-/** A GraphQL actor: a user (or bot) has a numeric `databaseId`; some actors have none. */
-const actor = z.object({ login: z.string(), databaseId: z.number().nullable().optional() }).nullable();
-const thread = z.object({
-  id: z.string(),
-  isResolved: z.boolean(),
-  resolvedBy: actor.optional(),
-  comments: z.object({
-    nodes: z.array(
-      z.object({
-        databaseId: z.number().nullable().optional(),
-        body: z.string(),
-        author: actor.optional(),
-      }),
-    ),
-  }),
-});
-const threadsPage = z.object({
-  data: z
-    .object({
-      repository: z
-        .object({
-          pullRequest: z
-            .object({
-              reviewThreads: z.object({
-                pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
-                nodes: z.array(thread),
-              }),
-            })
-            .nullable(),
-        })
-        .nullable(),
-    })
-    .nullable()
-    .optional(),
-  errors: z.array(z.object({ message: z.string() })).optional(),
-});
 const branch = z.object({ name: z.string(), protected: z.boolean().default(false) });
 const fileContent = z.object({ type: z.string(), encoding: z.string().optional(), content: z.string().optional() });
 const label = z.object({ name: z.string() });
@@ -180,27 +159,14 @@ const actionsJob = z.object({
   conclusion: z.string().nullable().optional(),
   html_url: z.string().nullable().optional(),
   run_attempt: z.number().optional(),
+  /** The steps that ran; `[]` for a job no runner ever picked up (`neverStarted` in `ci.ts`). */
+  steps: z.array(z.unknown()).optional(),
+  /** The runner that ran it: null (or 0) when none did. */
+  runner_id: z.number().nullable().optional(),
+  runner_name: z.string().nullable().optional(),
 });
 const actionsJobs = z.object({ jobs: z.array(actionsJob) });
 const updateBranchAnswer = z.object({ message: z.string().optional() });
-const threadReply = z.object({
-  data: z
-    .object({
-      addPullRequestReviewThreadReply: z
-        .object({ comment: z.object({ databaseId: z.number().nullable().optional(), url: z.string().optional() }).nullable() })
-        .nullable(),
-    })
-    .nullable()
-    .optional(),
-  errors: z.array(z.object({ message: z.string() })).optional(),
-});
-const threadResolve = z.object({
-  data: z
-    .object({ resolveReviewThread: z.object({ thread: z.object({ id: z.string(), isResolved: z.boolean() }).nullable() }).nullable() })
-    .nullable()
-    .optional(),
-  errors: z.array(z.object({ message: z.string() })).optional(),
-});
 const commitStatus = z.object({ state: z.string(), context: z.string().optional(), target_url: z.string().nullable().optional() });
 const combinedStatus = z.object({ statuses: z.array(commitStatus) });
 
@@ -214,53 +180,6 @@ export type GhActionsRun = z.infer<typeof actionsRun>;
 export type GhActionsJob = z.infer<typeof actionsJob>;
 export type GhCheckRun = z.infer<typeof checkRun>;
 
-/** A review thread as the GraphQL API has it, with numeric ids flattened. Untrusted text. */
-export interface GhThread {
-  id: string;
-  isResolved: boolean;
-  /** Who resolved it: numeric id, or null (unresolved, or an actor with no id). */
-  resolvedBy: { id: number | null; login: string } | null;
-  /** In thread order: the first one opened the thread. */
-  comments: { id: number | null; body: string; author: { id: number | null; login: string } | null }[];
-}
-
-/** Review threads per GraphQL page, comments read per thread, and pages read at most. */
-const THREADS_PER_PAGE = 50;
-const COMMENTS_PER_THREAD = 100;
-const THREAD_PAGES = 5;
-
-const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      reviewThreads(first: ${THREADS_PER_PAGE}, after: $cursor) {
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          id
-          isResolved
-          resolvedBy { login databaseId }
-          comments(first: ${COMMENTS_PER_THREAD}) {
-            nodes { databaseId body author { login ... on User { databaseId } ... on Bot { databaseId } } }
-          }
-        }
-      }
-    }
-  }
-}`;
-
-type ThreadsPage = z.infer<typeof threadsPage>;
-type ThreadList = NonNullable<NonNullable<NonNullable<ThreadsPage["data"]>["repository"]>["pullRequest"]>["reviewThreads"];
-
-const actorOf = (a: z.infer<typeof actor> | undefined) => (a ? { id: a.databaseId ?? null, login: a.login } : null);
-
-const REPLY_MUTATION = `mutation($thread: ID!, $body: String!) {
-  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) {
-    comment { databaseId url }
-  }
-}`;
-
-const RESOLVE_MUTATION = `mutation($thread: ID!) {
-  resolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } }
-}`;
 
 export interface InlineComment {
   path: string;
@@ -486,11 +405,13 @@ export function createGithubApi(o: GithubApiOptions) {
       ).data,
     /**
      * A PR's review threads (GraphQL: the resolved state exists nowhere else), at most 250, each
-     * with its first 100 comments. `truncated`: more threads were left.
+     * with its first 100 comments. `truncated`: more threads were left. `author`: the PR's author,
+     * read in the same query (null: a deleted account or an actor with no id).
      */
-    async reviewThreads(fullName: string, n: number): Promise<{ threads: GhThread[]; truncated: boolean }> {
+    async reviewThreads(fullName: string, n: number): Promise<{ threads: GhThread[]; truncated: boolean; author: GhActor | null }> {
       const [owner = "", name = ""] = fullName.split("/");
       const threads: GhThread[] = [];
+      let author: GhActor | null = null;
       let cursor: string | null = null;
       const what = `the review threads of ${fullName}#${n}`;
       for (let page = 1; page <= THREAD_PAGES; page++) {
@@ -503,17 +424,18 @@ export function createGithubApi(o: GithubApiOptions) {
         if (data.errors?.length) throw new GithubError("other", `GitHub refused ${what}: ${data.errors[0]!.message.slice(0, 200)}`);
         const list: ThreadList | undefined = data.data?.repository?.pullRequest?.reviewThreads;
         if (!list) throw new GithubError("not_found", `GitHub has no ${what}.`, { status: 404 });
+        if (page === 1) author = actorOf(data.data?.repository?.pullRequest?.author);
         for (const t of list.nodes)
           threads.push({
             id: t.id,
             isResolved: t.isResolved,
             resolvedBy: actorOf(t.resolvedBy),
-            comments: t.comments.nodes.map((c) => ({ id: c.databaseId ?? null, body: c.body, author: actorOf(c.author) })),
+            comments: t.comments.nodes.map((c) => ({ id: c.databaseId ?? null, body: c.body, author: actorOf(c.author), association: c.authorAssociation ?? null })),
           });
-        if (!list.pageInfo.hasNextPage || !list.pageInfo.endCursor) return { threads, truncated: false };
+        if (!list.pageInfo.hasNextPage || !list.pageInfo.endCursor) return { threads, truncated: false, author };
         cursor = list.pageInfo.endCursor;
       }
-      return { threads, truncated: true };
+      return { threads, truncated: true, author };
     },
     /**
      * A file's text at `ref` (the default branch when absent), at most 1 MB as GitHub serves it.
@@ -563,7 +485,11 @@ export function createGithubApi(o: GithubApiOptions) {
         z.array(pull),
         { what: `the pull requests of ${branch} in ${fullName}` },
       ).then((r) => r.data),
-    /** The check runs on a commit (at most 100). Needs the token's checks read permission. */
+    /**
+     * The check runs on a commit (at most 100). GitHub's list of what a fine-grained token's
+     * permissions open has no Checks and no check-runs endpoint: on a private repository it is
+     * refused (403). A classic token needs the `repo` scope for a private repository.
+     */
     checkRuns: async (fullName: string, sha: string) =>
       (
         await json("GET", `${repoPath(fullName)}/commits/${enc(sha)}/check-runs?per_page=100`, checkRuns, {

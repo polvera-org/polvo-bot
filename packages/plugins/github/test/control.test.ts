@@ -80,13 +80,16 @@ describe.skipIf(!available)("GitHubControl", () => {
     w.gh.state.tokens[TOKEN]!.permissions = { actions: "none" };
     const dto = await control.connection(w.space, { needs: [], force: true });
     expect(dto.status).toBe("ok");
-    expect(dto.message).toContain("It can't read Actions");
+    // Not a broken connection: what the review loop lacks, with what to grant.
+    expect(dto.loopMissing).toEqual([{ permission: "actions", access: "read" }]);
+    expect(dto.fix).toBe("On GitHub, give the token Actions: Read, then check again.");
     expect(dto.scopes).toContainEqual({ permission: "actions", access: "none" });
     expect(w.gh.state.requests.some((r) => r.path === `/repos/${REPO}/actions/runs`)).toBe(true);
     // Fixed on GitHub: the next check says so.
     w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
     const again = await control.connection(w.space, { needs: [], force: true });
-    expect(again.message ?? "").not.toContain("It can't read Actions");
+    expect(again.loopMissing).toEqual([]);
+    expect(again.fix ?? "").not.toMatch(/then check again/);
   });
 
   it("learns from GitHub's refusals that the token cannot write, for Auto fix", async () => {

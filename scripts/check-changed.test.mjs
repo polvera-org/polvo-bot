@@ -54,9 +54,9 @@ describe("plan", () => {
       "pnpm turbo run typecheck --continue",
       "pnpm turbo run test --continue",
       "pnpm test:scripts",
-      `shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo deploy/workspace/release-assets.sh deploy/workspace/backup.sh deploy/workspace/restore.sh deploy/checks/polvo-checks deploy/checks/setup.sh`,
+      `shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo deploy/workspace/release-assets.sh deploy/workspace/backup.sh deploy/workspace/restore.sh deploy/checks/polvo-checks deploy/checks/setup.sh deploy/vm-lab/vm`,
     ]);
-    assert.deepEqual(skippedNames(p), ["isolation", "script tests on macOS"]);
+    assert.deepEqual(skippedNames(p), ["isolation", "script tests on macOS", "app image"]);
   });
 
   test("a script and a package: the root task gets its own filter next to the package's", () => {
@@ -91,6 +91,15 @@ describe("plan", () => {
   test("the walls' code: isolation is named as CI's, with the local command", () => {
     const p = plan(decided(["deploy/workspace/install.sh"]));
     assert.match(p.skipped.find((k) => k.name === "isolation").why, /pnpm test:isolation/);
+  });
+
+  test("what the image is built from: the image build is named as CI's, with the local command", () => {
+    const p = plan(decided(["deploy/workspace/Dockerfile"]));
+    assert.match(
+      p.skipped.find((k) => k.name === "app image").why,
+      /docker build --target prod -f deploy\/workspace\/Dockerfile \./,
+    );
+    assert.ok(!skippedNames(plan(decided(["apps/web/src/App.tsx"]))).includes("app image"));
   });
 });
 

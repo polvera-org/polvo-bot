@@ -91,6 +91,14 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
     ).resolves.toMatchObject({ reason: "fork" });
   });
 
+  it("tenant 0028 / space 0004: a fix or sync waiting for CI is skipped `ci_not_run`, only skipped", async () => {
+    await withSpaceDb(ctx, async (db) => {
+      for (const kind of ["fix", "sync"] as const)
+        await expect(insertGhRun(db, run({ kind, state: "skipped", reason: "ci_not_run" }))).resolves.toMatchObject({ reason: "ci_not_run" });
+      await expect(insertGhRun(db, run({ kind: "fix", state: "failed", reason: "ci_not_run" }))).rejects.toThrow();
+    });
+  });
+
   it("keeps one review per head per automation, skipped rows and manual re-runs aside", async () => {
     await withSpaceDb(ctx, async (db) => {
       const first = await insertGhRun(db, run({ headSha: SHA_B }));
@@ -157,5 +165,23 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
     expect(await take(1, 5)).toBe("daily_cap");
     expect(await take(0, 5)).toBe("daily_cap");
     expect((await withSpaceDb(ctx, (db) => getGhPr(db, "acme/app", 7)))?.reviews).toBe(1);
+  });
+
+  it("counts reviews of fork pull requests apart from the owner's daily reviews (#116)", async () => {
+    const take = (kind: "review" | "fork_review", prNumber: number, perDay: number) =>
+      withSpaceTx(ctx, async (db) => {
+        const refused = await takeGhQuota(db, { fullName: "acme/forks", prNumber, day: "2026-11-11", kind, perDay, perPr: 5 });
+        if (refused) throw new Error(refused);
+        return null;
+      }).catch((err: Error) => err.message);
+    const day = () => withSpaceDb(ctx, (db) => getGhDaily(db, "acme/forks", "2026-11-11"));
+    expect(await day()).toMatchObject({ reviews: 0, forkReviews: 0 });
+    expect(await take("fork_review", 21, 2)).toBeNull();
+    expect(await take("fork_review", 22, 2)).toBeNull();
+    expect(await take("fork_review", 23, 2)).toBe("daily_cap");
+    // The owner's cap is untouched by forks, and the fork cap by the owner's reviews.
+    expect(await take("review", 24, 1)).toBeNull();
+    expect(await take("review", 25, 1)).toBe("daily_cap");
+    expect(await day()).toMatchObject({ reviews: 1, forkReviews: 2, fixes: 0 });
   });
 });

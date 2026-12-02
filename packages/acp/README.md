@@ -9,7 +9,7 @@ The design is `docs/plans/acp.design.md`.
 
 ```ts
 import { approvalsFromSettings, createAcpHarness } from "@polvo/acp";
-import { RunPermissions } from "@polvo/kernel/harness";
+import { RunPermissions } from "@polvo/kernel";
 
 const harness = createAcpHarness(codexProfile, {
   bins: { codex: "/opt/polvo-harness/codex/current/node_modules/@agentclientprotocol/codex-acp/dist/index.js", node },
@@ -34,7 +34,7 @@ const harness = createAcpHarness(codexProfile, {
 | `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
 | `src/skills.ts` | the agent's skills as SKILL.md folders (the layout Claude's plugin uses, `skillDirName`, `skillMarkdown`, shared with it) and the run's skills folder. Pure. |
 | `src/computer.ts` | a computer run's checks: pinned artifacts under the harness root, the engine's env unchanged. Pure. |
-| `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan. |
+| `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan, `readSignIn` (what the sign-in is, for billing before the first run). |
 | `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin, |
 | `src/login.ts` | `AcpLoginRecipe`: the shape of the engine's file sign-in recipe, which a plugin exports for `apps/api` (a plugin never imports the engine), with `plainText` and `loginEnv` for writing one. |
 | `src/testing.ts` | `@polvo/acp/testing`: scripts for the kernel's fake agent and conformance fixtures. |
@@ -58,8 +58,10 @@ One process per run; a run is one `session/prompt`.
    within 5 s) must be that one and not in `forbiddenModes`. A profile with `modeReport:
    "changes"` (Codex, Antigravity: they report only a change) takes set_mode's bare answer when
    the session itself just reported the wanted mode; from any other mode the report is required. Then `session/set_config_option` for the model (`profile.modelValue` when
-   the agent lists it under another value) and `profile.modelOptions`;
-   each answer must echo the value. Any mismatch, error or timeout kills the agent with a fatal
+   the agent lists it under another value, but the id itself when the session's `model` option
+   lists the id and not that value) and `profile.modelOptions`;
+   each answer must echo the value, or for the model another name of the same model when the
+   profile says so (`profile.sameModel`). Any mismatch, error or timeout kills the agent with a fatal
    `retry: false` error, before any prompt. A mode reported later in the turn that is not the one
    set kills the run.
 5. `session/prompt` with `req.context` first, in a nonce-tagged frame (`withRunContext`; per-run
@@ -86,13 +88,19 @@ result follows. Before the prompt, a request unanswered for 60 s ends the run.
 | ACP | Event |
 | --- | --- |
 | `agent_message_chunk` | `text`, delta; message id the agent's, else `m<n>`, bumped after each tool call; `profile.noise` dropped |
-| `tool_call`, or an update for a call not seen | `turn { n }` (one per tool call: ACP has no model-turn event) and `tool start` (`origin: "app"` when `profile.appTool` names a polvo tool) |
-| `tool_call_update` `completed` / `failed` | `tool end`, once |
+| `tool_call`, or an update for a call not seen | `turn { n }` (one per tool call: ACP has no model-turn event) and `tool start` (`origin: "app"` when `profile.appTool` names a polvo tool), with the row's input (`profile.describe`), `stepKind` (`stepKindOf`) and every `diff` content |
+| `tool_call_update` of an open call | `tool update` when the summary, kind, input or diff changed since last sent (only the fields that changed, the summary always); nothing when none did |
+| `tool_call_update` `completed` / `failed` | `tool end`, once, after that frame's `update`; `output` from the frame's text content (one wrapping code fence stripped), else `rawOutput` (a string, or its `output`, `stdout` and `stderr`), else the last an earlier update showed. A text item equal to the input's `description` (or `command_description`) is not output: Claude's adapter shows a command's description as text content. Nor is text content on the frame that starts the call without ending it. No exit code: no recorded frame of Claude, Codex or Antigravity shows one |
 | `usage_update` | `context { used, size }`; `cost` (total, exact) when `profile.cost` reads one |
 | `current_mode_update`, mode in `config_option_update` | the hardening check only |
 | anything else, unknown kinds, extra fields | ignored |
 
 The reply text is the text since the last tool call.
+
+A row's kind (`stepKindOf`): `app` when `profile.appTool` names a polvo tool, else
+`profile.stepKind` when it returns one (Claude: its CLI tool names; Codex: `other` for an MCP
+call, which it sends as `execute`), else the ACP kind: `execute` is `terminal`; `edit`, `delete`
+and `move` are `edit`; `read`, `search` as they are; `fetch` is `web`; anything else `other`.
 
 ## Permissions
 
@@ -104,21 +112,30 @@ before hardening finished, or after the run failed or was cancelled, is refused 
 2. a summary or untrusted run → reject;
 3. a read run and a kind that changes something (`edit`, `delete`, `move`, `execute`) → reject;
 4. a title, path, diff or input that names a control file (`profile.controlFiles`, `.claude/`)
-   or the run's folder → reject (a string check, nothing more);
-5. no `RunPermissions` service → reject;
-6. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
+   or the run's folder → reject (a string check, nothing more). It reads paths, keys, patch
+   headers and commands at any depth, never the text of a change; a request too deep or too big
+   to read whole is refused;
+5. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
+   `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
+   names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,
+   falls through. Lexical, nothing read from disk, so the link in the checkout
+   (`.polvo/memory/<agent>/`) is not mapped and still asks;
+6. no `RunPermissions` service → reject;
+7. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
    model-proxy route, for a run with its own non-root user, unless the plugin declares
    `ownLoginAutonomy`: then the engine's gate is asked for `auto` too and only `req.autonomy`
    counts) → allow,
    recorded with `RunPermissions.allowed`;
-7. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
+8. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
 
 Options are picked by kind: `allow_once` to allow (none offered: reject), `reject_once` to reject
 (none offered: `cancelled`). Never an "always" option, never by option id.
 
 An agent that changes files in its folder without asking (`profile.unaskedWrites`, Antigravity)
 never sends a request for those changes, so the order above cannot see them (review H2). For it
-a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`, never retried),
+a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`, never retried;
+the harness reports `capabilities.unaskedWrites` so the engine knows; a summary run with
+`permission: "edit"`, the engine's guarded ask, starts, and the order above refuses its every request),
 and every `tool_call`/`tool_call_update` it reports is checked as it comes: a file change (kind
 `edit`, `delete` or `move`; not a polvo tool) whose path names a control file, or a change in a
 read run, ends the run (fatal, never retried; its tool entry, and any other open one, is closed

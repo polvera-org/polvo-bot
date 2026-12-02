@@ -235,9 +235,9 @@ describe.skipIf(!reachable)("extra folders", () => {
     const ref = await t.engine.threads.open(t.space, agent.id);
     const { req } = await say(fake, ref.threadId, "look", fakeScripts.reply("looked"));
     const fresh = () => t.engine.sessions.freshness(t.space, ref.sessionId);
-    expect((await fresh()).map((f) => [f.name, f.behind])).toEqual([
-      ["api-sync", 0],
-      ["web-sync", 0],
+    expect((await fresh()).map((f) => [f.name, f.behind, f.ahead])).toEqual([
+      ["api-sync", 0, 0],
+      ["web-sync", 0, 0],
     ]);
 
     // Someone pushes to web's base.
@@ -321,6 +321,11 @@ describe.skipIf(!reachable)("extra folders", () => {
     writeFileSync(path.join(req.workdir, "README.md"), "mine\n");
     await t.engine.sessions.commit(t.space, ref.sessionId, { message: "add kept", by: by() });
     const before = (await getSession(t.space, ref.sessionId))!;
+    // A kept change is one commit the base does not have.
+    expect((await t.engine.sessions.freshness(t.space, ref.sessionId))[0]).toMatchObject({
+      behind: 0,
+      ahead: 1,
+    });
 
     const source = api.sourcePath!;
     const git = (...a: string[]) => gitOut(source, "-c", "user.name=t", "-c", "user.email=t@t", ...a);
@@ -360,7 +365,11 @@ describe.skipIf(!reachable)("extra folders", () => {
     // Only the chat's own change is left against the new base.
     const st = await t.engine.sessions.status(t.space, ref.sessionId);
     expect(st.status).toMatchObject({ clean: true, baseSha: next, tipSha: after.tipSha });
-    expect((await t.engine.sessions.freshness(t.space, ref.sessionId))[0]?.behind).toBe(0);
+    // Level with the base again, and ahead of it by the kept change and the merge the sync made.
+    expect((await t.engine.sessions.freshness(t.space, ref.sessionId))[0]).toMatchObject({
+      behind: 0,
+      ahead: 2,
+    });
   });
 
   it("gives a harness without extraDirs the default folder only", async () => {

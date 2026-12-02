@@ -1,6 +1,6 @@
 /**
- * Markup checks for a deploy (PAGE-2), after dex `html-scan.ts` and the static part of
- * `a11y.ts`. dex used parse5 and saxes; the dependency rule here allows neither, so this is a
+ * Markup checks for a deploy (PAGE-2), after ref-a `html-scan.ts` and the static part of
+ * `a11y.ts`. ref-a used parse5 and saxes; the dependency rule here allows neither, so this is a
  * small tag scanner of its own. It walks start tags the way the HTML tokenizer does for
  * well-formed input (comments, doctype, raw-text elements such as `script` and `style` are
  * skipped whole; attribute values are entity-decoded, then stripped of whitespace and control
@@ -357,7 +357,7 @@ export interface A11yWarning {
 }
 
 /**
- * The static subset of dex's axe check (`a11y.ts` runs axe in a browser, which v1 does not
+ * The static subset of ref-a's axe check (`a11y.ts` runs axe in a browser, which v1 does not
  * have). Not run: colour contrast, ARIA validity, landmarks, focus order, link names, heading
  * order and everything else that needs a rendered page.
  */

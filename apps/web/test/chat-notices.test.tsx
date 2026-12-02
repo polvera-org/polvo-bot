@@ -129,7 +129,8 @@ describe("a request allowed without asking", () => {
       "Ran a command: gh auth status",
       "Checking what changed",
     ]);
-    expect(workLine(run)).toMatch(/· 2 steps$/);
+    // The steps are rows of the turn; the receipt at its foot does not count them again.
+    expect(workLine(run)).toBe("Worked 5s");
   });
 
   it("alone still leaves a line to open", () => {
@@ -139,12 +140,13 @@ describe("a request allowed without asking", () => {
       ev(3, { type: "run.status", status: "succeeded" }),
     ]);
     expect(run.steps).toEqual([]);
-    expect(workLine(run)).toMatch(/· 1 step$/);
+    expect(workRows(run)).toHaveLength(1);
+    expect(workLine(run)).toBe("Worked 2s");
   });
 });
 
 describe("a turn on the mock", () => {
-  const shop = () => renderApp(`/chat/${threadOf(AGENT.caciShop)}`, { spaceId: SPACE.caci });
+  const shop = () => renderApp(`/chat/${threadOf(AGENT.cobuShop)}`, { spaceId: SPACE.cobu });
 
   it("shows the answer, and what the run may do behind one mark at its foot", async () => {
     const u = user();
@@ -167,13 +169,15 @@ describe("a turn on the mock", () => {
     await u.keyboard("{Escape}");
     expect(screen.queryByTestId("about-run-notes")).toBeNull();
 
-    // The allowed command is a step, once, as something done; the reported one is not doubled.
-    expect(within(turn).getByTestId("work-line")).toHaveTextContent(/· 2 steps/);
-    await u.click(within(turn).getByTestId("work-line"));
-    expect(within(turn).getAllByTestId("work-step").map((li) => li.textContent)).toEqual([
+    // The allowed command is a row, once, as something done; the reported one is not doubled.
+    const rows = within(turn).getAllByTestId("tool-row");
+    expect(rows.map((li) => li.querySelector(".polvo-tool-row__words")?.textContent)).toEqual([
       expect.stringContaining("Ran a command: gh auth status"),
       expect.stringContaining("Checking what changed"),
     ]);
+    // Opened, the allowed one says it was allowed without asking, in the engine's words.
+    await u.click(within(rows[0]!).getByRole("button"));
+    expect(rows[0]).toHaveTextContent(/Allowed without asking/);
   });
 
   it("has no mark when the run said nothing about itself", async () => {
@@ -183,6 +187,24 @@ describe("a turn on the mock", () => {
     await idle();
     expect(lastTurn()).toHaveTextContent(/Here's my take/);
     expect(within(lastTurn()).queryByRole("button", { name: "About this run" })).toBeNull();
+  });
+
+  it("says so when the app restarted mid-turn: the notice, no step left running, no Stop", async () => {
+    const u = user();
+    shop();
+    await say(u, "Run the tests, then restart");
+    await idle();
+    const turn = lastTurn();
+    expect(turn.querySelector(".chat-notice")).toHaveTextContent(
+      "The app restarted while this run was active. Files in the working folder are kept.",
+    );
+    const line = within(turn).getByTestId("work-line");
+    expect(line).toHaveTextContent(/Ended by a restart after \S+/);
+    expect(turn).not.toHaveTextContent(/You stopped this|Stopped after/);
+    // Its one call is a row, and nothing is left running.
+    const rows = within(turn).getAllByTestId("tool-row");
+    expect(rows).toHaveLength(1);
+    expect(turn.querySelector('[data-state="running"]')).toBeNull();
   });
 
   it("still prints a warning in the turn", async () => {

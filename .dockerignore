@@ -32,6 +32,8 @@
 !deploy/agent/libexec/git-credential-polvo
 !deploy/agent/hooks/pre-push
 !deploy/agent/README.md
+# The Sandcrab SDK tarball that packages/launcher-sandcrab installs from (pnpm install reads it).
+!vendor/sandcrab-pilot/sandcrab-sdk-0.1.0.tgz
 
 # Out again, from inside apps/ and packages/.
 # Every dotfile and dot folder: .env files, .npmrc, .netrc, .mcp.json, .aws, .config (gh's token),

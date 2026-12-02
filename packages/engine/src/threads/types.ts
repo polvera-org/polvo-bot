@@ -120,6 +120,14 @@ export interface EngineThreads {
    */
   delete(space: SpaceRef, threadId: string, o: { by: { userId: string } }): Promise<void>;
   /**
+   * Deletes a voice call for good, as `delete` does a chat: the call session, its transcript and
+   * the sessions handed off from it (their `root_session_id` names it), with their runs,
+   * approvals and folders, then their files. Here beside `delete` because it shares its walk and
+   * its file removal; reached through `EngineSessions.deleteCall`. Throws `not_found` (no such
+   * call) and `busy` (work of the call is still going).
+   */
+  deleteCall(space: SpaceRef, sessionId: string, o: { by: { userId: string } }): Promise<void>;
+  /**
    * Called after a run of a chat ended and no waiting message was started after it. At that moment
    * the chat has no active run. Not called when the run ended with reason `shutdown`. Each
    * listener starts while the chat's mutex is held and is not awaited: a listener that takes its

@@ -2,12 +2,12 @@
 // run the database still calls queued or running is an orphan. Each gets a well-formed end to its
 // log, continuing at `last_seq + 1`:
 //
-//   notice(restart) -> approval.resolved(cancelled) for what it was waiting on -> tool.finished
+//   notice(restart, unless a graceful stop already wrote it) -> approval.resolved(cancelled) for what it was waiting on -> tool.finished
 //   for calls left open -> report (stored cost, fresh diff stat) -> run.status failed / restart
 //
 // A harness process the engine recorded for the run and that is still alive (the host crashed
-// without its supervisor killing the tree) is stopped first, after checking it is that process
-// (./processes.ts).
+// without its supervisor killing the tree) is stopped first, by the launcher's `reap`, which
+// checks it is that process (@polvo/kernel/harness, local/reap.ts).
 //
 // Nothing else is touched: checkouts, conversation ids and HOMEs stay, so the owner's next
 // message resumes the same conversation in the same folder. Queued messages stay queued; they do
@@ -23,14 +23,14 @@ import {
   recordThreadActivity,
 } from "@polvo/db";
 import type { Run } from "@polvo/db";
+import type { Launcher } from "@polvo/kernel/harness";
 import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineApprovals } from "../approvals/index.js";
 import type { Spaces } from "../core/context.js";
-import { RunLog } from "../events/index.js";
+import { RunLog, hasRestartNotice, restartNotice } from "../events/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
-import { stopOrphanProcess } from "./processes.js";
 import type { Presence } from "../threads/presence.js";
 
 export interface RecoveryReport {
@@ -54,6 +54,8 @@ export interface RecoveryDeps {
   log: Logger;
   /** Runs this process is executing: never orphans. */
   isLive(runId: string): boolean;
+  /** Stops a leftover harness (`reap`). */
+  launcher: Launcher;
   /** How long a leftover harness gets between SIGTERM and SIGKILL. Default 5 s. */
   killGraceMs?: number;
 }
@@ -84,7 +86,8 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
   /** A harness that outlived the crash is still spending: stop it, if it is certainly that one. */
   async function stopLeftover(run: Run): Promise<void> {
     if (!run.pid || !run.harnessCommand) return;
-    const result = await stopOrphanProcess({
+    const result = await d.launcher.reap({
+      label: `run:${run.id}`,
       pid: run.pid,
       command: run.harnessCommand,
       since: run.createdAt,
@@ -127,14 +130,8 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
     log.adoptOpenTools(open);
     if (lastSeq === 0) log.append({ type: "run.status", status: "queued" });
 
-    const branch = session?.branch ?? null;
-    log.append({
-      type: "notice",
-      code: "restart",
-      message: branch
-        ? `The app restarted while this run was active. Your work is kept on branch ${branch}.`
-        : "The app restarted while this run was active. Files in the working folder are kept.",
-    });
+    // A graceful stop writes the notice first; it is there when the stop ran out of time.
+    if (!hasRestartNotice(stored)) log.append(restartNotice(session?.branch ?? null));
     const cancelled = await d.approvals.cancelForRuns(space, [run.id]);
     for (const a of cancelled)
       log.append({ type: "approval.resolved", approvalId: a.id, status: "cancelled" });
@@ -197,6 +194,3 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
     return cancelled.map((a) => a.id);
   }
 }
-
-export { inspectProcess, parseElapsed, stopOrphanProcess } from "./processes.js";
-export type { OrphanProcessResult, ProcessInfo } from "./processes.js";

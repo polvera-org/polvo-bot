@@ -1,0 +1,64 @@
+/* What the landing restyles in @polvo/ui: the FAQ only. */
+
+/* ------------------------------------------------------------------ */
+/* The kit. Buttons, chat rows and badges take this look from          */
+/* @polvo/ui itself (sky is conversation, solid ink is consent, an     */
+/* edged ghost is everything else). Only the FAQ is restyled here.     */
+/* ------------------------------------------------------------------ */
+/* the kit's FAQ, printed on the page: hairlines, no boxes */
+.polvo-site-faq {
+  display: grid;
+  min-width: 0;
+}
+.polvo-site-faq__item {
+  border-top: 1px solid var(--polvo-border);
+}
+.polvo-site-faq__item:last-child {
+  border-bottom: 1px solid var(--polvo-border);
+}
+.polvo-site-faq__question {
+  position: relative;
+  padding: 16px 40px 16px 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  list-style: none;
+  cursor: pointer;
+}
+.polvo-site-faq__question::-webkit-details-marker {
+  display: none;
+}
+.polvo-site-faq__question::after {
+  content: "+";
+  position: absolute;
+  right: 4px;
+  top: 12px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-family: var(--polvo-font-mono);
+  font-size: 18px;
+  color: var(--polvo-text-muted);
+}
+.polvo-site-faq__question:hover::after {
+  background: var(--polvo-surface-2);
+  color: var(--polvo-text);
+}
+.polvo-site-faq__item[open] > .polvo-site-faq__question::after {
+  content: "\2212";
+  background: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+}
+.polvo-site-faq__item[open] > .polvo-site-faq__question:hover::after {
+  background: var(--polvo-solid-hover);
+  color: var(--polvo-on-solid);
+}
+.polvo-site-faq__answer {
+  display: grid;
+  gap: 10px;
+  max-width: 62ch;
+  padding: 0 40px 18px 0;
+  color: var(--polvo-text-muted);
+}

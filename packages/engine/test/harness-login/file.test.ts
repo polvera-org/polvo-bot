@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { createMemoryLogger } from "@polvo/kernel/testing";
+import { createFakeLauncher, createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { storeLoginFile } from "../../src/harness-login/file.js";
@@ -287,5 +287,52 @@ describe("file sign-ins", () => {
     writeFileSync(src, "SECOND", { mode: 0o600 });
     await storeLoginFile({ src, state: { dir, runAs: null }, store: STORE, loginAs: null });
     expect(readFileSync(path.join(dir, STORE), "utf8")).toBe("SECOND");
+  });
+
+  it("the copy is one launcher exec of cat as the sign-in user, its output into the new file", async () => {
+    const src = path.join(scratch, "src-login-launcher");
+    writeFileSync(src, CONTENT, { mode: 0o600 });
+    const dir = stateDir("space-l");
+    const launcher = createFakeLauncher();
+    const loginAs = { uid: 61001, gid: 61001 };
+    await storeLoginFile({ src, state: { dir, runAs: null }, store: STORE, loginAs, launcher });
+    expect(launcher.spawns()).toEqual([]);
+    expect(launcher.execs()).toHaveLength(1);
+    const spec = launcher.execs()[0]!;
+    expect(spec).toMatchObject({
+      argv: ["/bin/cat", "--", src],
+      env: { PATH: "/usr/bin:/bin" },
+      cwd: "/",
+      as: { kind: "run", runAs: loginAs },
+    });
+    expect(spec.output).toBeDefined();
+    expect(readFileSync(path.join(dir, STORE), "utf8")).toBe(CONTENT);
+    expect(existsSync(path.join(dir, STORE) + ".new")).toBe(false);
+  });
+
+  it("a copy that fails leaves nothing behind", async () => {
+    const dir = stateDir("space-f");
+    const launcher = createFakeLauncher({ exec: () => ({ code: 1 }) });
+    await expect(
+      storeLoginFile({ src: path.join(scratch, "nope"), state: { dir, runAs: null }, store: STORE, loginAs: null, launcher }),
+    ).rejects.toThrow(/ended with 1/);
+    expect(existsSync(path.join(dir, STORE))).toBe(false);
+    expect(existsSync(path.join(dir, STORE) + ".new")).toBe(false);
+  });
+
+  it("a copy whose file could not be written (a full disk) is not kept, though cat exited 0", async () => {
+    const dir = stateDir("space-w");
+    const launcher = createFakeLauncher({
+      // Part of the file arrived before the disk filled: the size check alone would keep it.
+      exec: async (spec) => {
+        await new Promise<void>((resolve) => spec.output!.write("CUT", () => resolve()));
+        return { code: 0, outputError: "ENOSPC" };
+      },
+    });
+    await expect(
+      storeLoginFile({ src: path.join(scratch, "nope"), state: { dir, runAs: null }, store: STORE, loginAs: null, launcher }),
+    ).rejects.toThrow(/could not be written: ENOSPC/);
+    expect(existsSync(path.join(dir, STORE))).toBe(false);
+    expect(existsSync(path.join(dir, STORE) + ".new")).toBe(false);
   });
 });

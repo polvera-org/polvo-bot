@@ -216,12 +216,13 @@ export interface Automations {
   previewUpdate(space: SpaceRef, automationId: string): Promise<UpdatePreview>;
   /**
    * Replaces an installed copy with its source. An edited copy needs `force` (PLG-7). An
-   * instance is re-rendered with its stored params.
+   * instance is re-rendered with its stored params. `by`: the person updating, recorded as
+   * `updatedBy` (none: null), as for any save.
    */
   updateFromSource(
     space: SpaceRef,
     automationId: string,
-    o?: { force?: boolean },
+    o?: { force?: boolean; by?: { userId: string } },
   ): Promise<AutomationView>;
 
   /**

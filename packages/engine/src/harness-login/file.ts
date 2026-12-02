@@ -3,8 +3,9 @@
 //
 // polvo never reads it. The sign-in HOME is the sign-in uid's (0700), which polvo cannot enter,
 // so both the check and the copy run as that uid: `test` says whether the file is there, and
-// `cat` writes it into a file polvo opened (`wx`, 0600) and handed over as the child's stdout. The
-// bytes go from one process to a file; none pass through this process, a log or a reply.
+// `cat` writes it into a file polvo opened (`wx`, 0600). The launcher streams the child's stdout
+// straight into that file: the bytes are in this process's memory only on their way there, and
+// never reach a log or a reply.
 //
 // Where it lands (design: a space's runs share one run uid and group):
 //
@@ -16,13 +17,13 @@
 // The file is the run user's: a run reads it through its link and may rewrite it in place (Codex
 // refreshes its token through the link). No run user can replace it or the folders above it, and
 // no other space's run user can enter. Development (no run user): polvo's own, 0600.
-import { spawn } from "node:child_process";
+import { createWriteStream } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, rm, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import { isErrno } from "@polvo/base/node";
 import type { RunAs } from "@polvo/kernel";
-import { dropPrivileges, execCapture, type SpawnFn } from "@polvo/kernel/harness";
+import { currentLauncher, execCapture, runIdentity, type Launcher } from "@polvo/kernel/harness";
 
 import { ensureHarnessState } from "../runs/harness-state.js";
 import { defaultHomeOps } from "../runs/untrusted-home.js";
@@ -63,22 +64,26 @@ export async function loginFilePresent(o: {
   return r.ok;
 }
 
-/** `cat <src>` as the sign-in uid, its stdout the open file `fd`. Rejects unless it exits 0. */
-function copyAs(src: string, fd: number, loginAs: RunAs | null, spawnFn: SpawnFn): Promise<void> {
-  const run = dropPrivileges("/bin/cat", ["--", src], loginAs);
-  return new Promise((resolve, reject) => {
-    const child = spawnFn(run.bin, run.args, { env: PATH_ENV, cwd: "/", stdio: ["ignore", fd, "ignore"] });
-    const timer = setTimeout(() => child.kill("SIGKILL"), COPY_TIMEOUT_MS);
-    child.once("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.once("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(`the copy of the login file ended with ${code ?? "a signal"}`));
-    });
+/** `cat <src>` as the sign-in uid, its stdout into the open file `fd`. Rejects unless it exits 0. */
+async function copyAs(src: string, fd: number, loginAs: RunAs | null, launcher: Launcher): Promise<void> {
+  const r = await launcher.exec({
+    label: "sign-in:copy",
+    argv: ["/bin/cat", "--", src],
+    env: PATH_ENV,
+    cwd: "/",
+    as: runIdentity(loginAs),
+    timeoutMs: COPY_TIMEOUT_MS,
+    killGraceMs: 0,
+    // The launcher ends the stream when the copy is done; the file stays open for the checks
+    // below. A plain fd, not the FileHandle's own stream: that one would hold the handle open.
+    output: createWriteStream("", { fd, autoClose: false }),
   });
+  if (r.spawnError) throw new Error(`the copy of the login file did not start: ${r.spawnError}`);
+  if (r.unavailable) throw new Error("the copy of the login file did not start: the launcher is unavailable");
+  // Before the exit code: a write that failed after `cat` exited 0 leaves a file cut short.
+  if (r.outputError) throw new Error(`the copy of the login file could not be written: ${r.outputError}`);
+  if (r.timedOut || r.code !== 0)
+    throw new Error(`the copy of the login file ended with ${r.timedOut ? "a timeout" : (r.code ?? "a signal")}`);
 }
 
 /** Each folder of `rel` under `root`, made if missing, a real folder (not a link), polvo's 2750. */
@@ -112,7 +117,8 @@ export async function storeLoginFile(o: {
   state: SpaceState;
   store: string;
   loginAs: RunAs | null;
-  spawnFn?: SpawnFn;
+  /** Default: the process's launcher (`currentLauncher()`). */
+  launcher?: Launcher;
   chown?: (p: string, uid: number, gid: number) => Promise<void>;
 }): Promise<void> {
   const base = defaultHomeOps();
@@ -125,7 +131,7 @@ export async function storeLoginFile(o: {
   await rm(tmp, { force: true });
   const fh = await open(tmp, "wx", 0o600);
   try {
-    await copyAs(o.src, fh.fd, o.loginAs, o.spawnFn ?? ((bin, args, opts) => spawn(bin, args, opts)));
+    await copyAs(o.src, fh.fd, o.loginAs, o.launcher ?? currentLauncher());
     if ((await fh.stat()).size === 0) throw new Error("the copied login file is empty");
     await fh.chmod(0o600);
     if (o.state.runAs) await ops.chown(tmp, o.state.runAs.uid, o.state.runAs.gid);

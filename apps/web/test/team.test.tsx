@@ -107,8 +107,11 @@ describe("team: the mock API", () => {
     const some = (await (await api(server, "/team/suggested")).json()) as {
       lines: { why: string }[];
     };
-    expect(some.lines).toHaveLength(6);
-    expect(some.lines[0]!.why).toBe("Juno asks Noor to pin down a vague request.");
+    // Hub and spoke: one line from the main agent to each of the other eight.
+    expect(some.lines).toHaveLength(8);
+    expect(some.lines[0]!.why).toBe(
+      "The main agent asks the architect for a design before a big job.",
+    );
   });
 });
 
@@ -233,11 +236,13 @@ describe("team: the screen", () => {
     await user.click(await screen.findByRole("button", { name: "See it" }));
     const sheet = await screen.findByRole("dialog", { name: "The suggested team" });
     expect(
-      within(sheet).getByText("Juno asks Scout to find facts before planning."),
+      within(sheet).getByText(
+        "The main agent asks the researcher to look something up or check a fact.",
+      ),
     ).toBeInTheDocument();
-    expect(within(sheet).getByText(/This adds 6 helpers/)).toBeInTheDocument();
+    expect(within(sheet).getByText(/This adds 8 helpers/)).toBeInTheDocument();
     await user.click(within(sheet).getByRole("button", { name: "Use the suggested team" }));
-    await waitFor(async () => expect(await lines(server)).toHaveLength(9));
+    await waitFor(async () => expect(await lines(server)).toHaveLength(11));
     expect(await screen.findByText("Your team now works the suggested way.")).toBeInTheDocument();
   });
 
@@ -310,9 +315,9 @@ describe("team: the screen", () => {
 describe("team: few agents", () => {
   it("says so warmly with one agent", async () => {
     const server = startMockServer();
-    for (const id of [AGENT.museBuilder, AGENT.museReviewer])
-      await api(server, `/agents/${id}`, { method: "DELETE" }, SPACE.muse);
-    setActiveSpaceId(SPACE.muse);
+    for (const id of [AGENT.mavuBuilder, AGENT.mavuReviewer])
+      await api(server, `/agents/${id}`, { method: "DELETE" }, SPACE.mavu);
+    setActiveSpaceId(SPACE.mavu);
     mountApp("/team");
     expect(await screen.findByText("Release Manager is on its own for now")).toBeInTheDocument();
   });
@@ -320,9 +325,9 @@ describe("team: few agents", () => {
   it("with no agents, leads to making one", async () => {
     const user = userEvent.setup();
     const server = startMockServer();
-    for (const id of [AGENT.museBuilder, AGENT.museReviewer, AGENT.museRelease])
-      await api(server, `/agents/${id}`, { method: "DELETE" }, SPACE.muse);
-    setActiveSpaceId(SPACE.muse);
+    for (const id of [AGENT.mavuBuilder, AGENT.mavuReviewer, AGENT.mavuRelease])
+      await api(server, `/agents/${id}`, { method: "DELETE" }, SPACE.mavu);
+    setActiveSpaceId(SPACE.mavu);
     const { router } = mountApp("/team");
     const empty = (await screen.findByText("No agents yet")).closest<HTMLElement>(".polvo-empty")!;
     expect(screen.queryByRole("button", { name: "Add a helper" })).toBeNull();

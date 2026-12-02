@@ -2,6 +2,8 @@
 // agent's commits under the checkout lease, write the report and the terminal status, store the
 // cost, release everything. A computer run (agent's computer design, `computer.ts`) has its commits
 // adopted into the mirror instead of folded.
+import path from "node:path";
+
 import { clip } from "@polvo/base";
 import type { FinalReport, RunOutcome, RunState } from "@polvo/kernel";
 import {
@@ -21,8 +23,9 @@ import type { CheckoutRef } from "@polvo/workspaces";
 import { firstLine, raceTimeout } from "../core/util.js";
 import { WorkWatcherService } from "../work/watcher.js";
 import { adoptAtRunEnd, commitsAtRunEnd } from "./computer.js";
-import { MAX_SUMMARY, outcomeOf } from "./ctx.js";
+import { MAX_ANSWER, MAX_ERROR, MAX_SUMMARY, outcomeOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
+import { recordRunMemory } from "./memory.js";
 import { removeRunDir } from "./run-dir.js";
 import type { FinishedRun, RunEnd } from "./types.js";
 
@@ -202,11 +205,18 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
       }
     }
     if (a.workdir && a.workdir.memoryDir !== null) {
+      const memoryDir = a.workdir.memoryDir;
+      // Only what this run could write (review S2): its agent's folder and the space's shared one.
+      // Another agent's edits wait for its own run's commit. A shared edit two runs make at once
+      // lands in the commit of whichever ends first.
+      const knowledgeDir = a.workdir.knowledgeDir;
       await workspaces
         .commitMemory({
           root: spaces.paths(a.rt).memoryRoot,
           message: `Memory after run ${run.id}`,
+          folders: [path.basename(memoryDir), ...(knowledgeDir ? [path.basename(knowledgeDir)] : [])],
         })
+        .then((m) => recordRunMemory(space, run.id, memoryDir, m))
         .catch(fail("could not commit agent memory"));
     }
 
@@ -214,8 +224,12 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
     c.ops.emitUsage(a, true);
     const snap = a.estimator?.snapshot() ?? null;
     const meter = a.meter?.state() ?? null;
-    const summary = redactor.redact(clip((a.resultText ?? a.lastText ?? "").trim(), MAX_SUMMARY));
-    const error = e.error ? redactor.redact(e.error) : undefined;
+    // Redacted whole, then cut: a cut first can split a secret so its shape no longer matches.
+    const answer = clip(redactor.redact((a.resultText ?? a.lastText ?? "").trim()), MAX_ANSWER);
+    const summary = clip(answer, MAX_SUMMARY);
+    // The row keeps the whole answer beside the summary only when the summary is clipped from it.
+    const clipped = summary !== answer;
+    const error = e.error ? clip(redactor.redact(e.error), MAX_ERROR) : undefined;
     const report: FinalReport = redactor.redactJson({
       state: e.state,
       endReason: e.endReason,
@@ -258,7 +272,7 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
         status: e.state as Exclude<RunState, "queued" | "running">,
         endReason: e.endReason,
         errorMessage: error ?? null,
-        report,
+        report: clipped ? { ...report, answer } : report,
       });
       if (changes !== undefined || tipSha !== undefined)
         await updateSession(space, a.session.id, {
@@ -332,6 +346,7 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
       state: e.state,
       endReason: e.endReason,
       summary: report.summary,
+      answer: clipped ? answer : report.summary,
     };
     await presence.refresh(space, a.threadId);
     events.emit("run.finished", {

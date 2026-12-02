@@ -12,15 +12,23 @@ need no approval, and what they return reaches the model as untrusted content.
 
 Each tool looks for its key in this order:
 
-1. A key the owner saved for the whole space under **Settings › Keys & logins**, for the provider's
-   host (`tavily.com` for Tavily, `openrouter.ai` for OpenRouter). A key granted only to particular
-   agents does not count: it stays theirs.
-2. The server's environment, in `apps/api/.env`:
+1. A key the owner saved under **Settings › Keys & logins** for the provider's host (`tavily.com`
+   for Tavily, `openrouter.ai` for OpenRouter) that the calling agent may use: first a key granted
+   to that agent that its run may use (so a delegated helper only uses a key its lead may use too),
+   else a space-wide key granted to no particular agent.
+2. The server's environment (`~/.polvo-dev-stack/polvo.env` with `pnpm dev:stack`, or
+   `apps/api/.env` when running by hand):
 
 | Variable | Used by |
 | --- | --- |
 | `POLVO_TAVILY_API_KEY` | `search_web` |
-| `POLVO_OPENROUTER_API_KEY` | `ask_web`, and also the model router and the writing helpers |
+| `POLVO_OPENROUTER_API_KEY` | `ask_web`, and also the model router, the writing helpers and the voice calls' fast model |
+
+On a voice call the talker can run `search_web` (and any other read tool the agent is granted)
+without a run. The key is found the same way, for the agent on the call: a key granted to that
+agent (the host reads the agent's granted credentials for each call and puts them on the tool's
+`ctx.call`), else a space-wide key, else the server's. Its cost is spend of kind `voice` against
+the agent.
 
 With no key, the tool tells the agent web search is not set up, and the agent is told to say so and
 work from what it has. Keys only ever go in an Authorization header; they are never shown to an agent

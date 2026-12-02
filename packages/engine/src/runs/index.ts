@@ -31,6 +31,7 @@ export {
   processLimitsFor,
 } from "./limits.js";
 export type { DiskWatermark } from "./limits.js";
+export { CORE_CATALOG_SOURCE, isOwnerRoutine, isOwnerRoutineRun } from "./computer.js";
 export { makeRunTmp, removeRunDir, runTmpOf } from "./run-dir.js";
 export type { RunDirOps } from "./run-dir.js";
 export { PORT_BASE, PORTS_PER_SLOT, createSlots, portBaseOf } from "./slots.js";
@@ -47,5 +48,8 @@ export {
   recordItems,
 } from "./record.js";
 export type { RecordMessage, RecordRun } from "./record.js";
+export { MAX_CALL_SUMMARY_CHARS, MAX_CARRIED_CALL_CHARS, capTranscript } from "./carried.js";
+export { createRunMemory, recordRunMemory } from "./memory.js";
+export type { EngineMemory, RunMemoryView } from "./memory.js";
 export { pickHarness } from "./routing.js";
 export type { Pick as HarnessPick } from "./routing.js";

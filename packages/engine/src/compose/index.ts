@@ -5,18 +5,21 @@ import { createTestDatabases } from "@polvo/db";
 import type { TestDatabases } from "@polvo/db";
 import type { Disposable, Services, SpaceRef } from "@polvo/kernel";
 import {
+  AgentFiles,
   Approvals,
   Audit,
   Budget,
   Intake,
   ManagedWorkspaces,
   Redact,
+  RunNetwork,
+  RunPermissions,
   Runs,
   Sandbox,
   Sessions,
   Tools,
 } from "@polvo/kernel";
-import { RunNetwork, RunPermissions } from "@polvo/kernel/harness";
+import { currentLauncher, type Launcher } from "@polvo/kernel/harness";
 
 import { createApprovals } from "../approvals/index.js";
 import type { EngineApprovals } from "../approvals/index.js";
@@ -32,17 +35,16 @@ import type { EngineExtension } from "../extension/index.js";
 import { createIntake } from "../intake/index.js";
 import type { EngineIntake } from "../intake/index.js";
 import { recoverSpace } from "../recovery/index.js";
-import type { Proposals } from "../proposals/index.js";
 import { createManagedWorkspaces } from "../workspaces-service.js";
 import { createFixCheckout, createPublishFix } from "../publish.js";
 import { createSandbox } from "../sandbox/index.js";
 import { DEFAULT_MODEL_PROXY_PORT, createModelProxy } from "../egress/model-proxy.js";
 import type { RecoveryReport } from "../recovery/index.js";
 import { senderOnAllowlist } from "../runs/computer.js";
-import { createRunner } from "../runs/index.js";
+import { createRunMemory, createRunner } from "../runs/index.js";
 import { startTestDatabases, testDatabaseEnv } from "../testdb/index.js";
 import type { TestDatabasesStarter } from "../testdb/index.js";
-import type { EngineRuns } from "../runs/index.js";
+import type { EngineMemory, EngineRuns } from "../runs/index.js";
 import { createSessionActions, createSessions, createWorkdirs } from "../sessions/index.js";
 import type { EngineSessions, SessionActions, Workdirs } from "../sessions/index.js";
 import { createPresence, createThreads } from "../threads/index.js";
@@ -68,6 +70,8 @@ export interface EngineOptions extends EngineDeps {
 /** For extensions that are part of @polvo/engine (orchestration). Not for plugins. */
 export interface EngineInternals {
   deps: EngineDeps;
+  /** `deps.launcher`, resolved once: what starts the engine's own processes. */
+  launcher: Launcher;
   spaces: Spaces;
   workdirs: Workdirs;
   actions: SessionActions;
@@ -79,11 +83,8 @@ export interface Engine {
   runs: EngineRuns;
   threads: EngineThreads;
   sessions: EngineSessions;
-  /**
-   * Pull request proposals (pr-proposals design 2.3): made with the session actions, the same
-   * object as `internals.actions.proposals`. The API's proposal routes call it.
-   */
-  proposals: Proposals;
+  /** What runs changed in agents' memory: diffs, undo, folder listings (agent memory phase 2). */
+  memory: EngineMemory;
   tools: EngineTools;
   approvals: EngineApprovals;
   intake: EngineIntake;
@@ -93,8 +94,8 @@ export interface Engine {
   proxy: ToolProxy;
   rules: PermissionRuleStore;
   /**
-   * Registers `Runs`, `Sessions`, `Tools`, `Approvals`, `Intake` and `Audit` on the kernel's
-   * services, and `Budget` and `Redact` (the budget service and redactor it was given) unless the
+   * Registers `Runs`, `Sessions`, `Tools`, `Approvals`, `Intake`, `Audit` and `AgentFiles` (a voice
+   * call's read-only view of the agent's memory and shared folders) on the kernel's services, and `Budget` and `Redact` (the budget service and redactor it was given) unless the
    * host already provided those two: then they are left as they are.
    */
   provide(services?: Services): Disposable;
@@ -103,7 +104,10 @@ export interface Engine {
   /** Loads the space's secrets into the redactor and recovers what a restart interrupted. */
   openSpace(space: SpaceRef): Promise<RecoveryReport>;
   closeSpace(spaceId: string): Promise<void>;
-  /** EXTENSION POINT: host tools and run hooks from outside the core (delegation). */
+  /**
+   * EXTENSION POINT: host tools, run hooks and pull request proposals from outside the core
+   * (delegation, orchestration, proposals).
+   */
   extend(extension: EngineExtension): void;
   /** Refuses new runs, ends active ones with `shutdown`, closes the proxy. */
   shutdown(): Promise<void>;
@@ -114,6 +118,7 @@ export interface Engine {
 export function createEngine(o: EngineOptions): Engine {
   const deps: EngineDeps = o;
   const { config, log, redactor, events } = deps;
+  const launcher = deps.launcher ?? currentLauncher();
   const spaces = new Spaces(config);
   const hub = new EventHub();
   const tasks = new Tasks();
@@ -148,11 +153,12 @@ export function createEngine(o: EngineOptions): Engine {
     log,
     toolTimeoutMs: config.toolTimeoutMs,
   });
-  const permission = createPermissionTool({ approvals, rules });
+  const permission = createPermissionTool({ approvals, rules, redactor });
   // What a duplex (ACP) harness asks about its agent's permission requests (design 4.1).
   const runPermissions = createRunPermissions({
     scopes,
     permission,
+    redactor,
     log: log.child({ area: "permissions" }),
   });
   // The agent's computer (design 4.2): lends the space's GitHub token to a computer run's git and
@@ -204,9 +210,13 @@ export function createEngine(o: EngineOptions): Engine {
     ask: (space, sessionId, o) => runner.ask(space, sessionId, o),
     // Design 8.2: a host read of a computer run's branch adopts its commits first.
     isComputerRun: (sessionId) => runner.isComputerRun(sessionId),
+    // Pull request proposals, when an extension provides them (orchestration registers them
+    // after this). Read at each call.
+    pullRequests: () => extensions.pullRequests(),
   });
   const runner = createRunner({
     deps,
+    launcher,
     spaces,
     hub,
     scopes,
@@ -243,6 +253,7 @@ export function createEngine(o: EngineOptions): Engine {
     threads.startRun(space, threadId, input, internal),
   );
   const sessions = createSessions({ threads, actions, redactor, events });
+  const memory = createRunMemory({ spaces, workspaces: deps.workspaces, redactor });
   // Design 10.1: a test database per run slot, only with `POLVO_TEST_PG_URL`. Made at `start`,
   // where the live address is known; runs get nothing until it started.
   let testDatabases: TestDatabases | null = null;
@@ -279,6 +290,7 @@ export function createEngine(o: EngineOptions): Engine {
   const sandbox = createSandbox({
     config,
     spaces,
+    launcher,
     workspaces: deps.workspaces,
     redactor,
     egress: deps.egress ?? null,
@@ -313,11 +325,11 @@ export function createEngine(o: EngineOptions): Engine {
 
   let started = false;
   return {
-    internals: { deps, spaces, workdirs, actions },
+    internals: { deps, launcher, spaces, workdirs, actions },
     runs: runner,
     threads,
     sessions,
-    proposals: actions.proposals,
+    memory,
     tools,
     approvals,
     intake,
@@ -337,6 +349,7 @@ export function createEngine(o: EngineOptions): Engine {
         services.provide(RunPermissions, runPermissions),
         services.provide(ManagedWorkspaces, managed),
         services.provide(Sandbox, sandbox),
+        services.provide(AgentFiles, memory.files),
       ];
       // Hosts were told to provide these two themselves; one that did keeps its own.
       if (!services.maybe(Budget)) handles.push(services.provide(Budget, deps.budget));
@@ -422,6 +435,7 @@ export function createEngine(o: EngineOptions): Engine {
           events,
           log,
           isLive: (runId) => hub.isLive(runId),
+          launcher,
           killGraceMs: config.limits.killGraceMs,
         },
         space,

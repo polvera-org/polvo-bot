@@ -1,11 +1,13 @@
 // Threads: many chats. A chat that is not the default one is made, renamed, archived, brought
-// back and deleted here.
+// back and deleted here. A voice call is deleted here too: the same walk and the same files, from
+// the call's session instead of a chat's segments.
 import path from "node:path";
 
 import type { SpaceRef, ThreadRef } from "@polvo/kernel";
 import {
   DEFAULT_PROTECTOR,
   createChatThread,
+  deleteCallSession,
   deleteChatThread,
   getActiveRun,
   getAgent,
@@ -14,7 +16,7 @@ import {
   setThreadArchived,
   setThreadTitle,
 } from "@polvo/db";
-import type { ChatDeleteFacts, DeletedChat } from "@polvo/db";
+import type { CallDeleteFacts, ChatDeleteFacts, DeletedChats, Session } from "@polvo/db";
 import type { CheckoutRef } from "@polvo/workspaces";
 
 import type { SpaceRuntime } from "../core/context.js";
@@ -144,14 +146,17 @@ export async function unarchive(c: ThreadsCtx, space: SpaceRef, threadId: string
 /** `EngineError.detail.reason` of a delete refused because a plugin keeps the chat. */
 export const PROTECTED_CHAT_REFUSAL = "protected";
 
-/** Refuses what may not be deleted; read inside the delete's transaction. */
-function refuseDelete(c: ThreadsCtx, f: ChatDeleteFacts): void {
+/**
+ * Refuses what may not be deleted; read inside the delete's transaction. Once the chat's agent is
+ * deleted (`agentDeleted`), nothing keeps the chat: its main chat and a chat a plugin kept go too.
+ */
+function refuseDelete(c: ThreadsCtx, f: ChatDeleteFacts, agentDeleted: boolean): void {
   const { thread } = f;
   if (thread.kind !== "agent")
     throw new EngineError("not_a_chat", "A routine's thread goes when its routine is deleted.");
-  if (thread.isDefault || thread.protectedBy === DEFAULT_PROTECTOR)
+  if (!agentDeleted && (thread.isDefault || thread.protectedBy === DEFAULT_PROTECTOR))
     throw new EngineError("default_chat", "The agent's main chat cannot be deleted.");
-  if (thread.protectedBy)
+  if (!agentDeleted && thread.protectedBy)
     throw new EngineError("refused", "This chat belongs to a plugin and cannot be deleted.", {
       reason: PROTECTED_CHAT_REFUSAL,
       by: thread.protectedBy,
@@ -171,11 +176,15 @@ const inside = (p: string, roots: string[]): boolean =>
   roots.some((r) => p.startsWith(path.resolve(r) + path.sep));
 
 /**
- * The deleted chat's files, best-effort: each segment's checkout (and its branch in the mirror)
- * or scratch folder, each extra-folder checkout, and the folders of its runs. Only paths inside
- * the space's checkouts and scratch roots are touched. A failure is logged and skipped.
+ * A deleted chat's or call's files, best-effort: each session's checkout (and its branch in the
+ * mirror) or scratch folder, each extra-folder checkout, and the folders of its runs. Only paths
+ * inside the space's checkouts and scratch roots are touched. A failure is logged and skipped.
  */
-async function removeChatFiles(c: ThreadsCtx, rt: SpaceRuntime, gone: DeletedChat): Promise<void> {
+async function removeChatFiles(
+  c: ThreadsCtx,
+  rt: SpaceRuntime,
+  gone: DeletedChats & { sessions: Session[] },
+): Promise<void> {
   const paths = c.spaces.paths(rt);
   const roots = [paths.checkoutsRoot, paths.scratchRoot];
   const seen = new Set<string>();
@@ -226,7 +235,10 @@ export async function remove(
       throw new EngineError("busy", "The agent is working in this chat. Stop it first.", {
         runId: null,
       });
-    return deleteChatThread(space, threadId, (f) => refuseDelete(c, f));
+    // A deleted agent stays deleted, so reading it before the delete's transaction is safe.
+    const agent = thread.agentId ? await getAgent(space, thread.agentId) : null;
+    const agentDeleted = Boolean(agent?.deletedAt);
+    return deleteChatThread(space, threadId, (f) => refuseDelete(c, f, agentDeleted));
   });
   if (!gone) throw new EngineError("not_found", "That thread does not exist.");
   await removeChatFiles(c, rt, gone).catch((err: unknown) =>
@@ -244,4 +256,42 @@ export async function remove(
     },
   });
   for (const t of gone.tree) c.presence.changed(space, t.id);
+}
+
+/** Refuses a call delete while work is going in it; read inside the delete's transaction. */
+function refuseCallDelete(c: ThreadsCtx, f: CallDeleteFacts): void {
+  if (f.activeRunId || f.sessions.some((s) => c.runs.isActive(s.id)))
+    throw new EngineError("busy", "Work started in this call is still going. Stop it first.", {
+      runId: f.activeRunId,
+    });
+}
+
+/**
+ * Deletes a voice call for good (`EngineThreads.deleteCall`): its session, its transcript, and
+ * the sessions handed off from it with their runs, approvals and folders, in one transaction;
+ * then their files after the commit. Throws `not_found` (no such call) and `busy` (a run of
+ * the call's work is going).
+ */
+export async function removeCall(
+  c: ThreadsCtx,
+  space: SpaceRef,
+  sessionId: string,
+  o: { by: { userId: string } },
+): Promise<void> {
+  const rt = await c.spaces.resolve(space);
+  const gone = await deleteCallSession(space, sessionId, (f) => refuseCallDelete(c, f));
+  if (!gone) throw new EngineError("not_found", "That call does not exist.");
+  await removeChatFiles(c, rt, gone).catch((err: unknown) =>
+    c.log.warn({ err, sessionId }, "could not remove a deleted call's files"),
+  );
+  await c.audit?.record(space, {
+    actor: { kind: "owner", ref: o.by.userId },
+    action: "call.delete",
+    target: sessionId,
+    detail: {
+      agentId: gone.sessions[0]?.agentId ?? null,
+      sessions: gone.sessions.length,
+      runs: gone.runIds.length,
+    },
+  });
 }

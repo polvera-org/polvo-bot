@@ -1,13 +1,26 @@
-import type { AttachmentDto } from "@polvo/shared";
+import type { AttachmentDto, DictationStatus } from "@polvo/shared";
+import { MAX_DICTATION_MS } from "@polvo/shared";
 import { ImageSquareIcon } from "@phosphor-icons/react/dist/csr/ImageSquare";
+import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRight";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import { FilePicker, Icon, IconButton, Menu, MenuItem, MenuSeparator, Textarea } from "@polvo/ui";
+import {
+  Button,
+  FilePicker,
+  Icon,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  Textarea,
+  useToast,
+} from "@polvo/ui";
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
@@ -15,6 +28,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { dictationRefusalOf, errorMessage, type DictationUnavailable } from "../../api";
 import { holdReload } from "../../lib/reloadGuard";
 import { useIsPhone } from "../../lib/viewport";
 import {
@@ -22,16 +36,99 @@ import {
   commandState,
   isRetiredNew,
   matchCommands,
-  NEW_HINT,
   parseCommand,
   type Command,
   type CommandContext,
   type CommandId,
 } from "./commands";
+import {
+  composerPlaceholder,
+  composerStatus,
+  type ComposerLock,
+  type ComposerState,
+} from "./composerStatus";
+import {
+  elapsedLabel,
+  insertWords,
+  MicError,
+  MIC_PROBLEMS,
+  startRecording,
+  type Recording,
+} from "./dictation";
 import { readDraft, writeDraft } from "./drafts";
 
 /** At most this many pictures per message (the contract's limit). */
 export const MAX_PICTURES = 4;
+
+/** What the microphone says when the space cannot write out a recording, by why. */
+export const VOICE_UNAVAILABLE: Record<
+  DictationUnavailable,
+  { title: string; description: string }
+> = {
+  off: {
+    title: "Voice input needs the Voice calls plugin.",
+    description: "Switch it on in its settings, then try again.",
+  },
+  no_api_key: {
+    title: "Voice input needs an ElevenLabs API key.",
+    description: "Add it in the Voice calls plugin's settings, then try again.",
+  },
+};
+
+/** What the composer says when a recording held no words. */
+export const NOTHING_HEARD = "Nothing was heard. Try again, a little closer to the microphone.";
+
+/** The microphone's states: asking for it, recording, writing the recording out. */
+type Mic = "idle" | "starting" | "recording" | "writing";
+
+/** The microphone's side of the composer: what the space allows and the round trip to the server. */
+export interface VoiceInput {
+  /** Whether a recording can be written out here. Null while not known: a press tries anyway. */
+  status: DictationStatus | null;
+  /** The words of one recording; empty when nothing was heard. */
+  transcribe: (audio: Blob) => Promise<string>;
+  /** Opens the Voice calls plugin's settings. */
+  openSettings: () => void;
+  /**
+   * Why the microphone cannot record now, in plain words (a voice call has it), or null. The
+   * button stays in the tab order and says why when pressed.
+   */
+  busy?: string | null;
+}
+
+/**
+ * For this long after a send, the button that the send turned into Stop ignores being pressed, so
+ * a double press on Send sends once and stops nothing. It looks like Stop the whole time.
+ */
+export const STOP_GUARD_MS = 600;
+
+/**
+ * The longest a send waits for a call's write-up (`ComposerProps.writingUp`) before it goes
+ * anyway: Polvo gives the summary 20 s, and the hang-up a little more.
+ */
+export const WRITE_UP_WAIT_MS = 25_000;
+
+/** Settles when `p` does, or after `ms`, whichever comes first. */
+function settledWithin(p: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
+/** The time, read only when something is pressed or sent, never while drawing. */
+const clock = () => Date.now();
+
+/**
+ * Whether what the box measured is more than one line of text. `line` and `padding` are the
+ * box's computed line height and its top and bottom padding together; a line height that cannot
+ * be read (no stylesheet, as in jsdom) never counts as wrapped.
+ */
+export function wraps(scrollHeight: number, line: number, padding: number): boolean {
+  if (!Number.isFinite(line) || line <= 0) return false;
+  return scrollHeight > (Number.isFinite(padding) ? padding : 0) + line * 1.5;
+}
 
 interface Pending {
   key: string;
@@ -45,10 +142,13 @@ interface Pending {
 export interface ComposerProps {
   threadId: string;
   agentName: string;
-  /** A run is going: sending queues, and Stop shows. */
+  /** A run is going: sending queues, and the empty box's button is Stop. */
   running: boolean;
-  /** Why nothing can be sent right now (a compaction), or null. The box stays typeable. */
-  locked?: string | null;
+  /**
+   * Why nothing can be sent right now (a compaction), or null. The box stays typeable and says
+   * why in its placeholder (the short version) and aloud (the full one).
+   */
+  locked?: ComposerLock | null;
   commands: CommandContext;
   /** Send a message. Rejects when it could not be sent (the text stays in the box). */
   onSend: (text: string, attachmentIds: string[]) => Promise<void>;
@@ -58,9 +158,16 @@ export interface ComposerProps {
   upload: (file: File) => Promise<AttachmentDto>;
   /** Called with the reason a picture could not be attached. */
   onUploadError: (message: string) => void;
+  /** The microphone: record, then the words land in the box. Nothing is sent by it. */
+  voice: VoiceInput;
   /** Text to put in the box from outside (a suggested first message). */
   seed?: { text: string; nonce: number } | null;
   autoFocus?: boolean;
+  /**
+   * A call from this chat was just hung up and Polvo is still writing it up: a message sent now
+   * waits for that (at most WRITE_UP_WAIT_MS), so the agent reads the call's card first.
+   */
+  writingUp?: Promise<void> | null;
 }
 
 /**
@@ -68,11 +175,28 @@ export interface ComposerProps {
  *
  * Rule while the agent is working: the box stays open. What you send waits its turn (it shows in
  * the conversation as "Waiting its turn" and can be removed) and goes to the agent when the
- * current task ends. Stop is always next to Send for as long as a run is going.
+ * current task ends. Send and Stop are one button: Stop while a run is going and the box holds
+ * nothing, Send as soon as there is something to send. `/stop` and "+" stop a run at any time.
+ *
+ * The box's short statuses (why sending is locked, what replaced `/new`, a recording being
+ * written out, the agent working) are its placeholder, one at a time, never a line under it:
+ * `composerStatus` picks the sentence, with a short version for the placeholder where the full
+ * one, which a screen reader hears, would be cut at phone width. Under the box stand only the two things that are more than
+ * a sentence: the recording's controls and a held message's words.
+ *
+ * Two forms, one set of elements. A short line is one row: "+", the words, then the microphone
+ * and Send (or Stop). Words that need a second line (or pictures) take the full width, and the
+ * controls move to a row under them. The switch is `data-expanded` on the field, set from a
+ * measurement, and CSS does the rest: nothing is mounted again, so focus, the caret and a
+ * half-typed character stay where they are.
  *
  * "/" opens the commands; the "+" button holds the same commands for people who never type one.
  * On a phone the keyboard's Enter makes a new line and the button sends; with a real keyboard
  * Enter sends and Shift+Enter makes a new line.
+ *
+ * The microphone records until it is pressed again ("Add to message") or the recording is
+ * cancelled, then sends the recording once and puts the words at the caret. It never sends a
+ * message: the words wait in the box like typed ones.
  */
 export function Composer({
   threadId,
@@ -85,18 +209,26 @@ export function Composer({
   onStop,
   upload,
   onUploadError,
+  voice,
   seed,
   autoFocus,
+  writingUp = null,
 }: ComposerProps) {
   const phone = useIsPhone();
   const [text, setText] = useState(() => readDraft(threadId));
   const [pictures, setPictures] = useState<Pending[]>([]);
   const [sending, setSending] = useState(false);
+  /** A sent message held until the call's write-up is done. */
+  const [held, setHeld] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const field = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const { toast } = useToast();
+  /** When the last message was sent (see STOP_GUARD_MS). */
+  const sentAt = useRef(Number.NEGATIVE_INFINITY);
 
   /** The retired `/new` was typed: say what replaced it until the box changes again. */
   const [newHint, setNewHint] = useState(false);
@@ -108,6 +240,176 @@ export function Composer({
     setActive(0);
     writeDraft(threadId, next);
   };
+
+  // ---- the microphone ----
+  const [mic, setMic] = useState<Mic>("idle");
+  const [elapsed, setElapsed] = useState(0);
+  const recording = useRef<Recording | null>(null);
+  const recordingSince = useRef(0);
+  /** Where the caret goes once words from a recording are in the box. */
+  const caretAfter = useRef<number | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // Leaving the chat drops a recording in progress and lets the microphone go.
+      recording.current?.cancel();
+      recording.current = null;
+    };
+  }, []);
+  // A recording belongs to the chat it started in. Switching to another chat (or tab) without
+  // leaving this box drops it the same way, and a write-out still on its way lands nowhere.
+  const chat = useRef(threadId);
+  useEffect(() => {
+    if (chat.current === threadId) return;
+    chat.current = threadId;
+    recording.current?.cancel();
+    recording.current = null;
+  }, [threadId]);
+  const [micChat, setMicChat] = useState(threadId);
+  if (micChat !== threadId) {
+    setMicChat(threadId);
+    setMic("idle");
+  }
+  /** Still mounted, and still in the chat `from` was. */
+  const stillIn = (from: string) => mounted.current && chat.current === from;
+  // A voice call that starts takes the microphone: a recording going (or about to) is dropped the
+  // same way, with nothing written out.
+  const busyNow = useRef(voice.busy);
+  useLayoutEffect(() => {
+    busyNow.current = voice.busy;
+  });
+  useEffect(() => {
+    if (!voice.busy) return;
+    recording.current?.cancel();
+    recording.current = null;
+  }, [voice.busy]);
+  const [busyShown, setBusyShown] = useState(!!voice.busy);
+  if (busyShown !== !!voice.busy) {
+    setBusyShown(!!voice.busy);
+    if (voice.busy && (mic === "recording" || mic === "starting")) setMic("idle");
+  }
+
+  const unavailable = (reason: DictationUnavailable) =>
+    toast({
+      id: "voice-input",
+      ...VOICE_UNAVAILABLE[reason],
+      action: { label: "Open settings", onClick: voice.openSettings },
+    });
+
+  /** The words go where the caret is (over a selection), spaced from what is there. */
+  const insert = (words: string) => {
+    const el = box.current;
+    const now = el ? el.value : text;
+    const start = el ? el.selectionStart : now.length;
+    const end = el ? el.selectionEnd : now.length;
+    const next = insertWords(now, start, end, words);
+    caretAfter.current = next.caret;
+    change(next.text);
+  };
+
+  const startMic = async () => {
+    if (voice.status && !voice.status.available) {
+      unavailable(voice.status.reason ?? "off");
+      return;
+    }
+    const from = chat.current;
+    setMic("starting");
+    try {
+      const r = await startRecording();
+      if (!stillIn(from)) {
+        r.cancel();
+        return;
+      }
+      if (busyNow.current) {
+        r.cancel();
+        setMic("idle");
+        return;
+      }
+      recording.current = r;
+      recordingSince.current = clock();
+      setElapsed(0);
+      setMic("recording");
+    } catch (err) {
+      if (!stillIn(from)) return;
+      setMic("idle");
+      const message = err instanceof MicError ? err.message : MIC_PROBLEMS.failed;
+      toast({ id: "voice-input", title: message, variant: "danger" });
+    }
+  };
+
+  /** Stop, send the recording once, and put the words in the box. */
+  const finishMic = async () => {
+    const r = recording.current;
+    if (!r) return;
+    const from = chat.current;
+    recording.current = null;
+    setMic("writing");
+    try {
+      const audio = await r.stop();
+      const words = audio.size > 0 ? (await voice.transcribe(audio)).trim() : "";
+      if (!stillIn(from)) return;
+      if (words === "") toast({ id: "voice-input", title: NOTHING_HEARD });
+      else insert(words);
+    } catch (err) {
+      if (!stillIn(from)) return;
+      const reason = dictationRefusalOf(err);
+      if (reason) unavailable(reason);
+      else
+        toast({
+          id: "voice-input",
+          title: errorMessage(err, "The recording could not be written out. Try again."),
+          variant: "danger",
+        });
+    } finally {
+      if (stillIn(from)) {
+        setMic("idle");
+        box.current?.focus();
+      }
+    }
+  };
+
+  const cancelMic = () => {
+    recording.current?.cancel();
+    recording.current = null;
+    setMic("idle");
+    box.current?.focus();
+  };
+
+  const pressMic = () => {
+    if (mic === "idle" && voice.busy) {
+      toast({ id: "voice-input", title: voice.busy });
+      return;
+    }
+    if (mic === "idle") void startMic();
+    else if (mic === "recording") void finishMic();
+  };
+
+  // The time recorded so far, and a stop of its own at the longest a recording may be.
+  const latestFinish = useRef(finishMic);
+  useLayoutEffect(() => {
+    latestFinish.current = finishMic;
+  });
+  useEffect(() => {
+    if (mic !== "recording") return;
+    const tick = setInterval(() => {
+      const ms = clock() - recordingSince.current;
+      setElapsed(ms);
+      if (ms >= MAX_DICTATION_MS) void latestFinish.current();
+    }, 250);
+    return () => clearInterval(tick);
+  }, [mic]);
+
+  // Words from a recording: the caret goes after them, in the box.
+  useLayoutEffect(() => {
+    const at = caretAfter.current;
+    const el = box.current;
+    if (at === null || !el) return;
+    caretAfter.current = null;
+    el.focus();
+    el.setSelectionRange(at, at);
+  }, [text]);
 
   // A suggestion picked outside lands in the box, ready to send or change.
   const [seeded, setSeeded] = useState<number | null>(null);
@@ -129,9 +431,70 @@ export function Composer({
   const ready = pictures.filter((p) => p.state === "ready" && p.id);
   const canSend = (text.trim() !== "" || ready.length > 0) && !uploading && !sending;
 
-  // Unsent words or pictures: a new build waits for them instead of reloading over them.
-  const unsent = text.trim() !== "" || pictures.length > 0 || sending;
+  // Nothing to send and a run going: the last button stops it. Blank space is nothing to send.
+  const stops = running && text.trim() === "" && pictures.length === 0;
+
+  // Unsent words or pictures, or a recording: a new build waits for them instead of reloading
+  // over them.
+  const unsent = text.trim() !== "" || pictures.length > 0 || sending || mic !== "idle";
   useEffect(() => (unsent ? holdReload() : undefined), [unsent]);
+  // A message held for the call's write-up is only in memory (its draft was cleared when it was
+  // sent): closing or reloading the tab now asks first, with the browser's own leave prompt.
+  const holding = held !== null;
+  useEffect(() => {
+    if (!holding) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      // Older browsers show the prompt only for a set returnValue.
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [holding]);
+
+  // Pick the form and the height for what the box holds. The question is always the same one,
+  // "does this fit on one line of the one-row form?", so it is asked in that form: asked at the
+  // wider two-row width, a line that just wrapped would fit again and the box would flip back.
+  const fit = () => {
+    const el = box.current;
+    const frame = field.current;
+    if (!el || !frame) return;
+    let rows = text.includes("\n") || pictures.length > 0;
+    if (!rows && text !== "") {
+      delete frame.dataset.expanded;
+      el.style.height = "auto";
+      const style = getComputedStyle(el);
+      rows = wraps(
+        el.scrollHeight,
+        parseFloat(style.lineHeight),
+        parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+      );
+    }
+    if (rows) frame.dataset.expanded = "true";
+    else delete frame.dataset.expanded;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  };
+  const latestFit = useRef(fit);
+  useLayoutEffect(() => {
+    latestFit.current = fit;
+  });
+  useLayoutEffect(() => {
+    latestFit.current();
+  }, [text, pictures.length]);
+  // A window that changes width asks again.
+  useEffect(() => {
+    const frame = field.current;
+    if (!frame || typeof ResizeObserver === "undefined") return;
+    let width = frame.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (frame.clientWidth === width) return;
+      width = frame.clientWidth;
+      latestFit.current();
+    });
+    watch.observe(frame);
+    return () => watch.disconnect();
+  }, []);
 
   const run = (command: Command, note = "") => {
     if (!commandState(command.id, commands).enabled) return;
@@ -155,11 +518,21 @@ export function Composer({
     if (!canSend) return;
     const sent = text;
     const kept = pictures;
+    const wait = writingUp;
+    sentAt.current = clock();
     setSending(true);
     // Cleared at once so the next thought can be typed; put back if sending fails.
     change("");
     setPictures([]);
     try {
+      if (wait) {
+        setHeld(sent.trim());
+        try {
+          await settledWithin(wait, WRITE_UP_WAIT_MS);
+        } finally {
+          setHeld(null);
+        }
+      }
       await onSend(
         sent.trim(),
         ready.map((p) => p.id!),
@@ -237,6 +610,16 @@ export function Composer({
 
   const activeId = menuOpen ? `${listId}-${matches[activeIndex]?.id}` : undefined;
 
+  const state: ComposerState = {
+    agentName,
+    holding,
+    locked,
+    newHint,
+    writingOut: mic === "writing",
+    running,
+  };
+  const status = composerStatus(state);
+
   return (
     <form
       className="composer"
@@ -246,52 +629,52 @@ export function Composer({
         void submit();
       }}
     >
-      {menuOpen ? (
-        <ul className="slash polvo-scroll" id={listId} role="listbox" aria-label="Commands">
-          {matches.map((c, i) => {
-            const state = commandState(c.id, commands);
-            return (
-              <li
-                key={c.id}
-                id={`${listId}-${c.id}`}
-                role="option"
-                aria-selected={i === activeIndex}
-                aria-disabled={!state.enabled}
-                className={`slash__item${i === activeIndex ? " is-active" : ""}${state.enabled ? "" : " is-off"}`}
-                // Keep the caret in the box: the tap picks, it does not move focus.
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => run(c)}
-                onMouseEnter={() => setActive(i)}
-              >
-                <span className="slash__name">{c.name}</span>
-                <span className="slash__text">
-                  <span className="slash__label">{c.label}</span>
-                  <span className="slash__desc">{state.why ?? c.description}</span>
-                </span>
+      <div ref={field} className={`composer__field${menuOpen ? " has-commands" : ""}`}>
+        {menuOpen ? (
+          <ul className="slash polvo-scroll" id={listId} role="listbox" aria-label="Commands">
+            {matches.map((c, i) => {
+              const state = commandState(c.id, commands);
+              return (
+                <li
+                  key={c.id}
+                  id={`${listId}-${c.id}`}
+                  role="option"
+                  aria-selected={i === activeIndex}
+                  aria-disabled={!state.enabled}
+                  className={`slash__item${i === activeIndex ? " is-active" : ""}${state.enabled ? "" : " is-off"}`}
+                  // Keep the caret in the box: the tap picks, it does not move focus.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => run(c)}
+                  onMouseEnter={() => setActive(i)}
+                >
+                  <span className="slash__name">{c.name}</span>
+                  <span className="slash__text">
+                    <span className="slash__label">{c.label}</span>
+                    <span className="slash__desc">{state.why ?? c.description}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        {pictures.length > 0 ? (
+          <ul className="composer__pictures" role="list" aria-label="Pictures to send">
+            {pictures.map((p) => (
+              <li key={p.key} className={`composer__picture is-${p.state}`}>
+                {p.url ? <img src={p.url} alt={p.name} /> : <span>{p.name}</span>}
+                {p.state === "uploading" ? <span className="chat-sr">Uploading {p.name}</span> : null}
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  className="composer__picture-remove"
+                  icon={<Icon icon={XIcon} size={14} />}
+                  aria-label={`Remove ${p.name}`}
+                  onClick={() => setPictures((now) => now.filter((x) => x.key !== p.key))}
+                />
               </li>
-            );
-          })}
-        </ul>
-      ) : null}
-      {pictures.length > 0 ? (
-        <ul className="composer__pictures" role="list" aria-label="Pictures to send">
-          {pictures.map((p) => (
-            <li key={p.key} className={`composer__picture is-${p.state}`}>
-              {p.url ? <img src={p.url} alt={p.name} /> : <span>{p.name}</span>}
-              {p.state === "uploading" ? <span className="chat-sr">Uploading {p.name}</span> : null}
-              <IconButton
-                size="sm"
-                variant="secondary"
-                className="composer__picture-remove"
-                icon={<Icon icon={XIcon} size={14} />}
-                aria-label={`Remove ${p.name}`}
-                onClick={() => setPictures((now) => now.filter((x) => x.key !== p.key))}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <div className="composer__row">
+            ))}
+          </ul>
+        ) : null}
         <Menu
           aria-label="Attach and commands"
           placement="top-start"
@@ -299,6 +682,7 @@ export function Composer({
             <IconButton
               {...p}
               type="button"
+              className="composer__control composer__plus"
               icon={<Icon icon={PlusIcon} />}
               aria-label="Attach and commands"
             />
@@ -329,9 +713,9 @@ export function Composer({
         </Menu>
         <Textarea
           ref={box}
-          className="composer__box polvo-scroll"
+          className="composer__box"
           aria-label="Message"
-          placeholder={`Message ${agentName}`}
+          placeholder={composerPlaceholder(state)}
           autosize
           rows={1}
           value={text}
@@ -344,36 +728,80 @@ export function Composer({
           onKeyDown={onKeyDown}
           onPaste={onPaste}
         />
-        {running ? (
+        <div className="composer__actions">
+          {/* Sky while it records: work in motion, as Send is. Not flame (nothing failed, and
+              Cancel takes it back) and not lime (it is not waiting on the owner to decide). */}
           <IconButton
             type="button"
-            className="composer__stop"
-            icon={<Icon icon={StopIcon} weight="fill" />}
-            aria-label="Stop"
-            onClick={onStop}
+            className="composer__control composer__mic"
+            variant={mic === "recording" ? "sky" : "ghost"}
+            icon={<Icon icon={MicrophoneIcon} weight={mic === "recording" ? "fill" : undefined} />}
+            aria-label="Voice input"
+            aria-pressed={mic === "recording"}
+            {...(voice.busy && mic === "idle"
+              ? { "aria-disabled": true, title: voice.busy }
+              : {})}
+            loading={mic === "starting" || mic === "writing"}
+            onClick={pressMic}
           />
-        ) : null}
-        {/* Send is sky: it starts a conversation, it does not give consent. */}
-        <IconButton
-          type="submit"
-          className="composer__send"
-          variant="sky"
-          icon={<Icon icon={PaperPlaneRightIcon} weight="fill" />}
-          aria-label="Send"
-          disabled={!!locked || (!canSend && !parseCommand(text))}
-        />
+          {/* One button in the last place. Send is sky: it starts a conversation, it does not
+              give consent. With a run going and nothing to send it is Stop: flame, an outline of
+              the same size, quiet until pressed. It is the same element either way, so the swap
+              takes focus from nowhere, and it happens once, when the box fills or empties. */}
+          {stops ? (
+            <IconButton
+              key="primary"
+              type="button"
+              className="composer__control composer__stop"
+              variant="danger"
+              icon={<Icon icon={StopIcon} weight="fill" />}
+              aria-label="Stop"
+              onClick={() => {
+                if (clock() - sentAt.current >= STOP_GUARD_MS) onStop();
+              }}
+            />
+          ) : (
+            <IconButton
+              key="primary"
+              type="submit"
+              className="composer__control composer__send"
+              variant="sky"
+              icon={<Icon icon={PaperPlaneRightIcon} weight="fill" />}
+              aria-label="Send"
+              disabled={!!locked || (!canSend && !parseCommand(text))}
+              // With words in the box the placeholder is out of sight: the button says why too.
+              title={locked?.reason}
+            />
+          )}
+        </div>
       </div>
-      {locked ? (
-        <p className="composer__hint" role="status">
-          {locked}
-        </p>
-      ) : newHint ? (
-        <p className="composer__hint" role="status" data-testid="new-hint">
-          {NEW_HINT}
-        </p>
-      ) : running ? (
-        <p className="composer__hint">
-          {agentName} is working. What you send now waits its turn.
+      {/* A placeholder is not read out when it changes: this says the status aloud. */}
+      <span className="chat-sr" role="status" data-testid="composer-status">
+        {mic === "recording"
+          ? "Recording. Press Voice input again to add the words to your message."
+          : status?.announced
+            ? status.words
+            : ""}
+      </span>
+      {mic === "recording" ? (
+        <div className="composer__recording" data-testid="recording">
+          <span className="composer__recording-dot" aria-hidden="true" />
+          <span className="composer__recording-label">Listening</span>
+          <span className="composer__recording-time" aria-hidden="true">
+            {elapsedLabel(elapsed)}
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => void finishMic()}>
+            Add to message
+          </Button>
+          <Button size="sm" variant="ghost" onClick={cancelMic}>
+            Cancel
+          </Button>
+        </div>
+      ) : null}
+      {held !== null ? (
+        <p className="composer__hint composer__held" role="status" data-testid="writing-up">
+          {held ? <span className="composer__held-text">{held}</span> : null}
+          <span>Writing up the call…</span>
         </p>
       ) : null}
       <FilePicker

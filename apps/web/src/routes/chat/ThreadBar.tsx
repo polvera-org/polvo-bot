@@ -1,5 +1,4 @@
 import { CaretLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
-import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { Button, Icon, StatusPill, TypingDots, type StatusTone as PillTone } from "@polvo/ui";
 
 import type { StatusTone } from "./ThreadScreen";
@@ -63,37 +62,6 @@ export function PhoneSubLine({
       {status?.tone === "working" ? <TypingDots label="" /> : null}
       {status ? <span className="thread-sub__status">{status.words}</span> : null}
     </span>
-  );
-}
-
-/** Where the agent starts, and how many more folders it can use. Opens "Works in". Desktop only. */
-export function FolderButton({
-  name,
-  extra,
-  onClick,
-}: {
-  name: string;
-  extra: readonly { name: string }[];
-  onClick: () => void;
-}) {
-  const more = extra.length > 0 ? ` +${extra.length}` : "";
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="on-band thread-folder"
-      leadingIcon={<Icon icon={FolderIcon} size={16} />}
-      aria-label={`Works in ${name}${more}`}
-      title={
-        extra.length > 0
-          ? `Starts in ${name}. Can also use ${extra.map((f) => f.name).join(", ")}.`
-          : `Starts in ${name}.`
-      }
-      onClick={onClick}
-    >
-      {name}
-      {more}
-    </Button>
   );
 }
 

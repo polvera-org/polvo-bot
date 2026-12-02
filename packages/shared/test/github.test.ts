@@ -5,6 +5,9 @@ import {
   applyGithubRepoPatch,
   githubAutomationParams,
   githubConnectInput,
+  GITHUB_DEFAULT_CAPS,
+  GITHUB_MAX_CAPS,
+  githubConnectionSchema,
   githubEscalateNodeConfig,
   githubFindingsSchema,
   githubFixBranch,
@@ -134,7 +137,7 @@ describe("github repo switches", () => {
     expect(githubRepoPatch.safeParse({ fixMode: "everything" }).success).toBe(false);
   });
 
-  it("answerers: logins in the patch, ids in the settings, and empty means anyone", () => {
+  it("answerers: logins in the patch, ids in the settings, and empty by default", () => {
     expect(githubRepoPatch.safeParse({ answerers: [] }).success).toBe(true);
     expect(githubRepoPatch.safeParse({ answerers: ["nicolas", "polvera-bot"] }).success).toBe(true);
     expect(githubRepoPatch.safeParse({ answerers: ["not a login"] }).success).toBe(false);
@@ -215,6 +218,27 @@ describe("github nodes", () => {
     expect(githubEscalateNodeConfig.safeParse({ reviewId: ID, extra: 1 }).success).toBe(false);
   });
 
+  it("pull requests from forks: skipped unless the trigger says review, under a cap of their own (#116)", () => {
+    // A trigger saved before the setting existed has no `forks`: it reads as skip.
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b" }).forks).toBe("skip");
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b", events: ["opened", "answered"], answerers: [] }).forks).toBe("skip");
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b", forks: "review" }).forks).toBe("review");
+    expect(githubPullRequestTriggerConfig.safeParse({ repo: "a/b", forks: "fix" }).success).toBe(false);
+    const base = { repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" };
+    expect(GITHUB_DEFAULT_CAPS.forkReviewsPerDay).toBe(3);
+    expect(githubReviewNodeConfig.parse(base)).toMatchObject({ reviewsPerDay: 20, forkReviewsPerDay: 3 });
+    expect(githubReviewNodeConfig.parse({ ...base, forkReviewsPerDay: 0 }).forkReviewsPerDay).toBe(0);
+    expect(githubReviewNodeConfig.safeParse({ ...base, forkReviewsPerDay: GITHUB_MAX_CAPS.forkReviewsPerDay + 1 }).success).toBe(false);
+  });
+
+  it("the review step takes \"Who may answer\" by id; a step saved without it reads none (#116)", () => {
+    const base = { repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" };
+    expect(githubReviewNodeConfig.parse(base).answerers).toEqual([]);
+    expect(githubReviewNodeConfig.parse({ ...base, answerers: [{ id: 7, login: "owner" }] }).answerers).toEqual([{ id: 7, login: "owner" }]);
+    // A login alone is not an account: the settings resolve it to an id before it is saved.
+    expect(githubReviewNodeConfig.safeParse({ ...base, answerers: ["owner"] }).success).toBe(false);
+  });
+
   it("the size limit is off unless a number is stored, and a stored number round-trips", () => {
     const base = { repo: "a/b", prNumber: 1, headSha: SHA, agentId: "x" };
     expect(githubReviewNodeConfig.parse(base).maxDiffLines).toBeUndefined();
@@ -284,6 +308,8 @@ describe("github nodes", () => {
     expect(githubPullRequestPayload.safeParse({ ...p, event: "merged" }).success).toBe(false);
     // CI on the head finished red (github-loop §3.2): same shape as a head event.
     expect(githubPullRequestPayload.safeParse({ ...p, event: "ci_failed" }).success).toBe(true);
+    // CI ran on a head whose fix waited for it: the review to fix rides along.
+    expect(githubPullRequestPayload.safeParse({ ...p, event: "ci_resumed", reviewId: ID }).success).toBe(true);
     const answered = { ...p, event: "answered", questionIds: [ID] };
     expect(githubPullRequestPayload.safeParse(answered).success).toBe(true);
     expect(githubPullRequestPayload.safeParse({ ...answered, questionIds: ["x"] }).success).toBe(false);
@@ -298,6 +324,8 @@ describe("github runs", () => {
     expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "needs_human" })).success).toBe(false);
     expect(githubRunSchema.safeParse(run({ state: "posted", reason: "duplicate" })).success).toBe(false);
     expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "rounds_used" })).success).toBe(true);
+    expect(githubRunSchema.safeParse(run({ state: "skipped", reason: "ci_not_run" })).success).toBe(true);
+    expect(githubRunSchema.safeParse(run({ state: "failed", reason: "ci_not_run" })).success).toBe(false);
     for (const reason of ["checks_baseline_red", "attempts_used"] as const) {
       expect(githubRunSchema.safeParse(run({ kind: "fix", state: "escalated", reason })).success).toBe(true);
       expect(githubRunSchema.safeParse(run({ kind: "fix", state: "failed", reason })).success).toBe(false);
@@ -417,5 +445,36 @@ describe("a github queue entry to review again", () => {
     expect(queueEntrySchema.parse({ ...plain, actions: ["open"] }).retry).toBeUndefined();
     expect(queueEntrySchema.safeParse({ ...entry, retry: { owner: "acme", repo: "app", number: 0 } }).success).toBe(false);
     expect(queueEntrySchema.safeParse({ ...entry, retry: { owner: "", repo: "app", number: 4 } }).success).toBe(false);
+  });
+});
+
+describe("github connection: what the review loop lacks", () => {
+  const dto = {
+    status: "ok",
+    message: "Connected as polvo-bot. The token never expires.",
+    login: "polvo-bot",
+    userId: 42,
+    avatarUrl: null,
+    tokenKind: "fine_grained",
+    scopes: [{ permission: "actions", access: "none" }],
+    missing: [],
+    loopMissing: [{ permission: "actions", access: "read" }],
+    expiresAt: null,
+    tokenPageUrl: "https://github.com/settings/personal-access-tokens/new",
+    checkedAt: null,
+  };
+
+  it("is carried beside a working status, apart from what automations miss", () => {
+    const parsed = githubConnectionSchema.parse(dto);
+    expect(parsed.status).toBe("ok");
+    expect(parsed.missing).toEqual([]);
+    expect(parsed.loopMissing).toEqual([{ permission: "actions", access: "read" }]);
+    expect(githubConnectionSchema.parse({ ...dto, loopMissing: [] }).loopMissing).toEqual([]);
+  });
+
+  it("is always sent, and names only permissions the plugin knows", () => {
+    const { loopMissing: _gone, ...without } = dto;
+    expect(githubConnectionSchema.safeParse(without).success).toBe(false);
+    expect(githubConnectionSchema.safeParse({ ...dto, loopMissing: [{ permission: "checks", access: "read" }] }).success).toBe(false);
   });
 });

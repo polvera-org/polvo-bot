@@ -5,7 +5,7 @@ landing page's hero and the first-run guide. Only polvera wears the hat and glas
 `AgentAvatar`.
 
 The character is the brand's own engine (`vendor/polvera.js`, a verbatim copy of
-`polvera-org/company-in-a-box` `packages/engine/polvera.js`; see `vendor/polvera.d.ts` for the
+a private polvera-org repository's `packages/engine/polvera.js`; see `vendor/polvera.d.ts` for the
 commit and hash; change it at the source and copy it again). It draws on a transparent canvas,
 so it reads as printed on the page: flat ink, no box, no shadow. The engine is loaded with a
 dynamic import after first paint; until then, and wherever there is no 2D canvas (jsdom, old

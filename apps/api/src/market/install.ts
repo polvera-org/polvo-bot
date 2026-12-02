@@ -96,15 +96,18 @@ export async function removeRecord(c: MarketCtx, space: SpaceRef, kind: "agent" 
     await c.deps.automations.remove(space, id, by);
     return;
   }
-  await inAgentsTx(space, async (tx) => {
+  const deleted = await inAgentsTx(space, async (tx) => {
     if (kind === "skill") {
       await tx.deleteSkill(id);
-      return;
+      return false;
     }
-    await tx.deleteAgent(id);
+    const gone = await tx.deleteAgent(id);
     // Archived with it, every chat: they stay readable (and take no new messages).
     await tx.archiveAgentThreads(id);
+    return gone !== null;
   });
+  // After the row: a plugin that keeps something per agent (the Voice calls plugin) drops it.
+  if (deleted) c.deps.kernel.events.emit("agent.deleted", { spaceId: space.id, agentId: id });
 }
 
 /**

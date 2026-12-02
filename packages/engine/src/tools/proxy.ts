@@ -185,6 +185,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       origin: "app",
       summary: title ?? name,
       input,
+      kind: "app",
     });
     let outcome: ToolOutcome;
     try {
@@ -259,6 +260,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       origin: "app",
       summary: parsed.success ? (tool.summarize?.(parsed.data) ?? tool.name) : tool.name,
       input,
+      kind: "app",
     });
     const finish = (ok: boolean, text: string, error?: string): ToolReply => {
       scope.log.append({
@@ -272,7 +274,8 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       return { text, isError: !ok };
     };
     if (!parsed.success) {
-      const message = `Invalid input: ${clip(parsed.error.message, 600)}`;
+      // The message can quote the input: redacted whole, then cut.
+      const message = `Invalid input: ${clip(redactor.redact(parsed.error.message), 600)}`;
       return finish(false, errorReply(message).text, message);
     }
     try {

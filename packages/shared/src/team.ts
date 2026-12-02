@@ -64,7 +64,7 @@ export const teamSuggestionSchema = z.object({
     z.object({
       fromAgentId: z.uuid(),
       toAgentId: z.uuid(),
-      /** One sentence from the catalog: "Juno asks Scout to find facts before planning." */
+      /** One sentence from the catalog: "The main agent asks the researcher to look something up or check a fact." */
       why: z.string(),
     }),
   ),

@@ -1,0 +1,116 @@
+slug: tool-call-rows
+name: Tool calls shown in the conversation, readable
+summary: >
+  Show what the agent is doing as clean rows in the conversation instead of behind the activity
+  line: an icon per kind of work, the real command for a terminal call, a diff for an edit. Fix
+  the empty "{}" input and the duplicate "Ran a command" row that ACP runs show today.
+created: "2026-11-30"
+# Owner decisions (2026-11-30): finished turns keep their rows visible as one-liners, details on
+# tap; a terminal row shows friendly words, the real command in its details; the last few KB of a
+# command's output is kept, redacted; a helper's run uses the same rows.
+# Mockup approved (2026-12-01): the command is laid out one statement per line (Copy gives the exact
+# text); four or more finished calls in a row fold into one line; diffs scroll sideways on a phone.
+# Output is kept for terminal calls only, 4 KB.
+steps:
+  - id: design-data
+    status: done
+    phase: plan
+    agent: iza
+    title: Decide what a tool row carries and how it reaches the web app
+    artifacts:
+      - docs/plans/tool-call-rows.design.md
+    notes: >
+      Root cause to design around: packages/acp/src/events.ts emits tool.started on the first
+      tool_call, when rawInput is still empty; later tool_call_update frames (rawInput, title,
+      diff content) are merged into the view but never emitted, and tool.finished carries no input.
+      Decide: late input (new event or fields on tool.finished), a step kind (terminal, edit, read,
+      search, web, skill, app tool, other) set once on the server instead of name-matching in
+      apps/web/src/routes/chat/steps.ts, diff payload (path, old/new text) with a size cap, whether
+      command output is kept and how it is capped and redacted, replay of old runs, parity for the
+      cli transport (packages/plugins/claude/src/stream.ts), codex and antigravity. Freeze the
+      contract in packages/kernel/src/points/run-events.ts and packages/shared/src/run-events.ts.
+  - id: design-visual
+    status: done
+    phase: plan
+    agent: pixel
+    title: HTML mockup of the tool rows, light and dark, desktop and phone
+    artifacts:
+      - a temporary directory outside the repository (HTML review page)
+    notes: >
+      Rows in the conversation, in order with the agent's words, never under a dropdown. Phosphor
+      icons per kind (already a dependency). Reference: another project's apps/web/src/components/chat
+      (ToolTimeline, toolPresenters, toolRenderers, styles/tool-timeline.css), but more minimal.
+      States: running, done, failed, waiting for the owner. Cases: a long one-line command, a
+      15-minute wait loop, a multi-file edit as a diff, read, search, web, skill, an app tool, ten
+      calls in a row, a helper's run. Only @polvo/ui components and tokens. Today's look:
+      apps/web/src/routes/chat/Activity.tsx, work.css, DESIGN.md lines 120-125 and 163.
+  - id: owner-review
+    status: done
+    phase: plan
+    agent: ori
+    title: Owner approves the mockup and the open questions
+    depends_on: [design-data, design-visual]
+  - id: impl-contract
+    status: done
+    phase: implement
+    agent: ayan
+    title: The shared contract (tool.updated, kind, diff and output fields) and its contract tests
+    depends_on: [owner-review]
+    artifacts:
+      - packages/kernel/src/points/harness.ts
+      - packages/kernel/src/points/run-events.ts
+      - packages/shared/src/run-events.ts
+    notes: Section 2.1-2.2 of docs/plans/tool-call-rows.design.md. After it the two slices share no file.
+  - id: impl-events
+    status: done
+    phase: implement
+    agent: ayan
+    title: Tool events carry the command, the kind and the diff (ACP and cli transports)
+    depends_on: [impl-contract]
+    artifacts:
+      - packages/acp/src/events.ts
+      - packages/plugins/claude/src/stream.ts
+      - packages/plugins/claude/src/step-kind.ts
+      - packages/engine/src/events/log.ts
+      - packages/engine/src/events/tool-payload.ts
+      - packages/engine/src/runs/stream.ts
+      - packages/engine/src/tools/permission.ts
+    notes: Exact file list in section 4 of the design document.
+  - id: impl-web-model
+    status: done
+    phase: implement
+    agent: ayan
+    title: The web run view reads the new fields and folds the duplicate "allowed" row into its step
+    depends_on: [impl-contract]
+    artifacts:
+      - apps/web/src/routes/chat/run.ts
+      - apps/web/src/routes/chat/steps.ts
+    notes: Own worktree; builds against the frozen contract, not against impl-events' code.
+  - id: impl-web-ui
+    status: done
+    phase: implement
+    agent: ayan
+    title: Tool rows in the conversation with a renderer per kind (terminal, diff, plain)
+    depends_on: [impl-web-model]
+    artifacts:
+      - apps/web/src/routes/chat/Activity.tsx
+      - apps/web/src/routes/chat/work.css
+      - packages/ui/src/components
+  - id: verify
+    status: done
+    phase: verify
+    agent: vero
+    title: Review, checks on the check box, and a live run seen in light, dark and phone width
+    depends_on: [impl-events, impl-web-ui]
+    artifacts:
+      - docs/reviews/tool-call-rows.md
+  - id: document
+    status: done
+    phase: document
+    agent: mila
+    title: Update the chat design doc, the architecture note and the changelog
+    depends_on: [verify]
+    artifacts:
+      - apps/web/src/routes/chat/DESIGN.md
+      - docs/architecture.md
+      - CHANGELOG.md

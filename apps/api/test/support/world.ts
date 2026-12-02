@@ -28,10 +28,12 @@ import {
   createEngine,
   createSecretRedactor,
   isSensitivePath,
+  isolationProof,
 } from "@polvo/engine";
 import type { CredentialStore, Engine } from "@polvo/engine";
 import { Budget, DEFAULT_RUN_LIMITS, createKernel, defineTool, definePlugin } from "@polvo/kernel";
 import type { Kernel, PluginStateStore, SpaceRef } from "@polvo/kernel";
+import { createLocalLauncher } from "@polvo/kernel/harness";
 import { createFakeHarness, createMemoryLogger } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import { pagesHost } from "@polvo/pages";
@@ -275,18 +277,23 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
   ]);
 
   const budget = createBudgetService();
+  const engineConfig = {
+    ...DEFAULT_ENGINE_CONFIG,
+    dataDir,
+    isolation: "none" as const,
+    mcpPort: 0,
+    coalesceMs: 5,
+    checkpointEveryMs: 100,
+    shutdownWaitMs: 3000,
+    approvalSweepMs: 60_000,
+    limits: { ...DEFAULT_RUN_LIMITS, killGraceMs: 300 },
+  };
+  // As compose proves its launcher, with no self-test: never proven, POLVO_ISOLATION=none's reason.
+  const launcher = createLocalLauncher();
+  launcher.prove(() => isolationProof(engineConfig, null));
   const engine = createEngine({
-    config: {
-      ...DEFAULT_ENGINE_CONFIG,
-      dataDir,
-      isolation: "none",
-      mcpPort: 0,
-      coalesceMs: 5,
-      checkpointEveryMs: 100,
-      shutdownWaitMs: 3000,
-      approvalSweepMs: 60_000,
-      limits: { ...DEFAULT_RUN_LIMITS, killGraceMs: 300 },
-    },
+    config: engineConfig,
+    launcher,
     log: klog,
     registry: (id) => kernel.registry(id),
     events: kernel.events,

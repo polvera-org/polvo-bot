@@ -139,6 +139,8 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
           break;
         }
         case "tool": {
+          // An update repeats what its call already said, mostly: counting it would count twice.
+          if (ev.phase === "update") break;
           let chars = ev.summary.length;
           if (ev.input !== undefined) {
             try {

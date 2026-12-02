@@ -44,6 +44,17 @@
   .polvo-status--done {
     color: var(--polvo-text);
   }
+  /* xs: inside a dense row (a tool call's line), 12px words and mark, a slimmer pill */
+  .polvo-status--xs {
+    gap: 4px;
+    font-size: var(--polvo-text-xs);
+  }
+  .polvo-status--xs.polvo-status--needs {
+    padding: 1px 8px;
+  }
+  .polvo-status--xs.polvo-status--needs:has(> svg) {
+    padding-left: 6px;
+  }
   .polvo-status--quiet {
     font-weight: var(--polvo-weight-medium);
     color: var(--polvo-text-muted);

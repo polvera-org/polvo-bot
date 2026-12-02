@@ -9,8 +9,9 @@
 # secrets.
 #
 # Volume mode (--volume) is for an install whose data is a named volume, which tar on the host
-# cannot read (design 5.2). It runs as you, not root, on macOS (bash 3.2) or Linux, and writes ONE
-# file, mode 0600, an uncompressed tar of:
+# cannot read (design 5.2), or a host folder bound at the same path (compose.sandcrab.yaml), which
+# needs root to read: POLVO_DATA_VOLUME is then that folder's absolute path. It runs as you, not
+# root, on macOS (bash 3.2) or Linux, and writes ONE file, mode 0600, an uncompressed tar of:
 #   manifest        format, time, version, volume, database (postgres or sqlite), whether secrets
 #                   are in, the master key's fingerprint (16 hex of a sha256 of it: tells a restore
 #                   whether its key matches)
@@ -39,7 +40,8 @@
 # credential anywhere in their HOME or a checkout, and those files are in it. Treat every backup
 # as sensitive, and keep polvo.env elsewhere. With --include-secrets the sign-in files are kept,
 # so a restore elsewhere needs no new sign-in.
-# It reads POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR (polvo.env), POLVO_DATA_VOLUME, POLVO_PG_IMAGE,
+# It reads POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR (polvo.env), POLVO_DATA_VOLUME (a volume's name, or
+# /var/lib/polvo with compose.sandcrab.yaml beside compose.yaml), POLVO_PG_IMAGE,
 # POLVO_DOCKER_BIN (docker or podman), POLVO_COMPOSE_BIN ("docker compose" or docker-compose),
 # POLVO_VERSION_LABEL and POLVO_COMPOSE_PROJECT, all set by `polvo backup`, and the runtime from
 # DOCKER_CONTEXT/DOCKER_HOST.
@@ -92,6 +94,15 @@ master_key_fingerprint() {
 # `.cargo` only what cargo downloads and builds: its config and credentials.toml (a sign-in file,
 # kept with --include-secrets) stay.
 TOOL_HOMES=".local .cargo/bin .cargo/registry .cargo/git go tool-cache"
+# data_mount <volume name or absolute folder> [ro]: the `docker run` arguments, one per line, that
+# mount the data at /var/lib/polvo. A folder (the same-path layout) is mounted with --mount, which
+# fails when it is missing instead of making an empty one.
+data_mount() {
+  case $1 in
+    /*) printf '%s\n' --mount "type=bind,source=$1,target=/var/lib/polvo${2:+,readonly}" ;;
+    *) printf '%s\n' -v "$1:/var/lib/polvo${2:+:ro}" ;;
+  esac
+}
 tool_home_excludes() {
   local p
   for p in $TOOL_HOMES; do printf -- '--exclude=./agent-home/*/%s\n' "$p"; done
@@ -109,11 +120,13 @@ BACKUP_WORK=""
 # docker|volume|image|folder of the SQLite copy in the volume while it exists; removed on exit.
 BACKUP_COPY=""
 remove_copy() {
-  local d v i f
+  local d v i f m
+  local -a mnt=()
   [[ -n $BACKUP_COPY ]] || return 0
   IFS='|' read -r d v i f <<<"$BACKUP_COPY"
   BACKUP_COPY=""
-  "$d" run --rm --network none --entrypoint rm -v "$v:/var/lib/polvo" "$i" -rf -- "$f" ||
+  while IFS= read -r m; do mnt+=("$m"); done < <(data_mount "$v")
+  "$d" run --rm --network none --entrypoint rm "${mnt[@]}" "$i" -rf -- "$f" ||
     warn "could not remove the database copy $f from the volume $v (it is in tmp/, never archived)"
 }
 # workspace_cli <command> [args]: the in-container polvo command, as the API's user: through the
@@ -130,8 +143,9 @@ volume_backup() {
   local vol=${POLVO_DATA_VOLUME:-polvo_data} img=${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
   local docker=${POLVO_DOCKER_BIN:-docker} file=$out work rc members secrets_in=no fp p root
   local sign_ins=left-out
-  local -a vcompose excl=()
+  local -a vcompose excl=() ro=()
   while IFS= read -r p; do excl+=("$p"); done < <(tool_home_excludes)
+  while IFS= read -r p; do ro+=("$p"); done < <(data_mount "$vol" ro)
   read -r -a vcompose <<<"${POLVO_COMPOSE_BIN:-docker compose}"
   [[ -n $file ]] || die "--volume needs --out <file>"
   [[ -r $compose_file ]] || die "POLVO_COMPOSE_FILE must name the install's compose.yaml (run it as: polvo backup)"
@@ -147,6 +161,12 @@ volume_backup() {
     database=postgres
     db_member=db.dump
     [[ -f $(dirname "$compose_file")/compose.postgres.yaml ]] && vfiles+=(-f "$(dirname "$compose_file")/compose.postgres.yaml")
+  fi
+  # A folder, not a volume: the same-path layout, whose binds are in compose.sandcrab.yaml (a
+  # one-off `compose run` must see the same data as the stack).
+  if [[ $vol == /* ]]; then
+    [[ -f $(dirname "$compose_file")/compose.sandcrab.yaml ]] || die "POLVO_DATA_VOLUME is the folder $vol, but compose.sandcrab.yaml is not beside $compose_file"
+    vfiles+=(-f "$(dirname "$compose_file")/compose.sandcrab.yaml")
   fi
   vc() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" "${vfiles[@]}" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
 
@@ -174,7 +194,7 @@ volume_backup() {
     BACKUP_COPY="$docker|$vol|$img|$copy_dir"
     log "copying the SQLite database"
     workspace_cli db-backup "$copy_dir" || die "polvo db-backup failed; kept nothing"
-    "$docker" run --rm --network none --entrypoint tar -v "$vol:/var/lib/polvo:ro" "$img" \
+    "$docker" run --rm --network none --entrypoint tar "${ro[@]}" "$img" \
       --create --file - -C "$copy_dir" . >"$work/sqlite.tar" || die "reading the database copy out of the volume failed; kept nothing"
     [[ -s $work/sqlite.tar ]] || die "the database copy is empty; kept nothing"
     remove_copy
@@ -182,11 +202,12 @@ volume_backup() {
 
   log "archiving the volume $vol"
   rc=0
-  "$docker" run --rm --network none --entrypoint tar -v "$vol:/var/lib/polvo:ro" "$img" \
+  "$docker" run --rm --network none --entrypoint tar "${ro[@]}" "$img" \
     --create --gzip --file - \
     --numeric-owner --acls --xattrs \
     --exclude=./runs \
     --exclude=./tmp \
+    --exclude='./db-restore-copy.*' \
     --exclude=./db \
     --exclude='./db.before-restore-*' \
     ${excl[@]+"${excl[@]}"} \

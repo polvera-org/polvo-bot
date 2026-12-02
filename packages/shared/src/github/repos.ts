@@ -37,7 +37,10 @@ export const githubRepoSettingsSchema = z.object({
   fixesPerDay: z.number().int().min(0).max(GITHUB_MAX_CAPS.fixesPerDay),
   /** Checks for fix PRs. Empty: the fix PR says none ran. */
   checks: z.array(githubCheckCommand).max(5),
-  /** Who may answer the bot's questions. Empty: anyone who can resolve the thread. */
+  /**
+   * Who may answer the bot's questions. Empty: the repository's owners, members and collaborators
+   * (GitHub's `author_association`); nobody else's comment is read.
+   */
   answerers: answerersField,
   /**
    * Where a green fix of "Review and fix issues" goes. `same_repo`: onto the branch of any pull

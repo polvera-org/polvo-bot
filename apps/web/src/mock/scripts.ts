@@ -6,6 +6,9 @@ import type {
   RunEvent,
   RunEventBody,
   RunState,
+  StepKind,
+  ToolDiff,
+  ToolOutput,
 } from "@polvo/shared";
 
 import type { Step } from "./player";
@@ -23,8 +26,13 @@ import type { Step } from "./player";
  * - `page`: builds a page that can be previewed and published.
  * - `delegation`: hands part of the work to another agent. Needs someone to ask.
  * - `budget`: stops at the spending limit. `failure`: stops on an error.
+ * - `restart`: the app restarts mid-command (a deploy): the engine's restart notice, the open
+ *   step closed, the run ended with reason `shutdown`.
  * - `compact`: the conversation is tidied up half way and carries on.
  * - `image`: answers with a picture.
+ * - `computer`: works without asking; an allowed command is a step.
+ * - `tools`: calls as a harness over ACP reports them: a kind on each, a command that arrives after
+ *   its call started, an allowed command named by its call, diffs, output and exit codes.
  *
  * Pacing: text in 30-60ms chunks, tools 400-1200ms, from a seeded generator so a given run id
  * always plays the same.
@@ -40,9 +48,11 @@ export const SCRIPT_KINDS = [
   "delegation",
   "budget",
   "failure",
+  "restart",
   "compact",
   "image",
   "computer",
+  "tools",
 ] as const;
 export type ScriptKind = (typeof SCRIPT_KINDS)[number];
 
@@ -51,10 +61,12 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
   { kind: "expire", words: ["expire", "expires", "timeout"] },
   { kind: "budget", words: ["budget", "expensive", "limit"] },
   { kind: "failure", words: ["fail", "crash", "break"] },
+  { kind: "restart", words: ["restart", "reboot"] },
   { kind: "compact", words: ["compact", "tidy", "summarise", "summarize"] },
   { kind: "page", words: ["page", "site", "website", "landing"] },
   { kind: "long", words: ["long", "essay", "explain", "detail"] },
   { kind: "steps", words: ["steps", "investigate", "audit", "thorough"] },
+  { kind: "tools", words: ["tools", "terminal"] },
   { kind: "image", words: ["image", "picture", "sketch", "chart", "draw"] },
   { kind: "computer", words: ["computer", "unattended", "shell"] },
   { kind: "approval", words: ["approve", "install", "deploy", "push", "run"] },
@@ -140,6 +152,16 @@ interface ToolOpts {
   /** Set to fail the call with this message. */
   error?: string;
   origin?: "harness" | "app";
+  /** What kind of work it is, as the server says it. Absent: a run stored before kinds. */
+  kind?: StepKind;
+  /** The program's own line at start; `summary` comes later, with the input (`late`). */
+  title?: string;
+  /** The input arrives after the call started, in a `tool.updated`, as over ACP. */
+  late?: boolean;
+  /** The host allowed the call without asking: this notice, naming the call, after its start. */
+  allowed?: string;
+  diff?: ToolDiff[];
+  output?: ToolOutput;
 }
 
 interface FinishOpts {
@@ -200,19 +222,42 @@ class Builder {
   tool(name: string, summary: string, o: ToolOpts = {}, into: Step[] = this.steps): void {
     const toolCallId = this.id();
     const started = this.between(150, 350);
+    const said = o.late ? {} : o.input !== undefined ? { input: o.input } : {};
     this.push(
       {
         type: "tool.started",
         toolCallId,
         name,
         origin: o.origin ?? "harness",
-        summary,
-        ...(o.input !== undefined ? { input: o.input } : {}),
+        summary: o.late ? (o.title ?? name) : summary,
+        ...said,
+        ...(o.kind ? { kind: o.kind } : {}),
+        ...(o.diff ? { diff: o.diff } : {}),
       },
       started,
       into,
     );
     let total = 0;
+    if (o.late) {
+      const d = this.between(100, 300);
+      total += d;
+      this.push(
+        {
+          type: "tool.updated",
+          toolCallId,
+          summary,
+          ...(o.input !== undefined ? { input: o.input } : {}),
+        },
+        d,
+        into,
+      );
+    }
+    if (o.allowed !== undefined)
+      this.push(
+        { type: "notice", code: "auto_approved", message: o.allowed, toolCallId },
+        40,
+        into,
+      );
     for (const message of o.progress ?? []) {
       const d = this.between(400, 900);
       total += d;
@@ -228,6 +273,7 @@ class Builder {
         ok: o.error === undefined,
         ...(o.result !== undefined ? { summary: o.result } : {}),
         ...(o.error !== undefined ? { error: o.error } : {}),
+        ...(o.output ? { output: o.output } : {}),
         durationMs: total,
       },
       d,
@@ -465,6 +511,8 @@ export function buildScript(input: ScriptInput): Script {
       const d = input.delegate;
       if (!d) return buildScript({ ...input, kind: "default" });
       const delegationId = input.id();
+      // "impossible" in the message: the helper fails (`helperFails`).
+      const fails = helperFails(input.prompt);
       b.text(`Good question. ${d.name} is better placed for the digging, so I'll ask them.`);
       b.push(
         {
@@ -477,16 +525,33 @@ export function buildScript(input: ScriptInput): Script {
         },
         b.between(300, 500),
       );
+      // Long enough for the helper's own run (`buildHelperScript`) to play its steps first.
       b.push(
-        {
-          type: "delegation.finished",
-          delegationId,
-          state: "succeeded",
-          summary: "Three sources found. Two agree; one is older and less reliable.",
-          costMicrousd: 11_100,
-        },
-        b.between(2600, 3400),
+        fails
+          ? {
+              type: "delegation.finished",
+              delegationId,
+              state: "failed",
+              summary: "Couldn't reach the publisher's site.",
+              costMicrousd: 4_200,
+            }
+          : {
+              type: "delegation.finished",
+              delegationId,
+              state: "succeeded",
+              summary: "Three sources found. Two agree; one is older and less reliable.",
+              costMicrousd: 11_100,
+            },
+        b.between(5600, 6400),
       );
+      if (fails) {
+        b.text(
+          `${d.name} couldn't reach the publisher's site, so I have no sources yet. Want me to ` +
+            "try another way?",
+        );
+        b.finish({ summary: `${d.name} couldn't finish.`, tokens: [6_100, 420] });
+        return { steps: b.steps };
+      }
       b.text(
         `${d.name} came back with three sources. Two of them agree, and the third is older, so ` +
           "I'd lean on the first two. Want me to turn this into an outline?",
@@ -685,6 +750,47 @@ export function buildScript(input: ScriptInput): Script {
       return { steps: b.steps };
     }
 
+    case "restart": {
+      // What the engine writes when the app stops during a run (`EngineRuns.shutdown`).
+      b.text("Let me run the tests first.");
+      const toolCallId = input.id();
+      b.push({
+        type: "tool.started",
+        toolCallId,
+        name: "Bash",
+        origin: "harness",
+        summary: "Running the tests",
+        input: { command: "pnpm test" },
+      });
+      b.push({ type: "tool.progress", toolCallId, message: "12 of 40 files" }, 700);
+      b.push(
+        {
+          type: "notice",
+          code: "restart",
+          message:
+            "The app restarted while this run was active. Files in the working folder are kept.",
+        },
+        900,
+      );
+      b.push(
+        {
+          type: "tool.finished",
+          toolCallId,
+          name: "Bash",
+          ok: false,
+          error: "The run ended before this call finished.",
+        },
+        20,
+      );
+      b.finish({
+        summary: "Let me run the tests first.",
+        state: "cancelled",
+        endReason: "shutdown",
+        tokens: [3_200, 60],
+      });
+      return { steps: b.steps };
+    }
+
     case "compact": {
       b.text("We have covered a lot here. Let me pull the threads together.");
       b.tool("read_file", "Reading back over our notes", {
@@ -773,6 +879,119 @@ export function buildScript(input: ScriptInput): Script {
       return { steps: b.steps };
     }
 
+    case "tools": {
+      // As Claude over ACP reports its calls: a title at start ("Terminal"), the input after.
+      const test = "pnpm --filter web test -- dates && pnpm --filter web typecheck";
+      b.text("I'll find the date code, fix it and run the checks.");
+      // Five calls with no words between them: the list folds into one line once it is over.
+      b.tool("Read", "Read package.json", {
+        kind: "read",
+        input: { file_path: "package.json" },
+        result: "58 lines",
+      });
+      b.tool("Glob", "Glob src/**/*.ts", {
+        kind: "search",
+        input: { pattern: "src/**/*.ts" },
+        result: "24 files",
+      });
+      b.tool("Read", "Read src/lib/dates.ts", {
+        kind: "read",
+        late: true,
+        title: "Read File",
+        input: { file_path: "src/lib/dates.ts" },
+        result: "38 lines",
+      });
+      b.tool("Grep", "grep formatDay", {
+        kind: "search",
+        input: { pattern: "formatDay", path: "src" },
+        result: "3 files",
+      });
+      b.tool("Edit", "Edit src/lib/dates.ts", {
+        kind: "edit",
+        input: { file_path: "src/lib/dates.ts" },
+        diff: [
+          {
+            path: "src/lib/dates.ts",
+            startLine: 10,
+            oldText: [
+              "",
+              "export function formatDay(iso: string): string {",
+              "  const d = new Date(iso);",
+              "  return d.toLocaleDateString();",
+              "}",
+            ].join("\n"),
+            newText: [
+              "",
+              "export function formatDay(iso: string): string {",
+              "  const d = new Date(iso);",
+              '  if (Number.isNaN(d.getTime())) return "";',
+              '  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });',
+              "}",
+            ].join("\n"),
+          },
+          { path: ".env.local", omitted: "sensitive" },
+        ],
+        result: "2 files",
+      });
+      b.text("Now the checks.");
+      b.tool("Terminal", `\`${test}\``, {
+        kind: "terminal",
+        late: true,
+        title: "Terminal",
+        input: { command: test, description: "Run the date tests and the typecheck" },
+        allowed: `Run a command: ${input.agentName} wants to run: ${test}`,
+        progress: ["Running 24 tests"],
+        result: "24 tests passed",
+        output: {
+          text: [
+            " ✓ test/dates.test.ts (6 tests) 14ms",
+            " ✓ test/footer.test.tsx (18 tests) 212ms",
+            "",
+            " Test Files  2 passed (2)",
+            "      Tests  24 passed (24)",
+            "",
+            "> web@ typecheck /work/apps/web",
+            "> tsc --noEmit",
+          ].join("\n"),
+          truncated: true,
+          exitCode: 0,
+        },
+      });
+      b.tool("Terminal", "`pnpm lint`", {
+        kind: "terminal",
+        late: true,
+        title: "Terminal",
+        input: { command: "pnpm lint" },
+        error: "Exited with code 1",
+        output: {
+          text: [
+            "src/footer.tsx",
+            "  8:10  error  'formatDate' is defined but never used  no-unused-vars",
+            "",
+            "✖ 1 problem (1 error, 0 warnings)",
+          ].join("\n"),
+          truncated: false,
+          exitCode: 1,
+        },
+      });
+      b.tool("WebFetch", "Fetch MDN toLocaleDateString", {
+        kind: "web",
+        input: {
+          url: "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toLocaleDateString",
+        },
+        result: "1 page",
+      });
+      b.text(
+        'Bad dates now show nothing instead of "Invalid Date", and the tests pass. Lint found one ' +
+          "thing to tidy, which I left for you to see.",
+      );
+      b.finish({
+        summary: "Fixed bad dates; the tests pass, lint has one finding.",
+        tokens: [9_800, 1_120],
+      });
+      return { steps: b.steps };
+    }
+
     case "default": {
       b.text(
         `Here's my take on "${ask}".\n\n` +
@@ -785,6 +1004,57 @@ export function buildScript(input: ScriptInput): Script {
       return { steps: b.steps };
     }
   }
+}
+
+/** A delegation whose helper fails: the message says "impossible". */
+export const helperFails = (prompt: string): boolean => /\bimpossible\b/i.test(prompt);
+
+/**
+ * A helper's run, handed a task by another agent: a few steps a second or so apart (so the row that
+ * stands for it shows its last action changing), then a short report. `fails`: its last step
+ * fails and the run ends failed.
+ */
+export function buildHelperScript(
+  input: Pick<ScriptInput, "seed" | "id" | "prompt"> & { fails?: boolean },
+): Step[] {
+  const b = new Builder(input.seed, input.id);
+  b.push({ type: "run.status", status: "running" }, 120);
+  b.tool("search", "Looking for sources", {
+    input: { query: quote(input.prompt) },
+    progress: ["Reading 9 results"],
+    result: "9 places",
+  });
+  b.tool("read_file", "Reading my list of sources", {
+    input: { path: "notes/sources.md" },
+    progress: ["Checking the dates"],
+    result: "86 lines",
+  });
+  if (input.fails) {
+    b.tool("web_fetch", "Reading the publisher's site", {
+      origin: "app",
+      input: { url: "https://example.com/sources" },
+      progress: ["Waiting for the site"],
+      error: "The site did not answer (tried twice).",
+    });
+    b.push({ type: "error", message: "The site did not answer." }, 120);
+    b.finish({
+      summary: "Couldn't reach the publisher's site.",
+      state: "failed",
+      endReason: "error",
+      error: "The site did not answer, so I could not check the sources.",
+      tokens: [3_100, 80],
+    });
+    return b.steps;
+  }
+  b.tool("web_fetch", "Comparing what they say", {
+    origin: "app",
+    input: { url: "https://example.com/sources" },
+    progress: ["Reading the first two", "Checking the third"],
+    result: "Two agree",
+  });
+  b.text("Three sources found. Two agree; one is older and less reliable.");
+  b.finish({ summary: "Three sources found. Two agree; one is older and less reliable." });
+  return b.steps;
 }
 
 /**

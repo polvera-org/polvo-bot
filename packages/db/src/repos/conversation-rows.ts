@@ -267,6 +267,14 @@ export interface Run {
   harnessCommand: string | null;
   origin: string | null;
   idempotencyKey: string | null;
+  /** The memory commit made after this run that changed its agent's folder; null when none. */
+  memorySha: string | null;
+  /** That folder, relative to the space's memory root (the agent's slug when the run ended). */
+  memoryDir: string | null;
+  /** Files of `memoryDir` the commit changed. */
+  memoryFiles: number | null;
+  /** The commit that undid this run's memory change, once the owner undid it. */
+  memoryUndoSha: string | null;
   startedAt: Date | null;
   finishedAt: Date | null;
   createdAt: Date;
@@ -305,6 +313,10 @@ export function runRow(r: Row, d: Dialect): Run {
     harnessCommand: strN(r.harness_command),
     origin: strN(r.origin),
     idempotencyKey: strN(r.idempotency_key),
+    memorySha: strN(r.memory_sha),
+    memoryDir: strN(r.memory_dir),
+    memoryFiles: numN(r.memory_files),
+    memoryUndoSha: strN(r.memory_undo_sha),
     startedAt: tsN.dec(r.started_at, d),
     finishedAt: tsN.dec(r.finished_at, d),
     createdAt: ts.dec(r.created_at, d),

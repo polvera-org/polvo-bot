@@ -29,6 +29,8 @@ engine ──RunRequest──▶ plugin (claude | codex | antigravity)
 - Everything above the transport line (`session.ts`, `events.ts`, `bridge.ts`, `profile.ts`) sees
   no pid, no file system and no child process. Only `local.ts` touches `node:fs` and the kernel
   launcher. Sandcrab later supplies its own `HarnessTransport` and its own version of `local.ts`.
+  (Status, 2026-11-26: not needed. A Sandcrab launcher sits behind the kernel launcher that
+  `local.ts` already calls; see `sandcrab-adoption.design.md`, G26.)
 - One process per run, as today. A run is one `session/prompt`. The process is ended after the
   result; the next turn starts a new process and resumes by session id.
 
@@ -528,6 +530,8 @@ never in `prepared.argv`, never in env, never in a file.
 - MCP-over-ACP is not used in v1: Antigravity has none, Codex's carries no session id, and it
   would add an MCP server to the base. It is the natural route once the agent sits in a Sandcrab
   box with no path to the loopback proxy; `profile.mcpServer` is where it would switch.
+  (Status, 2026-11-26: a Sandcrab sandbox reaches the proxy at the same `127.0.0.1:<port>`
+  through a forward, so this route is not needed for it; `sandcrab-adoption.design.md`, G27.)
 - No `mcpServers` for summary runs or when `req.mcp` is null.
 - Test: the argv-has-no-token check reads `FAKE_ACP_RECORD` (child argv and env) and
   `prepared.argv`, for every profile.

@@ -6,6 +6,7 @@
 #           ├─ test (<group>)  one job per test group: engine 1/2, engine 2/2, api, frontend, rest;
 #           │                  the groups with database suites again on SQLite ("api sqlite", …)
 #           ├─ isolation       the walls inside the workspace container
+#           ├─ image           the app image's `prod` stage, when what it is built from changed
 #           ├─ scripts         script tests + shellcheck on Linux
 #           ├─ scripts-macos   script tests on macOS (install.sh runs there too)
 #           └─ audit           pushes only, report only
@@ -90,6 +91,7 @@ jobs:
       isolation: ${{ steps.scope.outputs.isolation }}
       scripts: ${{ steps.scope.outputs.scripts }}
       macos: ${{ steps.scope.outputs.macos }}
+      image: ${{ steps.scope.outputs.image }}
       sha: ${{ steps.scope.outputs.sha }}
       force: ${{ steps.scope.outputs.force }}
     steps:
@@ -141,8 +143,8 @@ jobs:
         run: |
           args=()
           if [ "$EVENT" = workflow_dispatch ] && [ "$FULL_INPUT" = false ]; then args=(--base origin/dev); fi
-          # Writes mode, packages, filter, typecheck, code, groups, lint_root, isolation, scripts, macos to
-          # GITHUB_OUTPUT and the decision to the job summary. Anything it cannot decide is "full".
+          # Writes mode, packages, filter, typecheck, code, groups, lint_root, isolation, scripts, macos,
+          # image to GITHUB_OUTPUT and the decision to the job summary. Anything it cannot decide is "full".
           node scripts/ci-scope.mjs "${args[@]}"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           force=false
@@ -454,6 +456,40 @@ jobs:
           echo "- Isolation suites: exit $status in $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+  # A real build of the app image's `prod` stage (deploy/workspace/Dockerfile), linux/amd64 only:
+  # the build, the production install, and the page kit with its smoke step (a page scaffolded and
+  # built from the exported kit), which fails the build when the kit cannot build a page. Every job
+  # above builds the `base` target at most. Runs when what the image is built from changed
+  # (ci-scope.mjs IMAGE_PATHS) and on every full run. `prod`, not `app`: `app` is `base` (built by
+  # the isolation job) plus two copies from `prod`, so it would add the `base` stage's apt install
+  # and user setup to every run for almost nothing more. No layer cache: everything that costs time
+  # comes after the build stage's `COPY . .`, whose layer changes with every commit, so a cache
+  # would hold only pnpm's download and cost an upload of the install's layers.
+  image:
+    name: image (prod)
+    needs: scope
+    if: needs.scope.outputs.image == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.sha }}
+          persist-credentials: false
+      - name: Image (target prod)
+        timeout-minutes: 35
+        env:
+          SHA: ${{ needs.scope.outputs.sha }}
+        run: |
+          start=$(date +%s)
+          status=0
+          docker buildx build --target prod --platform linux/amd64 --pull --progress plain \
+            -f deploy/workspace/Dockerfile --build-arg "POLVO_BUILD=$SHA" -t polvo-ci:prod . || status=$?
+          echo "- Image (target prod): exit $status in $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
   # The script tests (scripts/*.test.mjs): the container installer, its polvo command and the
   # volume backup and restore against stubbed runtimes (no Docker, no network, no sudo), the dev
   # stack's mount allowlist, the firewall renderers, the agent's computer tools (deploy/agent) and
@@ -483,7 +519,7 @@ jobs:
           shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo \
             deploy/workspace/release-assets.sh deploy/workspace/backup.sh deploy/workspace/restore.sh \
             deploy/agent/bin/gh deploy/agent/libexec/git-credential-polvo deploy/agent/hooks/pre-push \
-            deploy/checks/polvo-checks deploy/checks/setup.sh
+            deploy/checks/polvo-checks deploy/checks/setup.sh deploy/vm-lab/vm
 
   # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Billed
   # at 10x: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs
@@ -535,7 +571,7 @@ jobs:
   # polvo's fix PRs).
   ci-ok:
     name: ci ok
-    needs: [scope, static, test, isolation, scripts, scripts-macos, audit]
+    needs: [scope, static, test, isolation, image, scripts, scripts-macos, audit]
     if: >-
       always() &&
       (github.event_name != 'pull_request' ||

@@ -20,7 +20,7 @@ export const TOKEN_SLOT = "token";
 
 /** GitHub's new fine-grained token page, prefilled where GitHub takes URL parameters. */
 export const TOKEN_PAGE_URL =
-  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read&statuses=read&actions=write";
+  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read&statuses=read&actions=write&organization_projects=write";
 
 /** Cached checks are this fresh at most (contract §1.1). */
 export const RECHECK_MS = 10 * 60_000;
@@ -56,10 +56,15 @@ export const PERMISSION_NAMES: Record<GithubPermission, string> = {
 };
 
 /** Wanted, not required (design 4.5): their lack is named, but the token still counts as working. */
-export const WANTED: readonly GithubScope[] = [
-  { permission: "statuses", access: "read" },
-  { permission: "actions", access: "read" },
-];
+export const WANTED: readonly GithubScope[] = [{ permission: "statuses", access: "read" }];
+
+/**
+ * What the review loop needs, past what the connection needs (issue #57): without Actions read the
+ * loop cannot see whether CI ran on a head, so it holds every head (`unknown` in `ci.ts`). The
+ * token still counts as working: chat tools and Work do not need it. Its known lack is the DTO's
+ * `loopMissing`.
+ */
+export const LOOP_NEEDS: readonly GithubScope[] = [{ permission: "actions", access: "read" }];
 
 /**
  * Wanted too, for writing (github-loop design §3.2): Actions write lets the review loop re-run a
@@ -200,23 +205,23 @@ export function connectionDto(f: Facts, o: { now: Date; needs: GithubScope[]; de
     status = "expiring";
     fix = "Make a new token before then and paste it here.";
   }
-  const wanted = status === "ok" || status === "expiring" ? missingOf(f.scopes, [...WANTED]) : [];
+  const works = status === "ok" || status === "expiring";
+  // Known to lack what the loop needs: said by the screen from `loopMissing`, not in `message`.
+  const loopMissing = works || status === "insufficient_scopes" ? missingOf(f.scopes, [...LOOP_NEEDS]) : [];
+  const wanted = works ? missingOf(f.scopes, [...WANTED]) : [];
   if (wanted.length) {
     const names = wanted.map((w) => PERMISSION_NAMES[w.permission]).join(" or ");
     message += ` It can't read ${names}, so polvo can't read CI results.`;
-    fix ??= `On GitHub, give the token ${permissionList(wanted)}, then check again.`;
   }
-  const unread = new Set(wanted.map((w) => w.permission));
-  const writes =
-    status === "ok" || status === "expiring"
-      ? missingOf(f.scopes, [...WANTED_WRITE]).filter((w) => !unread.has(w.permission))
-      : [];
+  if (loopMissing.length || wanted.length) fix ??= `On GitHub, give the token ${permissionList([...loopMissing, ...wanted])}, then check again.`;
+  const unread = new Set([...loopMissing, ...wanted].map((w) => w.permission));
+  const writes = works ? missingOf(f.scopes, [...WANTED_WRITE]).filter((w) => !unread.has(w.permission)) : [];
   if (writes.length) {
     message += " It can't re-run a failed CI job, so polvo takes a red CI as real at once.";
     fix ??= `Optional: on GitHub, give the token ${permissionList(writes)} to let polvo re-run a failed CI job once.`;
   }
   if (!fix && o.devMode) fix = DEV_MODE_NOTE;
-  return githubConnectionSchema.parse({ ...base, status, message, ...(fix ? { fix } : {}), missing });
+  return githubConnectionSchema.parse({ ...base, status, message, ...(fix ? { fix } : {}), missing, loopMissing });
 }
 
 function safeUrl(u: string | null): string | null {
@@ -239,6 +244,7 @@ export const missingConnection = (): GithubConnectionDto =>
     tokenKind: null,
     scopes: [],
     missing: [],
+    loopMissing: [],
     expiresAt: null,
     tokenPageUrl: TOKEN_PAGE_URL,
     checkedAt: null,

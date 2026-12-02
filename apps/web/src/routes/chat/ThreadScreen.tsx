@@ -9,6 +9,7 @@ import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
@@ -28,18 +29,21 @@ import {
 } from "@polvo/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 
 import {
   COMMIT_MUTATION_KEY,
   PR_MUTATION_KEY,
   cancelRun,
+  dictationRefusalOf,
   errorMessage,
   resetThread,
+  transcribeRecording,
   unsavedWorkOf,
   uploadAttachment,
   useAgents,
   useCommitSession,
+  useDictationStatus,
   useEdges,
   useHarnesses,
   useInvalidateSpace,
@@ -54,6 +58,7 @@ import {
   useSendThreadMessage,
   useSkills,
   useThread,
+  useWorkspaces,
   type Approval,
   type Thread,
   type UnsavedWorkDetails,
@@ -61,6 +66,8 @@ import {
 import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { BarContext } from "../../layout/barSlot";
+import { CallButton } from "../call/CallButton";
+import { useCallWriteUp, useIsOnCall } from "../../layout/LiveCall";
 import { OpenChatsButton } from "../../layout/OpenChatsMenu";
 import { RoutineMark } from "../../components/RoutineMark";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
@@ -70,11 +77,15 @@ import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
 import { ChildrenStrip } from "./ChildrenStrip";
 import { DeleteChat } from "./DeleteChat";
+import { FolderSync } from "./FolderSync";
 import { ProposalStack } from "./ProposalStack";
-import { WorkStrip } from "./WorkStrip";
+import { StatusLine, type LineFolder } from "./StatusLine";
+import { WorkRows } from "./WorkRows";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
-import { Composer } from "./Composer";
+import { Composer, type VoiceInput } from "./Composer";
+import { compactingLock } from "./composerStatus";
+import { MIC_ON_CALL, VOICE_PLUGIN_PATH } from "./dictation";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
 import { buildTimeline, type Row } from "./history";
@@ -89,11 +100,10 @@ import {
   type ResetMode,
 } from "./sheets";
 import { startersFor } from "./starters";
-import { barStatus, FolderButton, ParentLink, PhoneSubLine, ThreadStatus } from "./ThreadBar";
+import { barStatus, ParentLink, PhoneSubLine, ThreadStatus } from "./ThreadBar";
 import { useLiveRun } from "./useLiveRun";
 import { useThreadHistory } from "./useThreadHistory";
 import { useThreadScroll } from "./useThreadScroll";
-import { FolderSync } from "./FolderSync";
 import { thinksWith } from "./words";
 
 import "./chat.css";
@@ -133,6 +143,11 @@ const AVATAR_STATE: Record<Thread["state"], AgentAvatarState> = {
 
 /** How long the agent looks pleased after finishing something while you watched. */
 const CHEER_MS = 2600;
+/** "Open a pull request" in a folder that opens them without asking: no card, it goes out now. */
+export const PR_UNASKED_TOAST =
+  "Sending it now, without asking, as this folder's settings allow. The pull request shows in this chat when it is open.";
+/** The server answered "Open a pull request" with a card that is neither waiting nor approved. */
+export const PR_NOT_SENT = "The pull request did not go out. Try again.";
 
 /**
  * The face in the header: the agent's expression right now. It follows the run you are watching,
@@ -210,7 +225,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const requestPr = useRequestPullRequest();
   const queryClient = useQueryClient();
   // The writeup can take a while (up to 90 s): one Keep and one pull request request at a time,
-  // whichever button sent it (the card or the changes sheet).
+  // whichever way it was sent (the changes sheet or a command).
   const keeping = useSessionActionPending("commit");
   const inFlight = (mutationKey: readonly string[]) =>
     queryClient.isMutating({ mutationKey: [...mutationKey] }) > 0;
@@ -221,6 +236,26 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const { toast } = useToast();
   const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh);
 
+  // The microphone: whether this space writes out recordings (the Voice calls plugin), read when
+  // the chat opens and again when a recording is refused.
+  const dictation = useDictationStatus();
+  // A voice call has the microphone: two recorders at once would hear each other.
+  const onCall = useIsOnCall();
+  const writingUp = useCallWriteUp(threadId, tail.data?.thread?.agentId ?? null);
+  const voice: VoiceInput = {
+    busy: onCall ? MIC_ON_CALL : null,
+    status: dictation.data ?? null,
+    transcribe: async (audio) => {
+      try {
+        return await transcribeRecording(audio);
+      } catch (err) {
+        if (dictationRefusalOf(err)) void dictation.refetch();
+        throw err;
+      }
+    },
+    openSettings: () => void navigate(VOICE_PLUGIN_PATH),
+  };
+
   // A run that ended well while this thread was open: the agent looks pleased for a moment.
   const [wasRunning, setWasRunning] = useState(running);
   const [cheering, setCheering] = useState(false);
@@ -230,11 +265,29 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   }
   // A run that ended may have proposed a pull request (an agent's tool): read the stack again.
   const invalidate = useInvalidateSpace();
+  const sessionId = tail.data?.session?.id ?? null;
   const ranBefore = useRef(running);
   useEffect(() => {
-    if (ranBefore.current && !running) void invalidate("proposals", "thread", threadId);
+    if (ranBefore.current && !running) {
+      void invalidate("proposals", "thread", threadId);
+      // What the folder holds moved with the turn: the Changes sheet reads it again, and the
+      // status line counts again how far the branch is from its base.
+      if (sessionId) {
+        void invalidate("sessions", sessionId, "diff");
+        void invalidate("sessions", sessionId, "freshness");
+      }
+    }
     ranBefore.current = running;
-  }, [running, invalidate, threadId]);
+  }, [running, invalidate, threadId, sessionId]);
+  // Keeping, discarding or a pull request going out moves the branch against its base: the status
+  // line counts again, rather than at its next minute.
+  const changesNow = tail.data?.session?.changes;
+  const changesBefore = useRef(changesNow);
+  useEffect(() => {
+    if (changesBefore.current !== changesNow && sessionId)
+      void invalidate("sessions", sessionId, "freshness");
+    changesBefore.current = changesNow;
+  }, [changesNow, invalidate, sessionId]);
   useEffect(() => {
     if (!cheering) return;
     const timer = setTimeout(() => setCheering(false), CHEER_MS);
@@ -247,7 +300,10 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const [resetBusy, setResetBusy] = useState<ResetAnswer | null>(null);
   /** What the server said is unsaved when it refused `/new` or `/clear` (409). */
   const [unsaved, setUnsaved] = useState<UnsavedWorkDetails | null>(null);
-  const [changesOpen, setChangesOpen] = useState(false);
+  // A child's chat links to its lead's with `?prs=open`: the pull requests are in the Changes
+  // sheet, so it opens where it was pointed to.
+  const [params] = useSearchParams();
+  const [changesOpen, setChangesOpen] = useState(params.get("prs") === "open");
   const [discarding, setDiscarding] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -291,8 +347,15 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     () => (leadThreadId ? { threadId: leadThreadId, title: leadTitle } : null),
     [leadThreadId, leadTitle],
   );
-  // The other folders the agent can reach besides the default one (its current directory).
-  const extraFolders = thread?.segment.extraFolders ?? [];
+  // The folders this agent may work in, by name: the status line's branch is the way to another.
+  const workspaces = useWorkspaces().data;
+  const folders = useMemo<LineFolder[]>(() => {
+    const ids = new Set([
+      ...(agent?.workspaceIds ?? []),
+      ...(agent?.defaultWorkspaceId ? [agent.defaultWorkspaceId] : []),
+    ]);
+    return (workspaces ?? []).filter((w) => ids.has(w.id)).map((w) => ({ id: w.id, name: w.name }));
+  }, [agent, workspaces]);
   const waitingApprovals = data?.approvals;
 
   // A thread is read when its end has been seen: it is open, the window is in front, and the
@@ -370,13 +433,24 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     );
   };
 
+  const openChanges = useCallback(() => setChangesOpen(true), []);
   const askPr = useCallback(() => {
     if (!session || inFlight(PR_MUTATION_KEY)) return;
     requestPr.mutate(
       // The server has the agent write the branch, title and description for the approval card.
       { id: session.id },
       {
-        onSuccess: setPrApproval,
+        // The approval card is the only thing shown: the sheet it was asked from steps aside. A
+        // folder that opens pull requests without asking answers with the card already approved:
+        // nothing to confirm, the pull request is on its way.
+        onSuccess: (approval) => {
+          setChangesOpen(false);
+          if (approval.status === "pending") setPrApproval(approval);
+          else if (approval.status === "approved")
+            toast({ title: PR_UNASKED_TOAST, variant: "success" });
+          // Denied, expired or cancelled: it is not on its way.
+          else fail(null, PR_NOT_SENT);
+        },
         onError: (err) => fail(err, "Couldn't prepare that. Try again."),
       },
     );
@@ -395,9 +469,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       paused: pausedNow,
       thinksWith: (h, m) => thinksWith(harnesses, h, m),
       openModel: () => setModelOpen(true),
-      openChanges: () => setChangesOpen(true),
       say: (text) => void sendMessage(text).catch(() => undefined),
-      requestPr: askPr,
       mergedInto,
       approvalKind: (id) => waitingApprovals?.find((a) => a.id === id)?.kind,
     }),
@@ -410,7 +482,6 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       workspaceName,
       harnesses,
       sendMessage,
-      askPr,
       mergedInto,
       agents,
       thread?.agentDeleted,
@@ -448,7 +519,12 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   /** The agent was deleted: its thread stays to read, and takes nothing new. */
   const gone = thread.agentDeleted === true;
   const empty = !rows.some(
-    (r) => r.kind === "message" || r.kind === "turn" || r.kind === "routine" || r.kind === "note",
+    (r) =>
+      r.kind === "message" ||
+      r.kind === "turn" ||
+      r.kind === "routine" ||
+      r.kind === "note" ||
+      r.kind === "call",
   );
   const hasChanges = session?.changes === "uncommitted";
   const commands: CommandContext = {
@@ -640,10 +716,41 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const name = routine ? thread.title : look.name;
   const chatTitle = !isMain && !routine && !gone ? thread.title : null;
   const toParent = () => void navigate(`/chat/${thread.parentThreadId ?? ""}`);
+  // The Call button (`routes/call`): shown while calls are on, for an agent that takes a call.
+  const callButton =
+    thread.agentId && agent ? (
+      <CallButton
+        className="on-band"
+        agentId={thread.agentId}
+        agentName={look.name}
+        threadId={threadId}
+        callable={!routine && !gone && !archived && !pausedNow && agent.directChat}
+      />
+    ) : null;
 
+  // A deleted agent's chat keeps one thing in its "…" menu: deleting it, when the server allows.
+  const goneMenu =
+    gone && thread.canDelete === true ? (
+      <Menu
+        aria-label="Chat options"
+        placement="bottom-end"
+        trigger={(p) => (
+          <IconButton
+            {...p}
+            className="on-band"
+            icon={<Icon icon={DotsThreeIcon} />}
+            aria-label="Chat options"
+          />
+        )}
+      >
+        <MenuItem danger icon={<Icon icon={TrashIcon} />} onSelect={() => setDeleting(true)}>
+          Delete chat…
+        </MenuItem>
+      </Menu>
+    ) : null;
   // The "…" menu, built once: in the top bar on wide screens, in the header on a phone.
   const moreMenu =
-    routine || gone ? null : (
+    routine || gone ? goneMenu : (
       <Menu
         aria-label="Chat options"
         placement="bottom-end"
@@ -665,6 +772,15 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         >
           All chats with {look.name}
         </MenuItem>
+        {/* Calls are kept while the Voice calls plugin can work here (on, with its key). */}
+        {dictation.data?.available === true ? (
+          <MenuItem
+            icon={<Icon icon={PhoneIcon} />}
+            onSelect={() => void navigate(`/chats/${thread.agentId ?? ""}/calls`)}
+          >
+            Calls with {look.name}
+          </MenuItem>
+        ) : null}
         {/* The server refuses a default chat (`default_chat`) and an archived one (`archived`). */}
         {isMain || archived ? null : (
           <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(true)}>
@@ -781,6 +897,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       }}
       actions={
         <>
+          {callButton}
           <OpenChatsButton />
           {moreMenu}
         </>
@@ -860,23 +977,15 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                   </Button>
                 </div>
               ) : null}
-              <FolderSync sessionId={thread.segment.sessionId} busy={running || compactingNow} />
-              {/* A lead's chat (or a chat on its own): its pull request proposals, then its
-                  children, one line each above the box. A child's proposals show on its lead. */}
-              {/* Its work as GitHub has it, read-only: its own folders, then its helpers'. */}
-              <WorkStrip threadId={threadId} />
-              {isChild ? null : <ProposalStack threadId={threadId} />}
+              {/* A lead's chat: its helpers, one line above the box. Nothing about the folder or
+                  its pull requests stands here: the status line under the box says it. */}
               {isChild ? null : <ChildrenStrip threadId={threadId} />}
               <Composer
                 autoFocus
                 threadId={threadId}
                 agentName={look.name}
                 running={running}
-                locked={
-                  compactingNow
-                    ? `${look.name} is compacting the conversation. You can send again when it is done.`
-                    : null
-                }
+                locked={compactingNow ? compactingLock(look.name) : null}
                 commands={commands}
                 seed={seed}
                 onSend={sendMessage}
@@ -884,8 +993,24 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 onStop={stop}
                 upload={(file) => uploadAttachment(threadId, file)}
                 onUploadError={(message) => toast({ title: message, variant: "danger" })}
+                voice={voice}
+                writingUp={writingUp}
               />
             </>
+          )}
+          {/* The folder's working state, said once and quietly: the branch is the way to another
+              folder, the rest opens the Changes sheet. */}
+          {routine ? null : (
+            <StatusLine
+              threadId={threadId}
+              session={session}
+              workspaceName={workspaceName}
+              rows={rows}
+              mergedInto={mergedInto}
+              onOpen={gone || archived ? null : openChanges}
+              folders={folders}
+              started={thread.segment.sessionId !== null}
+            />
           )}
         </div>
       }
@@ -896,13 +1021,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
             <ParentLink name={parentName(parent, asker?.name)} onClick={toParent} />
           ) : null}
           <ThreadStatus status={status} />
-          {workspaceName && !archived && !gone ? (
-            <FolderButton
-              name={workspaceName}
-              extra={extraFolders}
-              onClick={() => setWorkspaceOpen(true)}
-            />
-          ) : null}
+          {callButton}
           {moreMenu}
         </BarContext>
       )}
@@ -994,8 +1113,31 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         session={session}
         workspaceName={workspaceName}
         keeping={keeping}
+        busy={running || compactingNow}
         onKeep={() => keep()}
         onDiscard={() => setDiscarding(true)}
+        onRequestPr={mergedInto ? null : askPr}
+        // What stood above the message box: syncing a folder that is behind, then, quietly, the
+        // chat's pull requests (a child's show on its lead) and its work as GitHub has it.
+        sync={
+          <FolderSync
+            sessionId={thread.segment.sessionId}
+            busy={running || compactingNow}
+            agentName={look.name}
+            // A sync that would conflict is handed to the agent: an ordinary message, sent as if
+            // typed, so it shows in the conversation and runs as a normal turn.
+            onAsk={(text) => {
+              setChangesOpen(false);
+              void sendMessage(text).catch(() => undefined);
+            }}
+          />
+        }
+        more={
+          <>
+            {isChild ? null : <ProposalStack threadId={threadId} />}
+            <WorkRows threadId={threadId} />
+          </>
+        }
       />
       <DiscardChanges
         open={discarding}
@@ -1035,6 +1177,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           open={deleting}
           threadId={threadId}
           agentId={thread.agentId}
+          agentDeleted={thread.agentDeleted === true}
           onClose={() => setDeleting(false)}
         />
       ) : null}

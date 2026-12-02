@@ -105,6 +105,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
     isActive: (sessionId) => ctx.engine.runs.isActive(sessionId),
     isComputerRun: (sessionId) => ctx.actions.isComputerRun(sessionId),
     audit: ctx.engine.audit,
+    launcher: ctx.engine.internals.launcher,
   });
 
   const mergeChild: HostTool = {

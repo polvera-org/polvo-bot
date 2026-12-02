@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { spaceKey } from "../src/api/queryClient";
 import { UNKNOWN_AGENT } from "../src/lib/agents";
-import { childNext, proposalStatus, proposalsSummary } from "../src/lib/children";
+import { childNext, proposalStatus } from "../src/lib/children";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { CHAT, CHILD_CHAT } from "../src/mock/fixtures/orchestration";
 import { PROPOSALS } from "../src/mock/domains/proposals";
@@ -32,13 +32,16 @@ const polvera = { spaceId: SPACE.polvera };
 
 afterEach(() => setActiveSpaceId(null));
 
-/** The lead chat's stack, opened. */
+/**
+ * The lead chat's stack: in the Changes sheet, which the line under the message box opens.
+ * `summary` is that line, which says how many of them wait.
+ */
 async function openStack(threadId: string) {
   const u = user();
   renderApp(`/chat/${threadId}`, { ...polvera, resume: false });
+  const summary = await screen.findByTestId("status-line", {}, { timeout: 3000 });
+  await u.click(await screen.findByTestId("status-open", {}, { timeout: 3000 }));
   const stack = await screen.findByTestId("proposal-stack", {}, { timeout: 3000 });
-  const summary = within(stack).getByRole("button", { expanded: false });
-  await u.click(summary);
   const card = (title: string) =>
     within(stack)
       .getAllByTestId("proposal")
@@ -49,7 +52,9 @@ async function openStack(threadId: string) {
 describe("the stack in a lead's chat", () => {
   it("shows the stack bottom first, what goes where, and the agent's text as plain text", async () => {
     const { stack, summary, card } = await openStack(CHAT.leadSprint);
-    expect(summary).toHaveTextContent("2 pull requests to approve");
+    expect(summary).toHaveTextContent("2 pull requests wait for your OK");
+    // Nothing about pull requests stands above the message box any more.
+    expect(stack.closest('[role="dialog"]')).toHaveAccessibleName("Changes");
     const cards = within(stack).getAllByTestId("proposal");
     expect(cards).toHaveLength(2);
     const [lower, upper] = cards as [HTMLElement, HTMLElement];
@@ -110,7 +115,9 @@ describe("the stack in a lead's chat", () => {
     expect(within(edit).getByText("Write a title.")).toBeInTheDocument();
     await u.type(title, "Chapter 4 for Friday");
     await u.click(within(edit).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Edit the pull request" })).toBeNull(),
+    );
     expect(
       await within(stack).findByRole("heading", { name: "Chapter 4 for Friday" }),
     ).toBeInTheDocument();
@@ -137,9 +144,8 @@ describe("the stack in a lead's chat", () => {
 
   it("failed retries, blocked proposes on the base, open sends its new commits", async () => {
     const { u, stack, summary, card } = await openStack(CHAT.leadChecks);
-    expect(summary).toHaveTextContent(
-      "Pull requests: 1 to approve, 1 didn't go out, 1 blocked, 1 ended",
-    );
+    // The open one with new commits, the failed one and the blocked one wait; the ended one does not.
+    expect(summary).toHaveTextContent("3 pull requests wait for your OK");
     const failed = card("Book build: link check and image cache");
     expect(failed).toHaveTextContent("GitHub refused the push");
     expect(failed).toHaveTextContent("Changes how the project is built or checked (CI)");
@@ -185,8 +191,8 @@ describe("a pull request whose branch moved on GitHub", () => {
     server.db
       .table<ProposalDto & { id: string }>(PROPOSALS)
       .update(PROPOSAL.citations, { remoteAhead: true, unpushed: false, note });
+    await u.click(await screen.findByTestId("status-open", {}, { timeout: 3000 }));
     const stack = await screen.findByTestId("proposal-stack", {}, { timeout: 3000 });
-    await u.click(within(stack).getByRole("button", { expanded: false }));
     const card = () =>
       within(stack)
         .getAllByTestId("proposal")
@@ -213,7 +219,7 @@ describe("a child whose work is proposed on its lead", () => {
       "Pull request: Waits for your OK",
     );
     expect(within(row).getByTestId("child-next")).toHaveTextContent(
-      "Decide on its pull request under Pull requests.",
+      "Decide on its pull request in Changes, under Pull requests.",
     );
     expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
   });
@@ -279,9 +285,7 @@ describe("a child whose work is proposed on its lead", () => {
       readOnly: false,
       thinksWith: (h, m) => `${h} ${m}`,
       openModel: null,
-      openChanges: null,
       say: null,
-      requestPr: () => undefined,
     };
     const run: RunView = {
       ...newRunView("00000000-0000-4000-8000-000000000002", "succeeded"),
@@ -357,7 +361,7 @@ describe("proposals on the review page", () => {
 });
 
 describe("proposal words", () => {
-  it("say where a proposal stands, sum a stack up, and take over a child's next step", () => {
+  it("say where a proposal stands, and take over a child's next step", () => {
     expect(proposalStatus({ state: "proposed", unpushed: false })).toEqual({
       label: "Waits for your OK",
       tone: "needs",
@@ -366,16 +370,6 @@ describe("proposal words", () => {
     expect(proposalStatus({ state: "open", unpushed: false }).tone).toBe("done");
     expect(proposalStatus({ state: "blocked", unpushed: false }).tone).toBe("failed");
     expect(proposalStatus({ state: "publishing", unpushed: false }).tone).toBe("working");
-    expect(proposalsSummary([{ state: "proposed", unpushed: false }])).toBe(
-      "1 pull request to approve",
-    );
-    expect(
-      proposalsSummary([
-        { state: "proposed", unpushed: false },
-        { state: "open", unpushed: true },
-        { state: "merged", unpushed: false },
-      ]),
-    ).toBe("Pull requests: 2 to approve, 1 merged");
     const kid = {
       kind: "stacked" as const,
       state: "reported" as const,

@@ -67,5 +67,10 @@ describe("mock store", () => {
     expect(new MockDb({ storage, seed, key: "k" }).table("things").all()).toHaveLength(2);
     storage.setItem("k", JSON.stringify({ v: 999, data: {} }));
     expect(new MockDb({ storage, seed, key: "k" }).table("things").all()).toHaveLength(2);
+    // State saved under the version before this one (rows without today's fields) is dropped for the seed.
+    storage.setItem("k", JSON.stringify({ v: 1, data: { things: [{ id: "old", name: "Old" }] } }));
+    const dropped = new MockDb({ storage, seed, key: "k" });
+    expect(dropped.table<Thing>("things").get("old")).toBeUndefined();
+    expect(dropped.table("things").all()).toHaveLength(2);
   });
 });

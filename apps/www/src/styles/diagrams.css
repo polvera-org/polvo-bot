@@ -1,0 +1,276 @@
+/* The two diagrams (diagrams/): the team picture and the loop. */
+
+/* ------------------------------------------------------------------ */
+/* The team picture: you, Polvo, and the curves out to its agents.     */
+/* Everything is placed in pixels from the measured width              */
+/* (diagrams/OrgDiagram.tsx) and printed on the page: no boxes.        */
+/* ------------------------------------------------------------------ */
+.org-fig {
+  display: grid;
+  gap: 18px;
+  justify-items: center;
+}
+.org {
+  position: relative;
+  width: 100%;
+  max-width: 860px;
+}
+.org__lines,
+.loop__lines {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.org__owner {
+  fill: none;
+  stroke: var(--polvo-border-strong);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 9;
+}
+.org__curve {
+  fill: none;
+  stroke: var(--polvo-sky);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-width 0.3s ease;
+}
+.org__curve.is-busy {
+  stroke-width: 5;
+}
+.org__you,
+.org__node {
+  position: absolute;
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  transform: translateX(-50%);
+  text-align: center;
+}
+.org__node .polvo-character {
+  display: block;
+}
+.org__name {
+  font-size: 15.5px;
+  line-height: 1.25;
+  font-weight: 800;
+}
+.org__name--lead {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+.org__role {
+  font-family: var(--polvo-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+/* work on its way down a line, or a result on its way back up */
+.packet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--polvo-solid);
+  pointer-events: none;
+  offset-rotate: 0deg;
+  offset-distance: 0%;
+  animation: travel 1.1s cubic-bezier(0.45, 0, 0.3, 1) both;
+}
+.packet--up {
+  animation-direction: reverse;
+}
+/* work that is still on the line: it keeps travelling */
+.packet--loop {
+  animation: travel 1.6s cubic-bezier(0.45, 0, 0.3, 1) infinite;
+}
+@keyframes travel {
+  to {
+    offset-distance: 100%;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* The loop: five steps round a ring, and two gates that wait for you  */
+/* ------------------------------------------------------------------ */
+.loop {
+  display: grid;
+  gap: clamp(24px, 5vw, 64px);
+  align-items: center;
+}
+@media (min-width: 900px) {
+  .loop {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  }
+}
+.loop__fit {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.loop__ring {
+  position: relative;
+}
+.loop__track {
+  fill: none;
+  stroke: var(--polvo-border);
+  stroke-width: 2;
+}
+.loop__arrow {
+  fill: var(--polvo-border-strong);
+}
+/* the hand turns about the middle of the ring and carries the marker from step to step */
+.loop__hand {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transition: transform 0.9s cubic-bezier(0.5, 0, 0.2, 1);
+}
+.loop__marker {
+  position: absolute;
+  left: -7px;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--polvo-sky);
+}
+.loop__centre {
+  position: absolute;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  width: 60%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+.loop__now {
+  min-height: 1.5em;
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 800;
+}
+/* lime is the only thing that asks for you, and it always comes with words */
+.loop__now--gate {
+  background: var(--polvo-lime);
+  color: var(--polvo-on-lime);
+}
+.loop__node {
+  position: absolute;
+  z-index: 1;
+  width: 0;
+  height: 0;
+}
+.loop__dot {
+  position: absolute;
+  left: calc(var(--node) / -2);
+  top: calc(var(--node) / -2);
+  display: grid;
+  place-items: center;
+  width: var(--node);
+  height: var(--node);
+  border: 2px solid var(--polvo-border-strong);
+  border-radius: 50%;
+  background: var(--polvo-bg);
+  color: var(--polvo-text);
+  transition:
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    transform 0.25s ease;
+}
+.loop__node.is-on .loop__dot {
+  border-color: var(--polvo-sky);
+  background: var(--polvo-sky);
+  color: var(--polvo-on-sky);
+  transform: scale(1.12);
+}
+.loop__node--gate .loop__dot {
+  border-color: var(--polvo-lime-line);
+  background: var(--polvo-lime);
+  color: var(--polvo-on-lime);
+}
+.loop__node--gate.is-on .loop__dot {
+  border-color: var(--polvo-text);
+  background: var(--polvo-lime);
+  color: var(--polvo-on-lime);
+  animation: gate 1.1s ease-in-out infinite;
+}
+.loop__node--gate.is-passed .loop__dot {
+  border-color: var(--polvo-solid);
+  background: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+}
+@keyframes gate {
+  50% {
+    transform: scale(1.2);
+  }
+}
+/* your face at each gate */
+.loop__you {
+  position: absolute;
+  left: calc(var(--node) / 2 - 11px);
+  top: calc(var(--node) / -2 - 9px);
+  width: 22px;
+  height: 22px;
+  box-shadow: 0 0 0 2px var(--polvo-bg);
+}
+.loop__label {
+  position: absolute;
+  left: -48px;
+  top: calc(var(--node) / 2 + 6px);
+  width: 96px;
+  font-size: 12.5px;
+  line-height: 1.2;
+  font-weight: 700;
+  text-align: center;
+}
+.loop__list {
+  display: grid;
+  max-width: 520px;
+  margin-inline: auto;
+}
+.loop__list li {
+  display: grid;
+  gap: 2px;
+  padding: 9px 0 9px 14px;
+  border-left: 3px solid var(--polvo-border);
+  transition: border-color 0.25s ease;
+}
+.loop__list li.is-on {
+  border-left-color: var(--polvo-sky);
+}
+.loop__list li.is-gate {
+  border-left-color: var(--polvo-lime-line);
+}
+.loop__list li.is-gate.is-on {
+  border-left-color: var(--polvo-text);
+}
+.page .loop__list h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16.5px;
+}
+.loop__list p {
+  font-size: 15px;
+  color: var(--polvo-text-muted);
+}
+.gate-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--polvo-lime);
+  color: var(--polvo-on-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+}

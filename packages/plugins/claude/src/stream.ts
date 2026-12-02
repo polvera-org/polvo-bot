@@ -16,12 +16,12 @@
 //                          model_usage_since_last_result (this process only), usage (this process)
 import { isAbsolute, relative } from "node:path";
 
-import { MCP_SERVER_NAME, type HarnessEvent } from "@polvo/kernel";
+import { MCP_SERVER_NAME, type HarnessDiff, type HarnessEvent } from "@polvo/kernel";
 
 import { contextWindowOf } from "./models.js";
+import { claudeStepKind } from "./step-kind.js";
 
 const APP_TOOL_PREFIX = `mcp__${MCP_SERVER_NAME}__`;
-const MAX_SUMMARY = 80;
 
 export interface ClaudeStreamState {
   /** The id already reported (known before the first byte from `--session-id` or `--resume`). */
@@ -71,9 +71,12 @@ const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const toMicro = (usd: number): number => Math.max(0, Math.round(usd * 1e6));
 
-function shorten(text: string): string {
-  const oneLine = text.split("\n")[0]!.trim();
-  return oneLine.length > MAX_SUMMARY ? `${oneLine.slice(0, MAX_SUMMARY - 1)}…` : oneLine;
+/**
+ * The first line, never cut: the run log redacts a summary whole and then cuts it, and a cut here,
+ * before redaction, could split a secret so its shape no longer matches.
+ */
+function firstLine(text: string): string {
+  return text.split("\n")[0]!.trim();
 }
 
 /** `Write x.txt`, `Bash npm run build`. Paths inside the workdir are shown relative. */
@@ -94,7 +97,42 @@ export function toolSummary(name: string, input: unknown, workdir?: string | nul
     if (rel && !rel.startsWith("..") && !isAbsolute(rel)) arg = rel;
   }
   const shown = name.startsWith(APP_TOOL_PREFIX) ? name.slice(APP_TOOL_PREFIX.length) : name;
-  return shorten(arg ? `${shown} ${arg}` : shown);
+  return firstLine(arg ? `${shown} ${arg}` : shown);
+}
+
+/**
+ * The files a call changes, from its input: an Edit is one diff, a MultiEdit one per edit (same
+ * path), a Write its new text only (the input has no old text). None for any other tool. The
+ * input is complete at the start, so the cli never sends an update.
+ */
+function claudeDiff(name: string, input: unknown): HarnessDiff[] | undefined {
+  const i = obj(input);
+  const path = str(i?.file_path);
+  if (!i || !path) return undefined;
+  const edit = (e: Rec | null): HarnessDiff[] => {
+    const oldText = str(e?.old_string);
+    const newText = str(e?.new_string);
+    return oldText !== null && newText !== null ? [{ path, oldText, newText }] : [];
+  };
+  let diff: HarnessDiff[] = [];
+  if (name === "Edit") diff = edit(i);
+  else if (name === "MultiEdit") diff = arr(i.edits).flatMap((e) => edit(obj(e)));
+  else if (name === "Write") {
+    const content = str(i.content);
+    if (content !== null) diff = [{ path, newText: content }];
+  }
+  return diff.length ? diff : undefined;
+}
+
+/** A tool_result's text: its string content, or its text blocks joined. */
+function resultText(content: unknown): string | null {
+  if (typeof content === "string") return content;
+  const texts = arr(content).flatMap((b) => {
+    const block = obj(b);
+    const text = block?.type === "text" ? str(block.text) : null;
+    return text !== null ? [text] : [];
+  });
+  return texts.length ? texts.join("\n") : null;
 }
 
 /** Tokens one API call put in the context: everything it read plus what it wrote. */
@@ -183,6 +221,7 @@ function mapAssistant(msg: Rec, state: ClaudeStreamState): HarnessEvent[] {
       if (!callId || !name || state.tools.has(callId)) continue;
       const summary = toolSummary(name, block.input, state.workdir);
       state.tools.set(callId, { name, summary });
+      const diff = claudeDiff(name, block.input);
       out.push({
         kind: "tool",
         callId,
@@ -191,6 +230,8 @@ function mapAssistant(msg: Rec, state: ClaudeStreamState): HarnessEvent[] {
         origin: originOf(name),
         summary,
         input: block.input,
+        stepKind: claudeStepKind(name),
+        ...(diff ? { diff } : {}),
       });
     }
     // thinking blocks carry no readable text on current models: nothing to show.
@@ -207,6 +248,8 @@ function mapUser(msg: Rec, state: ClaudeStreamState): HarnessEvent[] {
     const known = callId ? state.tools.get(callId) : undefined;
     if (!callId || !known) continue;
     state.tools.delete(callId);
+    // The engine keeps a terminal call's output only. The cli reports no exit code.
+    const text = resultText(block.content);
     out.push({
       kind: "tool",
       callId,
@@ -215,6 +258,7 @@ function mapUser(msg: Rec, state: ClaudeStreamState): HarnessEvent[] {
       origin: originOf(known.name),
       summary: known.summary,
       ok: block.is_error !== true,
+      ...(text !== null ? { output: { text } } : {}),
     });
   }
   return out;

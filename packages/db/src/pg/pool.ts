@@ -3,7 +3,7 @@ import type { PoolClient, PoolConfig } from "pg";
 
 import { DbError } from "../db-error.js";
 /**
- * The process-wide pool and clean client borrowing, ported from `dex:packages/db/src/pool.ts`.
+ * The process-wide pool and clean client borrowing, ported from `ref-a:packages/db/src/pool.ts`.
  * `./adapter.ts` pins borrowed clients to a space. Config is injected: this package never reads
  * env.
  */

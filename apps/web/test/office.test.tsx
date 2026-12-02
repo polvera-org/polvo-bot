@@ -1,5 +1,5 @@
 import { officeSchema } from "@polvo/shared";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { getConfig, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -247,7 +247,7 @@ function onlyRunsIn(server: MockServer, agentId: string, keep: string[]) {
 describe("office: the page", () => {
   it("draws the team live, read-only, under the machine's line", async () => {
     renderApp("/office", { ...polvera, resume: false });
-    expect(await screen.findByRole("heading", { level: 1, name: "Office" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByTestId("office-line")).toHaveTextContent("5 of 6 running · 2 waiting"),
     );
@@ -258,6 +258,22 @@ describe("office: the page", () => {
     expect(await member("Zine Editor")).toHaveTextContent("Waiting");
     // Nothing to change here: no helper to add, no sheet.
     expect(screen.queryByRole("button", { name: "Add a helper" })).toBeNull();
+  });
+
+  it("the picture follows the poll: a new answer changes the run count on screen", async () => {
+    const { server } = renderApp("/office", { ...polvera, resume: false });
+    const reviewer = await member("Reviewer");
+    await waitFor(() => expect(within(reviewer).getByTestId("run-count")).toHaveTextContent("×3"));
+    const offices = server.db.table<OfficeRow>(OFFICE);
+    const row = offices.get(SPACE.polvera)!;
+    offices.update(SPACE.polvera, {
+      agents: row.agents.map((a) => (a.agentId === AGENT.polReview ? { ...a, running: 2 } : a)),
+    });
+    // The next answer comes with the next poll, up to OFFICE_REFRESH_MS from now.
+    await waitFor(
+      () => expect(within(reviewer).getByTestId("run-count")).toHaveTextContent("×2"),
+      { timeout: getConfig().asyncUtilTimeout + OFFICE_REFRESH_MS },
+    );
   });
 
   it("a tap opens that agent's main chat", async () => {
@@ -294,9 +310,9 @@ describe("team: runs in a child chat", () => {
 // ---- the wire: the API's answer, the mock's, a failure, the poll --------------------------------
 
 /**
- * `GET /api/office` as `apps/api/src/routes/office.ts` sends it: agents by id, the owner as
- * "you" first then askers by name, waiting runs naming who they are for too, and a routine's run
- * counted but listed for nobody (Bram).
+ * `GET /api/office` as `apps/api/src/modules/office/office.routes.ts` sends it: agents by id, the
+ * owner as "you" first then askers by name, waiting runs naming who they are for too, and a
+ * routine's run counted but listed for nobody (Bram).
  */
 const SERVER_BODY = JSON.stringify({
   agents: [

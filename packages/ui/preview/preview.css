@@ -256,4 +256,19 @@ main {
 }
 .seeds-cell:hover {
   background: var(--polvo-surface-2);
+/* ---- voice.html ---- */
+.voice-row {
+  align-items: flex-end;
+  gap: 24px;
+}
+.voice-live {
+  flex: none;
+}
+.voice-avatar,
+.voice-avatar svg {
+  display: block;
+}
+.voice-figure {
+  margin: 0;
+  text-align: center;
 }

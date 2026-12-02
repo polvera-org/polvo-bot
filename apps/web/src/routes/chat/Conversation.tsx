@@ -2,24 +2,29 @@ import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 import type { CompactionNumbers } from "@polvo/shared";
 import type { AgentAvatarState } from "@polvo/ui";
 import { AgentAvatar, Button, Icon, Markdown } from "@polvo/ui";
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
+import type { HelperState } from "../../components/HelperRow";
 import { relativeDay } from "../../lib/dates";
 import { chatBreaks } from "../../lib/plainText";
 import { TurnFoot } from "./Activity";
+import { CallCard } from "./CallCard";
 import { ChildNoteView, ChildPartCard } from "./ChildCards";
 import {
   ApprovalCard,
   ChangesCard,
   EndCard,
-  HandoffCard,
   OtherCard,
   Picture,
   RoutineRunCard,
 } from "./cards";
 import { useChatEnv } from "./env";
+import { Helper } from "./Helper";
 import type { Row } from "./history";
-import { isRunning, pendingApproval, workLine, type RunPart, type RunView } from "./run";
+import { MemoryLine } from "./Memory";
+import { isRunning, pendingApproval, stoppedLine, type RunPart, type RunView } from "./run";
+import { ToolCallRows, useOpenRows } from "./ToolCalls";
+import { turnBlocks } from "./toolRows";
 import { clock, compactionNumbers, dividerWords, type DividerKind } from "./words";
 
 /** A line across the conversation. Tap it for the one sentence that explains it. */
@@ -65,7 +70,7 @@ const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").le
 const FROM: Record<string, string> = {
   automation: "From an automation",
   channel: "From a channel",
-  // Not "from Polvo": Polvo is the main agent's name, and this is the app speaking.
+  // Not "from Polvo": that reads as the main agent, and this is the app speaking.
   system: "A note from the app",
 };
 
@@ -162,7 +167,49 @@ const WARNING_NOTICES: ReadonlySet<string> = new Set([
   "delegation_interrupted",
 ]);
 
-function Part({ part, first, last }: { part: RunPart; first: boolean; last: boolean }) {
+/** A hand-off's state as its row shows it: still open when its run ended (a restart) is stopped. */
+function handedOffState(part: Extract<RunPart, { kind: "delegation" }>, runEnded: boolean): HelperState {
+  if (part.state === null) return runEnded ? "stopped" : "working";
+  return part.state === "succeeded" ? "done" : "failed";
+}
+
+/**
+ * Work the agent handed to another agent: the helper's row, closed until the owner opens it.
+ * `runEnded`: the run that handed it off is over, so no word on it will come any more.
+ */
+function HandedOff({
+  part,
+  runEnded,
+}: {
+  part: Extract<RunPart, { kind: "delegation" }>;
+  runEnded: boolean;
+}) {
+  const env = useChatEnv();
+  return (
+    <Helper
+      agentId={part.toAgentId}
+      childSessionId={part.childSessionId}
+      childRunId={part.childRunId}
+      state={handedOffState(part, runEnded)}
+      summary={part.summary}
+      threadId={env.threadId}
+      testId="handoff-card"
+    />
+  );
+}
+
+function Part({
+  part,
+  first,
+  last,
+  runEnded,
+}: {
+  part: RunPart;
+  first: boolean;
+  last: boolean;
+  /** The turn's run is over. */
+  runEnded: boolean;
+}) {
   switch (part.kind) {
     case "text":
       return (
@@ -176,7 +223,7 @@ function Part({ part, first, last }: { part: RunPart; first: boolean; last: bool
     case "approval":
       return <ApprovalCard approval={part} />;
     case "delegation":
-      return <HandoffCard part={part} />;
+      return <HandedOff part={part} runEnded={runEnded} />;
     case "card":
       return <OtherCard part={part} />;
     case "notice":
@@ -203,10 +250,10 @@ function avatarState(run: RunView): AgentAvatarState {
 type TurnRowData = Extract<Row, { kind: "turn" }>;
 
 /**
- * One turn of the agent: what it said and showed, in order, then how the run ended, then the one
- * line that stands for all the work behind it. What it says is printed on the page, not in a
- * bubble; its face sits at the head of the turn, follows a long answer down the screen, and moves
- * only while the run is going.
+ * One turn of the agent: what it said and showed and the tool calls it made, as rows between its
+ * words, all in the order they happened; then how the run ended, then the receipt at its foot. What
+ * it says is printed on the page, not in a bubble; its face sits at the head of the turn, follows a
+ * long answer down the screen, and moves only while the run is going.
  */
 interface TurnProps {
   row: TurnRowData;
@@ -221,6 +268,8 @@ const sameTurn = (a: TurnProps, b: TurnProps) =>
   a.row.run === b.row.run &&
   a.row.live === b.row.live &&
   a.row.prompt === b.row.prompt &&
+  a.row.memory?.files === b.row.memory?.files &&
+  a.row.memory?.undone === b.row.memory?.undone &&
   a.newest === b.newest &&
   a.actionable === b.actionable;
 
@@ -228,6 +277,9 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
   const env = useChatEnv();
   const { run } = row;
   const running = isRunning(run);
+  const stopped = stoppedLine(run);
+  const blocks = useMemo(() => turnBlocks(run), [run]);
+  const openRows = useOpenRows();
   const pick = run.pick ? env.thinksWith(run.pick.harness, run.pick.model) : null;
   const pickLine = pick
     ? `Using ${pick}${env.workspaceName ? ` · in ${env.workspaceName}` : ""}`
@@ -261,20 +313,31 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
             </p>
           )
         ) : null}
-        {run.parts.map((part, i) => (
-          <Part
-            key={`${part.kind}:${part.id}`}
-            part={part}
-            first={run.parts[i - 1]?.kind !== "text"}
-            last={run.parts[i + 1]?.kind !== "text"}
-          />
-        ))}
+        {blocks.map((b) =>
+          b.kind === "rows" ? (
+            <ToolCallRows key={`rows:${b.id}`} rows={b.rows} open={openRows} />
+          ) : (
+            <Part
+              key={`${b.part.kind}:${b.part.id}`}
+              part={b.part}
+              first={b.first}
+              last={b.last}
+              runEnded={!running}
+            />
+          ),
+        )}
         {run.report && run.report.files.length > 0 ? (
           <ChangesCard run={run} actionable={actionable} />
         ) : null}
         <EndCard run={run} prompt={row.prompt?.text ?? ""} canAct={newest} />
-        {run.status === "cancelled" && workLine(run) === null ? (
-          <p className="chat-quiet">You stopped this.</p>
+        {stopped ? <p className="chat-quiet">{stopped}</p> : null}
+        {row.memory && !running ? (
+          <MemoryLine
+            runId={run.runId}
+            memory={row.memory}
+            agentName={env.agent.name}
+            canUndo={!env.readOnly}
+          />
         ) : null}
         <TurnFoot run={run} />
       </div>
@@ -309,7 +372,7 @@ export function Conversation({
 }: ConversationProps) {
   const env = useChatEnv();
   const lastTurn = [...rows].reverse().find((r) => r.kind === "turn");
-  // The changes that can be kept or discarded are the newest ones of the current conversation.
+  // The newest changes of the current conversation: their record says where a child's work went.
   const changes = [...rows]
     .reverse()
     .find(
@@ -350,6 +413,10 @@ export function Conversation({
             return <ChildNoteView key={row.id} note={row.note} />;
           case "routine":
             return <RoutineRunCard key={row.id} run={row.run} summary={row.summary} />;
+          case "call":
+            return (
+              <CallCard key={row.id} agentId={row.agentId} card={row.card} text={row.text} gone={row.gone} />
+            );
           case "turn":
             return (
               <Turn key={row.id} row={row} newest={row === lastTurn} actionable={row === changes} />

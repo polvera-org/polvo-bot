@@ -160,7 +160,8 @@ function setMode(id, params) {
 }
 
 function setConfig(id, params) {
-  state.config[params.configId] = params.value;
+  // `configEcho`: the agent takes a value under another name (an alias for a full id, or not).
+  state.config[params.configId] = script.configEcho?.[params.value] ?? params.value;
   reply(id, { configOptions: configOptions() });
 }
 

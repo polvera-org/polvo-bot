@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest";
 
 import { AGENT, AUTOMATION, routineThread, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { CHAT } from "../src/mock/fixtures/orchestration";
+import { STOP_GUARD_MS } from "../src/routes/chat/Composer";
 import { box, composer, idle, lastTurn, say, sendButton, stopButton, user } from "./chat-helpers";
 import { mountApp, renderApp } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
-const caci = { spaceId: SPACE.caci };
+const cobu = { spaceId: SPACE.cobu };
 /** A short thread (one earlier exchange, no folder): quick to draw, so quick to test. */
-const copywriter = `/chat/${threadOf(AGENT.caciCopy)}`;
+const copywriter = `/chat/${threadOf(AGENT.cobuCopy)}`;
 const main = () => screen.getByRole("main");
 /** The chat's own controls (its status, folder, "…" menu): at the end of the shell's top bar. */
 const bar = () => within(document.querySelector<HTMLElement>(".shell-bar__context")!);
@@ -18,8 +19,8 @@ const screenBar = () => within(main().querySelector<HTMLElement>(".polvo-screen_
 
 /**
  * A thread end to end on the mock: open it from the chat list, send, watch the reply arrive with
- * its work folded into one line, approve, then "reload" (fresh query cache, same mock data) and
- * see the same scroll replayed.
+ * its tool calls as rows between its words, approve, then "reload" (fresh query cache, same mock
+ * data) and see the same scroll replayed.
  */
 describe("a thread on the mock", () => {
   it("opens from the chat list, at the newest message, and reading it clears the count", async () => {
@@ -35,30 +36,43 @@ describe("a thread on the mock", () => {
     );
   });
 
-  it("sends, shows the work as one line, waits for an OK, and replays the same after reload", async () => {
+  it("sends, shows each tool call as a row in order, waits for an OK, and replays the same after reload", async () => {
     const u = user();
-    const { unmount } = renderApp(copywriter, caci);
+    const { unmount } = renderApp(copywriter, cobu);
     await say(u, "Install the dependencies and run the test suite");
     expect(await box()).toHaveValue("");
 
-    // The run stops at an approval. What it did so far is one line, not a list of tool calls.
+    // The run stops at an approval. What it did so far is in the turn, a row per call, between
+    // its words; no activity line at the foot.
     const card = await screen.findByTestId("approval-card");
     const live = screen.getByTestId("live-turn");
-    expect(within(live).getByTestId("activity")).toHaveTextContent("Needs your OK");
-    expect(within(live).queryAllByTestId("work-step")).toHaveLength(0);
+    const before = within(live).getAllByTestId("tool-row");
+    expect(before).toHaveLength(1);
+    expect(before[0]).toHaveTextContent("Reading package.json");
+    expect(before[0]).toHaveAttribute("data-state", "done");
+    expect(within(live).queryByTestId("activity")).toBeNull();
+    expect(within(live).queryByTestId("work-line")).toBeNull();
+    // No line to see, but a screen reader is told the run stopped for the owner.
+    const status = within(live).getByRole("status");
+    expect(status).toHaveTextContent("Needs your OK");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).toHaveClass("chat-sr");
+    // The row sits between the two things the agent said, in order.
+    const order = [...live.querySelectorAll('[data-testid="reply"], [data-testid="tool-row"]')];
+    expect(order.map((el) => el.getAttribute("data-testid"))).toEqual(["reply", "tool-row", "reply"]);
     expect(await stopButton()).toBeInTheDocument();
-    // One tap away: every step.
-    await u.click(within(live).getByTestId("activity"));
-    expect(within(live).getAllByTestId("work-step").length).toBeGreaterThan(0);
 
     await u.click(within(card).getByRole("button", { name: "Allow" }));
-    // Run over: the live turn folds into history, and its steps fold away again.
+    // Run over: the rows stay, closed, one line each; the foot is the receipt.
     await idle();
     expect(await stopButton()).toBeNull();
     const done = lastTurn();
     expect(done).toHaveTextContent(/finished cleanly/);
-    expect(within(done).queryAllByTestId("work-step")).toHaveLength(0);
-    expect(within(done).getByTestId("work-line")).toHaveTextContent(/^Worked .* · \d+ steps/);
+    const rows = within(done).getAllByTestId("tool-row");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(within(row).getByRole("button")).toHaveAttribute("aria-expanded", "false");
+    expect(within(done).getByTestId("work-line")).toHaveTextContent(/^Worked \S+/);
+    expect(within(done).getByTestId("work-line")).not.toHaveTextContent(/steps?/);
     expect(within(done).getByTestId("approval-card")).toHaveTextContent("You said yes");
     unmount();
 
@@ -66,24 +80,29 @@ describe("a thread on the mock", () => {
     await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(1));
     const again = lastTurn();
     expect(again).toHaveTextContent(/finished cleanly/);
+    const steps = within(again).getAllByTestId("tool-row");
+    expect(steps).toHaveLength(2);
+    // A row opens to what it really did; the tool's own name is only there.
+    expect(again).not.toHaveTextContent("read_file");
+    await u.click(within(steps[0]!).getByRole("button"));
+    expect(within(steps[0]!).getByTestId("tool-facts")).toHaveTextContent("read_file");
+    // The receipt opens what the run took.
     await u.click(within(again).getByTestId("work-line"));
-    const steps = within(again).getAllByTestId("work-step");
-    expect(steps.length).toBeGreaterThanOrEqual(2);
-    // A step opens to what was asked and what came back.
-    await u.click(steps[0]!.querySelector("button")!);
-    expect(within(again).getByText("Tool")).toBeInTheDocument();
+    expect(within(again).getByTestId("work-details")).toHaveTextContent(/^Took /);
   });
 
-  it("the top bar says what the agent is doing and where; dividers explain themselves", async () => {
+  it("the top bar says what the agent is doing; dividers explain themselves", async () => {
     const u = user();
     renderApp(`/chat/${threadOf(AGENT.polLesson)}`, { ...polvera, resume: false });
     await screen.findByRole("heading", { level: 1, name: "Lesson Writer" });
-    // No header of its own on a wide screen: the status and the folder are in the top bar.
+    // No header of its own on a wide screen: the status is in the top bar.
     expect(main().querySelector(".polvo-screen__bar")).toBeNull();
     await waitFor(() =>
       expect(bar().getByTestId("thread-status")).toHaveTextContent("Needs your OK"),
     );
-    expect(bar().getByRole("button", { name: "Works in book" })).toBeInTheDocument();
+    // Where it works is said once, in the line under the message box, not in the bar.
+    expect(bar().queryByRole("button", { name: /Works in/ })).toBeNull();
+    expect(await screen.findByTestId("status-line")).toBeInTheDocument();
     expect(await screen.findByTestId("approval-card")).toHaveTextContent(/Needs your OK:/);
 
     // Two conversations in one scroll, with a quiet line between them that explains itself.
@@ -101,14 +120,16 @@ describe("a thread on the mock", () => {
   // `/new` is gone (orchestration): another conversation is another chat, from New chat.
   it("/new typed in the box sends nothing and points to New chat, which opens a fresh chat", async () => {
     const u = user();
-    const { router } = renderApp(copywriter, caci);
+    const { router } = renderApp(copywriter, cobu);
     const input = await box();
     const dividers = screen.queryAllByTestId("divider").length;
     const messages = screen.getAllByTestId("message").length;
     await u.type(input, "/new{Enter}");
-    expect(await screen.findByTestId("new-hint")).toHaveTextContent(
-      "Use New chat to start another conversation. /clear resets this one.",
-    );
+    // The box says what replaced it: shortly in its placeholder, so it fits on a phone, and the
+    // whole sentence aloud for a screen reader.
+    const hint = "Use New chat to start another conversation. /clear resets this one.";
+    await waitFor(() => expect(input).toHaveAttribute("placeholder", "New chat, or /clear to reset."));
+    expect(screen.getByTestId("composer-status")).toHaveTextContent(hint);
     expect(input).toHaveValue("");
     expect(screen.getAllByTestId("message")).toHaveLength(messages);
     expect(screen.queryAllByTestId("divider")).toHaveLength(dividers);
@@ -156,7 +177,7 @@ describe("a thread on the mock", () => {
 
   it("clearing asks first and says what happens, then leaves a marker where the messages were", async () => {
     const u = user();
-    renderApp(copywriter, caci);
+    renderApp(copywriter, cobu);
     await box();
     await u.click(bar().getByRole("button", { name: "Chat options" }));
     await u.click(await screen.findByRole("menuitem", { name: "Clear this chat…" }));
@@ -195,7 +216,7 @@ describe("a thread on the mock", () => {
 
   it("a thread nobody wrote in yet offers a few first messages from the agent's job", async () => {
     const u = user();
-    renderApp(`/chat/${threadOf(AGENT.museReviewer)}`, { spaceId: SPACE.muse });
+    renderApp(`/chat/${threadOf(AGENT.mavuReviewer)}`, { spaceId: SPACE.mavu });
     expect(await screen.findByText("Say hello to Code Reviewer")).toBeInTheDocument();
     const starters = within(screen.getByRole("list", { name: "Ways to start" })).getAllByRole(
       "button",
@@ -214,18 +235,18 @@ describe("a thread on the mock", () => {
 
   it("what you were typing stays with its thread", async () => {
     const u = user();
-    const { unmount } = renderApp(copywriter, caci);
+    const { unmount } = renderApp(copywriter, cobu);
     await u.type(await box(), "half a thought");
     unmount();
 
-    const { router } = mountApp(`/chat/${threadOf(AGENT.caciShop)}`);
+    const { router } = mountApp(`/chat/${threadOf(AGENT.cobuShop)}`);
     expect(await box()).toHaveValue("");
     await router.navigate(copywriter);
     await waitFor(async () => expect(await box()).toHaveValue("half a thought"));
     // Sending it uses it up.
     await u.click(await sendButton());
     await waitFor(async () => expect(await box()).toHaveValue(""));
-    expect(localStorage.getItem(`polvo.draft.${threadOf(AGENT.caciCopy)}`)).toBeNull();
+    expect(localStorage.getItem(`polvo.draft.${threadOf(AGENT.cobuCopy)}`)).toBeNull();
   });
 
   it("while the agent works, what you send waits its turn and can be taken back", async () => {
@@ -233,7 +254,13 @@ describe("a thread on the mock", () => {
     renderApp(`/chat/${threadOf(AGENT.polResearch)}`, { ...polvera, resume: false });
     const input = await box();
     await waitFor(async () => expect(await stopButton()).toBeInTheDocument());
-    expect(screen.getByTestId("composer")).toHaveTextContent(/What you send now waits its turn/);
+    expect(input).toHaveAttribute(
+      "placeholder",
+      expect.stringMatching(/is working\. What you send now waits its turn\./),
+    );
+    expect(screen.getByTestId("composer")).not.toHaveTextContent(
+      /What you send now waits its turn/,
+    );
 
     await u.type(input, "And the dates{Enter}");
     await waitFor(() =>
@@ -249,9 +276,43 @@ describe("a thread on the mock", () => {
       expect(screen.getAllByTestId("message").at(-1)).not.toHaveTextContent("And the dates"),
     );
 
+    // A message was just sent, and for a moment after that the button does not stop (a double
+    // press on Send must not). Let that moment pass.
+    await new Promise((done) => setTimeout(done, STOP_GUARD_MS));
     await u.click((await stopButton())!);
     await idle();
     expect(lastTurn()).toHaveTextContent(/Stopped after|You stopped this/);
+  });
+
+  it("the box says one thing at a time: what replaced /new first, then that the agent works", async () => {
+    const u = user();
+    const waits = "Researcher is working. What you send now waits its turn.";
+    const hint = "Use New chat to start another conversation. /clear resets this one.";
+    renderApp(`/chat/${threadOf(AGENT.polResearch)}`, { ...polvera, resume: false });
+    const input = await box();
+    await waitFor(async () => expect(await stopButton()).toBeInTheDocument());
+    expect(input).toHaveAttribute("placeholder", waits);
+    // That the agent works is not read out: only the placeholder says it.
+    expect(screen.getByTestId("composer-status")).toBeEmptyDOMElement();
+
+    // The retired `/new` takes the placeholder: the box does not also say a message would wait.
+    await u.type(input, "/new{Enter}");
+    await waitFor(() => expect(input).toHaveAttribute("placeholder", "New chat, or /clear to reset."));
+    expect(screen.getByTestId("composer-status")).toHaveTextContent(hint);
+    expect(await stopButton()).toBeInTheDocument();
+    // No status is a line under the box any more.
+    expect(document.querySelector(".composer__hint")).toBeNull();
+
+    // Typing ends that; with the run still going, the working placeholder comes back.
+    await u.type(input, "a");
+    await u.clear(input);
+    expect(await stopButton()).toBeInTheDocument();
+    expect(input).toHaveAttribute("placeholder", waits);
+    expect(screen.getByTestId("composer-status")).toBeEmptyDOMElement();
+
+    // Nothing was sent, so Stop is not held back: it stops at once.
+    await u.click((await stopButton())!);
+    await idle();
   });
 
   it("a routine's thread shows its runs and offers Run now instead of a message box", async () => {
@@ -282,10 +343,12 @@ describe("a thread on the mock", () => {
   it("a handed-off task opens as read-only work, with the way back", async () => {
     const u = user();
     const { router } = renderApp(`/chat/${threadOf(AGENT.polLesson)}`, polvera);
-    const link = await screen.findByTestId("handoff-card");
-    expect(link).toHaveTextContent(/Lesson Writer asked Researcher/);
-    expect(link).toHaveAccessibleName("See Researcher's work");
-    await u.click(link);
+    const row = await screen.findByTestId("handoff-card");
+    expect(row).toHaveTextContent("Researcher");
+    const toggle = within(row).getAllByRole("button")[0]!;
+    expect(toggle).toHaveAccessibleName(/^Researcher, Done: /);
+    await u.click(toggle);
+    await u.click(within(row).getByRole("link", { name: "Open" }));
     expect(router.state.location.pathname).toMatch(/\/work\//);
     await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(0));
     expect(screenBar().getByRole("heading", { level: 1 })).toHaveTextContent("Researcher");
@@ -299,7 +362,7 @@ describe("a thread on the mock", () => {
 
   it("a paused agent says so above the box, and resumes from there", async () => {
     const u = user();
-    const { server } = renderApp(`/chat/${threadOf(AGENT.museRelease)}`, { spaceId: SPACE.muse });
+    const { server } = renderApp(`/chat/${threadOf(AGENT.mavuRelease)}`, { spaceId: SPACE.mavu });
     const note = await screen.findByTestId("thread-paused");
     expect(note).toHaveTextContent("Release Manager is paused");
     expect(note).toHaveTextContent("It takes no new work until you resume it.");
@@ -308,20 +371,20 @@ describe("a thread on the mock", () => {
     await u.click(within(note).getByRole("button", { name: "Resume" }));
     await waitFor(() => expect(screen.queryByTestId("thread-paused")).toBeNull());
     expect(await screen.findByText("Release Manager is back at work.")).toBeInTheDocument();
-    const res = await server.fetch("/api/agent-status", { headers: { "x-space-id": SPACE.muse } });
+    const res = await server.fetch("/api/agent-status", { headers: { "x-space-id": SPACE.mavu } });
     const { items } = (await res.json()) as { items: { agentId: string; paused: boolean }[] };
-    expect(items.find((s) => s.agentId === AGENT.museRelease)?.paused).toBe(false);
+    expect(items.find((s) => s.agentId === AGENT.mavuRelease)?.paused).toBe(false);
   });
 
   it("reading the end of a thread keeps it read: a reply seen as it lands is not counted", async () => {
     const u = user();
-    const { server } = renderApp(copywriter, caci);
+    const { server } = renderApp(copywriter, cobu);
     await say(u, "Write a tagline for the mugs");
     await idle();
     await waitFor(async () => {
-      const res = await server.fetch("/api/threads", { headers: { "x-space-id": SPACE.caci } });
+      const res = await server.fetch("/api/threads", { headers: { "x-space-id": SPACE.cobu } });
       const { items } = (await res.json()) as { items: { id: string; unreadCount: number }[] };
-      expect(items.find((t) => t.id === threadOf(AGENT.caciCopy))?.unreadCount).toBe(0);
+      expect(items.find((t) => t.id === threadOf(AGENT.cobuCopy))?.unreadCount).toBe(0);
     });
   });
 });

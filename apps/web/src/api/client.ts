@@ -14,13 +14,29 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: unknown;
-  constructor(status: number, code: string, message: string, details?: unknown) {
+  /** Seconds the server asked to wait (`retry-after` on a 429), when it said. */
+  readonly retryAfterS?: number;
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: unknown,
+    o: { retryAfterS?: number } = {},
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.details = details;
+    if (o.retryAfterS !== undefined) this.retryAfterS = o.retryAfterS;
   }
+}
+
+/** `retry-after` in seconds (the API sends whole seconds), or undefined when absent or unreadable. */
+function retryAfterOf(res: Response): number | undefined {
+  const raw = res.headers.get("retry-after");
+  const s = raw === null || raw.trim() === "" ? NaN : Number(raw);
+  return Number.isFinite(s) && s >= 0 ? s : undefined;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -100,17 +116,22 @@ export function browserTimeZone(): { timeZone?: string } {
 
 export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+  /** Sent as JSON; a `Blob` is sent as it is, with its own type (a recording). */
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined>;
   /** Send `x-space-id` (default true). Host-level routes ignore it. */
   space?: boolean;
   signal?: AbortSignal;
+  /** Outlives the page: a request sent while the tab closes (hang up a call) is still delivered. */
+  keepalive?: boolean;
 }
 
 /** The only place in the app that issues HTTP requests (through the transport switch). */
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
-  if (opts.body !== undefined) headers["content-type"] = "application/json";
+  const raw = typeof Blob !== "undefined" && opts.body instanceof Blob ? opts.body : null;
+  if (opts.body !== undefined)
+    headers["content-type"] = raw ? raw.type || "application/octet-stream" : "application/json";
   if (opts.space !== false) {
     const space = getActiveSpaceId();
     if (space) headers["x-space-id"] = space;
@@ -125,8 +146,9 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       method: opts.method ?? "GET",
       credentials: "include",
       headers,
-      ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+      ...(opts.body !== undefined ? { body: raw ?? JSON.stringify(opts.body) } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.keepalive ? { keepalive: true } : {}),
     });
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
@@ -143,14 +165,21 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       parsed = undefined;
     }
   }
-  if (!res.ok) {
-    // No error body at all from a 5xx: the dev proxy (or a gateway) answered for an API that is
-    // down or restarting. Say so, rather than "request failed".
-    if (parsed === undefined && UNREACHABLE.has(res.status))
-      throw notify(new ApiError(res.status, "network_error", "Cannot reach the server"), path);
-    throw notify(parseErrorBody(res.status, parsed), path);
-  }
+  if (!res.ok) throw notify(failureOf(res, parsed), path);
   return parsed as T;
+}
+
+/** The error a failed response stands for, with the server's `retry-after` when it sent one. */
+function failureOf(res: Response, parsed: unknown): ApiError {
+  // No error body at all from a 5xx: the dev proxy (or a gateway) answered for an API that is
+  // down or restarting. Say so, rather than "request failed".
+  if (parsed === undefined && UNREACHABLE.has(res.status))
+    return new ApiError(res.status, "network_error", "Cannot reach the server");
+  const err = parseErrorBody(res.status, parsed);
+  const retryAfterS = retryAfterOf(res);
+  return retryAfterS === undefined
+    ? err
+    : new ApiError(err.status, err.code, err.message, err.details, { retryAfterS });
 }
 
 function notify(err: ApiError, path: string): ApiError {

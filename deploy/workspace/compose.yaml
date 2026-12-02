@@ -8,8 +8,9 @@
 #   every compose command, or put `COMPOSE_FILE=compose.yaml:compose.postgres.yaml` in `.env`
 #   beside them (install.sh and bin/polvo add it whenever postgres.env is there).
 # - Only two ports reach the host, both on 127.0.0.1: the app and API (4420) and published pages
-#   (4430). The MCP, egress and model proxies (4421-4423) and the test Postgres (5442) stay inside
-#   the workspace's namespace.
+#   (4430); a third, the voice listener (4440), with compose.voice.yaml when polvo.env sets
+#   POLVO_VOICE_URL. The MCP, egress and model proxies (4421-4423) and the test Postgres (5442)
+#   stay inside the workspace's namespace.
 # - Settings that shape the stack (image, host ports, subnet, volume names, memory) are read by
 #   Compose from the shell or from `.env` beside this file; every one has a default except
 #   POLVO_VERSION. README.md lists them. The app's own settings and secrets come from env files
@@ -57,8 +58,11 @@ services:
       POLVO_HOST: 0.0.0.0 # inside the container; the host side is 127.0.0.1 only (ports below)
       POLVO_PORT: "4420"
       POLVO_PAGES_PORT: "4430"
-      # Always users: the API refuses none inside the container (the unsafe option is for the
-      # by-hand host path only; apps/api/src/config.ts).
+      # The voice listener, started only with POLVO_VOICE_URL; compose.voice.yaml publishes it.
+      POLVO_VOICE_PORT: "4440"
+      # users here; compose.sandcrab.yaml lets .env choose users or sandcrab. The API refuses none
+      # inside the container (the unsafe option is for the by-hand host path only;
+      # apps/api/src/config.ts).
       POLVO_ISOLATION: users
       # Requests through a published port come from the bridge gateway (spike S5), so that is the
       # proxy whose X-Forwarded-For counts. Never loopback: the API refuses it in the container.
@@ -98,12 +102,14 @@ services:
       nofile: { soft: 65536, hard: 65536 }
     stop_grace_period: 30s
     healthcheck:
-      # 200 with the database up, 503 without. Migrations run before the port opens.
+      # 200 with the database up, 503 without. Migrations run before the port opens. A first start
+      # on a slow host can take minutes (about 4 under arm64 emulation): failed checks count only
+      # after the start period, and a healthy answer ends it at once (start_interval).
       test: ["CMD", "curl", "-fsS", "--max-time", "4", "-o", "/dev/null", "http://127.0.0.1:4420/health"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 120s
+      start_period: ${POLVO_START_PERIOD:-600s}
       start_interval: 3s
     networks:
       polvo_net: {}

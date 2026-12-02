@@ -2,6 +2,7 @@ import type { ApprovalDto, RunEvent } from "@polvo/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APPROVALS, RunPlayer, type Step } from "../src/mock/player";
+import { buildScript } from "../src/mock/scripts";
 import { MockDb } from "../src/mock/store";
 import { T, type RunRow, type SessionRow } from "../src/mock/types";
 
@@ -25,6 +26,7 @@ function setup() {
           error: null,
           lastSeq: 0,
           costUsd: null,
+          memory: null,
           startedAt: null,
           finishedAt: null,
           createdAt: new Date(START).toISOString(),
@@ -197,6 +199,41 @@ describe("run player", () => {
       endReason: "user",
     });
     expect(player.cancel(RUN)).toBe(false);
+  });
+
+  it("plays the tool rows script: a late command, a diff, an output, an allowed call named by id", () => {
+    const { player } = setup();
+    let n = 0;
+    const { steps } = buildScript({
+      kind: "tools",
+      prompt: "Show me the tools",
+      seed: RUN,
+      id: () => `id-${++n}`,
+      agentName: "Scout",
+    });
+    player.start(SPACE, RUN, steps);
+    play();
+    const events = player.eventsAfter(RUN, 0);
+    const at = (pred: (e: RunEvent) => boolean) => events.findIndex(pred);
+
+    const late = events.find((e) => e.type === "tool.started" && e.kind === "terminal" && e.input === undefined);
+    expect(late).toBeDefined();
+    const id = late?.type === "tool.started" ? late.toolCallId : "";
+    const update = at((e) => e.type === "tool.updated" && e.toolCallId === id);
+    const finish = at((e) => e.type === "tool.finished" && e.toolCallId === id);
+    expect(events[update]).toMatchObject({ input: { command: expect.any(String) } });
+    expect(at((e) => e.type === "tool.started" && e.toolCallId === id)).toBeLessThan(update);
+    expect(update).toBeLessThan(finish);
+    expect(events[finish]).toMatchObject({ output: { text: expect.any(String), exitCode: 0 } });
+    expect(events.find((e) => e.type === "notice" && e.code === "auto_approved")).toMatchObject({
+      toolCallId: id,
+    });
+    expect(events.some((e) => e.type === "tool.finished" && !e.ok && e.output?.exitCode !== 0)).toBe(true);
+    const edit = events.find((e) => e.type === "tool.started" && e.kind === "edit" && e.diff);
+    expect(edit?.type === "tool.started" ? edit.diff : []).toEqual(
+      expect.arrayContaining([expect.objectContaining({ oldText: expect.any(String), newText: expect.any(String) })]),
+    );
+    expect(events.at(-1)).toMatchObject({ type: "run.status", status: "succeeded" });
   });
 
   it("resumes stored playback after a restart", () => {

@@ -1,0 +1,136 @@
+# ministack execution flow: agent-memory. A MEMORY.md per agent that reaches its context, the
+# owner's view of memory changes, quiet memory writes on ACP harnesses, and a shared folder.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/agent-memory.flow.yaml
+
+slug: agent-memory
+name: "Agent memory: MEMORY.md in context and a shared knowledge folder"
+summary: >-
+  Each agent has a memory folder that nothing reads for it. This flow makes MEMORY.md the hub polvo
+  injects at the start of a conversation segment (500 lines or 70 KB), shows memory changes on the
+  run with a diff and an undo, lets Codex and Antigravity write inside the memory folder without
+  asking, and adds a _shared/ folder per space with an injected INDEX.md (200 lines or 20 KB).
+  Search with qmd, consolidation and embeddings are later flows; the qmd spike runs here so the
+  next flow starts from numbers.
+created: "2026-11-26"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Design: MEMORY.md hub, first-message snapshot, _shared/ folder, research"
+    depends_on: []
+    artifacts: ["docs/plans/agent-memory.design.md"]
+    status: done
+
+  - id: decisions
+    phase: plan
+    agent: nicolas
+    title: "Owner settles the 14 open questions (human)"
+    depends_on: ["design"]
+    artifacts: ["docs/plans/agent-memory.design.md"]
+    status: done
+
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Write the flow and the plan from the design"
+    depends_on: ["decisions"]
+    artifacts: ["docs/plans/agent-memory.flow.yaml", "docs/plans/agent-memory.plan.mdx"]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the plan in the browser (human)"
+    depends_on: ["plan"]
+    artifacts: []
+    status: done
+
+  - id: read-index
+    phase: implement
+    agent: ada
+    title: "workspaces: readMemoryIndex reads MEMORY.md as the run user, regular file only, cut at 500 lines or 70 KB with the cut line"
+    depends_on: ["plan-approval"]
+    artifacts: ["packages/workspaces/src/memory.ts", "packages/workspaces/test/"]
+    status: done
+
+  - id: inject
+    phase: implement
+    agent: ada
+    title: "engine: new memory paragraph in runInstructions (static bytes); memory block in runContext after the time, through the redactor; read on a new segment or after a compacted event; never for untrusted or summary runs"
+    depends_on: ["read-index"]
+    artifacts: ["packages/engine/src/runs/instructions.ts", "packages/engine/src/runs/request.ts", "packages/engine/test/"]
+    status: done
+
+  - id: acp-rule
+    phase: implement
+    agent: ada
+    title: "acp: decideByRules allows an edit whose every path is inside the agent's own memory folder, in trusted runs; anything else still asks"
+    depends_on: ["plan-approval"]
+    artifacts: ["packages/acp/src/bridge.ts", "packages/acp/test/"]
+    status: done
+
+  - id: qmd-spike
+    phase: implement
+    agent: ada
+    title: "Spike: build the Rust qmd for Linux in the workspace image; time qmd update and qmd search (BM25); confirm the cache path can sit under the space's HOME. Numbers only, nothing shipped"
+    depends_on: ["plan-approval"]
+    artifacts: ["docs/research/qmd-spike.md"]
+    status: done
+
+  - id: memory-api
+    phase: implement
+    agent: ada
+    title: "api: per run, the memory files it changed with their diff, and an undo that adds a new commit; per agent, the folder listing with sizes, read-only"
+    depends_on: ["read-index"]
+    artifacts: ["packages/workspaces/src/memory.ts", "apps/api/src/modules/runs/", "apps/api/src/modules/agents/", "apps/api/src/dto/"]
+    status: done
+
+  - id: memory-web
+    phase: implement
+    agent: ada
+    title: "web: 'memory: N files changed' on the run with diff and undo; the agent page shows the memory folder and sizes. Own components, light and dark"
+    depends_on: ["memory-api"]
+    artifacts: ["apps/web/src/routes/chat/", "apps/web/src/routes/agents/", "apps/web/src/api/"]
+    status: done
+
+  - id: shared
+    phase: implement
+    agent: ada
+    title: "_shared/ per space: folder and link at .polvo/memory/_shared/, RunRequest.knowledgeDir handled wherever memoryDir is, INDEX.md injected with MEMORY.md (200 lines or 20 KB), instructions for the shared folder, the acp rule extended to it"
+    depends_on: ["inject", "acp-rule", "memory-api"]
+    artifacts: ["packages/workspaces/src/", "packages/kernel/src/harness/launch-spec.ts", "packages/plugins/claude/src/", "packages/plugins/cursor/src/permissions.ts", "packages/acp/src/", "packages/engine/src/runs/"]
+    status: done
+
+  - id: verify-core
+    phase: verify
+    agent: nebula
+    title: "Review phases 1 to 3: block only on a new segment or after compaction, same instruction bytes across runs, cap and cut line, a MEMORY.md link reads nothing, untrusted runs get none, undo is a new commit"
+    depends_on: ["inject", "acp-rule", "memory-web"]
+    artifacts: ["docs/plans/agent-memory.review.md"]
+    status: done
+
+  - id: verify-shared
+    phase: verify
+    agent: nebula
+    title: "Review _shared/: another space cannot read it, untrusted runs get none, every harness handles knowledgeDir"
+    depends_on: ["shared"]
+    artifacts: ["docs/plans/agent-memory.review.md"]
+    status: done
+
+  - id: live-check
+    phase: verify
+    agent: nova
+    title: "Live: tell an agent a preference, open a new chat, ask; one agent writes a shared fact, another answers from it; run card and agent page in the browser, light and dark; a Codex memory write does not ask"
+    depends_on: ["verify-core", "verify-shared"]
+    artifacts: []
+    status: doing
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs: memory-and-sandbox.md, orchestration.md, CHANGELOG"
+    depends_on: ["live-check"]
+    artifacts: ["docs/memory-and-sandbox.md", "docs/orchestration.md", "CHANGELOG.md"]
+    status: done

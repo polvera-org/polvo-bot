@@ -1,12 +1,15 @@
 /**
- * The transport switch. `request()` (client.ts) and `subscribeRun()` (sse.ts) reach the network
+ * The transport switch. `request()` (client.ts) and the event streams (sse.ts) reach the network
  * only through these two functions, so flipping `VITE_MOCK` swaps the whole backend for the
- * in-browser mock server in `src/mock` without any view knowing.
+ * in-browser mock server in `src/mock` without any view knowing. A call's voice has a third:
+ * `mockCallVoice`, the mock's scripted call in place of ElevenLabs.
  *
  * The flag is read inline (`import.meta.env.VITE_MOCK === "1"`) on purpose: the build replaces it
  * with a constant, Rollup folds the branch, and the dynamic `import("../mock")` disappears with
  * it. With the flag off, no mock code ships.
  */
+
+import type { CallVoiceStarter } from "./calls";
 
 /** Minimal EventSource surface the SSE helper uses; the real one and the mock both satisfy it. */
 export interface RunEventSource {
@@ -36,4 +39,16 @@ export async function openEventSource(url: string): Promise<RunEventSource> {
     return openMockEventSource(url);
   }
   return new EventSource(url, { withCredentials: true });
+}
+
+/**
+ * The mock's scripted call voice when the mock is on (no network, no microphone), else null and
+ * the call screen uses the ElevenLabs SDK.
+ */
+export async function mockCallVoice(): Promise<CallVoiceStarter | null> {
+  if (import.meta.env.VITE_MOCK === "1") {
+    const { startMockCallVoice } = await import("../mock");
+    return startMockCallVoice;
+  }
+  return null;
 }

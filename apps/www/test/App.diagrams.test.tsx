@@ -8,7 +8,7 @@ import * as content from "../src/content";
 import { SCENES, advance, fakeClock, playUntil, scene } from "./scenes";
 
 describe("the diagrams", SCENES, () => {
-  it("draws the team as an org picture: you, Polvo, and a curve to each agent", () => {
+  it("draws the team as an org picture: you, Ori, and a curve to each agent", () => {
     const { container } = render(<App />);
     fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.pause }));
     const org = scene(container, ".org-fig");
@@ -169,7 +169,7 @@ describe("phone and connections", SCENES, () => {
     fireEvent.click(within(market).getByRole("radio", { name: /^Agents/ }));
     expect(list("apps")).toHaveAttribute("inert");
     expect(list("agents")).not.toHaveAttribute("inert");
-    expect(within(list("agents")).getByText("Bram")).toBeInTheDocument();
+    expect(within(list("agents")).getByText("Ayan")).toBeInTheDocument();
     fireEvent.click(within(market).getByRole("radio", { name: /^Skills/ }));
     expect(list("skills")).not.toHaveAttribute("inert");
     expect(within(list("skills")).getByText(c.skillsMore)).toBeInTheDocument();

@@ -30,11 +30,13 @@ Nothing is installed in the checkout. vite, React, react-dom and `@polvo/ui` res
 
 Put `packages/site-kit/bin` (or the installed package's `bin`) on the agent's `PATH`. The bin imports `dist/cli.js`, so build the package first. The kit must be installed with its dependencies wherever it lives; the checkout needs nothing.
 
+polvo does this itself: a `polvo-site` wrapper first on every run's `PATH`. Under `POLVO_ISOLATION=sandcrab` a run cannot see the app's install, so the workspace image carries a self-contained copy of this package (`pnpm deploy`, in `deploy/workspace/Dockerfile`) that the API copies into the harness root at start. [docs/pages.md](../../docs/pages.md#where-polvo-site-comes-from) has both layouts. Whatever this package needs at run time must be in `files` or a production dependency, or the copy will not have it.
+
 ## Template
 
 `template/` is copied by `new`: `polvo.site.json`, `theme.css` (token overrides, loaded after the blocks' CSS), `src/site.ts`, `src/pages/Home.tsx`, `public/favicon.svg`.
 
-## Not ported from dex
+## Not ported from ref-a
 
 The font picker and the sharp image pipeline. Images are used as given; `Image` never resizes.
 

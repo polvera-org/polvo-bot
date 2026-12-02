@@ -1,0 +1,422 @@
+/* The call screen (DESIGN.md beside this file). Tokens only; printed on the page, nothing boxed
+   but the cards the agent puts on screen and the consent card of an approval. Sky is the
+   conversation, lime what waits on the owner, flame the one way out. */
+
+/* ---- the frame: while a call is on, the screen fits the window ----
+   The body does not scroll; each part that can grow (a card, the notes, the transcript) scrolls
+   inside itself. Mute and Hang up are the screen's pinned footer (`Screen`'s `footer`), so they
+   never move whatever opens above them. */
+.call-screen--live > .polvo-screen__body {
+  overflow: hidden;
+}
+.call-screen--live > .polvo-screen__body > .polvo-screen__column {
+  height: 100%;
+  /* The column is a grid: its one row must take the height, or the call area (a size container,
+     so it has no height of its own) collapses to nothing. */
+  grid-template-rows: minmax(0, 1fr);
+}
+/* The call area is the container the layout answers to (its own width and height, not the
+   window's: the shell's side list takes part of the window). */
+.call-screen__live {
+  container: call / size;
+  height: 100%;
+  min-width: 0;
+}
+
+/* ---- the layout (DESIGN.md "Layout") ----
+   Nothing on screen: the agent large and centred with its status word, the notes under it, the
+   transcript taking the rest (at least about three lines). */
+.call-layout {
+  --call-character: clamp(96px, min(38cqh, 60cqw), 280px);
+  --call-lines: 6.5rem;
+  --call-notes-max: 30cqh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(var(--call-lines), 1fr);
+  grid-template-areas:
+    "stage"
+    "notes"
+    "transcript";
+  gap: var(--polvo-space-3);
+  height: 100%;
+  max-width: 75rem;
+  margin-inline: auto;
+  padding: var(--polvo-space-4) var(--polvo-page-gutter) var(--polvo-space-3);
+}
+
+/* A card open on a wide call area: the card takes the main room; the agent, its status, the notes
+   and the transcript step into a side column. */
+@container call (width >= 56rem) {
+  .call-screen__live[data-panel="open"] .call-layout {
+    --call-character: clamp(64px, 16cqh, 128px);
+    --call-notes-max: 40cqh;
+    grid-template-columns: minmax(0, 1fr) clamp(16rem, 30cqw, 22rem);
+    grid-template-rows: auto auto minmax(var(--call-lines), 1fr);
+    grid-template-areas:
+      "panel stage"
+      "panel notes"
+      "panel transcript";
+    column-gap: var(--polvo-space-5);
+  }
+}
+
+/* A card open on a narrow call area (a phone): the agent shrinks to a header row; the card, the
+   notes and the transcript stack, each scrolling inside itself. */
+@container call (width < 56rem) {
+  .call-screen__live[data-panel="open"] .call-layout {
+    --call-character: 48px;
+    --call-notes-max: 25cqh;
+    grid-template-rows: auto minmax(0, 3fr) auto minmax(var(--call-lines), 2fr);
+    grid-template-areas:
+      "stage"
+      "panel"
+      "notes"
+      "transcript";
+  }
+  .call-screen__live[data-panel="open"] .call-stage {
+    grid-auto-flow: column;
+    justify-content: start;
+    align-items: center;
+  }
+}
+
+/* Something waits on the owner's OK (DESIGN.md "Approvals"). The notes lose their cap and grow to
+   show the whole card, buttons included; the transcript gives way down to its minimum (its row's
+   floor, --call-lines). The notes' row is `auto` and the transcript's is `minmax(--call-lines, fr)`,
+   so the grid gives the notes their whole content before any `fr` row gets more than its floor.
+   The agent steps back to make room: smaller, and on a short call area a header row beside its
+   status word, as on a phone with a card open. */
+.call-screen__live[data-approval="waiting"] .call-notes {
+  max-height: none;
+}
+.call-screen__live[data-approval="waiting"]:not([data-panel="open"]) .call-layout {
+  --call-character: clamp(64px, 16cqh, 128px);
+}
+@container call (height < 40rem) {
+  .call-screen__live[data-approval="waiting"]:not([data-panel="open"]) .call-layout {
+    --call-character: 48px;
+  }
+  .call-screen__live[data-approval="waiting"]:not([data-panel="open"]) .call-stage {
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+  }
+}
+@container call (width >= 56rem) and (height < 40rem) {
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-layout {
+    --call-character: 48px;
+  }
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-stage {
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+  }
+}
+/* A card open on a narrow call area: the card on screen gives way before the approval does, down
+   to its title row (3.5rem); what does not fit there is cut, not drawn over the notes. */
+@container call (width < 56rem) {
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-layout {
+    grid-template-rows: auto minmax(3.5rem, 3fr) auto minmax(var(--call-lines), 2fr);
+  }
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-screen__deck {
+    overflow: clip;
+  }
+}
+
+/* The agent with what it is doing under it. */
+.call-stage {
+  grid-area: stage;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+}
+.call-character {
+  width: var(--call-character);
+  aspect-ratio: 1;
+  position: relative;
+}
+/* The size eases when the layout changes, unless the owner asked for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .call-character {
+    transition: width var(--polvo-duration-slow) var(--polvo-ease-standard);
+  }
+}
+.call-character > canvas,
+.call-character > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+/* Before the server says who answers: the place the character will take, empty. */
+.call-character--waiting {
+  border-radius: var(--polvo-radius-full);
+  background: var(--polvo-surface-2);
+}
+
+/* "Listening", "Thinking", "Speaking": the conversation's state, sky words; the others ink. */
+.call-status {
+  margin: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+.call-status[data-status="Listening"],
+.call-status[data-status="Thinking"],
+.call-status[data-status="Speaking"] {
+  color: var(--polvo-sky-text);
+}
+
+/* Beside the conversation: the work handed off and what waits on the owner. Scrolls inside itself
+   past a share of the call area, so the transcript keeps its lines (no share while an approval
+   waits: see above). A column: everything keeps its height except the approval shown in full,
+   which gives way first, and inside it only its details (its title and buttons stay). */
+.call-notes {
+  grid-area: notes;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  min-height: 0;
+  max-height: var(--call-notes-max);
+}
+.call-notes > * {
+  flex: none;
+}
+.call-screen__live[data-panel="open"] .call-notes {
+  align-items: stretch;
+}
+.call-notes__waiting {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 30rem;
+  min-height: 0;
+}
+.call-notes__waiting > .chat-card--consent {
+  flex: 0 1 auto;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, auto) auto;
+}
+/* The approvals waiting behind it: one line each. */
+.call-more {
+  display: grid;
+  gap: var(--polvo-space-1);
+  width: 100%;
+  max-width: 30rem;
+}
+.call-more__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-more__line {
+  max-width: 100%;
+  justify-content: flex-start;
+}
+.call-more__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-note {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+
+/* The agents at work on this call: one flat list of the shared helper rows (HelperRow), each
+   hand-off's own row and then its delegates', all at the same left edge as the transcript, no
+   indent (the chat sets them in; the call does not). The notes centre what they hold (the approval
+   card), so the list stretches itself to the column instead of shrinking to its rows. A finished
+   row leaves after a minute of being seen; the transcript keeps a delegate's. */
+.call-rows {
+  align-self: stretch;
+  display: grid;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-rows > li {
+  min-width: 0;
+}
+/* A row on the call screen (the live area and the transcript): the room it has up to 28rem, a
+   share of the column on a phone, never shrunk to its words; the name keeps its width, the line
+   takes the rest and is cut to fit, the caret stays at the right edge. */
+.call-screen .helper-row {
+  --helper-work-max: 14rem;
+  max-width: min(28rem, 100%);
+}
+@media (max-width: 767px) {
+  .call-screen .helper-row {
+    max-width: 92%;
+  }
+}
+
+/* What the agent put on screen: the main room while it is open. One card, or tabs over several;
+   the card is as tall as it needs up to the room it has, then scrolls inside. */
+.call-screen__deck {
+  grid-area: panel;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.call-deck__tabs {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+.call-deck__panel:not([hidden]) {
+  display: grid;
+  min-height: 0;
+}
+.call-deck__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-3);
+  margin-bottom: var(--polvo-space-3);
+  min-width: 0;
+}
+.call-card {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  align-self: start;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.call-card__head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-bottom: 1px solid var(--polvo-border);
+}
+.call-card__title {
+  margin: 0;
+  font-size: var(--polvo-text-md);
+  font-weight: var(--polvo-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.call-card__body {
+  padding: var(--polvo-space-4);
+  min-height: 0;
+}
+.call-sources {
+  display: grid;
+  gap: var(--polvo-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-source {
+  display: grid;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+.call-source__title {
+  overflow-wrap: anywhere;
+}
+.call-source__note {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+
+/* The transcript: ink lines under who said them, newest at the bottom. During the call it takes
+   the rest of its column; after it (the stopped states) it is a box of its own height.
+   The divider and the space under it are on the frame, which does not scroll; only the lines
+   inside scroll. Padding on the scroll box itself would scroll away with the lines, and the line
+   stuck at the top would be cut right against the divider. */
+.call-transcript {
+  grid-area: transcript;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--polvo-border);
+  padding-top: var(--polvo-space-3);
+}
+.call-transcript__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.call-screen__over .call-transcript {
+  max-height: 40vh;
+  min-height: 6rem;
+}
+.call-transcript__scroll:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.call-transcript__empty {
+  margin: 0;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.call-transcript__lines {
+  display: grid;
+  gap: var(--polvo-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call-line {
+  display: grid;
+  gap: var(--polvo-space-1);
+}
+/* A helper's row among the lines: not a line (nobody said it), so no name over it. */
+.call-aside {
+  min-width: 0;
+}
+.call-line__who {
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+.call-line__text {
+  color: var(--polvo-text);
+  line-height: var(--polvo-leading-normal);
+  overflow-wrap: anywhere;
+}
+/* The agent's voice silenced: its words are the captions, so its latest line is set a size up and
+   heavier, the same ink (nothing new in colour: it is still the transcript). */
+.call-line--latest .call-line__text {
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
+}
+
+/* Mute and hang-up: the screen's footer, at the bottom of the call where a thumb reaches them. */
+.call-controls {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--polvo-space-4);
+}
+/* Mute pressed (the microphone or the agent's voice is off): a fill of its own, and hover and press fills a step past
+   it, so a hovered pressed button still reads as pressed (the kit's buttons read these). */
+.call-mute[aria-pressed="true"] {
+  --_bg: var(--polvo-border);
+  --_bg-hover: var(--polvo-border-strong);
+  --_bg-active: var(--polvo-border-strong);
+  --_border: var(--polvo-border-strong);
+  --_fg: var(--polvo-text);
+}
+
+.call-screen__over {
+  display: grid;
+  gap: var(--polvo-space-5);
+  padding-top: var(--polvo-space-6);
+}

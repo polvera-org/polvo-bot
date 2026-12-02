@@ -348,8 +348,12 @@ async function foldersUpToCheckout(root: string): Promise<string[]> {
  */
 const ownerRights = (top: string) => ["-P", top, "-xdev", "-type", "d", "-exec", CHMOD_BIN, "u+rwx", "{}", ";"];
 
-/** The last line of a delete's stderr, short. */
-const lastLine = (text: string) => clip(text.trim().split("\n").at(-1) ?? "", 200);
+/**
+ * The last line of a delete's stderr. It ends up in the run's error, which the engine redacts whole
+ * and then cuts to 1000 characters; this cut, before redaction, is only a memory bound and falls
+ * past that.
+ */
+const lastLine = (text: string) => clip(text.trim().split("\n").at(-1) ?? "", 4000);
 
 /**
  * Removes one control path from the checkout: as the run user, whose tree it is (a link swapped in

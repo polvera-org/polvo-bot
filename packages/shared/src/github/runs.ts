@@ -62,6 +62,12 @@ export const GITHUB_RUN_REASONS = {
     "rounds_used",
     /** The PR used its base syncs (`syncsPerPr`). */
     "sync_cap",
+    /**
+     * GitHub did not start CI on the head (`not_run`), or its workflow runs could not be read
+     * (`unknown`), where GitHub CI checks the fixes: the fix or sync waits until CI runs and is
+     * read. The row's message says which.
+     */
+    "ci_not_run",
   ],
   failed: [
     "checkout_failed",

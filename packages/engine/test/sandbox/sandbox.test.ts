@@ -20,11 +20,12 @@ import {
 import { chmod, lstat, mkdir, readdir, rename, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SandboxStep, SpaceRef } from "@polvo/kernel";
-import { NO_USERNS } from "@polvo/kernel/harness";
-import { createMemoryLogger } from "@polvo/kernel/testing";
+import { NO_USERNS, STOP_SCRIPT, createLocalLauncher } from "@polvo/kernel/harness";
+import { createFakeLauncher, createMemoryLogger } from "@polvo/kernel/testing";
 import type { RunAs } from "@polvo/workspaces";
 
 import {
@@ -37,11 +38,12 @@ import {
   SANDBOX_BATCH_MEMORY,
   sandboxConcurrency,
   SLOT_LIMITS,
+  slotExec,
   slotPaths,
-  STOP_SCRIPT,
   stopUidProcesses,
   uidHasProcesses,
   type SandboxSession,
+  type SlotExec,
   type SlotOps,
 } from "../../src/sandbox/index.js";
 import { SlotError, sandboxEnv, sandboxPath, shimDir } from "../../src/sandbox/slot.js";
@@ -61,6 +63,9 @@ interface Recorded {
   userns: boolean;
 }
 
+/** Every slot command for real, through a local launcher, as the test's own user and without limits. */
+const asSelf = (o: SlotExec) => slotExec(createLocalLauncher(), { ...o, as: null, limits: false, userNamespace: false });
+
 function recordingOps(o: { kill?: () => boolean } = {}) {
   const commands: Recorded[] = [];
   const lchowns: { path: string; uid: number; gid: number }[] = [];
@@ -68,14 +73,13 @@ function recordingOps(o: { kill?: () => boolean } = {}) {
   /** What each step's network namespace would have been (netns.ts): the step runs without one here. */
   const isolated: { uid: number; workspace: string; network: StepNetwork }[] = [];
   const ops: SlotOps = {
-    command(argv, as, limits, o) {
-      commands.push({ argv, as, limits, userns: o?.allowUserNamespace === true });
-      return { bin: argv[0]!, args: argv.slice(1) };
+    exec(e) {
+      commands.push({ argv: e.argv, as: e.as, limits: e.limits, userns: e.userNamespace === true });
+      return asSelf(e);
     },
     runtime: {
       command({ argv, ...o }) {
         isolated.push(o);
-        commands.push({ argv, as: { uid: o.uid, gid: o.uid }, limits: true, userns: true });
         return { bin: argv[0]!, args: argv.slice(1) };
       },
     },
@@ -322,12 +326,18 @@ describe("Sandbox.exec queued for a slot (soak1 re-run: the wait counted toward 
 
 describe("Sandbox.exec stopped while the slot is prepared (github loop: a bound hit read as a broken sandbox)", () => {
   const q = { pluginId: "github", sessionId: "s" };
-  /** The copy into the slot runs `archive` instead of `git archive`: it never ends on its own. */
-  function copyRuns(archive: string[]) {
+  /** The copy into the slot runs `archive` instead of `git archive` (and `extract` instead of `tar`). */
+  function copyRuns(archive: string[], extract?: string[]) {
     const rec = recordingOps();
-    const command = rec.ops.command.bind(rec.ops);
-    rec.ops.command = (argv, as, limits, o) =>
-      argv.includes("archive") ? { bin: archive[0]!, args: archive.slice(1) } : command(argv, as, limits, o);
+    const exec = rec.ops.exec.bind(rec.ops);
+    rec.ops.exec = (e) =>
+      exec(
+        e.argv.includes("archive")
+          ? { ...e, argv: archive }
+          : e.argv[0] === "tar" && extract
+            ? { ...e, argv: extract }
+            : e,
+      );
     return rec.ops;
   }
 
@@ -362,6 +372,30 @@ describe("Sandbox.exec stopped while the slot is prepared (github loop: a bound 
     expect(err).toMatchObject({ name: "EngineError", code: "unavailable" });
     expect((err as Error).cause).toBeInstanceOf(SlotError);
     expect((err as Error).cause).toMatchObject({ code: "failed" });
+  });
+
+  it("a side of the copy that fails stops the other: nothing is left waiting on the pipe", async () => {
+    // `git archive` stands in as a shell that writes its pid and then never ends; `tar` fails
+    // once that pid is written.
+    const pidFile = path.join(root, "archive.pid");
+    const t0 = Date.now();
+    const err: unknown = await sandbox({
+      ops: copyRuns(
+        ["/bin/sh", "-c", `echo $$ > ${pidFile}; exec sleep 30`],
+        ["/bin/sh", "-c", `while [ ! -s ${pidFile} ]; do sleep 0.05; done; echo bad archive >&2; exit 2`],
+      ),
+    })
+      .exec(SPACE, { ...q, steps: [step("true")], boundMs: 60_000 })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(err).toMatchObject({ name: "EngineError", code: "unavailable" });
+    // The side that failed is the one named, with its own words.
+    expect(((err as Error).cause as Error).message).toMatch(/^extracting the copy failed \(exit 2\): bad archive/);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(() => process.kill(pid, 0)).toThrow();
   });
 });
 
@@ -762,7 +796,7 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(env.POLVO_SANDBOX).toBe("1");
     expect(env.TURBO_CACHE_DIR).toBe(path.join(slotPaths(dataDir, SLOT).cache, "turbo"));
     expect(env.npm_config_store_dir).toBe(path.join(slotPaths(dataDir, SLOT).cache, "pnpm-store"));
-    expect(SLOT_LIMITS).toEqual(["--nproc=1024", "--data=8589934592", "--fsize=1073741824", "--nofile=4096"]);
+    expect(SLOT_LIMITS).toEqual({ processes: 1024, dataBytes: 8589934592, fileBytes: 1073741824, openFiles: 4096 });
     expect(Object.keys(env).some((k) => k.startsWith("COREPACK_"))).toBe(false);
     expect(Object.keys(env).some((k) => /TOKEN|KEY|SECRET|DATABASE/.test(k))).toBe(false);
   });
@@ -857,6 +891,22 @@ describe("per-uid process control", () => {
     await expect(uidHasProcesses(61001)).rejects.toThrow(/could not tell/);
     expect(await killUidProcesses(61001)).toBe(false);
     expect(await stopUidProcesses(61001, { graceMs: 100 })).toBe(false);
+  });
+});
+
+describe("slotExec", () => {
+  it("a failed output is a failed command, also when it exited 0", async () => {
+    const launcher = createFakeLauncher({ exec: () => ({ code: 0, stderr: "warn", outputError: "ENOSPC" }) });
+    const r = await slotExec(launcher, {
+      argv: ["/bin/cat"],
+      as: null,
+      limits: false,
+      cwd: "/",
+      env: {},
+      timeoutMs: 1000,
+      output: new PassThrough(),
+    });
+    expect(r).toEqual({ code: null, timedOut: false, output: "warn\noutput failed: ENOSPC" });
   });
 });
 

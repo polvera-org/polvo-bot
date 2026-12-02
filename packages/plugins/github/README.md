@@ -8,14 +8,45 @@ Docs: the owner's guide is [docs/github.md](../../../docs/github.md); the plugin
 example in [docs/writing-a-plugin.md](../../../docs/writing-a-plugin.md); the threat model and
 limits are in [docs/security.md](../../../docs/security.md).
 
+Not this plugin: the pull requests agents open from chats (proposals). The engine pushes and opens
+them with the folder's push credential (`packages/engine/src/proposals/`). Whether they wait for
+the owner's approval is the folder's **Open pull requests without asking** switch, on Settings ›
+Folders, not a setting here
+([docs/orchestration.md](../../../docs/orchestration.md#pull-request-proposals)).
+
 - **Connection:** the bot account's token in the plugin's `token` secret slot, checked against
   GitHub before it is saved (`GitHubControl.checkCandidate`).
+- **CI** (`src/ci.ts`): GitHub CI on a head from three sources: Actions workflow runs (the token's
+  Actions: Read), check runs, and commit statuses (Commit statuses: Read). A fine-grained token
+  has no Checks permission, so on a private repository the check runs are refused (403); a classic
+  token needs the `repo` scope for them. A source that cannot be read is left out
+  (`CiState.unread`), kept on the PR with the state (`gh_prs.ci_unread`), and named in the ready
+  comment (`ciReadyLine`) and on the Review page's ready entry. That holds for check runs and
+  statuses only: workflow runs that cannot be read (403, 401 or 404) make the head `unknown`
+  whatever the other two say (`foldCi`). An `unknown` head is never called ready, gets no
+  `ci_failed` and no re-run, and is read again every 15 minutes (`CI_UNREADABLE_RETRY_MS` in
+  `src/loop.ts`). Its words are in `src/loop.ts`: `CI_UNREADABLE`, which names Actions: Read,
+  only when the 403's `x-accepted-github-permissions` named Actions (`needs: "actions"` on the
+  unread entry, `runsNeedActions`), else `CI_UNREAD`. On the Review page its loop entry waits on
+  the owner (`packages/engine/src/queue/github.ts`). A refusal is logged at `warn` once a day per repository and source
+  (`REFUSAL_LOG_MS` in `src/reads.ts`), at `debug` in between.
+- **Fixes wait for CI** (`src/ci-pause.ts`): where GitHub CI checks what lands (`ciGated` in
+  `src/deliver.ts`), a fix or base sync of a head that is `not_run` or `unknown` is skipped with
+  the reason `ci_not_run` before anything is spent (`ciPaused`; the row's message says which of
+  the two), with one PR comment per head (`sayCiPaused`). The CI watch starts it again once CI on
+  the head ran and could be read (`ci_resumed`). A CI read that throws does not hold a fix.
+- **Token permissions** (`src/connection.ts`): `LOOP_NEEDS` (Actions read) is what the review loop
+  needs; its known lack is the connection DTO's `loopMissing`, shown on `/settings/github` and in
+  the plugin health detail `review loop`, and does not change the connection's `status`. `WANTED`
+  (Commit statuses read) and `WANTED_WRITE` (Actions write, for the one re-run) are optional.
 - **Trigger** `github.pull_request`: polls a repo's open PRs on the kernel poller with ETags, waits
   for pushes to settle, fires once per head commit (`<repo>#<n>@<sha>`, `overlap: "allow"`), at
   most `catchUp` PRs per tick. A head whose review was skipped for a reason that passes by itself
   (`REVIEW_RETRIES` in `src/trigger.ts`: `daily_cap` and `budget` after the next local midnight,
   `paused` at once) fires again under `<repo>#<n>@<sha>:again:<skip row id>:<day>`: once per skip
-  and day, and only while that skip is the head's newest review. It skips polvo's own heads: `polvo/fix-*` branches (and the older
+  and day, and only while that skip is the head's newest review. Pull requests from forks fire
+  only where the trigger's `forks` is `review`; the default, `skip`, also holds for a trigger saved
+  before the setting existed (the config is parsed with its defaults when it is armed). It skips polvo's own heads: `polvo/fix-*` branches (and the older
   `agent/fix-*`), or a commit
   written by the bot's account **and** carrying this install's HMAC mark in its `Polvo-Run:`
   trailer (`src/mark.ts`; the key is `POLVO_GITHUB_MARK_KEY`, which the host derives from
@@ -28,11 +59,24 @@ limits are in [docs/security.md](../../../docs/security.md).
   means "fix it"), `github.fix` (an untrusted edit run on `agent/fix-<pr>-<sha12>`, committed by
   the host, checked in `Sandbox.exec`, published as a stacked PR from `polvo/fix-<pr>-<sha12>`
   into the PR's own branch; a draft
-  without checks in development mode; never for forks), `github.comment`, `github.label`,
-  `github.list_prs`.
+  without checks in development mode; never for forks), `github.sync` (updates a branch that is
+  behind its base, or resolves merge conflicts in a checked merge commit; ports `synced`,
+  `not_synced`), `github.comment`, `github.label`, `github.list_prs`.
+- **Input from outside the repository** (#116): the review prompt carries only comments by the
+  pull request's author, the token's own account, the review step's `answerers` (the trigger's
+  "Who may answer", by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or
+  `COLLABORATOR` (`discussionOf` in `src/review.ts`, `isInsider` in `src/common.ts`); branch names
+  are inside its data block. With "Who may answer" empty, an answer in a question thread reads
+  only the resolver's, the pull request author's (both by id; the author comes in the threads'
+  GraphQL query) and such comments (`answerOf` in `src/questions.ts`). The association is as the
+  token sees it: a member whose organisation membership is private reads as `CONTRIBUTOR`. A fork's review counts against `forkReviewsPerDay` (default 3,
+  `gh_daily.fork_reviews`), never `reviewsPerDay`. A review's read checkout holds no symbolic
+  link (`core.symlinks=false`, `packages/workspaces/src/pinned-checkouts.ts`).
 - **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.
-- **Bundle:** the Reviewer agent and the automations "Review new PRs" and "Review and fix PRs",
-  with `{ "$param": … }` slots filled from `githubAutomationParams`.
+- **Bundle:** three automations ("Review new PRs", "Review and fix PRs" and "Review and fix
+  issues"), with `{ "$param": … }` slots filled from `githubAutomationParams`. They run Vero
+  (`core/wren`) and Ayan (`core/bram`) from the core catalog (`@polvo/bundles`), installed when
+  missing.
 - **Tables:** `gh_*` in each space (`@polvo/db/github`, tenant migration 0005).
 
 **Invariant (review R-09):** GitHub runs use `profile: "untrusted"`, which starts no process.

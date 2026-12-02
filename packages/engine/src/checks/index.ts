@@ -3,15 +3,22 @@
 // passed / failed / not_run with the commit it ran on and the redacted tail of its output.
 //
 // The command is the owner's own text, saved only by the owner's folder route. No tool and no
-// agent config can change it. It runs with `privilegedCommand`, never `Sandbox.exec` (that is for
-// strangers' code). `merge-review` registers the `run_checks` tool on top of `createChecks`.
-import { spawn } from "node:child_process";
-import type { Readable } from "node:stream";
+// agent config can change it. It runs through the launcher's `exec` as the space's run user, never
+// `Sandbox.exec` (that is for strangers' code). `merge-review` registers the `run_checks` tool on
+// top of `createChecks`.
+import { StringDecoder } from "node:string_decoder";
 
 import type { SpaceRef } from "@polvo/kernel";
 import { getSession, getWorkspace } from "@polvo/db";
-import { holdRunUser } from "@polvo/kernel/harness";
-import { privilegedCommand } from "@polvo/workspaces";
+import {
+  LauncherError,
+  currentLauncher,
+  launchNetworkOf,
+  runIdentity,
+  type ExecOutcome,
+  type LaunchNetwork,
+  type Launcher,
+} from "@polvo/kernel/harness";
 import type { Release } from "@polvo/workspaces";
 
 import type { EngineAudit } from "../audit/index.js";
@@ -20,6 +27,7 @@ import { EngineError } from "../core/errors.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
 import { adoptBeforeRead, neverComputerRun } from "../sessions/adopt.js";
 import type { IsComputerRun } from "../sessions/adopt.js";
+import { CHECKS_AUDIT_ACTION } from "../sessions/writeup.js";
 
 export interface CheckOutcome {
   result: "passed" | "failed" | "not_run";
@@ -64,10 +72,11 @@ export interface ChecksDeps {
   timeoutMs?: number;
   /** Where a result that ran is recorded (`session.checks`). Absent: not recorded. */
   audit?: Pick<EngineAudit, "record">;
+  /** Starts the command. Default: the bound one (`currentLauncher`). */
+  launcher?: Launcher;
 }
 
-/** The audit action of a recorded check result; its target is the session id. */
-export const CHECKS_AUDIT_ACTION = "session.checks";
+export { CHECKS_AUDIT_ACTION } from "../sessions/writeup.js";
 
 /** Lines of output kept for `tail`. */
 export const CHECK_TAIL_LINES = 200;
@@ -75,10 +84,16 @@ export const CHECK_TAIL_LINES = 200;
 export const DEFAULT_CHECK_TIMEOUT_MS = 20 * 60_000;
 /** Between SIGTERM and SIGKILL of the command's process group. */
 const KILL_GRACE_MS = 5_000;
-/** One line longer than this is cut, so a stream without newlines cannot grow without end. */
+/** One line longer than this is cut, after the tail is redacted. */
 const MAX_LINE = 4_000;
-/** After the group is killed, how long to wait for the pipes to close before giving up on them. */
-const DRAIN_MS = 2_000;
+/**
+ * A memory bound on a line before redaction, so a stream without newlines cannot grow without end.
+ * The tail is redacted whole and only then cut to `MAX_LINE`; this cut falls far past that, so a
+ * piece of a secret it leaves is never shown.
+ */
+const MAX_RAW_LINE = 8 * MAX_LINE;
+/** Output the launcher keeps besides the tail; unread, and over it nothing is stopped. */
+const KEPT_BYTES = 64 * 1024;
 
 /** What the `run_checks` tool says about a child's checks (design 12.4, B3). */
 export const CHILD_CHECKS_NOTE =
@@ -112,6 +127,30 @@ function formatSpan(ms: number): string {
   return `${Math.round((ms / 1000) * 10) / 10} s`;
 }
 
+/**
+ * What the command may reach: the proxies its env names. With no proxy (a child's checks, B3) a
+ * run user reaches nothing, since the firewall gives a pool uid the proxies alone; only without a
+ * run user (development) is that an open network.
+ */
+function networkOf(env: Record<string, string>, runUser: boolean): LaunchNetwork {
+  const network = launchNetworkOf(env);
+  return network.kind === "open" && runUser ? { kind: "none" } : network;
+}
+
+/** The outcome of a command the launcher refused to start. */
+const notStarted = (why: string): ExecOutcome => ({
+  code: null,
+  signal: null,
+  stdout: new Uint8Array(),
+  stderr: "",
+  timedOut: false,
+  aborted: false,
+  overflow: false,
+  spawnError: why,
+  outputError: null,
+  unavailable: false,
+});
+
 const notRun = (detail: string, startedAt: number): CheckOutcome => ({
   result: "not_run",
   sha: null,
@@ -121,47 +160,43 @@ const notRun = (detail: string, startedAt: number): CheckOutcome => ({
   durationMs: Date.now() - startedAt,
 });
 
-/** The last `max` lines of two interleaved streams. */
+const cutLines = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => (line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line))
+    .join("\n");
+
+/** The last `max` lines of the command's output (stdout and stderr in the order they came). */
 class TailBuffer {
   private readonly lines: string[] = [];
-  private readonly partial = new Map<Readable, string>();
+  private readonly decoder = new StringDecoder("utf8");
+  private partial = "";
 
   constructor(private readonly max: number) {}
 
-  feed(stream: Readable): void {
-    stream.setEncoding("utf8");
-    stream.on("data", (chunk: string) => {
-      const text = (this.partial.get(stream) ?? "") + chunk;
-      const parts = text.split(/\r?\n/);
-      const rest = parts.pop() ?? "";
-      for (const line of parts) this.push(line);
-      this.partial.set(stream, rest.length > MAX_LINE ? rest.slice(-MAX_LINE) : rest);
-    });
+  push(chunk: Uint8Array): void {
+    const parts = (this.partial + this.decoder.write(chunk)).split(/\r?\n/);
+    const rest = parts.pop() ?? "";
+    for (const line of parts) this.add(line);
+    this.partial = rest.length > MAX_RAW_LINE ? rest.slice(0, MAX_RAW_LINE) : rest;
   }
 
-  private push(line: string): void {
-    this.lines.push(line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line);
+  private add(line: string): void {
+    this.lines.push(line.length > MAX_RAW_LINE ? line.slice(0, MAX_RAW_LINE) : line);
     if (this.lines.length > this.max) this.lines.splice(0, this.lines.length - this.max);
   }
 
   text(): string {
-    for (const rest of this.partial.values()) if (rest) this.push(rest);
-    this.partial.clear();
+    const rest = this.partial + this.decoder.end();
+    this.partial = "";
+    if (rest) this.add(rest);
     return this.lines.join("\n");
-  }
-}
-
-/** Signals the whole process group; a group that is already gone is fine. */
-function killGroup(pid: number, sig: NodeJS.Signals): void {
-  try {
-    process.kill(-pid, sig);
-  } catch {
-    // ignore: ESRCH, nothing left. EPERM would mean a group of another user: nothing we can do here.
   }
 }
 
 export function createChecks(d: ChecksDeps): Checks {
   const timeoutMs = d.timeoutMs ?? d.spaces.config.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
+  const launcher = d.launcher ?? currentLauncher();
 
   async function run(
     space: SpaceRef,
@@ -216,93 +251,54 @@ export function createChecks(d: ChecksDeps): Checks {
     if (o.signal?.aborted) return notRun("Stopped before it started.", startedAt);
 
     // 3. The command, as the harness user, leading its own process group, with exactly `o.env`.
-    const cmd = privilegedCommand("/bin/sh", ["-c", command], rt.runAs);
+    // Review N2: the launcher holds the run user from before the start until the group is gone, so
+    // the sweep of the space's run user never stops it. 6: whatever the command left behind in its
+    // group goes with it.
     const tail = new TailBuffer(CHECK_TAIL_LINES);
-    // Review N2: the run user is held from before the spawn until the command's group is gone, so
-    // the sweep of the space's run user never stops it.
-    const releaseUser = await holdRunUser(rt.runAs);
-    const ended = await new Promise<{
-      code: number | null;
-      sig: NodeJS.Signals | null;
-      why: "exit" | "timeout" | "stopped" | "error";
-      error?: string;
-    }>((resolve) => {
-      let why: "timeout" | "stopped" | null = null;
-      let settled = false;
-      let killTimer: NodeJS.Timeout | null = null;
-      const child = spawn(cmd.bin, cmd.args, {
-        cwd: ref.checkoutPath,
+    const r = await launcher
+      .exec({
+        label: `check:${sessionId}`,
+        argv: ["/bin/sh", "-c", command],
         env: o.env,
-        detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
+        cwd: ref.checkoutPath,
+        as: runIdentity(rt.runAs),
+        folders: [{ path: ref.checkoutPath, mode: "rw" }],
+        network: networkOf(o.env, rt.runAs !== null),
+        stderr: "merge",
+        onOutput: (chunk) => tail.push(chunk),
+        maxOutputBytes: KEPT_BYTES,
+        overflow: "tail",
+        timeoutMs,
+        killGraceMs: KILL_GRACE_MS,
+        ...(o.signal ? { signal: o.signal } : {}),
+      })
+      .catch((err: unknown) => {
+        // Refused before anything started: said as a command that could not start.
+        if (err instanceof LauncherError) return notStarted(err.message);
+        throw err;
       });
-      tail.feed(child.stdout);
-      tail.feed(child.stderr);
-
-      const stop = (reason: "timeout" | "stopped") => {
-        if (why || settled || child.pid === undefined) return;
-        why = reason;
-        killGroup(child.pid, "SIGTERM");
-        killTimer = setTimeout(() => killGroup(child.pid!, "SIGKILL"), KILL_GRACE_MS);
-        killTimer.unref();
-      };
-      const timer = setTimeout(() => stop("timeout"), timeoutMs);
-      const onAbort = () => stop("stopped");
-      o.signal?.addEventListener("abort", onAbort, { once: true });
-      if (o.signal?.aborted) onAbort();
-
-      const finish = (r: { code: number | null; sig: NodeJS.Signals | null; error?: string }) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (killTimer) clearTimeout(killTimer);
-        o.signal?.removeEventListener("abort", onAbort);
-        // 6. Whatever the command left behind in its group goes with it.
-        if (child.pid !== undefined) killGroup(child.pid, "SIGKILL");
-        // Wait for the pipes (a killed background process held them), but not forever.
-        const drained = new Promise<void>((res) => {
-          if (child.stdout.readableEnded && child.stderr.readableEnded) return res();
-          child.once("close", () => res());
-        });
-        const cap = new Promise<void>((res) => setTimeout(res, DRAIN_MS).unref());
-        void Promise.race([drained, cap]).then(() => {
-          child.stdout.destroy();
-          child.stderr.destroy();
-          resolve({ ...r, why: r.error ? "error" : (why ?? "exit") });
-        });
-      };
-      child.once("exit", (code, sig) => finish({ code, sig }));
-      child.once("error", (err) =>
-        finish({ code: null, sig: null, error: d.redactor.redactError(err) }),
-      );
-    }).finally(releaseUser);
 
     // 4, 5, 7.
     const durationMs = Date.now() - startedAt;
-    const text = d.redactor.redact(tail.text());
+    // Redacted whole, then each line cut: a cut first can split a secret past matching.
+    const text = cutLines(d.redactor.redact(tail.text()));
     const base = { sha, dirty, tail: text, durationMs };
-    switch (ended.why) {
-      case "timeout":
-        return { ...base, result: "failed", detail: `Timed out after ${formatSpan(timeoutMs)}.` };
-      case "stopped":
-        return { ...base, result: "failed", detail: "Stopped." };
-      case "error":
-        return {
-          ...base,
-          result: "failed",
-          detail: `The command could not start: ${ended.error ?? "unknown error"}.`,
-        };
-      case "exit":
-        if (ended.code === 0) return { ...base, result: "passed", detail: "Exit code 0." };
-        return {
-          ...base,
-          result: "failed",
-          detail:
-            ended.code !== null
-              ? `Exit code ${ended.code}.`
-              : `Ended by signal ${ended.sig ?? "unknown"}.`,
-        };
-    }
+    const why = r.spawnError ?? (r.unavailable ? "the launcher could not start anything" : null);
+    if (why)
+      return {
+        ...base,
+        result: "failed",
+        detail: `The command could not start: ${d.redactor.redact(why)}.`,
+      };
+    if (r.timedOut)
+      return { ...base, result: "failed", detail: `Timed out after ${formatSpan(timeoutMs)}.` };
+    if (r.aborted) return { ...base, result: "failed", detail: "Stopped." };
+    if (r.code === 0) return { ...base, result: "passed", detail: "Exit code 0." };
+    return {
+      ...base,
+      result: "failed",
+      detail: r.code !== null ? `Exit code ${r.code}.` : `Ended by signal ${r.signal ?? "unknown"}.`,
+    };
   }
 
   /**

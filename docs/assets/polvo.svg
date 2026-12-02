@@ -4,9 +4,9 @@
   <!--
     README hero: Polvo leads, three of the bundled team take the work. Every character is the
     engine's own drawing, not a redraw: polvoStillFrame(spec, tier, "idle") from
-    packages/ui/src/components/PolvoCharacter/engine.ts.
+    packages/character/src/engine.ts.
       Polvo                POLVO, tier full, drawn at 100 px
-      Scout, Pixel, Quill  generatePolvoAgent(seed) + POLVO_PRESETS look, tier mid, at 68 px
+      Mila, Pixel, Pena  generatePolvoAgent(seed) + POLVO_PRESETS look, tier mid, at 68 px
     The engine writes arms and heads as midpoint Q splines; here every Q after the first is
     written as T (its control is the reflection of the one before), the same curve in half the
     numbers. The working and done marks are the engine's "spin" and "check" glyphs.
@@ -15,9 +15,9 @@
     What the app paints in the page text colour (lines, beret, pencil, glyphs) is one mid
     grey, #7a7872 (a kit token): 4.4:1 on white, 4.3:1 on #0d1117.
 
-    Motion, CSS only, 8 s loop: a sky dot (the work) runs down to Scout, Scout bobs with the
-    working mark, a dot in Scout's colour (the result) runs back up, Scout gets a check.
-    Then Pixel, then Quill; the three checks hold, then clear. Polvo blinks.
+    Motion, CSS only, 8 s loop: a sky dot (the work) runs down to Mila, Mila bobs with the
+    working mark, a dot in Mila's colour (the result) runs back up, Mila gets a check.
+    Then Pixel, then Pena; the three checks hold, then clear. Polvo blinks.
     Under reduce motion nothing moves and dots and marks stay hidden.
   -->
   <style>
@@ -100,7 +100,7 @@
   </g>
 
   <!-- The helpers (engine space 100 x 100 at 0.68). Each bobs while it works. -->
-  <!-- Scout: sun, round head, glasses. -->
+  <!-- Mila: sun, round head, glasses. -->
   <g transform="translate(46 150) scale(0.68)">
     <g class="bob">
       <path class="arm" stroke="#ffc247" d="M31 51Q29.01 51.2 28.01 51.23T26.01 51.21 24.02 51.04 22.05 50.72 20.1 50.26 18.2 49.65 16.37 48.86 14.68 47.8 13.27 46.41 12.3 44.69 11.98 42.75 12.46 40.86 13.74 39.4L14.56 38.85M39 57Q37.38 58.71 36.58 59.58T35.01 61.34 33.47 63.12 31.96 64.93 30.49 66.77 29.05 68.64 27.63 70.52 26.18 72.38 24.67 74.18 23.03 75.88 21.25 77.42 19.3 78.73 17.18 79.75L16.08 80.17M45.5 59Q45.12 61.04 44.93 62.05T44.53 64.09 44.13 66.12 43.73 68.15 43.31 70.18 42.89 72.21 42.45 74.23 41.95 76.24 41.37 78.23 40.68 80.18 39.83 82.07 38.81 83.87 37.59 85.54L36.93 86.34M69 51Q70.99 51.2 71.99 51.23T73.99 51.21 75.98 51.04 77.95 50.72 79.9 50.26 81.8 49.65 83.63 48.86 85.32 47.8 86.73 46.41 87.7 44.69 88.02 42.75 87.54 40.86 86.26 39.4L85.44 38.85M61 57Q62.62 58.71 63.42 59.58T64.99 61.34 66.53 63.12 68.04 64.93 69.51 66.77 70.95 68.64 72.37 70.52 73.82 72.38 75.33 74.18 76.97 75.88 78.75 77.42 80.7 78.73 82.82 79.75L83.92 80.17M54.5 59Q54.88 61.04 55.07 62.05T55.47 64.09 55.87 66.12 56.27 68.15 56.69 70.18 57.11 72.21 57.55 74.23 58.05 76.24 58.63 78.23 59.32 80.18 60.17 82.07 61.19 83.87 62.41 85.54L63.07 86.34"/>
@@ -137,7 +137,7 @@
     </g>
   </g>
 
-  <!-- Quill: lilac, tall head, pencil. -->
+  <!-- Pena: lilac, tall head, pencil. -->
   <g transform="translate(366 150) scale(0.68)">
     <g class="bob a2">
       <path class="arm" stroke="#a99cf5" d="M31 51Q29.01 51.2 28.01 51.23T26.01 51.21 24.02 51.04 22.05 50.72 20.1 50.26 18.2 49.65 16.36 48.87 14.66 47.84 13.19 46.5 12.09 44.85 11.54 42.95 11.68 41 12.58 39.27L13.23 38.5M39 57Q37.3 58.63 36.47 59.47T34.82 61.15 33.19 62.86 31.61 64.6 30.05 66.37 28.53 68.17 27.02 69.99 25.49 71.78 23.9 73.51 22.19 75.13 20.34 76.59 18.33 77.81 16.17 78.73L15.05 79.1M45.5 59Q45.1 61.03 44.89 62.05T44.48 64.08 44.06 66.1 43.63 68.13 43.19 70.16 42.74 72.18 42.28 74.2 41.76 76.2 41.16 78.19 40.45 80.13 39.58 82.01 38.54 83.79 37.3 85.45L36.63 86.24M69 51Q70.13 51.18 70.7 51.24T71.83 51.36 72.97 51.43 74.12 51.46 75.26 51.44 76.4 51.39 77.54 51.29 78.67 51.15 79.8 50.96 80.92 50.73 82.03 50.47 83.13 50.16 84.22 49.81L84.76 49.62M61 57Q62.7 58.63 63.53 59.47T65.18 61.15 66.81 62.86 68.39 64.6 69.95 66.37 71.47 68.17 72.98 69.99 74.51 71.78 76.1 73.51 77.81 75.13 79.66 76.59 81.67 77.81 83.83 78.73L84.95 79.1M54.5 59Q54.9 61.03 55.11 62.05T55.52 64.08 55.94 66.1 56.37 68.13 56.81 70.16 57.26 72.18 57.72 74.2 58.24 76.2 58.84 78.19 59.55 80.13 60.42 82.01 61.46 83.79 62.7 85.45L63.37 86.24"/>

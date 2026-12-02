@@ -4,7 +4,7 @@
 //   safety (redactor, credentials, budget, workspaces, egress) → kernel → engine (+ delegation)
 //   → engine.provide() (+ Budget, Redact) → kernel.load(plugins) → engine.start()
 //   → per space: kernel.openSpace → delegation.recoverSpace → engine.openSpace → automations.openSpace
-//   → pages.reconcile → automations.start()
+//   → per space: the call sessions a restart cut off are ended → pages.reconcile → automations.start()
 //
 // Nothing here is a fake. Tests inject fakes through `ComposeOptions` (a harness plugin in place of
 // Claude and Cursor, the Slack plugin pointed at its fake, a clock for the scheduler).
@@ -28,8 +28,11 @@ import {
   createWorkWatcher,
   WorkWatcherService,
   createIsolationSelfTest,
+  isolationProof,
   createSecretRedactor,
+  HARNESS_ROOT,
   isSensitivePath,
+  workStatusHost,
 } from "@polvo/engine";
 import type {
   EgressDecision,
@@ -41,8 +44,9 @@ import type {
   IsolationProbes,
   OrchestrationConfig,
 } from "@polvo/engine";
-import { Budget, BundledAgents, PluginFailures, Redact, createKernel } from "@polvo/kernel";
+import { Budget, BundledAgents, FastModel, PluginFailures, Redact, createKernel } from "@polvo/kernel";
 import type { Kernel, Plugin } from "@polvo/kernel";
+import { bindLauncher, bindRunLauncher, createLocalLauncher } from "@polvo/kernel/harness";
 import {
   createDbPagesRepo,
   createDbSpaceResolver,
@@ -53,30 +57,35 @@ import {
   pagesHost,
 } from "@polvo/pages";
 import type { PagesServer, PagesService } from "@polvo/pages";
-import { createAssist, createRouter } from "@polvo/router";
+import { createAssist, createRouter, createStreamChat } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
-import { createApp } from "./app.js";
-import type { App } from "./app.js";
+import { createApp, createVoiceApp } from "./app.js";
+import type { App, CreateAppOptions } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
+import { callsLeft, writeUpCalls, type LeftCall } from "./call-write-up.js";
 import { harnessBuildPath } from "./compose/build-path.js";
 import { autoInstallHarnesses, createHarnessProbe, createHarnessServices } from "./compose/harness.js";
 import { dbPluginStore } from "./compose/plugin-store.js";
 import { routerHook } from "./compose/router-hook.js";
+import { siteKitForSandcrab } from "./compose/site-kit-export.js";
 import { createSpaceOpener } from "./compose/spaces.js";
 import { ConfigError, createReader, engineConfigOf, harnessBins, pluginHostEnv, sidePortsFrom } from "./config.js";
 import type { ApiConfig, SidePorts } from "./config.js";
 import type { ApiDeps } from "./deps.js";
+import { createFastModel } from "./fast-model.js";
 import { createApiLogger } from "./logger.js";
 import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
 import { GitHubWork, firstPartyPlugins } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
-import { spaceRefOf } from "./routes/instance.js";
+import { startSandcrab } from "./sandcrab.js";
+import type { SandcrabRuns, StartSandcrabOptions } from "./sandcrab.js";
+import { spaceRefOf } from "./spaces.js";
 import { webKeys } from "./web-keys.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -98,6 +107,8 @@ export interface ComposeOptions {
   slackPlugin?: Plugin;
   /** Replaces the research plugin (tests: one over the plugin's fake clients). */
   researchPlugin?: Plugin;
+  /** Replaces the Voice calls plugin (tests: one over its fake ElevenLabs). Null leaves it out. */
+  voicePlugin?: Plugin | null;
   /** The fetch behind `search_web` and `ask_web` (tests: a fake; never the real APIs). */
   webFetch?: FetchLike;
   /** Loaded after the others. */
@@ -114,6 +125,8 @@ export interface ComposeOptions {
   logDestination?: DestinationStream;
   /** SSE comment interval (tests). */
   sseHeartbeatMs?: number;
+  /** When the calls routes end a call the page lost (tests: short). */
+  callReaper?: CreateAppOptions["callReaper"];
   version?: string;
   hostLabel?: string;
   /** Replaces the Web Push sender (tests: a fake that records; never a real push service). */
@@ -124,12 +137,18 @@ export interface ComposeOptions {
   harnessInstaller?: HarnessInstaller;
   /** Replaces the harness sign-in (tests: one over a fake CLI). */
   harnessLogin?: HarnessLogin;
+  /** Replaces the connection to the Sandcrab server with `POLVO_ISOLATION=sandcrab` (tests: a fake client). */
+  sandcrabOpen?: StartSandcrabOptions["open"];
+  /** Where the page toolchain is exported from and to with `POLVO_ISOLATION=sandcrab` (tests: temporary folders). */
+  siteKitExport?: { source: string; harnessRoot: string };
 }
 
 export interface Listening {
   api: string;
   pages: string;
   mcp: string;
+  /** The voice listener's bound URL. Null: POLVO_VOICE_URL is unset, so it did not start. */
+  voice: string | null;
 }
 
 export interface Composed {
@@ -142,8 +161,10 @@ export interface Composed {
   auth: Auth;
   /** The site-kit and build tools runs see first on their PATH. */
   buildPath: string[];
-  /** Listens on the API port and the pages port. Resolves with the bound URLs. */
+  /** Listens on the API port, the pages port and, with POLVO_VOICE_URL, the voice port. Resolves with the bound URLs. */
   start(): Promise<Listening>;
+  /** Settles once the calls a restart cut off are written up: `start` begins it, in the background. */
+  whenLeftCallsWrittenUp(): Promise<void>;
   /** Stops in reverse order. Safe to call twice. */
   stop(): Promise<void>;
 }
@@ -178,6 +199,7 @@ async function openMigrated(cfg: DbConfig, log: Logger): Promise<OpenDatabase> {
 // ── The composition ───────────────────────────────────────────────────────────────────────────
 
 export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<Composed> {
+  const startedAt = new Date();
   // The raw host env: only for the redactor's secrets and the implicit-SQLite warning's hints.
   const hostEnv: Env = opts.env;
   // The data folder by its real path, before anything reads it: the engine, workspaces, purge and
@@ -212,6 +234,40 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     log: log.child({ area: "workspaces" }),
     ...(loopbackGitBase ? { allowLoopbackHttp: { base: loopbackGitBase } } : {}),
   });
+  // Every process the app starts goes through this launcher (@polvo/kernel/harness): bound for
+  // the whole process before anything below can start one, put back when the app stops. The
+  // isolation self-test below proves its capabilities, which the engine's gates read.
+  const launcher = createLocalLauncher();
+  const unbindLauncher = bindLauncher(launcher);
+  // POLVO_ISOLATION=sandcrab: harness runs, and only they, start through the Sandcrab launcher
+  // (src/sandcrab.ts). A server that cannot be used stops the start, with what to check; there
+  // is no fallback to users. With users or none nothing of this runs: no client, no socket.
+  let sandcrab: SandcrabRuns | null = null;
+  let unbindRunLauncher = () => {};
+  if (config.sandcrab) {
+    try {
+      sandcrab = await startSandcrab({
+        settings: config.sandcrab,
+        dataDir,
+        local: launcher,
+        agentPool: config.agentPool,
+        log: log.child({ area: "sandcrab" }),
+        startedAt,
+        ...(opts.sandcrabOpen ? { open: opts.sandcrabOpen } : {}),
+      });
+    } catch (err) {
+      await database.close();
+      unbindLauncher();
+      throw err;
+    }
+    // A sweep of a space's run user (the engine's guard, purge) also destroys its sandboxes.
+    const unbindRuns = bindRunLauncher(sandcrab.launcher);
+    const unbindSweeps = bindLauncher(sandcrab.local);
+    unbindRunLauncher = () => {
+      unbindSweeps();
+      unbindRuns();
+    };
+  }
   let egress: EgressProxy | null = null;
   let egressPort: number | null = null;
   // Each CONNECT's decision goes to the engine's egress log (`run_egress`, agent's computer design
@@ -250,17 +306,29 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       ? { database: config.database, dataDir }
       : null,
     log: log.child({ area: "isolation" }),
+    probeOptions: { launcher },
     ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),
   });
   try {
     await checkIsolationAtBoot(isolation, { requireIsolation: config.requireIsolation ?? false, log });
   } catch (err) {
     if (egress) await egress.close();
+    unbindRunLauncher();
+    await sandcrab?.close();
     await database.close();
+    unbindLauncher();
     throw err;
   }
+  // The gates read the self-test's latest report at each decision: `polvo verify` re-runs it, and
+  // a failed re-run shuts "Work without asking" and the computer at once.
+  launcher.prove(() => isolationProof(engineConfig, isolation));
 
-  const buildPath = harnessBuildPath(config, dataDir);
+  // POLVO_ISOLATION=sandcrab: a run's sandbox has neither the app tree nor the data folder's
+  // tools/, so the page toolchain goes to the harness root, which every sandbox mounts, and
+  // `polvo-site --help` is tried in a sandbox (issue #84). Reported (log, `polvo verify`), not gating.
+  const sandcrabKit = sandcrab ? await siteKitForSandcrab({ harnessRoot: HARNESS_ROOT, ...opts.siteKitExport, log }) : undefined;
+  const buildPath = harnessBuildPath(config, dataDir, sandcrabKit);
+  if (sandcrab && sandcrabKit) await sandcrab.checkPolvoSite({ buildPath, problem: sandcrabKit.problem });
 
   let spaceStates: Engine["internals"]["spaces"] | null = null;
   const { harnessInstaller, managedBins, harnessLogin, loginRecipes } = createHarnessServices({
@@ -302,6 +370,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   await pages.init();
 
   // The kernel is built with `automations.host` in it; automations read the kernel lazily.
+  // Saved OpenRouter and Tavily keys, else the env: the web tools and the fast model.
+  const keys = webKeys(config, credentials, log);
   // eslint-disable-next-line prefer-const -- assigned below, read later by closures
   let kernel!: Kernel;
   // eslint-disable-next-line prefer-const -- same
@@ -323,7 +393,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       automations.host,
       pagesHost(pages),
       // `search_web` and `ask_web`: every agent has them (a sandboxed run cannot reach the web).
-      webToolsHost({ keys: webKeys(config, credentials, log), ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
+      webToolsHost({ keys, ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
+      // `work_status`: the read an automation branches on before a batch of work (daily loop).
+      workStatusHost(),
     ],
     env: pluginHostEnv(config, { buildPath, installer: managedBins }),
     // Plugin `uses` declarations are audited; POLVO_PLUGIN_STRICT=1 refuses undeclared services.
@@ -347,7 +419,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     budget,
     workspaces,
     egress,
-    isolation,
+    launcher: sandcrab?.local ?? launcher,
     router: routerHook(createRouter({ ...routerCfg, redact })),
   };
   const engine = createEngine(engineOptions);
@@ -377,6 +449,16 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // The kernel's failure ledger: the tool pipeline, the node runner and the intake report into the
   // same `PluginStatus` the plugins page shows (H-04).
   if (!kernel.services.maybe(PluginFailures)) kernel.services.provide(PluginFailures, kernel.failures);
+  // A voice call's fast model (voice plan section 5): the key, the budget and the spend are the host's.
+  kernel.services.provide(
+    FastModel,
+    createFastModel({
+      keys,
+      budget,
+      client: createStreamChat({ redact }),
+      log: log.child({ area: "fast-model" }),
+    }),
+  );
   // A plugin's tool asks for its bundled agent by key (contract G2); GitHub's are core agents.
   if (!kernel.services.maybe(BundledAgents))
     kernel.services.provide(
@@ -395,6 +477,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       ...(opts.harnessPlugins ? { harnesses: opts.harnessPlugins } : {}),
       ...(opts.slackPlugin ? { slack: opts.slackPlugin } : {}),
       ...(opts.researchPlugin ? { research: opts.researchPlugin } : {}),
+      ...(opts.voicePlugin !== undefined ? { voice: opts.voicePlugin } : {}),
     }),
     ...(opts.extraPlugins ?? []),
   ]);
@@ -420,6 +503,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     redactor,
     spaces: { open: spaces.open, close: spaces.close, degraded: spaces.degraded },
     isolation,
+    sandcrab,
     harnessProbe: opts.harnessProbe ?? createHarnessProbe(config, harnessBins(config, managedBins), buildPath),
     harnessInstaller,
     harnessLogin,
@@ -432,12 +516,32 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // Every active space, recovered, then the scheduler. One space that cannot open is kept degraded.
   const active = (await listSpaces()).map(spaceRefOf);
   await spaces.openAll(active);
+  // No voice call outlives the process: a call session still open was cut off by the restart, and
+  // ended now; any call the last process did not write up is listed now and written up once the
+  // server listens (`start`), in the background: a summary can take a while (`call-write-up.ts`).
+  const left: LeftCall[] = [];
+  for (const space of active)
+    left.push(
+      ...(await callsLeft(deps, space).catch((err: unknown) => {
+        log.warn({ err, spaceId: space.id }, "could not end or list the calls a restart cut off");
+        return [];
+      })),
+    );
+  let leftWrittenUp: Promise<void> = Promise.resolve();
   await pages.reconcile(active);
   automations.start();
 
-  const app = await createApp(deps, { auth, ...(opts.sseHeartbeatMs ? { sseHeartbeatMs: opts.sseHeartbeatMs } : {}) });
+  const app = await createApp(deps, {
+    auth,
+    ...(opts.sseHeartbeatMs ? { sseHeartbeatMs: opts.sseHeartbeatMs } : {}),
+    ...(opts.callReaper ? { callReaper: opts.callReaper } : {}),
+  });
   // A degraded space is retried when a request for it arrives (after the guard has set `req.space`).
   app.addHook("preHandler", (req) => spaces.retryHook(req));
+
+  // The voice listener (POLVO_VOICE_URL): ElevenLabs' one route, on a port of its own, so a public
+  // address for it exposes nothing else. Unset: it is not built and nothing listens.
+  const voiceApp = config.voice ? createVoiceApp(deps) : null;
 
   // The pages listener reads the owner's session cookie only when it is on the app's host (another
   // port). On its own host (POLVO_PAGES_URL, e.g. pages.<app host>) the `__Host-` cookies never
@@ -468,7 +572,12 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // the self-test applies (users isolation in the workspace container): elsewhere nothing changes.
   const opsSocket =
     engineConfig.isolation === "users" && engineConfig.workspaceContainer
-      ? createOpsSocket({ socketPath: opsSocketPath(dataDir), isolation, log })
+      ? createOpsSocket({
+          socketPath: opsSocketPath(dataDir),
+          isolation,
+          log,
+          ...(sandcrab ? { sandcrab: sandcrab.status } : {}),
+        })
       : null;
 
   let stopped: Promise<void> | null = null;
@@ -482,32 +591,46 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     pages,
     auth,
     buildPath,
+    whenLeftCallsWrittenUp: () => leftWrittenUp,
     async start() {
       const api = await app.listen({ host: config.host, port: config.port });
+      // Before pages: `stop` closes the voice app whether or not `start` got through.
+      const voice = voiceApp && config.voice ? await voiceApp.listen({ host: config.host, port: config.voice.port }) : null;
       const pagesPort = await pagesServer.listen(ports.pages, config.host);
       // Reported, not gating (W3): without the socket only `polvo verify` is lost.
       await opsSocket?.listen().catch((err: unknown) => log.error({ err }, "the ops socket for `polvo verify` did not open"));
       listening = true;
+      leftWrittenUp = writeUpCalls(deps, left.splice(0)).then(
+        () => undefined,
+        (err: unknown) => log.warn({ err }, "could not write up the calls a restart cut off"),
+      );
       autoInstallHarnesses(harnessInstaller, config.harnessAutoInstall ?? [], log);
       const host = config.host.includes(":") ? `[${config.host}]` : config.host;
-      return { api, pages: `http://${host}:${pagesPort}`, mcp: mcpUrl };
+      return { api, pages: `http://${host}:${pagesPort}`, mcp: mcpUrl, voice };
     },
     stop() {
       stopped ??= (async () => {
         // Stop taking requests; long-lived streams are cut once the runs behind them have ended.
         const closing = listening ? app.close() : Promise.resolve();
         const pagesClosing = listening ? pagesServer.close() : Promise.resolve();
+        // A call's stream is cut at once: the engine below is about to stop.
+        const voiceClosing = voiceApp ? voiceApp.close() : Promise.resolve();
+        voiceApp?.server.closeAllConnections();
         const opsClosing = opsSocket ? opsSocket.close() : Promise.resolve();
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
         orchestration.dispose();
         await work.stop();
         await engine.shutdown();
+        // The runs have ended; what is left of this owner's sandboxes goes, then the client.
+        unbindRunLauncher();
+        await sandcrab?.close();
         push.dispose();
         await push.idle();
         app.server.closeAllConnections();
         await closing;
         await pagesClosing;
+        await voiceClosing;
         await opsClosing;
         if (!listening) await app.close();
         await kernel.dispose();
@@ -515,6 +638,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         await harnessLogin.close();
         if (egress) await egress.close();
         await database.close();
+        unbindLauncher();
       })();
       return stopped;
     },

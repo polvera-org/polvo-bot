@@ -159,11 +159,11 @@ could set it in `--polvo-text` weight medium to separate it from the help.
      (`:hover:not(:disabled)`). The on and hover states keep contrast (ink fill or
      `--polvo-solid-hover`, thumb visible). The reason text is legible in both themes.
   - Screenshots (session scratchpad, not committed):
-    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/01-locked-light.png`,
-    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/02-locked-dark-hover.png`,
-    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/03-on-dark-hover.png`,
-    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/04-relocked-after-fail-dark.png`,
-    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/05-on-light-hover.png`.
+    `<scratchpad>/01-locked-light.png`,
+    `<scratchpad>/02-locked-dark-hover.png`,
+    `<scratchpad>/03-on-dark-hover.png`,
+    `<scratchpad>/04-relocked-after-fail-dark.png`,
+    `<scratchpad>/05-on-light-hover.png`.
 - **Not checked:** the real API and the real plugin in a browser, and a real Check continue against
   `cursor-agent`. No person has looked at these screens; a person should look at
   `/plugins/cursor` on the homelab after deploy. Not checked on mobile width.

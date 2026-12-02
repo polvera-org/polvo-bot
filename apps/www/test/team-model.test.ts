@@ -1,0 +1,219 @@
+// The team chart in the first fold's Overview: its data and its layout.
+import { describe, expect, it } from "vitest";
+
+import { DEMO_STEPS, OFFICE } from "../src/content";
+import {
+  CHART_MIN,
+  CHART_WIDE,
+  agentSentence,
+  agentWord,
+  chartLayout,
+  chartRows,
+  folderSentence,
+  reachSentence,
+  type ChartSpot,
+} from "../src/demo/team-model";
+import { demoPlace, demoView, officeTiers, officeView, type OfficeView } from "../src/demo/view";
+
+const state = (view: OfficeView, who: string) => view.agents.find((a) => a.who === who)!.state;
+
+describe("the team, as the job stands", () => {
+  it("has one thing waiting on you at the approval, and Pixel at work", () => {
+    const view = officeView(demoView("ask"));
+    expect(view.asks.map((ask) => ask.who)).toEqual(["polvo"]);
+    expect(state(view, "polvo")).toBe("needs");
+    expect(state(view, "pixel")).toBe("working");
+    expect(state(view, "scout")).toBe("done");
+  });
+
+  it("has nothing waiting once the job is done, or before it starts", () => {
+    expect(officeView(demoView("result")).asks).toEqual([]);
+    const rest = officeView(demoView("rest"));
+    expect(rest.asks).toEqual([]);
+    expect(rest.agents.every((agent) => agent.state === "idle")).toBe(true);
+    expect(rest.lines.every((line) => !line.inUse)).toBe(true);
+  });
+
+  it("says who a working agent works for, at every step", () => {
+    for (const step of DEMO_STEPS) {
+      const view = officeView(demoView(step.id));
+      for (const agent of view.agents) {
+        if (agent.state === "working" && agent.who !== "polvo") {
+          expect(agent.forWhom, `${agent.who} at ${step.id}`).not.toBeNull();
+          expect(view.lines.find((l) => l.to === agent.who)!.inUse).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("has Pixel hand the words to Pena once Mila is back", () => {
+    const view = officeView(demoView("scout"));
+    const quill = view.agents.find((a) => a.who === "quill")!;
+    expect(quill).toMatchObject({ state: "working", forWhom: "pixel" });
+    expect(view.lines.find((l) => l.to === "quill")!.inUse).toBe(true);
+    expect(view.lines.find((l) => l.to === "scout")!.inUse).toBe(false);
+  });
+
+  it("puts the lead on top, the agents it asks under it, and their helper under them", () => {
+    const view = officeView(demoView("rest"));
+    expect(Object.fromEntries(officeTiers(view.lines))).toEqual({
+      polvo: 1,
+      scout: 2,
+      pixel: 2,
+      juno: 2,
+      quill: 3,
+    });
+    expect(chartRows(view)).toEqual([["polvo"], ["scout", "pixel", "juno"], ["quill"]]);
+  });
+
+  it("opens on the overview, and comes back to it while the team works", () => {
+    const open = DEMO_STEPS.filter((step) => demoPlace(step.id) === "overview").map((s) => s.id);
+    expect(open).toEqual(["rest", "handoff", "scout"]);
+  });
+
+  it("says each thing in one sentence", () => {
+    const view = officeView(demoView("ask"));
+    const pixel = view.agents.find((a) => a.who === "pixel")!;
+    expect(agentSentence(pixel, view)).toBe(
+      "Pixel, pages. Working in studio-site for Ori: Build a one-page price comparison. Ori asks Pixel; Pixel can ask Pena.",
+    );
+    expect(
+      agentSentence(
+        view.agents.find((a) => a.who === "scout")!,
+        view,
+      ),
+    ).toContain(OFFICE.words.scratch);
+    expect(folderSentence("studio-site", view)).toBe(
+      "Folder studio-site. Working here now: Pixel. Pixel, Pena and Ori can use it.",
+    );
+    expect(reachSentence("skills", view)).toBe(
+      "Skills: Build a page, Research brief, Write in the house voice. Mila, Pixel and Pena can use them.",
+    );
+  });
+
+  it("puts one word under a name: who the work is for, your turn, or nothing", () => {
+    const word = (step: Parameters<typeof demoView>[0], who: string) => {
+      const view = officeView(demoView(step));
+      return agentWord(
+        view.agents.find((a) => a.who === who)!,
+        view,
+      );
+    };
+    expect(word("rest", "polvo")).toBeNull();
+    expect(word("handoff", "polvo")).toEqual({ text: "Working", tone: "working" });
+    expect(word("handoff", "scout")).toEqual({ text: "for Ori", tone: "working" });
+    expect(word("scout", "quill")).toEqual({ text: "for Pixel", tone: "working" });
+    expect(word("ask", "polvo")).toEqual({ text: "Needs you", tone: "needs" });
+    expect(word("ask", "scout")).toEqual({ text: "Done", tone: "quiet" });
+    expect(word("ask", "juno")).toBeNull();
+  });
+});
+
+const box = (s: ChartSpot) => ({ x: s.x - s.width / 2, y: s.y, w: s.width, h: s.height });
+type Box = ReturnType<typeof box>;
+const overlap = (a: Box, b: Box) =>
+  a.x < b.x + b.w - 0.01 && b.x < a.x + a.w - 0.01 && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/* the hero's pane at desktop, tablet and phone widths, tall and short */
+const PANES = [
+  [200, 420],
+  [221, 640],
+  [274, 480],
+  [296, 700],
+  [339, 560],
+  [430, 440],
+  [559, 536],
+  [560, 480],
+  [651, 536],
+  [678, 536],
+  [900, 536],
+  [1040, 900],
+] as const;
+
+describe("the chart's layout", () => {
+  const view = officeView(demoView("scout"));
+
+  it("is full size from 560px and compact under it", () => {
+    expect(chartLayout(view, { width: CHART_WIDE, height: 600 }).compact).toBe(false);
+    expect(chartLayout(view, { width: CHART_WIDE - 1, height: 600 }).compact).toBe(true);
+  });
+
+  it.each(PANES)("fits a %i by %i pane, with everyone apart", (width, height) => {
+    const l = chartLayout(view, { width, height });
+    const spots = Object.values(l.spots);
+    expect(spots).toHaveLength(5);
+    /* never wider or taller than the pane: nothing to scroll, nothing cut */
+    expect(l.width).toBe(width);
+    expect(l.height).toBeLessThanOrEqual(height);
+    for (const a of spots) {
+      const b = box(a);
+      expect(b.x, a.who).toBeGreaterThanOrEqual(-0.01);
+      expect(b.x + b.w, a.who).toBeLessThanOrEqual(width + 0.01);
+      expect(b.y, a.who).toBeGreaterThan(l.lineTop);
+      expect(b.y + b.h, a.who).toBeLessThanOrEqual(l.height);
+      /* the octopus fits its place, and is big enough to read */
+      expect(a.size, a.who).toBeLessThanOrEqual(a.width);
+      expect(a.size, a.who).toBeGreaterThanOrEqual(20);
+      for (const other of spots) {
+        if (a.who < other.who) expect(overlap(b, box(other)), `${a.who}/${other.who}`).toBe(false);
+      }
+    }
+    /* you, then the lead in the middle, large; rank reads top down */
+    const { polvo, scout, pixel, juno, quill } = l.spots;
+    expect(polvo.lead).toBe(true);
+    expect(polvo.x).toBe(l.cx);
+    expect(polvo.size).toBeGreaterThan(pixel.size);
+    expect(scout.x).toBeLessThan(pixel.x);
+    expect(pixel.x).toBeLessThan(juno.x);
+    expect(quill.x).toBe(pixel.x);
+    /* every line runs down, with room to curve */
+    expect(pixel.y - polvo.out).toBeGreaterThanOrEqual(24);
+    expect(quill.y - pixel.out).toBeGreaterThanOrEqual(24);
+  });
+
+  it("gives a wide enough place for every name and status word", () => {
+    for (const [width, height] of PANES) {
+      const l = chartLayout(view, { width, height });
+      for (const spot of Object.values(l.spots)) {
+        /* the longest thing under an octopus is "FOR POLVO" or "NEEDS YOU" in the label's mono */
+        expect(spot.width, `${spot.who} at ${width}`).toBeGreaterThanOrEqual(66);
+      }
+    }
+  });
+
+  it("depends on the pane alone: the same pane gives the same chart, whatever the state", () => {
+    for (const [width, height] of PANES) {
+      const places = DEMO_STEPS.map(({ id }) => {
+        const l = chartLayout(officeView(demoView(id)), { width, height });
+        return JSON.stringify([
+          l.height,
+          Object.values(l.spots).map((s) => [s.x, s.y, s.size, s.width, s.height]),
+        ]);
+      });
+      expect(new Set(places).size, `${width}x${height}`).toBe(1);
+    }
+  });
+
+  it("shortens the lines first, then the octopuses, and never the words", () => {
+    const roomy = chartLayout(view, { width: 678, height: 900 });
+    const tight = chartLayout(view, { width: 678, height: 536 });
+    const short = chartLayout(view, { width: 678, height: CHART_MIN.wide });
+    expect(roomy.spots.polvo.size).toBe(132);
+    expect(roomy.height).toBeLessThan(900);
+    expect(tight.spots.polvo.size).toBeLessThan(132);
+    expect(short.spots.polvo.size).toBeLessThan(tight.spots.polvo.size);
+    const wordsOf = (l: typeof roomy) => l.spots.pixel.height - l.spots.pixel.size;
+    expect(wordsOf(short)).toBe(wordsOf(roomy));
+    expect(short.height).toBeLessThanOrEqual(CHART_MIN.wide);
+    expect(chartLayout(view, { width: 339, height: CHART_MIN.compact }).height).toBeLessThanOrEqual(
+      CHART_MIN.compact,
+    );
+  });
+
+  it("starts an agent's lines closer to its name while it has no status word", () => {
+    const withWord = chartLayout(view, { width: 678, height: 536 });
+    const without = chartLayout(view, { width: 678, height: 536 }, () => false);
+    expect(without.spots.polvo.out).toBeLessThan(withWord.spots.polvo.out);
+    expect(without.spots.pixel.y).toBe(withWord.spots.pixel.y);
+  });
+});

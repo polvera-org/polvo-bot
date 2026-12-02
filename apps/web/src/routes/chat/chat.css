@@ -19,6 +19,10 @@
    so the browser must not also try. */
 .thread-screen > .polvo-screen__body {
   overflow-anchor: none;
+  /* The conversation only ever scrolls up and down. Nothing a message holds (a long command, a
+     wide table, a path with no spaces) may make the column scroll sideways: what is wide wraps,
+     or scrolls inside its own box. */
+  overflow-x: hidden;
 }
 /* the composer brings its own edge; the footer around it stays bare */
 .thread-screen > .polvo-screen__footer {
@@ -29,6 +33,8 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
   min-height: 100%;
 }
 .thread-foot {
@@ -43,16 +49,15 @@
   z-index: 5;
 }
 
-/* The chat's controls at the end of the shell's top bar (wide screens). The status pill and the
-   folder need room: under 1100px the tab's mark and the turn's live line say the same. */
+/* The chat's controls at the end of the shell's top bar (wide screens). The status pill needs
+   room: under 1100px the tab's mark and the turn's live line say the same. */
 .thread-parent .thread-parent__name {
   max-width: 14rem;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 @media (max-width: 1099px) {
-  .thread-status,
-  .thread-folder {
+  .thread-status {
     display: none;
   }
 }
@@ -613,12 +618,22 @@
   display: flex;
   align-items: center;
   gap: var(--polvo-space-2);
+  min-width: 0;
   min-height: 28px;
   font-size: var(--polvo-text-xs);
   color: var(--polvo-text-subtle);
 }
 .turn-foot__time {
   font-variant-numeric: tabular-nums;
+}
+/* "Queued, 2 ahead": a run waiting for a slot is work in motion, so sky words and dots, on the
+   foot's line with no paragraph margins. */
+.turn-foot__queue {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  color: var(--polvo-sky-text);
 }
 /* "About this run": the quietest thing on the line. Subtle words' colour, no fill, smaller than
    the text beside it; under the pointer or the keyboard it turns to plain text colour on the
@@ -655,285 +670,68 @@
   list-style: none;
   overflow-wrap: anywhere;
 }
-.activity.polvo-button {
-  --_fg: var(--polvo-text-muted);
-  gap: var(--polvo-space-2);
+/* the receipt of a finished run: "✓ Worked 1 min", quiet as the time beside it. It opens what the
+   run took. Hover is an overlay; open is a fill with the overlay laid on top (hover vs selected). */
+.turn-receipt.polvo-button {
+  --_fg: var(--polvo-text-subtle);
+  gap: var(--polvo-space-1);
   min-width: 0;
   max-width: 100%;
   padding: 0 var(--polvo-space-2);
   margin-left: calc(-1 * var(--polvo-space-2));
-  font-size: var(--polvo-text-sm);
-  border-radius: var(--polvo-radius-md);
-}
-.activity--done.polvo-button {
-  --_fg: var(--polvo-text-subtle);
   font-size: var(--polvo-text-xs);
-}
-/* work in motion is sky, and waiting for a helper is still work in motion */
-.activity--working.polvo-button,
-.activity--writing.polvo-button,
-.activity--starting.polvo-button,
-.activity--waiting.polvo-button {
-  --_fg: var(--polvo-sky-text);
-  font-weight: var(--polvo-weight-semibold);
-}
-/* stopped at a question for you: a still lime pill */
-.activity--needs.polvo-button {
-  --_bg: var(--polvo-lime);
-  --_fg: var(--polvo-on-lime);
-  --_border: var(--polvo-lime-line);
-  padding: 0 var(--polvo-space-3);
-  margin-left: 0;
-  font-weight: var(--polvo-weight-bold);
-  border-width: 1px;
-  border-radius: var(--polvo-radius-pill);
-}
-/* hover vs selected: open is a fill, hover an overlay on top of it (lime stays lime) */
-.activity[aria-expanded="true"]:not(.activity--needs) {
-  --_bg: var(--polvo-surface-2);
-}
-.activity:hover {
-  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
-}
-.activity > .polvo-glyph {
-  flex: none;
-}
-.activity__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.activity__chevron {
-  transition: transform var(--polvo-duration-fast) var(--polvo-ease-standard);
-}
-.activity[aria-expanded="true"] > .activity__chevron {
-  transform: rotate(180deg);
-}
-
-/* the steps: one tap away, never in the conversation by themselves */
-.work {
-  margin: var(--polvo-space-1) 0 var(--polvo-space-2);
-  padding-left: var(--polvo-space-2);
-  border-left: 2px solid var(--polvo-border);
-}
-.work__steps {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.work__empty,
-.work__facts {
-  margin: var(--polvo-space-1) 0 0;
-  padding-left: var(--polvo-space-2);
-  font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-subtle);
-}
-.work-step__head.polvo-button {
-  --_fg: var(--polvo-text-muted);
-  gap: var(--polvo-space-2);
-  width: 100%;
-  min-height: 32px;
-  padding: 0 var(--polvo-space-2);
-  font-size: var(--polvo-text-sm);
   font-weight: var(--polvo-weight-regular);
+  font-variant-numeric: tabular-nums;
   border-radius: var(--polvo-radius-md);
 }
-/* hover vs selected: an open step is a fill, hover an overlay */
-.work-step__head[aria-expanded="true"] {
+.turn-receipt[aria-expanded="true"] {
   --_bg: var(--polvo-surface-2);
   --_fg: var(--polvo-text);
 }
-.work-step__head:hover {
+.turn-receipt:hover {
+  --_fg: var(--polvo-text-muted);
   background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
 }
-.work-step__mark {
-  display: inline-flex;
+.turn-receipt[aria-expanded="true"]:hover {
+  --_fg: var(--polvo-text);
+}
+.turn-receipt > .polvo-glyph {
   flex: none;
-  color: var(--polvo-text-subtle);
 }
-.work-step--running .work-step__mark {
-  color: var(--polvo-sky-text);
-}
-.work-step--failed .work-step__mark,
-.work-step--failed .work-step__label {
-  color: var(--polvo-danger);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .work-step--running .work-step__mark > svg {
-    animation: chat-spin 1.2s linear infinite;
-  }
-}
-@keyframes chat-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.work-step__label {
-  flex: 1;
+.turn-receipt__label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.work-step__time {
-  flex: none;
-  font-size: var(--polvo-text-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--polvo-text-subtle);
+.turn-foot__dot {
+  /* the receipt's own padding is the space before it */
+  margin-left: calc(-1 * var(--polvo-space-2));
 }
-.work-step__detail {
-  display: grid;
-  gap: var(--polvo-space-2);
+
+/* what the run took, under its receipt: one line of facts, then its network */
+.run-facts {
+  min-width: 0;
   margin: var(--polvo-space-1) 0 var(--polvo-space-2);
-  padding: 0 var(--polvo-space-2) 0 calc(var(--polvo-space-2) + 14px + var(--polvo-space-2));
-  font-size: var(--polvo-text-xs);
 }
-.work-step__detail dt {
-  font-family: var(--polvo-font-mono);
-  letter-spacing: var(--polvo-tracking-label);
-  text-transform: uppercase;
-  color: var(--polvo-text-subtle);
-}
-.work-step__detail dd {
+.run-facts__line,
+.work__empty {
   margin: 0;
-  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-subtle);
   overflow-wrap: anywhere;
 }
-.work-step__detail pre {
-  max-height: 12rem;
-  margin: 0;
-  padding: var(--polvo-space-2);
-  overflow: auto;
-  font-family: var(--polvo-font-mono);
-  white-space: pre-wrap;
-  background-color: var(--polvo-surface-2);
-  border-radius: var(--polvo-radius-md);
+
+/* the turn's tool calls stretch to the turn's width; the rows say their own state */
+.turn__body > .tool-calls {
+  align-self: stretch;
 }
 
 /* ---- what an agent shows ----
-   Printed: a note with a left rule (lime when it is your turn, flame when it broke).
-   Consent: the kit's consent card, an ink edge, for the one thing that waits on a yes or a no.
-   The page card is the one object that keeps a box (you can pick a page up). No card ever sits
-   inside another. */
+   The card itself (printed, consent, its facts) is `components/ChatCard.tsx` with
+   `components/chat-card.css`: the call screen draws approvals with it too. What is the chat's
+   own (files, the page card, routines) is below. */
 
-.chat-card {
-  display: grid;
-  gap: var(--polvo-space-2);
-  width: 100%;
-  max-width: 30rem;
-  font-size: var(--polvo-text-sm);
-  text-align: left;
-}
-.chat-card--printed {
-  padding: var(--polvo-space-1) 0 var(--polvo-space-1) var(--polvo-space-3);
-  border-left: 2px solid var(--polvo-border);
-}
-.chat-card--printed.chat-card--needs {
-  border-left-color: var(--polvo-lime-line);
-}
-.chat-card--printed.chat-card--failed {
-  border-left-color: var(--polvo-flame);
-}
-.chat-card--consent {
-  padding: var(--polvo-space-4);
-}
-.chat-card__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  min-width: 0;
-}
-.chat-card__title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  min-width: 0;
-  margin: 0;
-  font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-bold);
-  line-height: var(--polvo-leading-tight);
-  overflow-wrap: anywhere;
-}
-.chat-card__head > .chat-card__title {
-  flex: 1;
-}
-.chat-card__name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.chat-card__icon {
-  display: inline-flex;
-  flex: none;
-  color: var(--polvo-text-muted);
-}
-.chat-card__body {
-  display: grid;
-  gap: var(--polvo-space-2);
-  min-width: 0;
-}
-.chat-card__body p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-/* Text shown as written (an approval's summary): no markdown, line breaks kept. */
-.chat-card__body .chat-card__literal {
-  white-space: pre-wrap;
-}
-.chat-card__note {
-  margin: 0;
-  color: var(--polvo-text-muted);
-}
-.chat-card__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  margin-top: var(--polvo-space-1);
-}
-.chat-card__actions > .polvo-button {
-  min-height: 44px;
-}
-
-/* the facts of a thing: hairline rows, a small label and what it is. No fill, no box. */
-.chat-facts {
-  display: grid;
-  margin: 0;
-  border-bottom: 1px solid var(--polvo-border);
-}
-.chat-facts > div {
-  display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr);
-  gap: var(--polvo-space-2);
-  padding: var(--polvo-space-2) 0;
-  border-top: 1px solid var(--polvo-border);
-}
-.chat-facts dt {
-  padding-top: 2px;
-  font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  letter-spacing: var(--polvo-tracking-label);
-  text-transform: uppercase;
-  color: var(--polvo-text-subtle);
-}
-.chat-facts dd {
-  margin: 0;
-  line-height: var(--polvo-leading-normal);
-  overflow-wrap: anywhere;
-}
-/* a long fact (a pull request's description): shown whole, lines kept, scrolling in place */
-.chat-facts__long {
-  white-space: pre-wrap;
-  padding-right: var(--polvo-space-2);
-  font-size: var(--polvo-text-sm);
-}
-.chat-facts__long:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
-}
 .chat-files {
   display: grid;
   gap: 2px;
@@ -984,7 +782,32 @@
   overflow-wrap: anywhere;
 }
 
-/* handed-off work: one printed row that is a link. The helper's face says how it went. */
+/* handed-off work (HelperRow, components/helper-row.css): one plain line, set in from where the
+   answer starts so it reads as the agent's aside, not its words. */
+.turn__body > .helper-row {
+  width: calc(100% - var(--polvo-space-4));
+  margin-inline-start: var(--polvo-space-4);
+}
+/* A helper's run opened under its line: the work screen's conversation, without the page's own
+   gutters and sticky day band. */
+.helper-row__work .chat {
+  padding: 0;
+}
+.helper-row__work .chat-day {
+  position: static;
+  margin-inline: 0;
+}
+/* inside the helper's line its face is already there: its turns are its words and rows, no second
+   face, and the column the face took goes to them */
+.helper-row__work .turn {
+  grid-template-columns: minmax(0, 1fr);
+  padding-right: 0;
+}
+.helper-row__work .turn__face {
+  display: none;
+}
+
+/* a child chat's card: one printed row that is a link. The face says how it went. */
 .handoff {
   display: flex;
   align-items: center;
@@ -1091,7 +914,7 @@
 
 /* a page the agent built: the one object here that keeps a box. The preview band sits flush
    inside it (a band of the card, not a second card). */
-.chat-card--page {
+.chat-card.chat-card--page {
   gap: 0;
   padding: 0;
   overflow: hidden;
@@ -1158,77 +981,274 @@
   }
 }
 
-/* ---- composer: one pill-edged field, a round sky button to send ---- */
+/* ---- composer: one pill-edged field, round controls of one size ---- */
 
 .composer {
   display: grid;
   gap: var(--polvo-space-1);
+}
+/* One row while the words fit on a line: "+", the words, then the microphone and Send or Stop.
+   The slash list and the pictures, when there are any, sit above on rows of their own. */
+.composer__field {
+  --composer-control: var(--polvo-control-h-md);
+  --composer-inset: var(--polvo-space-2);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "slash slash slash"
+    "pictures pictures pictures"
+    "plus box actions";
+  align-items: center;
+  column-gap: var(--polvo-space-1);
   padding: var(--polvo-space-1);
   background-color: var(--polvo-field-bg);
   border: var(--polvo-control-border) solid var(--polvo-border-strong);
+  /* a pill: half the height of one row. A length, not the pill token, so it can ease to the
+     rounded rectangle below. */
+  border-radius: calc(
+    var(--composer-control) / 2 + var(--polvo-space-1) + var(--polvo-control-border) + 1px
+  );
+  transition: border-radius var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+/* More than one line, or pictures (Composer.tsx sets the attribute): the words take the whole
+   width and the controls move to a row under them. Same elements, other areas. */
+.composer__field[data-expanded="true"] {
+  --composer-inset: var(--polvo-space-3);
+  grid-template-areas:
+    "slash slash slash"
+    "pictures pictures pictures"
+    "box box box"
+    "plus . actions";
+  border-radius: var(--polvo-radius-xl);
+}
+/* the open slash list is a block on top: a pill cannot hold it */
+.composer__field.has-commands {
   border-radius: var(--polvo-radius-xl);
 }
 /* the edge turns ink while you write in it */
-.composer:focus-within {
+.composer__field:focus-within {
   border-color: var(--polvo-text);
 }
-.composer__row {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--polvo-space-1);
+.composer__field > .slash {
+  grid-area: slash;
 }
-.composer__row > .polvo-field {
-  flex: 1;
+.composer__field > .composer__pictures {
+  grid-area: pictures;
+}
+.composer__field > .composer__plus {
+  grid-area: plus;
+}
+.composer__field > .polvo-field {
+  grid-area: box;
   min-width: 0;
 }
-.composer__row > .polvo-icon-button {
+.composer__actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+}
+/* "+", the microphone and the last button are one size. That button is Send, or Stop while a run
+   is going and there is nothing to send: the kit's danger button (a flame outline, quiet until
+   pressed) in the same place, so its circle is exactly Send's. */
+.composer__control.polvo-icon-button {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: var(--composer-control);
+  height: var(--composer-control);
 }
-/* stopping ends the work: flame, quiet until pressed */
-.composer__stop.polvo-icon-button {
-  --_fg: var(--polvo-danger);
-  --_bg-hover: var(--polvo-danger-subtle);
-  --_bg-active: var(--polvo-danger-subtle);
-  color: var(--polvo-danger);
-}
-/* the box is the composer's own surface: no second border, no second focus ring */
+/* the box is the composer's own surface: no border of its own, no second focus ring. No border
+   width either: the kit sets the height to the text's, and a border would leave it two pixels
+   short, which is a scrollbar on an empty box. */
 .composer__box.polvo-textarea,
 .composer__box.polvo-textarea:hover:not(:disabled),
 .composer__box.polvo-textarea:focus {
-  min-height: 44px;
+  min-height: var(--composer-control);
   max-height: 40vh;
-  padding: calc(var(--polvo-space-2) + 3px) var(--polvo-space-2);
+  padding: calc(var(--polvo-space-2) + 2px) var(--composer-inset);
+  /* past the tallest it gets it scrolls (wheel, touch, keys) with no bar drawn */
   overflow-y: auto;
+  scrollbar-width: none;
   font-size: var(--polvo-text-md);
   background: transparent;
-  border-color: transparent;
+  border: 0;
+  border-radius: 0;
   box-shadow: none;
   outline: none;
 }
-/* above the composer: a folder's copy is behind its base branch */
-.folder-sync {
-  display: grid;
-  gap: var(--polvo-space-1);
-  padding: 0 var(--polvo-space-3) var(--polvo-space-1);
+.composer__box.polvo-textarea::-webkit-scrollbar {
+  display: none;
 }
-.folder-sync__row {
+/* a long name in the placeholder is cut, not wrapped under the row */
+.composer__box.polvo-textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* under the box, so it never changes the box's shape. Only a held message uses it: the box's
+   short statuses are its placeholder (composerStatus.ts). */
+.composer__hint {
+  margin: 0;
+  padding: 0 var(--polvo-space-3);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+}
+/* a message sent right after a call, held until the call is written up: its words in ink on one
+   line, then why it waits, muted. */
+.composer__held {
+  display: flex;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.composer__held-text {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--polvo-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer__held-text + span {
+  flex: none;
+}
+/* the microphone while it records: one line under the box, so the box keeps its shape. Sky is
+   work in motion (the microphone itself is the kit's sky button then); the words stay ink and
+   muted, the time is counted in mono. The dot pulses only while something is recorded. */
+.composer__recording {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--polvo-space-2);
-}
-.folder-sync__words {
-  font-size: var(--polvo-text-xs);
+  padding: 0 var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
 }
-.composer__hint {
-  margin: 0;
-  padding: 0 var(--polvo-space-3) var(--polvo-space-1);
+.composer__recording-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-sky);
+  animation: composer-recording 1.6s ease-in-out infinite;
+}
+@keyframes composer-recording {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer__recording-dot {
+    animation: none;
+  }
+}
+.composer__recording-label {
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-semibold);
+}
+.composer__recording-time {
+  min-width: 4ch;
+  font-family: var(--polvo-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+/* under the composer: the folder's branch, uncommitted files and pull request, in one quiet line.
+   Muted words at rest; only files nobody kept yet are printed in ink. No lime (it asks nothing)
+   and no flame (nothing failed). */
+.status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--polvo-space-1);
+  min-width: 0;
+  max-width: 100%;
+  margin: var(--polvo-space-1) 0 0;
+  padding: 0 var(--polvo-space-1);
   font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  line-height: 1.4;
   color: var(--polvo-text-muted);
+  text-align: left;
+}
+/* its two buttons (the branch, the state) are the kit's ghost Button, quiet as the words */
+.status-line > .polvo-button {
+  --_fg: var(--polvo-text-muted);
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--polvo-control-h-sm);
+  padding: var(--polvo-space-1) var(--polvo-space-2);
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  white-space: normal;
+  text-align: left;
+}
+.status-line .polvo-button__icon,
+.status-line .polvo-glyph {
+  flex: none;
+}
+/* hover vs open: the open menu's button is a fill and ink, hover an overlay laid on top */
+.status-line__branch[aria-expanded="true"] {
+  --_bg: var(--polvo-surface-2);
+  --_fg: var(--polvo-text);
+}
+.status-line > .polvo-button:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.status-line__head,
+.status-line__still,
+.status-line__pr {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--polvo-space-1) var(--polvo-space-2);
+}
+/* a long branch name gives way first: one line, cut with an ellipsis, never a sideways scroll */
+.status-line__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-line__name--branch {
+  font-family: var(--polvo-font-mono);
+}
+.status-line__parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--polvo-space-2);
+  min-width: 0;
+}
+.status-line__part {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.status-line__part + .status-line__part::before {
+  content: "·";
+  margin-right: var(--polvo-space-2);
+  color: var(--polvo-text-subtle);
+  font-weight: var(--polvo-weight-regular);
+}
+.status-line__part--target {
+  font-family: var(--polvo-font-mono);
+}
+.status-line__part.is-waiting {
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-semibold);
+}
+/* the two counts after "3 uncommitted files": the Changes sheet's colours for the same numbers.
+   The words before them keep the line's colour. */
+.status-line__add {
+  color: var(--polvo-diff-add);
+}
+.status-line__del {
+  color: var(--polvo-diff-del);
+}
+.status-line__pr {
+  font-weight: var(--polvo-weight-regular);
+  overflow-wrap: anywhere;
 }
 /* the kit's picker is opened from the "+" menu; its own button is not shown */
 .composer__file {
@@ -1356,6 +1376,47 @@
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
 }
+/* in the Changes sheet: how far the folder is behind its base, with "Fetch and sync" */
+.folder-sync {
+  display: grid;
+  gap: var(--polvo-space-1);
+  padding-bottom: var(--polvo-space-3);
+  border-bottom: 1px solid var(--polvo-border);
+}
+.folder-sync__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-2);
+}
+.folder-sync__folder {
+  display: grid;
+  gap: var(--polvo-space-1);
+}
+.folder-sync__words {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: var(--polvo-text-sm);
+  overflow-wrap: anywhere;
+}
+/* the sync would conflict: printed under the folder, with the one way out */
+.folder-sync__conflicts {
+  padding-left: var(--polvo-space-3);
+  border-left: 2px solid var(--polvo-border-strong);
+}
+.folder-sync > .sheet-note {
+  margin-top: 0;
+}
+/* the quiet sections at the end of the Changes sheet: a hairline, a small label, printed rows */
+.sheet-section {
+  margin-top: var(--polvo-space-5);
+  padding-top: var(--polvo-space-3);
+  border-top: 1px solid var(--polvo-border);
+}
+.sheet-section__head {
+  margin: 0 0 var(--polvo-space-1);
+}
 /* changed files: hairline rows, one under the other. An open file shows its lines below. */
 .diff-files {
   display: grid;
@@ -1404,11 +1465,13 @@
   font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
 }
+/* lines added and removed, here and in the status line: the theme's two diff colours. The sign
+   says which, the colour only helps. */
 .diff-file__add {
-  color: var(--polvo-success);
+  color: var(--polvo-diff-add);
 }
 .diff-file__del {
-  color: var(--polvo-danger);
+  color: var(--polvo-diff-del);
 }
 .diff-file__chevron {
   flex: none;

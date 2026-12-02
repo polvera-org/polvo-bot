@@ -31,16 +31,22 @@ One set, `@phosphor-icons/react`, drawn through the kit's `Icon`. Import each gl
 
 ## Agents: the Polvo character engine
 
-Every agent is drawn by one engine. `PolvoCharacter` is the character; `AgentAvatar` draws an agent
-from its saved avatar seed, so the same seed gives the same face on every screen.
+Every agent is drawn by one engine, `@polvo/character`; the kit wraps it and re-exports it.
+`PolvoCharacter` is the character; `AgentAvatar` draws an agent from its saved avatar seed, so the
+same seed gives the same face on every screen.
 
-- The main agent is Polvo by default: sky, no accessory. Every other agent is one of eight crayons
-  with one accessory. If you gave your main agent another look at setup, the app draws that.
+- The main agent wears Polvo's look by default (sky, no accessory), whatever its name (Ori on a
+  new install). Every other agent is one of eight crayons with one accessory. If you gave your
+  main agent another look at setup, the app draws that.
 - `state` shows what an agent is doing as a face, a pose and a glyph: `idle`, `thinking`, `working`,
   `needs-you`, `done`, `failed`, `sleeping`, `talking`. The state is also said in words next to it
   (`StatusPill`), so the drawing is never the only signal.
 - Small avatars in lists stay still; larger ones breathe and blink. "Reduce motion" stops all of it
   and the state still shows.
+- An agent can be drawn in another style, picked in the agent editor (**Drawn as**): `polvo`, the
+  octopus, or `dither` (_Portrait_), a dithered bust in the agent's crayon and ink. Only the
+  editor's preview and the call screen draw the chosen style; lists and chats draw the octopus.
+  Styles implement one contract ([packages/character](../packages/character/README.md)).
 
 The old wizard-octopus character (`Polvera`) is no longer used in the app. The kit still exports it
 for older imports; new screens use `PolvoCharacter`, `PolvoIcon` and `PolvoWordmark`.

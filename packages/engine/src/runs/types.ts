@@ -1,12 +1,12 @@
 // The runs area's public types and constants. `runner.ts` re-exports them, so `runs/index.ts` and
 // every importer stay as they are.
-import type { RunNetworkService } from "@polvo/kernel/harness";
 import type {
   Disposable,
   EndReason,
   Grants,
   Harness,
   Origin,
+  RunNetworkService,
   RunOutcome,
   RunService,
   RunState,
@@ -15,6 +15,7 @@ import type {
   StartedRun,
   UpstreamAuth,
 } from "@polvo/kernel";
+import type { Launcher } from "@polvo/kernel/harness";
 import type { Run, Session } from "@polvo/db";
 import type { Release } from "@polvo/workspaces";
 
@@ -27,6 +28,7 @@ import type { EgressDecision } from "../egress/index.js";
 import type { EventHub, RunLog } from "../events/index.js";
 import type { Extensions } from "../extension/index.js";
 import type { PinnedWorkdir, Workdirs } from "../sessions/workdir.js";
+import type { AskFolderLeft } from "../sessions/writeup.js";
 import type { Presence } from "../threads/presence.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
@@ -123,14 +125,26 @@ export interface EngineRuns extends RunService {
   /**
    * A short answer from the session's own agent, in its own conversation (no tools, no edits):
    * the raw result text, not redacted. Null when it cannot be asked or the run failed. `ref` names
-   * the spend row, e.g. `writeup:<sessionId>`. `fork`: on a copy of the conversation (null when the
-   * harness cannot fork); `timeoutMs` caps the run.
+   * the spend row, e.g. `writeup:<sessionId>`. `fork: true`: on a copy of the conversation (null
+   * when the harness cannot fork). `fork: "prefer"`: on a copy where the harness can fork, else in
+   * the conversation itself under the folder's run lock (null while a run holds the folder).
+   * `timeoutMs` caps the run. `guard: "folder-unchanged"`: the only way a harness that changes
+   * files without asking (`capabilities.unaskedWrites`) is asked: with edit permission, every
+   * request refused, the session checkout compared before and after; a changed folder gives null
+   * and is put back, or, when that cannot be done or proven, gives `AskFolderLeft` and is left as
+   * it is. Without it, such a harness is not asked (null).
    */
   ask(
     space: SpaceRef,
     sessionId: string,
-    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
-  ): Promise<string | null>;
+    o: {
+      prompt: string;
+      ref: string;
+      fork?: boolean | "prefer";
+      timeoutMs?: number;
+      guard?: "folder-unchanged";
+    },
+  ): Promise<string | null | AskFolderLeft>;
   onFinished(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
   setHooks(hooks: RunHooks): void;
   /** Refuses new runs, ends the active ones with `shutdown`, waits up to `shutdownWaitMs`. */
@@ -191,6 +205,8 @@ export interface SlotInfo {
 
 export interface RunnerDeps {
   deps: EngineDeps;
+  /** `deps.launcher`, resolved: sweeps the space's run user (review N2). */
+  launcher: Launcher;
   spaces: Spaces;
   hub: EventHub;
   scopes: ScopeRegistry;

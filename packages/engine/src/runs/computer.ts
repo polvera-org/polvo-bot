@@ -9,7 +9,8 @@
 //   2. The run's profile is not `untrusted`, and it is not a short ask (summary, writeup, hand-over).
 //   3. The autonomy gate said yes for this run, after the space's run-env claim (G5: a computer
 //      run is an autonomous run for `createRunEnvGuard`, through the one `claim`, no second path).
-//   4. The computer self-test lines passed in this process (G1, G2: `computerSelfTestPassed`).
+//   4. The computer self-test lines passed in this process (G1, G2): the launcher's `computer`
+//      capability (`isolation/`, `isolationProof`).
 //   5. Who started it: the space's owner in the app; a child, helper or report wake-up of a
 //      computer run (it inherits its grants); a schedule routine the owner enabled and wrote, in a
 //      run fired by its schedule or by the owner's Run now or Retry, decided on the editors the
@@ -40,9 +41,21 @@ export type ComputerOrigin =
   | { kind: "channel"; senderTrusted: boolean };
 
 /**
- * A routine the owner wrote and switched on (design 2): on, not deleted, a schedule trigger, not a
- * plugin's, and whoever last saved it and whoever last switched it on are both the space's owner
- * (review M1). A member's create, edit, copy or switch-on, or a save by the system, gives no.
+ * `source_plugin` of a routine installed from the core catalog (the Market's own entries; the API
+ * calls it `MARKET_PLUGIN`). apps/api/test/routine-editors.test.ts pins the two together.
+ */
+export const CORE_CATALOG_SOURCE = "bundles";
+
+/**
+ * A routine the owner wrote and switched on (design 2): on, not deleted, a schedule trigger, made
+ * by hand or installed from the core catalog, and whoever last saved it and whoever last switched
+ * it on are both the space's owner (review M1). A member's create, edit, copy, Market update or
+ * switch-on, or a save by the system (an install), gives no.
+ *
+ * A core catalog routine counts because the owner chose it and switched it on: its text ships
+ * with this release of the app, as the agents' own instructions do, and no member or outside party
+ * wrote it. A plugin's routine never counts, whoever switched it on: the GitHub review loop and
+ * its kind read text from outside the space (pull requests, comments).
  */
 export function isOwnerRoutine(
   row: Pick<
@@ -56,7 +69,7 @@ export function isOwnerRoutine(
     row.enabled &&
     !row.deletedAt &&
     row.triggerType === "core.schedule" &&
-    row.sourcePlugin === null &&
+    (row.sourcePlugin === null || row.sourcePlugin === CORE_CATALOG_SOURCE) &&
     row.updatedBy === ownerUserId &&
     row.enabledBy === ownerUserId
   );
@@ -116,7 +129,7 @@ export interface ComputerInput {
   summary: boolean;
   /** The autonomy gate's answer after the run-env claim. */
   autonomyOn: boolean;
-  /** `computerSelfTestPassed(...).passed`. */
+  /** The launcher's `computer` capability is ok (`capabilities().computer.ok`). */
   selfTestPassed: boolean;
   /** Null: not known (a short ask, or the switch is off and nobody looked). Never a computer. */
   origin: ComputerOrigin | null;

@@ -436,8 +436,8 @@ function healthOf(
     return {
       status: "ok",
       message: "Working. Connected to Slack as polvo-bot.",
-      detail: { workspace: "caci-co" },
-      checks: [...base, check("connected", "Connected to Slack", "ok", "In the caci-co workspace")],
+      detail: { workspace: "cobu-co" },
+      checks: [...base, check("connected", "Connected to Slack", "ok", "In the cobu-co workspace")],
     };
   }
   if (m.id === "github") {
@@ -461,6 +461,20 @@ function healthOf(
     if (c.status !== "ok")
       return { status: "degraded", message: c.message, fix: c.fix, checks: [token] };
     return { status: "ok", message: c.message, checks: [token] };
+  }
+  if (m.id === "elevenlabs") {
+    const key = rt.secretsSet.includes("apiKey");
+    if (!key)
+      return {
+        status: "unavailable",
+        message: "No ElevenLabs API key yet. Add it, then press Set up.",
+        checks: [check("key", "ElevenLabs key", "problem", "Not saved")],
+      };
+    return {
+      status: "ok",
+      message: "Ready for calls. ElevenLabs has not reached Polvo yet.",
+      checks: [check("key", "ElevenLabs key", "ok", "Works")],
+    };
   }
   // research
   const hasKey = rt.secretsSet.includes("sonarKey");
@@ -778,6 +792,17 @@ async function runAction(
   }
   if (id === "slack")
     return { ok: true, message: "Slack answered: the bot is signed in as polvo-bot.", tookMs: 480 };
+  if (id === "elevenlabs")
+    return {
+      ok: true,
+      message:
+        actionId === "setUp"
+          ? "Voice calls are set up: ElevenLabs holds the new voice key, and Polvo keeps only a hash of it. Switching the plugin off stops the key only until it is on again; only Regenerate key replaces it. Press Check next."
+          : actionId === "regenerate"
+            ? "A new voice key is in place on ElevenLabs. The old key no longer works. Switching the plugin off stops the key only until it is on again; only Regenerate key replaces it."
+            : "The check passed. ElevenLabs takes the key, and the voice address answers.",
+      tookMs: 900,
+    };
   if (rt.scenario === "source_down")
     return {
       ok: true,

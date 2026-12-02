@@ -1,5 +1,6 @@
-// Cross-package service keys (architecture 2.3). `engine` provides them at boot; `automations`,
-// the plugins and `pages` consume them and never import `engine`. Fakes for all of them are in
+// Cross-package service keys (architecture 2.3). `engine` provides them at boot (`FastModel`: the
+// API, beside it); `automations`, the plugins and `pages` consume them and never import `engine`.
+// Fakes for all of them but `RunNetwork` and `RunPermissions` (each test writes its own) are in
 // `@polvo/kernel/testing`.
 import { serviceKey, type Disposable, type SpaceRef } from "./kernel.js";
 import type { InboundMessage } from "./points/channel.js";
@@ -18,6 +19,10 @@ export const Redact = serviceKey<Redactor>("redact");
 export const BundledAgents = serviceKey<BundledAgentService>("bundled-agents");
 export const ManagedWorkspaces = serviceKey<ManagedWorkspaceService>("managed-workspaces");
 export const Sandbox = serviceKey<SandboxService>("sandbox");
+export const RunNetwork = serviceKey<RunNetworkService>("run-network");
+export const RunPermissions = serviceKey<RunPermissionsService>("run-permissions");
+export const FastModel = serviceKey<FastModelService>("fast-model");
+export const AgentFiles = serviceKey<AgentFilesService>("agent-files");
 
 /** Where a run, a tool call or an approval came from. */
 export type Origin =
@@ -69,6 +74,13 @@ export interface StartRunInput {
   threadId?: string;
   /** Follow-up in exactly this session (segment) when set. */
   sessionId?: string;
+  /**
+   * A new session under this one (outside any thread), as work handed off from a voice call:
+   * the new session's parent, its root taken from it, one level deeper, in a folder of its own.
+   * The session must be the same agent's call session, not yet ended; it need not have a live
+   * run. Exclusive with `threadId`, `sessionId` and `checkout`.
+   */
+  parentSessionId?: string;
   /** Null = scratch. Ignored on a follow-up. */
   workspaceId?: string | null;
   harness?: string;
@@ -124,8 +136,14 @@ export interface RunOutcome {
   segmentIndex: number | null;
   state: RunState;
   endReason: EndReason | null;
-  /** The final report text, redacted. */
+  /** The final report text, redacted, clipped to 8000 characters for display. */
   summary: string;
+  /**
+   * The final report text whole (up to 200 000 characters), redacted: what a caller parses a
+   * structured block out of. The engine always sets it; an outcome made elsewhere (a fake) may
+   * leave it out, so read `answer ?? summary`.
+   */
+  answer?: string;
   costMicrousd: number;
   estimated: boolean;
 }
@@ -147,6 +165,32 @@ export interface Grants {
 export interface ToolInvoker {
   /** The only way a tool runs (architecture 7.2). Never throws for a tool failure. */
   invoke(space: SpaceRef, call: ToolCall): Promise<ToolOutcome>;
+  /**
+   * The tools a voice call's talker may be offered (voice calls plan §5): those the agent's own
+   * run would be granted, on the agent surface, with effect `read`, in grant order. Read only.
+   */
+  readToolsFor(space: SpaceRef, agentId: string): Promise<FastModelTool[]>;
+  /**
+   * One tool call from a voice call's talker, through the same pipeline as any other. Only a tool
+   * whose registered effect is `read` runs; the grants are the agent's own, resolved by the host,
+   * never the caller's. The origin is the owner on the call. A call cannot ask for approval: a
+   * call that would need one is refused. Never throws for a tool failure.
+   */
+  invokeForCall(space: SpaceRef, call: CallToolCall): Promise<ToolOutcome>;
+}
+
+/** A voice call's tool call (`ToolInvoker.invokeForCall`). It names who and where, not what is allowed. */
+export interface CallToolCall {
+  tool: string;
+  input: unknown;
+  /** The owner on the call: the invocation's origin is `{ kind: "owner", userId }`. */
+  userId: string;
+  /** The agent called. Its grants decide what may run. */
+  agentId: string;
+  /** The call session (`kind = 'call'`, not ended, the same agent's), for the audit trail. */
+  callSessionId: string;
+  /** A repeat with the same key returns the first successful result without running again. */
+  idempotencyKey?: string;
 }
 
 export interface ToolCall {
@@ -217,8 +261,35 @@ export interface StartSegmentInput {
   summary?: string;
 }
 
+/** The harness label of a call session. Not a registered harness, so no run starts in one. */
+export const CALL_HARNESS = "polvo-voice";
+
+/** Who a voice call is with, and who placed it. */
+export interface CallStart {
+  agentId: string;
+  /** The signed-in owner who placed the call: the session's origin. */
+  userId: string;
+  /**
+   * The chat the call was placed from, kept in the session's origin with the owner, so the
+   * hang-up's write-up finds it after a restart too. Absent or null: the agent's main chat.
+   */
+  threadId?: string | null;
+}
+
 export interface SessionService {
+  /**
+   * Adds a message to any session (a thread's segment, or a call's transcript). With an
+   * `idempotencyKey` a repeat writes nothing and returns the first message.
+   */
   post(space: SpaceRef, sessionId: string, msg: PostMessage): Promise<{ messageId: string }>;
+  /**
+   * A voice call's session (voice design 7): kind `call`, harness label `polvo-voice`, outside
+   * any thread, with the owner as its origin. No run ever starts in it: `polvo-voice` is not a
+   * registered harness. Work handed off from the call is a run with `parentSessionId` set to it.
+   */
+  createCall(space: SpaceRef, input: CallStart): Promise<{ sessionId: string }>;
+  /** Hang-up: sets the call session's end time. A second call changes nothing. */
+  endCall(space: SpaceRef, sessionId: string): Promise<void>;
   /** The routine's own thread, created on first use (AUTO-14). */
   routineThread(space: SpaceRef, automationId: string): Promise<ThreadRef>;
   /** The one thread the owner has with this agent in the space, created on first use. */
@@ -243,7 +314,8 @@ export interface BudgetService {
   record(
     space: SpaceRef,
     entry: {
-      kind: "router" | "assist" | "node";
+      /** `voice`: a voice call's fast model, and the read tools it runs. */
+      kind: "router" | "assist" | "node" | "voice";
       microusd: number;
       estimated: boolean;
       ref?: string;
@@ -443,4 +515,246 @@ export interface SandboxService {
   ): Promise<{ steps: SandboxStepResult[]; boundHit?: boolean }>;
   /** Drops `key`'s cache (a pull request closed). Nothing when there is none. */
   dropCache(space: SpaceRef, q: { pluginId: string; key: string }): Promise<void>;
+}
+
+// --- run network, run permissions ------------------------------------------------------------
+
+// What a host-side tool may ask about the run that called it (S-05). A tool that reaches the
+// network from the API process (not from the run's sandbox) checks the run's own network setting
+// here, so a run with network off cannot use the tool as a way out. Plugins read it with
+// `services.maybe`.
+export interface RunNetworkService {
+  /**
+   * The network policy of a live run: `off` when its workspace (or scratch folder) has network
+   * off. Null: no such live run in this space (a tool called outside a run, or a finished one).
+   */
+  network(space: SpaceRef, runId: string): "on" | "off" | null;
+  /** The run's profile; null like `network`. */
+  profile(space: SpaceRef, runId: string): RunProfile | null;
+}
+
+// What a duplex harness asks the host when its agent wants to do something the owner may need to
+// approve (ACP `session/request_permission`). The adapter answers the agent itself; this service
+// is where the owner's answer, or a stored rule, comes from, and where an approval the host gave
+// on its own (`Harness.approvals: "auto"`) is recorded on the run. Plugins read it with
+// `services.maybe`; absent, an adapter refuses what it would have asked.
+export interface RunPermissionRequest {
+  toolCallId: string | null;
+  /** Stable per agent; what an "always allow" rule is keyed on. */
+  toolName: string;
+  /** ACP tool kind: read | edit | delete | move | search | execute | fetch | think | other. */
+  kind: string;
+  title: string;
+  /** Canonical keys when known: command, file_path, url, query, description. Else the raw input. */
+  input: Record<string, unknown>;
+  diff?: { path: string; text: string };
+}
+
+export interface RunPermissionsService {
+  /** Asks the owner (or a stored rule). Resolves when decided, expired, or the run ends. Never rejects. */
+  ask(
+    space: SpaceRef,
+    runId: string,
+    request: RunPermissionRequest,
+  ): Promise<{ allow: boolean; message: string }>;
+  /** Records on the run that the host allowed this itself (approvals: auto). */
+  allowed(space: SpaceRef, runId: string, request: RunPermissionRequest): void;
+}
+
+// --- fast model (voice plan section 5) --------------------------------------------------------
+//
+// The one place Polvo runs a model turn itself: a voice call's talker streams a short spoken reply
+// here, and hands real work to the agent's harness. The host finds the OpenRouter key (one the
+// owner saved, else the host's), checks the agent's budget before the turn and records what it
+// cost as spend `voice` against the agent. The plugin never sees the key.
+
+/** A tool call as the model made it. `arguments` is the JSON text the model wrote ("{}" when empty). */
+export interface FastModelToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export type FastModelMessage =
+  | { role: "system"; content: string }
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string | null; toolCalls?: FastModelToolCall[] }
+  | { role: "tool"; toolCallId: string; content: string };
+
+/** A function the model may call. `parameters` is a JSON Schema object. */
+export interface FastModelTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface FastModelRequest {
+  /** Whose turn it is: the key the agent may use, its week's budget, and the spend row. */
+  agentId: string;
+  /** An OpenRouter model id. */
+  model: string;
+  /** Tried once when `model` fails before it said anything. */
+  fallbackModel?: string;
+  /** False: reasoning off, for a fast first word. True: the model's own default. */
+  reasoning: boolean;
+  messages: FastModelMessage[];
+  tools?: FastModelTool[];
+  /** Aborted (the caller interrupted): the request stops and the stream ends with `aborted`. */
+  signal?: AbortSignal;
+  /** Kept on the spend row, e.g. the call's id and turn. */
+  ref?: string;
+}
+
+/**
+ * `no_key`: no OpenRouter key saved and none on the host. `budget`: the agent's or the space's
+ * week is used up (`cap` says which). The rest are the model call's own outcomes.
+ */
+export type FastModelErrorCode =
+  | "no_key"
+  | "budget"
+  | "invalid_input"
+  | "timeout"
+  | "aborted"
+  | "http"
+  | "network"
+  | "provider"
+  | "empty"
+  | "unavailable";
+
+/** One model call of a turn and how it ended. */
+export interface FastModelAttempt {
+  model: string;
+  outcome: "ok" | FastModelErrorCode;
+}
+
+/**
+ * In order: `text` deltas as they arrive, `usage` once per model call that reported it,
+ * `tool_call` once each call is complete, then exactly one `done` or `error`. Never throws.
+ */
+export type FastModelEvent =
+  | { type: "text"; delta: string }
+  | { type: "tool_call"; call: FastModelToolCall }
+  | { type: "usage"; model: string; inputTokens: number; outputTokens: number; costMicrousd: number }
+  | {
+      type: "done";
+      /** The model that answered: `model` or `fallbackModel`. */
+      model: string;
+      text: string;
+      toolCalls: FastModelToolCall[];
+      /** Every call's cost, failed ones included. */
+      costMicrousd: number;
+      /** False when no call reported usage. */
+      usageKnown: boolean;
+      attempts: FastModelAttempt[];
+    }
+  | {
+      type: "error";
+      code: FastModelErrorCode;
+      /** For a person (the plugin may show it in health or on the call screen); never a secret. */
+      message: string;
+      /** Short, safe to log. */
+      detail: string;
+      costMicrousd: number;
+      usageKnown: boolean;
+      attempts: FastModelAttempt[];
+      /** `budget` only. */
+      cap?: BudgetCap;
+      resetsAt?: string;
+    };
+
+export interface FastModelService {
+  /**
+   * Whether a key is there, without calling the model. With `agentId`: a key that agent's turn
+   * would use (its own granted keys, then space-wide, then the env). Without: whether any agent
+   * could talk (a plugin's health): a space-wide or env key, or a saved key granted to at least one
+   * agent; `someAgentsOnly` when only the latter was found.
+   */
+  ready(
+    space: SpaceRef,
+    q: { agentId?: string },
+  ): Promise<{ ok: true; someAgentsOnly?: boolean } | { ok: false; code: "no_key"; message: string }>;
+  /** Streams one reply. Synchronous: the budget check and the key lookup run on the first read. */
+  stream(space: SpaceRef, req: FastModelRequest): AsyncIterable<FastModelEvent>;
+}
+
+// --- agent files: what a voice call's talker may read ------------------------------------------
+//
+// Read-only access to the folders an agent's runs read as knowledge: its own memory folder
+// (`memory/...`) and the space's shared folder (`shared/...`). The engine serves it from
+// `@polvo/workspaces` (`memory-files.ts`, where every path rule lives): no `..`, no absolute path,
+// no link followed, no dotfile or sensitive file, no other agent's or space's folder, text files
+// only, read as the run user, capped. Text comes back redacted. Refusals are answers, not errors.
+
+/** The folders a call may read, by the name their paths start with. */
+export type AgentFileRoot = "memory" | "shared";
+
+export type AgentFileRefusal =
+  | "not_found"
+  /** `..`, absolute, a dot-name, a sensitive file, a link, a root that is not one of the agent's. */
+  | "not_allowed"
+  | "not_a_folder"
+  | "not_a_file"
+  | "binary"
+  | "unreadable";
+
+export interface AgentFileRefused {
+  ok: false;
+  reason: AgentFileRefusal;
+  /** The path as asked, trimmed. */
+  path: string;
+}
+
+export interface AgentFileEntry {
+  /** `memory/notes.md`, `shared`: the root, then the names under it. */
+  path: string;
+  kind: "file" | "folder";
+  /** A file's size; null for a folder. */
+  bytes: number | null;
+  /** ISO time. */
+  modifiedAt: string;
+}
+
+export type AgentFileListing =
+  | { ok: true; path: string; entries: AgentFileEntry[]; total: number; truncated: boolean }
+  | AgentFileRefused;
+
+export type AgentFileText =
+  | {
+      ok: true;
+      path: string;
+      /** Lines `fromLine` to `toLine` (1-based, inclusive), joined by `\n`; redacted. */
+      text: string;
+      fromLine: number;
+      toLine: number;
+      /** Lines in the whole file; null when it is longer than what may be read (256 KB). */
+      totalLines: number | null;
+      /** The file goes on past `toLine`. */
+      more: boolean;
+      bytes: number;
+    }
+  | AgentFileRefused;
+
+export interface AgentFileHit {
+  path: string;
+  line: number;
+  /** The line, redacted, cut at 300 characters. */
+  text: string;
+}
+
+export type AgentFileHits = { ok: true; hits: AgentFileHit[]; truncated: boolean } | AgentFileRefused;
+
+export interface AgentFilesService {
+  /** The folders the agent's call may read that exist now. Empty: none (a deleted agent, nothing yet). */
+  roots(space: SpaceRef, agentId: string): Promise<AgentFileRoot[]>;
+  /** A folder's entries (empty path: the roots). */
+  list(space: SpaceRef, agentId: string, path: string): Promise<AgentFileListing>;
+  /** Some lines of a text file: from `fromLine` (default 1), at most `maxLines` (default 200, at most 500). */
+  read(space: SpaceRef, agentId: string, path: string, o?: { fromLine?: number; maxLines?: number }): Promise<AgentFileText>;
+  /** Lines containing `query` (plain text, any case) under `path` (default: every root). */
+  search(
+    space: SpaceRef,
+    agentId: string,
+    query: string,
+    o?: { path?: string; maxHits?: number },
+  ): Promise<AgentFileHits>;
 }

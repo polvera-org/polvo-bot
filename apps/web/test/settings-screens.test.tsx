@@ -45,15 +45,15 @@ describe("settings: plain helpers", () => {
     const ws = {
       id: "w",
       name: "site",
-      source: { kind: "clone" as const, url: "https://git.example.com/caci/shop-site.git" },
+      source: { kind: "clone" as const, url: "https://git.example.com/cobu/shop-site.git" },
       defaultBranch: "main",
       status: "ready" as const,
       createdAt: "",
       updatedAt: "",
     };
-    expect(whereFrom(ws)).toBe("Copied from git.example.com/caci/shop-site");
+    expect(whereFrom(ws)).toBe("Copied from git.example.com/cobu/shop-site");
     expect(usedBy(ws, [])).toBe("No agent starts here yet");
-    expect(suggestName("https://git.example.com/caci/shop-site.git")).toBe("shop-site");
+    expect(suggestName("https://git.example.com/cobu/shop-site.git")).toBe("shop-site");
     expect(suggestName("~/work/My Project/")).toBe("my-project");
   });
 
@@ -88,6 +88,10 @@ describe("settings: plain helpers", () => {
       /run on this machine as you.*POLVO_ISOLATION=none/,
     );
     expect(safetyText({ version: "1", isolation: "none", host: "x", demo: true })).toMatch(/demo/i);
+    expect(safetyText({ version: "1", isolation: "user", host: "x", demo: false })).toMatch(/their own user/);
+    expect(safetyText({ version: "1", isolation: "sandcrab", host: "x", demo: false })).toMatch(
+      /their own user.*a sandbox of its own/,
+    );
   });
 });
 
@@ -176,10 +180,10 @@ describe("settings: the mock speaks the settings contract", () => {
     expect(bad.ok).toBe(false);
     expect(bad.message).toMatch(/no folder/i);
 
-    expect((await api(server, `/spaces/${SPACE.caci}/archive`, { method: "POST" })).status).toBe(
+    expect((await api(server, `/spaces/${SPACE.cobu}/archive`, { method: "POST" })).status).toBe(
       204,
     );
-    expect((await api(server, `/spaces/${SPACE.muse}/archive`, { method: "POST" })).status).toBe(
+    expect((await api(server, `/spaces/${SPACE.mavu}/archive`, { method: "POST" })).status).toBe(
       204,
     );
     expect((await api(server, `/spaces/${SPACE.polvera}/archive`, { method: "POST" })).status).toBe(
@@ -268,14 +272,14 @@ describe("spaces", () => {
   it("archives only after asking, and says what happens", async () => {
     const user = userEvent.setup();
     renderApp("/settings/spaces", polvera);
-    await user.click(await screen.findByRole("button", { name: "More for CACI" }));
+    await user.click(await screen.findByRole("button", { name: "More for COBU" }));
     await user.click(await screen.findByRole("menuitem", { name: /Archive/ }));
     const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
-    expect(dialog).toHaveTextContent("Archive CACI?");
+    expect(dialog).toHaveTextContent("Archive COBU?");
     expect(dialog).toHaveTextContent(/agents stop working/i);
     expect(dialog).toHaveTextContent(/Nothing is deleted/i);
     await user.click(within(dialog).getByRole("button", { name: "Archive" }));
-    await waitFor(() => expect(screen.queryByText("CACI")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("COBU")).toBeNull());
   });
 });
 

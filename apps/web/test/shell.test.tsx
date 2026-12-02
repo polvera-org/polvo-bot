@@ -75,7 +75,7 @@ describe("shell: the strip of places", () => {
     expect(within(nav).getAllByRole("link")[0]).toHaveAccessibleName("Home");
 
     for (const [label, to, title] of [
-      ["Home", "/office", "Office"],
+      ["Home", "/office", "Home"],
       ["Automations", "/automations", "Automations"],
       ["Pages", "/pages", "Pages"],
       ["Settings", "/settings", "Settings"],
@@ -295,7 +295,7 @@ describe("shell: the chat list", () => {
     const { router } = renderApp("/settings", polvera);
     await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
     await user.click(screen.getByRole("button", { name: /Space: polvera/ }));
-    await user.click(await screen.findByRole("menuitem", { name: "CACI" }));
+    await user.click(await screen.findByRole("menuitem", { name: "COBU" }));
     expect(path(router)).toBe("/");
     expect(
       await within(await roster()).findByRole("link", { name: /^Shop Assistant/ }),
@@ -472,7 +472,7 @@ describe("shell: signing out and first run", () => {
     await server.fetch("/api/__mock/fresh-install", { method: "POST" });
     const { router } = mountApp("/automations");
     await waitFor(() => expect(path(router)).toBe("/welcome"), { timeout: 3000 });
-    expect(await h1()).toHaveTextContent("Let's get you set up.");
+    expect(await h1()).toHaveTextContent("Let's set up your main agent.");
 
     // The whole first run lives in test/onboarding.test.tsx; here, the shortest way through.
     await user.click(screen.getByRole("button", { name: "Let's start" }));
@@ -491,7 +491,7 @@ describe("shell: signing out and first run", () => {
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
     // One chat: the main agent's.
     const chats = await screen.findByRole("complementary", { name: "Chats" });
-    expect(await within(chats).findByText("Polvo")).toBeInTheDocument();
+    expect(await within(chats).findByText("Ori")).toBeInTheDocument();
     expect(within(chats).queryByText("Pixel")).toBeNull();
     expect(screen.getByRole("button", { name: /Space: Side project/ })).toBeInTheDocument();
   });

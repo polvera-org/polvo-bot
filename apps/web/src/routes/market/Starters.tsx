@@ -6,7 +6,7 @@ import { useApplyMarketTeam, type MarketEntry, type MarketExtras } from "../../a
 import { blockedBy, listingPath, sentence } from "./lib";
 import { momentFor, useAddEntry, type Moment } from "./useAdd";
 
-/** "Juno can hand work to Scout and Quill. Pixel can hand work to Quill." */
+/** "Ori can hand work to Iza and Mila." "Ori can hand work to Iza. Pixel can hand work to Pena." */
 export function teamSentence(
   lines: readonly { from: string; to: string }[],
   nameOf: (id: string) => string,

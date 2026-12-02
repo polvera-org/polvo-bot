@@ -1,8 +1,9 @@
 // Loaders: read what a DTO needs from the space, then map it. Shared by the routes that answer
-// threads, sessions and transcripts.
+// threads, sessions, transcripts and agents.
 import type { Engine } from "@polvo/engine";
 import {
   countOtherThreads,
+  getAgentWithGrants,
   getActiveRun,
   getAgent,
   getAutomationRun,
@@ -31,6 +32,7 @@ import type { Session, Thread, ThreadListItem, Workspace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { INTERNAL_NOTICE_CODES, childNoteCardSchema, isTerminalRunState } from "@polvo/shared";
 import type {
+  AgentDtoOutput as AgentDto,
   ApprovalDto,
   RunDto,
   RunEvent,
@@ -41,7 +43,9 @@ import type {
   ThreadTranscript,
 } from "@polvo/shared";
 
-import { approvalDto, automationRunDto, iso, messageDto, runDto, sessionDto, threadDto } from "./map.js";
+import type { Market } from "../market/service.js";
+import { callCardOf } from "./calls.js";
+import { agentDto, approvalDto, automationRunDto, iso, messageDto, runDto, sessionDto, threadDto } from "./map.js";
 import type { AttachmentUrl, ThreadFacts } from "./map.js";
 
 /** `/api/threads/:threadId/attachments/:id?space=`: an `<img>` cannot send the space header. */
@@ -67,11 +71,12 @@ async function chatFacts(
 /**
  * The sidebar: per agent the default chat (with `otherChats`) and its five newest other chats
  * that are not archived and not children; then routines; a deleted agent's default chat is
- * archived with it but stays readable, so it is listed, marked. Newest activity first.
+ * archived with it but stays readable, so it is listed, marked, when it has messages (one with
+ * none has nothing to read; `GET /api/threads/:id` still finds it). Newest activity first.
  */
 export async function loadThreads(space: SpaceRef): Promise<ThreadDto[]> {
-  const items = (await listThreads(space, { limit: 500, includeArchived: true })).filter(
-    (i) => !i.thread.archivedAt || Boolean(i.agent?.deletedAt),
+  const items = (await listThreads(space, { limit: 500, includeArchived: true })).filter((i) =>
+    i.agent?.deletedAt ? i.thread.lastMessageAt !== null : !i.thread.archivedAt,
   );
   return mapThreadItems(space, items);
 }
@@ -269,6 +274,23 @@ export async function loadTranscript(
         continue;
       }
     }
+    if (card?.kind === "call") {
+      // A voice call that ended (`call-write-up.ts`): a card of its own when it parses.
+      const call = callCardOf(m.card);
+      if (call) {
+        items.push({
+          kind: "call",
+          id: m.id,
+          at: iso(m.createdAt),
+          segmentIndex,
+          agentId: m.authorRef ?? thread.agentId ?? "",
+          text: m.text,
+          card: call,
+          gone: !(await getSession(space, call.callSessionId)),
+        });
+        continue;
+      }
+    }
     if (card?.kind === "automation_run" && card.automationRunId) {
       const run = await getAutomationRun(space, card.automationRunId);
       if (run) {
@@ -316,6 +338,13 @@ export async function loadTranscript(
     session,
     approvals,
   };
+}
+
+/** An agent with its grants, as the wire carries it; null when it is missing or deleted. */
+export async function loadAgentDto(space: SpaceRef, id: string, market: Market): Promise<AgentDto | null> {
+  const g = await getAgentWithGrants(space, id);
+  if (!g || g.agent.deletedAt) return null;
+  return agentDto(g.agent, g, { updateAvailable: market.updateAvailable("agent", g.agent) });
 }
 
 export { getSession };

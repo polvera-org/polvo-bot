@@ -20,8 +20,9 @@ import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
 
 /*
- * Pull request proposals against the real API's shapes (`apps/api/src/routes/proposals.ts`): the
- * network transport is on (`VITE_MOCK=0`) and `fetch` answers as the server does.
+ * Pull request proposals against the real API's shapes
+ * (`apps/api/src/modules/proposals/proposals.routes.ts`): the network transport is on
+ * (`VITE_MOCK=0`) and `fetch` answers as the server does.
  */
 
 const SPACE_ID = "00000000-0000-4000-8000-00000000aaaa";
@@ -168,7 +169,6 @@ describe("the stack against the API's answers", () => {
     const u = user();
     mountStack();
     const stack = await screen.findByTestId("proposal-stack");
-    await u.click(within(stack).getByRole("button", { expanded: false }));
     return { u, stack };
   }
 
@@ -397,7 +397,7 @@ describe("the stack against the API's answers", () => {
     );
   });
 
-  it("a child's chat gets its lead's stack: the strip shows only on the lead", async () => {
+  it("a child's chat gets its lead's stack: it shows only on the lead", async () => {
     const other = "00000000-0000-4000-8000-00000000c999";
     stubApi((c) =>
       c.path === `/api/threads/${LEAD_CHAT}/proposals`

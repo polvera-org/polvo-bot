@@ -55,6 +55,7 @@ export const GITHUB_SCENARIOS = [
   { id: "escalated", label: "A run needs you" },
   { id: "expiring", label: "Token expires soon" },
   { id: "scopes_missing", label: "Token misses a permission" },
+  { id: "actions_missing", label: "Review loop waits for Actions: Read" },
   { id: "expired", label: "Token expired" },
   { id: "invalid", label: "Token not accepted" },
   { id: "daily_limit", label: "Daily limit reached" },
@@ -380,6 +381,7 @@ function resolveGraph(
           harness: p.harness,
           reviewsPerDay: p.reviewsPerDay,
           rubric: "autonomous",
+          answerers: p.answerers,
         },
         480,
       ),
@@ -443,6 +445,7 @@ export function githubGraph(
         agentId,
         harness: p.harness,
         reviewsPerDay: p.reviewsPerDay,
+        answerers: p.answerers,
       },
       240,
     ),
@@ -590,6 +593,7 @@ export function connectionFor(scenario: GithubScenario, now: number): GithubConn
       { permission: "actions" as const, access: "read" as const },
     ],
     missing: [],
+    loopMissing: [],
     expiresAt: at(now, 60 * 24 * 60),
   };
   switch (scenario) {
@@ -624,6 +628,18 @@ export function connectionFor(scenario: GithubScenario, now: number): GithubConn
         missing: [{ permission: "contents", access: "write" }],
         message: "Connected as polvo-bot, but the token can only read code, so it can't open fix PRs.",
         fix: "On GitHub, edit the token and set Contents to Read and write. Then check again.",
+      };
+    // The token works, so the state is Connected; GitHub refused the workflow runs (issue #57).
+    case "actions_missing":
+      return {
+        ...base,
+        status: "ok",
+        scopes: base.scopes.map((s) =>
+          s.permission === "actions" ? { ...s, access: "none" as const } : s,
+        ),
+        loopMissing: [{ permission: "actions", access: "read" }],
+        message: "Connected as polvo-bot. The token expires in 60 days.",
+        fix: "On GitHub, give the token Actions: Read, then check again.",
       };
     case "expired":
       return {

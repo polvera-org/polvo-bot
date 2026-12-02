@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { MANIFEST_FILE, SiteError } from "./common.js";
 
-/** `polvo.site.json`. Ported from dex's `dex.site.json`, without the kit version and fonts. */
+/** `polvo.site.json`. Ported from ref-a's site manifest, without the kit version and fonts. */
 export interface SiteManifest {
   version: 1;
   /** Becomes the page name on publish: lowercase letters, digits and hyphens. */

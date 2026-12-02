@@ -59,6 +59,7 @@ import {
   staleTrees,
   writeTree,
 } from "./dev-stack-mounts.mjs";
+import { VOICE_COMPOSE, VOICE_PORT, voiceOn } from "./dev-stack-voice.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEV = path.join(ROOT, ".dev");
@@ -87,7 +88,7 @@ const UNTRUSTED_POOL = "62001-62004";
 const PROBE_UID = 61001;
 const LEGACY_PG = "polvo-pg";
 
-const PORTS = { api: 4420, pages: 4430, web: 4410, www: 4400, pg: 5440 };
+const PORTS = { api: 4420, pages: 4430, voice: VOICE_PORT, web: 4410, www: 4400, pg: 5440 };
 
 const HOST_SERVICES = [
   {
@@ -132,6 +133,7 @@ function composeEnv(pgPort) {
     POLVO_CONFIG_DIR: STACK_DIR,
     POLVO_HOST_PORT: String(PORTS.api),
     POLVO_HOST_PAGES_PORT: String(PORTS.pages),
+    POLVO_HOST_VOICE_PORT: String(PORTS.voice),
     POLVO_NET_SUBNET: SUBNET,
     POLVO_NET_GATEWAY: GATEWAY,
     POLVO_TRUSTED_PROXY: GATEWAY,
@@ -146,6 +148,15 @@ function composeEnv(pgPort) {
   delete env.COMPOSE_FILE;
   delete env.COMPOSE_PROFILES;
   return env;
+}
+
+/**
+ * True while the stack's polvo.env sets POLVO_VOICE_URL: the voice listener runs, and its port is
+ * published on 127.0.0.1 (compose.voice.yaml). Unset, 4440 is left alone.
+ */
+function voice() {
+  const file = path.join(STACK_DIR, "polvo.env");
+  return existsSync(file) && voiceOn(readFileSync(file, "utf8"));
 }
 
 /** `docker compose` arguments for this project; `mounts` adds the generated mount file. */
@@ -163,6 +174,8 @@ function compose(a, o = {}) {
     path.join(COMPOSE_DIR, "compose.postgres.yaml"),
     "-f",
     path.join(COMPOSE_DIR, "compose.dev.yaml"),
+    // The voice listener's port, only while POLVO_VOICE_URL is set (docs/dev.md, "A first real call").
+    ...(voice() ? ["-f", path.join(COMPOSE_DIR, VOICE_COMPOSE)] : []),
     ...(o.mounts ? ["-f", MOUNTS] : []),
     ...a,
   ];
@@ -488,7 +501,7 @@ async function pickPgPort(env) {
   return String(PORTS.pg);
 }
 
-/** The API's two host ports must be free unless this stack holds them. */
+/** The API's host ports (two, three with voice on) must be free unless this stack holds them. */
 async function checkApiPorts(env) {
   if (running(env).has("workspace")) return;
   const legacy = readPid("api");
@@ -496,7 +509,7 @@ async function checkApiPorts(env) {
     fail(
       `a host API from the old dev-stack runs (pid ${legacy}): stop it with \`pnpm dev:stack:stop\`.`,
     );
-  for (const p of [PORTS.api, PORTS.pages])
+  for (const p of [PORTS.api, PORTS.pages, ...(voice() ? [PORTS.voice] : [])])
     if (await portBusy(p))
       fail(
         `port ${p} is taken by something this script did not start (lsof -i :${p}). An installed polvo stack, or \`pnpm dev:api\`, uses it too.`,
@@ -608,6 +621,8 @@ async function start() {
   say(`app       http://localhost:${PORTS.web}   (open this one; first visit runs setup)`);
   say(`api       http://127.0.0.1:${PORTS.api}   in the container, POLVO_ISOLATION=users`);
   say(`pages     http://localhost:${PORTS.pages}`);
+  if (voice())
+    say(`voice     http://127.0.0.1:${PORTS.voice}   ElevenLabs only; forward POLVO_VOICE_URL to it (tailscale funnel --bg ${PORTS.voice})`);
   say(`database  127.0.0.1:${pg ?? "?"} (user and password polvo)`);
   say(`setup     the code is POLVO_SETUP_TOKEN in ${path.join(STACK_DIR, "polvo.env")}`);
   say(`logs      docker compose -p ${PROJECT} logs -f workspace; .dev/{web,www}.log`);

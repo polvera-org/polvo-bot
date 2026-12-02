@@ -1,10 +1,10 @@
 ---
 key: core/house-voice
-version: 2
+version: 3
 name: Write in the house voice
 summary: Keeps everything you write sounding like you.
-pitch: Writes posts, emails and page copy in one steady voice, and learns yours from examples.
-description: Use this when writing anything the owner will send or publish under their own name, such as a post, an email, a product description or page copy.
+pitch: Writes posts, emails and page copy in one steady voice, learns yours from examples, and strips the tells of machine-written text.
+description: Use this when writing or editing anything the owner will send or publish under their own name, such as a post, an email, a product description or page copy, or when a draft sounds machine-written.
 tags: [writing]
 needs: []
 ---
@@ -31,7 +31,24 @@ Goal: the reader should not be able to tell the owner did not write it.
 - Specific over general. A number, a name, a place or an example beats an adjective.
 - One idea per paragraph. One ask per message.
 - No claims you cannot back up. No invented quotes, numbers or customers.
-- Keep the owner's language. If they write in Portuguese, answer in Portuguese.
+- Write in the owner's language, and in its natural everyday register, not a word-for-word translation from another language.
+
+## Strip the machine tells
+
+Drafts, yours or someone else's, pick up habits that mark text as machine-written. Hunt them down; `references/tells.md` has the full list with fixes:
+
+- warm-up openers and sign-offs ("In today's fast-paced world", "I hope this finds you well");
+- the staged contrast ("It's not X. It's Y.");
+- inflated words (delve, unlock, elevate, seamless, robust, leverage);
+- a list of three in every paragraph, and a dash where a full stop would do;
+- vague authority and padding ("studies show", "it is worth noting that").
+
+When editing:
+
+1. **Keep the writer's intent and register.** A friendly note stays warm, a witty line keeps its best joke, a technical doc stays exact. Do not flatten a person into a robot.
+2. **Keep every qualifier that keeps a claim true:** a condition, a number, a limit.
+3. **Cut first, then sharpen.** A fifth to a third of the words usually go. Swap abstractions for concrete nouns and verbs, and vary sentence length so it reads as spoken.
+4. Return the clean text, plus two or three bullets on what you changed only when that helps.
 
 ## Check before you hand over
 

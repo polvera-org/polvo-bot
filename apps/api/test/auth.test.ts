@@ -207,7 +207,7 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
 
   it("offers the main agent's template, opening with Hi and no blanks", async () => {
     const s = setupStatusSchema.parse((await w.call("GET", "/api/setup")).json());
-    expect(s.lead).toMatchObject({ id: "core/lead", name: "Polvo" });
+    expect(s.lead).toMatchObject({ id: "core/lead", name: "Ori" });
     expect(s.lead!.firstMessage).toMatch(/^Hi\. Tell me in a few lines what you and your team can do/);
     expect(s.starters.map((x) => x.id)).not.toContain("core/lead");
   });
@@ -248,7 +248,7 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     const agents = (await w.call("GET", "/api/agents", { cookie, space })).json<{
       items: { id: string; name: string; avatarSeed: string | null; traits: string[]; instructions: string }[];
     }>().items;
-    expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Pixel", "Scout"]);
+    expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Mila", "Pixel"]);
     const lead = agents.find((a) => a.name === "Mara")!;
     expect(result.agentId).toBe(lead.id);
     expect(lead.avatarSeed).toBe("mara-7");
@@ -257,15 +257,15 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     expect(lead.instructions).toContain("Keep a warm, encouraging tone.");
     expect(lead.instructions).toMatch(/`delegate`/);
     // Renamed: the template's own name is nowhere in what the agent is told.
-    expect(lead.instructions).not.toContain("Polvo");
+    expect(lead.instructions).not.toContain("Ori");
 
     const edges = (await w.call("GET", "/api/team/edges", { cookie, space })).json<{
       items: { fromAgentId: string; toAgentId: string }[];
     }>().items;
     const byName = new Map(agents.map((a) => [a.id, a.name]));
     expect(edges.map((e) => `${byName.get(e.fromAgentId)}>${byName.get(e.toAgentId)}`).sort()).toEqual([
+      "Mara>Mila",
       "Mara>Pixel",
-      "Mara>Scout",
     ]);
 
     // Every agent has its chat, the main agent's on top.
@@ -293,7 +293,7 @@ describe.skipIf(!reachable)("setup when a step fails", () => {
     vi.spyOn(market, "install").mockImplementation(async (space, key, o) => {
       if (key === "core/pixel") throw new Error("disk full");
       if (key === "core/scout") {
-        // Before the main agent is shaped: it exists already, and Scout can ask it for help.
+        // Before the main agent is shaped: it exists already, and Mila (core/scout) can ask it for help.
         const scout = await real(space, key, o);
         const lead = await real(space, "core/lead", { allowExisting: true });
         await addDelegationEdge(space, scout.id, lead.id);
@@ -321,19 +321,19 @@ describe.skipIf(!reachable)("setup when a step fails", () => {
       items: { id: string; name: string; instructions: string }[];
     }>().items;
     // Pixel failed; the rest was made, and the app opens the main agent.
-    expect(agents.map((a) => a.name).sort()).toEqual(["Max", "Quill", "Scout"]);
+    expect(agents.map((a) => a.name).sort()).toEqual(["Max", "Mila", "Pena"]);
     const max = agents.find((a) => a.name === "Max")!;
     expect(result.agentId).toBe(max.id);
-    expect(max.instructions).not.toContain("Polvo");
+    expect(max.instructions).not.toContain("Ori");
 
-    // Max > Scout would close the loop Scout > Max: left out, as the team page would.
+    // Max > Mila would close the loop Mila > Max: left out, as the team page would.
     const edges = (await w.call("GET", "/api/team/edges", { cookie, space })).json<{
       items: { fromAgentId: string; toAgentId: string }[];
     }>().items;
     const byName = new Map(agents.map((a) => [a.id, a.name]));
     expect(edges.map((e) => `${byName.get(e.fromAgentId)}>${byName.get(e.toAgentId)}`).sort()).toEqual([
-      "Max>Quill",
-      "Scout>Max",
+      "Max>Pena",
+      "Mila>Max",
     ]);
 
     // Setup is closed: the owner signs in to what was made.

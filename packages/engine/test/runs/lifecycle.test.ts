@@ -150,6 +150,21 @@ describe.skipIf(!reachable)("runs", () => {
     expect(events.some((e) => e.type === "error")).toBe(true);
   });
 
+  it("redacts a harness's failure whole before it cuts it to the stored error", async () => {
+    const agent = await t.agent();
+    // An obviously fake key across the 1000-character cut: cut first, `sk-fake-` would be kept.
+    const failure = `${"x".repeat(990)} sk-fake-not-a-real-key-0000 and more`;
+    fake.script([
+      { emit: { kind: "result", ok: false, text: failure, stopReason: "error", numTurns: 1, durationMs: 5 } },
+    ]);
+    const sent = await begin(t, agent.id);
+    expect((await t.done(sent.runId)).state).toBe("failed");
+    const run = await getRun(t.space, sent.runId);
+    expect(run?.errorMessage?.length).toBeLessThanOrEqual(1000);
+    expect(run?.errorMessage).not.toContain("sk-fake");
+    expect(status(await t.events(sent.runId))?.error).not.toContain("sk-fake");
+  });
+
   it("folds the agent's own commits back into uncommitted changes, under the lease", async () => {
     const workspace = await t.workspace();
     const agent = await t.agent({ defaultWorkspaceId: workspace.id });
@@ -271,6 +286,36 @@ describe.skipIf(!reachable)("run limits", () => {
       const turns = await begin(t, (await t.agent()).id);
       expect(await t.done(turns.runId)).toMatchObject({ state: "capped", endReason: "turns" });
       assertRunLog(await t.events(turns.runId));
+    } finally {
+      await t.dispose();
+    }
+  });
+
+  it("does not end a run idle while a tool call runs: the wall clock ends it", async () => {
+    const fake = createFakeHarness();
+    const t = await startEngine({
+      space: await db.space(),
+      harnesses: [fake],
+      config: {
+        limits: { ...DEFAULT_RUN_LIMITS, timeoutMs: 900, idleTimeoutMs: 150, killGraceMs: 200 },
+      },
+    });
+    try {
+      fake.script([
+        {
+          emit: {
+            kind: "tool",
+            callId: "t1",
+            name: "Bash",
+            phase: "start",
+            origin: "harness",
+            summary: "pnpm check",
+          },
+        },
+        { hang: true },
+      ]);
+      const sent = await begin(t, (await t.agent()).id);
+      expect(await t.done(sent.runId)).toMatchObject({ state: "timed_out", endReason: "timeout" });
     } finally {
       await t.dispose();
     }

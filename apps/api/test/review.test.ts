@@ -155,7 +155,16 @@ describe.skipIf(!reachable)("review routes", () => {
     const base = { repo: "acme/app", prNumber: 4, prTitle: "Add chat tabs", prUrl: pr, automationId: null, automationRunId: null, since: at };
     const items: Awaited<ReturnType<GitHubControlService["queue"]>> = [
       { ...base, kind: "question", id: "11111111-1111-4111-8111-111111111111", url: `${pr}#discussion_r9`, question: { text: "Should sessions live in Postgres?", options: ["Postgres", "Valkey"], recommended: "Postgres" } },
-      { ...base, kind: "ready", id: "22222222-2222-4222-8222-222222222222", url: pr, fixed: 2, decisions: 1, checks: null },
+      {
+        ...base,
+        kind: "ready",
+        id: "22222222-2222-4222-8222-222222222222",
+        url: pr,
+        fixed: 2,
+        decisions: 1,
+        checks: null,
+        ci: { state: "green", unread: [{ source: "check runs", denied: true }] },
+      },
     ];
     let off = false;
     const fake = { queue: () => (off ? Promise.reject(new Error("Switch on the GitHub plugin first.")) : Promise.resolve(items)) };
@@ -166,6 +175,11 @@ describe.skipIf(!reachable)("review routes", () => {
         ["github", "Question for you: Add chat tabs", ["answer", "open"], `${pr}#discussion_r9`],
         ["github", "Ready to merge: Add chat tabs", ["open"], pr],
       ]);
+      // The ready entry's checks on the wire: CI passed, and the check runs were not read.
+      expect(listed.entries[1]!.details).toContainEqual({
+        label: "Checks",
+        value: expect.stringMatching(/^GitHub CI passed\. Could not read the check runs: the GitHub token has no access to them\./),
+      });
       // The badge and the pill read `count`: GitHub's entries are in it.
       expect(listed).toMatchObject({ count: 2, open: 2 });
       // The plugin off in this space: none, and the queue still answers.

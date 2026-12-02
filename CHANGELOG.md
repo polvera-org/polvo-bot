@@ -2,6 +2,417 @@
 
 ## Unreleased
 
+- **A run may last up to 2 hours and 320 turns** (was 30 minutes and 80 turns) before it stops
+  with "Stopped: it took too long" or at its turn limit. The idle limit is unchanged: a run with
+  nothing happening for 5 minutes still stops. A harness plugin's "Subscription: longest run, in
+  minutes" saved at 30 and "Subscription: most turns per run" saved at 80 (the old defaults) become
+  120 and 320 on upgrade; other values are kept.
+
+## 0.1.0 (2026-12-02)
+
+The first final release. Everything in 0.1.0-rc.1, rc.2 and rc.3 below, plus:
+
+### Server install
+
+- **`polvo restore` of a SQLite backup works** (#83), including the backup `polvo upgrade` takes
+  first. The copy is now staged in its own folder on the data volume (owned by the API user, mode
+  0700, whatever modes the archive declares), which the one-off container no longer wipes before
+  `db-restore` reads it, and it is removed when the restore ends or is interrupted.
+- **Restore orders versions as `polvo` does:** a backup made by a newer version, a newer release
+  candidate included (rc.10 is newer than rc.2, 0.1.0 is newer than any 0.1.0 candidate), is
+  refused.
+- **Wording:** the "still starting" note during a long start reads as one full sentence.
+
+### Docs
+
+- The install guide no longer says only release candidates exist; the one-line install command
+  fetches this release.
+
+## 0.1.0-rc.3 (2026-12-02)
+
+### Server install
+
+- **`Continue without the sandbox?` now defaults to no** (`[y/N]`). After `--sandbox yes`, when the
+  sandbox cannot be turned on, Enter or no answer leaves Polvo on `users` isolation and the
+  installer exits 7; only `y` or `yes` gives exit 0. `--yes` still does not answer it. This holds
+  until a dedicated no-sandbox mode exists.
+
+### Security
+
+- **The app sends security headers on every response**, API and web app alike, behind any proxy:
+  `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` (no site can
+  frame the app to clickjack you), `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: same-origin`. `Strict-Transport-Security: max-age=31536000` goes out only
+  when `POLVO_PUBLIC_URL` is https on a public name, to requests for that name: never on an IP
+  address, a single-label name or a `.lan`, `.local`, `.home.arpa`, `.internal` or `.localhost`
+  one, and not when `POLVO_PAGES_URL` is plain http on the same name.
+
+### Docs
+
+- **Install guide:** DNS records (A, and AAAA only when the server serves IPv6), opening ports
+  80 and 443, the tested Caddy recipe, installing a release candidate, and new troubleshooting
+  rows from the live tests of rc.1 and rc.2.
+- **New:** [testing-installs.md](docs/testing-installs.md) (a throwaway QEMU lab,
+  `deploy/vm-lab/vm`, the test matrix and its gotchas) and [releasing.md](docs/releasing.md).
+
+## 0.1.0-rc.2 (2026-12-02)
+
+### Server install fixes (the live test of 0.1.0-rc.1)
+
+- **The sandbox turns on, and harness CLIs install, on a server install.** `/opt/polvo-harness`
+  stayed root's, so polvo could not write it: `polvo sandbox on` failed (`EACCES` on
+  `polvo-site`) and the default install fell back to `users`. The container's entrypoint now gives
+  a root-owned harness folder to polvo at every start, which also repairs an rc.1 install at its
+  next start. `polvo verify` ends with a `Harness folder:` line in every isolation mode and fails
+  when polvo cannot write it.
+- **Ubuntu's own `gh` no longer stops the install.** A `gh` older than 2.49 (Ubuntu 24.04 ships
+  2.45) has no `gh attestation`: the signature check is skipped with one NOT verified line and the
+  files are still checked against the sums built into `install.sh` and `SHA256SUMS`. A `gh` that
+  has the command and fails to verify still stops the install; its message no longer suggests
+  `gh auth login`.
+- **A foreign `/opt/polvo`** (not empty, not a polvo install) is refused with exit 6 before any
+  question or change, as the data folders are, and without suggesting `--dir`.
+- **`polvo upgrade` on a release candidate** looks at every published release, pre-releases
+  included (GitHub's `latest` skips them; `POLVO_RELEASE_LIST_URL` for a mirror), and says so,
+  exit 0, when nothing newer is out. `polvo upgrade <the installed version>` without `--digest`
+  does nothing instead of a whole upgrade onto itself.
+- **An install as a user Docker refuses** (not in the `docker` group) says that and how to get
+  access, instead of "Docker is not running".
+- **Enter at the runtime question** takes the suggested runtime it names. On Linux get-docker
+  still asks before it runs Docker's script with sudo; on macOS Enter installs with Homebrew.
+- **A slow first start** (migrations on a weak or emulated host) gets 10 minutes before its health
+  checks count (`POLVO_START_PERIOD` in `.env`), and polvo prints a "still starting" line every
+  minute while it waits. The line stops with polvo, also on Ctrl-C.
+- `polvo restore` of a SQLite backup still fails (#83); not part of this candidate.
+
+## 0.1.0-rc.1 (2026-12-01)
+
+### Install on a server, with a Sandcrab sandbox per agent run (#73)
+
+- **One command, as root on Linux**, installs Polvo as the server's service:
+  `curl -fsSL https://github.com/polvera-org/polvo-bot/releases/latest/download/install.sh | sudo bash`.
+  Three questions (the URL, the pages URL, the sandbox), one summary and one `Go ahead?`; with no
+  terminal, the defaults and the flags `--public-url`, `--pages-url` and `--sandbox`. The install
+  is `/opt/polvo`, the command is linked as `/usr/local/bin/polvo`, and the data is in the host
+  folders `/var/lib/polvo` and `/opt/polvo-harness`, on SQLite. Polvo still listens on
+  `127.0.0.1` only: the reverse proxy (Caddy, nginx) or Tailscale is yours to set up. It ends with
+  a warning until Polvo is claimed, the claim URL, the setup code (only when the output and the
+  errors both go to a terminal, never into a kept log) and the next steps. Web Push keys are made
+  once when the URL is `https://`. A second run repairs, applies a changed flag, or upgrades to a
+  newer release; an older one is refused, release candidates in their order (`0.2.0-rc.1` <
+  `0.2.0-rc.2` < `0.2.0`). A repair on `users` where the server supports the sandbox says, in one
+  line, that `sudo polvo sandbox on` turns it on. Exit 7: Polvo runs on `users` although
+  `--sandbox yes` asked for the sandbox (only a yes typed on a terminal accepts that, never
+  `--yes`); exit 5 stays "the wall check failed, the stack was stopped". The guide:
+  [docs/install.md](docs/install.md).
+  An install as yourself (`~/.polvo`) works as before; the server flags are refused there.
+- **`polvo sandbox check|on|off|repin|status`** on a server install: `on` installs Sandcrab at the
+  release's pin (the archive by sha256, the template image by digest), starts `sandcrab-server`,
+  switches Polvo to `POLVO_ISOLATION=sandcrab`, restarts it and checks it; any failure goes back to
+  `users` and says which step failed. When `users` fails too, it is never reported as a fallback:
+  a wall check that fails stops the stack (exit 5), and the installer fails rather than print its
+  final block. `on`, `off` and a fallback size the number of runs at once (`POLVO_MAX_RUNS`) again
+  for the isolation, unless it was set by hand. The installer turns it on by default where the server
+  supports it: x86_64, glibc 2.39 or newer, systemd, rootful Docker, cgroup v2, about 4 GB of
+  memory or more (the line is 3.5 GiB as the kernel reports it). arm64 servers run `users`.
+  `polvo uninstall` removes a Sandcrab that Polvo installed, and no other; on a server install it
+  asks nothing about data volumes (there are none) and names the host folders and the command's
+  link to remove by hand.
+- **`polvo upgrade` with no version** takes the newest published release, pinned by the digest in
+  that release's `install.sh`. With the sandbox on, an upgrade or a rollback brings Sandcrab and
+  the template to the release's pins (Sandcrab is never downgraded). When that fails, the upgrade
+  still finishes, on `users`, with a warning and exit 0: check `polvo sandbox status`. A rollback
+  keeps the isolation of now: a sandbox turned on or off since the upgrade stays so.
+- **The sandbox template image in each release**: `image.yml` builds the `base` stage for
+  `linux/amd64`, pushes `ghcr.io/polvera-org/polvo-isolation` by digest and tests it before the
+  release is drafted. A release's `install.sh` carries that digest and the Sandcrab pin
+  (`deploy/sandcrab/sandcrab.pin`: Sandcrab 0.1.0 and its archive's sha256), and the release
+  ships the four Sandcrab files (sixteen files in `SHA256SUMS`). A version with a pre-release part
+  (`0.2.0-rc.1`) is drafted as a pre-release, so `latest` never serves it.
+- **Sandcrab 0.1.0**: the service files in [deploy/sandcrab](deploy/sandcrab/README.md) follow
+  Sandcrab's first release instead of a build from source, and the vendored SDK was checked to
+  match it (server API 1.0).
+- **Not published yet**, so the command fails until the first release with it. The server install
+  and `polvo sandbox` have run against stubs only, not on a real server yet.
+
+### GitHub: input from outside the repository is not the owner's (#116)
+
+- **Comments in a review**: Wren reads only comments by the pull request's author, the bot
+  account, the accounts in **Who may answer**, and accounts GitHub labels `OWNER`, `MEMBER` or
+  `COLLABORATOR`. A stranger's comment no longer reaches the review, so it cannot steer a finding
+  a fix then acts on. The review step gets the list in a new version of each GitHub automation
+  ("Review and fix issues" 6, the other two 3): take the update in Automations.
+- **Who may answer, left empty**, no longer means anyone: whoever GitHub lets resolve the thread
+  answers, and only their comments, the pull request author's and those of the repository's
+  owners, members and collaborators are read. A listed set of accounts works as before.
+- **A member whose organisation membership is private** can read as `CONTRIBUTOR` to the bot's
+  token; list them in **Who may answer**, with everyone else whose answers should count, so their
+  comments count in answers and in reviews.
+- **Branch names in the review prompt** are inside the untrusted data block, capped at 255
+  characters: a fork's author chooses its head branch's name.
+- **Your own pull request from a personal fork** is now treated as a fork, so it is skipped by
+  default. Open it from a branch of the repository, or set the trigger to review forks.
+- **Pull requests from forks are skipped by default.** The trigger has a new setting, **Pull
+  requests from forks**: *Skip* or *Review*. Reviewed forks count against a daily limit of their
+  own (3 by default, `forkReviewsPerDay` on the review step), never the owner's reviews a day; at
+  that limit they are skipped quietly. Automations already installed skip forks with no edit.
+  Database: `gh_daily.fork_reviews` (tenant 0031, space 0007).
+- **No symbolic links in a review's folder**: each link a pull request adds is checked out as a
+  small file holding its target; the diff still shows the link.
+
+### Redaction: polvo's own settings are not secrets
+
+- **The word "container" is no longer masked** in the workspace container, and `page_deploy`
+  accepts pages that use a `Section` again (its class `polvo-site-container` read as a secret).
+  The redactor took the value of every unknown env name of 8 characters or more as a secret,
+  `POLVO_WORKSPACE=container` included. polvo's own settings are now listed once, each `plain` or
+  `secret` (`POLVO_SETTINGS`, `packages/engine/src/redact/sources.ts`); a plain value is not
+  masked, a password inside a plain URL still is, and keys, tokens and database URLs are masked
+  as before. A test reads the entrypoint, the compose files and `env.example` and fails on a
+  setting with no decision or a plain value that would be masked.
+- **Ordinary words in a checkout's `.env` files are no longer masked** when their name is a known
+  safe one (`NODE_ENV=development`, `HOST=localhost`, `APP_ENV=production`, ports, log levels,
+  regions; the list is `BENIGN_NAME` in the same file); keys, passwords and URL passwords in the
+  same files are masked as before.
+
+### The chat: tool calls as rows in the turn
+
+- **Each tool call is a row of the agent's turn**, in order with its words, never under a
+  dropdown: an icon for the kind of work (terminal, edit, read, search, web, skill, app tool,
+  other), plain words on one line, and on the right how long it took or `+4 −3` for an edit.
+  Running rows are sky with their time ticking; a failed row says "Didn't work" and why; the call
+  that waits for your OK wears the lime pill. Finished turns keep their rows; a tap opens the
+  details. A helper's run, opened from its hand-off line, has the same rows.
+- **A terminal call's details**: the real command laid out one statement per line (Copy gives it
+  exactly as it ran), the last 4 KB of its output opened at its end, then one line of facts (Done
+  or Didn't work, how long, where, "Allowed without asking" when the host allowed it, the tool's
+  own name). "Exit N" shows only when a transport reports an exit code; none does yet.
+- **An edit's details**: one diff box per file, without line numbers; long lines scroll sideways
+  inside the box. A sensitive file says "Contents not shown".
+- **Four or more finished calls in a row** with nothing between them fold into one line ("Read 5
+  files, searched twice, ran 2 commands · 10 steps"). While the agent works the newest three stay
+  rows. A failure or a question for you never folds.
+- **The activity line is gone.** While the agent works, its running row says what it is doing; a
+  run waiting for a slot still says "Queued, 2 ahead" at the foot. A finished turn ends with a
+  receipt ("✓ Worked 11s · 00:56") that opens the time, rounds, cost and the Network section.
+- **ACP calls show their command.** A new run event, `tool.updated`, carries what a call learns
+  after it starts, so a call over ACP no longer shows its input as `{}`. Tool events carry a `kind` set by the transport, an edit's diff and a terminal
+  call's output. The engine's run log bounds them for every harness: text is redacted before it is
+  cut, a diff keeps its changed lines plus 3 of context (24 000 characters a side, 64 000 a call),
+  and output is kept for terminal calls only, as its last 4 096 characters. A sensitive file's
+  content and a sensitive call's output are never stored, nor the output of a command that names a
+  sensitive file (`cat ~/.aws/credentials`). The "allowed without asking" notice names
+  its call (`toolCallId`), so it folds into that call's row instead of a second row. Runs stored
+  before this show as rows too, worded by the tool's name.
+- **New in `@polvo/ui`**: `ToolRow` and `ToolRows`, `CodeBlock`, `Diff` with `DiffCounts` and
+  `FilePath`, `StatusPill` `size="xs"`, and the tokens `--polvo-diff-add-bg` and
+  `--polvo-diff-del-bg`.
+
+### Voice: dictation and calls with an agent (new, off by default)
+
+- **The Voice calls plugin** (`elevenlabs`), off until you switch it on, with your ElevenLabs API
+  key. The owner's first real calls (2026-11-27 and 28) worked for dictation, connecting, turns,
+  hand-offs, `show_page`, the hang-up card, microphone mute, interrupting and web search; the rest
+  ran against a fake ElevenLabs only. [docs/voice.md](docs/voice.md)
+- **Dictation.** The message box's microphone records, and when you stop, the words land in the box
+  for you to edit and send. One upload per recording, language detected, up to 10 MB or 5 minutes;
+  the audio is not stored. `GET`/`POST /api/dictation`. Without the plugin the button says so and
+  links to its settings, in place of "coming soon".
+- **Calls.** A Call button in an agent's chat. ElevenLabs does speech and turn-taking and calls
+  Polvo for every reply; a small fast model in the plugin (the talker, through the host's new
+  `FastModel` service on your OpenRouter key) answers, puts pages and links on screen, looks things
+  up with the agent's `read` tools, and hands real work to the agent's own harness (`ask_agent`) as
+  a run under the call. Approvals from that work show on the call screen, also those asked by an
+  agent it delegated to, which the agent names on the call. The call screen lists the agents at
+  work in one flat list of closed rows (avatar, name, its last action or how it ended): the agent's
+  own row for each hand-off, steps aside while an agent it handed the work on to is working, and that
+  agent's row right after it, which opens to its whole run. A finished row leaves after a minute on
+  screen; a delegate's stays in the transcript.
+  That stays on the owner's screen and never reaches the voice model.
+- **Stopping work from a call.** The talker has `stop_work`: when you say stop, cancel or never
+  mind, or correct what you asked, it stops the hand-off (by its short id, its title, or the only
+  one running) through the same cancel as the app's Stop, with whatever it handed on to other
+  agents, and hands it off again if you corrected it. Stopped work shows "Stopped before it
+  finished." and is never announced as finished or failed. **Ending a call stops its hand-offs
+  still running** (every way a call ends; finished work untouched; the hang-up waits at most 5 s);
+  the write-up and what the agent reads after say "stopped when the call ended, not finished". A
+  call's task, and its card, can now be `stopped`; a cancelled hand-off used to read as failed. Hang-up posts the
+  transcript in the chat as a call card ("The summary", below). A **Calls with <agent>** list in
+  the chat's menu; deleting a call. `/api/calls` routes.
+  This is the one place Polvo runs a model turn itself.
+- **Handed-off work in a chat** is the same closed line as on the call screen, set in from the
+  answer: the helper's face, its name and its last action (or how it ended). The caret opens its
+  whole run under it, read-only; "Open" goes to its own screen, which the whole row used to do.
+- **The call goes on across the app.** Move to another chat, Settings or any page and keep
+  talking. Away from the call screen a **call bar** (top of the side list; on a phone, the first row
+  of the window) shows the agent, the status and the time, with the two mutes and Hang up, and says
+  **Needs your OK** or **New on the call screen** when something waits there. One call per browser
+  tab. A call ends on a reload, closing the tab, switching space or signing out (sign-out waits at
+  most 2 s for the hang-up). A call starts only from a press on Call: opening a call's address by a
+  link, Back or a reload shows **No call going**. The message box's microphone is unavailable
+  during a call, and a dictation already recording when a call starts is cancelled.
+- **Mute the agent's voice**: a second switch beside the microphone's, on the call screen and the
+  bar. The voice goes silent in that tab; the call and the captions go on. ElevenLabs still speaks,
+  so it costs the same.
+- **The agent knows what is on your screen**: whether the call screen is in front or you are
+  elsewhere in the app (the page's name only, never its contents), the call screen's card titles
+  and the one in front. The app sends it on each change, at most every 2.5 s
+  (`PUT /api/calls/:id/screen`, 30 a minute per call, 8 KB); kept in the live call's memory only,
+  each name redacted and fenced in the talker's prompt.
+- **The agent knows more when a call starts**: the head of its own `MEMORY.md` (up to 6,000
+  characters, with a line saying when it was cut) and the agents it may delegate to (up to 20, name
+  and description). Read once at the start, kept in the live call's memory only, each block
+  redacted and fenced as data. It is told memory may be out of date, that it cannot delegate
+  itself, and to hand off what these do not cover. The prompt sent with each turn grows by up to
+  about 13,000 characters, usually far less.
+- **A call no longer starts from the chat's messages.** The talker used to be given the chat's
+  summary and last messages, and opened calls by talking about them even when the owner asked
+  something else. Now it gets neither: it starts from what is said on the call.
+- **The agent reads its notes on a call.** `list_files`, `read_file` and `search_files` read the
+  agent's own memory folder (`memory/`) and the space's `_shared/` (`shared/`), read only, as the
+  run user: no `..`, links, dotfiles, private files or binaries; 256 KB a file, 200 lines a read
+  (500 at most), 5,000 characters of text, with a note saying how to read on. Offered only to an
+  agent with one of those folders; they count as lookups (3 rounds a turn, 40 a call). Served by
+  the new kernel service `AgentFiles`, provided by the engine from `@polvo/workspaces`.
+- **The agent can end the call.** Say goodbye or ask it to hang up: it says a short goodbye and
+  calls `end_call`; the server sends an `ending` event and the page hangs up as Hang up does once
+  the goodbye was spoken (at most 8 s). Not on "okay" or "thanks" alone; with work still running
+  it asks first, since ending stops it. The mock has `setCallsMock("end_self")`.
+- **The agent can stay quiet.** Ask for quiet and it stops: ElevenLabs' turn after 30 seconds of
+  silence (`turn_timeout: 30` on the ElevenLabs agent, its most) is answered with its `skip_turn`
+  tool or an empty reply, without a model call and without a `...` line in the transcript, unless
+  a hand-off finished or an approval waits. Existing ElevenLabs agents are updated at their next
+  call; that ElevenLabs accepts the new settings is not yet confirmed.
+- **The summary.** At hang-up the fast model summarises the call (spend `voice`), told to keep who
+  said what. The card shows it and appears once it is written (up to 20 s); the agent reads the
+  summary, not the transcript, with your next message, and is told to confirm anything not
+  attributed to your own lines. A message sent right after a hang-up waits for the write-up
+  ("Writing up the call…", at most 25 s; closing the tab meanwhile asks first). A short call, a failed summary or a call ended at
+  shutdown carries the end of its transcript, up to 4,000 characters. Calls cut off by a restart
+  are written up once the server listens.
+- **Keys.** The check passes with an OpenRouter key granted to some agents only, and says "found for
+  some agents only". Calling an agent with no key it may use is refused before anything starts:
+  409 `no_key`, "The OpenRouter key under Keys & logins is not granted to this agent. ..." (or "No
+  OpenRouter key is set. ..." when there is none). A call's web search (and any web tool) finds a
+  key granted to the agent on the call, as its runs do; it used to try only the space's and the
+  server's keys.
+- **Setup:** API key, **Set up** (a voice key Polvo makes and stores on ElevenLabs as a workspace
+  secret; Polvo keeps only its hash), **Check**, then **Calls on**. **Regenerate key** revokes the
+  old key; switching the plugin off only pauses it.
+- **What it costs:** fast-model turns, lookups and call summaries are spend of kind `voice` in the
+  agent's week.
+  ElevenLabs' own minutes are not recorded.
+- **Each agent's voice and look:** "Its voice and look" in the agent editor: an ElevenLabs voice,
+  and **Drawn as** Polvo or **Portrait**, a dithered 3D bust loaded only when used. Lists and chats
+  still draw the octopus.
+- **New package** `@polvo/character`: the character engine moves out of `@polvo/ui` (which
+  re-exports it), with a style contract and the `dither` style. Its 3D mesh is derived from
+  MakeHuman's CC0 base mesh ([docs/licensing.md](docs/licensing.md#3d-assets)).
+- **The voice listener**, a second listener for ElevenLabs' one route (`POST /v1/responses`), on
+  **port 4440** (`POLVO_VOICE_PORT`), started only when **`POLVO_VOICE_URL`** (its public `https`
+  address) is set. Two locks: the voice key and a live call. On an install it is published on
+  `127.0.0.1:${POLVO_HOST_VOICE_PORT:-4440}` by the new `deploy/workspace/compose.voice.yaml`,
+  which `bin/polvo` and `pnpm dev:stack` add only while `POLVO_VOICE_URL` is set (`install.sh`
+  ships it, and checks port 4440 only then).
+  Forward it with a Tailscale Funnel or one hostname on your reverse proxy.
+  [docs/security.md](docs/security.md#voice-calls)
+- **Kernel:** `Approval.rootRunId`, the root of the run that asked. Services `FastModel`, `VoiceKeys` and `VoiceControl`; `Tools.readToolsFor` and
+  `invokeForCall`; `Sessions.createCall` and `endCall`; `Runs.start({ parentSessionId })`; the
+  event `agent.deleted`; the card kind `call`. Session kind `call`, spend kind `voice`.
+- Migration: three nullable columns on `agents` (`character_style`, `character_look`,
+  `voice_id`) and the new session and spend kinds (tenant `0030_voice`, SQLite `0006_voice`), on
+  both backends. They run on start.
+- **Upgrade note, SQLite:** the migrator now runs pending migrations with foreign keys off and
+  checks `PRAGMA foreign_key_check` before and after each file. A database that already holds a row
+  breaking a foreign key is **refused before any migration runs**, with the file, the first row and
+  the command to inspect it. Back up, fix or delete those rows, start again
+  ([packages/db](packages/db/README.md#running-migrations)).
+- New dependency: `@elevenlabs/client` 1.38.0 (MIT) in the web app. `POLVO_ELEVENLABS_API_BASE`
+  points the plugin at a fake ElevenLabs, for development and tests only.
+- **Not yet tested against real ElevenLabs:** the agent update for staying quiet and the silence
+  replies, muting the agent's voice, the 15-second first-word limit, the rest of the call-anywhere
+  work, and more: [the list](docs/voice.md#not-yet-tested-against-real-elevenlabs). Known gaps:
+  approvals from a run the hand-off handed on do not reach the call screen or bar; Portrait is
+  drawn only in the editor and on the call screen (#85).
+
+### Each harness run in a Sandcrab sandbox of its own (new, opt-in, Linux)
+
+- **`POLVO_ISOLATION=sandcrab`**: everything `users` is, and each harness run of a space (Claude
+  Code, Codex, Cursor, Antigravity) starts in a [Sandcrab](deploy/sandcrab/README.md) sandbox of
+  its own, made at the run's start and destroyed at its end, at a stop and at polvo's shutdown.
+  The sandbox holds only the run's folders: the agent's own memory folder and the space's
+  `_shared`, never another agent's memory, the memory `.git`, the database or the config. The
+  harness CLIs are read-only. No network and no DNS beyond forwards into polvo's own proxies.
+  Tried live on 2026-11-27 with all four harnesses.
+  [docs/security.md](docs/security.md#sandcrab-sandboxes-one-per-harness-run)
+- **No silent fallback.** polvo does not start when the Sandcrab server cannot be reached, refuses
+  it, is incompatible or has no passed self-test. `polvo verify` prints a `Sandcrab:` line;
+  Settings › About says each run starts in a sandbox of its own. A Sandcrab restart ends the runs
+  in flight with one readable error; a polvo restart destroys its own sandboxes (owner label
+  `POLVO_SANDCRAB_OWNER`, which must differ for each stack on one server).
+- **Agents build pages in a sandbox too.** The image carries a self-contained copy of the page
+  toolchain (`/opt/polvo/site-kit`), and at start the API copies it to
+  `/opt/polvo-harness/polvo-site/<build id>/`, which every sandbox mounts read-only, with the
+  `polvo-site` wrapper first on a run's `PATH`; older builds are removed (one that cannot be is
+  left and logged). Then it runs `polvo-site --help` in a sandbox, and `polvo verify` prints a
+  `polvo-site in a sandbox` line: `pass`, or `FAIL` with why, and a failure makes `polvo verify`
+  exit 1. The check runs only at start: after a Sandcrab hiccup, restart polvo to run it again.
+  An image built before this has no toolchain to copy, so under `sandcrab` its agents cannot
+  build pages: rebuild the image. The image grows by the kit (react, vite and their
+  dependencies). [docs/pages.md](docs/pages.md#where-polvo-site-comes-from)
+- **What it does not give**: a Docker container on the host's kernel, not a VM; the agents of a
+  space still share one user and one HOME (sign-ins, CLI state); only harness runs move, polvo's
+  own git, checks, memory commands and sign-ins stay in the workspace container. Checks are next.
+- **Same path for Sandcrab**: `deploy/workspace/compose.sandcrab.yaml`, turned on by the
+  `COMPOSE_FILE` line in `.env`, puts polvo's data and harness CLIs in host folders at
+  `/var/lib/polvo` and `/opt/polvo-harness` instead of volumes; the move and the way back are in
+  [deploy/workspace](deploy/workspace/README.md#same-path-for-sandcrab). `install.sh` ships the
+  file, and a server install runs on it from the start (above).
+- **The Sandcrab service** as a root systemd unit, its config and the `polvo` template:
+  [deploy/sandcrab](deploy/sandcrab/README.md).
+- **Back to `users`** is one line in `.env` and a restart.
+- **An agent's own folder** in the space's HOME, `agent-home/<space>/agents/<agent>/`, named in
+  each trusted run's instructions for clones and downloads, in every mode. Tidiness, not a wall:
+  the agents of a space can open each other's.
+- **New package** `@polvo/launcher-sandcrab`, the only one that imports the Sandcrab SDK (a lint
+  rule holds it). The SDK is a vendored tarball, `vendor/sandcrab-pilot/`, with its SHA-256 and
+  source commit. [packages/launcher-sandcrab](packages/launcher-sandcrab/README.md)
+- **Not tested**: a host reboot, Postgres with the same-path overlay, the server install on a real
+  server. Found on the way, not caused by this: `polvo restore` of a SQLite backup fails on
+  volumes and on host folders alike.
+
+### Agent memory: MEMORY.md in context, a shared folder (new)
+
+- **`MEMORY.md` reaches the agent.** The agent keeps one hub file in its memory folder; polvo
+  gives it to the agent at the start of each conversation and again after Claude Code compacts
+  one, as data in the run's context, not as instructions. Cut at 500 lines or 70 KB. The other
+  files in the folder are the agent's own.
+  [docs/memory-and-sandbox.md](docs/memory-and-sandbox.md)
+- **One memory block, always the same shape**: the folder's path, its files (`MEMORY.md` first,
+  then the most recently changed, at most 50, with size and date) and the contents of `MEMORY.md`.
+  An agent's folder always has a `MEMORY.md`: an empty one is created when there is none, and is
+  not recorded as a run's memory change. The shared folder gets the same block, with `INDEX.md`,
+  when it holds files.
+- **System instructions for every agent** live in one markdown file,
+  `packages/engine/instructions/system.md`, appended to every agent's system prompt after its own
+  instructions. It says the memory is the agent's own to keep. A new section there is a new
+  instruction for every agent.
+- **A shared folder per space**, `_shared/`, beside the agents' folders, linked in at
+  `.polvo/memory/_shared/`. Every trusted run of the space reads and writes it; its `INDEX.md` is
+  given with `MEMORY.md`, cut at 200 lines or 20 KB. Untrusted runs get neither.
+- **"Memory: N files changed"** under a turn whose run changed the agent's memory. It opens a sheet
+  with the diff and, for the space's owner, **Undo**: a new commit that puts the run's files back,
+  once. The agent's page gets a read-only **Memory** section. `GET /api/runs/:id/memory`,
+  `POST /api/runs/:id/memory/undo`, `GET /api/agents/:id/memory`.
+- **Codex and Antigravity edit memory without asking**: a change wholly inside the agent's folder
+  or `_shared/` needs no card. Moves, and paths the rule cannot read, still ask.
+  [docs/security.md](docs/security.md#agent-memory)
+- **The commit after a run** now holds only that run's agent folder and `_shared/`, so another
+  agent's edits are recorded on its own run.
+- Migration: four nullable columns on `runs` (`memory_sha`, `memory_dir`, `memory_files`,
+  `memory_undo_sha`; tenant `0029_run_memory`, SQLite `0005_run_memory`), on both backends. They run
+  on start; no action needed.
+
 ### Codex and Antigravity, and Claude Code over ACP (new)
 
 - **Two new harnesses**, off until you switch them on: **Codex** (OpenAI, through the pinned
@@ -38,6 +449,26 @@
   `POLVO_ANTIGRAVITY_BIN`, ...) and `POLVO_HARNESS_AUTO_INSTALL` take any recipe id.
   [apps/api/README.md](apps/api/README.md#configuration)
 
+### The chat: one status line
+
+- **"<Agent> is working. What you send now waits its turn."** is now the message box's
+  placeholder while the agent works, not a line under the box.
+- **The message box's other short statuses moved into its placeholder too**: "Compacting. Send
+  when done.", "New chat, or /clear to reset." (what replaced `/new`), and "Writing out what you
+  said. You can keep typing." One sentence at a time, no line under the box. The first two are
+  short so a phone shows them whole; a screen reader still hears the whole sentence, and while
+  sending is locked the Send button's tooltip gives the whole reason.
+- **One line under the message box** replaces the folder picker, the worktree indicator and the
+  Work and pull request strips above it: the branch, where it goes, "2 commits behind, 2 commits
+  ahead of dev", uncommitted files with added and removed lines in green and red, and the open
+  pull request as a link. The branch is a menu of the agent's folders; another folder starts a
+  new conversation, and a dialog says so first.
+- **The Changes sheet** opens from that line and holds the work rows, keeping and discarding,
+  **Fetch and sync** and the pull requests. A conflict offers "Ask the agent to resolve".
+  [docs/github.md](docs/github.md#the-agents-computer-real-git-and-gh)
+- **The composer** grows to full width on a long message with its controls on a row below, has
+  one Send or Stop button, and long error lines wrap instead of scrolling sideways.
+
 ### Chats you can delete, quieter run notices
 
 - **Delete chat** in a chat's menu, after a confirm: the chat, its messages, runs and files go;
@@ -66,13 +497,37 @@
   review cap stops the loop and waits on you, and a size skip posts one comment per commit.
   [docs/github.md](docs/github.md)
 
+### GitHub: the review loop waits when it cannot read CI
+
+- **Behaviour change: Actions: Read is needed by the review loop.** When Polvo cannot read a
+  commit's workflow runs (GitHub answers 403, 401 or 404), CI there is "unknown", whatever the
+  check runs and commit statuses say. Before, a token without Actions: Read could let a pull
+  request be called ready, or a fix land, with CI unseen. Now Polvo calls nothing ready, starts no
+  CI fix and re-runs nothing on that commit, and reads again every 15 minutes. Check runs or
+  statuses unreadable alone hold nothing, as before.
+- **Fixes wait too** where GitHub CI checks them: Bram's fix and the base sync are skipped
+  (`ci_not_run`) with one comment, "Fixes are paused until CI on this commit can be read.", and
+  start by themselves once CI can be read. Where Polvo's sandbox checks the fixes they still run.
+- **What you see.** The Review page entry is "Waiting on you:" with the pull request's title and
+  counts in your badge. It names Actions: Read only when GitHub's refusal named it; otherwise it
+  says to check the token's access to the repository and its Actions permission. Settings ›
+  GitHub says, under "Connected", "The review loop is waiting: polvo can't see whether CI ran
+  until the token has Actions: Read."
+- **What to do.** On GitHub, give the bot's token Actions: Read (write too, for the one re-run),
+  then press Check again. The token still counts as working without it: chats and Work do not
+  need it. The loop goes on at its next read, up to 15 minutes later.
+- **Limits.** A commit called ready before this change is not judged again. A CI read that fails
+  outright (rate limit, GitHub down) pauses nothing, as before.
+  [docs/github.md](docs/github.md#the-review-loop-review-and-fix-issues)
+
 ### Health pass: one config parser, typed errors, logs you can search, a factory team
 
 - **The default team is a software factory.** First run offers Noor, Bram, Wren and Scout as
   starters, with first messages about your project. Juno is a planner only: it returns an ordered
   plan and runs none of it, with lines to Noor and Scout only. The morning summary, Plan my day and
   the weekly memory tidy run as the main agent. When a plugin installs core agents (Bram and Wren
-  with GitHub), the main agent gets a line to each at once.
+  with GitHub), the main agent gets a line to each at once. The team step of first run says what
+  Bram and Wren do once GitHub is connected.
   [packages/bundles/README.md](packages/bundles/README.md),
   [docs/onboarding.md](docs/onboarding.md)
 - **New boot refusals (exit 2).** These values used to crash the start later (exit 3) or were
@@ -211,8 +666,8 @@ packages a change touched. `pnpm checks` runs everything CI runs on one machine.
   "Agent's computer".
 - **Adopt, not fold.** A computer run's commits go into the chat's branch at run end and before a
   merge or check reads it. [docs/orchestration.md](docs/orchestration.md#computer-runs-the-agents-own-commits)
-- **Work strip** above the message box (branch, pushed and unpushed commits, pull request, checks,
-  View changes), a **Network** section in each run's details, and the space's hosts in Settings ›
+- **Work rows** in the chat (branch, pushed and unpushed commits, pull request, checks,
+  View changes; since moved into the Changes sheet, see "One status line" above), a **Network** section in each run's details, and the space's hosts in Settings ›
   Security. A computer run is not offered the proposal tools or the GitHub chat tools.
 - **New routes:** `GET /api/threads/:id/work`, `GET /api/sessions/:id/work/diff`,
   `GET /api/runs/:id/egress`, `GET /api/space/egress`. New tables `run_egress` and `session_work`;

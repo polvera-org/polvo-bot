@@ -1,5 +1,6 @@
-// From a prepared command line to a RunHandle: spawn, parse stdout as JSON lines, map each
-// message to normalised events, and close the stream correctly however the process ends.
+// From a prepared command line to a RunHandle: start it through the launcher, parse stdout as
+// JSON lines, map each message to normalised events, and close the stream correctly however the
+// process ends.
 // The generic half of cib:apps/agentd/src/harness/claude.ts `run`.
 import { errorMessage } from "../errors.js";
 import type {
@@ -10,16 +11,13 @@ import type {
   RunHandle,
   RunRequest,
 } from "../points/harness.js";
-import { parseJsonLine } from "./jsonl.js";
-import {
-  RUN_OOM_SCORE,
-  binOutsideHomeError,
-  describeLimitStop,
-  eventQueue,
-  spawnHarness,
-  type ProcExit,
-  type SpawnFn,
-} from "./proc.js";
+import { currentRunLauncher } from "./bound.js";
+import { linesOf, parseJsonLine } from "./jsonl.js";
+import { binOutsideHomeError, launchSpecOf } from "./launch-spec.js";
+import type { LaunchHandle, Launcher } from "./launcher.js";
+import type { ProcExit } from "./local/index.js";
+import { describeLimitStop } from "./proc.js";
+import { eventQueue } from "./queue.js";
 
 export interface ProcessRunOptions {
   req: RunRequest;
@@ -34,7 +32,8 @@ export interface ProcessRunOptions {
   flush?(exit: ProcExit): HarnessEvent[];
   /** A stdout line that is not a JSON object (a CLI printing a plain error). Never shown as is. */
   rawLine?(line: string): void;
-  spawnFn?: SpawnFn;
+  /** Default: the launcher bound for harness runs (`currentRunLauncher`). */
+  launcher?: Launcher;
 }
 
 /**
@@ -52,43 +51,36 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
       q.put(ev);
     }
   };
-  const [bin, ...args] = prepared.argv;
+  const [bin] = prepared.argv;
   if (!bin) return failedHandle(`${o.name}: prepare returned an empty command line`, prepared);
   const unsafe = binOutsideHomeError(bin, prepared.env);
   if (unsafe) return failedHandle(`${o.name}: ${unsafe}`, prepared);
 
   emit(o.initial ?? []);
-  const proc = spawnHarness({
-    bin,
-    args,
-    cwd: req.workdir,
-    env: prepared.env,
-    runAs: req.runAs,
-    // W12: the engine's per-run limits, on every child of a run that has them.
-    limits: req.processLimits ?? null,
-    // G3: a run user's child is the first the kernel kills when the container runs out of memory.
-    oomScore: req.runAs ? RUN_OOM_SCORE : null,
-    ...(prepared.stdin !== undefined ? { stdin: prepared.stdin } : {}),
-    ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
-    onLine(line) {
-      const message = parseJsonLine(line);
-      if (!message) {
-        o.rawLine?.(line);
-        return;
-      }
-      try {
-        emit(o.map(message));
-      } catch (err) {
-        q.put({
-          kind: "error",
-          message: `${o.name}: unreadable output (${errorMessage(err)})`,
-          fatal: false,
-        });
-      }
-    },
-  });
+  let handle: LaunchHandle;
+  try {
+    handle = (o.launcher ?? currentRunLauncher()).spawn(launchSpecOf(req, prepared, { stdin: "end" }));
+  } catch (err) {
+    return failedHandle(`${o.name}: ${errorMessage(err)}`, prepared);
+  }
+  const onLine = (line: string) => {
+    const message = parseJsonLine(line);
+    try {
+      if (message) emit(o.map(message));
+      else o.rawLine?.(line);
+    } catch (err) {
+      q.put({
+        kind: "error",
+        message: `${o.name}: unreadable output (${errorMessage(err)})`,
+        fatal: false,
+      });
+    }
+  };
+  const read = (async () => {
+    for await (const line of linesOf(handle.stdout)) onLine(line);
+  })();
 
-  const exit = proc.exit.then(async (r): Promise<HarnessExit> => {
+  const exit = Promise.all([handle.exit, read]).then(async ([r]): Promise<HarnessExit> => {
     try {
       if (o.flush) emit(o.flush(r));
     } catch (err) {
@@ -100,7 +92,7 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
     }
     const cleanupFailed = await cleanupRun(o.name, prepared);
     if (cleanupFailed) q.put(cleanupFailed);
-    if (r.spawnError || (!gotResult && !proc.wasCancelled()))
+    if (r.spawnError || (!gotResult && !handle.cancelled()))
       q.put(exitErrorEvent(o.name, r, req.processLimits));
     q.close();
     return { code: r.code, signal: r.signal, stderrTail: r.stderrTail };
@@ -109,12 +101,12 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
   return {
     events: q.iterable,
     async cancel(graceMs = req.limits.killGraceMs) {
-      await proc.cancel(graceMs);
+      await handle.cancel(graceMs);
       await exit;
     },
     exit,
-    // spawnHarness starts the child detached: it leads its own process group.
-    ...(proc.pid !== undefined ? { pid: proc.pid, command: bin } : {}),
+    // What recovery needs after a crash of the host: the leader of the run's own process group.
+    ...(handle.orphan ? { pid: handle.orphan.pid, command: handle.orphan.command } : {}),
   };
 }
 
@@ -139,11 +131,24 @@ export async function cleanupRun(
  */
 export function exitErrorEvent(
   name: string,
-  exit: ProcExit,
+  exit: ProcExit & { unavailable?: boolean },
   limits: ProcessLimits | null | undefined,
 ): HarnessEvent {
   if (exit.spawnError)
     return { kind: "error", message: `could not start ${name}: ${exit.spawnError}`, fatal: true };
+  // A sandbox launcher's answers; the local launcher always has a code or a signal.
+  if (exit.unavailable)
+    return {
+      kind: "error",
+      message: `could not start ${name}: the sandbox service did not answer, so nothing ran. Try again; if it keeps failing, check the sandbox service.`,
+      fatal: true,
+    };
+  if (exit.code === null && exit.signal === null)
+    return {
+      kind: "error",
+      message: `${name} was lost: its sandbox went away (the sandbox service restarted, or the sandbox was stopped), so how it ended is not known. Start it again.`,
+      fatal: true,
+    };
   const limit = describeLimitStop(exit, limits);
   return {
     kind: "error",

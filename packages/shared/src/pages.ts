@@ -3,7 +3,7 @@ import { z } from "zod";
 import { actorKind, isoDate } from "./common.js";
 
 /**
- * PROVISIONAL (frozen at `contract-freeze`). Adapted from dex `sites.ts`, renamed to pages.
+ * PROVISIONAL (frozen at `contract-freeze`). Adapted from ref-a `sites.ts`, renamed to pages.
  *
  * Two sets of shapes live here.
  * - The WIRE shapes (second half of this file) mirror `packages/pages` exactly: what

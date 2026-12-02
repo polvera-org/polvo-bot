@@ -1,5 +1,7 @@
 // "Ready to merge" waits for GitHub CI on the very head (github-loop design §3.3): pending, red and
-// unreadable CI hold it back; green (or no CI at all) lets it through, and the comment says so.
+// unreadable CI hold it back; green (or no CI at all) lets it through, and the comment says so. A
+// source that could not be read while another was does not hold it back; the comment names it.
+// The workflow runs are the exception: a head whose runs could not be read is unknown, never ready.
 import { getGhPr, insertGhRun, saveGhChecks, seeGhPr, setGhPrCi, type GhRun } from "@polvo/db/github";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -76,6 +78,34 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     expect(comments()).toHaveLength(0);
   });
 
+  // Issue #57: Commit statuses: Read without Actions: Read. The statuses are read, the runs are
+  // not: the head is never called ready on the statuses alone, empty or green.
+  it("holds back when the workflow runs are refused, with the statuses empty or green", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "none" };
+    expect(await sayReady(w.scope, review)).toBe(false);
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "success" }] } };
+    expect(await sayReady(w.scope, review)).toBe(false);
+    // The check runs refused too, as for every fine-grained token.
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "success" }], denied: ["runs"] } };
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(comments()).toHaveLength(0);
+    expect(await readySha()).toBeNull();
+    // With Actions: Read the same head is ready.
+    w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()[0]!.body).toContain("CI: green (2 jobs). polvo could not read the check runs: the GitHub token has no access to them.");
+  });
+
+  it("holds back when the workflow runs fail another way (404)", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.failNext.push({ prefix: `/repos/${REPO}/actions/runs`, status: 404, count: 1 });
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(comments()).toHaveLength(0);
+    // Read the next time: ready.
+    expect(await sayReady(w.scope, review)).toBe(true);
+  });
+
   it("says ready on green, with the CI line before the marker", async () => {
     const review = await setup([
       { id: 1, head_sha: HEAD, status: "completed", conclusion: "success" },
@@ -138,6 +168,70 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     w.clock.now = new Date(w.clock.now.getTime() + CI_NONE_GRACE_MS);
     expect(await sayReady(w.scope, review)).toBe(true);
     expect(comments()[0]!.body).toContain("CI: none on this head.");
+  });
+
+  // The repo's only CI seen so far is CI GitHub did not start (Actions billing): it still has
+  // workflows, so a head read before GitHub queued them is not called ready with no CI.
+  it("CI GitHub did not start on another pull request still counts as a repo with CI: the grace holds", async () => {
+    const review = await setup([]);
+    await seeGhPr(
+      w.space,
+      { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev" },
+      w.clock.now,
+    );
+    await setGhPrCi(w.space, REPO, 2, sha("c"), { ciSha: sha("c"), ciState: "not_run" });
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(comments()).toHaveLength(0);
+  });
+
+  // A fine-grained token is refused the check runs (GitHub offers it no Checks permission): the
+  // Actions runs still say green, so it is ready, and the comment and `gh_prs` say what was not read.
+  it("check runs refused, Actions green: ready, and the comment says the check runs were not read", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs"] } };
+    expect(await sayReady(w.scope, review)).toBe(true);
+    const body = comments()[0]!.body;
+    expect(body).toContain("CI: green (1 job). polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(await getGhPr(w.space, REPO, 1)).toMatchObject({
+      ciSha: HEAD,
+      ciState: "green",
+      ciNextAt: null,
+      ciUnread: [{ source: "check runs", denied: true }],
+    });
+  });
+
+  it("nothing found while the check runs were refused: ready, as none found, never as no CI", async () => {
+    const review = await setup([]);
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs"] } };
+    expect(await sayReady(w.scope, review)).toBe(true);
+    const body = comments()[0]!.body;
+    expect(body).toContain("CI: none found on this head. polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(body).not.toContain("CI: none on this head.");
+  });
+
+  it("check runs that fail another way (404) are named without a reason", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.failNext.push({ prefix: `/repos/${REPO}/commits/${HEAD}/check-runs`, status: 404, count: 1 });
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()[0]!.body).toContain("CI: green (1 job). polvo could not read the check runs.");
+    expect((await getGhPr(w.space, REPO, 1))?.ciUnread).toEqual([{ source: "check runs", denied: false }]);
+  });
+
+  it("everything read: nothing said about unread sources, nothing kept", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()[0]!.body).not.toContain("could not read");
+    expect((await getGhPr(w.space, REPO, 1))?.ciUnread).toBeNull();
+  });
+
+  // The commit statuses and the check runs of other apps count when they can be read.
+  it("a readable failing check run or a pending status holds it back, with Actions green", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { runs: [{ status: "completed", conclusion: "failure" }] } };
+    expect(await sayReady(w.scope, review)).toBe(false);
+    w.gh.state.repos[REPO]!.checks = { [HEAD]: { statuses: [{ state: "pending" }] } };
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(comments()).toHaveLength(0);
   });
 
   it("no CI at all in a repo that never had CI: ready at once", async () => {

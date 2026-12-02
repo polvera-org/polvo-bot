@@ -336,6 +336,14 @@ describe.skipIf(!reachable)("orchestration: many chats per agent", () => {
       updateWorkspace(db, w.id, { checkCommand: "pnpm test" }),
     );
     expect(w2!.checkCommand).toBe("pnpm test");
+    // "Open pull requests without asking": off by default, kept on, and left alone by other fields.
+    expect(w.openPrsUnasked).toBe(false);
+    const on = await withSpaceDb(S, (db) => updateWorkspace(db, w.id, { openPrsUnasked: true }));
+    expect(on!.openPrsUnasked).toBe(true);
+    const renamed = await withSpaceDb(S, (db) => updateWorkspace(db, w.id, { name: "api-2" }));
+    expect(renamed).toMatchObject({ openPrsUnasked: true, checkCommand: "pnpm test" });
+    const off = await withSpaceDb(S, (db) => updateWorkspace(db, w.id, { openPrsUnasked: false }));
+    expect(off!.openPrsUnasked).toBe(false);
 
     expect(await withSpaceDb(S, getSpaceSettings)).toMatchObject({
       mergeMaxLines: 1000,

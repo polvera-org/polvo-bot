@@ -57,7 +57,12 @@ export interface FakeRepo {
   push?: boolean;
   pulls: FakePull[];
   commits: FakeCommit[];
-  comments: Record<number, { id: number; body: string; user: { login: string; id: number }; html_url: string }[]>;
+  /**
+   * Issue comments per PR. `author_association` as GitHub sends it (`OWNER`, `MEMBER`,
+   * `COLLABORATOR`, `CONTRIBUTOR`, `NONE`…); a comment the plugin posts is `COLLABORATOR`, the
+   * token's account being one. A test that writes one by hand without it gets none back.
+   */
+  comments: Record<number, { id: number; body: string; user: { login: string; id: number }; html_url: string; author_association?: string }[]>;
   labels: Record<number, string[]>;
   /**
    * Branch tips for a repo with no bare repository behind it, so `POST /pulls` can open a PR from a
@@ -75,7 +80,8 @@ export interface FakeRepo {
   checks?: Record<
     string,
     {
-      runs?: { status: string; conclusion?: string | null; html_url?: string }[];
+      /** `app.slug` `github-actions` for an Actions job's own check run. */
+      runs?: { name?: string; app?: { slug: string }; status: string; conclusion?: string | null; html_url?: string }[];
       statuses?: { state: string; target_url?: string | null }[];
       denied?: ("runs" | "statuses")[];
     }
@@ -98,7 +104,16 @@ export interface FakeActionsRun {
   conclusion?: string | null;
   run_attempt?: number;
   /** The run's jobs, for `GET /actions/runs/:id/jobs`. */
-  jobs?: { id: number; name: string; status: string; conclusion?: string | null }[];
+  jobs?: {
+    id: number;
+    name: string;
+    status: string;
+    conclusion?: string | null;
+    /** Left out: the job carries none of these (as the fake always did). */
+    steps?: { name: string; status: string; conclusion: string | null; number: number }[];
+    runner_id?: number | null;
+    runner_name?: string | null;
+  }[];
 }
 
 export interface FakeWrite {

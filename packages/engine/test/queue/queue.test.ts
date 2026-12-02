@@ -156,8 +156,8 @@ describe.skipIf(!reachable)("the one review queue", () => {
     createReviewQueue([
       approvalSource(t.engine.approvals),
       reviewItemSource(t.orch.review),
-      childSource(t.orch.review, undefined, t.engine.internals.actions.proposals),
-      proposalSource(t.engine.internals.actions.proposals, t.engine.approvals),
+      childSource(t.orch.review, undefined, t.orch.proposals),
+      proposalSource(t.orch.proposals, t.engine.approvals),
     ]);
   const find = async (sourceId: string) =>
     (await queue().list(t.space)).find((e) => e.sourceId === sourceId);
@@ -346,7 +346,7 @@ describe.skipIf(!reachable)("the one review queue", () => {
       // Asked for: the child is in review and its pull request proposal is the entry, from the
       // child, on its lead's chat, not holding any run.
       await t.orch.merge(t.space, f.child.id, { by: { userId: t.ownerId } });
-      const proposals = t.engine.internals.actions.proposals;
+      const proposals = t.orch.proposals;
       const [p] = await proposals.forThread(t.space, f.leadThreadId);
       expect(await find(f.child.id)).toBeUndefined();
       const e2 = (await find(p!.id))!;

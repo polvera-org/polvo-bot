@@ -5,21 +5,35 @@ import { chmod, chown, mkdir, rmdir } from "node:fs/promises";
 import path from "node:path";
 
 import { buildHarnessEnv } from "@polvo/kernel/harness";
-import type { RunRequest } from "@polvo/kernel";
-import { getAgent, listAgentSkills } from "@polvo/db";
-import { attachmentPromptLine, strippedNotice } from "@polvo/workspaces";
+import type { RunRequest, SpaceRef } from "@polvo/kernel";
+import { getAgent, lastRunCompacted, listAgentSkills } from "@polvo/db";
+import type { Agent, Session } from "@polvo/db";
+import {
+  attachmentPromptLine,
+  MEMORY_INDEX_FILE,
+  SHARED_INDEX_FILE,
+  SHARED_INDEX_MAX_BYTES,
+  SHARED_INDEX_MAX_LINES,
+  strippedNotice,
+} from "@polvo/workspaces";
 
 import { harnessCostCap } from "../budget/index.js";
 import type { SpaceRuntime } from "../core/context.js";
 import { computerToolNames } from "../computer/index.js";
 import { egressPolicy } from "../egress/index.js";
-import { computerSelfTestPassed } from "../isolation/index.js";
 import type { RunScope } from "../tools/scope.js";
 import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.js";
 import { decideComputer } from "./computer.js";
 import type { Active, BuiltRequest, RequestInput, RunCtx, RunOps } from "./ctx.js";
 import { ensureHarnessState } from "./harness-state.js";
-import { nowLine, runContext, runInstructions, untrustedInstructions } from "./instructions.js";
+import {
+  MEMORY_FILES_LISTED,
+  nowLine,
+  runContext,
+  runInstructions,
+  untrustedInstructions,
+} from "./instructions.js";
+import type { FolderSnapshot, IndexHead } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
@@ -30,7 +44,7 @@ export function createRequestOps(
 ): Pick<RunOps, "extraEnvOf" | "guidesOf" | "removeUntrustedHome" | "runDirOps" | "buildRequest"> {
   const { r, deps, log, now, envGuard } = c;
   const { spaces } = r;
-  const { config, workspaces } = deps;
+  const { config, workspaces, redactor } = deps;
   const { active, envProviders } = c.state;
   /**
    * The run's own variables (design 8.4): its slot and port base, then each provider's result in
@@ -81,6 +95,108 @@ export function createRequestOps(
     return out;
   }
 
+  /**
+   * The memory a harness conversation starts with (agent memory design 2.3, 2.4, 3.1): the agent's
+   * folder and the space's shared `_shared/`, each listed (`listMemory`) and with the head of its
+   * index file (`MEMORY.md`, `INDEX.md`), read as the run user and redacted. Read for the first run
+   * of a conversation, and for the first after the harness compacted it by itself (the snapshot may
+   * be summarised away, and the compaction rewrote the cached prefix anyway). Never for an
+   * untrusted run (no memory folder) or a short ask. A read or a listing that fails is logged and
+   * leaves only its own part out: it never fails the run.
+   */
+  async function indexesOf(p: {
+    space: SpaceRef;
+    session: Pick<Session, "id">;
+    agent: Pick<Agent, "id">;
+    runId: string;
+    runAs: SpaceRuntime["runAs"];
+    memoryDir: string | null;
+    knowledgeDir: string | null;
+    conversationId: string | null;
+    summary: boolean;
+  }): Promise<{ memory: FolderSnapshot | null; knowledge: FolderSnapshot | null }> {
+    const none = { memory: null, knowledge: null };
+    if (!p.memoryDir || p.summary) return none;
+    if (p.conversationId !== null) {
+      const compacted = await lastRunCompacted(p.space, p.session.id, p.runId).catch(
+        (err: unknown) => {
+          log.warn(
+            { runId: p.runId, err },
+            "could not tell whether the last run compacted its conversation; no memory index",
+          );
+          return false;
+        },
+      );
+      if (!compacted) return none;
+    }
+    const warn = (err: unknown, msg: string) =>
+      log.warn({ runId: p.runId, agentId: p.agent.id, err }, msg);
+    /** The index's head, empty when missing or empty; null when the read failed. */
+    const read = async (
+      dir: string,
+      caps: { file: string; maxLines: number; maxBytes: number } | null,
+      failed: string,
+    ): Promise<IndexHead | null> => {
+      try {
+        const got = await workspaces.readMemoryIndex({ dir, runAs: p.runAs, ...caps });
+        return got
+          ? { ...got, text: redactor.redact(got.text) }
+          : { text: "", truncated: false, totalLines: 0, totalBytes: 0 };
+      } catch (err) {
+        warn(err, failed);
+        return null;
+      }
+    };
+    /**
+     * The folder's files, listed as the run user (`listMemory`: links never followed): the index
+     * file first, then the most recently changed, chosen from all the walk found, the first
+     * `MEMORY_FILES_LISTED` names redacted. Null when the listing failed.
+     */
+    const list = async (dir: string, first: string, failed: string) => {
+      try {
+        const got = await workspaces.listMemory({
+          dir,
+          runAs: p.runAs,
+          maxFiles: MEMORY_FILES_LISTED,
+          order: "newest",
+          first,
+        });
+        return {
+          files: got.files.map((f) => ({ path: redactor.redact(f.path), bytes: f.bytes, modifiedAt: f.modifiedAt })),
+          more: Math.max(0, got.totalFiles - got.files.length),
+          partial: got.partial,
+        };
+      } catch (err) {
+        warn(err, failed);
+        return { files: null, more: 0, partial: false };
+      }
+    };
+    const memoryDir = p.memoryDir;
+    const knowledgeDir = p.knowledgeDir;
+    const [index, files, sharedIndex, sharedFiles] = await Promise.all([
+      read(memoryDir, null, "could not read the agent's MEMORY.md; the run starts without it"),
+      list(memoryDir, MEMORY_INDEX_FILE, "could not list the agent's memory folder; the run starts without the list"),
+      knowledgeDir
+        ? read(
+            knowledgeDir,
+            {
+              file: SHARED_INDEX_FILE,
+              maxLines: SHARED_INDEX_MAX_LINES,
+              maxBytes: SHARED_INDEX_MAX_BYTES,
+            },
+            "could not read the space's shared INDEX.md; the run starts without it",
+          )
+        : null,
+      knowledgeDir
+        ? list(knowledgeDir, SHARED_INDEX_FILE, "could not list the space's shared folder; the run starts without the list")
+        : null,
+    ]);
+    return {
+      memory: { dir: memoryDir, index, ...files },
+      knowledge: knowledgeDir && sharedFiles ? { dir: knowledgeDir, index: sharedIndex, ...sharedFiles } : null,
+    };
+  }
+
   // --- executing ----------------------------------------------------------------------------
 
   const untrustedHome = (runId: string) => untrustedHomeOf(config.dataDir, runId);
@@ -126,6 +242,20 @@ export function createRequestOps(
       untrusted && config.isolation === "users"
         ? await freshHome(rt, x.runId)
         : await spaces.ensureHome(rt);
+    // The agent's own folder in the space's HOME (sandcrab adoption Q9): tidiness, not a wall, as
+    // every agent of the space runs as the same user (`ensureAgentDir`). Never for an untrusted
+    // run. One that cannot be made is left out; the run goes on without it.
+    const agentDir = untrusted
+      ? null
+      : await workspaces
+          .ensureAgentDir({ home, agentSlug: a.agent.slug, runAs: rt.runAs, gid: rt.gid })
+          .catch((err: unknown) => {
+            log.warn(
+              { runId: x.runId, err },
+              "the agent's folder in the space's HOME could not be made",
+            );
+            return null;
+          });
     const runDir = spaces.paths(rt).runDir(x.runId);
     // S-03: the harness group may enter the run folder but not list it; the files in it are the
     // run user's alone (the harness writes them 0600).
@@ -189,6 +319,12 @@ export function createRequestOps(
     const skills = untrusted ? [] : await listAgentSkills(space, a.agent.id);
     const mcp = untrusted ? null : x.mcp;
     const memoryDir = untrusted ? null : x.workdir.memoryDir;
+    // The space's shared folder: with the agent's own, never without it.
+    const knowledgeDir = untrusted || !memoryDir ? null : x.workdir.knowledgeDir;
+    // The mirrors the checkouts borrow their objects from: read-only, for a sandbox launcher.
+    const mirrorDirs = [x.workdir.checkout, ...extras.map((e) => e.checkout)]
+      .filter((c) => c !== null)
+      .map((c) => c.mirrorPath);
     const conversationId =
       !untrusted && x.harness.capabilities.resume ? a.session.conversationId : null;
     // A fresh harness conversation in a session with earlier turns: they come along as a record.
@@ -197,10 +333,24 @@ export function createRequestOps(
       !untrusted && conversationId === null
         ? await c.ops.conversationRecord(space, a.session.id, x.runId)
         : null;
-    const prompt =
+    const indexes = await indexesOf({
+      space,
+      session: a.session,
+      agent: a.agent,
+      runId: x.runId,
+      runAs: rt.runAs,
+      memoryDir,
+      knowledgeDir,
+      conversationId,
+      summary: x.summary === true,
+    });
+    const typed =
       x.attachments.length > 0
         ? `${x.prompt}\n\n${attachmentPromptLine(x.attachments.map((f) => f.path))}`
         : x.prompt;
+    // Voice calls since the agent's last turn (voice calls plan §7): in front of the owner's
+    // message, in what the harness receives only. Never for an untrusted run.
+    const prompt = x.carried && !untrusted ? `${x.carried.block}\n\n${typed}` : typed;
     // The instructions, the network and the env are filled in once the gate and the computer
     // decision are known: neither reads them.
     const req: RunRequest = {
@@ -210,7 +360,9 @@ export function createRequestOps(
       workdir: x.workdir.path,
       home,
       memoryDir,
+      knowledgeDir,
       ...(extras.length > 0 ? { extraDirs: extras.map((e) => e.path) } : {}),
+      ...(mirrorDirs.length > 0 ? { mirrorDirs } : {}),
       runDir,
       ...(stateDir ? { stateDir } : {}),
       conversationId,
@@ -260,7 +412,8 @@ export function createRequestOps(
     const wanted = agentSetting || (!x.summary && approvalsAskGate(x.harness));
     const gate = await decideRunAutonomy({
       config,
-      selfTest: deps.isolation,
+      // The launcher's proof, read at this decision: a `polvo verify` that failed shuts it at once.
+      isolation: r.launcher.capabilities().isolation,
       agentSetting: wanted,
       harness: x.harness,
       engineUid: process.getuid?.() ?? null,
@@ -297,8 +450,7 @@ export function createRequestOps(
         profile: req.profile ?? "standard",
         summary: x.summary === true,
         autonomyOn: autonomy.on,
-        selfTestPassed:
-          config.computerOn === true && computerSelfTestPassed(config, deps.isolation).passed,
+        selfTestPassed: config.computerOn === true && r.launcher.capabilities().computer.ok,
         origin: x.computerOrigin ?? null,
       });
       let computer = decided.computer;
@@ -376,7 +528,8 @@ export function createRequestOps(
         ...(x.extraEnv ? { extra: x.extraEnv } : {}),
       });
       // Instructions: the same bytes on every run of the session (the system prompt, cached).
-      // Context: what changes per run (the time, a carried summary, the record), with the prompt.
+      // Context: what changes per run (the time, the memory index, a carried summary, the
+      // record), with the prompt.
       const at = now();
       req.instructions =
         (untrusted
@@ -397,6 +550,8 @@ export function createRequestOps(
             extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
             hasTools: mcp !== null,
             memoryDir,
+            knowledgeDir,
+            agentDir,
             tools,
             ...(computer ? { computer: true } : {}),
           }),
@@ -410,6 +565,9 @@ export function createRequestOps(
             now: at,
             carrySummary: conversationId === null,
             record,
+            ...indexes,
+            // On the box grant, as the tools it says are not offered (`hiddenFromComputer`).
+            ...(computer?.box ? { computer: true } : {}),
           });
       return { req, closeNetwork, autonomy, refused: null, computerReason };
     } catch (err) {

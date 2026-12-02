@@ -8,9 +8,9 @@ import { githubChecksMode, githubLandFixes } from "./nodes.js";
 // --- bundled automations -------------------------------------------------------------------------
 
 export const GITHUB_BUNDLE_KEYS = {
-  /** The roster's reviewer, Wren, from the core catalog: PR reviews use its rubric, model and caps. */
+  /** The roster's reviewer, Vero, from the core catalog: PR reviews use its rubric, model and caps. */
   reviewer: "core/wren",
-  /** The roster's builder, Bram: fixes and base syncs, under its own model and caps. */
+  /** The roster's builder, Ayan: fixes and base syncs, under its own model and caps. */
   fixer: "core/bram",
   reviewPrs: "github/review-prs",
   reviewFixPrs: "github/review-fix-prs",

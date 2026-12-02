@@ -4,9 +4,11 @@ This file is for a coding agent (Claude Code, Cursor or another) working in this
 someone's behalf. People should start with [README.md](README.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Polvo is a self-hosted chat app. The owner talks to one main agent, Polvo, which leads a small
-team of agents. Agents run on harnesses the owner already has (Claude Code, Cursor). The app never
-runs the agent loop itself.
+Polvo is a self-hosted chat app. The owner talks to one main agent (named Ori on a new install),
+which leads a small team of agents. Agents run on harnesses the owner already has (Claude Code, Codex, Antigravity or
+Cursor). The app never runs the agent loop itself, with one named exception: a voice call's
+talker, a fast model in the Voice calls plugin that speaks for the agent and hands real work to its
+harness ([docs/architecture.md](docs/architecture.md#voice-calls)).
 
 ## Read first
 
@@ -16,8 +18,8 @@ runs the agent loop itself.
 3. [docs/patterns.md](docs/patterns.md): recipes for the common jobs, with files to copy from.
 4. The README of the package you are about to change.
 
-`docs/plans/`, `docs/research/` and `docs/design/` are build history. Read them for background;
-do not treat them as current instructions, and do not edit them.
+`docs/plans/`, `docs/research/`, `docs/design/` and `docs/reviews/` are build history. Read them
+for background; do not treat them as current instructions, and do not edit them.
 
 ## Rules
 
@@ -46,9 +48,9 @@ do not treat them as current instructions, and do not edit them.
   `docs/private/`, never in a committed file.
 - A test that reads another package's files (a path into `apps/<x>` or `packages/<x>`, or an
   `@polvo/*` import) needs that package as a dependency in its `package.json`. Where that is wrong,
-  list it in `EXTRA_DEPENDENTS` in `scripts/ci-scope.mjs` and add the path to the test task's
-  `inputs` in `turbo.json`; otherwise CI does not run the test when that package changes.
-  `node scripts/cross-reads.mjs` (CI's static job) fails on a read that is neither.
+  list it in `EXTRA_DEPENDENTS` in `scripts/cross-reads.mjs` and add the path to the test task's
+  `inputs` in `turbo.json`; otherwise Turborepo can serve a stale cached test result when that
+  package changes. `node scripts/cross-reads.mjs` (CI's static job) fails on a read that is neither.
 - Never use a raw HTML control where `@polvo/ui` has a component: no bare `<select>`, unstyled
   inputs or default scrollbars. If a component is missing, add it to `@polvo/ui` and use it
   everywhere.
@@ -60,6 +62,74 @@ do not treat them as current instructions, and do not edit them.
 - Secrets never enter model context, logs, fixtures or git. Do not read or print `.env` files.
 - Every command, path, port and environment variable you write into a doc must exist in the code.
   Check it. Say what is uncertain or untested instead of guessing.
+
+## Tracking work
+
+Work is tracked in GitHub issues on this repository and on the organisation's project board
+("Polvo", `gh project item-list 1 --owner polvera-org`). Files under `docs/plans/` and
+`docs/reviews/` record how one piece of work was built; they are not the backlog. Keep the two
+in step as part of the work, not afterwards.
+
+- **Before you start**, look for the issue (`gh issue list --search "<words>"`). Work on it if
+  there is one. If the work is more than a small fix and has none, open one first.
+- **When you start**, set the issue's Status on the board to "In progress".
+- **In the pull request**, write `Closes #<n>` for each issue it finishes, so merging closes it.
+  Add work that had no issue to the board as the merged pull request, with Status "Done".
+- **What you find and do not fix** becomes an issue before you hand the branch over: a bug outside
+  your scope, a known limit, a flaky test, something you could not verify. Give it a label
+  (`bug` or `enhancement`), add it to the board with Status "Backlog", and set Priority and Area.
+  A list of follow-ups that lives only in a pull request description or a plan file is lost.
+- **A correction to an issue's scope** is a comment on that issue, not a new issue.
+- **Issues, pull requests and the board are public.** Write only the task in this repository's
+  terms: no secrets, no host names or addresses, nothing about a person or another company.
+- Write an issue so someone without your context can do it: the problem, where the code is (paths
+  that exist), what is wanted, and "Done when" as things that can be checked.
+
+Opening and updating issues is part of the job and needs no extra permission. Pushing, merging
+and closing an issue by hand as "not planned" stay with the person you work for.
+
+## Where code goes
+
+One home for each kind of file. The check named in brackets fails when the rule is broken.
+
+- **An API route** is in `apps/api/src/modules/<domain>/<domain>.routes.ts`. It exports one
+  `<name>Routes(app, ctx)`, imported and called in `apps/api/src/app.ts`. A second route file of
+  the same domain is `<sub-resource>.routes.ts` in that folder. No controller, service or schema
+  files, and no `index.ts`.
+- **A module** holds its route files and what only they use. It never imports another module,
+  and only `app.ts` and tests import it. When a second module, `compose/`, `config/` or `ops/`
+  needs a helper, move it out: Fastify plumbing to `src/http/`, a mapper to `src/dto/`, anything
+  else to a file or folder at `apps/api/src/` named for what it does (`market/`, `push/`,
+  `spaces.ts`). [`apps/api/test/module-layout.test.ts`]
+- **Shapes and mappers.** A wire shape is a zod schema in `packages/shared/src/<domain>.ts`. A
+  row becomes a DTO in `apps/api/src/dto/` and nowhere else.
+- **A web feature** is `apps/web/src/routes/<area>/`: its screens, components, hooks and CSS, and
+  an `index.tsx` that exports its routes. It reaches the server through
+  `apps/web/src/api/<domain>.ts`, with the same route in `apps/web/src/mock/domains/<domain>.ts`.
+  What more than one area uses goes to `lib/` (helpers), `components/` (components) or `layout/`
+  (the shell).
+- **File names.** Server files are kebab-case (`agent-profile.routes.ts`). In the web app a
+  component is `PascalCase.tsx`; other files match their folder.
+- **Tests** are in the package's `test/`, named `<subject>.test.ts(x)`. An API module's routes
+  are covered by `apps/api/test/contract/<domain>.test.ts`. Move or rename a test in the commit
+  that moves its subject.
+- **Across packages** import `@polvo/<pkg>` or an entry in its `exports`, never `src/` or `dist/`
+  [ESLint]. A new entry is a line in `exports` and in `docs/coding-standards.md`.
+- **A process** starts only through the `Launcher` (`@polvo/kernel/harness`): `execCapture`,
+  `launcher.exec`, `launcher.spawn`. Nothing else imports `node:child_process`. Tests and scripts
+  are exempt. [ESLint `polvo/no-spawn`]
+- **A new package needs a second consumer**, or a dependency rule a folder cannot enforce. Try a
+  folder with a check first.
+- **Who may import whom** is written in three places and nowhere else: each `package.json`'s
+  `dependencies` (four fixed rules checked by `scripts/package-edges.mjs`), the module test above,
+  and the `polvo/engine-areas` rule for the engine's areas (`ENGINE_AREAS` in `eslint.config.js`).
+  A new edge is a change to one of them, named in the commit message.
+- **An exception** is an entry with a one-line reason in the list beside the check (`ALLOWED` in
+  the module test, `except` in `ENGINE_AREAS`, `EXTRA_DEPENDENTS` in `scripts/cross-reads.mjs`).
+  There are no exceptions in prose.
+- **When you move or rename a file**, fix the scripts, lint blocks and deploy files that name its
+  path in the same commit. `node scripts/path-keys.mjs` (part of `pnpm lint:root`) fails on a
+  path that matches nothing.
 
 ## Look and voice
 
@@ -83,6 +153,7 @@ The look is direction A; [packages/ui/DESIGN-A.md](packages/ui/DESIGN-A.md) is t
 | `apps/api` | 4420 |
 | MCP tool proxy, loopback only | 4421 |
 | Published pages and previews | 4430 |
+| Voice listener for ElevenLabs, only when `POLVO_VOICE_URL` is set | 4440 |
 
 The development stack's Postgres runs in Docker on `127.0.0.1:5440`. [docs/dev.md](docs/dev.md)
 has the commands.

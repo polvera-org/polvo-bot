@@ -331,6 +331,8 @@ export function codexProfile(o: CodexProfileOptions): AcpProfile {
     }),
     appTool: codexAppTool,
     describe: codexDescribe,
+    // Codex sends an MCP call as kind `execute` (spike 3, C5): its row is not a terminal command.
+    stepKind: (call) => (mcpOf(call) ? "other" : null),
     noise: (text) => NOISE.test(text),
     // The agent's skills: the adapter (2.12.0, `refreshSkills`) makes `<dir>/.agents/skills` of
     // every session folder a Codex skill root. Probed 2026-11-26 on Codex 0.171.0: listed, read

@@ -30,6 +30,11 @@ export async function box(): Promise<HTMLElement> {
   return el;
 }
 
+/*
+ * Send and Stop are one button in the composer's last place: Stop while a run is going and the
+ * box holds nothing, Send otherwise. `sendButton` throws and `stopButton` is null when the button
+ * is the other one, so ask for Send with something in the box, and for Stop with it empty.
+ */
 export const sendButton = async () => (await composer()).getByRole("button", { name: "Send" });
 export const stopButton = async () => (await composer()).queryByRole("button", { name: "Stop" });
 

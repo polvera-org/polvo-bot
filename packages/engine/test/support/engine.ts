@@ -19,9 +19,12 @@ import type {
 } from "@polvo/kernel";
 import { createMemoryLogger, createMemoryPluginStateStore } from "@polvo/kernel/testing";
 import type { MemoryLogger } from "@polvo/kernel/testing";
+import { createLocalLauncher } from "@polvo/kernel/harness";
+import type { Launcher } from "@polvo/kernel/harness";
 import { createAgent, createWorkspace, getSpace } from "@polvo/db";
 import type { Agent, AgentCreate, Workspace } from "@polvo/db";
 import { createWorkspaces } from "@polvo/workspaces";
+import type { Workspaces } from "@polvo/workspaces";
 
 import {
   DEFAULT_ENGINE_CONFIG,
@@ -30,6 +33,7 @@ import {
   createEngine,
   createSecretRedactor,
   isSensitivePath,
+  isolationProof,
 } from "../../src/index.js";
 import type {
   CredentialStore,
@@ -51,6 +55,10 @@ export interface TestEngine {
   redactor: SecretRedactor;
   credentials: CredentialStore;
   agent(over?: Partial<AgentCreate>): Promise<Agent>;
+  /** Where an agent's memory folder is (`ensureMemory` makes it on the agent's first run). */
+  memoryDir(agent: Pick<Agent, "slug">): string;
+  /** The space's shared knowledge folder (`<memory root>/_shared`). */
+  knowledgeDir(): string;
   /** A git repository with one commit, registered as a ready workspace. */
   workspace(name?: string): Promise<Workspace>;
   /** The run's stored events. */
@@ -84,6 +92,22 @@ export interface TestEngineOptions {
   freeDisk?: (dir: string) => Promise<number>;
   /** The space's run guard (EngineDeps.runEnvGuard): a test claims a run working without asking. */
   runEnvGuard?: RunEnvGuard;
+  /**
+   * What starts the engine's own processes (EngineDeps.launcher), and whose capabilities its gates
+   * read. Default: a local launcher whose proof is the test config's with no self-test
+   * (`isolationProof(config, null)`), as a host that never ran one: never proven, with the reason
+   * the config gives (POLVO_ISOLATION=none by default).
+   */
+  launcher?: Launcher;
+  /** Wraps the engine's workspaces (EngineDeps.workspaces): a test makes one of its calls fail. */
+  workspaces?: (w: Workspaces) => Workspaces;
+}
+
+/** A local launcher that proves what `config` and no self-test prove: nothing, with the config's reason. */
+function configProven(config: EngineConfig): Launcher {
+  const launcher = createLocalLauncher();
+  launcher.prove(() => isolationProof(config, null));
+  return launcher;
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -151,10 +175,13 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     redactor,
     credentials,
     budget: createBudgetService(),
-    workspaces: createWorkspaces({ dataDir, allowLocalRemotes: true, isSensitivePath }),
+    workspaces: (o.workspaces ?? ((w) => w))(
+      createWorkspaces({ dataDir, allowLocalRemotes: true, isSensitivePath }),
+    ),
     ...(o.router ? { router: o.router } : {}),
     ...(o.freeDisk ? { freeDisk: o.freeDisk } : {}),
     ...(o.runEnvGuard ? { runEnvGuard: o.runEnvGuard } : {}),
+    launcher: o.launcher ?? configProven(config),
   });
   engine.provide();
   await engine.start();
@@ -181,6 +208,10 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
         ...over,
       });
     },
+    memoryDir: (agent) =>
+      path.join(dataDir, "memory", space.schemaName.slice("space_".length), agent.slug),
+    knowledgeDir: () =>
+      path.join(dataDir, "memory", space.schemaName.slice("space_".length), "_shared"),
     async workspace(name = `ws-${randomBytes(3).toString("hex")}`) {
       const repo = path.join(dataDir, "sources", name);
       mkdirSync(repo, { recursive: true });

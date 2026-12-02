@@ -97,7 +97,8 @@ pnpm --filter @polvo/api polvo vapid-keys
 
 It prints three lines, `POLVO_VAPID_PUBLIC_KEY=…`, `POLVO_VAPID_PRIVATE_KEY=…` and
 `POLVO_VAPID_SUBJECT=mailto:you@example.com`. Put them in the server's environment (on an
-install, its `polvo.env`; in development, `apps/api/.env`), change the subject to your own
+install, its `polvo.env`; in development, `~/.polvo-dev-stack/polvo.env` with `pnpm dev:stack`, or
+`apps/api/.env` by hand), change the subject to your own
 contact, and restart the server (on an install, `bin/polvo restart`).
 
 ### Keep the keys
@@ -126,9 +127,10 @@ It sends a test to every device of that account. In development:
 
 - The browser subscribes with its vendor's push service and gives Polvo the address. Polvo only
   accepts addresses at the known push services, over `https`.
-- The server listens for two kernel events, an approval requested and a run finished, decides
-  whether and what to tell, and sends an encrypted message (RFC 8291) signed with the VAPID key
-  (RFC 8292). No third-party library is involved: the code is in `apps/api/src/push/`.
+- The server listens for three kernel events (`approval.requested`, `run.finished` and
+  `review.requested`), decides whether and what to tell, and sends an encrypted message (RFC 8291)
+  signed with the VAPID key (RFC 8292). No third-party library is involved: the code is in
+  `apps/api/src/push/`.
 - The open app tells the server it is in view every so often, which is how "only when Polvo is
   not open" works. After 90 seconds without that, you count as away.
 - The service worker (`apps/web/public/sw.js`) shows the notification and opens the link.

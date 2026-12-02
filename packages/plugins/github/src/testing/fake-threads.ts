@@ -6,13 +6,27 @@
 export interface FakeThreadUser {
   login: string;
   id: number;
+  /**
+   * The `authorAssociation` this user's comments carry (`OWNER`, `MEMBER`, `COLLABORATOR`,
+   * `CONTRIBUTOR`, `NONE`…). Absent: `COLLABORATOR`, as for an account the repository added.
+   */
+  association?: string;
 }
 
 export interface FakeThreadComment {
   id: number;
   body: string;
   user: FakeThreadUser;
+  association: string;
 }
+
+/** A comment as `user` writes it: the user's id and login, the association apart. */
+const written = (id: number, body: string, user: FakeThreadUser): FakeThreadComment => ({
+  id,
+  body,
+  user: { login: user.login, id: user.id },
+  association: user.association ?? "COLLABORATOR",
+});
 
 export interface FakeThread {
   /** GraphQL node id, e.g. `PRRT_fake_1`. */
@@ -28,18 +42,25 @@ export interface FakeThread {
   comments: FakeThreadComment[];
 }
 
-/** A GraphQL answer for the `reviewThreads` query, or an error answer for anything else. */
+/** What `threadsAnswer` reads of a fake repository: its pull requests' authors. */
+type FakeThreadsRepo = { pulls: { number: number; user: { login: string; id: number } }[] };
+
+/**
+ * A GraphQL answer for the `reviewThreads` query, with the pull request's `author` (null for a
+ * PR the fake does not have), or an error answer for anything else. `repoOf`: the fake's repo.
+ */
 export function threadsAnswer(
   threads: FakeThread[],
   body: unknown,
-  repoExists: (fullName: string) => boolean,
+  repoOf: (fullName: string) => FakeThreadsRepo | undefined,
 ): { status: number; body: unknown } {
   const b = (body ?? {}) as { query?: unknown; variables?: Record<string, unknown> };
   const query = typeof b.query === "string" ? b.query : "";
   if (!/reviewThreads/.test(query)) return { status: 200, body: { errors: [{ message: "The fake answers reviewThreads only." }] } };
   const v = b.variables ?? {};
   const fullName = `${String(v.owner)}/${String(v.name)}`;
-  if (!repoExists(fullName))
+  const repo = repoOf(fullName);
+  if (!repo)
     return { status: 200, body: { data: { repository: null }, errors: [{ message: `Could not resolve to a Repository with the name '${fullName}'.` }] } };
   const first = Number(/reviewThreads\(first:\s*(\d+)/.exec(query)?.[1] ?? "50");
   const commentsFirst = Number(/comments\(first:\s*(\d+)/.exec(query)?.[1] ?? "100");
@@ -54,6 +75,7 @@ export function threadsAnswer(
       data: {
         repository: {
           pullRequest: {
+            author: actor(repo.pulls.find((p) => p.number === Number(v.number))?.user ?? null),
             reviewThreads: {
               pageInfo: { hasNextPage: next < all.length, endCursor: page.length ? String(next) : null },
               nodes: page.map((t) => ({
@@ -61,7 +83,9 @@ export function threadsAnswer(
                 isResolved: t.isResolved,
                 resolvedBy: t.isResolved ? actor(t.resolvedBy) : null,
                 comments: {
-                  nodes: t.comments.slice(0, commentsFirst).map((c) => ({ databaseId: c.id, body: c.body, author: actor(c.user) })),
+                  nodes: t.comments
+                    .slice(0, commentsFirst)
+                    .map((c) => ({ databaseId: c.id, body: c.body, authorAssociation: c.association, author: actor(c.user) })),
                 },
               })),
             },
@@ -89,7 +113,7 @@ export function threadMutation(
   const missing = { status: 200, body: { data: null, errors: [{ message: `Could not resolve to a node with the global id of '${String(v.thread)}'` }] } };
   if (/addPullRequestReviewThreadReply/.test(query)) {
     if (!t || typeof v.body !== "string") return missing;
-    const c: FakeThreadComment = { id: nextId(), body: v.body, user: { login: user.login, id: user.id } };
+    const c = written(nextId(), v.body, user);
     t.comments.push(c);
     return { status: 200, body: { data: { addPullRequestReviewThreadReply: { comment: { databaseId: c.id, url: `https://github.com/${t.repo}/pull/${t.pr}#discussion_r${c.id}` } } } } };
   }
@@ -114,7 +138,7 @@ export function fakeThreads(threads: FakeThread[], nextId: () => number) {
       line: at.line ?? null,
       isResolved: false,
       resolvedBy: null,
-      comments: [{ id: nextId(), body, user: { login: user.login, id: user.id } }],
+      comments: [written(nextId(), body, user)],
     };
     threads.push(t);
     return t;
@@ -128,7 +152,7 @@ export function fakeThreads(threads: FakeThread[], nextId: () => number) {
     open,
     list: (repo: string, pr: number) => threads.filter((t) => t.repo === repo && t.pr === pr),
     reply: (threadId: string, user: FakeThreadUser, body: string): FakeThreadComment => {
-      const c: FakeThreadComment = { id: nextId(), body, user: { login: user.login, id: user.id } };
+      const c = written(nextId(), body, user);
       find(threadId).comments.push(c);
       return c;
     },

@@ -16,7 +16,7 @@ import {
 
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow, type Step } from "../player";
-import { buildScript, pickScript, type ScriptKind } from "../scripts";
+import { buildHelperScript, buildScript, helperFails, pickScript, type ScriptKind } from "../scripts";
 import {
   strip,
   T,
@@ -203,6 +203,8 @@ function pickReason(session: SessionRow, prompt: string): RunEventBody {
 
 export interface StartRunOptions {
   force?: ScriptKind;
+  /** Steps to play instead of a script picked by the words (a helper's run). */
+  steps?: Step[];
   /** A queued message that now gets its turn, instead of a new one. */
   message?: MessageRow;
   author?: MessageRow["author"];
@@ -225,6 +227,7 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
     error: null,
     lastSeq: 0,
     costUsd: null,
+    memory: null,
     startedAt: null,
     finishedAt: null,
     createdAt: now,
@@ -258,7 +261,7 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
   const kind = o.force ?? pickScript(text, { hasWorkspace: !!workspace, hasDelegate: !!target });
 
   let delegate = null;
-  if (kind === "delegation" && target) {
+  if (kind === "delegation" && target && !o.steps) {
     // The helper works in its own session, played alongside the one that asked.
     const child = newSession(svc, {
       agent: target,
@@ -268,7 +271,10 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
       parentSessionId: session.id,
     });
     const task = `Find two or three solid sources on: ${text}`;
-    const started = startRun(svc, child, task, { force: "default", author: "agent" });
+    const started = startRun(svc, child, task, {
+      author: "agent",
+      steps: buildHelperScript({ seed: child.id, id: svc.uuid, prompt: text, fails: helperFails(text) }),
+    });
     delegate = {
       agentId: target.id,
       name: target.name,
@@ -278,19 +284,21 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
   }
 
   const budget = svc.db.table<BudgetRow>(T.budgets).get(session.spaceId);
-  const script = buildScript({
-    kind,
-    prompt: text,
-    seed: run.id,
-    id: svc.uuid,
-    agentName: agent?.name ?? "The agent",
-    workspaceName: workspace?.name ?? null,
-    delegate,
-    page: kind === "page" ? buildPage(svc, session, agent, text) : null,
-    ...(budget?.perRunLimitUsd ? { limitUsd: budget.perRunLimitUsd } : {}),
-    // The mock's Cursor agents stand for a Cursor plan: their runs show the subscription line.
-    ...(agent?.harness === "cursor" && kind !== "budget" ? { subscription: true } : {}),
-  });
+  const script = o.steps
+    ? { steps: o.steps, diffFiles: undefined }
+    : buildScript({
+        kind,
+        prompt: text,
+        seed: run.id,
+        id: svc.uuid,
+        agentName: agent?.name ?? "The agent",
+        workspaceName: workspace?.name ?? null,
+        delegate,
+        page: kind === "page" ? buildPage(svc, session, agent, text) : null,
+        ...(budget?.perRunLimitUsd ? { limitUsd: budget.perRunLimitUsd } : {}),
+        // The mock's Cursor agents stand for a Cursor plan: their runs show the subscription line.
+        ...(agent?.harness === "cursor" && kind !== "budget" ? { subscription: true } : {}),
+      });
   if (script.diffFiles && session.branch) {
     const files = script.diffFiles;
     const diffs = svc.db.table<DiffRow>(T.diffs);
@@ -505,10 +513,17 @@ function decide(ctx: MockContext, approvalId: string): ApprovalDto {
 export const routes = [
   route("GET", "/sessions", (ctx) => {
     const archived = ctx.query.get("archived") === "true";
+    // Like the API: work started in a voice call is under the call, not a top-level session.
+    const calls = ctx.db.table(T.calls);
     return items(
       ctx.db
         .table<SessionRow>(T.sessions)
-        .where((s) => s.spaceId === ctx.space() && (s.status === "archived") === archived)
+        .where(
+          (s) =>
+            s.spaceId === ctx.space() &&
+            (s.status === "archived") === archived &&
+            !(s.parentSessionId && calls.get(s.parentSessionId)),
+        )
         .sort(byNewest),
     );
   }),
@@ -574,8 +589,29 @@ export const routes = [
 
   route("POST", "/sessions/:id/messages", (ctx) => sendPrompt(ctx, sessionOf(ctx), ctx.body), 201),
 
-  /** The demo's folders are always current: nothing to sync. */
-  route("GET", "/sessions/:id/freshness", () => ({ items: [] })),
+  /**
+   * The demo's folders are never behind (nothing to sync). Kept changes are one commit the base
+   * does not have, until a pull request takes them (the demo's pull requests are not merged).
+   */
+  route("GET", "/sessions/:id/freshness", (ctx) => {
+    const session = sessionOf(ctx);
+    const ws = session.workspaceId
+      ? ctx.db.table<WorkspaceRow>(T.workspaces).get(session.workspaceId)
+      : undefined;
+    if (!ws || !session.branch) return { items: [] };
+    const kept = session.changes === "committed" || session.changes === "pr_open";
+    return {
+      items: [
+        {
+          workspaceId: ws.id,
+          name: ws.name,
+          baseBranch: ws.defaultBranch ?? "main",
+          behind: 0,
+          ahead: kept ? 1 : 0,
+        },
+      ],
+    };
+  }),
   route("POST", "/sessions/:id/sync", () => ({ status: "current", behind: 0 })),
 
   route("GET", "/sessions/:id/diff", (ctx) => {
@@ -620,7 +656,9 @@ export const routes = [
 
   /**
    * Opening a pull request pushes outward, so this only asks: it answers with a pending approval.
-   * The pull request opens when the owner approves it (`POST /approvals/:id/decision`).
+   * The pull request opens when the owner approves it (`POST /approvals/:id/decision`). A folder
+   * with "Open pull requests without asking" on: the card comes back already approved in the
+   * owner's name and the pull request opens now, as the API does.
    */
   route(
     "POST",
@@ -652,11 +690,12 @@ export const routes = [
         ].join("\n");
       const ws = ctx.db.table<WorkspaceRow>(T.workspaces).get(session.workspaceId ?? "");
       const now = ctx.now();
+      const unasked = ws?.openPrsUnasked === true;
       const row = ctx.db.table<ApprovalRow>(APPROVALS).insert({
         id: ctx.uuid(),
         spaceId: session.spaceId,
         kind: "pull_request",
-        status: "pending",
+        status: unasked ? "approved" : "pending",
         action: "Open a pull request",
         summary: `Send these changes to ${ws?.name ?? "the project"} for review. Nothing is merged.`,
         details: [
@@ -673,8 +712,9 @@ export const routes = [
         threadId: session.threadId,
         requestedAt: now,
         expiresAt: new Date(Date.parse(now) + APPROVAL_TTL_MS).toISOString(),
-        decidedAt: null,
+        decidedAt: unasked ? now : null,
       });
+      if (unasked) carryOut(ctx, row);
       return strip(row);
     },
     201,

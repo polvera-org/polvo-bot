@@ -774,7 +774,7 @@ gh_daily 2, gh_identity 1. pages 0.
 | Isolation self-test / Agent's computer | passed / passed; the DB wall now reads `refused the database file /var/lib/polvo/db/polvo.db (EACCES)` |
 | `polvo verify` | passed, 14 pass lines, no fail |
 | Slack / test-db | `slack socket connected`; `test databases ready` |
-| Health | `https://local.polvo.work/health` 200 `{"status":"ok","database":"ok"}`; `/` 200 |
+| Health | `https://app.example/health` 200 `{"status":"ok","database":"ok"}`; `/` 200 |
 | Setup closed | `GET /api/setup` needed=false; `POST /api/setup` 409 |
 | Sign-in path | wrong password for the owner's email: 401 "That email and password don't match." (no 500) |
 | Credentials | import's key check passed; Slack connected; GitHub poll ran (`last_poll_outcome not_modified`, 0 open PRs) |

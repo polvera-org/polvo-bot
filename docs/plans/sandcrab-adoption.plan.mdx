@@ -1,0 +1,65 @@
+---
+slug: sandcrab-adoption
+name: "Sandcrab adoption: harness runs in a sandbox each"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Sandcrab adoption — Execution Plan
+
+Each harness run moves into its own Sandcrab sandbox on Linux, with only that agent's memory
+folder and the space's shared folder mounted. This flow covers phases 0 to 3 of
+[sandcrab-adoption.design.md](./sandcrab-adoption.design.md); the owner's decisions are its
+section 8. Checks, the warm pool, polvo's own commands and the removal of the old isolation are
+later flows.
+
+<PhaseTimeline src="./sandcrab-adoption.flow.yaml" />
+
+## What ships
+
+| Piece | In short |
+| --- | --- |
+| Adapter in its own package | The pilot moves out of the kernel. Only that package imports the SDK |
+| Sandcrab on the server | A root service, the `polvo` template pinned at 2 vCPU and 2048 MB, self-test called from inside polvo's container |
+| Same path | Polvo's two Docker volumes become host folders at the same absolute path. Backup and restore follow |
+| Runs in sandboxes | `POLVO_ISOLATION=sandcrab`: one sandbox per harness run, as the space's uid, with exact mounts and forwards |
+| A folder per agent in the shared home | Tidiness, not a wall. Sign-ins stay one per space |
+
+## Flow
+
+<ExecutionFlowchart src="./sandcrab-adoption.flow.yaml" />
+
+Two lines of work run side by side after approval: the code (adapter package, mounts and
+forwards, the switch, the folders) and the server (survey, clean-up, service). They meet at the
+volume move, which needs both and a window the owner picks.
+
+## Work
+
+<TodoList src="./sandcrab-adoption.flow.yaml" />
+
+## Three stops for the owner
+
+1. The plan.
+2. The clean-up list and the install on the server, before anything there is removed or started.
+3. The window for the volume move. It stops polvo, and it is the riskiest step for the live install.
+
+## Not in this flow
+
+- Checks in sandboxes and the warm pool. Until then a check still runs agent-written code as the
+  space's user, so the memory wall is not whole.
+- Polvo's own commands, the sign-in terminal, sandbox batches.
+- Removing the uid pools, the firewall table and the old isolation code.
+- The Mac.
+
+## Risks
+
+- **Disk on the server.** A build there needs most of the free space. The survey comes first and
+  nothing is removed without a yes.
+- **The volume move.** About 5 GB of data changes place. A backup is taken first and the way back
+  is tried before the step counts as done.
+- **Memory.** Two runs at 2048 MB take most of what is left beside the app, with no swap. Phase 3
+  measures each harness before the number and the run limit are set.
+- **Shared kernel.** Docker, not a microVM. Right for one owner; not a wall against a kernel
+  exploit.
+- **Not proven before this flow:** a sandbox as a pool uid on a root service, polvo's proxies
+  behind forwards, a real harness in a sandbox. The service and the live steps prove them or stop.
