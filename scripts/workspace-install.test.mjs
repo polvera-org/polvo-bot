@@ -2808,6 +2808,26 @@ test("S5: a sandbox that cannot be turned on falls back to users: chosen by defa
   assert.ok(final(r).includes("users (the sandbox could not be turned on: Sandcrab needs rootful Docker; sudo polvo sandbox on)"), r.out);
 });
 
+test("S5: polvo sandbox on failing without a fallback (users failed too) fails the install: no final block; exit 5 when polvo stopped the stack, else 1", async () => {
+  for (const [rc, code, said] of [
+    ["5", 5, "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. The isolation check then failed on users isolation too, so the stack was stopped: agents would not be walled off. polvo doctor shows more.\n"],
+    ["1", 1, "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. Polvo did not start again on users isolation either: polvo logs workspace; polvo doctor\n"],
+  ]) {
+    for (const args of [[], ["--sandbox", "yes"]]) {
+      const w = serverWorld();
+      writeFileSync(path.join(w.state, "sandbox-on-rc"), rc);
+      writeFileSync(path.join(w.state, "sandbox-on-out"), said);
+      const r = srv(w, [...(await portArgs()), ...args]);
+      assert.equal(r.code, code, `${rc} ${args}: ${r.all}`);
+      assert.ok(r.out.includes(said.trim()), "polvo's sentence is shown");
+      assert.match(r.out, /^ {4}FAILED: /m);
+      assert.doesNotMatch(r.out, /is running\.|WARNING: this Polvo is not claimed yet/, "the final block was printed");
+      assert.doesNotMatch(r.all, /WARN: the sandbox could not be turned on|Continue without the sandbox/);
+      assertNoSecrets(w, r);
+    }
+  }
+});
+
 test("S5: no Docker and no consent: the choice is explained, nothing is downloaded or changed, exit 3", async () => {
   const w = serverWorld({ docker: false });
   const r = srv(w, ["--yes", ...(await portArgs())]);

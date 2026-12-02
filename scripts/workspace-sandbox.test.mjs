@@ -69,6 +69,8 @@ case $1 in
       up)
         # Under sandcrab the API does not start without the server's socket.
         if [ "$iso" = sandcrab ] && [ ! -e "$STUB_ROOT/run/sandcrab-server/server.sock" ]; then exit 1; fi
+        # users-up-fail, users-verify-fail: Polvo does not start, or fails its walls, on users.
+        if [ "$iso" != sandcrab ] && [ -f "$S/users-up-fail" ]; then exit 1; fi
         printf '%s' "${"${iso:-users}"}" >"$S/up"; exit 0 ;;
       stop | down) rm -f "$S/up"; exit 0 ;;
       exec)
@@ -76,6 +78,7 @@ case $1 in
           *verify*)
             [ -f "$S/up" ] || exit 2
             if [ -f "$S/verify-fail-$ver" ]; then echo "  FAIL  a pool uid reached 1.1.1.1:443"; exit 1; fi
+            if [ "$(cat "$S/up")" = users ] && [ -f "$S/users-verify-fail" ]; then echo "  FAIL  a pool uid reached 1.1.1.1:443"; exit 1; fi
             echo "Isolation self-test passed, as uid 60998 at now."
             echo "  pass  every wall"
             if [ "$(cat "$S/up")" = sandcrab ]; then
@@ -729,6 +732,34 @@ test("on: a failed verify under the sandbox goes back to users, restarts and ver
   assert.match(log(w), /^systemctl disable --now sandcrab-server$/m);
   // The service files stay for the next try.
   assert.ok(existsSync(at(w, "etc/systemd/system/sandcrab-server.service")));
+});
+
+test("on: when users fails too after a fallback it is not reported as one: a restart that fails exits 1", () => {
+  const w = world();
+  writeFileSync(path.join(w.state, "sandcrab-verify-fail"), "");
+  writeFileSync(path.join(w.state, "users-up-fail"), "");
+  const r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.out, /^The sandbox could not be turned on: polvo verify did not pass with the sandbox: .*\. Polvo did not start again on users isolation either: polvo logs workspace; polvo doctor$/m);
+  assert.doesNotMatch(r.out, /Polvo runs with users isolation/);
+  assert.equal(env(w).POLVO_ISOLATION, "users");
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
+});
+
+test("on: when the wall check fails on users after a fallback, the stack is stopped and it exits 5", () => {
+  const w = world();
+  writeFileSync(path.join(w.state, "sandcrab-verify-fail"), "");
+  writeFileSync(path.join(w.state, "users-verify-fail"), "");
+  const r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 5, r.all);
+  assert.match(lastLine(r.out), /^The sandbox could not be turned on: polvo verify did not pass with the sandbox: .*\. The isolation check then failed on users isolation too, so the stack was stopped: agents would not be walled off\. polvo doctor shows more\.$/);
+  assert.ok(!existsSync(path.join(w.state, "up")), "the stack still runs without verified walls");
+  const l = log(w);
+  // Stopped after the failed check on users.
+  const lastStop = [...l.matchAll(/compose .* stop$/gm)].at(-1)?.index ?? -1;
+  assert.ok(lastStop > l.lastIndexOf("polvo.mjs verify"), l);
+  assert.equal(env(w).POLVO_ISOLATION, "users");
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
 });
 
 test("on: a missing data folder is named; nothing is written to /etc (exit 11)", () => {

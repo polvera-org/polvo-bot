@@ -2534,11 +2534,18 @@ server_sandbox() {
       out=$(cat "$SB_TMP")
       rm -f -- "$SB_TMP"
       SB_TMP=""
-      if [ "$rc" -eq 0 ]; then
-        SANDBOX_STATE=sandcrab
-        step sandbox ok "on: each agent run starts in a Sandcrab sandbox of its own"
-        return 0
-      fi
+      case $rc in
+        0)
+          SANDBOX_STATE=sandcrab
+          step sandbox ok "on: each agent run starts in a Sandcrab sandbox of its own"
+          return 0
+          ;;
+        10 | 11) ;;
+        # Not a fallback: Polvo is not running on verified walls. polvo stopped the stack (5), or
+        # it did not start again (any other code).
+        5) fail "the sandbox could not be turned on, and the isolation check then failed on users isolation too, so polvo stopped the stack: agents would not be walled off. The lines above say why; $POLVO_CMD doctor shows more." 5 ;;
+        *) fail "polvo sandbox on failed with exit $rc, and Polvo is not known to run on verified walls (the lines above say why). See: $POLVO_CMD status; $POLVO_CMD logs workspace" ;;
+      esac
       reason=$(printf '%s\n' "$out" | sed -n 's/^.*The sandbox could not be turned on: \(.*\)\. Polvo runs with users isolation.*$/\1/p' | tail -n 1)
       [ -n "$reason" ] || [ "$rc" -ne 10 ] || reason=$(printf '%s\n' "$out" | sed '/^$/d' | tail -n 1)
       reason=${reason%%"$SB_TAIL"}
