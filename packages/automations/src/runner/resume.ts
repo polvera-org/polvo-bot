@@ -84,11 +84,12 @@ export async function resumeNode(core: StepCore, space: SpaceRef, w: Waiting): P
     };
   const controller = new AbortController();
   try {
-    // `{{now}}` reads the same on every wake-up: the time the attempt started.
+    // `{{now}}` and the node's deadline read the same on every wake-up: from the attempt's start.
+    const startedAt = w.row.startedAt ?? core.now();
     const config = resolveNodeConfig(
       node,
       type,
-      scopeOf(w.run, w.automationName, w.rows, w.row.startedAt ?? core.now()),
+      scopeOf(w.run, w.automationName, w.rows, startedAt),
     );
     const job: Job = {
       space,
@@ -98,6 +99,7 @@ export async function resumeNode(core: StepCore, space: SpaceRef, w: Waiting): P
       type,
       config,
       attempt: w.row.attempt,
+      startedAt,
       policy: policyOf(core, space, node),
       pluginId: pluginOf(core, space, node),
     };

@@ -78,6 +78,8 @@ export interface Job {
   type: NodeType;
   config: unknown;
   attempt: number;
+  /** When this attempt started: the node's `deadline` counts from it. */
+  startedAt: Date;
   policy: NodePolicy;
   /** The plugin that registered the node type (`core` for the built-in steps). */
   pluginId: string;
@@ -447,6 +449,7 @@ export function contextOf(
     signal: controller.signal,
     log: core.log.child({ automationRunId: job.run.id, nodeId: job.node.id }),
     holdTimeout: () => holds.get(controller)?.() ?? (() => {}),
+    deadline: new Date(job.startedAt.getTime() + job.policy.timeoutMs),
   };
 }
 

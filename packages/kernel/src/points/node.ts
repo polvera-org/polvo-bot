@@ -140,6 +140,13 @@ export interface NodeRunContext<C> {
    * sandbox slot), not working. Absent where the caller keeps no timeout (tests, tools).
    */
   holdTimeout?: () => () => void;
+  /**
+   * When this attempt's time is up if it is counted from the attempt's start: the start plus the
+   * step's `timeoutMs`, the same on every `resume`. The runner times each `run` and `resume` call
+   * on its own; a node that waits on a time and asks again (`until`) checks this to bound its
+   * whole wait. Absent where the caller keeps no timeout (tests, tools): no bound.
+   */
+  deadline?: Date;
 }
 
 export interface TriggerContext<C> {
