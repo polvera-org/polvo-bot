@@ -52,7 +52,7 @@ export interface PolvoLookData {
 /* the ranges the seeded generator draws from (`generatePolvoAgent`); Polvo's own values are inside */
 const RANGES = {
   gapK: [0.9, 1.16],
-  eyeYK: [-0.05, 0.07],
+  eyeYK: [-0.12, 0.1],
   mouthK: [0.82, 1.18],
   spread: [0.9, 1.12],
   curlK: [0.75, 1.2],

@@ -82,8 +82,8 @@ describe("size tiers", () => {
 });
 
 describe("specs and the seeded generator", () => {
-  it("draws Polvo bare: sky, its own head, no accessory", () => {
-    expect(POLVO).toMatchObject({ name: "Polvo", color: "sky", head: "polvo", accessory: "none" });
+  it("draws Polvo bare: a sky blob, no accessory", () => {
+    expect(POLVO).toMatchObject({ name: "Polvo", color: "sky", head: "blob", accessory: "none" });
     expect(normalizePolvoSpec()).toEqual(POLVO);
   });
 
@@ -101,13 +101,13 @@ describe("specs and the seeded generator", () => {
     expect(generatePolvoAgent("seed-a")).not.toEqual(generatePolvoAgent("seed-b"));
   });
 
-  it("never gives an agent Polvo's colour or head, and ties the accessory to the role", () => {
+  it("never gives an agent Polvo's colour, draws each as a blob, and ties the accessory to the role", () => {
     for (let i = 0; i < 60; i++) {
       const role = POLVO_ROLES[i % POLVO_ROLES.length]!;
       const agent = generatePolvoAgent(`agent-${i}`, role);
       expect(POLVO_TEAM_COLORS).toContain(agent.color);
       expect(agent.color).not.toBe("sky");
-      expect(agent.head).not.toBe("polvo");
+      expect(agent.head).toBe("blob");
       expect(Object.keys(POLVO_HEADS)).toContain(agent.head);
       expect(agent.accessory).toBe(role.acc);
       expect(agent.role).toBe(role.id);

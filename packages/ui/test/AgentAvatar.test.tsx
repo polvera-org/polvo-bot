@@ -78,7 +78,7 @@ describe("agentAvatarSpec", () => {
     for (const seed of ["", "   ", "polvo", "otto-lead"]) {
       const spec = agentAvatarSpec(seed);
       expect(spec.color).toBe("sky");
-      expect(spec.head).toBe("polvo");
+      expect(spec.head).toBe("blob");
       expect(spec.accessory).toBe("none");
     }
     expect(POLVO_PRESETS.polvo).toEqual({

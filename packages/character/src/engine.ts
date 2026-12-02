@@ -44,6 +44,14 @@ export function polvoColor(color: string): string {
   return COLOR_IDS.has(color) ? `var(--polvo-char-${color})` : color;
 }
 
+/* blush is a warmer shade of the body, freckles a deeper one: both come from tokens, no raw colour */
+/** The paint of a blush quirk on a body painted `body` (a `polvoColor` value). */
+export const polvoBlushColor = (body: string): string =>
+  `color-mix(in oklab, ${body} 55%, var(--polvo-char-blush))`;
+/** The paint of freckles and a mole on a body painted `body`. */
+export const polvoMarkColor = (body: string): string =>
+  `color-mix(in oklab, ${body} 45%, var(--polvo-char-ink))`;
+
 /**
  * Body shapes. `blob` is procedural: its outline is grown from the spec's `shape` seed (see
  * blobOutline). The rest are the older fixed superellipses, kept for Polvo and saved looks.

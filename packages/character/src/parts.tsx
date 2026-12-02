@@ -5,15 +5,17 @@
  */
 import type { CSSProperties } from "react";
 
-import { polvoColor, polvoGlyphColor, type PolvoFrame } from "./engine.js";
+import {
+  polvoBlushColor,
+  polvoColor,
+  polvoGlyphColor,
+  polvoMarkColor,
+  type PolvoFrame,
+} from "./engine.js";
 
 const INK = "var(--polvo-char-ink)";
 /* accessories and glyph marks off the body take the page's text colour, so they show in dark */
 const FG = "var(--polvo-char-fg)";
-
-/* blush is a warmer shade of the body, freckles a deeper one: both come from tokens, no raw colour */
-const blushOf = (body: string) => `color-mix(in oklab, ${body} 55%, var(--polvo-char-blush))`;
-const markOf = (body: string) => `color-mix(in oklab, ${body} 45%, var(--polvo-char-ink))`;
 
 const f = (n: number): string => String(Math.round(n * 100) / 100);
 
@@ -36,12 +38,12 @@ export function PolvoParts({ frame }: { frame: PolvoFrame }) {
       <path data-part="back" d={frame.back} style={{ fill: FG }} />
       <path data-part="head" d={frame.head} style={{ fill: body }} />
       <path data-part="tone" d={frame.tone} style={{ fill: polvoColor(frame.color2 || frame.color) }} />
-      <path data-part="blush" d={frame.blush} style={{ fill: blushOf(body) }} />
+      <path data-part="blush" d={frame.blush} style={{ fill: polvoBlushColor(body) }} />
       <path
         data-part="marks"
         d={frame.marks.d}
         strokeWidth={f(frame.marks.sw)}
-        style={stroke(markOf(body))}
+        style={stroke(polvoMarkColor(body))}
         {...ROUND}
       />
       <path data-part="accFill" d={acc.fill} style={{ fill: FG }} />
@@ -179,10 +181,10 @@ export function paintPolvoParts(n: PolvoNodes, frame: PolvoFrame): void {
   attr(n.tone, "d", frame.tone);
   paint(n.tone, "fill", polvoColor(frame.color2 || frame.color));
   attr(n.blush, "d", frame.blush);
-  paint(n.blush, "fill", blushOf(body));
+  paint(n.blush, "fill", polvoBlushColor(body));
   attr(n.marks, "d", frame.marks.d);
   attr(n.marks, "stroke-width", f(frame.marks.sw));
-  paint(n.marks, "stroke", markOf(body));
+  paint(n.marks, "stroke", polvoMarkColor(body));
   attr(n.brow, "d", frame.brow.d);
   attr(n.brow, "stroke-width", f(frame.brow.sw));
   attr(n.accFill, "d", acc.fill);
