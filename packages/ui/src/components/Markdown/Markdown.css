@@ -1,7 +1,11 @@
 @layer polvo.components {
   /* reading text: the same Figtree the rest of the product speaks in, at the size it is given */
+  /* Every grid here has one column that takes the width it is given (minmax(0, 1fr)): an auto
+     track grows to its widest item's content, so one long fenced line would widen the reply and
+     every line beside it. A wide fence or table scrolls inside its own box instead. */
   .polvo-md {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--polvo-space-3);
     font-family: var(--polvo-font-sans);
     line-height: var(--polvo-leading-normal);
@@ -108,6 +112,7 @@
   .polvo-md ol {
     padding-left: var(--polvo-space-5);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--polvo-space-1);
   }
   .polvo-md li > ul,
@@ -162,6 +167,7 @@
     --polvo-md-alert: var(--polvo-sky-text);
     --polvo-md-alert-bg: var(--polvo-sky-tint);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--polvo-space-1);
     padding: var(--polvo-space-3) var(--polvo-space-4);
     background: var(--polvo-md-alert-bg);
