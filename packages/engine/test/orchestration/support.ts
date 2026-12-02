@@ -11,7 +11,7 @@ import path from "node:path";
 
 import { fakeScripts, createFakeHarness } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeScript, FakeStep, FakeToolResult } from "@polvo/kernel/testing";
-import type { RunEvent } from "@polvo/kernel";
+import type { RunEvent, ToolDef } from "@polvo/kernel";
 import {
   addDelegationEdge,
   ensureCurrentSegment,
@@ -62,6 +62,8 @@ export interface CrewOptions {
   dataDir?: string;
   /** Reuse these (a restart): no new workspace is made. */
   ws?: Workspace;
+  /** Kernel tools registered besides the team's. */
+  tools?: ToolDef[];
 }
 
 export async function startCrew(o: CrewOptions): Promise<Crew> {
@@ -78,7 +80,7 @@ export async function startCrew(o: CrewOptions): Promise<Crew> {
   const t = await startEngine({
     space: o.space,
     harnesses: [fake],
-    tools: TEAM_TOOLS,
+    tools: [...TEAM_TOOLS, ...(o.tools ?? [])],
     config: { holdMs: 5000, ...o.config },
     ...(o.dataDir ? { dataDir: o.dataDir } : {}),
   });
