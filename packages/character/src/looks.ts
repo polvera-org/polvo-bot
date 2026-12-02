@@ -3,9 +3,9 @@
  *
  * Every agent is Polvo's grammar with one crayon, one head and at most one accessory. The look
  * comes from the saved avatar seed, so an agent is the same drawing on every screen and on the
- * landing page. The bundled team has fixed looks (`POLVO_PRESETS`); the main agent is Polvo
- * itself: sky, no accessory. `@polvo/ui`'s `AgentAvatar` and the `polvo` style's `defaultLook`
- * both draw from here.
+ * landing page. The bundled team has fixed looks (`POLVO_PRESETS`); the main agent wears
+ * Polvo's own look: sky, no accessory. `@polvo/ui`'s `AgentAvatar` and the `polvo` style's
+ * `defaultLook` both draw from here.
  */
 import { POLVO, generatePolvoAgent, normalizePolvoSpec, type PolvoSpec } from "./engine.js";
 

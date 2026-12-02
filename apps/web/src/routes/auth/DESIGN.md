@@ -31,9 +31,10 @@ and motion that means something. So:
 - **Polvo hosts, standing over the question** on the column's left edge, as in the mock. Hero size
   on the hello (up to 168 px), then smaller (104 px; 88 px on a phone). It stays mounted across
   steps and only changes size. It follows the pointer, plays when left alone and hops when tapped.
-- **The host is the main agent.** "Hi, I'm Polvo!" is true by default: the main agent is Polvo
-  unless the owner makes it someone else. So from the main-agent step on, the host takes the name
-  and the look picked there, live, and keeps them to the end ("Mara, idle"). One character all
+- **The host is the main agent.** The hello is Polvo's, in Polvo's own look, which is the main
+  agent's default look; its name is prefilled as Ori on a new install. From the main-agent step on,
+  the host takes the name and the look picked there, live, and keeps them to the end ("Mara,
+  idle"). One character all
   the way: there is never a mascot with a stand-in beside it. Going back before that step shows
   Polvo again.
 - **It reacts.** In the hello it waves and says the greeting; each word lights as it is spoken and

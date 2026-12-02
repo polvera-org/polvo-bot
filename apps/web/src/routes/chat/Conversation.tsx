@@ -70,7 +70,7 @@ const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").le
 const FROM: Record<string, string> = {
   automation: "From an automation",
   channel: "From a channel",
-  // Not "from Polvo": Polvo is the main agent's name, and this is the app speaking.
+  // Not "from Polvo": that reads as the main agent, and this is the app speaking.
   system: "A note from the app",
 };
 
