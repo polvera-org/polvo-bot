@@ -43,7 +43,11 @@ export const TOKEN_PERMISSIONS = [
   },
   { name: "Issues", access: "Read and write", why: "For issues, labels and comments." },
   { name: "Commit statuses", access: "Read-only", why: "To show whether checks pass." },
-  { name: "Actions", access: "Read-only", why: "The review loop needs it to see whether CI ran." },
+  {
+    name: "Actions",
+    access: "Read and write",
+    why: "The review loop needs to read whether CI ran. Write lets it re-run a failed CI job once.",
+  },
   {
     name: "Projects (Organization permissions)",
     access: "Read and write",

@@ -20,7 +20,7 @@ describe("github settings: the token's permissions (design 4.5)", () => {
       "Pull requests: Read and write",
       "Issues: Read and write",
       "Commit statuses: Read-only",
-      "Actions: Read-only",
+      "Actions: Read and write",
       "Projects (Organization permissions): Read and write",
     ]);
     expect(TOKEN_NEVER).toMatch(/no account permissions/);
