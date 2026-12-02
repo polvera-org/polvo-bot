@@ -5,9 +5,10 @@
 // packages/engine/test/runs/computer.test.ts) compares both columns with the space's owner. A
 // routine installed from the Market counts once the owner switches it on.
 import { getAutomation, getAutomationRun, listAutomations, setAutomationEnabled, updateAutomation } from "@polvo/db";
-import { isOwnerRoutine, isOwnerRoutineRun } from "@polvo/engine";
+import { CORE_CATALOG_SOURCE, isOwnerRoutine, isOwnerRoutineRun } from "@polvo/engine";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { MARKET_PLUGIN } from "../src/market/service.js";
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
 import type { World } from "./support/world.js";
 
@@ -130,6 +131,10 @@ describe.skipIf(!reachable)("who saved and who switched on a routine", () => {
   // written it, so its runs get the computer like a hand-made routine. A plugin's routines (the
   // GitHub review loop) never do: they read text from outside the space.
   const KEY = "core/morning-summary";
+
+  it("the engine's core catalog source is the Market's own plugin id", () => {
+    expect(MARKET_PLUGIN).toBe(CORE_CATALOG_SOURCE);
+  });
   const marketRoutine = async () => {
     const ref = await w.spaceRef(space);
     const existing = (await listAutomations(ref)).find((a) => a.sourcePlugin === "bundles" && a.sourceKey === KEY);
