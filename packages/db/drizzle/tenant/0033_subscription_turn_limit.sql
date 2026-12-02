@@ -1,0 +1,1 @@
+UPDATE "plugin_state" SET "config" = jsonb_set("config", '{subscriptionMaxTurns}', '320'::jsonb) WHERE "plugin_id" IN ('claude', 'codex', 'cursor', 'antigravity') AND "config" -> 'subscriptionMaxTurns' = '80'::jsonb;

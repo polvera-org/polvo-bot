@@ -89,7 +89,7 @@ describe("claude argv", () => {
       ]),
     );
     expect(deny.some((d) => d.includes(r.runDir))).toBe(true);
-    expect(value(args, "--max-turns")).toBe("80");
+    expect(value(args, "--max-turns")).toBe("320");
     expect(value(args, "--max-budget-usd")).toBe("5.000000");
     expect(value(args, "--append-system-prompt-file")).toBe(base.instructionsFile);
     expect(args.join(" ")).not.toMatch(/bypass|dangerously|tok-secret/i);
@@ -117,7 +117,7 @@ describe("claude argv", () => {
       req: { ...r, limits: { ...r.limits, maxCostMicrousd: Number.POSITIVE_INFINITY } },
     });
     expect(args).not.toContain("--max-budget-usd");
-    expect(value(args, "--max-turns")).toBe("80");
+    expect(value(args, "--max-turns")).toBe("320");
   });
 
   it("a fork resumes a copy with --fork-session; a start never forks", () => {

@@ -1,0 +1,1 @@
+UPDATE "plugin_state" SET "config" = jsonb_set("config", '{subscriptionTimeoutMin}', '120'::jsonb) WHERE "plugin_id" IN ('claude', 'codex', 'cursor', 'antigravity') AND "config" -> 'subscriptionTimeoutMin' = '30'::jsonb;

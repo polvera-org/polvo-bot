@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A run may last up to 2 hours and 320 turns** (was 30 minutes and 80 turns) before it stops
+  with "Stopped: it took too long" or at its turn limit. The idle limit is unchanged: a run with
+  nothing happening for 5 minutes still stops. A harness plugin's "Subscription: longest run, in
+  minutes" saved at 30 and "Subscription: most turns per run" saved at 80 (the old defaults) become
+  120 and 320 on upgrade; other values are kept.
+
 ## 0.1.0 (2026-12-02)
 
 The first final release. Everything in 0.1.0-rc.1, rc.2 and rc.3 below, plus:
