@@ -458,6 +458,44 @@ version_ge() {
   done
   return 0
 }
+# version_newer <a> <b>: a is a later release than b, as polvo orders them (polvo's own copy):
+# 1.2.10 > 1.2.9, 1.2.3 > 1.2.3-rc.2 > 1.2.3-rc.1. A leading v and +build are ignored. For
+# polvo's versions; version_ge is for the tools' (Compose's -desktop.1 is not a pre-release).
+version_newer() {
+  local a=${1#v} b=${2#v} i x y pa pb
+  a=${a%%+*}
+  b=${b%%+*}
+  [ "$a" != "$b" ] || return 1
+  for i in 1 2 3; do
+    x=$(printf '%s' "${a%%-*}" | cut -d. -f"$i")
+    y=$(printf '%s' "${b%%-*}" | cut -d. -f"$i")
+    x=${x:-0}
+    y=${y:-0}
+    case $x$y in *[!0-9]*) return 1 ;; esac
+    [ "$x" -gt "$y" ] && return 0
+    [ "$x" -lt "$y" ] && return 1
+  done
+  pa="" pb=""
+  case $a in *-*) pa=${a#*-} ;; esac
+  case $b in *-*) pb=${b#*-} ;; esac
+  [ -n "$pa" ] || { [ -n "$pb" ] && return 0; return 1; }
+  [ -n "$pb" ] || return 1
+  # Dot by dot: numbers as numbers and below words, words in ASCII order, a longer list later.
+  while :; do
+    x=${pa%%.*}
+    y=${pb%%.*}
+    if [ "$x" != "$y" ]; then
+      case $x in
+        *[!0-9]* | "") case $y in *[!0-9]* | "") [[ $x > $y ]]; return ;; *) return 0 ;; esac ;;
+        *) case $y in *[!0-9]* | "") return 1 ;; *) [ "$x" -gt "$y" ]; return ;; esac ;;
+      esac
+    fi
+    [ "$pa" != "$x" ] || return 1
+    [ "$pb" != "$y" ] || return 0
+    pa=${pa#*.}
+    pb=${pb#*.}
+  done
+}
 port_busy() { (exec 5<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
 
 # ── 1. Platform ─────────────────────────────────────────────────────────────────────────────
@@ -2420,7 +2458,8 @@ summary() {
 
 # ── A second run ──
 # An install here (its .polvo-install) of the same version is repaired, or changed by the flags
-# given; a newer release upgrades it through polvo upgrade; an older one is refused.
+# given; a newer release upgrades it through polvo upgrade; an older one is refused, a release
+# candidate of the version installed among them (0.2.0-rc.1 < 0.2.0-rc.2 < 0.2.0).
 RERUN=0
 SANDBOX_ACTION=""
 server_rerun() {
@@ -2438,7 +2477,7 @@ server_rerun() {
     RERUN=1
     return 0
   fi
-  if version_ge "$VERSION" "$installed"; then
+  if version_newer "$VERSION" "$installed"; then
     [ "$NO_START" -eq 0 ] || return 0
     [ -z "$PUBLIC_URL_ARG$PAGES_URL_ARG$SANDBOX_ARG" ] ||
       usage_fail "polvo $installed is installed here and this is $VERSION: upgrade first (run this again without --public-url, --pages-url and --sandbox), then give them on a run of their own"

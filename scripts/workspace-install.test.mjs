@@ -418,6 +418,7 @@ function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } 
 }
 
 const log = (w) => readFileSync(path.join(w.state, "log"), "utf8");
+const clearLog = (w) => writeFileSync(path.join(w.state, "log"), "");
 const envOf = (file) =>
   Object.fromEntries(
     readFileSync(file, "utf8")
@@ -3037,6 +3038,44 @@ test("S5: a newer release upgrades through polvo upgrade after one question; an 
   r = srv(w, []);
   assert.equal(r.code, 6, r.all);
   assert.match(r.all, /not a server install/);
+});
+
+test("S5: release candidates are ordered as polvo orders them: an older installer never upgrades downwards", async () => {
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  const dotenv = path.join(w.dir, ".env");
+  /** The release's install.sh as version `v`'s (it hands over to polvo upgrade before any fetch). */
+  const installer = (v) => {
+    const f = path.join(w.base, `install-${v}.sh`);
+    writeFileSync(f, readFileSync(path.join(w.rel, "install.sh"), "utf8").replace(/^DEFAULT_VERSION=.*$/m, `DEFAULT_VERSION=${v}`));
+    return f;
+  };
+  const installedAs = (v) => writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_VERSION=.*$/m, `POLVO_VERSION=${v}`));
+  for (const [have, run] of [
+    ["0.2.0-rc.2", "0.2.0-rc.1"],
+    ["0.2.0", "0.2.0-rc.1"],
+    ["0.2.0-rc.10", "0.2.0-rc.9"],
+  ]) {
+    installedAs(have);
+    clearLog(w);
+    const r = srv(w, [], { cmd: installer(run), tty: "\n" });
+    assert.equal(r.code, 1, `${have} <- ${run}: ${r.all}`);
+    assert.ok(r.all.includes(`${have} is installed; this installer is ${run}. To go back to the version before the last upgrade: polvo rollback.`), r.all);
+    assert.doesNotMatch(r.err, /Upgrade .*\?/);
+    assert.doesNotMatch(log(w), /^polvo upgrade/m);
+  }
+  for (const [have, run] of [
+    ["0.2.0-rc.1", "0.2.0-rc.2"],
+    ["0.2.0-rc.2", "0.2.0"],
+    ["0.2.0-rc.9", "0.2.0-rc.10"],
+  ]) {
+    installedAs(have);
+    clearLog(w);
+    const r = srv(w, [], { cmd: installer(run), tty: "\n" });
+    assert.equal(r.code, 0, `${have} -> ${run}: ${r.all}`);
+    assert.ok(r.err.includes(`Upgrade ${have} -> ${run}? [Y/n] `), r.err);
+    assert.match(log(w), new RegExp(`^polvo upgrade ${run.replace(/\./g, "\\.")} --digest ${DIGEST}$`, "m"));
+  }
 });
 
 test("S5: a server release's Sandcrab files are checked against the sums built into install.sh; a changed one installs nothing", async () => {
