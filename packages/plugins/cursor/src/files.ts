@@ -287,8 +287,10 @@ export async function writeRunFiles(
         const root = join(files.skillsDir, name);
         await writePrivate(join(root, "SKILL.md"), skillMarkdown(skill, name), req);
         for (const f of skill.files ?? []) {
-          if (f.path === "SKILL.md") continue;
-          await writePrivate(insideDir(root, f.path), f.content, req);
+          const target = insideDir(root, f.path);
+          // Compared once normalised: "./SKILL.md" or "x/../SKILL.md" must not replace it either.
+          if (relative(root, target) === "SKILL.md") continue;
+          await writePrivate(target, f.content, req);
         }
         files.skills.push({
           name: skill.name,

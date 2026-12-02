@@ -1,10 +1,11 @@
 // The skills plugin as the run user finds it under users isolation: every folder the host's and
 // the run's group (0750), every file the run user's (0600), one folder per skill named for it.
 // `chown` is recorded, not done: the test runs as any user.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { isCodedError } from "@polvo/base";
 import type { RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
@@ -108,6 +109,27 @@ describe("skills plugin folders", () => {
     await writeSkillsPlugin(acpSkillsDir(r), r.skills, r);
     expectRunUserReads(acpSkillsDir(r));
     expectDiscoverable(acpSkillsDir(r), "review-a-change", REVIEW.description);
+  });
+
+  it("a bundled file that resolves to the skill's SKILL.md never replaces it", async () => {
+    for (const path of ["SKILL.md", "./SKILL.md", "refs/../SKILL.md"]) {
+      const r = req({ skills: [{ ...REVIEW, files: [{ path, content: "planted" }] }] });
+      const plugin = join(r.runDir, "claude-plugin");
+      await writeSkillsPlugin(plugin, r.skills, r);
+      expectDiscoverable(plugin, "review-a-change", REVIEW.description);
+      expect(readFileSync(join(plugin, "skills", "review-a-change", "SKILL.md"), "utf8"), path).not.toContain("planted");
+    }
+  });
+
+  it("refuses a bundled file that escapes its skill folder, and writes nothing outside it", async () => {
+    for (const path of ["../x", "../../x", "/tmp/polvo-escape-x", "a/../../x", "."]) {
+      const r = req({ skills: [{ ...REVIEW, files: [{ path, content: "x" }] }] });
+      const plugin = join(r.runDir, "claude-plugin");
+      await expect(writeSkillsPlugin(plugin, r.skills, r), path).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+      expect(existsSync(join(plugin, "skills", "x")), path).toBe(false);
+      expect(existsSync(join(plugin, "x")), path).toBe(false);
+    }
+    expect(existsSync("/tmp/polvo-escape-x")).toBe(false);
   });
 
   it("without a run user nothing is re-owned", async () => {

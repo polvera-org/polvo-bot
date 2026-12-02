@@ -59,6 +59,7 @@ Starter picks (`content/starters.json`): `core/juno`, `core/bram`, `core/wren`, 
 ```
 content/agents/<name>.md          front matter + the agent's instructions as the body
 content/skills/<slug>/SKILL.md    front matter + the skill body
+content/skills/<slug>/<files>     optional: references/, scripts/, templates beside SKILL.md
 content/automations/<slug>.json   one automation: metadata and graph
 content/team.json                 delegation lines
 content/starters.json             first-run picks
@@ -67,6 +68,17 @@ test/versions.lock.json           version and hash of every entry
 ```
 
 The loader reads `content/` once when the package loads. Nothing is generated at run time.
+
+A skill's other files ship with it as `files` (path relative to the skill folder, UTF-8 text). Install and update copy them into the space, and each run writes them beside the skill's SKILL.md, so SKILL.md can point at `references/guide.md` or `scripts/check.mjs`. Rules the loader enforces, failing the package load otherwise:
+
+- Names use only letters, digits, `.`, `-` and `_`, and do not start with `-` or `.`. Names starting with a dot (`.DS_Store`, `.gitkeep`) are left out.
+- Each entry under `content/skills/` is a real folder, not a symlink or a file.
+- No symlinks, to files or folders, wherever they point.
+- No name the image build leaves out (`.dockerignore`): `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.log`, `*.sqlite`, `*.sqlite3`, `*.tsbuildinfo`, `auth.json`, `id_rsa*` and the other key names, `coverage`, `dist`, `node_modules`, `test-results`, `playwright-report`. The image would ship the skill without them.
+- Text only: a file that is not valid UTF-8 (an image, an archive) is refused. A byte order mark is kept as it is.
+- At most 64 files, 256 KiB each and 1 MiB together (`SKILL_FILES_MAX`, `SKILL_FILE_MAX_BYTES`, `SKILL_FILES_MAX_BYTES` in `src/load.ts`).
+- Files are written without the executable bit: SKILL.md runs a script through its interpreter (`node scripts/check.mjs`, `sh scripts/run.sh`).
+- The files are part of the skill's content hash, so changing, adding or removing one needs a version bump like any other edit.
 
 Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line for cards), `pitch` (one line, why you would want it), `tags`, `needs` (plugin ids; `[]` for none). Skills add `description` (must start "Use this when"). Agents add `description` (the router sees it), `avatarSeed`, `tools`, `skills`, `directChat`, the four traits (`role`, `tone`, `autonomy`, `detail`, plus `expertise` tags) and the suggested caps `runCapMicrousd` and `weeklyCapMicrousd` (whole micro-USD). Automations add `whenOn` (plain-language account of what happens when it is on), `agents`, `skills`, `graph`.
 
