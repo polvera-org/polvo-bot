@@ -69,7 +69,7 @@ const billingFields = (help: string, byDefault: "metered" | "subscription"): Plu
     kind: "number",
     label: "Subscription: longest run, in minutes",
     help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
-    default: 30,
+    default: 120,
   },
 ];
 
@@ -183,7 +183,7 @@ export const pluginManifests: PluginManifest[] = [
           kind: "number",
           label: "Subscription: longest run, in minutes",
           help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
-          default: 30,
+          default: 120,
         },
       ],
       actions: [
@@ -271,7 +271,7 @@ export const pluginManifests: PluginManifest[] = [
           kind: "number",
           label: "Subscription: longest run, in minutes",
           help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
-          default: 30,
+          default: 120,
         },
         {
           key: "continueChats",

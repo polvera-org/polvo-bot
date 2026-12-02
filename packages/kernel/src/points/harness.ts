@@ -174,7 +174,7 @@ export interface RunLimits {
 
 /** Architecture section 4 defaults. `maxCostMicrousd` comes from the agent. */
 export const DEFAULT_RUN_LIMITS: Omit<RunLimits, "maxCostMicrousd"> = {
-  timeoutMs: 30 * 60_000,
+  timeoutMs: 2 * 60 * 60_000,
   idleTimeoutMs: 5 * 60_000,
   maxTurns: 80,
   killGraceMs: 10_000,

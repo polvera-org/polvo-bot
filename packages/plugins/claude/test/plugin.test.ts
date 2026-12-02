@@ -613,7 +613,7 @@ describe("billing", () => {
         expect(host.registry.harness("claude")!.billing).toEqual({
           mode: "subscription",
           maxTurns: 20,
-          timeoutMs: 30 * 60_000,
+          timeoutMs: 2 * 60 * 60_000,
         });
       } finally {
         await host.dispose();
@@ -625,7 +625,7 @@ describe("billing", () => {
     const host = await hosted({ secrets: { token: API_KEY }, config: SUBSCRIPTION });
     try {
       const h = host.registry.harness("claude")!;
-      expect(h.billing).toEqual({ mode: "metered", maxTurns: 20, timeoutMs: 30 * 60_000 });
+      expect(h.billing).toEqual({ mode: "metered", maxTurns: 20, timeoutMs: 2 * 60 * 60_000 });
       expect(JSON.stringify(h.billing)).not.toContain(API_KEY);
     } finally {
       await host.dispose();

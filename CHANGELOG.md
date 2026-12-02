@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A run may last up to 2 hours** (was 30 minutes) before it stops with "Stopped: it took too
+  long". The idle limit is unchanged: a run with nothing happening for 5 minutes still stops. A
+  harness on subscription billing whose "Subscription: longest run, in minutes" was saved while the
+  default was 30 keeps 30: set it to 120 in Settings › Plugins.
+
 ## 0.1.0 (2026-12-02)
 
 The first final release. Everything in 0.1.0-rc.1, rc.2 and rc.3 below, plus:
