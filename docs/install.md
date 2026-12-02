@@ -567,7 +567,8 @@ on since the upgrade stays on (and the previous sandbox image is pinned again), 
 stays off. The Sandcrab program is not rolled back. Database changes (migrations) the new
 version made are not undone. The backup taken before the upgrade holds the database as it was:
 `sudo polvo restore <that file> --force` puts it back. It is in `/opt/polvo/backups/`, named
-`pre-upgrade-<old>-to-<new>-<time>.tar`.
+`pre-upgrade-<old>-to-<new>-<time>.tar` (with `-2`, `-3` and so on before `.tar` when that name
+was taken).
 
 The details of each step: [Upgrade](../deploy/workspace/README.md#upgrade).
 
