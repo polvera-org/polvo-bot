@@ -31,6 +31,7 @@ export const SHELLCHECKED = [
   "deploy/workspace/restore.sh",
   "deploy/checks/polvo-checks",
   "deploy/checks/setup.sh",
+  "deploy/vm-lab/vm",
 ];
 
 /**
