@@ -2318,6 +2318,34 @@ test("#83: a SQLite backup restores, the one polvo upgrade takes first too, afte
   assert.deepEqual(leftovers(), []);
 });
 
+test("restore orders pre-releases as polvo does: a backup of a later release candidate or the final is refused", async () => {
+  const w = await installed({ postgres: false });
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  const dotenv = path.join(w.dir, ".env");
+  writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_VERSION=.*$/m, "POLVO_VERSION=0.1.0-rc.3"));
+  const madeBy = (v) =>
+    repack(
+      w,
+      a,
+      `by-${v}`,
+      (d) => {
+        const m = path.join(d, "manifest");
+        writeFileSync(m, readFileSync(m, "utf8").replace(/^polvo_version=.*$/m, `polvo_version=${v}`));
+      },
+      ["manifest", "sqlite.tar", "data.tar.gz"],
+    );
+  for (const v of ["0.1.0", "0.1.0-rc.10", "0.1.0-rc.4"]) {
+    const r = polvo(w, ["restore", madeBy(v), "--yes"]);
+    assert.equal(r.code, 1, `${v}: ${r.all}`);
+    assert.ok(r.all.includes(`was made by polvo ${v}, newer than this install's 0.1.0-rc.3`), r.all);
+  }
+  for (const v of ["0.1.0-rc.3", "0.1.0-rc.2", "0.0.9"]) {
+    const r = polvo(w, ["restore", madeBy(v), "--yes"]);
+    assert.equal(r.code, 0, `${v}: ${r.all}`);
+  }
+});
+
 test("restore refuses a backup of the other database, and a SQLite copy with a name no backup has", async () => {
   const pg = await installed();
   const lite = await installed({ postgres: false });
@@ -3389,11 +3417,12 @@ test("S5: release candidates are ordered as polvo orders them: an older installe
   }
 });
 
-test("version_newer: install.sh's and polvo's copies are the same, and order pre-release words in ASCII under any locale", () => {
+test("version_newer: install.sh's, polvo's and restore.sh's copies are the same, and order pre-release words in ASCII under any locale", () => {
   const fn = (f) => readFileSync(f, "utf8").match(/^version_newer\(\) \{\n[\s\S]*?\n\}\n/m)?.[0];
   const ours = fn(INSTALL);
   assert.ok(ours, "no version_newer in install.sh");
   assert.equal(fn(path.join(ROOT, "deploy/workspace/polvo")), ours);
+  assert.equal(fn(path.join(ROOT, "deploy/workspace/restore.sh")), ours);
   // en_US.UTF-8 collates "alpha" before "Beta" where ASCII puts "B" (66) before "a" (97): the
   // locale must not decide which release is newer. Where bash's [[ > ]] ignores the locale (bash
   // 3.2) or en_US.UTF-8 is not installed, this still checks the ASCII order.
@@ -3409,6 +3438,33 @@ test("version_newer: install.sh's and polvo's copies are the same, and order pre
   ]) {
     assert.equal(newer(a, b), true, `${a} > ${b}`);
     assert.equal(newer(b, a), false, `${b} < ${a}`);
+  }
+});
+
+test("restore.sh's version_ge orders release candidates and the final release as polvo does", () => {
+  const text = readFileSync(path.join(ROOT, "deploy/workspace/restore.sh"), "utf8");
+  const fns = ["version_newer", "version_ge"].map((n) => {
+    const f = text.match(new RegExp(`^${n}\\(\\) \\{\\n[\\s\\S]*?\\n\\}\\n|^${n}\\(\\) \\{ .* \\}\\n`, "m"))?.[0];
+    assert.ok(f, `no ${n} in restore.sh`);
+    return f;
+  });
+  const ge = (a, b) =>
+    spawnSync("/bin/bash", ["-c", `${fns.join("")}\nversion_ge "$1" "$2"`, "_", a, b], {
+      env: { PATH: process.env.PATH, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" },
+      encoding: "utf8",
+    }).status === 0;
+  for (const [a, b, want] of [
+    ["0.1.0-rc.10", "0.1.0-rc.2", true],
+    ["0.1.0-rc.2", "0.1.0-rc.10", false],
+    ["0.1.0", "0.1.0-rc.3", true],
+    ["0.1.0-rc.3", "0.1.0", false],
+    ["0.1.0-rc.3", "0.1.0-rc.3", true],
+    ["0.1.0", "0.1.0", true],
+    ["0.1.10", "0.1.9", true],
+    ["0.1.9", "0.1.10", false],
+    ["1.0.0-rc.1", "0.9.9", true],
+  ]) {
+    assert.equal(ge(a, b), want, `version_ge ${a} ${b}`);
   }
 });
 

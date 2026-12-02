@@ -87,17 +87,48 @@ sha256_stdin() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' 
 # The archive is untrusted input: someone may hand you a file. These print only what is safe.
 printable() { printf '%s' "$1" | tr -cd 'A-Za-z0-9._:/+= -' | cut -c1-80; }
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
-# version_ge <a> <b>: a >= b for x.y.z versions; a -suffix is ignored.
-version_ge() {
-  local a=${1%%-*} b=${2%%-*} i x y
+# A copy of polvo's and install.sh's (scripts/workspace-install.test.mjs checks they are the same).
+# version_newer <a> <b>: a is a later version than b, the way releases are ordered:
+# 1.2.10 > 1.2.9, 1.2.3 > 1.2.3-rc.2 > 1.2.3-rc.1. A leading v and +build are ignored.
+version_newer() {
+  local a=${1#v} b=${2#v} i x y pa pb
+  # [[ > ]] compares by the locale's collation; ASCII order is C's.
+  local LC_ALL=C
+  a=${a%%+*}
+  b=${b%%+*}
+  [ "$a" != "$b" ] || return 1
   for i in 1 2 3; do
-    x=$(printf '%s' "$a" | cut -d. -f"$i")
-    y=$(printf '%s' "$b" | cut -d. -f"$i")
-    ((10#$x > 10#$y)) && return 0
-    ((10#$x < 10#$y)) && return 1
+    x=$(printf '%s' "${a%%-*}" | cut -d. -f"$i")
+    y=$(printf '%s' "${b%%-*}" | cut -d. -f"$i")
+    x=${x:-0}
+    y=${y:-0}
+    case $x$y in *[!0-9]*) return 1 ;; esac
+    [ "$x" -gt "$y" ] && return 0
+    [ "$x" -lt "$y" ] && return 1
   done
-  return 0
+  pa="" pb=""
+  case $a in *-*) pa=${a#*-} ;; esac
+  case $b in *-*) pb=${b#*-} ;; esac
+  [ -n "$pa" ] || { [ -n "$pb" ] && return 0; return 1; }
+  [ -n "$pb" ] || return 1
+  # Dot by dot: numbers as numbers and below words, words in ASCII order, a longer list later.
+  while :; do
+    x=${pa%%.*}
+    y=${pb%%.*}
+    if [ "$x" != "$y" ]; then
+      case $x in
+        *[!0-9]* | "") case $y in *[!0-9]* | "") [[ $x > $y ]]; return ;; *) return 0 ;; esac ;;
+        *) case $y in *[!0-9]* | "") return 1 ;; *) [ "$x" -gt "$y" ]; return ;; esac ;;
+      esac
+    fi
+    [ "$pa" != "$x" ] || return 1
+    [ "$pb" != "$y" ] || return 0
+    pa=${pa#*.}
+    pb=${pb#*.}
+  done
 }
+# version_ge <a> <b>: a is b or later (0.1.0 >= 0.1.0-rc.10 >= 0.1.0-rc.2).
+version_ge() { ! version_newer "$2" "$1"; }
 
 # ── Volume mode ───────────────────────────────────────────────────────────────────────────
 RESTORE_WORK=""
