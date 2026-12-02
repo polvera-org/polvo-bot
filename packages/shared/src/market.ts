@@ -125,9 +125,9 @@ export type MarketContent = z.infer<typeof marketContent>;
 
 /** What removing an added entry does, worked out from the space. */
 export const marketRemoval = z.object({
-  /** Plain phrases for what goes ("Juno and your conversation with it"). */
+  /** Plain phrases for what goes ("Iza and your conversation with it"). */
   goes: z.array(z.string()),
-  /** Plain phrases for what stays ("The skill Keep memory tidy, which Wren still uses"). */
+  /** Plain phrases for what stays ("The skill Keep memory tidy, which Vero still uses"). */
   stays: z.array(z.string()),
 });
 export type MarketRemoval = z.infer<typeof marketRemoval>;

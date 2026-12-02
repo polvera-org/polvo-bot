@@ -17,7 +17,7 @@ export type PolvoPresetId =
 
 /**
  * Fixed looks: Polvo, and the bundled team. `polvo` is the main agent, the one you talk to: the
- * sky body with no accessory. Scout always wears the glasses, Quill always carries the pencil.
+ * sky body with no accessory. Mila (`scout`) always wears the glasses, Pena (`quill`) always carries the pencil.
  */
 export const POLVO_PRESETS: Readonly<Record<PolvoPresetId, PolvoLook>> = {
   polvo: { color: POLVO.color, head: POLVO.head, accessory: POLVO.accessory },

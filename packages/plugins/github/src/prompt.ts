@@ -4,7 +4,7 @@
 // plainly that it is data. Two rubrics (github-autofix design §2.5): `standard` sends anything
 // unsure to the owner (findings version 1); `autonomous` asks only about architecture and product
 // choices nothing in the repository settles, and decides the rest (findings version 2).
-// The runs are the roster's own agents (Wren reviews, Bram fixes): their standing text is generic,
+// The runs are the roster's own agents (Vero reviews, Ayan fixes): their standing text is generic,
 // so what is particular to a pull request run (no owner to ask, polvo posts and commits) is here.
 import { randomBytes } from "node:crypto";
 
