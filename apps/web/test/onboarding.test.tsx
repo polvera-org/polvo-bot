@@ -121,7 +121,7 @@ describe("first run", () => {
     expect(screen.getByText("Step 2 of 6")).toBeInTheDocument();
     // An agent of its own, not Polvo, and its name is the owner's to change.
     expect(
-      screen.getByText("The agent you'll talk to, apart from Polvo. Rename it any time."),
+      screen.getByText("Not Polvo: the agent you'll talk to. Rename it any time."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "The deal" })).toBeNull();
     const name = screen.getByLabelText("Name");

@@ -375,7 +375,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
     case "lead":
       title = [{ text: "Meet your main agent." }];
-      lead_ = <p>The agent you'll talk to, apart from Polvo. Rename it any time.</p>;
+      lead_ = <p>Not Polvo: the agent you'll talk to. Rename it any time.</p>;
       body = (
         <>
           {/* How it will show up in a chat: its face, its name, one line in its voice. */}
