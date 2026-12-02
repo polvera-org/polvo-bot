@@ -17,17 +17,19 @@ catalog.lead;                        // the main agent first run sets up (core/l
 
 ## The catalog
 
-Agents (9). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger. The default team is a small software factory: the main agent plans and hands out work, Noor pins down done, Bram builds, Wren reviews, Scout looks things up, and the owner merges.
+Agents (9). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger. The default team is a small software factory: the main agent plans and hands out work, Iza designs, Ayan builds, Vero reviews, Mila looks things up, and the owner merges.
+
+The names below are what a new install gets. Keys never change, and a Market update never renames an installed agent: a space set up before this roster keeps the names it has (Polvo, Juno, Bram, Wren, Quill, Scout) until the owner renames them, and any agent can be renamed in its editor.
 
 | Key | Name | Job | Skills |
 | --- | --- | --- | --- |
-| `core/lead` | Polvo | The main agent: the one you talk to; answers simple things, hands the rest to the team with `delegate`, reports back | break-down-a-request, keep-memory-tidy |
-| `core/juno` | Juno | The planner: returns an ordered plan and does not run it | break-down-a-request, keep-memory-tidy |
+| `core/lead` | Ori | The main agent and thinking partner: the one you talk to; answers simple things, hands the rest to the team with `delegate`, checks what comes back, reports back | break-down-a-request, keep-memory-tidy |
+| `core/juno` | Iza | The architect: designs how a change fits together and splits it into steps; returns a design and does not run it | break-down-a-request, keep-memory-tidy |
 | `core/noor` | Noor | Pins down what you mean, so everyone knows when it is done | define-done, keep-memory-tidy |
-| `core/bram` | Bram | Writes and fixes code in your workspace | make-a-code-change, keep-memory-tidy |
-| `core/wren` | Wren | Checks a change and says plainly what is wrong | review-a-change, keep-memory-tidy |
-| `core/quill` | Quill | Writes posts, emails, docs and changelogs in your voice | house-voice, write-a-changelog, update-the-docs, keep-memory-tidy |
-| `core/scout` | Scout | Looks things up and answers in one page, with sources | research-brief, keep-memory-tidy |
+| `core/bram` | Ayan | Writes and fixes code in your workspace, test first | make-a-code-change, keep-memory-tidy |
+| `core/wren` | Vero | Checks a change, runs it, and says plainly what is wrong | review-a-change, keep-memory-tidy |
+| `core/quill` | Pena | Writes posts, emails, pitches, docs and changelogs in your voice | house-voice, write-a-changelog, update-the-docs, keep-memory-tidy |
+| `core/scout` | Mila | Looks things up, checks facts and keeps the docs true, with sources | research-brief, update-the-docs, keep-memory-tidy |
 | `core/pixel` | Pixel | Builds a small website and asks you before it goes live (tools `page_deploy`, `page_publish`, `page_list`) | build-a-page, house-voice, keep-memory-tidy |
 | `core/sweep` | Sweep | Tidies up notes, memory and loose ends, and asks before deleting | tidy-a-workspace, keep-memory-tidy |
 
@@ -39,18 +41,18 @@ Automations (4), all core node types only, all installed switched off:
 | --- | --- | --- |
 | `core/morning-summary` | weekdays 08:00 | The main agent posts what matters today to the routine's thread |
 | `core/weekly-memory-tidy` | Sundays 18:00 | The main agent tidies its own memory and posts a short report |
-| `core/friday-changelog` | Fridays 16:00 | Quill drafts the week's changelog in the thread (draft only; no file changes) |
+| `core/friday-changelog` | Fridays 16:00 | Pena (`core/quill`) drafts the week's changelog in the thread (draft only; no file changes) |
 | `core/plan-my-day` | manual | The main agent plans the rest of your day on request |
 
 There is no keyword-message automation: the only message trigger is `slack.message`, which belongs to the Slack plugin.
 
-Bram and Wren are also the GitHub plugin's fixer and reviewer: its automations name `core/bram` and `core/wren`, and installing one installs them when missing. Those runs are untrusted (no skills, tools or memory reach them), so what both need on a pull request is in their instructions, and the PR-specific rules are in the GitHub prompts.
+Ayan and Vero are also the GitHub plugin's fixer and reviewer: its automations name `core/bram` and `core/wren`, and installing one installs them when missing. Those runs are untrusted (no skills, tools or memory reach them), so what both need on a pull request is in their instructions, and the PR-specific rules are in the GitHub prompts.
 
 The routines that read the owner's priorities, and the memory tidy-up, run as the main agent (`core/lead`): it is the agent the owner talks to, so its memory holds the priorities. On install `core/lead` resolves to the space's main agent, whatever it was renamed to.
 
 Team shape (`content/team.json`): hub and spoke. The main agent (`core/lead`) may hand work to every other bundled agent, and no other agent hands work to anyone: the main agent routes between them (a finished change goes to the reviewer through it). The agents' instructions never name another agent, because names differ per install. It is acyclic, and no chain from the main agent is longer than the 3 hops `delegate` allows (tested).
 
-Starter picks (`content/starters.json`): `core/juno`, `core/bram`, `core/wren`, `core/scout` (architect, builder, reviewer, researcher), each with a one-line blurb and a suggested first message about the owner's project. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. When a plugin installs core agents it needs (Bram and Wren with the GitHub plugin, when missing), the main agent gets a line to each agent that install created, unless the line would make a loop or a chain longer than 3 hops. An agent the owner adds from the Market gets no line on its own: the team screen suggests the main agent's line to it from `team.json`.
+Starter picks (`content/starters.json`): `core/juno`, `core/bram`, `core/wren`, `core/scout` (architect, builder, reviewer, researcher), each with a one-line blurb and a suggested first message about the owner's project. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. When a plugin installs core agents it needs (Ayan and Vero with the GitHub plugin, when missing), the main agent gets a line to each agent that install created, unless the line would make a loop or a chain longer than 3 hops. An agent the owner adds from the Market gets no line on its own: the team screen suggests the main agent's line to it from `team.json`.
 
 ## What lives where
 
