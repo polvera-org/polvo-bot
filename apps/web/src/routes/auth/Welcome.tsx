@@ -325,7 +325,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
     case "hello":
       title = [
         { text: "Hi, I'm Polvo!", mark: "Polvo!" },
-        { text: "Let's get you set up.", quiet: true },
+        { text: "Let's set up your main agent.", quiet: true },
       ];
       lead_ = <p>Your own team of AI agents, running on this computer.</p>;
       primary = "Let's start";
@@ -375,7 +375,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
     case "lead":
       title = [{ text: "Meet your main agent." }];
-      lead_ = <p>The one you'll talk to. Change it any time.</p>;
+      lead_ = <p>The agent you'll talk to, apart from Polvo. Rename it any time.</p>;
       body = (
         <>
           {/* How it will show up in a chat: its face, its name, one line in its voice. */}
@@ -667,8 +667,8 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   /* ---- the host: who it is, and what it does on this step ---- */
 
-  // Polvo greets. From the main-agent step on, the host is that agent, under the name and in the
-  // look the owner gives it: one character all the way, never a mascot with a stand-in beside it.
+  // Polvo greets and hosts. From the main-agent step on, the one on stage is that agent, under the
+  // name and in the look the owner gives it: never Polvo with a stand-in beside it.
   const made = lead !== null && index >= steps.indexOf("lead");
   const hostName = made ? leadName || "Your main agent" : "Polvo";
   const who: HostWho =
