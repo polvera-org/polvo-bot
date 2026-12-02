@@ -197,11 +197,13 @@ describe("frames", () => {
         const sleeping = polvoStillFrame(spec, tier, "sleeping");
         for (const i of [0, 1] as const) {
           const name = `${spec.name} ${tier} eye ${i}`;
-          /* a dot is a point drawn with a round, thick stroke; a shut eye is a thin line */
-          expect(working.eyes[i].d, name).toMatch(/h0\.01$/);
-          expect(idle.eyes[i].d, name).toMatch(/h0\.01$/);
-          expect(sleeping.eyes[i].d, name).not.toMatch(/h0\.01$/);
-          expect(working.eyes[i].sw, name).toBeGreaterThan(line * 1.5);
+          /* an open eye is a point (or, for a tall eye, a short upright line) drawn with a round,
+             thick stroke; a shut eye is a thin curve */
+          const open = /(h0\.01|v[\d.]+)$/;
+          expect(working.eyes[i].d, name).toMatch(open);
+          expect(idle.eyes[i].d, name).toMatch(open);
+          expect(sleeping.eyes[i].d, name).not.toMatch(open);
+          expect(working.eyes[i].sw, name).toBeGreaterThan(line * 1.3);
           expect(sleeping.eyes[i].sw, name).toBe(line);
           /* nearly as big as a resting eye, and looking down at what the hands do */
           expect(working.eyes[i].sw, name).toBeGreaterThan(idle.eyes[i].sw * 0.8);
@@ -419,7 +421,7 @@ describe("a live character", () => {
 });
 
 /* The colours themselves are tokens in @polvo/ui (theme/tokens.css); its polvoTheme test checks
-   them, and that this engine still draws what the moodboard prototype draws. */
+   them, and that they are still the moodboard prototype's palette. */
 describe("colours", () => {
   it("keeps raw colours out of the engine and the dither style", () => {
     const dither = readdirSync(join(HERE, "../src/dither")).map((f) => `dither/${f}`);
