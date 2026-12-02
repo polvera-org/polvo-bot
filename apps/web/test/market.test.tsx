@@ -33,7 +33,7 @@ describe("marketplace", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Everything here is free and ships with polvo/)).toBeInTheDocument();
     const first = await screen.findByRole("region", { name: "Good first teammates" });
-    for (const n of ["Noor", "Bram", "Wren", "Scout"])
+    for (const n of ["Iza", "Ayan", "Vero", "Mila"])
       expect(within(first).getByText(n)).toBeInTheDocument();
     const groups = screen.getByRole("radiogroup", { name: "What to look at" });
     expect(within(groups).getByRole("radio", { name: /Agents 11/ })).toBeChecked();
@@ -71,34 +71,36 @@ describe("marketplace", () => {
   it("adds one with a tap, shows the moment, and Undo takes it back", async () => {
     const user = userEvent.setup();
     const { server } = renderApp("/market", polvera);
-    await user.click(await screen.findByRole("button", { name: "Add Bram" }));
+    await user.click(await screen.findByRole("button", { name: "Add Ayan" }));
     const moment = await screen.findByRole("status", { name: "Added" });
-    expect(moment).toHaveTextContent("Bram joins your team.");
-    expect(within(moment).getByRole("button", { name: "Say hello to Bram" })).toBeInTheDocument();
-    expect(await agentNames(server)).toContain("Bram");
+    expect(moment).toHaveTextContent("Ayan joins your team.");
+    expect(within(moment).getByRole("button", { name: "Say hello to Ayan" })).toBeInTheDocument();
+    expect(await agentNames(server)).toContain("Ayan");
     // the row now says Added instead of offering Add
-    const row = screen.getByText("Bram", { selector: "a" }).closest(".mk-row") as HTMLElement;
+    const row = screen.getByText("Ayan", { selector: "a" }).closest(".mk-row") as HTMLElement;
     expect(within(row).getByText("Added")).toBeInTheDocument();
     await user.click(within(moment).getByRole("button", { name: "Undo" }));
-    await waitFor(async () => expect(await agentNames(server)).not.toContain("Bram"));
-    expect(await screen.findByRole("button", { name: "Add Bram" })).toBeInTheDocument();
+    await waitFor(async () => expect(await agentNames(server)).not.toContain("Ayan"));
+    expect(await screen.findByRole("button", { name: "Add Ayan" })).toBeInTheDocument();
   });
 
   it("adds several first teammates and offers who may hand work to whom, unticked", async () => {
     const user = userEvent.setup();
     const { server } = renderApp("/market", polvera);
+    // The catalog's team is hub and spoke: its lines start at the main agent, so add it first.
+    await call(server, "POST", "/market/core%2Flead/install");
     const first = await screen.findByRole("region", { name: "Good first teammates" });
     expect(within(first).queryByRole("checkbox", { name: /hand work to each other/ })).toBeNull();
     expect(within(first).getByRole("button", { name: "Pick who to add" })).toBeDisabled();
-    await user.click(within(first).getByRole("checkbox", { name: /Noor/ }));
-    await user.click(within(first).getByRole("checkbox", { name: /Scout/ }));
+    await user.click(within(first).getByRole("checkbox", { name: /Iza/ }));
+    await user.click(within(first).getByRole("checkbox", { name: /Mila/ }));
     const team = within(first).getByRole("checkbox", { name: /hand work to each other/ });
     expect(team).not.toBeChecked();
-    expect(first).toHaveTextContent("Noor can hand work to Scout.");
+    expect(first).toHaveTextContent("Ori can hand work to Iza and Mila.");
     await user.click(team);
     await user.click(within(first).getByRole("button", { name: "Add 2 teammates" }));
     const moment = await screen.findByRole("status", { name: "Added" });
-    expect(moment).toHaveTextContent("Noor and Scout join your team.");
+    expect(moment).toHaveTextContent("Iza and Mila join your team.");
     expect(moment).toHaveTextContent("They can hand work to each other now.");
     const agents = (await call<{ items: { id: string; name: string }[] }>(server, "GET", "/agents"))
       .items;
@@ -110,17 +112,16 @@ describe("marketplace", () => {
         "/team/edges",
       )
     ).items;
-    expect(edges.some((e) => e.fromAgentId === id("Noor") && e.toAgentId === id("Scout"))).toBe(
-      true,
-    );
+    expect(edges.some((e) => e.fromAgentId === id("Ori") && e.toAgentId === id("Mila"))).toBe(true);
   });
 
   it("does not make team lines when the box stays unticked", async () => {
     const user = userEvent.setup();
     const { server } = renderApp("/market", polvera);
+    await call(server, "POST", "/market/core%2Flead/install");
     const first = await screen.findByRole("region", { name: "Good first teammates" });
-    await user.click(within(first).getByRole("checkbox", { name: /Noor/ }));
-    await user.click(within(first).getByRole("checkbox", { name: /Scout/ }));
+    await user.click(within(first).getByRole("checkbox", { name: /Iza/ }));
+    await user.click(within(first).getByRole("checkbox", { name: /Mila/ }));
     const before = (await call<{ items: unknown[] }>(server, "GET", "/team/edges")).items.length;
     await user.click(within(first).getByRole("button", { name: "Add 2 teammates" }));
     await screen.findByRole("status", { name: "Added" });
@@ -163,9 +164,9 @@ describe("marketplace", () => {
     await user.click(screen.getByRole("button", { name: "Everything added" }));
     expect(await screen.findByText(/You have everything on this shelf/)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Good first teammates" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Scout has a newer version" }));
+    await user.click(screen.getByRole("button", { name: "Mila has a newer version" }));
     const updates = await screen.findByRole("region", { name: "A newer version is available" });
-    expect(within(updates).getByText("Scout")).toBeInTheDocument();
+    expect(within(updates).getByText("Mila")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Nothing added yet" }));
     expect(await screen.findByRole("region", { name: "Good first teammates" })).toBeInTheDocument();
   });
@@ -181,16 +182,16 @@ describe("the marketplace in direction A", () => {
     const shelf = await screen.findByRole("region", { name: "Ready-made agents" });
     const rowOf = (name: string) =>
       within(shelf).getByText(name, { selector: "a" }).closest(".mk-row");
-    expect(face(rowOf("Bram"))).toHaveAttribute("data-color", "moss");
+    expect(face(rowOf("Ayan"))).toHaveAttribute("data-color", "moss");
     expect(face(rowOf("Noor"))).toHaveAttribute("data-color", "coral");
     const first = screen.getByRole("region", { name: "Good first teammates" });
-    const noor = within(first).getByRole("checkbox", { name: /Noor/ });
-    const noorFace = () => face(noor.closest(".mk-pick"));
-    expect(noorFace()).toHaveAttribute("data-color", "coral");
-    expect(noorFace()).toHaveAttribute("data-expression", "idle");
+    const iza = within(first).getByRole("checkbox", { name: /Iza/ });
+    const izaFace = () => face(iza.closest(".mk-pick"));
+    expect(izaFace()).toHaveAttribute("data-color", "leaf");
+    expect(izaFace()).toHaveAttribute("data-expression", "idle");
     // the one you pick looks pleased
-    await user.click(noor);
-    expect(noorFace()).toHaveAttribute("data-expression", "happy");
+    await user.click(iza);
+    expect(izaFace()).toHaveAttribute("data-expression", "happy");
     await user.click(screen.getByRole("radio", { name: /Skills/ }));
     const skills = await screen.findByRole("region", { name: "Ready-made skills" });
     const skill = within(skills).getByText("Define done", { selector: "a" }).closest(".mk-row");
@@ -201,12 +202,12 @@ describe("the marketplace in direction A", () => {
   it("welcomes a new teammate with a smile, and saying hello is the sky button", async () => {
     const user = userEvent.setup();
     renderApp("/market", polvera);
-    await user.click(await screen.findByRole("button", { name: "Add Bram" }));
+    await user.click(await screen.findByRole("button", { name: "Add Ayan" }));
     const moment = await screen.findByRole("status", { name: "Added" });
-    const bram = within(moment).getByRole("img", { name: "Bram" });
+    const bram = within(moment).getByRole("img", { name: "Ayan" });
     expect(bram).toHaveAttribute("data-color", "moss");
     expect(bram).toHaveAttribute("data-expression", "happy");
-    expect(within(moment).getByRole("button", { name: "Say hello to Bram" })).toHaveClass(
+    expect(within(moment).getByRole("button", { name: "Say hello to Ayan" })).toHaveClass(
       "polvo-button--sky",
     );
   });
@@ -239,7 +240,7 @@ describe("the marketplace in direction A", () => {
     const user = userEvent.setup();
     const { server } = renderApp("/market/core/juno", polvera);
     await call(server, "POST", "/market/demo", { scenario: "some" });
-    await user.click(await screen.findByRole("button", { name: /Take Juno out of polvera/ }));
+    await user.click(await screen.findByRole("button", { name: /Take Iza out of polvera/ }));
     const dialog = await screen.findByRole("dialog");
     expect(face(dialog)).toBeNull();
     expect(dialog.querySelector(".polvo-character")).toBeNull();
@@ -250,12 +251,12 @@ describe("a listing", () => {
   it("promises exactly what adding puts in the space, then one button", async () => {
     const user = userEvent.setup();
     const { server } = renderApp("/market/core/bram", polvera);
-    expect(await screen.findByRole("heading", { level: 1, name: "Bram" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Ayan" })).toBeInTheDocument();
     const promise = await screen.findByRole("region", { name: "What adding it does" });
     expect(
       within(promise).getByRole("heading", { name: "Adding this puts the following in polvera" }),
     ).toBeInTheDocument();
-    for (const n of ["Bram", "Make a code change", "Keep memory tidy"])
+    for (const n of ["Ayan", "Make a code change", "Keep memory tidy"])
       expect(within(promise).getByText(n)).toBeInTheDocument();
     expect(promise).toHaveTextContent("This agent, and 2 skills.");
     expect(within(promise).getAllByText("New")).toHaveLength(3);
@@ -265,21 +266,21 @@ describe("a listing", () => {
       screen.getByText(/Suggested limits: .*3[.,]00.* for one task and .*25[.,]00.* a week/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Hi Bram\. Tell me in a few lines what you can build or fix/),
+      screen.getByText(/Hi Ayan\. Tell me in a few lines what you can build or fix/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/You are Bram, the builder/)).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Read Bram's instructions" }));
-    expect(await screen.findByText(/You are Bram, the builder/)).toBeInTheDocument();
+    expect(screen.queryByText(/You are Ayan, the builder/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Read Ayan's instructions" }));
+    expect(await screen.findByText(/You are Ayan, the builder/)).toBeInTheDocument();
     // nothing is added until the button
-    expect(await agentNames(server)).not.toContain("Bram");
-    await user.click(screen.getByRole("button", { name: "Add Bram to polvera" }));
+    expect(await agentNames(server)).not.toContain("Ayan");
+    await user.click(screen.getByRole("button", { name: "Add Ayan to polvera" }));
     const moment = await screen.findByRole("status", { name: "Added" });
-    expect(moment).toHaveTextContent("Bram joins your team.");
+    expect(moment).toHaveTextContent("Ayan joins your team.");
     expect(moment).toHaveTextContent("2 skills came along");
-    expect(await agentNames(server)).toContain("Bram");
+    expect(await agentNames(server)).toContain("Ayan");
     // now it says it is in the space, and the button is gone
     expect(await screen.findByRole("region", { name: "In polvera" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Add Bram/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Add Ayan/ })).toBeNull();
   });
 
   it("says which of the extras you already have", async () => {
@@ -288,8 +289,8 @@ describe("a listing", () => {
     await call(server, "POST", "/market/core%2Fjuno/install");
     const promise = await screen.findByRole("region", { name: "What adding it does" });
     expect(await within(promise).findByText("You already have it")).toBeInTheDocument();
-    expect(promise).toHaveTextContent("This agent, and 2 skills, one of which you already have.");
-    await user.click(screen.getByRole("button", { name: "Add Scout to polvera" }));
+    expect(promise).toHaveTextContent("This agent, and 3 skills, one of which you already have.");
+    await user.click(screen.getByRole("button", { name: "Add Mila to polvera" }));
     await screen.findByRole("status", { name: "Added" });
   });
 
@@ -317,7 +318,7 @@ describe("a listing", () => {
         .map((li) => li.textContent),
     ).toEqual([
       "Weekdays at 8Starts on a schedule",
-      "Ask your main agentAsks Polvo",
+      "Ask your main agentAsks Ori",
       "Post the summaryPosts it in this routine's thread",
     ]);
     const promise = screen.getByRole("region", { name: "What adding it does" });
@@ -385,17 +386,17 @@ describe("a listing", () => {
     const user = userEvent.setup();
     const { server, router } = renderApp("/market/core/juno", polvera);
     await call(server, "POST", "/market/demo", { scenario: "some" });
-    await user.click(await screen.findByRole("button", { name: /Take Juno out of polvera/ }));
+    await user.click(await screen.findByRole("button", { name: /Take Iza out of polvera/ }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("What goes");
-    expect(dialog).toHaveTextContent("Juno, and your conversation with it");
+    expect(dialog).toHaveTextContent("Iza, and your conversation with it");
     expect(dialog).toHaveTextContent("What stays");
     expect(dialog).toHaveTextContent("Its skills stay in Skills");
-    expect(await agentNames(server)).toContain("Juno");
+    expect(await agentNames(server)).toContain("Iza");
     await user.click(within(dialog).getByRole("button", { name: "Take out" }));
-    await waitFor(async () => expect(await agentNames(server)).not.toContain("Juno"));
+    await waitFor(async () => expect(await agentNames(server)).not.toContain("Iza"));
     expect(router.state.location.pathname).toBe("/market/core/juno");
-    expect(await screen.findByRole("button", { name: "Add Juno to polvera" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Add Iza to polvera" })).toBeInTheDocument();
   });
 
   it("says plainly when the link is not on the shelf", async () => {

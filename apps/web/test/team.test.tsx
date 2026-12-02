@@ -107,8 +107,11 @@ describe("team: the mock API", () => {
     const some = (await (await api(server, "/team/suggested")).json()) as {
       lines: { why: string }[];
     };
-    expect(some.lines).toHaveLength(6);
-    expect(some.lines[0]!.why).toBe("Juno asks Noor to pin down a vague request.");
+    // Hub and spoke: one line from the main agent to each of the other eight.
+    expect(some.lines).toHaveLength(8);
+    expect(some.lines[0]!.why).toBe(
+      "The main agent asks the architect for a design before a big job.",
+    );
   });
 });
 
@@ -233,11 +236,13 @@ describe("team: the screen", () => {
     await user.click(await screen.findByRole("button", { name: "See it" }));
     const sheet = await screen.findByRole("dialog", { name: "The suggested team" });
     expect(
-      within(sheet).getByText("Juno asks Scout to find facts before planning."),
+      within(sheet).getByText(
+        "The main agent asks the researcher to look something up or check a fact.",
+      ),
     ).toBeInTheDocument();
-    expect(within(sheet).getByText(/This adds 6 helpers/)).toBeInTheDocument();
+    expect(within(sheet).getByText(/This adds 8 helpers/)).toBeInTheDocument();
     await user.click(within(sheet).getByRole("button", { name: "Use the suggested team" }));
-    await waitFor(async () => expect(await lines(server)).toHaveLength(9));
+    await waitFor(async () => expect(await lines(server)).toHaveLength(11));
     expect(await screen.findByText("Your team now works the suggested way.")).toBeInTheDocument();
   });
 

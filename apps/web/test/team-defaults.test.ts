@@ -1,5 +1,5 @@
-// The default team under the main agent, on the mock: the starters picked at setup, and Wren and
-// Bram when the GitHub plugin adds them. The same rules as the API (`market.bundleDeps`,
+// The default team under the main agent, on the mock: the starters picked at setup, and Vero and
+// Ayan when the GitHub plugin adds them. The same rules as the API (`market.bundleDeps`,
 // `drawLeadLines`): only an agent the plugin added gets a line, once; a space with no main agent
 // gets none; what the owner drew or removed stays.
 import { GITHUB_NODE_TYPES, type StarterAgent } from "@polvo/shared";
@@ -65,50 +65,50 @@ async function githubOn(s: Server, space: string, reviewsPerDay = 7): Promise<No
 }
 
 describe("the main agent's team at setup", () => {
-  it("draws a line to Wren and Bram when both are picked", async () => {
+  it("draws a line to Vero and Ayan when both are picked", async () => {
     const { s, space } = await setUp(["core/bram", "core/wren"]);
-    expect(await lines(s, space)).toEqual(["Mara>Bram", "Mara>Wren"]);
+    expect(await lines(s, space)).toEqual(["Mara>Ayan", "Mara>Vero"]);
   });
 
   it("draws one line when one is picked, and none when the team is empty", async () => {
     const one = await setUp(["core/wren"]);
-    expect(await lines(one.s, one.space)).toEqual(["Mara>Wren"]);
+    expect(await lines(one.s, one.space)).toEqual(["Mara>Vero"]);
     const none = await setUp([]);
     expect((await agentsOf(none.s, none.space)).map((a) => a.name)).toEqual(["Mara"]);
     expect(await lines(none.s, none.space)).toEqual([]);
   });
 });
 
-describe("Wren and Bram added by the GitHub plugin", () => {
+describe("Vero and Ayan added by the GitHub plugin", () => {
   it("adds both under the main agent, once, and its automation asks them", async () => {
     const { s, space } = await setUp([]);
     const nodes = await githubOn(s, space);
     const agents = await agentsOf(s, space);
-    expect(agents.map((a) => a.name).sort()).toEqual(["Bram", "Mara", "Wren"]);
-    expect(await lines(s, space)).toEqual(["Mara>Bram", "Mara>Wren"]);
+    expect(agents.map((a) => a.name).sort()).toEqual(["Ayan", "Mara", "Vero"]);
+    expect(await lines(s, space)).toEqual(["Mara>Ayan", "Mara>Vero"]);
     const id = (name: string) => agents.find((a) => a.name === name)!.id;
-    expect(nodes.find((n) => n.type === GITHUB_NODE_TYPES.review)!.config.agentId).toBe(id("Wren"));
-    for (const n of nodes.filter((x) => x.type === GITHUB_NODE_TYPES.fix)) expect(n.config.agentId).toBe(id("Bram"));
+    expect(nodes.find((n) => n.type === GITHUB_NODE_TYPES.review)!.config.agentId).toBe(id("Vero"));
+    for (const n of nodes.filter((x) => x.type === GITHUB_NODE_TYPES.fix)) expect(n.config.agentId).toBe(id("Ayan"));
 
     // Rendered again: the same two agents, no second line.
     await githubOn(s, space, 9);
-    expect((await agentsOf(s, space)).map((a) => a.name).sort()).toEqual(["Bram", "Mara", "Wren"]);
-    expect(await lines(s, space)).toEqual(["Mara>Bram", "Mara>Wren"]);
+    expect((await agentsOf(s, space)).map((a) => a.name).sort()).toEqual(["Ayan", "Mara", "Vero"]);
+    expect(await lines(s, space)).toEqual(["Mara>Ayan", "Mara>Vero"]);
   });
 
-  it("reuses the Wren picked at setup, and leaves a line the owner removed alone", async () => {
+  it("reuses the Vero picked at setup, and leaves a line the owner removed alone", async () => {
     const { s, space } = await setUp(["core/wren"]);
-    const wren = (await agentsOf(s, space)).find((a) => a.name === "Wren")!.id;
-    // The owner takes Wren out from under the main agent before connecting GitHub.
+    const wren = (await agentsOf(s, space)).find((a) => a.name === "Vero")!.id;
+    // The owner takes Vero out from under the main agent before connecting GitHub.
     const line = (await edgesOf(s, space)).find((e) => e.toAgentId === wren)!;
     await call(s, space, "DELETE", `/team/edges/${line.id}`);
 
     const nodes = await githubOn(s, space);
     const agents = await agentsOf(s, space);
-    expect(agents.filter((a) => a.name === "Wren").map((a) => a.id)).toEqual([wren]);
+    expect(agents.filter((a) => a.name === "Vero").map((a) => a.id)).toEqual([wren]);
     expect(nodes.find((n) => n.type === GITHUB_NODE_TYPES.review)!.config.agentId).toBe(wren);
-    // Bram is new, so it joins; Wren was there already, so its line is not drawn again.
-    expect(await lines(s, space)).toEqual(["Mara>Bram"]);
+    // Ayan is new, so it joins; Vero was there already, so its line is not drawn again.
+    expect(await lines(s, space)).toEqual(["Mara>Ayan"]);
   });
 
   it("draws no line in a space with no main agent", async () => {
@@ -116,7 +116,7 @@ describe("Wren and Bram added by the GitHub plugin", () => {
     const before = await edgesOf(s, SPACE.polvera);
     await githubOn(s, SPACE.polvera);
     const names = (await agentsOf(s, SPACE.polvera)).map((a) => a.name);
-    expect(names).toEqual(expect.arrayContaining(["Wren", "Bram"]));
+    expect(names).toEqual(expect.arrayContaining(["Vero", "Ayan"]));
     expect(await edgesOf(s, SPACE.polvera)).toEqual(before);
   });
 });

@@ -66,9 +66,9 @@ export const DEFAULT_PERSONALITY = "warm";
 export const personalityById = (id: string): Personality =>
   PERSONALITIES.find((p) => p.id === id) ?? PERSONALITIES[0]!;
 
-/** Friendly names to suggest. None is a ready-made agent's name. */
+/** Friendly names to suggest: Ori first (the catalog's main agent), then names no ready-made agent has. */
 export const NAME_IDEAS = [
-  "Polvo",
+  "Ori",
   "Mara",
   "Theo",
   "Iris",
