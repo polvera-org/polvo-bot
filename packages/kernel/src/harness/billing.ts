@@ -7,7 +7,7 @@ export const BILLING_KEY = "billing";
 export const SUBSCRIPTION_MAX_TURNS_KEY = "subscriptionMaxTurns";
 export const SUBSCRIPTION_TIMEOUT_MIN_KEY = "subscriptionTimeoutMin";
 
-/** 80, the engine's own default. */
+/** 320, the engine's own default. */
 export const DEFAULT_SUBSCRIPTION_MAX_TURNS = DEFAULT_RUN_LIMITS.maxTurns;
 /** 120, the engine's own default. */
 export const DEFAULT_SUBSCRIPTION_TIMEOUT_MIN = DEFAULT_RUN_LIMITS.timeoutMs / 60_000;

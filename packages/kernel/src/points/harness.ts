@@ -176,7 +176,7 @@ export interface RunLimits {
 export const DEFAULT_RUN_LIMITS: Omit<RunLimits, "maxCostMicrousd"> = {
   timeoutMs: 2 * 60 * 60_000,
   idleTimeoutMs: 5 * 60_000,
-  maxTurns: 80,
+  maxTurns: 320,
   killGraceMs: 10_000,
 };
 

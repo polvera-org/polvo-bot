@@ -62,7 +62,7 @@ const billingFields = (help: string, byDefault: "metered" | "subscription"): Plu
     kind: "number",
     label: "Subscription: most turns per run",
     help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
-    default: 80,
+    default: 320,
   },
   {
     key: "subscriptionTimeoutMin",
@@ -176,7 +176,7 @@ export const pluginManifests: PluginManifest[] = [
           kind: "number",
           label: "Subscription: most turns per run",
           help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
-          default: 80,
+          default: 320,
         },
         {
           key: "subscriptionTimeoutMin",
@@ -264,7 +264,7 @@ export const pluginManifests: PluginManifest[] = [
           kind: "number",
           label: "Subscription: most turns per run",
           help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
-          default: 80,
+          default: 320,
         },
         {
           key: "subscriptionTimeoutMin",

@@ -229,7 +229,7 @@ describeRefusal(refusal, timezone, { estimated? }) -> "The space's weekly budget
     · about $X API-equivalent". Paid tools and metered helpers still count, and the dollar meter
     still caps them.
   - Turns and time stop the run instead: the plugin's "Subscription: most turns per run" (default
-    80) and "Subscription: longest run, in minutes" (default 120). The engine's own limits stay the
+    320) and "Subscription: longest run, in minutes" (default 120). The engine's own limits stay the
     ceiling: the lower one applies (`runLimitsFor`). The run ends `capped` or `timed_out`.
   - `planRun` never refuses it for a used-up week (the week is counted in dollars, and this run
     adds none). A pay-per-use run in the same space still is refused. There is no weekly turn cap.

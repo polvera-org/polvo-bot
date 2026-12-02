@@ -25,7 +25,8 @@ describe("harness billing settings", () => {
       "subscriptionMaxTurns",
       "subscriptionTimeoutMin",
     ]);
-    expect(DEFAULT_SUBSCRIPTION_MAX_TURNS).toBe(80);
+    expect(DEFAULT_SUBSCRIPTION_MAX_TURNS).toBe(320);
+    expect(DEFAULT_RUN_LIMITS.maxTurns).toBe(320);
     expect(DEFAULT_SUBSCRIPTION_TIMEOUT_MIN).toBe(120);
     expect(DEFAULT_RUN_LIMITS.timeoutMs).toBe(2 * 60 * 60_000);
   });
@@ -56,7 +57,7 @@ describe("harness billing settings", () => {
   it("turn subscription limits into turns and milliseconds, defaults for bad values", () => {
     expect(billingFromSettings({ billing: "subscription" })).toEqual({
       mode: "subscription",
-      maxTurns: 80,
+      maxTurns: 320,
       timeoutMs: 2 * 60 * 60_000,
     });
     expect(
@@ -72,7 +73,7 @@ describe("harness billing settings", () => {
         subscriptionMaxTurns: 0,
         subscriptionTimeoutMin: "x",
       }),
-    ).toEqual({ mode: "subscription", maxTurns: 80, timeoutMs: 2 * 60 * 60_000 });
+    ).toEqual({ mode: "subscription", maxTurns: 320, timeoutMs: 2 * 60 * 60_000 });
   });
 
   it("checkHarness refuses an unknown billing mode", () => {
