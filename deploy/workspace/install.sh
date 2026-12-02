@@ -655,7 +655,19 @@ hint_for_docker() {
   esac
 }
 
+# docker_denied: on Linux, the engine's socket refused this user (permission denied): Docker runs,
+# and starting it would not help. Sets STOPPED_HINT to what would.
+docker_denied() {
+  local err
+  [ "$OS" = linux ] || return 1
+  err=$(rt info --format '{{.ServerVersion}}' 2>&1 >/dev/null || true)
+  case $err in *"permission denied"*) ;; *) return 1 ;; esac
+  STOPPED_HINT="Docker runs, but this user cannot reach it (permission denied on its socket): you are not in the docker group, or joined it after logging in. Either add yourself: sudo usermod -aG docker \"\$USER\", then log out and in again (the docker group is root-equivalent: your call); or use rootless Docker; or install polvo as this server's service, as root: sudo bash install.sh"
+  return 0
+}
+
 # Tries the docker CLI at the user's own current endpoint (DOCKER_HOST, else the current context).
+# 0: it answers; 1: no docker; 2: installed, not running; 3: running, but this user may not use it.
 try_docker() {
   have docker || return 1
   RT_CLI=docker
@@ -669,6 +681,7 @@ try_docker() {
     RT_CONTEXT=$(docker context show 2>/dev/null || true)
   fi
   if ! probe_server; then
+    docker_denied && return 3
     STOPPED_HINT=$(hint_for_docker "$RT_CONTEXT")
     return 2
   fi
@@ -741,12 +754,13 @@ try_recorded() {
       probe_server && return 0
       ;;
   esac
+  docker_denied && return 3
   STOPPED_HINT=$(hint_for_docker "$RT_CONTEXT")
   return 2
 }
 
 detect_runtime() {
-  local rc stopped=0 hint="" waited=0
+  local rc stopped=0 hint="" waited=0 denied=""
   CUR_STEP=runtime
   step runtime start "Looking for a container runtime (Docker or Podman)"
   while :; do
@@ -760,6 +774,7 @@ detect_runtime() {
       stopped=1
       hint=$STOPPED_HINT
     }
+    [ "$rc" -ne 3 ] || denied=$STOPPED_HINT
     if [ "$rc" -eq 1 ]; then
       RT_OWNED=""
       rc=0
@@ -772,6 +787,7 @@ detect_runtime() {
         stopped=1
         hint=$STOPPED_HINT
       }
+      [ "$rc" -ne 3 ] || denied=$STOPPED_HINT
       rc=0
       try_podman || rc=$?
       if [ "$rc" -eq 0 ]; then
@@ -783,6 +799,8 @@ detect_runtime() {
         [ -n "$hint" ] || hint=$STOPPED_HINT
       fi
     fi
+    # Running, but refused to this user: no wait can fix that.
+    [ -z "$denied" ] || fail "$denied" 3
     [ "$stopped" -eq 1 ] || return 1
     # Installed but not running: say how to start it, and wait only when asked to.
     if [ "$waited" -eq 0 ]; then

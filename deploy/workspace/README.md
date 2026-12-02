@@ -960,7 +960,9 @@ pull" until it is.
    or a standalone `docker-compose`; `podman-compose` is refused). OrbStack, Rancher, Podman, Lima,
    snap Docker and rootless runtimes get a warning; rootless on Linux also needs 62100 ids in
    `/etc/subuid`. Installed but not running: it says how to start it and stops (exit 3), or waits
-   when you say so (`--wait-runtime`). It never starts or stops a runtime it did not install.
+   when you say so (`--wait-runtime`). Running, but its socket refuses you (Linux, not in the
+   `docker` group): it says that and how to get access, and stops (exit 3) without waiting. It
+   never starts or stops a runtime it did not install.
 3. **No runtime at all.** It explains the choices and installs one only after your yes, typed at
    the prompt or given as `--install-runtime=<choice>`; `--yes` alone never installs a runtime.
    - macOS, `colima`: `brew install colima docker docker-compose`, then

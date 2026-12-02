@@ -49,7 +49,7 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const ENGINE = String.raw`#!/bin/bash
 # docker and podman. $S/mode: running | stopped | colima | podman | engine (Docker Engine on a
-# Linux server, #73)
+# Linux server, #73) | denied (Docker Engine runs, but this user is not in the docker group)
 me=$(basename "$0")
 S=$STUB_STATE
 printf '%s %s\n' "$me" "$*" >>"$S/log"
@@ -58,7 +58,7 @@ mode=$(cat "$S/mode" 2>/dev/null || echo running)
 reachable() {
   case $mode in
     running | engine) return 0 ;;
-    stopped) return 1 ;;
+    stopped | denied) return 1 ;;
     colima) [ -f "$S/colima-up" ] && [ "${"${DOCKER_HOST-}"}" = "unix://$HOME/.colima/polvo/docker.sock" ] ;;
     podman) [ "${"${DOCKER_HOST-}${CONTAINER_HOST-}"}" != "" ] && [ -f "$S/podman-up" ] ;;
   esac
@@ -81,6 +81,10 @@ case $1 in
     exit 0 ;;
   machine) if [ -f "$S/podman-up" ]; then echo "running|$S/podman.sock"; else echo "stopped|$S/podman.sock"; fi; exit 0 ;;
   info)
+    if [ "$mode" = denied ]; then
+      echo 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get "http://%2Fvar%2Frun%2Fdocker.sock/v1.47/info": dial unix /var/run/docker.sock: connect: permission denied' >&2
+      exit 1
+    fi
     reachable || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
     case "$*" in *DockerRootDir*) echo /var/lib/docker; exit 0 ;; esac
     case $mode in
@@ -581,6 +585,18 @@ test("runtime present but stopped: says how to start it, changes nothing, exits 
   const r = run(w, ["--yes", "--no-open"]);
   assert.equal(r.code, 3, r.all);
   assert.match(r.all, /Docker Desktop is installed but not running: open it/);
+  assert.ok(!existsSync(w.dir));
+  assert.doesNotMatch(log(w), MUTATING);
+});
+
+test("Linux, Docker runs but this user may not reach it: says so, not that it is stopped; changes nothing, exits 3", () => {
+  const w = world({ os: "Linux", mode: "denied" });
+  const r = run(w, ["--yes", "--no-open", "--wait-runtime=3"], { extraEnv: { DOCKER_CONTEXT: "default" } });
+  assert.equal(r.code, 3, r.all);
+  assert.match(r.all, /Docker runs, but this user cannot reach it \(permission denied on its socket\): you are not in the docker group/);
+  assert.match(r.all, /sudo usermod -aG docker "\$USER", then log out and in again/);
+  // Waiting cannot help: no wait, no "not running", no "start docker".
+  assert.doesNotMatch(r.all, /not running|did not start in time|systemctl start docker/);
   assert.ok(!existsSync(w.dir));
   assert.doesNotMatch(log(w), MUTATING);
 });
