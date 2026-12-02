@@ -1061,7 +1061,7 @@ test("upgrade with a new Sandcrab pin installs that archive; rollback never down
   assert.doesNotMatch(log(w), /^curl /m);
 });
 
-test("upgrade: a re-pin that fails finishes the upgrade on users and says why; rollback re-pins and goes back to the sandbox", () => {
+test("upgrade: a re-pin that fails finishes the upgrade on users and says why; a rollback keeps users, and sandbox on turns it on again", () => {
   const w = sandboxed();
   release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
   writeFileSync(path.join(w.state, "template-pull-fail"), "");
@@ -1076,9 +1076,53 @@ test("upgrade: a re-pin that fails finishes the upgrade on users and says why; r
   r = polvo(w, ["rollback"]);
   assert.equal(r.code, 0, r.all);
   assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  assert.equal(env(w).POLVO_ISOLATION, "users");
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
+  r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
   assert.equal(env(w).POLVO_ISOLATION, "sandcrab");
   assert.equal(tplValue(w, "image"), `${IMAGE}@${D1}`);
   assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
+});
+
+test("rollback keeps the isolation of now: a sandbox turned on after the upgrade stays on, its old template pinned again", () => {
+  const w = world();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
+  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(readFileSync(path.join(w.dir, "rollback/.env"), "utf8").match(/^POLVO_ISOLATION=(.*)$/m)[1], "users");
+  r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(tplValue(w, "image"), `${IMAGE}@${D2}`);
+  clearLog(w);
+  r = polvo(w, ["rollback"]);
+  assert.equal(r.code, 0, r.all);
+  const e = env(w);
+  assert.equal(e.POLVO_VERSION, "0.2.0");
+  assert.equal(e.POLVO_ISOLATION, "sandcrab");
+  assert.equal(tplValue(w, "image"), `${IMAGE}@${D1}`);
+  assert.match(log(w), /template pin polvo/);
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
+  assert.doesNotMatch(r.all, /could not be re-pinned/);
+});
+
+test("rollback keeps the isolation of now: a sandbox turned off after the upgrade stays off, and nothing is pinned", () => {
+  const w = sandboxed();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
+  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  r = polvo(w, ["sandbox", "off"]);
+  assert.equal(r.code, 0, r.all);
+  clearLog(w);
+  r = polvo(w, ["rollback"]);
+  assert.equal(r.code, 0, r.all);
+  const e = env(w);
+  assert.equal(e.POLVO_VERSION, "0.2.0");
+  assert.equal(e.POLVO_ISOLATION, "users");
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
+  assert.doesNotMatch(log(w), /template pin|^systemctl /m);
+  // The template on the host is still the one the upgrade pinned: nothing touched it.
+  assert.equal(tplValue(w, "image"), `${IMAGE}@${D2}`);
 });
 
 test("upgrade: when the new version fails its checks, the automatic rollback pins the old template again", () => {

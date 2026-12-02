@@ -17,8 +17,9 @@
 #                                  interrupted. No backup, no upgrade, unless --no-backup. With
 #                                  no version: the newest published release. With the sandbox
 #                                  on, the release's Sandcrab and template are pinned first
-#   polvo rollback                 back to the version before the last upgrade, then verify
-#                                  (with the sandbox on, its template is pinned again)
+#   polvo rollback                 back to the version before the last upgrade, then verify;
+#                                  the isolation of now is kept (with the sandbox on, that
+#                                  version's template is pinned again)
 #   polvo backup [file] [--include-secrets]
 #   polvo restore <file> [--force] [--yes]
 #   polvo sandbox check|on|off|repin|status
@@ -568,6 +569,11 @@ for f in $SANDCRAB_ASSETS; do SNAPSHOT_FILES="$SNAPSHOT_FILES sandcrab/$f"; done
 # Keys of .env that say what is installed on the host, not what this release is: a restored
 # snapshot keeps them as they are now (the Sandcrab binary is never rolled back).
 HOST_KEYS="POLVO_SANDCRAB_VERSION POLVO_SANDCRAB_SHA256 POLVO_SANDCRAB_OWNED POLVO_SANDBOX_IMAGE POLVO_SANDBOX_DIGEST POLVO_PREVIOUS_SANDBOX_DIGEST"
+# Kept too by polvo rollback, which keeps polvo.env: the isolation (a sandbox turned on or off
+# since the upgrade stays so; the rollback re-pins for it), and the run limit polvo last set in
+# polvo.env. An upgrade that fails or is interrupted puts back the snapshot's, minutes old, with
+# its polvo.env: the state from before that upgrade.
+ROLLBACK_KEYS="POLVO_ISOLATION POLVO_MAX_RUNS_AUTO"
 
 take_snapshot() {
   local f
@@ -580,18 +586,20 @@ take_snapshot() {
   mv "$DIR/rollback.new" "$DIR/rollback"
 }
 
-# restore_snapshot [keep-secrets]: puts the snapshot's files back, each by rename, so a script that
-# is running keeps its own copy. keep-secrets (polvo rollback, maybe long after the upgrade) leaves
-# polvo.env as it is now: a restore since may have put other keys in it. HOST_KEYS stay as they are.
+# restore_snapshot [rollback]: puts the snapshot's files back, each by rename, so a script that is
+# running keeps its own copy. rollback (polvo rollback, maybe long after the upgrade) leaves
+# polvo.env as it is now (a restore since may have put other keys in it), and ROLLBACK_KEYS with
+# it. HOST_KEYS stay as they are.
 restore_snapshot() {
-  local f k v host=""
+  local f k v host="" keys=$HOST_KEYS
   [ -f "$DIR/rollback/.env" ] || die "nothing to roll back to ($DIR/rollback is empty)"
-  for k in $HOST_KEYS; do
+  [ "${1:-}" != rollback ] || keys="$HOST_KEYS $ROLLBACK_KEYS"
+  for k in $keys; do
     v=$(kv_get "$ENV_FILE" "$k")
     [ -z "$v" ] || host="$host $k=$v"
   done
   for f in $SNAPSHOT_FILES; do
-    [ "$f:${1:-}" != polvo.env:keep-secrets ] || continue
+    [ "$f:${1:-}" != polvo.env:rollback ] || continue
     [ -f "$DIR/rollback/$f" ] || continue
     mkdir -p "$(dirname "$DIR/$f")"
     cp -p "$DIR/rollback/$f" "$DIR/$f.rollback.$$"
@@ -783,8 +791,8 @@ cmd_rollback() {
   ensure_runtime
   require_own
   take_lock
-  say "rolling back $VERSION -> $to (migrations are not undone; polvo.env is kept as it is)"
-  restore_snapshot keep-secrets
+  say "rolling back $VERSION -> $to (migrations are not undone; polvo.env and the isolation are kept as they are)"
+  restore_snapshot rollback
   load_cfg
   cmd_pull
   sb_before_start
