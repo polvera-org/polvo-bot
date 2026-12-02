@@ -77,10 +77,24 @@ describe("the polvo style's looks", () => {
 
     const chosen = polvoSpecOfLook({
       ...base,
-      data: { ...base.data, color: "moss", head: "bell" },
+      data: { ...base.data, color: "moss", accessory: "cap" },
     });
-    expect(chosen).toMatchObject({ color: "moss", head: "bell" });
+    expect(chosen).toMatchObject({ color: "moss", accessory: "cap", head: "blob" });
     expect(polvoSpecOfLook({ style: "polvo", version: 1, data: {} })).toEqual(polvoSpecForSeed(""));
+  });
+
+  it("draws a look stored with an old head as a blob, its other fields kept, the data untouched", () => {
+    for (const head of ["polvo", "round", "tall", "wide", "bulb", "bell"]) {
+      const base = polvoStyle.defaultLook("agent-3");
+      const stored: Look = { ...base, data: { ...base.data, head, color: "moss" } };
+      const before = JSON.stringify(stored);
+      const spec = polvoSpecOfLook(stored);
+      expect(spec, head).toMatchObject({ head: "blob", color: "moss" });
+      expect(JSON.stringify(stored), head).toBe(before);
+      expect(polvoStyle.avatar(stored, 48), head).toEqual(
+        polvoStyle.avatar({ ...stored, data: { ...stored.data, head: "blob" } }, 48),
+      );
+    }
   });
 
   it("writes a look of a spec that reads back as the same spec", () => {
