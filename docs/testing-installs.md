@@ -14,11 +14,12 @@ QEMU's user-mode network needs no bridge or firewall change on the host.
 
 - Linux on x86_64 with KVM (`/dev/kvm`, and your user in the `kvm` group). Ubuntu or Debian: the
   script reads the arm64 firmware from `/usr/share/AAVMF`.
+- A checkout of this repository: the commands below run `deploy/vm-lab/vm` from its root.
 - Enough room for the VMs: about 4 GB of memory and 30 GB of disk for each x86_64 VM that runs the
-  sandbox. The script holds all running VMs to a budget, 4 VMs, 12 GB and 8 vCPUs by default
-  (`POLVO_VMS_MAX_VMS`, `POLVO_VMS_MAX_MEM_MB`, `POLVO_VMS_MAX_CPUS`), so a shared host (a check
-  host, say) keeps room for its other work.
-- The packages:
+  sandbox, and about 1.9 GB for the three images. The script holds all running VMs to a budget
+  ([settings](#settings)), so a shared host (a check host, say) keeps room for its other work.
+- `curl`, `ssh` and OpenBSD netcat (`nc -U`, for a clean shutdown), which Ubuntu ships, and the
+  packages:
 
   ```sh
   sudo apt-get install -y --no-install-recommends \
@@ -26,16 +27,35 @@ QEMU's user-mode network needs no bridge or firewall change on the host.
   ```
 
   They add no service, bridge, firewall rule or group. `qemu-system-arm` and `qemu-efi-aarch64`
-  are only for arm64 VMs. A clean shutdown uses OpenBSD netcat (`nc -U`), Ubuntu's default `nc`.
+  are only for arm64 VMs.
 
 Everything the script makes is under `~/polvo-vms` (`POLVO_VMS_ROOT`): `images/` (the pristine
 images, read-only), `keys/` (one SSH key for all VMs; it never leaves the host) and `vms/<name>/`
 (the overlay, the cloud-init seed, the serial log).
 
+### Settings
+
+Each is an environment variable, read at every command; set it the same way for every command (in
+your shell profile, say).
+
+| Variable | Default | What |
+| --- | --- | --- |
+| `POLVO_VMS_ROOT` | `~/polvo-vms` | Where the images, the key and the VMs live |
+| `POLVO_VMS_MAX_VMS` | `4` | How many VMs may run at once |
+| `POLVO_VMS_MAX_MEM_MB` | `12288` | The memory of all running VMs together, in MB |
+| `POLVO_VMS_MAX_CPUS` | `8` | The vCPUs of all running VMs together |
+| `POLVO_VMS_SSH_PORT_BASE` | `2220` | The first host port for the VMs' SSH, on `127.0.0.1`; each new VM takes the next free one |
+| `POLVO_VMS_LOWPORT_QEMU` | `/usr/local/lib/polvo-vms/qemu-system-x86_64-lowports` | The QEMU copy used for host ports below 1024 ([A public HTTPS test](#a-public-https-test)) |
+| `POLVO_VMS_IMAGE_BASE_URL` | `https://cloud-images.ubuntu.com` | Where `vm images` downloads from (`<release>/current/` below it) |
+
+On a shared host where something else uses ports from 2220 up, move the base, for example
+`export POLVO_VMS_SSH_PORT_BASE=22200`. A VM keeps the port it was given when it was created.
+
 ## The commands
 
 ```sh
-deploy/vm-lab/vm images                                  # noble/amd64, jammy/amd64, noble/arm64, checked against SHA256SUMS
+deploy/vm-lab/vm images                                  # all three: noble/amd64, jammy/amd64, noble/arm64
+deploy/vm-lab/vm images noble/amd64                      # or only the ones named, as <release>/<arch>
 deploy/vm-lab/vm create t-noble noble amd64 4096 2 30    # name, release, arch, memory MB, vCPUs, disk GB
 deploy/vm-lab/vm start t-noble                           # waits for SSH
 deploy/vm-lab/vm ssh t-noble                             # as ubuntu, passwordless sudo
@@ -46,8 +66,14 @@ deploy/vm-lab/vm list                                    # state, ports, the bud
 ```
 
 Links named `vm-create`, `vm-start` and so on, next to the script or on your `PATH`, run the same
-commands. SSH is forwarded from `127.0.0.1:2220` upwards, one port a VM. The SSH host key changes
-on every reset, so the script keeps no `known_hosts`.
+commands. SSH is forwarded from `127.0.0.1:2220` upwards (`POLVO_VMS_SSH_PORT_BASE`), one port a
+VM. The SSH host key changes on every reset, so the script keeps no `known_hosts`.
+
+`vm images` checks each image against Ubuntu's `SHA256SUMS` and downloads it again only when it
+does not match, which happens when Ubuntu publishes a newer image. Each VM's disk is an overlay
+that reads its image at every boot, so `vm images` refuses to replace an image while a VM is built
+on it, and names those VMs: destroy them first, then create them again after. `vm create` refuses
+a disk smaller than the image's own virtual size.
 
 A VM can forward more ports, each bound to `127.0.0.1` unless an address is given:
 `18080:80` (host 127.0.0.1:18080 to guest 80), `0.0.0.0:443:443` (public), or a raw QEMU rule
