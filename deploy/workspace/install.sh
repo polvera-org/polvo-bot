@@ -1422,6 +1422,16 @@ check_stamped() {
   done
 }
 
+# gh_attests: gh is installed and has `gh attestation verify`. Its own help is the probe (the
+# exit code alone is not: a CLI may answer an unknown command's --help with its general help).
+gh_attests() {
+  local help
+  have gh || return 1
+  help=$(gh attestation verify --help 2>&1) || return 1
+  case $help in *"attestation verify"*) return 0 ;; esac
+  return 1
+}
+
 verify_release() {
   local stage=$1 f want sum anchored=0 out new_sums new_version
   if [ -n "$RELEASE_SUMS" ] && [ "$VERSION" = "$DEFAULT_VERSION" ]; then
@@ -1444,7 +1454,9 @@ verify_release() {
     sum=$(sha256_of "$stage/$f")
     [ -n "$want" ] && [ "$want" = "$sum" ] || fail "$f does not match the release's SHA256SUMS; nothing was installed"
   done
-  if have gh; then
+  # gh before 2.49 (Ubuntu 24.04's own package is 2.45) has no `attestation` command: that is a
+  # gh that cannot check, like no gh, not a signature that failed.
+  if gh_attests; then
     curl -fsSL --proto '=https' --tlsv1.2 -o "$stage/SHA256SUMS.sigstore.json" "$RELEASE_BASE_URL/v$VERSION/SHA256SUMS.sigstore.json" 2>/dev/null || rm -f "$stage/SHA256SUMS.sigstore.json"
     if [ -f "$stage/SHA256SUMS.sigstore.json" ] && out=$(gh attestation verify "$stage/SHA256SUMS" --repo "$RELEASE_REPO" \
       --bundle "$stage/SHA256SUMS.sigstore.json" --signer-workflow "$RELEASE_REPO/$RELEASE_WORKFLOW" \
@@ -1452,7 +1464,7 @@ verify_release() {
       step files ok "signature verified: SHA256SUMS was signed by $RELEASE_WORKFLOW on the tag v$VERSION of $RELEASE_REPO"
     else
       printf '%s\n' "${out:-the release has no SHA256SUMS.sigstore.json}" | sed 's/^/      /'
-      [ "$ALLOW_UNVERIFIED" -eq 1 ] || fail "the release's signature could not be verified with gh (above), so nothing was installed. If gh asks for a login: gh auth login, then run this again. To install with checksums only: --allow-unverified"
+      [ "$ALLOW_UNVERIFIED" -eq 1 ] || fail "the release's signature did not verify with gh (above), so nothing was installed: the release's files may have been changed after it was made, or gh could not reach GitHub to check. To install with checksums only: --allow-unverified"
       step files warn "--allow-unverified: the release's signature was NOT verified"
     fi
   else
@@ -1460,7 +1472,11 @@ verify_release() {
     out=""
     [ "$anchored" -ne 1 ] || out="the checksums built into this install.sh and "
     [ "$anchored" -ne 2 ] || out="the checksums built into the release's own install.sh and "
-    step files warn "NOT verified: the GitHub CLI (gh) is not installed, so the release's signature was not checked. The files match ${out}SHA256SUMS, which catches a broken download, not a changed release. To check the signature: install gh (https://cli.github.com) and run this again"
+    if have gh; then
+      step files warn "NOT verified: this gh ($(gh --version 2>/dev/null | awk 'NR == 1 { print $1, $2, $3 }')) has no attestation command (gh 2.49 or newer has), so the release's signature was not checked. The files match ${out}SHA256SUMS. To check the signature: upgrade gh (https://cli.github.com) and run this again"
+    else
+      step files warn "NOT verified: the GitHub CLI (gh) is not installed, so the release's signature was not checked. The files match ${out}SHA256SUMS, which catches a broken download, not a changed release. To check the signature: install gh (https://cli.github.com) and run this again"
+    fi
   fi
 }
 

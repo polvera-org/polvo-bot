@@ -937,9 +937,10 @@ From a release, the script fetches its files from `POLVO_RELEASE_BASE_URL` (defa
 3. with the GitHub CLI (`gh`) installed, the signature: `gh attestation verify SHA256SUMS
    --bundle SHA256SUMS.sigstore.json` must show it was made by `.github/workflows/image.yml` on
    the tag `v<version>`, on a GitHub-hosted runner. A failure stops the install
-   (`--allow-unverified` goes on with the checksums only). Without `gh` it says plainly that the
-   signature was **not** checked. Whether `gh` needs a login for a check with `--bundle` has not
-   been tried; if it asks, `gh auth login`.
+   (`--allow-unverified` goes on with the checksums only). Without `gh`, or with a `gh` older than
+   2.49 (no `attestation` command; Ubuntu 24.04's own package is 2.45), it says plainly that the
+   signature was **not** checked. The check with `--bundle` needs no `gh` login (tried with gh
+   2.83 in the rc.1 live QA).
 
 A release install with no image digest (neither built in, nor `--digest`, nor in `.env` for that
 version) is refused: a tag alone can be moved. `--allow-unpinned` installs by tag anyway.

@@ -17,7 +17,8 @@ release with this server install is published, it fails.
   refused.
 - **Tools:** `curl`, `openssl`, `tar`, `awk`, `sed`, `grep`, `mktemp` and `sha256sum`. Most
   distributions have them. The GitHub CLI (`gh`) is optional: with it the installer checks the
-  release's signature; without it, it says plainly that the signature was not checked.
+  release's signature; without it (or with a `gh` older than 2.49, which has no `gh attestation`)
+  it says plainly that the signature was not checked.
 - **Docker** (Docker Engine, rootful) with Compose v2 2.17 or newer. When Docker is missing, the
   installer offers to install it with Docker's own script and asks first.
 - **Disk:** at least 5 GB free on Docker's folder and on `/var/lib`; 20 GB or more is

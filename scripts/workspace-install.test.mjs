@@ -942,7 +942,15 @@ function rehash(dir) {
 function gh(w) {
   writeFileSync(
     path.join(w.bin, "gh"),
-    `#!/bin/bash\nprintf 'gh %s\\n' "$*" >>"$STUB_STATE/log"\nif [ -f "$STUB_STATE/gh-fail" ]; then echo "X verification failed: no matching attestation" >&2; exit 1; fi\necho "Verification succeeded!"\n`,
+    `#!/bin/bash\nprintf 'gh %s\\n' "$*" >>"$STUB_STATE/log"\nif [ "$*" = "attestation verify --help" ]; then echo "Usage:  gh attestation verify [<file-path>] [flags]"; exit 0; fi\nif [ -f "$STUB_STATE/gh-fail" ]; then echo "X verification failed: no matching attestation" >&2; exit 1; fi\necho "Verification succeeded!"\n`,
+    { mode: 0o755 },
+  );
+}
+/** gh before 2.49 (Ubuntu 24.04's packaged 2.45): no `attestation` command at all. */
+function oldGh(w) {
+  writeFileSync(
+    path.join(w.bin, "gh"),
+    `#!/bin/bash\nprintf 'gh %s\\n' "$*" >>"$STUB_STATE/log"\ncase $1 in\n  --version) echo "gh version 2.45.0 (2024-03-04)" ;;\n  attestation)\n    # gh-root-help: a CLI that answers an unknown command's --help with its general help, exit 0.\n    if [ -f "$STUB_STATE/gh-root-help" ]; then printf 'Work seamlessly with GitHub from the command line.\\n\\nUSAGE\\n  gh <command> <subcommand> [flags]\\n'; exit 0; fi\n    echo "unknown command \\"attestation\\" for \\"gh\\"" >&2; exit 1 ;;\nesac\n`,
     { mode: 0o755 },
   );
 }
@@ -1039,7 +1047,9 @@ test("M3: with gh, the signature is checked against image.yml on the tag; a fail
   r = run(w2, args, { cmd: path.join(rel2, "install.sh"), extraEnv: RELEASE_ENV });
   assert.equal(r.code, 1, r.all);
   assert.match(r.all, /no matching attestation/);
-  assert.match(r.all, /signature could not be verified/);
+  assert.match(r.all, /signature did not verify with gh \(above\), so nothing was installed/);
+  // gh verifies a bundle without a login: a hint to log in only misleads.
+  assert.doesNotMatch(r.all, /gh auth login/);
   assert.ok(!existsSync(path.join(w2.dir, "compose.yaml")));
   r = run(w2, [...args, "--allow-unverified"], {
     cmd: path.join(rel2, "install.sh"),
@@ -1047,6 +1057,32 @@ test("M3: with gh, the signature is checked against image.yml on the tag; a fail
   });
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /the release's signature was NOT verified/);
+});
+
+test("M3: a gh without `gh attestation` (older than 2.49) skips the signature with a note and installs on the stamped sums", async () => {
+  // It says "unknown command", or (a CLI could) prints its general help with exit 0.
+  for (const rootHelp of [false, true]) {
+    const w = world();
+    oldGh(w);
+    if (rootHelp) writeFileSync(path.join(w.state, "gh-root-help"), "");
+    const rel = release(w);
+    writeFileSync(path.join(rel, "SHA256SUMS.sigstore.json"), "{}");
+    const [p1, p2] = await ports();
+    const r = run(w, ["--yes", "--no-open", "--no-start", "--port", String(p1), "--pages-port", String(p2)], {
+      cmd: path.join(rel, "install.sh"),
+      extraEnv: RELEASE_ENV,
+    });
+    assert.equal(r.code, 0, r.all);
+    assert.match(
+      r.all,
+      /NOT verified: this gh \(gh version 2\.45\.0\) has no attestation command \(gh 2\.49 or newer has\), so the release's signature was not checked\. The files match the checksums built into this install\.sh and SHA256SUMS/,
+    );
+    assert.doesNotMatch(r.all, /gh auth login|FAILED/);
+    // Never asked to verify: only the probe ran.
+    assert.match(log(w), /^gh attestation verify --help$/m);
+    assert.doesNotMatch(log(w), /^gh attestation verify \S+\/SHA256SUMS/m);
+    assert.ok(existsSync(path.join(w.dir, "compose.yaml")));
+  }
 });
 
 test("N5: another version's files (an upgrade) are checked against the sums stamped into that release's install.sh", () => {
