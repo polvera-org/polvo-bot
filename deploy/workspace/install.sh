@@ -31,7 +31,8 @@
 #
 # Run it as yourself, not root or sudo (--allow-root overrides on macOS). POLVO_TTY and
 # POLVO_NONINTERACTIVE are hooks for its tests: POLVO_TTY (a file of answers) counts only with
-# POLVO_INSTALL_TEST=1, and POLVO_NONINTERACTIVE=1 only ever turns the questions off.
+# POLVO_INSTALL_TEST=1, and POLVO_NONINTERACTIVE=1 only ever turns the questions off. With
+# POLVO_TTY, POLVO_TTY_OUT=1 stands for an output on the terminal too.
 #
 # Server mode (issue #73): as root on Linux (sudo, or `curl ... | sudo bash`) it installs polvo as
 # this server's service instead: the install in /opt/polvo with `polvo` linked into
@@ -163,6 +164,15 @@ interactive() {
   [ -z "${POLVO_NONINTERACTIVE:-}" ] || return 1
   [ -z "$TEST_TTY" ] || return 0
   [ -t 2 ] && { : </dev/tty; } 2>/dev/null
+}
+# terminal_out: stdout and stderr are both a terminal, so nothing printed lands in a kept log
+# (`| tee install.log`, `2>&1 >file`). With the test hook POLVO_TTY, POLVO_TTY_OUT=1 says so.
+terminal_out() {
+  if [ -n "$TEST_TTY" ]; then
+    [ "${POLVO_TTY_OUT:-}" = 1 ]
+    return
+  fi
+  [ -t 1 ] && [ -t 2 ]
 }
 # ask <question>: yes with --yes; else the answer typed on the terminal; no terminal: no.
 ask() {
@@ -2648,8 +2658,8 @@ final_block() {
   human "soon as the address works."
   human ""
   human "  Claim it at   $pub/welcome"
-  # The only secret ever printed, and only to a terminal: unattended logs are often kept.
-  if interactive; then
+  # The only secret ever printed, and only to a terminal (both outputs): logs are often kept.
+  if interactive && terminal_out; then
     token=$(kv_get "$DIR/polvo.env" POLVO_SETUP_TOKEN)
     human "  Setup code    $token"
     token=""

@@ -404,6 +404,9 @@ function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } 
     const f = path.join(w.base, "tty");
     writeFileSync(f, tty);
     env.POLVO_TTY = f;
+    // A terminal session: its output on the terminal too, unless the test says it is redirected
+    // (POLVO_TTY_OUT: "").
+    env.POLVO_TTY_OUT ??= "1";
   }
   const r = piped
     ? spawnSync("/bin/bash", ["-s", "--", ...args], {
@@ -2627,6 +2630,18 @@ Next:
   const pe2 = envOf(path.join(w.dir, "polvo.env"));
   assert.deepEqual([pe2.POLVO_VAPID_PUBLIC_KEY, pe2.POLVO_VAPID_PRIVATE_KEY], keys);
   assert.equal(log(w).match(/vapid-keys/g).length, 1);
+});
+
+test("S5: on a terminal whose output goes to a file (| tee install.log), the setup code is not printed", async () => {
+  const w = serverWorld();
+  const r = srv(w, ["--public-url", "polvo.example.com", "--sandbox", "no", ...(await portArgs())], {
+    tty: "\n\n",
+    extraEnv: { POLVO_TTY_OUT: "" },
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.ok(r.err.includes("Go ahead? [Y/n] "), "the questions are still asked on the terminal");
+  assert.match(final(r), /^ {2}Setup code {4}not printed without a terminal; read it with:\n {16}sudo grep '\^POLVO_SETUP_TOKEN=' \/opt\/polvo\/polvo\.env$/m);
+  assertNoSecrets(w, r, { tokenShown: false });
 });
 
 test("S5: localhost on a terminal: the tunnel instead of the proxy, the warning names the port", async () => {
