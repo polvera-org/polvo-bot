@@ -30,6 +30,7 @@ and Postgres ([docs/dev.md](../../docs/dev.md)).
 | `src/mock/` | In-browser mock server and fixtures ([src/mock/README.md](src/mock/README.md)) |
 | `src/router.tsx` | Central route table mounting every area's `<area>Routes` |
 | `public/sw.js` | Service worker for Web Push notifications |
+| `public/icon.svg`, `public/icon-maskable.svg`, `public/icons/` | The favicon and install icons: Polvo as the character engine draws it. Generated: after a change to Polvo's drawing or the character colours, run `node scripts/app-icons.mjs` (needs `rsvg-convert` from librsvg for the PNGs; it also writes `apps/www/public/favicon.svg`). `node scripts/app-icons.mjs --check` fails when the committed SVGs are stale |
 
 ## Rules for changes
 
