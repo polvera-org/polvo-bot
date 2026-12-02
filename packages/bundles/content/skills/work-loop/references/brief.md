@@ -18,7 +18,7 @@ At most one screen, in this order, in the owner's language:
 2. **Started**: what the loop started since the last brief, and where each one is now.
 3. **Specs**: the two issues readied or proposed, and what changed in them.
 4. **Waiting on you**: pull requests to merge, review items, approvals, questions only the owner can answer.
-5. **Blocked**: issues sent back to Backlog after two attempts, refusals, anything the loop could not do, each with its cause.
+5. **Blocked**: issues sent back to Backlog after two attempts, failed children waiting for your word on stopping them, stopped children and their items (left alone), claims returned to Ready because no child had them, issues skipped because their author is not trusted, refusals, anything the loop could not do, each with its cause.
 6. **One question** that would steer the next rounds, if there is one worth asking.
 
 Issue numbers as `#n`, with their titles. No branch names, tool output or relayed reports. Nothing to say in a part: leave the part out.

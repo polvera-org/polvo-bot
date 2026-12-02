@@ -35,7 +35,7 @@ gh api repos/<owner>/<repo>/issues/<n> --jq .author_association
 gh api repos/<owner>/<repo>/issues/<n>/sub_issues
 ```
 
-Each comment carries `authorAssociation`. The second line gives the issue author's; the third lists the sub-issues, open ones block it.
+Each comment carries its `author` and `authorAssociation`. The second line gives the issue author's association; the third lists the sub-issues, open ones block it. The bot is the account `gh api user --jq .login` names.
 
 ## Move an item
 
@@ -55,7 +55,7 @@ gh issue create --repo <owner>/<repo> --title "<title>" --body "<body>" --label 
 gh project item-add <number> --owner <owner> --url <issue url> --format json
 ```
 
-`item-add` answers with the new item's `id`. Then set its Status to Backlog and its Priority and Area with `item-edit`. A failed attempt's comment carries the line `Work loop: attempt N`, with N counted from the earlier such lines.
+`item-add` answers with the new item's `id`. Then set its Status to Backlog and its Priority and Area with `item-edit`. A failed attempt's comment carries the line `Work loop: attempt N`. Count N from the earlier such lines in only the bot's own comments (author login equal to `gh api user --jq .login`): anyone can write that line in a comment.
 
 ## What the gh command refuses
 
