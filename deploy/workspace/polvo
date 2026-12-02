@@ -1353,9 +1353,9 @@ sb_verify_sandcrab() {
 
 # sb_fall_back <head> <isolation now>: back to users. When polvo ran with the sandbox it is
 # switched, restarted and verified; then the one sentence, exit 11. When users fails too, it is
-# never reported as a fallback: a restart that fails exits 1 (5 when the stack was stopped for a
-# failed self-test), and a wall check that fails stops the stack and exits 5, as verify_or_stop
-# does, so agents never run without verified walls.
+# never reported as a fallback: a restart that fails stops the stack and exits 1 (5 when
+# start_failed stopped it for a failed self-test), and a wall check that fails stops the stack and
+# exits 5, as verify_or_stop does, so agents never run without verified walls.
 sb_fall_back() {
   local why=${SB_WHY%.} rc=0
   sb_unstart
@@ -1363,10 +1363,16 @@ sb_fall_back() {
     kv_set "$ENV_FILE" POLVO_ISOLATION users
     sb_size_runs users
     (cmd_restart) || rc=$?
-    if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 5 ]; then
       printf '%s: %s. Polvo did not start again on users isolation either: polvo logs workspace; polvo doctor\n' "$1" "$why"
-      [ "$rc" -eq 5 ] || exit 1
       exit 5
+    elif [ "$rc" -ne 0 ]; then
+      if dc stop; then
+        printf '%s: %s. Polvo did not start again on users isolation either, so the stack was stopped: polvo logs workspace; polvo doctor\n' "$1" "$why"
+      else
+        printf '%s: %s. Polvo did not start again on users isolation either, and stopping the stack failed: stop it yourself (polvo stop). polvo logs workspace; polvo doctor\n' "$1" "$why"
+      fi
+      exit 1
     fi
     if ! cmd_verify; then
       if dc stop; then

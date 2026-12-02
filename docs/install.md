@@ -466,7 +466,8 @@ The sandbox could not be turned on: <the step and why>. Polvo runs with users is
 ```
 
 When going back fails too, it is not reported as running on `users`: when Polvo does not start
-again the sentence ends `Polvo did not start again on users isolation either` (exit 1), and when
+again the stack is stopped and the sentence says `Polvo did not start again on users isolation
+either, so the stack was stopped` (exit 1), and when
 its wall check fails on `users` the stack is stopped, so no agent runs without checked walls
 (exit 5).
 

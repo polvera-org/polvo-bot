@@ -69,8 +69,10 @@ case $1 in
       up)
         # Under sandcrab the API does not start without the server's socket.
         if [ "$iso" = sandcrab ] && [ ! -e "$STUB_ROOT/run/sandcrab-server/server.sock" ]; then exit 1; fi
-        # users-up-fail, users-verify-fail: Polvo does not start, or fails its walls, on users.
+        # users-up-fail, users-verify-fail: Polvo does not start, or fails its walls, on users;
+        # users-up-unhealthy: its containers start but never become healthy (up --wait fails).
         if [ "$iso" != sandcrab ] && [ -f "$S/users-up-fail" ]; then exit 1; fi
+        if [ "$iso" != sandcrab ] && [ -f "$S/users-up-unhealthy" ]; then printf users >"$S/up"; exit 1; fi
         printf '%s' "${"${iso:-users}"}" >"$S/up"; exit 0 ;;
       stop | down) rm -f "$S/up"; exit 0 ;;
       exec)
@@ -746,8 +748,25 @@ test("on: when users fails too after a fallback it is not reported as one: a res
   writeFileSync(path.join(w.state, "users-up-fail"), "");
   const r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 1, r.all);
-  assert.match(r.out, /^The sandbox could not be turned on: polvo verify did not pass with the sandbox: .*\. Polvo did not start again on users isolation either: polvo logs workspace; polvo doctor$/m);
+  assert.match(r.out, /^The sandbox could not be turned on: polvo verify did not pass with the sandbox: .*\. Polvo did not start again on users isolation either, so the stack was stopped: polvo logs workspace; polvo doctor$/m);
   assert.doesNotMatch(r.out, /Polvo runs with users isolation/);
+  assert.ok(!existsSync(path.join(w.state, "up")));
+  assert.equal(env(w).POLVO_ISOLATION, "users");
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
+});
+
+test("on: when users does not become healthy after a fallback, its containers are stopped (exit 1)", () => {
+  const w = world();
+  writeFileSync(path.join(w.state, "sandcrab-verify-fail"), "");
+  writeFileSync(path.join(w.state, "users-up-unhealthy"), "");
+  const r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.out, /^The sandbox could not be turned on: polvo verify did not pass with the sandbox: .*\. Polvo did not start again on users isolation either, so the stack was stopped: polvo logs workspace; polvo doctor$/m);
+  assert.doesNotMatch(r.out, /Polvo runs with users isolation/);
+  assert.ok(!existsSync(path.join(w.state, "up")), "the stack still runs without verified walls");
+  const l = log(w);
+  const lastStop = [...l.matchAll(/compose .* stop$/gm)].at(-1)?.index ?? -1;
+  assert.ok(lastStop > [...l.matchAll(/compose .* up /gm)].at(-1).index, l);
   assert.equal(env(w).POLVO_ISOLATION, "users");
   assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
 });
