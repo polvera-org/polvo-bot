@@ -55,8 +55,9 @@
 # the fallback is QEMU on ubuntu-24.04 (docker/setup-qemu-action) with the smoke steps limited to
 # amd64.
 #
-# Its first run is the first release tag (none so far): until then it is checked by actionlint
-# only, and nothing in it has built or pushed an image, attested a file or drafted a release.
+# Its first run is the first release tag (none so far). Until then no linter checks it; only
+# scripts/workspace-install.test.mjs runs one of its steps (Draft the release, against a stub gh),
+# and nothing in it has built or pushed an image, attested a file or drafted a release.
 name: Image
 
 on:
