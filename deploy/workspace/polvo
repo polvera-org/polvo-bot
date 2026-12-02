@@ -753,8 +753,9 @@ cmd_upgrade() {
     restore_snapshot
     load_cfg
     sb_before_start
-    dc up -d --wait --no-build || die "the rollback to $old did not become healthy either. See: polvo logs workspace"
-    wait_health 180 || warn "$old did not answer $HEALTH_URL after the rollback"
+    dc up -d --wait --no-build || start_failed "the rollback to $old did not become healthy either. See: polvo logs workspace"
+    wait_health 180 || start_failed "$old did not answer $HEALTH_URL after the rollback either. See: polvo logs workspace"
+    verify_or_stop "the rollback to $old"
     die "upgrade to $new failed ($why); back on $old. Migrations $new ran are not undone${backup_file:+; the database as it was before: $backup_file (polvo restore --force)}"
   fi
   trap - INT TERM HUP

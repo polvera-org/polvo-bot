@@ -1223,7 +1223,9 @@ When that re-pin fails, `.env` goes to `users`, the upgrade carries on and ends 
 warning `The sandbox could not be re-pinned: <why>. Polvo runs with users isolation. Fix that and
 run: sudo polvo sandbox on`; check `polvo sandbox status` after an upgrade. When the
 pull fails nothing has stopped and `.env` is put back. When start, health or verify fails, the
-files from `rollback/` come back and the previous image starts again. Ctrl-C, a closed terminal or
+files from `rollback/` come back and the previous image starts again, then `/health` and `polvo
+verify` on it: a failed wall check stops the stack (exit 5), and a start that fails is handled as
+`polvo start`'s. Ctrl-C, a closed terminal or
 a kill after the snapshot puts the files and `.env` back too (if the new version had started, run
 `polvo start`). One command that changes the stack runs at a time on an install (see
 [The polvo command](#the-polvo-command)). The migrations the new version ran are not undone, and nothing checks that the previous version runs on the migrated schema; the backup

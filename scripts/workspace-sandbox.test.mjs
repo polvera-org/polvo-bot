@@ -1137,6 +1137,30 @@ test("upgrade: when the new version fails its checks, the automatic rollback pin
   assert.equal(count(log(w), /template pin polvo/g), 2);
   assert.equal(env(w).POLVO_SANDBOX_DIGEST, D1);
   assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
+  // The old version is checked after the rollback too: polvo verify ran on 0.3.0, then on 0.2.0.
+  const l = log(w);
+  const lastUp = [...l.matchAll(/compose .* up /gm)].at(-1)?.index ?? Infinity;
+  assert.ok(l.lastIndexOf("polvo.mjs verify") > lastUp, l);
+  assert.equal(count(l, /polvo\.mjs verify/g), 2);
+});
+
+test("upgrade: when the old version fails its wall check after the automatic rollback too, the stack is stopped (exit 5)", () => {
+  const w = world();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  writeFileSync(path.join(w.state, "verify-fail-0.3.0"), "");
+  writeFileSync(path.join(w.state, "verify-fail-0.2.0"), "");
+  const r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 5, r.all);
+  assert.match(r.all, /rolling back to 0\.2\.0/);
+  assert.match(r.err, /the isolation check failed after the rollback to 0\.2\.0, so the stack was stopped/);
+  assert.doesNotMatch(r.err, /back on 0\.2\.0/);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  assert.ok(!existsSync(path.join(w.state, "up")), "the old version runs without verified walls");
+  const l = log(w);
+  const lastStop = [...l.matchAll(/compose .* stop$/gm)].at(-1)?.index ?? -1;
+  assert.ok(lastStop > l.lastIndexOf("polvo.mjs verify"), l);
+  assert.equal(count(l, /polvo\.mjs verify/g), 2);
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
 });
 
 // ── uninstall ───────────────────────────────────────────────────────────────────────────────
