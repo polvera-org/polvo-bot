@@ -23,6 +23,7 @@ import type { ApiDeps } from "./deps.js";
 import { userOf, spaceOf } from "./http/context.js";
 import { ApiError, PLAIN_NOT_FOUND, errorBody, handleError } from "./http/errors.js";
 import { API_ROUTER_OPTIONS, createGuard, isPublicPath } from "./http/guard.js";
+import { securityHeaders } from "./http/security-headers.js";
 import { DEFAULT_TRUSTED_PROXY, trustedProxyCheck } from "./http/trusted-proxy.js";
 import { pageMakers } from "./pages-makers.js";
 import { createMarket } from "./market/service.js";
@@ -154,6 +155,8 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
     }
   });
 
+  // First, so the guard's refusals carry them too.
+  app.addHook("onRequest", securityHeaders({ publicUrl: deps.config.publicUrl, pagesUrl: deps.config.pagesUrl }));
   app.addHook(
     "onRequest",
     createGuard(auth, { publicOrigin: deps.config.publicOrigin, allowedHosts: deps.config.allowedHosts ?? [] }),
