@@ -308,9 +308,26 @@ wait_health() {
 # hook for the tests and counts only with POLVO_INSTALL_TEST=1.
 START_NOTE_EVERY=60
 [ "${POLVO_INSTALL_TEST:-}" != 1 ] || START_NOTE_EVERY=${POLVO_START_NOTE_EVERY:-60}
+# The note loop of a running up_wait. It never outlives polvo: on_exit (the EXIT trap, also run
+# when polvo is interrupted) and upgrade_interrupted stop it, and the loop itself ends once polvo
+# is gone (a backstop: a background subshell ignores SIGINT, so Ctrl-C alone does not end it).
+UP_NOTE=""
+stop_up_note() {
+  if [ -n "$UP_NOTE" ]; then
+    kill "$UP_NOTE" 2>/dev/null || true
+    wait "$UP_NOTE" 2>/dev/null || true
+  fi
+  UP_NOTE=""
+}
+on_exit() {
+  stop_up_note
+  release_lock
+}
 up_wait() {
-  local note rc=0
+  local rc=0 parent=$$
+  trap on_exit EXIT
   (
+    trap - EXIT
     t=0
     s=""
     # Stopped by the kill below: its sleep goes with it. The sleep holds none of the caller's
@@ -321,14 +338,14 @@ up_wait() {
       sleep "$START_NOTE_EVERY" >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
       s=$!
       wait "$s" || true
+      kill -0 "$parent" 2>/dev/null || exit 0
       t=$((t + START_NOTE_EVERY))
       say "still starting ($t s so far): the first start runs the database migrations, which can take minutes on a slow host. Compose waits up to POLVO_START_PERIOD (.env; 600s by default), then three failed health checks"
     done
   ) &
-  note=$!
+  UP_NOTE=$!
   dc up -d --wait --no-build || rc=$?
-  kill "$note" 2>/dev/null || true
-  wait "$note" 2>/dev/null || true
+  stop_up_note
   return "$rc"
 }
 
@@ -673,7 +690,7 @@ take_lock() {
   LOCK=$l
   echo "$$" >"$LOCK/pid"
   export POLVO_LOCK_OWNER=$$
-  trap release_lock EXIT
+  trap on_exit EXIT
 }
 release_lock() {
   [ -z "$LOCK" ] || rm -rf -- "$LOCK"
@@ -690,6 +707,7 @@ clone_version() {
 UPGRADE_FROM=""
 upgrade_interrupted() {
   trap - INT TERM HUP
+  stop_up_note
   restore_snapshot
   release_lock
   local also=""

@@ -8,7 +8,7 @@
 //
 //   node --test scripts/workspace-sandbox.test.mjs
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -25,6 +25,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -74,7 +75,7 @@ case $1 in
         if [ "$iso" != sandcrab ] && [ -f "$S/users-up-fail" ]; then exit 1; fi
         if [ "$iso" != sandcrab ] && [ -f "$S/users-up-unhealthy" ]; then printf users >"$S/up"; exit 1; fi
         # up-slow: a first start that takes a few seconds (migrations on a slow host).
-        [ -f "$S/up-slow" ] && sleep 3
+        [ -f "$S/up-slow" ] && sleep "$(cat "$S/up-slow")"
         printf '%s' "${"${iso:-users}"}" >"$S/up"; exit 0 ;;
       stop | down) rm -f "$S/up"; exit 0 ;;
       exec)
@@ -985,7 +986,7 @@ test("repin: a failure goes back to users, exit 11", () => {
 
 test("a slow start prints that it is still starting, so a long wait does not look hung; the health budget is 10 min by default and set in .env", () => {
   const w = world();
-  writeFileSync(path.join(w.state, "up-slow"), "");
+  writeFileSync(path.join(w.state, "up-slow"), "3");
   const r = polvo(w, ["restart"], { extraEnv: { POLVO_START_NOTE_EVERY: "1" } });
   assert.equal(r.code, 0, r.all);
   assert.match(r.out, /^polvo: still starting \(\d+ s so far\): the first start runs the database migrations, which can take minutes on a slow host\. Compose waits up to POLVO_START_PERIOD \(\.env; 600s by default\), then three failed health checks$/m);
@@ -1020,6 +1021,54 @@ test("a slow start prints that it is still starting, so a long wait does not loo
   // The budget itself: the workspace's start period, 600 s unless .env says otherwise.
   const compose = readFileSync(path.join(ROOT, "deploy/workspace/compose.yaml"), "utf8");
   assert.match(compose, /^ {6}start_period: \$\{POLVO_START_PERIOD:-600s\}$/m);
+});
+
+test("an interrupted start leaves no note loop behind: Ctrl-C to the group or TERM to polvo ends it, and the output closes", async () => {
+  for (const how of ["SIGINT to the group", "SIGTERM to polvo"]) {
+    const w = world();
+    writeFileSync(path.join(w.state, "up-slow"), "4");
+    // Its own process group, as a terminal runs it. Node gives the child every signal at its
+    // default (SIGINT included), so the shell's own handling is what is tested.
+    const child = spawn("/bin/bash", [path.join(w.dir, "bin/polvo"), "restart"], {
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        PATH: `${w.bin}:${realTools()}`,
+        HOME: w.base,
+        TMPDIR: w.base,
+        LANG: "C",
+        STUB_STATE: w.state,
+        STUB_ROOT: w.root,
+        POLVO_INSTALL_TEST: "1",
+        POLVO_SANDBOX_ROOT: w.root,
+        POLVO_NONINTERACTIVE: "1",
+        POLVO_START_NOTE_EVERY: "1",
+      },
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    const closed = new Promise((res) => child.on("close", () => res(true)));
+    for (let i = 0; i < 80 && !out.includes("still starting"); i++) await delay(100);
+    assert.match(out, /still starting/, `${how}: the loop never ran`);
+    if (how.startsWith("SIGINT")) process.kill(-child.pid, "SIGINT");
+    else process.kill(child.pid, "SIGTERM");
+    // The stub's own `up` (4 s) may hold the output a little after a TERM to polvo alone.
+    const ended = await Promise.race([closed, delay(6000).then(() => false)]);
+    let left = true;
+    for (let i = 0; i < 30 && left; i++) {
+      try {
+        process.kill(-child.pid, 0);
+        await delay(100);
+      } catch {
+        left = false;
+      }
+    }
+    // Never leave a loop running on the test host, whatever the verdict.
+    if (left) process.kill(-child.pid, "SIGKILL");
+    assert.ok(ended, `${how}: the output stayed open:\n${out}`);
+    assert.ok(!left, `${how}: a process of polvo's group was still running 3 s after the output closed`);
+  }
 });
 
 // ── upgrade and rollback ────────────────────────────────────────────────────────────────────
