@@ -228,6 +228,7 @@ cmd_start() {
     if [ "$(fwd_host_port "$f")" -lt 1024 ]; then lowport=1; fi
     nets+=",hostfwd=$f"
   done
+  # shellcheck disable=SC2054 # commas are part of QEMU option values, not array separators
   local common=(-name "polvo-vm-$NAME" -m "$MEM_MB" -smp "$CPUS"
     -drive "file=$d/disk.qcow2,if=virtio,format=qcow2,discard=unmap"
     -drive "file=$d/seed.iso,if=virtio,format=raw,readonly=on"
@@ -243,6 +244,7 @@ cmd_start() {
       q=$LOWPORT_QEMU
     fi
     # -cpu host passes nested virtualisation through: /dev/kvm exists in the guest.
+    # shellcheck disable=SC2054 # commas are part of QEMU option values, not array separators
     common+=(-machine q35,accel=kvm -cpu host)
   else
     [ "$lowport" = 0 ] || die "host ports below 1024 are only set up for amd64 VMs"
@@ -250,6 +252,7 @@ cmd_start() {
     # Emulated (TCG). cortex-a72 is ARMv8.0, Ubuntu's arm64 baseline. With QEMU 10.2 and
     # AAVMF 2025.11, -cpu max hung in the firmware and cortex-a76 and neoverse-n1 stalled at
     # GRUB; cortex-a72 boots.
+    # shellcheck disable=SC2054 # commas are part of QEMU option values, not array separators
     common+=(-machine virt -accel tcg,thread=multi -cpu cortex-a72
       -drive "if=pflash,format=raw,readonly=on,file=$AAVMF_CODE"
       -drive "if=pflash,format=raw,file=$d/efivars.fd")
