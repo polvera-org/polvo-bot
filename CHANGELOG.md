@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Server install fixes for 0.1.0-rc.2 (the live test of 0.1.0-rc.1)
+
+- **The sandbox turns on, and harness CLIs install, on a server install.** `/opt/polvo-harness`
+  stayed root's, so polvo could not write it: `polvo sandbox on` failed (`EACCES` on
+  `polvo-site`) and the default install fell back to `users`. The container's entrypoint now gives
+  a root-owned harness folder to polvo at every start, which also repairs an rc.1 install at its
+  next start. `polvo verify` ends with a `Harness folder:` line in every isolation mode and fails
+  when polvo cannot write it.
+- **Ubuntu's own `gh` no longer stops the install.** A `gh` older than 2.49 (Ubuntu 24.04 ships
+  2.45) has no `gh attestation`: the signature check is skipped with one NOT verified line and the
+  files are still checked against the sums built into `install.sh` and `SHA256SUMS`. A `gh` that
+  has the command and fails to verify still stops the install; its message no longer suggests
+  `gh auth login`.
+- **A foreign `/opt/polvo`** (not empty, not a polvo install) is refused with exit 6 before any
+  question or change, as the data folders are, and without suggesting `--dir`.
+- **`polvo upgrade` on a release candidate** looks at every published release, pre-releases
+  included (GitHub's `latest` skips them; `POLVO_RELEASE_LIST_URL` for a mirror), and says so,
+  exit 0, when nothing newer is out. `polvo upgrade <the installed version>` without `--digest`
+  does nothing instead of a whole upgrade onto itself.
+- **An install as a user Docker refuses** (not in the `docker` group) says that and how to get
+  access, instead of "Docker is not running".
+- **Enter at the runtime question** takes the suggested runtime it names. On Linux get-docker
+  still asks before it runs Docker's script with sudo; on macOS Enter installs with Homebrew.
+- **A slow first start** (migrations on a weak or emulated host) gets 10 minutes before its health
+  checks count (`POLVO_START_PERIOD` in `.env`), and polvo prints a "still starting" line every
+  minute while it waits. The line stops with polvo, also on Ctrl-C.
+- `polvo restore` of a SQLite backup still fails (#83); not part of this candidate.
+
 ### Install on a server, with a Sandcrab sandbox per agent run (#73)
 
 - **One command, as root on Linux**, installs Polvo as the server's service:
