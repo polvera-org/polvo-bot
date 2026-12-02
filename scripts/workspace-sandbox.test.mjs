@@ -1036,6 +1036,21 @@ test("upgrade: when the new version fails its checks, the automatic rollback pin
 
 // ── uninstall ───────────────────────────────────────────────────────────────────────────────
 
+test("uninstall on a server install asks nothing about volumes it does not have; it names the host folders and the command's link to remove by hand", () => {
+  const hint =
+    "the data is in the host folders /var/lib/polvo and /opt/polvo-harness, which polvo never deletes. To remove the rest by hand (cannot be undone): sudo rm -rf /var/lib/polvo /opt/polvo-harness; sudo rm /usr/local/bin/polvo";
+  for (const args of [[], ["--delete-data", "--yes"]]) {
+    const w = world();
+    const r = polvo(w, ["uninstall", ...args], { tty: "y\ndelete\n" });
+    assert.equal(r.code, 0, `${args}: ${r.all}`);
+    assert.doesNotMatch(r.all, /Also delete all of polvo's data|Type "delete"|Lost for good|volume polvo-ws_\w+ does not exist|kept the volumes/, `${args}`);
+    assert.ok(r.all.includes(hint), `${args}: ${r.all}`);
+    assert.doesNotMatch(log(w), /^docker volume (rm|inspect)/m);
+    assert.ok(existsSync(at(w, "var/lib/polvo/repos")));
+    assert.match(log(w), /compose .* down --remove-orphans$/m);
+  }
+});
+
 test("uninstall removes the Sandcrab service and files only when polvo installed them", () => {
   const w = sandboxed();
   const r = polvo(w, ["uninstall", "--yes"]);

@@ -805,7 +805,7 @@ tty_ok() {
 }
 
 cmd_uninstall() {
-  local delete=0 yes=0 answer v l kept
+  local delete=0 yes=0 answer v l kept link=""
   while [ $# -gt 0 ]; do
     case $1 in
       --delete-data) delete=1 ;;
@@ -822,6 +822,15 @@ cmd_uninstall() {
   dc down --remove-orphans
   say "containers and network removed"
   sb_uninstall
+  # Data in host folders and SQLite (a server install): no volume at all, and polvo deletes no host
+  # folder, so nothing to ask; only what to remove by hand, the command's link among it.
+  if [ "$SAME_PATH" -eq 1 ] && ! on_postgres; then
+    [ "$(kv_get "$ENV_FILE" POLVO_LAYOUT)" != host-folders ] || link="; sudo rm /usr/local/bin/polvo"
+    [ "$delete" -eq 0 ] || warn "--delete-data: this install has no data volumes, and polvo never deletes a host folder"
+    say "the data is in the host folders $SAME_PATH_DATA and $SAME_PATH_HARNESS, which polvo never deletes. To remove the rest by hand (cannot be undone): sudo rm -rf $SAME_PATH_DATA $SAME_PATH_HARNESS$link"
+    say "the settings and secrets stay in $DIR. CREDENTIALS_MASTER_KEY in $DIR/polvo.env is the only key to the saved logins in any backup made without --include-secrets; keep a copy before you remove the folder: sudo rm -rf $DIR"
+    return 0
+  fi
   if [ "$delete" -eq 0 ] && [ "$yes" -eq 0 ] && tty_ok; then
     printf 'Also delete all of polvo'"'"'s data? [y/N] ' >&2
     read -r answer <"$TTY" || answer=""
