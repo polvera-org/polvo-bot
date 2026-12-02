@@ -16,6 +16,7 @@ Design: `docs/plans/agent-computer.design.md`, sections 3, 4 and 6.
 - Do not push to the default or base branch. Open a pull request: `gh pr create --base <branch>`.
 - Merges are the owner's. Say the pull request is ready and stop.
 - Do not create, rename, archive, edit or delete repositories.
+- Do not delete, close or unlink project boards, or delete their fields. Reading items, adding them and setting their fields work.
 - Do not read or set secrets or variables, and do not change or start workflows. `gh run view` and `gh run list` work.
 - Sign-in is handled for you: no `gh auth login`, no `gh auth token`. Run the gh command you need.
 - The token is lent for one command. It is never in your env or a file; do not try to keep it.

@@ -213,7 +213,7 @@ export async function updateFromSource(
   c: AutomationsCtx,
   space: SpaceRef,
   automationId: string,
-  o: { force?: boolean } = {},
+  o: { force?: boolean; by?: { userId: string } } = {},
 ): Promise<AutomationView> {
   const automation = await mustGet(space, automationId);
   const preview = await previewUpdate(c, space, automationId);
@@ -222,20 +222,22 @@ export async function updateFromSource(
       "edited",
       `"${automation.name}" was changed after it was installed. Updating replaces those changes with the plugin's version. Look at the difference first, then update on purpose.`,
     );
-  const { saved, env } = await replaceWithSource(c, space, automation);
+  const { saved, env } = await replaceWithSource(c, space, automation, undefined, o.by);
   return viewOf(c, space, saved, env);
 }
 
 /**
  * Writes the source's current version over an installed copy: the latest bundled graph, an
  * instance's slots filled from `params` (default: its stored params). The caller has decided
- * the owner's edits may go.
+ * the owner's edits may go. It is a save: recorded as `by`, else null (the system), so a copy
+ * replaced by anyone but the owner loses the agent's computer until the owner saves it.
  */
 export async function replaceWithSource(
   c: AutomationsCtx,
   space: SpaceRef,
   automation: Automation,
   params?: Record<string, unknown>,
+  by?: { userId: string },
 ): Promise<{ saved: Automation; env: SpaceLookup }> {
   if (!automation.sourcePlugin || !automation.sourceKey)
     throw new AutomationError(
@@ -257,6 +259,7 @@ export async function replaceWithSource(
     sourceHash: source.hash,
     contentHash: source.hash,
     ...(inst ? { sourceParams: inst.params } : {}),
+    updatedBy: by?.userId ?? null,
   });
   // An update never leaves something running that can no longer run.
   if (saved?.enabled && !runnable)
