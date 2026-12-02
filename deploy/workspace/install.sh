@@ -47,7 +47,9 @@
 # Exit codes: 0 done; 1 failed; 2 bad usage; 3 no usable runtime (none, declined, or not running);
 # 4 a runtime was installed and needs a step of yours (licence, group, login) before a re-run;
 # 5 the isolation check failed (the stack was stopped, or the message says to stop it); 6 the Compose project or a volume of that
-# name exists on the runtime and is not this install's (choose --project).
+# name exists on the runtime and is not this install's (choose --project); 7 (server) Polvo is
+# installed and running, but on users isolation although --sandbox yes asked for the sandbox,
+# which could not be turned on (only a yes typed on a terminal accepts that; --yes does not).
 set -euo pipefail
 umask 077
 
@@ -279,9 +281,17 @@ As root on Linux (a server; the install is /opt/polvo, the data /var/lib/polvo):
                             from --public-url: https://pages.<name>, or <name>:8443 for a *.ts.net
                             name or an IP address, or localhost's pages port)
   --sandbox yes|no          run each agent run in its own Sandcrab sandbox (default yes where the
-                            server supports it and has 4 GB of memory or more)
+                            server supports it and has 4 GB of memory or more). When yes cannot
+                            be turned on, Polvo runs on users isolation and the run exits 7,
+                            unless you answer yes to "Continue without the sandbox?" on a
+                            terminal (--yes does not answer it)
   With no terminal every default is taken, and --yes takes them on a terminal too. Docker is
   installed only with --install-runtime=get-docker.
+
+Exit codes: 0 done; 1 failed; 2 bad usage; 3 no usable container runtime; 4 a runtime was
+installed and needs a step of yours, then a re-run; 5 the isolation check failed (the stack was
+stopped); 6 a project, volume or folder of that name is not this install's; 7 running on users
+isolation although --sandbox yes asked for the sandbox.
 EOF
   exit 0
 }
@@ -2603,12 +2613,11 @@ server_sandbox() {
       SANDBOX_STATE=fallback
       SANDBOX_FAIL_REASON=$reason
       step sandbox warn "the sandbox could not be turned on: $reason. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on"
-      # You asked for it by name: automation must not believe it got one.
+      # You asked for it by name: automation must not believe it got one. Only your answer on a
+      # terminal accepts users isolation; --yes is not that answer.
       if [ "$SANDBOX_EXPLICIT" -eq 1 ]; then
-        if ! interactive; then
-          SANDBOX_EXIT=5
-        elif ! ask_default_yes "Continue without the sandbox?"; then
-          SANDBOX_EXIT=5
+        if ! asking || ! ask_default_yes "Continue without the sandbox?"; then
+          SANDBOX_EXIT=7
         fi
       fi
       ;;

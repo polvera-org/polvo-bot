@@ -2840,13 +2840,14 @@ test("S5: under 4 GB of memory the sandbox defaults to no, with one sentence; it
 
 const SANDBOX_FAILED =
   "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on\n";
-test("S5: a sandbox that cannot be turned on falls back to users: chosen by default it is a WARN and exit 0; asked for by name with no terminal, exit 5", async () => {
+test("S5: a sandbox that cannot be turned on falls back to users: chosen by default it is a WARN and exit 0; asked for by name, exit 7 unless you answer yes on a terminal (--yes is not that answer)", async () => {
   const iso = "  Isolation  users (the sandbox could not be turned on: sandcrab doctor: template:polvo is not ok; sudo polvo sandbox on)\n";
-  for (const [args, tty, code] of [
-    [[], undefined, 0],
-    [["--sandbox", "yes"], undefined, 5],
-    [["--sandbox", "yes"], "\n\n\nn\n", 5],
-    [["--sandbox", "yes"], "\n\n\n\n", 0],
+  for (const [args, tty, code, asked] of [
+    [[], undefined, 0, false],
+    [["--sandbox", "yes"], undefined, 7, false],
+    [["--sandbox", "yes"], "\n\n\nn\n", 7, true],
+    [["--sandbox", "yes"], "\n\n\n\n", 0, true],
+    [["--sandbox", "yes", "--yes"], "\n\n\n\n", 7, false],
   ]) {
     const w = serverWorld();
     writeFileSync(path.join(w.state, "sandbox-on-rc"), "11");
@@ -2855,7 +2856,7 @@ test("S5: a sandbox that cannot be turned on falls back to users: chosen by defa
     assert.equal(r.code, code, `${args} ${tty}: ${r.all}`);
     assert.ok(final(r).includes(iso), r.out);
     assert.match(r.all, /WARN: the sandbox could not be turned on: sandcrab doctor: template:polvo is not ok\. Polvo runs with users isolation\./);
-    if (tty) assert.ok(r.err.includes("Continue without the sandbox? [Y/n] "));
+    assert.equal(r.err.includes("Continue without the sandbox? [Y/n] "), asked, `${args} ${tty}: ${r.err}`);
     assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
   }
   // Exit 10 (not supported after all): its sentence is the reason.
