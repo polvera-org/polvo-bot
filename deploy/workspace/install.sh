@@ -1496,7 +1496,7 @@ verify_release() {
     [ "$anchored" -ne 1 ] || out="the checksums built into this install.sh and "
     [ "$anchored" -ne 2 ] || out="the checksums built into the release's own install.sh and "
     if have gh; then
-      step files warn "NOT verified: this gh ($(gh --version 2>/dev/null | awk 'NR == 1 { print $1, $2, $3 }')) has no attestation command (gh 2.49 or newer has), so the release's signature was not checked. The files match ${out}SHA256SUMS. To check the signature: upgrade gh (https://cli.github.com) and run this again"
+      step files warn "NOT verified: this gh ($(gh --version 2>/dev/null | awk 'NR == 1 { print $1, $2, $3 }')) has no attestation command (gh 2.49 or newer has), so the release's signature was not checked. The files match ${out}SHA256SUMS, which catches a broken download, not a changed release. To check the signature: upgrade gh (https://cli.github.com) and run this again"
     else
       step files warn "NOT verified: the GitHub CLI (gh) is not installed, so the release's signature was not checked. The files match ${out}SHA256SUMS, which catches a broken download, not a changed release. To check the signature: install gh (https://cli.github.com) and run this again"
     fi

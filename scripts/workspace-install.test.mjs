@@ -1125,7 +1125,7 @@ test("M3: a gh without `gh attestation` (older than 2.49) skips the signature wi
     assert.equal(r.code, 0, r.all);
     assert.match(
       r.all,
-      /NOT verified: this gh \(gh version 2\.45\.0\) has no attestation command \(gh 2\.49 or newer has\), so the release's signature was not checked\. The files match the checksums built into this install\.sh and SHA256SUMS/,
+      /NOT verified: this gh \(gh version 2\.45\.0\) has no attestation command \(gh 2\.49 or newer has\), so the release's signature was not checked\. The files match the checksums built into this install\.sh and SHA256SUMS, which catches a broken download, not a changed release\./,
     );
     assert.doesNotMatch(r.all, /gh auth login|FAILED/);
     // Never asked to verify: only the probe ran.
