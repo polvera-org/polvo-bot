@@ -232,6 +232,13 @@
       "when": 1795484067246,
       "tag": "0032_subscription_run_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795484127246,
+      "tag": "0033_subscription_turn_limit",
+      "breakpoints": true
     }
   ]
 }

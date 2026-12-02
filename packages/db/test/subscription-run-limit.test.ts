@@ -1,7 +1,8 @@
-// Tenant 0032 / space 0008: a harness plugin's "Subscription: longest run, in minutes" saved at the
-// old default (30) moves to the new one (120). A save stores every default, so a saved 30 cannot be
-// told from a chosen one; every 30 of the four harness plugins moves. Other values, other plugins
-// and other settings are kept.
+// Tenant 0032 and 0033 / space 0008 and 0009: a harness plugin's "Subscription: longest run, in
+// minutes" saved at the old default (30) moves to the new one (120), and its "Subscription: most
+// turns per run" saved at 80 moves to 320. A save stores every default, so a saved default cannot
+// be told from a chosen one; every one of the four harness plugins moves. Other values, other
+// plugins and other settings are kept.
 import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,41 +33,41 @@ interface Case {
 const j = (v: unknown): string => JSON.stringify(v);
 
 const SAVED_DEFAULTS: Case = {
-  name: "saved 30s of the harness plugins move; other values, plugins and keys stay",
+  name: "saved 30s and 80s of the harness plugins move; other values, plugins and keys stay",
   before: {
     claude: j({ billing: "subscription", subscriptionMaxTurns: 80, subscriptionTimeoutMin: 30 }),
     codex: j({ billing: "metered", subscriptionTimeoutMin: 30 }),
-    cursor: j({ billing: "subscription", subscriptionTimeoutMin: 45, defaultModel: "" }),
-    antigravity: j({ subscriptionMaxTurns: 40 }),
-    github: j({ subscriptionTimeoutMin: 30, pollMinutes: 30 }),
+    cursor: j({ billing: "subscription", subscriptionMaxTurns: 81, subscriptionTimeoutMin: 45, defaultModel: "" }),
+    antigravity: j({ subscriptionMaxTurns: 80 }),
+    github: j({ subscriptionTimeoutMin: 30, subscriptionMaxTurns: 80, pollMinutes: 30 }),
   },
   after: {
-    claude: j({ billing: "subscription", subscriptionMaxTurns: 80, subscriptionTimeoutMin: 120 }),
+    claude: j({ billing: "subscription", subscriptionMaxTurns: 320, subscriptionTimeoutMin: 120 }),
     codex: j({ billing: "metered", subscriptionTimeoutMin: 120 }),
-    cursor: j({ billing: "subscription", subscriptionTimeoutMin: 45, defaultModel: "" }),
-    antigravity: j({ subscriptionMaxTurns: 40 }),
-    github: j({ subscriptionTimeoutMin: 30, pollMinutes: 30 }),
+    cursor: j({ billing: "subscription", subscriptionMaxTurns: 81, subscriptionTimeoutMin: 45, defaultModel: "" }),
+    antigravity: j({ subscriptionMaxTurns: 320 }),
+    github: j({ subscriptionTimeoutMin: 30, subscriptionMaxTurns: 80, pollMinutes: 30 }),
   },
 };
 
-/** The text "30" is not the number: it stays. 30.0 is: it moves. */
+/** The text "30" or "80" is not the number: it stays. 30.0 and 80.0 are: they move. */
 const ODD_NUMBERS: Case = {
-  name: "a string \"30\" stays; 30.0 moves",
+  name: "a string \"30\" or \"80\" stays; 30.0 and 80.0 move",
   before: {
-    claude: '{"subscriptionTimeoutMin":"30"}',
-    codex: '{"subscriptionTimeoutMin":30.0}',
+    claude: '{"subscriptionTimeoutMin":"30","subscriptionMaxTurns":"80"}',
+    codex: '{"subscriptionTimeoutMin":30.0,"subscriptionMaxTurns":80.0}',
   },
   after: {
-    claude: '{"subscriptionTimeoutMin":"30"}',
-    codex: '{"subscriptionTimeoutMin":120}',
+    claude: '{"subscriptionTimeoutMin":"30","subscriptionMaxTurns":"80"}',
+    codex: '{"subscriptionTimeoutMin":120,"subscriptionMaxTurns":320}',
   },
 };
 
 /** SQLite only (Postgres `jsonb` cannot hold it): a config that is not JSON stays as it is. */
 const NOT_JSON: Case = {
   name: "a config that is not JSON stays as it is, and the upgrade goes on",
-  before: { cursor: "{not json", claude: j({ subscriptionTimeoutMin: 30 }) },
-  after: { cursor: "{not json", claude: j({ subscriptionTimeoutMin: 120 }) },
+  before: { cursor: "{not json", claude: j({ subscriptionTimeoutMin: 30, subscriptionMaxTurns: 80 }) },
+  after: { cursor: "{not json", claude: j({ subscriptionTimeoutMin: 120, subscriptionMaxTurns: 320 }) },
 };
 
 /** Parsed when it is JSON, so stored formatting does not matter; the text itself otherwise. */
