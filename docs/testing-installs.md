@@ -216,8 +216,11 @@ sudo rm -rf /usr/local/lib/polvo-vms
 ## Remove the lab
 
 ```sh
-for v in ~/polvo-vms/vms/*/; do deploy/vm-lab/vm destroy "$(basename "$v")"; done
-rm -rf ~/polvo-vms
+root=${POLVO_VMS_ROOT:-$HOME/polvo-vms}
+for c in "$root"/vms/*/config; do
+  [ -f "$c" ] && deploy/vm-lab/vm destroy "$(basename "$(dirname "$c")")"
+done
+rm -rf "$root"
 sudo apt-get purge -y qemu-system-x86 qemu-system-arm qemu-utils qemu-efi-aarch64 cloud-image-utils
 sudo apt-get autoremove --purge -y
 ```
