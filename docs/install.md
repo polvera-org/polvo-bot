@@ -565,8 +565,9 @@ sudo polvo rollback
 It puts the previous files and image back. The isolation stays as it is now: a sandbox you turned
 on since the upgrade stays on (and the previous sandbox image is pinned again), one you turned off
 stays off. The Sandcrab program is not rolled back. Database changes (migrations) the new
-version made are not undone. The backup taken before the upgrade holds the database as it was, but
-restoring a SQLite backup has a known bug (issue #83), so do not count on it yet.
+version made are not undone. The backup taken before the upgrade holds the database as it was:
+`sudo polvo restore <that file> --force` puts it back. It is in `/opt/polvo/backups/`, named
+`pre-upgrade-<old>-to-<new>-<time>.tar`.
 
 The details of each step: [Upgrade](../deploy/workspace/README.md#upgrade).
 
@@ -641,7 +642,6 @@ The installer prints its own lines as `FAILED: …` or `WARN: …`, and a flag i
 | `still starting (60 s so far): the first start runs the database migrations, …` | Normal on a slow or small server: the first start can take minutes. Polvo waits up to `POLVO_START_PERIOD` (in `/opt/polvo/.env`, 600 s by default), then three failed health checks |
 | `polvo did not start, so the stack was stopped …` | Read `sudo polvo logs workspace`. If it was still starting (migrations) when the time ran out, set a longer `POLVO_START_PERIOD` in `/opt/polvo/.env` (for example `900s`), then `sudo polvo start` |
 | `polvo: ERROR: the stack did not become healthy. …` right after you pressed Ctrl-C | The wait was stopped, not Polvo. `sudo polvo status` says whether it is up |
-| `… has no plain manifest.json: not a polvo SQLite backup` and `polvo-restore: ERROR: restore of the database failed …` | A known bug: restoring a SQLite backup fails (issue #83). The database is as it was and the stack is stopped: `sudo polvo start` |
 | The browser shows `This server does not answer for that address.` | The proxy sent a host name Polvo does not know. Check `Host $host` (nginx), and that the names in the proxy are your URL and pages URL |
 | An empty page, behind Caddy | The name you opened is not in the Caddyfile. Use the names in it, or add the name |
 | No certificate: Caddy's log (`sudo journalctl -u caddy`) shows a timeout or a refused connection for the name | Ports 80 and 443 are closed in the server's firewall or the provider's ([Open ports 80 and 443](#open-ports-80-and-443)), or the name's DNS points elsewhere: check its `A` record, and any `AAAA` record ([DNS records](#dns-records)) |

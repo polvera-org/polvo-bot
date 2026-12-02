@@ -28,9 +28,10 @@
 #   4. stops workspace and test-db; Postgres: renames the live database aside to
 #      polvo_before_restore_<time> (not deleted), creates an empty `polvo` and loads the dump into
 #      it; when loading fails, the new one is dropped and the old one renamed back. SQLite: unpacks
-#      sqlite.tar into the volume's tmp/ and runs `polvo db-restore` in a one-off container of the
-#      workspace image, which checks every file, moves db/ aside to db.before-restore-<time>/ and
-#      puts the copy in its place (packages/db/src/sqlite/backup.ts);
+#      sqlite.tar into a fresh db-restore-copy.<time>.<pid>/ at the volume's top and runs
+#      `polvo db-restore` in a one-off container of the workspace image, which checks every file,
+#      moves db/ aside to db.before-restore-<time>/ and puts the copy in its place
+#      (packages/db/src/sqlite/backup.ts); the staged copy is removed after;
 #   5. empties the data volume but db/ and db.before-restore-*/, and unpacks the archive into it,
 #      keeping numeric owners;
 #   6. with secrets.env in the archive: puts those two keys, and nothing else, into polvo.env (the
@@ -318,17 +319,29 @@ volume_restore() {
     restore_database "$work/db.dump" "$old_db" \
       "restore of the database failed; the previous database is back and the data volume untouched. Start again with: polvo start"
   else
-    # The copy goes into the volume's tmp/ (the workspace reads it there), owned by the API's user
-    # (the owner of the volume's top folder), 0700.
-    stage=/var/lib/polvo/tmp/db-restore.$ts.$$
+    # The copy goes into a fresh folder at the volume's top (the workspace reads it there), owned
+    # by the API's user (the owner of the volume's top folder), 0700. Not in tmp/: the entrypoint
+    # of db-restore's one-off container removes the volume's tmp/ before db-restore runs (#83).
+    # Removed after db-restore, done or not; were it left, step 5 empties it with the rest.
+    stage=/var/lib/polvo/db-restore-copy.$ts.$$
+    remove_stage() {
+      "$docker" run --rm --network none --entrypoint rm "${mnt[@]}" "$img" -rf -- "$stage" ||
+        warn "could not remove the database copy $stage from the volume $vol"
+    }
     log "loading the SQLite copy"
     "$docker" run --rm -i --network none --entrypoint sh "${mnt[@]}" "$img" -c \
-      'set -e; d=$1; o=$(stat -c %u:%g /var/lib/polvo); mkdir -p /var/lib/polvo/tmp "$d"; tar --extract --file - --no-same-owner --no-same-permissions -C "$d"; chown "$o" /var/lib/polvo/tmp; chown -R "$o" "$d"; chmod 0700 /var/lib/polvo/tmp "$d"' \
-      sh "$stage" <"$work/sqlite.tar" || die "putting the database copy into the volume failed; the database and the data volume are as they were. Start again with: polvo start"
-    restored=$(workspace_cli db-restore "$stage" 2>&1) || {
+      'set -e; d=$1; o=$(stat -c %u:%g /var/lib/polvo); mkdir -m 0700 "$d"; tar --extract --file - --no-same-owner --no-same-permissions -C "$d"; chown -R "$o" "$d"' \
+      sh "$stage" <"$work/sqlite.tar" || {
+      remove_stage
+      die "putting the database copy into the volume failed; the database and the data volume are as they were. Start again with: polvo start"
+    }
+    rc=0
+    restored=$(workspace_cli db-restore "$stage" 2>&1) || rc=$?
+    remove_stage
+    if [[ $rc -ne 0 ]]; then
       printf '%s\n' "$restored" >&2
       die "restore of the database failed (above); the database and the data volume are as they were. Start again with: polvo start"
-    }
+    fi
     printf '%s\n' "$restored"
     previous=$(printf '%s\n' "$restored" | sed -n 's/^The database as it was is in \(\/var\/lib\/polvo\/db\.before-restore-[0-9TZ]*\);.*/\1/p' | head -n 1)
   fi

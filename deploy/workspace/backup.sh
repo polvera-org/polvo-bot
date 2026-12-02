@@ -207,6 +207,7 @@ volume_backup() {
     --numeric-owner --acls --xattrs \
     --exclude=./runs \
     --exclude=./tmp \
+    --exclude='./db-restore-copy.*' \
     --exclude=./db \
     --exclude='./db.before-restore-*' \
     ${excl[@]+"${excl[@]}"} \

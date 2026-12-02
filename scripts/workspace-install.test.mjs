@@ -123,12 +123,18 @@ case $1 in
       down) rm -f "$S/up" "$S/crash-loop"; objects | awk -v p="$proj" '$4 != p' | set_objects; exit 0 ;;
       run)
         # A one-off container of the workspace image (SQLite backup and restore, stack stopped).
+        # Its entrypoint first removes the data volume's old tmp/ (entrypoint.sh, section 2).
+        rm -rf "$S/volume/tmp"
         case "$*" in
           *db-user-count*)
             if [ -f "$S/accounts-fail" ]; then cat "$S/accounts-fail" >&2; exit 2; fi
             cat "$S/accounts" 2>/dev/null || echo 0; exit 0 ;;
           *db-restore*)
-            if [ -f "$S/db-restore-fail" ]; then echo "/var/lib/polvo/tmp/x has no plain manifest.json: not a polvo SQLite backup" >&2; exit 1; fi
+            # The copy is read from the volume, where restore.sh staged it.
+            for a in "$@"; do src=$a; done
+            if [ -f "$S/db-restore-fail" ] || [ ! -f "$S/volume${"${src#/var/lib/polvo}"}/manifest.json" ]; then
+              echo "$src has no plain manifest.json: not a polvo SQLite backup" >&2; exit 1
+            fi
             echo "Restored 2 database files from x (backup of 2026-11-25T00:00:00.000Z) into /var/lib/polvo/db."
             echo "The database as it was is in /var/lib/polvo/db.before-restore-20261125T000000Z; delete it once you are satisfied."
             exit 0 ;;
@@ -233,6 +239,15 @@ case $1 in
         echo '{}' >"$d/manifest.json"; printf 'SQLite format 3' >"$d/polvo.db"
         printf 'SQLite format 3' >"$d/spaces/space_0123456789abcdef0123456789abcdef.db"
         COPYFILE_DISABLE=1 tar -cf - -C "$d" .; exit 0 ;;
+      *"--entrypoint sh"*"tar --extract --file - --no-same-owner"*)
+        # restore.sh staging the SQLite copy: unpacked into $S/volume where the container path points.
+        for a in "$@"; do d=$a; done
+        case $d in /var/lib/polvo/?*) ;; *) echo "stub: staging outside the volume: $d" >&2; exit 99 ;; esac
+        d="$S/volume${"${d#/var/lib/polvo}"}"; mkdir -p "$d"; tar -xf - -C "$d"; exit 0 ;;
+      *"--entrypoint rm"*)
+        for a in "$@"; do d=$a; done
+        case $d in /var/lib/polvo/?*) rm -rf "$S/volume${"${d#/var/lib/polvo}"}" ;; esac
+        exit 0 ;;
       *--create*)
         # The real tar of this machine, with the excludes it was given, over $S/volume.
         excl=(); for a in "$@"; do case $a in --exclude=*) excl+=("$a") ;; esac; done
@@ -2183,7 +2198,7 @@ test("m6: an account count that fails for any reason but a missing table stops t
 test("SQLite backup: the database is copied by polvo db-backup, the data archive leaves db/ out", async () => {
   const w = await installed({ postgres: false });
   const vol = path.join(w.state, "volume");
-  for (const f of ["db/polvo.db", "db/spaces/space_0123456789abcdef0123456789abcdef.db", "db.before-restore-20260101T000000Z/polvo.db", "repos/s/w.git/HEAD"]) {
+  for (const f of ["db/polvo.db", "db/spaces/space_0123456789abcdef0123456789abcdef.db", "db.before-restore-20260101T000000Z/polvo.db", "db-restore-copy.20260101T000000Z.1/polvo.db", "repos/s/w.git/HEAD"]) {
     mkdirSync(path.dirname(path.join(vol, f)), { recursive: true });
     writeFileSync(path.join(vol, f), "x");
   }
@@ -2206,7 +2221,7 @@ test("SQLite backup: the database is copied by polvo db-backup, the data archive
     encoding: "utf8",
   }).stdout;
   assert.match(data, /repos\/s\/w\.git\/HEAD/);
-  assert.doesNotMatch(data, /(^|\/)db(\.before-restore-[^/]*)?\/polvo\.db/m);
+  assert.doesNotMatch(data, /(^|\/)db(\.before-restore-[^/]*|-restore-copy\.[^/]*)?\/polvo\.db/m);
   const copied = spawnSync("/bin/sh", ["-c", `tar -xOf "$1" sqlite.tar | tar -tf -`, "sh", a], {
     encoding: "utf8",
   }).stdout;
@@ -2241,7 +2256,7 @@ test("SQLite restore: db-user-count guards an install in use; db-restore loads t
   assert.match(l, /stop workspace test-db/);
   assert.match(
     l,
-    /compose .* run --rm --no-deps -T workspace node \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs db-restore \/var\/lib\/polvo\/tmp\/db-restore\.\S+$/m,
+    /compose .* run --rm --no-deps -T workspace node \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs db-restore \/var\/lib\/polvo\/db-restore-copy\.\S+$/m,
   );
   assert.match(l, /find \/var\/lib\/polvo -mindepth 1 -maxdepth 1 ! -name db ! -name "db\.before-restore-\*"/);
   assert.match(r.all, /the database as it was, \/var\/lib\/polvo\/db\.before-restore-20261125T000000Z in the volume polvo-ws_data/);
@@ -2257,6 +2272,50 @@ test("SQLite restore: db-user-count guards an install in use; db-restore loads t
   assert.match(r.all, /has no plain manifest\.json/);
   assert.match(r.all, /restore of the database failed .* the data volume are as they were/);
   assert.doesNotMatch(log(w), /find \/var\/lib\/polvo -mindepth 1/);
+});
+
+test("#83: a SQLite backup restores, the one polvo upgrade takes first too, after an upgrade and a rollback", async () => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  /** What restore.sh staged in the volume and left behind (the volume's top level and tmp/). */
+  const leftovers = () =>
+    [vol, path.join(vol, "tmp")]
+      .filter((d) => existsSync(d))
+      .flatMap((d) => readdirSync(d))
+      .filter((f) => /restore/.test(f) && !/^db\.before-restore-/.test(f));
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  let r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Restored 2 database files/);
+  assert.deepEqual(leftovers(), []);
+  // A refused copy is removed too, and the data volume is not touched.
+  writeFileSync(path.join(w.state, "db-restore-fail"), "");
+  r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.deepEqual(leftovers(), []);
+  rmSync(path.join(w.state, "db-restore-fail"));
+  // The backup a failed upgrade took, restored after its automatic rollback.
+  writeFileSync(path.join(w.state, "accounts"), "1\n");
+  writeFileSync(path.join(w.state, "verify-fail"), "");
+  r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /\(polvo restore --force\)/);
+  rmSync(path.join(w.state, "verify-fail"));
+  const first = pre(w);
+  assert.ok(first, "no backup before the upgrade");
+  r = polvo(w, ["restore", first, "--force", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Restored 2 database files/);
+  // An upgrade that went through, then polvo rollback, then its backup.
+  assert.equal(polvo(w, ["upgrade", "0.2.0"]).code, 0);
+  assert.equal(polvo(w, ["rollback"]).code, 0);
+  const second = pre(w).split("\n").find((f) => f !== first);
+  assert.ok(second, "no backup before the second upgrade");
+  r = polvo(w, ["restore", second, "--force", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Restored 2 database files/);
+  assert.deepEqual(leftovers(), []);
 });
 
 test("restore refuses a backup of the other database, and a SQLite copy with a name no backup has", async () => {

@@ -762,9 +762,6 @@ is not polvo's. A copy taken while the stack runs is not consistent (SQLite's `-
 under it): only after `docker compose stop` has returned.
 
 If anything looks wrong, go back (below) to the volumes: they are the fallback, not a restore.
-`polvo restore` of a SQLite backup fails at the moment, on volumes as on folders (its staged copy
-is in `/var/lib/polvo/tmp/`, which the entrypoint of its one-off container removes), and leaves
-the install as it was.
 
 After the move, backups and restores read the folder: `polvo backup` does it by itself; by hand
 pass `POLVO_DATA_VOLUME=/var/lib/polvo` to `backup.sh` and `restore.sh` (with
@@ -1274,7 +1271,7 @@ polvo restore ~/polvo-backup.tar --force       # onto one in use; a backup of it
 
 The archive is one file, mode 0600, made by `backup.sh --volume`: the database, the
 data volume (GNU tar with numeric owners, ACLs and xattrs, run in a throwaway `pgvector/pgvector`
-container and streamed out, so it works the same on every runtime; `runs/` and `tmp/` left out, and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
+container and streamed out, so it works the same on every runtime; `runs/`, `tmp/` and a leftover `db-restore-copy.*/` left out, and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
 `.cargo/registry`, `.cargo/git`, `go` and `tool-cache`, which are reinstallable), and a manifest
 (`database=sqlite|postgres` among its lines). The harness volume is not in it: the CLIs are
 installed again from the plugin's page.
@@ -1332,8 +1329,10 @@ the lock, says 0 for no database and fails on anything else); prints the plan, i
 saved logins will be readable; asks you to type `restore` (`--yes` skips that, for scripts); stops
 `workspace` and `test-db`; then the database:
 
-- **SQLite**: unpacks `sqlite.tar` into the volume's `tmp/` and runs `polvo db-restore` in a
-  one-off container of the workspace image. It takes the database's lock (so the API must be
+- **SQLite**: unpacks `sqlite.tar` into a new folder `db-restore-copy.<time>.<pid>/` at the
+  volume's top (not `tmp/`, which the entrypoint of a one-off container removes) and runs
+  `polvo db-restore` in a one-off container of the workspace image; the copy is removed after,
+  whether that worked or not. It takes the database's lock (so the API must be
   stopped), refuses a file of a newer schema than this polvo's or one its manifest does not
   describe, copies and checks every file (`integrity_check`) into a new folder beside `db/`, then
   moves `db/` aside to `db.before-restore-<time>/` (kept; the command to remove it is printed)
