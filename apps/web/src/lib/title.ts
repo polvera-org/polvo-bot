@@ -24,8 +24,8 @@ const getShown = () => shown;
 
 /**
  * Name the browser tab after the screen. `undefined` leaves the title as it is. `heading`: the
- * name the screen shows at its top when that differs from the tab's ("Call with Scout" for
- * "Call · Scout"); it is the one other code reads (`useShownScreenName`).
+ * name the screen shows at its top when that differs from the tab's ("Call with Mila" for
+ * "Call · Mila"); it is the one other code reads (`useShownScreenName`).
  */
 export function useTabTitle(
   screen: string | undefined,

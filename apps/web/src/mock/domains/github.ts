@@ -92,7 +92,7 @@ function reviewerId(ctx: MockContext): string | undefined {
 }
 
 /**
- * A managed automation's graph as installing it renders it: Wren (`core/wren`) reviews and Bram
+ * A managed automation's graph as installing it renders it: Vero (`core/wren`) reviews and Ayan
  * (`core/bram`) fixes and syncs, added from the catalog when the space lacks them, each one added
  * with a line from the main agent (`ensurePluginAgents`, as the API's `bundleDeps`).
  */

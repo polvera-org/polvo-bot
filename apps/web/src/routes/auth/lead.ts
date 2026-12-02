@@ -179,14 +179,14 @@ export function chosenTeam(starters: StarterAgent[], team: string[] | null): Sta
   return starters.filter((s) => team.includes(s.id));
 }
 
-/** "Pixel", "Pixel and Scout", "Pixel, Juno and Scout". */
+/** "Pixel", "Pixel and Mila", "Pixel, Iza and Mila". */
 export function listNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 /**
- * Wren and Bram are also the GitHub plugin's reviewer and fixer: its automations ask the same two
+ * Vero and Ayan are also the GitHub plugin's reviewer and fixer: its automations ask the same two
  * agents, so picking them here and connecting GitHub later makes no second pair. One line under
  * the team says so, for whichever of the two is picked; null when neither is.
  */

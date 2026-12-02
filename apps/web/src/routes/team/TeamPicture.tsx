@@ -68,7 +68,7 @@ export interface TeamLayout {
  * a second row of the same tier. Short names go four across down to 280 px; a tier with a long
  * word in a name takes fewer per row, so no name is broken in the middle of a word.
  *
- * `hasWord` says whether an agent has a word under its name right now ("for Juno", "Needs you").
+ * `hasWord` says whether an agent has a word under its name right now ("for Iza", "Needs you").
  * Room for that word is always kept, so nothing moves when a state changes; only the point its
  * own lines leave from sits closer to the name when there is no word.
  */

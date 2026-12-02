@@ -1,6 +1,6 @@
 // The owner's words for steps, settings and results. The catalog speaks the engine's language
-// ("Prompt an agent", "core.wait_approval", "costMicrousd"); the screen says "Ask Scout",
-// "Wait for my OK" and "Scout's answer". Anything not listed here falls back to the catalog.
+// ("Prompt an agent", "core.wait_approval", "costMicrousd"); the screen says "Ask Mila",
+// "Wait for my OK" and "Mila's answer". Anything not listed here falls back to the catalog.
 import {
   collectTemplates,
   describeSchedule,
@@ -54,7 +54,7 @@ export const addHint = (info: Pick<NodeTypeInfo, "type" | "description">) =>
 const agentName = (agents: AgentName[], id: unknown) =>
   typeof id === "string" ? agents.find((a) => a.id === id)?.name : undefined;
 
-/** The title a new or changed step gets, from what it does: "Ask Scout", "Every weekday at 08:00". */
+/** The title a new or changed step gets, from what it does: "Ask Mila", "Every weekday at 08:00". */
 export function autoLabel(
   node: Pick<AutomationNode, "type" | "config">,
   catalog: EditorCatalog,
@@ -213,7 +213,7 @@ export function costsMoney(
 export interface RefOption {
   /** What is stored: `{{nodes.ask.output.text}}`. */
   raw: string;
-  /** What the owner reads: "Scout's answer". */
+  /** What the owner reads: "Mila's answer". */
   label: string;
   /** A muted hint: "text", "a link". */
   hint?: string;
@@ -251,7 +251,7 @@ const TOOL_WORDS: Record<string, Record<string, string>> = {
 
 const possessive = (name: string) => (name.endsWith("s") ? `${name}'` : `${name}'s`);
 
-/** "Scout's answer", or "The answer from “Rank what matters”". */
+/** "Mila's answer", or "The answer from “Rank what matters”". */
 function resultName(node: AutomationNode, agents: AgentName[], word: string): string {
   if (node.type === "core.prompt_agent") {
     const name = agentName(agents, node.config.agentId);

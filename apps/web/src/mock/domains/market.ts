@@ -326,7 +326,7 @@ export function installEntry(ctx: MockContext, entryId: string): MarketInstallRe
 }
 
 /**
- * The core agents a plugin needs (GitHub's Wren and Bram), by entry id, as the API's `bundleDeps`:
+ * The core agents a plugin needs (GitHub's Vero and Ayan), by entry id, as the API's `bundleDeps`:
  * one in the space is reused; a missing one is added, and each one added gets a line from the
  * main agent (the space's copy of `core/lead`, if it has one). A line that would make a loop or
  * too long a chain is left out. An agent that was there already gets no line: the owner's team
