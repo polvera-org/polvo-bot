@@ -315,7 +315,8 @@ sudo systemctl reload caddy
 ```
 
 Nothing else is needed. Caddy passes the `Host` header on unchanged, sets `X-Forwarded-For`, and
-sends Polvo's live updates (server-sent events) to the browser as they come.
+sends Polvo's live updates (server-sent events) to the browser as they come. Polvo sets its own
+security headers, HSTS included, behind any proxy ([security.md](security.md#the-apps-response-headers)).
 
 ### nginx and certbot
 

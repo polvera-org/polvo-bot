@@ -494,6 +494,23 @@ it on GitHub.
 | S-08 Truncated approval | A command longer than 2000 characters is refused before an approval card exists, and cards show values in full |
 | S-09 Dependencies | better-auth 1.7.14, drizzle-orm 0.45.4, @fastify/static 10.1.8 |
 
+## The app's response headers
+
+The app sets these on every response of its own site, the API and the web app's files alike, so a
+Caddy, nginx or Tailscale install needs no proxy rule for them (`apps/api/src/http/security-headers.ts`,
+the first `onRequest` hook, so the guard's refusals, 404s and event streams carry them too):
+
+| Header | Value | Why |
+| --- | --- | --- |
+| `X-Frame-Options` | `DENY` | No site may frame the app, so a signed-in owner cannot be clickjacked. Nothing frames the app's own origin: the page preview frames the pages listener, another origin |
+| `Content-Security-Policy` | `frame-ancestors 'none'` | The same rule for browsers that read the CSP. There is no `script-src` policy yet |
+| `X-Content-Type-Options` | `nosniff` | A file is only what its content type says |
+| `Referrer-Policy` | `same-origin` | App addresses carry space, thread and run ids; a link out sends no `Referer`. Requests to the app keep theirs, and `Origin`, which the CSRF check reads, is unchanged for them |
+| `Strict-Transport-Security` | `max-age=31536000` | Only when `POLVO_PUBLIC_URL` is https on a name that is not loopback, and only to requests whose `Host` is that name. Never on `http://localhost` or another allowed host, and not when `POLVO_PAGES_URL` is plain http on the same name (HSTS covers every port of a host). No `includeSubDomains`: the pages may live on a sibling or child name served another way |
+
+The pages listener sends its own set (`SECURITY_HEADERS` in `packages/pages/src/server.ts`). The
+voice listener answers ElevenLabs only and sets none of these.
+
 ## Cursor: chats and Polvo's tools
 
 Both are off until the owner presses Check continue or Check tools and switches the setting on
