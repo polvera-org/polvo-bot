@@ -154,9 +154,9 @@ printed only when both the output and the errors go to the terminal.
 **Exit 7 after `--sandbox yes`.** When you asked for the sandbox by name and it could not be turned
 on, Polvo is installed and running with `users` isolation, and the installer exits 7 so a script
 does not take it for a sandboxed install. In a terminal, and without `--yes`, it asks `Continue
-without the sandbox? [Y/n]` instead: only your yes gives exit 0, and `n` gives exit 7. `--yes` does
-not answer this question. When the sandbox was only the default, the same failure is a warning and
-the exit is 0. Either way, `sudo polvo sandbox status` says which isolation runs.
+without the sandbox? [y/N]` instead: only `y` gives exit 0; `n`, Enter or no answer gives exit 7.
+`--yes` does not answer this question. When the sandbox was only the default, the same failure is a
+warning and the exit is 0. Either way, `sudo polvo sandbox status` says which isolation runs.
 
 When Polvo does not come back on `users` either (it does not start, or its wall check fails and
 `polvo` stops it), that is no fallback: the installer stops there with exit 1, or 5 when the stack
