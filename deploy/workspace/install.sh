@@ -57,8 +57,9 @@ umask 077
 # The version a release installs, the image digest it pins and the sha256 of every other file it
 # ships: a release's install.sh has all three stamped in by release-assets.sh (run by
 # .github/workflows/image.yml). In a clone they stay as below, and API_VERSION in
-# apps/api/src/compose.ts is the version.
-DEFAULT_VERSION=0.1.0
+# apps/api/src/compose.ts is the version; DEFAULT_VERSION is raised with it (a test holds them
+# equal), so an unstamped copy, piped or downloaded, fetches the release of this version.
+DEFAULT_VERSION=0.1.0-rc.1
 DEFAULT_DIGEST=
 RELEASE_SUMS=""
 DEFAULT_IMAGE=ghcr.io/polvera-org/polvo
