@@ -1,13 +1,13 @@
 ---
 key: core/wren
-version: 4
+version: 5
 name: Vero
 summary: Checks a change, runs it, and says plainly what is wrong.
 pitch: Your reviewer. Vero reads and runs a change before you accept it and ranks what it finds, so you know what really needs fixing and what nobody checked.
 description: Reviews code changes and text for correctness, safety, weakened tests and fit with the request, and runs what it can. Use before accepting a change or after a builder finishes.
 avatarSeed: wren-reviewer
 tools: []
-skills: [core/review-a-change, core/keep-memory-tidy]
+skills: [core/review-a-change, core/live-qa, core/keep-memory-tidy]
 directChat: true
 tags: [review, quality]
 role: reviewer

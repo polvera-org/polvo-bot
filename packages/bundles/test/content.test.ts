@@ -18,7 +18,7 @@ describe("bundle", () => {
 
   it("has the planned shape", () => {
     expect(bundle.agents.length).toBe(9);
-    expect(bundle.skills.length).toBe(11);
+    expect(bundle.skills.length).toBe(16);
     expect(bundle.automations.length).toBe(4);
   });
 
@@ -123,6 +123,49 @@ describe("skills", () => {
   it("are all attached to at least one agent", () => {
     const used = new Set(bundle.agents.flatMap((a) => a.skills));
     for (const s of bundle.skills) expect(used.has(s.key), s.key).toBe(true);
+  });
+
+  it("point only at files they ship, and ship only files they point at", () => {
+    for (const s of bundle.skills) {
+      const shipped = new Set((s.files ?? []).map((f) => f.path));
+      const named = new Set([...s.body.matchAll(/`((?:references|scripts|templates)\/[^`\s]+)`/g)].map((m) => m[1]!));
+      for (const p of named) expect(shipped.has(p), `${s.key} names ${p}`).toBe(true);
+      for (const p of shipped) expect(named.has(p), `${s.key} ships ${p} but never names it`).toBe(true);
+    }
+  });
+
+  it("keep SKILL.md lean: depth goes to references/", () => {
+    for (const s of bundle.skills) expect(s.body.split("\n").length, s.key).toBeLessThan(150);
+  });
+
+  it("give the roster's agents their working methods", () => {
+    const of = (k: string) => bundle.agents.find((a) => a.key === k)!.skills;
+    expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/ketchup"]));
+    expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request"]));
+    expect(of("core/bram")).toEqual(expect.arrayContaining(["core/make-a-code-change", "core/systematic-debug"]));
+    expect(of("core/wren")).toEqual(expect.arrayContaining(["core/review-a-change", "core/live-qa"]));
+    expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief"]));
+    expect(of("core/quill")).toEqual(expect.arrayContaining(["core/house-voice", "core/comms-craft"]));
+  });
+
+  it("speak Polvo's terms, not one coding tool's: delegate and spawn, the plans folder or memory", () => {
+    const plan = bundle.skills.find((s) => s.key === "core/break-down-a-request")!;
+    expect(plan.body).toMatch(/`delegate`/);
+    expect(plan.body).toMatch(/`spawn`/);
+    expect(plan.body).toMatch(/plans folder if it has one, else to your memory/);
+    expect(plan.body).toMatch(/at most twice/);
+    // A plan is plain text: no validator script or viewer to depend on.
+    expect((plan.files ?? []).every((f) => f.path.endsWith(".md"))).toBe(true);
+    const design = bundle.skills.find((s) => s.key === "core/system-architect")!;
+    expect(design.body).toMatch(/plans folder if it has one, else keep it in your memory/);
+  });
+
+  it("live testing uses agent-browser and says what to do when the computer lacks it", () => {
+    const qa = bundle.skills.find((s) => s.key === "core/live-qa")!.body;
+    expect(qa).toMatch(/`agent-browser`/);
+    expect(qa).toMatch(/If `agent-browser` is not installed:\*\* do not install it without asking/);
+    expect(qa).toMatch(/Never describe a page as checked in a browser when it was not/);
+    expect(qa).toMatch(/light and dark/);
   });
 
   it("build-a-page agrees with the site-kit agent guide", () => {
@@ -507,7 +550,7 @@ describe("listings", () => {
       "core/pixel", "core/build-a-page", "core/house-voice", "core/keep-memory-tidy",
     ]);
     expect(catalog.installSet("core/morning-summary")).toEqual({
-      agents: ["core/lead"], skills: ["core/break-down-a-request", "core/keep-memory-tidy"], automations: ["core/morning-summary"],
+      agents: ["core/lead"], skills: ["core/break-down-a-request", "core/ketchup", "core/keep-memory-tidy"], automations: ["core/morning-summary"],
     });
     expect(catalog.listing("core/morning-summary")!.addsText).toContain("switched off");
     expect(catalog.installSet("core/build-a-page")).toEqual({ agents: [], skills: ["core/build-a-page"], automations: [] });
