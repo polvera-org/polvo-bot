@@ -1,6 +1,6 @@
 // The GitHub plugin's agents and the main agent's team, live: the real plugin against the fake
-// GitHub, driven by the web app's own clients. Switching a repository on installs Wren
-// (`core/wren`) and Bram (`core/bram`) from the core catalog when the space lacks them, and each
+// GitHub, driven by the web app's own clients. Switching a repository on installs Vero
+// (`core/wren`) and Ayan (`core/bram`) from the core catalog when the space lacks them, and each
 // one that install created gets a line from the main agent (`market.bundleDeps`,
 // `drawLeadLines`). One that was in the space already is reused and its lines are the owner's.
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
@@ -93,7 +93,7 @@ describe.skipIf(!reachable)("github's agents join the main agent's team (real pl
 
   beforeAll(async () => {
     w = await start();
-    // The main agent, Wren added by hand before GitHub (as setup or the Market adds it), and a
+    // The main agent, Vero added by hand before GitHub (as setup or the Market adds it), and a
     // second agent that may lead children: only the main agent gets the lines.
     lead = await w.add("core/lead");
     wren = await w.add("core/wren");
@@ -104,20 +104,20 @@ describe.skipIf(!reachable)("github's agents join the main agent's team (real pl
     await w?.stop();
   });
 
-  it("switching a repo on adds Bram under the main agent and reuses the Wren that was there", async () => {
+  it("switching a repo on adds Ayan under the main agent and reuses the Vero that was there", async () => {
     // Added from the Market: no line on its own (the team screen suggests it).
     expect(await w.lines()).toEqual([]);
     const nodes = await w.switchOn(APP);
     const agents = await w.listAgents();
-    expect(agents.filter((a) => a.name === "Wren").map((a) => a.id)).toEqual([wren]);
-    const bram = agents.filter((a) => a.name === "Bram");
+    expect(agents.filter((a) => a.name === "Vero").map((a) => a.id)).toEqual([wren]);
+    const bram = agents.filter((a) => a.name === "Ayan");
     expect(bram).toHaveLength(1);
     // The automation asks the roster's own two agents.
     expect(nodes.find((n) => n.type === GITHUB_NODE_TYPES.review)!.config.agentId).toBe(wren);
     expect(nodes.find((n) => n.type === GITHUB_NODE_TYPES.fix)!.config.agentId).toBe(bram[0]!.id);
-    // Bram was created by the install: one line, from the main agent, not from Max. Wren was in
+    // Ayan was created by the install: one line, from the main agent, not from Max. Vero was in
     // the space already: its lines are the owner's, none is drawn after the fact.
-    expect(await w.lines()).toEqual(["Polvo>Bram"]);
+    expect(await w.lines()).toEqual(["Ori>Ayan"]);
     expect((await w.listEdges())[0]).toMatchObject({ fromAgentId: lead });
   });
 
@@ -126,7 +126,7 @@ describe.skipIf(!reachable)("github's agents join the main agent's team (real pl
     await w.team.deleteEdge(line!.id);
     await w.switchOn(SITE);
     const names = (await w.listAgents()).map((a) => a.name).sort();
-    expect(names).toEqual(["Bram", "Max", "Polvo", "Wren"]);
+    expect(names).toEqual(["Ayan", "Max", "Ori", "Vero"]);
     expect(await w.lines()).toEqual([]);
   });
 });
@@ -143,7 +143,7 @@ describe.skipIf(!reachable)("github's agents the owner deleted", () => {
   it("opening the repo's automation in the editor does not add them back", async () => {
     const r = githubRepoSchema.parse(await w.github.updateGithubRepo(APP, { autoReview: true }));
     const automationId = r.automation!.automationId;
-    for (const a of (await w.listAgents()).filter((x) => x.name === "Wren" || x.name === "Bram"))
+    for (const a of (await w.listAgents()).filter((x) => x.name === "Vero" || x.name === "Ayan"))
       await w.agents.deleteAgent(a.id);
     expect(await w.listAgents()).toEqual([]);
     // The editor asks what the plugin's version looks like as soon as it opens a bundled copy.
@@ -161,9 +161,9 @@ describe.skipIf(!reachable)("github's agents in a space with no main agent", () 
     await w?.stop();
   });
 
-  it("adds Wren and Bram and draws no line, also when the main agent comes later", async () => {
+  it("adds Vero and Ayan and draws no line, also when the main agent comes later", async () => {
     await w.switchOn(APP);
-    expect((await w.listAgents()).map((a) => a.name).sort()).toEqual(["Bram", "Wren"]);
+    expect((await w.listAgents()).map((a) => a.name).sort()).toEqual(["Ayan", "Vero"]);
     expect(await w.lines()).toEqual([]);
     await w.add("core/lead");
     await w.switchOn(SITE);
