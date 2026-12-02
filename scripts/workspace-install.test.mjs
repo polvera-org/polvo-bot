@@ -30,6 +30,18 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const INSTALL = path.join(ROOT, "deploy/workspace/install.sh");
+/**
+ * This clone's version, API_VERSION in apps/api/src/compose.ts, read as install.sh reads it: what
+ * an install from this clone runs and what a release built from it is. VERSION_RX is the same as
+ * regular-expression text, so a version bump changes no test.
+ */
+const VERSION = (() => {
+  const text = readFileSync(path.join(ROOT, "apps/api/src/compose.ts"), "utf8");
+  const m = /^const API_VERSION = "([^"]*)";$/m.exec(text);
+  if (!m) throw new Error("API_VERSION not found in apps/api/src/compose.ts");
+  return m[1];
+})();
+const VERSION_RX = VERSION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const TMP = mkdtempSync(path.join(tmpdir(), "polvo-install-test-"));
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -481,7 +493,7 @@ test("runtime present: uses it as it is, scoped to its own processes, and instal
   assert.ok(l.includes(`docker volume create ${label} t1_data`), l);
   assert.ok(l.includes(`docker volume create ${label} t1_harness`), l);
   assert.doesNotMatch(l, /volume create .*t1_pgdata/);
-  assert.match(l, /docker pull ghcr\.io\/polvera-org\/polvo:0\.1\.0/);
+  assert.match(l, new RegExp(String.raw`docker pull ghcr\.io\/polvera-org\/polvo:${VERSION_RX}`));
   assert.match(
     l,
     /docker compose --project-directory \S+ -f \S+compose\.yaml -p t1 up -d --wait --no-build/,
@@ -878,7 +890,7 @@ test("no release yet: fetching from the release URL fails clearly", () => {
   assert.equal(r.code, 1, r.all);
   assert.match(
     r.all,
-    /cannot download https:\/\/github\.com\/polvera-org\/polvo-bot\/releases\/download\/v0\.1\.0\/SHA256SUMS/,
+    new RegExp(String.raw`cannot download https:\/\/github\.com\/polvera-org\/polvo-bot\/releases\/download\/v${VERSION_RX}\/SHA256SUMS`),
   );
   assert.match(r.all, /does not exist \(or is still a draft\)/);
 });
@@ -894,11 +906,11 @@ function releaseAssets(args, root = ROOT) {
     encoding: "utf8",
   });
 }
-/** A release of 0.1.0 as image.yml makes it, served by the stub curl; returns its folder. */
+/** A release of this clone's VERSION as image.yml makes it, served by the stub curl; returns its folder. */
 function release(w) {
-  const out = path.join(w.state, "release", "v0.1.0");
+  const out = path.join(w.state, "release", `v${VERSION}`);
   mkdirSync(path.dirname(out), { recursive: true });
-  const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, out]);
+  const r = releaseAssets([VERSION, DIGEST, SANDBOX_DIGEST, out]);
   assert.equal(r.status, 0, r.stderr);
   return out;
 }
@@ -952,7 +964,7 @@ test("M3: a release's own install.sh pins its digest, checks its built-in sums a
   const env = envOf(path.join(w.dir, ".env"));
   assert.equal(env.POLVO_SOURCE, "release");
   assert.equal(env.POLVO_IMAGE_DIGEST, DIGEST);
-  assert.ok(log(w).includes(`docker pull ghcr.io/polvera-org/polvo:0.1.0@${DIGEST}`), log(w));
+  assert.ok(log(w).includes(`docker pull ghcr.io/polvera-org/polvo:${VERSION}@${DIGEST}`), log(w));
 });
 
 test("M3: a changed file is refused by the built-in sums even when SHA256SUMS was changed to match", () => {
@@ -985,7 +997,7 @@ test("M3: from a clone's install.sh: SHA256SUMS mismatch refused; no digest refu
   release(w2);
   r = run(w2, ["--yes", "--no-open", "--source", "release"], { extraEnv: RELEASE_ENV });
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, /no image digest for polvo 0\.1\.0/);
+  assert.match(r.all, new RegExp(String.raw`no image digest for polvo ${VERSION_RX}`));
   assert.doesNotMatch(log(w2), /^curl/m);
   r = run(w2, ["--yes", "--no-open", "--source", "release", "--allow-unpinned", "--no-start"], {
     extraEnv: RELEASE_ENV,
@@ -1013,11 +1025,11 @@ test("M3: with gh, the signature is checked against image.yml on the tag; a fail
   assert.equal(r.code, 0, r.all);
   assert.match(
     r.all,
-    /signature verified: SHA256SUMS was signed by \.github\/workflows\/image\.yml on the tag v0\.1\.0/,
+    new RegExp(String.raw`signature verified: SHA256SUMS was signed by \.github\/workflows\/image\.yml on the tag v${VERSION_RX}`),
   );
   assert.match(
     log(w),
-    /^gh attestation verify \S+\/SHA256SUMS --repo polvera-org\/polvo-bot --bundle \S+ --signer-workflow polvera-org\/polvo-bot\/\.github\/workflows\/image\.yml --source-ref refs\/tags\/v0\.1\.0 --deny-self-hosted-runners$/m,
+    new RegExp(String.raw`^gh attestation verify \S+\/SHA256SUMS --repo polvera-org\/polvo-bot --bundle \S+ --signer-workflow polvera-org\/polvo-bot\/\.github\/workflows\/image\.yml --source-ref refs\/tags\/v${VERSION_RX} --deny-self-hosted-runners$`, "m"),
   );
   const w2 = world();
   gh(w2);
@@ -1175,12 +1187,22 @@ test("S1: a clone's install.sh carries the settings empty; only a release's is s
   assert.match(s.SHIPPED_FILES, /(^"| )compose\.sandcrab\.yaml( |"$)/);
 });
 
+test("a clone's install.sh defaults to the clone's own version, so a version bump raises both", () => {
+  // Piped or downloaded unstamped, it fetches the release DEFAULT_VERSION names: the one that
+  // carries this API_VERSION, never the one before it.
+  assert.equal(
+    keyValues(INSTALL).DEFAULT_VERSION,
+    VERSION,
+    "DEFAULT_VERSION in deploy/workspace/install.sh must equal API_VERSION in apps/api/src/compose.ts",
+  );
+});
+
 test("S1: release-assets stamps all eight values, ships compose.sandcrab.yaml and the Sandcrab files, and SHA256SUMS covers every file", () => {
   const w = world();
   const rel = release(w);
   const pin = keyValues(path.join(ROOT, "deploy/sandcrab/sandcrab.pin"));
   const stamped = keyValues(path.join(rel, "install.sh"));
-  assert.equal(stamped.DEFAULT_VERSION, "0.1.0");
+  assert.equal(stamped.DEFAULT_VERSION, VERSION);
   assert.equal(stamped.DEFAULT_DIGEST, DIGEST);
   assert.equal(stamped.DEFAULT_SANDBOX_IMAGE, "ghcr.io/polvera-org/polvo-isolation");
   assert.equal(stamped.DEFAULT_SANDBOX_DIGEST, SANDBOX_DIGEST);
@@ -1222,13 +1244,13 @@ test("S1: release-assets stamps all eight values, ships compose.sandcrab.yaml an
 test("S1: release-assets refuses a missing or malformed sandbox digest, and makes no folder", () => {
   const w = world();
   const out = path.join(w.state, "out");
-  let r = releaseAssets(["0.1.0", DIGEST, out]);
+  let r = releaseAssets([VERSION, DIGEST, out]);
   assert.notEqual(r.status, 0);
   assert.match(
     r.stderr,
     /usage: release-assets\.sh <version> <sha256:digest> <sha256:sandbox digest> <out dir>/,
   );
-  r = releaseAssets(["0.1.0", DIGEST, "sha256:abc", out]);
+  r = releaseAssets([VERSION, DIGEST, "sha256:abc", out]);
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /"sha256:abc" is not sha256:<64 hex>/);
   assert.ok(!existsSync(out));
@@ -1249,7 +1271,7 @@ test("S1: release-assets refuses a Sandcrab pin that is incomplete, malformed or
   for (const [i, [pin, why]] of cases.entries()) {
     writeFileSync(pinFile, pin);
     const out = path.join(w.state, `out${i}`);
-    const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, out], root);
+    const r = releaseAssets([VERSION, DIGEST, SANDBOX_DIGEST, out], root);
     assert.notEqual(r.status, 0, `case ${i}: ${r.stdout}`);
     assert.match(r.stderr, /sandcrab\.pin/, `case ${i}`);
     assert.match(r.stderr, why, `case ${i}`);
@@ -1257,7 +1279,7 @@ test("S1: release-assets refuses a Sandcrab pin that is incomplete, malformed or
   }
   // The fake clone itself is fine: with the pin as committed it builds.
   writeFileSync(pinFile, good);
-  const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, path.join(w.state, "ok")], root);
+  const r = releaseAssets([VERSION, DIGEST, SANDBOX_DIGEST, path.join(w.state, "ok")], root);
   assert.equal(r.status, 0, r.stderr);
 });
 
@@ -1266,7 +1288,7 @@ test("S1: release-assets fails when a Sandcrab file it ships is missing from the
   const root = releaseClone(w);
   rmSync(path.join(root, "deploy/sandcrab/polvo.conf"));
   const out = path.join(w.state, "out");
-  const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, out], root);
+  const r = releaseAssets([VERSION, DIGEST, SANDBOX_DIGEST, out], root);
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /deploy\/sandcrab\/polvo\.conf/);
   assert.ok(!existsSync(out));
@@ -1382,7 +1404,7 @@ test("m4: the installed install.sh ignores a polvo clone planted above the insta
   const r = run(w, ["--yes", "--no-open"], { cmd: path.join(w.dir, "install.sh") });
   assert.equal(r.code, 0, r.all);
   const env = envOf(path.join(w.dir, ".env"));
-  assert.equal(env.POLVO_VERSION, "0.1.0");
+  assert.equal(env.POLVO_VERSION, VERSION);
   assert.equal(env.POLVO_SOURCE, ROOT);
   assert.notEqual(readFileSync(path.join(w.dir, "compose.yaml"), "utf8"), "planted");
 });
@@ -1426,7 +1448,7 @@ test("N2: piped, an install.sh never installs from a clone planted two folders a
   assert.equal(r.code, 0, r.all);
   assert.match(
     r.all,
-    /Fetching the files of polvo 0\.1\.0 from .*\(source: the release, since this install\.sh is not a clone's own file/,
+    new RegExp(String.raw`Fetching the files of polvo ${VERSION_RX} from .*\(source: the release, since this install\.sh is not a clone's own file`),
   );
   assert.doesNotMatch(r.all, /Copying the files|6\.6\.6/);
   assert.doesNotMatch(log(w), MUTATING);
@@ -1443,7 +1465,7 @@ test("N2: a downloaded install.sh ignores a clone two folders above it; inside a
     cwd: path.join(planted, "a/b"),
   });
   assert.equal(r.code, 0, r.all);
-  assert.match(r.all, /Fetching the files of polvo 0\.1\.0/);
+  assert.match(r.all, new RegExp(String.raw`Fetching the files of polvo ${VERSION_RX}`));
   assert.doesNotMatch(r.all, /6\.6\.6/);
   // The clone's own file: that clone, and it says so.
   r = run(w, ["--dry-run", ...pa], { cmd: path.join(planted, "deploy/workspace/install.sh") });
@@ -1471,7 +1493,7 @@ test("N2: a release's own install.sh, even inside a clone, installs the release"
   assert.equal(r.code, 0, r.all);
   assert.match(
     r.all,
-    /Fetching the files of polvo 0\.1\.0 from https:\/\/example\.test\/rel\/v0\.1\.0\//,
+    new RegExp(String.raw`Fetching the files of polvo ${VERSION_RX} from https:\/\/example\.test\/rel\/v${VERSION_RX}\/`),
   );
   assert.doesNotMatch(r.all, /6\.6\.6/);
 });
@@ -2044,7 +2066,7 @@ test("m6: restore refuses a member that is a link, a doubled member and a backup
   });
   r = polvo(w, ["restore", newer, "--yes"]);
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, /made by polvo 9\.9\.9, newer than this install's 0\.1\.0/);
+  assert.match(r.all, new RegExp(String.raw`made by polvo 9\.9\.9, newer than this install's ${VERSION_RX}`));
   const older = repack(w, a, "older", (d) => {
     const m = path.join(d, "manifest");
     writeFileSync(m, readFileSync(m, "utf8").replace(/^polvo_version=.*$/m, "polvo_version=0.0.9"));
@@ -2193,10 +2215,10 @@ test("upgrade: backup first; a failed wall check rolls back to the previous vers
   writeFileSync(path.join(w.state, "verify-fail"), "");
   const r = polvo(w, ["upgrade", "0.2.0"]);
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, /rolling back to 0\.1\.0/);
-  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.match(r.all, new RegExp(String.raw`rolling back to ${VERSION_RX}`));
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.ok(
-    spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-upgrade-0.1.0-to-0.2.0-*.tar`]).status ===
+    spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-upgrade-${VERSION}-to-0.2.0-*.tar`]).status ===
       0,
   );
   rmSync(path.join(w.state, "verify-fail"));
@@ -2204,7 +2226,7 @@ test("upgrade: backup first; a failed wall check rolls back to the previous vers
   assert.equal(ok.code, 0, ok.all);
   const env = envOf(path.join(w.dir, ".env"));
   assert.equal(env.POLVO_VERSION, "0.2.0");
-  assert.equal(env.POLVO_PREVIOUS_VERSION, "0.1.0");
+  assert.equal(env.POLVO_PREVIOUS_VERSION, VERSION);
   assert.match(log(w), /docker pull ghcr\.io\/polvera-org\/polvo:0\.2\.0/);
 });
 
@@ -2239,14 +2261,14 @@ test("m5: a failed pull puts .env back; an interrupted upgrade puts it back too 
   writeFileSync(path.join(w.state, "pull-fail"), "");
   let r = polvo(w, ["upgrade", "0.2.0"]);
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, /could not pull 0\.2\.0; still on 0\.1\.0/);
-  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.match(r.all, new RegExp(String.raw`could not pull 0\.2\.0; still on ${VERSION_RX}`));
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   rmSync(path.join(w.state, "pull-fail"));
   writeFileSync(path.join(w.state, "pull-interrupt"), "");
   r = polvo(w, ["upgrade", "0.2.0"]);
   assert.equal(r.code, 130, r.all);
-  assert.match(r.all, /upgrade interrupted; the files and settings of 0\.1\.0 are back/);
-  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.match(r.all, new RegExp(String.raw`upgrade interrupted; the files and settings of ${VERSION_RX} are back`));
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")), "the lock was left behind");
 });
 
@@ -2257,7 +2279,7 @@ test("m5: no backup, no upgrade: a database that does not start refuses it; --no
   let r = polvo(w, ["upgrade", "0.2.0"]);
   assert.equal(r.code, 1, r.all);
   assert.match(r.all, /no backup can be taken and nothing was changed/);
-  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.ok(!existsSync(path.join(w.dir, "rollback")), "the upgrade went on");
   rmSync(path.join(w.state, "up-fail"));
   // The database is down but starts: it is started for the backup.
@@ -2280,7 +2302,7 @@ test("m5: polvo rollback verifies the walls; a held lock refuses a second upgrad
   const verifies = (log(w).match(/polvo\.mjs verify/g) ?? []).length;
   let r = polvo(w, ["rollback"]);
   assert.equal(r.code, 0, r.all);
-  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.equal((log(w).match(/polvo\.mjs verify/g) ?? []).length, verifies + 1);
   mkdirSync(path.join(w.dir, ".polvo.lock"));
   r = polvo(w, ["upgrade", "0.2.0"]);
@@ -2408,7 +2430,7 @@ esac
 exit 0
 `;
 
-/** A release of 0.1.0 built from a copy of this clone whose polvo is the stand-in. */
+/** A release of this clone's VERSION built from a copy of this clone whose polvo is the stand-in. */
 function serverRelease(w, { sandcrabSha } = {}) {
   const root = releaseClone(w);
   writeFileSync(path.join(root, "deploy/workspace/polvo"), POLVO_STANDIN, { mode: 0o755 });
@@ -2417,9 +2439,9 @@ function serverRelease(w, { sandcrabSha } = {}) {
     const pin = path.join(root, "deploy/sandcrab/sandcrab.pin");
     writeFileSync(pin, readFileSync(pin, "utf8").replace(/^SANDCRAB_SHA256=.*$/m, `SANDCRAB_SHA256=${sandcrabSha}`));
   }
-  const out = path.join(w.state, "release", "v0.1.0");
+  const out = path.join(w.state, "release", `v${VERSION}`);
   mkdirSync(path.dirname(out), { recursive: true });
-  const r = releaseAssets(["0.1.0", DIGEST, SANDBOX_DIGEST, out], root);
+  const r = releaseAssets([VERSION, DIGEST, SANDBOX_DIGEST, out], root);
   assert.equal(r.status, 0, r.stderr);
   return out;
 }
@@ -2499,7 +2521,7 @@ function assertNoSecrets(w, r, { tokenShown = false } = {}) {
   assert.ok(!r.err.includes(token), "the setup code went to stderr");
   assert.equal(r.out.split(token).length - 1, tokenShown ? 1 : 0, "the setup code was printed wrongly");
 }
-const final = (r) => r.out.slice(r.out.indexOf("Polvo 0.1.0 is running."));
+const final = (r) => r.out.slice(r.out.indexOf(`Polvo ${VERSION} is running.`));
 
 test("S5: no terminal takes every default: localhost, the sandbox (supported here), the layout on disk; the setup code is not printed", async () => {
   const w = serverWorld();
@@ -2582,7 +2604,7 @@ test("S5: on a terminal the wizard asks the URL, the pages URL and the sandbox, 
   assert.ok(r.err.includes("Run each agent run in its own Sandcrab sandbox? [Y/n] "));
   assert.ok(r.err.includes("Go ahead? [Y/n] "));
   // The summary, before anything changes.
-  assert.match(r.out, /^Polvo 0\.1\.0 will be installed:$/m);
+  assert.match(r.out, new RegExp(String.raw`^Polvo ${VERSION_RX} will be installed:$`, "m"));
   assert.match(r.out, new RegExp(`^ {2}URL {9}https://polvo\\.example\\.com {7}-> 127\\.0\\.0\\.1:${p1} on this server$`, "m"));
   assert.match(r.out, new RegExp(`^ {2}Pages {7}https://pages\\.polvo\\.example\\.com -> 127\\.0\\.0\\.1:${p2}$`, "m"));
   assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes \(one per agent run\)$/m);
@@ -2597,12 +2619,12 @@ test("S5: on a terminal the wizard asks the URL, the pages URL and the sandbox, 
   assert.match(pe.POLVO_VAPID_PUBLIC_KEY, /^BStubPublicKey/);
   assert.match(pe.POLVO_VAPID_PRIVATE_KEY, /^StubPrivateKey/);
   assert.equal(pe.POLVO_VAPID_SUBJECT, "https://polvo.example.com");
-  assert.match(log(w), /^docker run --rm --network none --cap-drop ALL --user 60999:60999 --entrypoint node ghcr\.io\/polvera-org\/polvo:0\.1\.0@sha256:e{64} \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs vapid-keys$/m);
+  assert.match(log(w), new RegExp(String.raw`^docker run --rm --network none --cap-drop ALL --user 60999:60999 --entrypoint node ghcr\.io\/polvera-org\/polvo:${VERSION_RX}@sha256:e{64} \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs vapid-keys$`, "m"));
   assert.ok(!r.all.includes("BStubPublicKey") && !r.all.includes("StubPrivateKey"), "a Web Push key was printed");
   const { token } = secretsOf(w);
   assert.equal(
     final(r),
-    `Polvo 0.1.0 is running.
+    `Polvo ${VERSION} is running.
 
   URL        https://polvo.example.com          (served by Polvo on 127.0.0.1:${p1})
   Pages      https://pages.polvo.example.com    (127.0.0.1:${p2})
@@ -2620,9 +2642,9 @@ soon as the address works.
 
 Next:
   1. Put a reverse proxy with TLS in front of the two ports above:
-     https://github.com/polvera-org/polvo-bot/blob/v0.1.0/docs/install.md#reverse-proxy-and-tls
+     https://github.com/polvera-org/polvo-bot/blob/v${VERSION}/docs/install.md#reverse-proxy-and-tls
      To keep Polvo private instead, use Tailscale:
-     https://github.com/polvera-org/polvo-bot/blob/v0.1.0/docs/install.md#private-with-tailscale
+     https://github.com/polvera-org/polvo-bot/blob/v${VERSION}/docs/install.md#private-with-tailscale
   2. Open the claim URL and enter the setup code.
   3. On your phone, open https://polvo.example.com and add it to the Home Screen
      (iPhone: Share, Add to Home Screen; Android: Install app).
@@ -2664,7 +2686,7 @@ test("S5: localhost on a terminal: the tunnel instead of the proxy, the warning 
   const pages = `http://localhost:${p2}`;
   assert.equal(
     final(r),
-    `Polvo 0.1.0 is running.
+    `Polvo ${VERSION} is running.
 
   URL        ${url.padEnd(33)}  (on this server only)
   Pages      ${pages.padEnd(33)}  (127.0.0.1:${p2})
@@ -2942,7 +2964,7 @@ test("S5: no Docker with --install-runtime=get-docker: shown in the summary, run
   assert.doesNotMatch(log(w), /^sudo /m);
   assert.doesNotMatch(r.all, /You are NOT in the docker group/);
   assert.ok(r.out.indexOf("will be installed:") < r.out.indexOf("Downloading Docker's install script"));
-  assert.match(final(r), /^Polvo 0\.1\.0 is running\.$/m);
+  assert.match(final(r), new RegExp(String.raw`^Polvo ${VERSION_RX} is running\.$`, "m"));
 });
 
 test("S5: a port in use: the next free one is taken without a terminal, and the end names it", async () => {
@@ -3063,7 +3085,7 @@ test("S5: a second run of the same version repairs without the wizard; a claimed
   assert.equal(r.code, 0, r.all);
   assert.ok(r.err.includes("Repair? [Y/n] "));
   assert.doesNotMatch(r.err, /What URL should|Pages URL|Sandcrab sandbox\?|Go ahead\?/);
-  assert.match(r.out, /^Polvo 0\.1\.0 is installed here:$/m);
+  assert.match(r.out, new RegExp(String.raw`^Polvo ${VERSION_RX} is installed here:$`, "m"));
   assert.deepEqual(files.map(sha), before);
   assert.doesNotMatch(r.out, /WARNING: this Polvo is not claimed yet/);
   assert.match(final(r), /^ {2}Install {4}\/opt\/polvo {3}\(the command: polvo\)\n$/m);
@@ -3140,7 +3162,7 @@ test("S5: a newer release upgrades through polvo upgrade after one question; an 
   );
   let r = srv(w, [], { cmd: v2, tty: "\n" });
   assert.equal(r.code, 0, r.all);
-  assert.ok(r.err.includes("Upgrade 0.1.0 -> 0.2.0? [Y/n] "));
+  assert.ok(r.err.includes(`Upgrade ${VERSION} -> 0.2.0? [Y/n] `));
   assert.match(log(w), new RegExp(`^polvo upgrade 0\\.2\\.0 --digest ${DIGEST}$`, "m"));
   r = srv(w, ["--public-url", "polvo.example.com"], { cmd: v2 });
   assert.equal(r.code, 2, r.all);
@@ -3150,9 +3172,9 @@ test("S5: a newer release upgrades through polvo upgrade after one question; an 
   writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_VERSION=.*$/m, "POLVO_VERSION=0.3.0"));
   r = srv(w, []);
   assert.equal(r.code, 1, r.all);
-  assert.ok(r.all.includes("0.3.0 is installed; this installer is 0.1.0. To go back to the version before the last upgrade: polvo rollback."));
+  assert.ok(r.all.includes(`0.3.0 is installed; this installer is ${VERSION}. To go back to the version before the last upgrade: polvo rollback.`));
   // An install there that is not a server install: not moved.
-  writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_LAYOUT=.*\n/m, "").replace(/^POLVO_VERSION=.*$/m, "POLVO_VERSION=0.1.0"));
+  writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_LAYOUT=.*\n/m, "").replace(/^POLVO_VERSION=.*$/m, `POLVO_VERSION=${VERSION}`));
   r = srv(w, []);
   assert.equal(r.code, 6, r.all);
   assert.match(r.all, /not a server install/);
