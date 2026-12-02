@@ -19,6 +19,10 @@
     "version": 3,
     "hash": "5cada052ec938064a056129ac22dd7563a8ff8af7925c17d61cd5ae70735d4a5"
   },
+  "core/hourly-work-loop": {
+    "version": 1,
+    "hash": "6f4c5a043091ced1eac2856d9139fd98b6dbdd67443d9242a8a2cac03e58c8a0"
+  },
   "core/house-voice": {
     "version": 2,
     "hash": "a6632e98dbf70776002ec5865df2e2b640b7eb24fe2d80f0701170ba5d90b76c"
@@ -32,12 +36,16 @@
     "hash": "823a2387d43e9f0148d09ed9318f5cc40534920835b9f7935de35f083f9af7d8"
   },
   "core/lead": {
-    "version": 8,
-    "hash": "d67dd5af8802cb30b169c63a027cf026407215e4c68a3fa2d6ad58666c0beaae"
+    "version": 9,
+    "hash": "cb42dff0a62d9ebcf47a85ad89dd291b2e15be2b14d02aad3c52d243e500572e"
   },
   "core/make-a-code-change": {
     "version": 2,
     "hash": "d0ff9ceb337063ec040fc35f83929cd6adedbf02d2129602fb59d9cb27610368"
+  },
+  "core/morning-brief": {
+    "version": 1,
+    "hash": "0bbdebeac8a5eda1c6a881195c91daeb1a5f57fc0ab6e584b0465731169fac46"
   },
   "core/morning-summary": {
     "version": 3,
@@ -86,6 +94,10 @@
   "core/weekly-memory-tidy": {
     "version": 2,
     "hash": "5164d54a471c246354d3508bbf55f834b4e7a6aef07998001585a96c167b5db2"
+  },
+  "core/work-loop": {
+    "version": 1,
+    "hash": "c8a22ec13a0411842fcdd680890ed28cefff1a77bf23daffb87ad6691e436141"
   },
   "core/wren": {
     "version": 4,

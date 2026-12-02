@@ -23,7 +23,7 @@ The names below are what a new install gets. Keys never change, and a Market upd
 
 | Key | Name | Job | Skills |
 | --- | --- | --- | --- |
-| `core/lead` | Ori | The main agent and thinking partner: the one you talk to; answers simple things, hands the rest to the team with `delegate`, checks what comes back, reports back | break-down-a-request, keep-memory-tidy |
+| `core/lead` | Ori | The main agent and thinking partner: the one you talk to; answers simple things, hands the rest to the team with `delegate`, checks what comes back, reports back | break-down-a-request, keep-memory-tidy, work-loop |
 | `core/juno` | Iza | The architect: designs how a change fits together and splits it into steps; returns a design and does not run it | break-down-a-request, keep-memory-tidy |
 | `core/noor` | Noor | Pins down what you mean, so everyone knows when it is done | define-done, keep-memory-tidy |
 | `core/bram` | Ayan | Writes and fixes code in your workspace, test first | make-a-code-change, keep-memory-tidy |
@@ -33,9 +33,9 @@ The names below are what a new install gets. Keys never change, and a Market upd
 | `core/pixel` | Pixel | Builds a small website and asks you before it goes live (tools `page_deploy`, `page_publish`, `page_list`) | build-a-page, house-voice, keep-memory-tidy |
 | `core/sweep` | Sweep | Tidies up notes, memory and loose ends, and asks before deleting | tidy-a-workspace, keep-memory-tidy |
 
-Skills (11): `core/build-a-page`, `core/house-voice`, `core/review-a-change`, `core/break-down-a-request`, `core/define-done`, `core/research-brief`, `core/write-a-changelog`, `core/keep-memory-tidy`, `core/make-a-code-change`, `core/update-the-docs`, `core/tidy-a-workspace`. `build-a-page` is the page skill from `packages/site-kit/AGENT_GUIDE.md` plus a short craft section; a test checks its commands, tool names and error codes against the guide.
+Skills (12): `core/build-a-page`, `core/house-voice`, `core/review-a-change`, `core/break-down-a-request`, `core/define-done`, `core/research-brief`, `core/write-a-changelog`, `core/keep-memory-tidy`, `core/make-a-code-change`, `core/update-the-docs`, `core/tidy-a-workspace`, `core/work-loop`. `build-a-page` is the page skill from `packages/site-kit/AGENT_GUIDE.md` plus a short craft section; a test checks its commands, tool names and error codes against the guide.
 
-Automations (4), all core node types only, all installed switched off:
+Automations (6), all core node types only, all installed switched off:
 
 | Key | Trigger | What it does when on |
 | --- | --- | --- |
@@ -43,6 +43,10 @@ Automations (4), all core node types only, all installed switched off:
 | `core/weekly-memory-tidy` | Sundays 18:00 | The main agent tidies its own memory and posts a short report |
 | `core/friday-changelog` | Fridays 16:00 | Pena (`core/quill`) drafts the week's changelog in the thread (draft only; no file changes) |
 | `core/plan-my-day` | manual | The main agent plans the rest of your day on request |
+| `core/morning-brief` | daily 08:00 | Reads `work_status`, then wakes the main agent in its own chat (`thread: "agent"`), which briefs the owner from the GitHub board and the loop's ledger. Starts nothing. Needs `github` |
+| `core/hourly-work-loop` | every hour | Reads `work_status` (06:00 to 22:00, 8 children a day, under 6 things waiting on the owner) and only on `go` wakes the main agent in its own chat, which claims the next Ready issues and starts one child each. Needs `github` |
+
+The work loop (`core/work-loop`, "Run the work loop"; the "Work loop" and "Morning brief" routines) is the main agent keeping a GitHub project board moving. The graphs stay thin: a schedule, the `work_status` read (a kernel tool under `core`), for the loop a `core.branch` on its `go`, and one `core.prompt_agent` into the main agent's own chat, where it may lead. Each of those steps sets its own `timeoutMs` (1 hour for the loop, 2 hours for the brief), because a busy chat makes the step wait its turn and the 2-minute default would give up (tested). The procedure lives in the skill, with its depth in `references/`: the `gh` commands for the board, the brief's shape, a template of the owner's `work-loop.md` settings note in shared memory, and the generic standing orders each child gets. The skill finds the board from that note, or from the repository's linked board; no board, owner or organisation is named in the content. Both routines list `needs: [github]`.
 
 There is no keyword-message automation: the only message trigger is `slack.message`, which belongs to the Slack plugin.
 

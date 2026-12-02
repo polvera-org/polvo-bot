@@ -1,0 +1,106 @@
+{
+  "key": "core/hourly-work-loop",
+  "version": 1,
+  "name": "Work loop",
+  "summary": "Every hour your main agent starts the next issues on your GitHub board, when nothing else is running.",
+  "pitch": "Your main agent keeps the GitHub board moving: when the space is idle it starts the next few Ready issues as parallel work and readies two more a day.",
+  "whenOn": "Every hour from 06:00 to 22:00 (your space's time zone) it checks the work status first: nothing running, no child working, fewer than 8 children started today and fewer than 6 things waiting on you. Only then it wakes your main agent in your own chat with it. Your main agent reads your board with gh, tends stuck work, moves the next 3 to 5 Ready issues to In progress and starts one child each, readies 2 Backlog issues a day, and keeps a ledger in shared memory. Children open pull requests; you merge. It needs the GitHub plugin, your main agent with Can lead on and on its computer, a token with access to the board, and a work-loop.md note in shared memory naming the board and your goals.",
+  "tags": [
+    "routine",
+    "github"
+  ],
+  "needs": [
+    "github"
+  ],
+  "agents": [
+    "core/lead"
+  ],
+  "skills": [
+    "core/work-loop"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "when",
+        "type": "core.schedule",
+        "label": "Every hour",
+        "config": {
+          "at": "every 1h"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "status",
+        "type": "core.call_tool",
+        "label": "Read the work status",
+        "config": {
+          "tool": "work_status",
+          "input": {
+            "dailyChildCap": 8,
+            "awaitingOwnerCap": 6,
+            "fromHour": 6,
+            "toHour": 22
+          }
+        },
+        "position": {
+          "x": 240,
+          "y": 0
+        }
+      },
+      {
+        "id": "go",
+        "type": "core.branch",
+        "label": "Free to start work?",
+        "config": {
+          "left": "{{nodes.status.output.go}}",
+          "op": "eq",
+          "right": "true"
+        },
+        "position": {
+          "x": 480,
+          "y": 0
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.prompt_agent",
+        "label": "Ask your main agent",
+        "config": {
+          "agentId": "core/lead",
+          "thread": "agent",
+          "prompt": "Work loop, {{now}} (today is {{nodes.status.output.localDate}}). Follow the \"Run the work loop\" skill. Work status: {{nodes.status.output.why}} Stuck children: {{nodes.status.output.childrenStuck}}. Tend stuck children first. Start at most {{nodes.status.output.childrenLeftToday}} children this round, specs included. Write today's ledger. Answer in at most 5 lines."
+        },
+        "policy": {
+          "retries": 0,
+          "onFailure": "stop",
+          "timeoutMs": 3600000
+        },
+        "position": {
+          "x": 720,
+          "y": 0
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "when",
+        "target": "status"
+      },
+      {
+        "id": "e2",
+        "source": "status",
+        "target": "go"
+      },
+      {
+        "id": "e3",
+        "source": "go",
+        "sourcePort": "true",
+        "target": "loop"
+      }
+    ]
+  }
+}
