@@ -475,7 +475,8 @@ its wall check fails on `users` the stack is stopped, so no agent runs without c
 lowers it so that 2 GB a sandbox fits beside Polvo's own limit (1 run on an 8 GB server), and `off`
 or a fallback to `users` raises it again (4 runs there), by the installer's own formula. It changes
 only the value the installer or `polvo` wrote, which `.env` records in `POLVO_MAX_RUNS_AUTO`; a
-value you set by hand in `polvo.env` stays as it is.
+value you set by hand in `polvo.env` stays as it is. When `on` keeps one above what the formula
+gives (or the app's default of 4, with none set), it says so in one warning line.
 
 On a server that does not support it, `check` and `on` say why in one sentence (exit 10), ending
 `…, so each agent run will use users isolation instead: its own user inside Polvo's container.`

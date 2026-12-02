@@ -948,13 +948,13 @@ sb_isolation() { kv_get "$ENV_FILE" POLVO_ISOLATION; }
 # formula with this server's memory and POLVO_MEMORY: users 4 runs at once when polvo has 6 GB, 2
 # at 4-5 GB, else 1; sandcrab (memory - POLVO_MEMORY) / 2, from 1 to 4, as each sandbox takes 2 GB
 # outside polvo's limit. Only a value polvo or install.sh wrote is changed: POLVO_MAX_RUNS_AUTO in
-# .env records it, and a POLVO_MAX_RUNS that differs from it (set by hand), or no record, is kept.
-# Read when polvo starts: called before the restart that follows.
+# .env records it, and a POLVO_MAX_RUNS that differs from it (set by hand), or no record, is kept;
+# for sandcrab, one warning when what is kept (the app's default, 4, when unset) is above the
+# formula's. Read when polvo starts: called before the restart that follows.
 sb_size_runs() {
-  local cur auto kb mem want
+  local cur auto kb mem want kept
   cur=$(kv_get "$DIR/polvo.env" POLVO_MAX_RUNS)
   auto=$(kv_get "$ENV_FILE" POLVO_MAX_RUNS_AUTO)
-  [ -n "$auto" ] && [ "$cur" = "$auto" ] || return 0
   kb=$(awk '/^MemTotal:/ { print $2; exit }' "$HOST_ROOT/proc/meminfo" 2>/dev/null || true)
   mem=$(kv_get "$ENV_FILE" POLVO_MEMORY)
   mem=${mem%g}
@@ -967,6 +967,15 @@ sb_size_runs() {
     want=4
     [ "$mem" -ge 6 ] || want=2
     [ "$mem" -ge 4 ] || want=1
+  fi
+  if [ -z "$auto" ] || [ "$cur" != "$auto" ]; then
+    kept=${cur:-4}
+    case $kept in *[!0-9]*) return 0 ;; esac
+    if [ "$1" = sandcrab ] && [ "$kept" -gt "$want" ]; then
+      if [ -n "$cur" ]; then kept="POLVO_MAX_RUNS=$cur (polvo.env)"; else kept="the app's default of 4 (no POLVO_MAX_RUNS in polvo.env)"; fi
+      warn "runs at once: $kept is kept, above the $want the sandbox's formula gives on this server; it was not set by the installer, so it is left alone"
+    fi
+    return 0
   fi
   [ "$want" != "$cur" ] || return 0
   kv_set "$DIR/polvo.env" POLVO_MAX_RUNS "$want"

@@ -852,6 +852,7 @@ test("the run limit follows the isolation by install.sh's formula: 8 GiB, on low
   assert.equal(runs(w), "1");
   assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "1");
   assert.match(r.out, /runs at once: 4 -> 1 \(POLVO_MAX_RUNS in polvo\.env\)/);
+  assert.doesNotMatch(r.all, /is kept/);
   assert.equal(mode(path.join(w.dir, "polvo.env")), 0o600);
   assert.equal(envOf(path.join(w.dir, "polvo.env")).POLVO_REQUIRE_ISOLATION, "1", "another line of polvo.env was lost");
   r = polvo(w, ["sandbox", "off"]);
@@ -885,14 +886,37 @@ test("the run limit set by hand is never changed by sandbox on or off; nor one w
   assert.equal(runs(w), "3");
   assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "4");
   assert.doesNotMatch(r.out, /runs at once/);
-  assert.equal(polvo(w, ["sandbox", "off"]).code, 0);
+  // Above what the sandbox's formula gives (1 at 8 GiB with POLVO_MEMORY 6g): said, in one line.
+  assert.equal(count(r.err, /runs at once: .* is kept/g), 1, r.err);
+  assert.match(r.err, /^polvo: WARN: runs at once: POLVO_MAX_RUNS=3 \(polvo\.env\) is kept, above the 1 the sandbox's formula gives on this server; it was not set by the installer, so it is left alone$/m);
+  r = polvo(w, ["sandbox", "off"]);
+  assert.equal(r.code, 0, r.all);
   assert.equal(runs(w), "3");
+  assert.doesNotMatch(r.all, /is kept/);
   // An install with no POLVO_MAX_RUNS_AUTO: what polvo.env says may be anyone's; kept.
   const w2 = world();
   const e = path.join(w2.dir, ".env");
   writeFileSync(e, readFileSync(e, "utf8").replace(/^POLVO_MAX_RUNS_AUTO=.*\n/m, ""));
-  assert.equal(polvo(w2, ["sandbox", "on", "--yes"]).code, 0);
+  r = polvo(w2, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
   assert.equal(runs(w2), "4");
+  assert.match(r.err, /^polvo: WARN: runs at once: POLVO_MAX_RUNS=4 \(polvo\.env\) is kept, above the 1 the sandbox's formula gives on this server; it was not set by the installer, so it is left alone$/m);
+  // No POLVO_MAX_RUNS at all: the app's default (4) applies; it is kept, and said.
+  const w3 = world();
+  const pe3 = path.join(w3.dir, "polvo.env");
+  writeFileSync(pe3, readFileSync(pe3, "utf8").replace(/^POLVO_MAX_RUNS=.*\n/m, ""));
+  r = polvo(w3, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(runs(w3), undefined);
+  assert.match(r.err, /^polvo: WARN: runs at once: the app's default of 4 \(no POLVO_MAX_RUNS in polvo\.env\) is kept, above the 1 the sandbox's formula gives on this server; it was not set by the installer, so it is left alone$/m);
+  // A value set by hand within the formula: kept, nothing said.
+  const w4 = world();
+  const pe4 = path.join(w4.dir, "polvo.env");
+  writeFileSync(pe4, readFileSync(pe4, "utf8").replace(/^POLVO_MAX_RUNS=.*$/m, "POLVO_MAX_RUNS=1"));
+  r = polvo(w4, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(runs(w4), "1");
+  assert.doesNotMatch(r.all, /is kept/);
 });
 
 test("status: one line before anything is installed, and on an unsupported host", () => {
