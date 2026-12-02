@@ -45,7 +45,7 @@ export const NAV_LINKS = [
 export const HERO = {
   eyebrow: "Runs on your own computer",
   greeting: "Hi, I'm Polvo!",
-  pitch: "One chat with me, a small team of AI agents behind it, all running on your own computer.",
+  pitch: "One chat with your main agent, a small team of AI agents behind it, all running on your own computer.",
   secondary: { label: "See how it works", href: "#team" },
   polvo: "Polvo, saying hello",
 } as const;
@@ -469,9 +469,9 @@ export const ORG_STEPS: readonly { id: OrgStepId; seconds: number }[] = [
 
 export const TEAM = {
   eyebrow: "The team",
-  heading: "You talk to me. I hand the work to my team.",
+  heading: "You talk to Ori. Ori hands the work to its team.",
   body: [
-    "Behind me is a small team, and each agent does one kind of work. I work out who should do what, hand each part over, and bring the results back to you.",
+    "Behind Ori is a small team, and each agent does one kind of work. Ori works out who should do what, hands each part over, and brings the results back to you.",
     "Every hand-off is printed in the chat: who was asked, what for, and what came back. You choose who is on the team, and you can chat with any of them directly.",
   ],
   you: "You",
@@ -503,7 +503,7 @@ export const OK = {
   state: "needs" as PolvoExpression,
   stateLabel: "Needs you",
   says: "This one is your call.",
-  heading: "I stop and ask before anything goes out.",
+  heading: "Nothing goes out without your OK.",
   body: [
     "Publishing a page, opening a pull request, posting to Slack, running a command you haven't allowed yet: the work waits for you.",
     "The card says exactly what will happen, with the facts under it. There is no mascot on it, on purpose. If you don't answer in time, the answer is no.",
@@ -608,9 +608,9 @@ export const BILL = {
   state: "done" as PolvoExpression,
   stateLabel: "Done",
   says: "Done. Here's what it took.",
-  heading: "Done comes with a receipt. At your limit, I stop.",
+  heading: "Done comes with a receipt. At your limit, the work stops.",
   body: [
-    "Every answer, mine or a teammate's, ends with one line: how long the work took and how many steps. Open it to see each step and what the job cost. A cost that is an estimate says so.",
+    "Every answer, Ori's or a teammate's, ends with one line: how long the work took and how many steps. Open it to see each step and what the job cost. A cost that is an estimate says so.",
     "You set the limits: everything together per month, a single job, and one per agent if you want it. At a limit the agent pauses and asks in its chat. Nothing is lost.",
   ],
 } as const;
@@ -632,7 +632,7 @@ export const PHONE_STEPS: readonly { id: PhoneStepId; seconds: number }[] = [
 
 export const PHONE = {
   eyebrow: "Anywhere",
-  heading: "Your Polvo, in your pocket.",
+  heading: "Your polvo, in your pocket.",
   body: [
     "polvo is a web app you can add to your phone's home screen. It opens your own polvo: the phone reaches the computer it runs on, over your home network or your own private tunnel.",
     "There is no app store and no hosted service in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
@@ -1119,9 +1119,9 @@ export const FAQ_SECTION = {
   heading: "Short answers.",
   items: [
     {
-      question: "Is Polvo a chatbot?",
+      question: "Is polvo a chatbot?",
       answer:
-        "It is one chat that leads a team. You talk to your main agent. It answers simple things itself and hands the rest to agents that each do one kind of work, then reports back in plain words.",
+        "It is one chat that leads a team. You talk to your main agent, Ori unless you rename it. It answers simple things itself and hands the rest to agents that each do one kind of work, then reports back in plain words.",
     },
     {
       question: "What does it ask me about?",
@@ -1144,17 +1144,17 @@ export const FAQ_SECTION = {
         "Yes. Add it to your home screen and it opens like an app. It is still your own polvo: the phone has to reach the computer it runs on, over your network or your own tunnel.",
     },
     {
-      question: "Is Polvo always the name?",
+      question: "Who is Polvo, and who is Ori?",
       answer:
-        "Polvo is who greets you here. Your main agent is called Ori unless you give it another name during setup, and you can rename any agent later.",
+        "Polvo is the app's mascot: it greets you here and walks you through setup. Your main agent is its own agent, called Ori unless you give it another name during setup, and you can rename any agent later.",
     },
   ],
 } as const;
 
 export const CLOSING = {
   says: "Ready when you are.",
-  heading: "Give Polvo a job.",
-  text: "The first time, it opens on setup. After that, on your chats.",
+  heading: "Give Ori a job.",
+  text: "The first time, polvo opens on setup. After that, on your chats.",
 } as const;
 
 export const FOOTER = {

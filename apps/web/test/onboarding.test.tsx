@@ -100,9 +100,9 @@ describe("first run", () => {
   it("goes from nothing to a main agent with a team, and a first message in its chat", async () => {
     const user = userEvent.setup();
     const { router, server } = await fresh({ at: "/automations" });
-    // Polvo hosts, big and short: who it is, what this is, how long.
-    expect(await h1()).toHaveTextContent("Hi, I'm Polvo! Let's get you set up.");
-    expect(await h1()).toHaveAccessibleName("Hi, I'm Polvo! Let's get you set up.");
+    // Polvo hosts, big and short: who it is, what it sets up, what this is, how long.
+    expect(await h1()).toHaveTextContent("Hi, I'm Polvo! Let's set up your main agent.");
+    expect(await h1()).toHaveAccessibleName("Hi, I'm Polvo! Let's set up your main agent.");
     expect(
       screen.getByText("Your own team of AI agents, running on this computer."),
     ).toBeInTheDocument();
@@ -119,6 +119,10 @@ describe("first run", () => {
     // Right after the account: the main agent, never a worker agent.
     expect(await h1()).toHaveTextContent("Meet your main agent.");
     expect(screen.getByText("Step 2 of 6")).toBeInTheDocument();
+    // An agent of its own, not Polvo, and its name is the owner's to change.
+    expect(
+      screen.getByText("Not Polvo: the agent you'll talk to. Rename it any time."),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "The deal" })).toBeNull();
     const name = screen.getByLabelText("Name");
     expect(name).toHaveValue("Ori");

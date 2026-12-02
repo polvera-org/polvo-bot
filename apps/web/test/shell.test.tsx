@@ -472,7 +472,7 @@ describe("shell: signing out and first run", () => {
     await server.fetch("/api/__mock/fresh-install", { method: "POST" });
     const { router } = mountApp("/automations");
     await waitFor(() => expect(path(router)).toBe("/welcome"), { timeout: 3000 });
-    expect(await h1()).toHaveTextContent("Let's get you set up.");
+    expect(await h1()).toHaveTextContent("Let's set up your main agent.");
 
     // The whole first run lives in test/onboarding.test.tsx; here, the shortest way through.
     await user.click(screen.getByRole("button", { name: "Let's start" }));

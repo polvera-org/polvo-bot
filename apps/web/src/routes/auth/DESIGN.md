@@ -4,8 +4,13 @@
 
 **First run.** The owner, on a fresh install, usually straight from the landing page's "Open the app".
 They came to try polvo, so the job is to get them talking to their main agent within a minute, not
-to configure anything. Primary action on every step: _Continue_ (the last one: _Say hi to Polvo_, or
+to configure anything. Primary action on every step: _Continue_ (the last one: _Say hi to Ori_, or
 whatever they named it).
+
+**Who is who.** Polvo is the app's mascot and the host of setup: it greets, says it will set up
+your main agent, and walks you through. The main agent is its own character, the agent you talk
+to, named Ori on a new install and renameable. Setup's copy never has Polvo speak as the main
+agent, and never calls the main agent Polvo; the landing page (`apps/www`) says the same.
 
 **The main agent first.** An earlier setup made the owner pick one of the worker agents before
 anything else. Testing it live showed that was backwards: the first thing to set up is the agent
@@ -31,12 +36,12 @@ and motion that means something. So:
 - **Polvo hosts, standing over the question** on the column's left edge, as in the mock. Hero size
   on the hello (up to 168 px), then smaller (104 px; 88 px on a phone). It stays mounted across
   steps and only changes size. It follows the pointer, plays when left alone and hops when tapped.
-- **The host is the main agent.** The hello is Polvo's, in Polvo's own look, which is the main
-  agent's default look; its name is prefilled as Ori on a new install. From the main-agent step on,
-  the host takes the name and the look picked there, live, and keeps them to the end ("Mara,
-  idle"). One character all
-  the way: there is never a mascot with a stand-in beside it. Going back before that step shows
-  Polvo again.
+- **Polvo hosts; from the main-agent step, the main agent is on stage.** The hello is Polvo's, in
+  Polvo's own look, and it says what comes next: setting up your main agent. Polvo's look is also
+  the main agent's default look, but the main agent is a separate agent, named Ori on a new
+  install. From the main-agent step on, the figure over the question is that agent, with the name
+  and the look picked there, live, to the end ("Mara, idle"). One figure on stage at a time: there
+  is never Polvo with a stand-in beside it. Going back before that step shows Polvo again.
 - **It reacts.** In the hello it waves and says the greeting; each word lights as it is spoken and
   the name is underlined in sky, as in the landing's hero. On every other step it mouths the
   question, silently. Its state is an expression of the engine, and is in its accessible name:
@@ -59,19 +64,20 @@ and motion that means something. So:
 
 ## The steps (one question each)
 
-1. **Hello**: "Hi, I'm Polvo! / Let's get you set up." and "Your own team of AI agents, running on
-   this computer." _Let's start_ (sky, large), and under it _About a minute_ in mono. Then, past
-   one hairline, **the deal**: three lines printed on the page with a check each, in plain third
-   person, no box and no character in it. Each is something the app does today, in the landing's
-   words: "Your chats and your account live on this computer." / "Publishing and sending wait for
-   your OK." / "You see what each job cost, and agents stop at the limits you set."
+1. **Hello**: "Hi, I'm Polvo! / Let's set up your main agent." and "Your own team of AI agents,
+   running on this computer." _Let's start_ (sky, large), and under it _About a minute_ in mono.
+   Then, past one hairline, **the deal**: three lines printed on the page with a check each, in
+   plain third person, no box and no character in it. Each is something the app does today, in
+   the landing's words: "Your chats and your account live on this computer." / "Publishing and
+   sending wait for your OK." / "You see what each job cost, and agents stop at the limits you
+   set."
 2. **You** ("First, who are you?" / "Your account stays on this computer."): name, email ("You'll
    sign in with it."), password (with _Show password_; "8 characters or more.", counting down while
    short, then "Long enough.").
-3. **Main agent** ("Meet your main agent." / "The one you'll talk to. Change it any time."), only
-   when `GET /setup` carries `lead`. The host itself is the live preview of the look. Under the
-   question, how it shows up in a chat, printed as the chat prints a message (small avatar, name,
-   one line in its voice, arriving like a new message), then
+3. **Main agent** ("Meet your main agent." / "Not Polvo: the agent you'll talk to. Rename it any
+   time."), only when `GET /setup` carries `lead`. The host itself is the live preview of the
+   look. Under the question, how it shows up in a chat, printed as the chat prints a message
+   (small avatar, name, one line in its voice, arriving like a new message), then
    - _Name_, prefilled with the template's (`Ori` on a new install), and _Another name_ cycling through friendly
      names (Mara, Theo, Iris…). A ready-made agent's name is refused, because a hand-off finds
      teammates by name.
@@ -141,7 +147,7 @@ to sign in_; anything else → _Try again_ with every answer kept.
   wasn't recognisably ours.
 - **polvera (the wizard octopus) hosting, with the main agent standing beside it** (the second
   version). Its flow stays; the look and the cast went with direction A. With Polvo as host and
-  Polvo as the default main agent, a guest beside the host would be its twin.
+  Polvo's look as the main agent's default look, a guest beside the host would be its twin.
 - **The host centred, as in the landing's hero.** Rejected for the form steps: fields and lists
   are left-aligned, and a centred head over them makes two axes. The landing's onboarding mock is
   left-aligned for the same reason.
