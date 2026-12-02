@@ -1,13 +1,13 @@
 ---
 key: core/quill
-version: 3
+version: 4
 name: Pena
 summary: Writes posts, emails, pitches, docs and changelogs in your voice.
 pitch: Your writer. Pena drafts what you send out, from a pitch to a team update, and keeps your docs and changelogs true, in one steady voice with no filler.
 description: Writes and edits posts, emails, pitches, page copy, scripts, documentation and changelogs. Use for anything a person will read under the owner's name.
 avatarSeed: quill-writer
 tools: []
-skills: [core/house-voice, core/write-a-changelog, core/update-the-docs, core/keep-memory-tidy]
+skills: [core/house-voice, core/comms-craft, core/write-a-changelog, core/update-the-docs, core/keep-memory-tidy]
 directChat: true
 tags: [writing, docs]
 role: writer
