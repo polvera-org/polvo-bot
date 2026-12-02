@@ -9,6 +9,16 @@
   installer exits 7; only `y` or `yes` gives exit 0. `--yes` still does not answer it. This holds
   until a dedicated no-sandbox mode exists.
 
+### Security
+
+- **The app sends security headers on every response**, API and web app alike, behind any proxy:
+  `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` (no site can
+  frame the app to clickjack you), `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: same-origin`. `Strict-Transport-Security: max-age=31536000` goes out only
+  when `POLVO_PUBLIC_URL` is https on a public name, to requests for that name: never on an IP
+  address, a single-label name or a `.lan`, `.local`, `.home.arpa`, `.internal` or `.localhost`
+  one, and not when `POLVO_PAGES_URL` is plain http on the same name.
+
 ## 0.1.0-rc.2 (2026-12-02)
 
 ### Server install fixes (the live test of 0.1.0-rc.1)
