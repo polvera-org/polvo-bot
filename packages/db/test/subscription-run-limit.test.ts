@@ -19,31 +19,77 @@ import { regexp } from "../src/sqlite/adapter.js";
 import { SQLITE_SPACE_MIGRATIONS, migrateSqlite, schemaVersion } from "../src/sqlite/migrate.js";
 import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
 
-/** Before the migration: plugin id → its saved config. */
-const BEFORE: Record<string, Record<string, unknown>> = {
-  claude: { billing: "subscription", subscriptionMaxTurns: 80, subscriptionTimeoutMin: 30 },
-  codex: { billing: "metered", subscriptionTimeoutMin: 30 },
-  cursor: { billing: "subscription", subscriptionTimeoutMin: 45, defaultModel: "" },
-  antigravity: { subscriptionMaxTurns: 40 },
-  github: { subscriptionTimeoutMin: 30, pollMinutes: 30 },
+/**
+ * One space's plugin rows: plugin id → its saved config as stored JSON text, before and after.
+ * The plugin id is the key of `plugin_state`, so each case is a space of its own.
+ */
+interface Case {
+  name: string;
+  before: Record<string, string>;
+  after: Record<string, string>;
+}
+
+const j = (v: unknown): string => JSON.stringify(v);
+
+const SAVED_DEFAULTS: Case = {
+  name: "saved 30s of the harness plugins move; other values, plugins and keys stay",
+  before: {
+    claude: j({ billing: "subscription", subscriptionMaxTurns: 80, subscriptionTimeoutMin: 30 }),
+    codex: j({ billing: "metered", subscriptionTimeoutMin: 30 }),
+    cursor: j({ billing: "subscription", subscriptionTimeoutMin: 45, defaultModel: "" }),
+    antigravity: j({ subscriptionMaxTurns: 40 }),
+    github: j({ subscriptionTimeoutMin: 30, pollMinutes: 30 }),
+  },
+  after: {
+    claude: j({ billing: "subscription", subscriptionMaxTurns: 80, subscriptionTimeoutMin: 120 }),
+    codex: j({ billing: "metered", subscriptionTimeoutMin: 120 }),
+    cursor: j({ billing: "subscription", subscriptionTimeoutMin: 45, defaultModel: "" }),
+    antigravity: j({ subscriptionMaxTurns: 40 }),
+    github: j({ subscriptionTimeoutMin: 30, pollMinutes: 30 }),
+  },
 };
 
-/** After it: only the harness plugins' 30s moved. */
-const AFTER: Record<string, Record<string, unknown>> = {
-  ...BEFORE,
-  claude: { billing: "subscription", subscriptionMaxTurns: 80, subscriptionTimeoutMin: 120 },
-  codex: { billing: "metered", subscriptionTimeoutMin: 120 },
+/** The text "30" is not the number: it stays. 30.0 is: it moves. */
+const ODD_NUMBERS: Case = {
+  name: "a string \"30\" stays; 30.0 moves",
+  before: {
+    claude: '{"subscriptionTimeoutMin":"30"}',
+    codex: '{"subscriptionTimeoutMin":30.0}',
+  },
+  after: {
+    claude: '{"subscriptionTimeoutMin":"30"}',
+    codex: '{"subscriptionTimeoutMin":120}',
+  },
 };
+
+/** SQLite only (Postgres `jsonb` cannot hold it): a config that is not JSON stays as it is. */
+const NOT_JSON: Case = {
+  name: "a config that is not JSON stays as it is, and the upgrade goes on",
+  before: { cursor: "{not json", claude: j({ subscriptionTimeoutMin: 30 }) },
+  after: { cursor: "{not json", claude: j({ subscriptionTimeoutMin: 120 }) },
+};
+
+/** Parsed when it is JSON, so stored formatting does not matter; the text itself otherwise. */
+const value = (text: string): unknown => {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+};
+const values = (rows: Record<string, string>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(rows).map(([id, text]) => [id, value(text)]));
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
 
 describe.skipIf(!reachable || pgOnly)("tenant 0032: subscription run limit", () => {
-  const schemaName = schemaNameForSpace(randomUUID());
   const client = new pg.Client({ connectionString: BASE_URL });
+  const schemas: string[] = [];
   let tmp: string;
 
   const upTo0031 = (): string => {
+    if (tmp) return tmp;
     tmp = mkdtempSync(join(tmpdir(), "polvo-0032-"));
     mkdirSync(join(tmp, "meta"));
     const journal = JSON.parse(
@@ -57,57 +103,77 @@ describe.skipIf(!reachable || pgOnly)("tenant 0032: subscription run limit", () 
     return tmp;
   };
 
-  beforeAll(async () => {
-    await migrateLandlord(BASE_URL);
-    await client.connect();
+  /** A space at 0031 with `rows`, migrated to the latest; its rows after. */
+  const migrated = async (rows: Record<string, string>): Promise<Record<string, unknown>> => {
+    const schemaName = schemaNameForSpace(randomUUID());
+    schemas.push(schemaName);
     await client.query(`CREATE SCHEMA "${schemaName}"`);
     await client.query(`SET search_path TO "${schemaName}", public`);
     await migrate(drizzle(client), { migrationsFolder: upTo0031(), migrationsSchema: schemaName });
-    for (const [id, config] of Object.entries(BEFORE))
-      await client.query(`insert into plugin_state (plugin_id, enabled, config) values ($1, true, $2)`, [id, config]);
+    for (const [id, config] of Object.entries(rows))
+      await client.query(`insert into plugin_state (plugin_id, enabled, config) values ($1, true, $2::jsonb)`, [
+        id,
+        config,
+      ]);
     await migrateTenant(schemaName, BASE_URL);
+    const after = await client.query<{ plugin_id: string; config: unknown }>(
+      `select plugin_id, config from "${schemaName}".plugin_state order by plugin_id`,
+    );
+    return Object.fromEntries(after.rows.map((r) => [r.plugin_id, r.config]));
+  };
+
+  beforeAll(async () => {
+    await migrateLandlord(BASE_URL);
+    await client.connect();
   });
 
   afterAll(async () => {
     await client.end().catch(() => undefined);
-    if (BASE_URL) await dropSpaceSchema(schemaName, BASE_URL);
+    if (BASE_URL) for (const s of schemas) await dropSpaceSchema(s, BASE_URL);
     if (tmp) rmSync(tmp, { recursive: true, force: true });
   });
 
-  it("moves the harness plugins' saved 30 to 120 and keeps everything else", async () => {
-    const rows = await client.query<{ plugin_id: string; config: Record<string, unknown> }>(
-      `select plugin_id, config from plugin_state order by plugin_id`,
-    );
-    expect(Object.fromEntries(rows.rows.map((r) => [r.plugin_id, r.config]))).toEqual(AFTER);
-  });
+  for (const c of [SAVED_DEFAULTS, ODD_NUMBERS])
+    it(c.name, async () => {
+      expect(await migrated(c.before)).toEqual(values(c.after));
+    });
 });
 
 describe("space 0008: subscription run limit", () => {
   let dir: string;
+  let folder: string;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "polvo-0008-"));
-  });
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-  it("moves the harness plugins' saved 30 to 120 and keeps everything else", () => {
-    const folder = join(dir, "upto-0007");
+    folder = join(dir, "upto-0007");
     mkdirSync(folder);
     const files = readdirSync(SQLITE_SPACE_MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f));
     for (const f of files.filter((f) => f < "0008")) copyFileSync(join(SQLITE_SPACE_MIGRATIONS, f), join(folder, f));
-    const db = new DatabaseSync(join(dir, "space-0007.db"));
-    db.exec("PRAGMA foreign_keys = ON");
-    db.function("regexp", { deterministic: true }, regexp);
-    migrateSqlite(db, folder);
-    expect(schemaVersion(db)).toBe(8);
-    const insert = db.prepare("INSERT INTO plugin_state (plugin_id, enabled, config) VALUES (?, 1, ?)");
-    for (const [id, config] of Object.entries(BEFORE)) insert.run(id, JSON.stringify(config));
-
-    migrateSqlite(db, SQLITE_SPACE_MIGRATIONS);
-    const rows = db.prepare("SELECT plugin_id, config FROM plugin_state ORDER BY plugin_id").all() as {
-      plugin_id: string;
-      config: string;
-    }[];
-    expect(Object.fromEntries(rows.map((r) => [r.plugin_id, JSON.parse(r.config)]))).toEqual(AFTER);
-    db.close();
   });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** A space at 0007 with `rows`, migrated to the latest; its rows after, as stored text. */
+  const migrated = (rows: Record<string, string>): Record<string, string> => {
+    const db = new DatabaseSync(join(dir, `${randomUUID()}.db`));
+    try {
+      db.exec("PRAGMA foreign_keys = ON");
+      db.function("regexp", { deterministic: true }, regexp);
+      migrateSqlite(db, folder);
+      expect(schemaVersion(db)).toBe(8);
+      const insert = db.prepare("INSERT INTO plugin_state (plugin_id, enabled, config) VALUES (?, 1, ?)");
+      for (const [id, config] of Object.entries(rows)) insert.run(id, config);
+      migrateSqlite(db, SQLITE_SPACE_MIGRATIONS);
+      const after = db.prepare("SELECT plugin_id, config FROM plugin_state ORDER BY plugin_id").all() as {
+        plugin_id: string;
+        config: string;
+      }[];
+      return Object.fromEntries(after.map((r) => [r.plugin_id, r.config]));
+    } finally {
+      db.close();
+    }
+  };
+
+  for (const c of [SAVED_DEFAULTS, ODD_NUMBERS, NOT_JSON])
+    it(c.name, () => {
+      expect(values(migrated(c.before))).toEqual(values(c.after));
+    });
 });
