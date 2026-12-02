@@ -377,7 +377,7 @@ narrow, and write down why.
 
 A plugin can ship its own bundled agents in `bundle.ts` (as `packages/plugins/research` ships
 `research/editor`), or reuse agents from the core catalog (`@polvo/bundles`, plugin id `"bundles"`),
-as GitHub does for Wren (`core/wren`) and Bram (`core/bram`). When a node or tool needs a bundled
+as GitHub does for Vero (`core/wren`) and Ayan (`core/bram`). When a node or tool needs a bundled
 agent's id in a space, it asks the `BundledAgents` service:
 
 ```ts

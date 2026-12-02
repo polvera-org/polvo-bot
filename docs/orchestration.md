@@ -624,7 +624,7 @@ On a phone, Home is a link to `/office`; on wider screens it is plain text, and 
 On the picture and in the list:
 
 - **"for A, B"** under a name: the agents (and you) this agent is working for right now. "for
-  Polvo, Juno +2" shows two names and counts the rest. Working for you alone just says "Working".
+  Ori, Iza +2" shows two names and counts the rest. Working for you alone just says "Working".
 - **"×N"**: that agent has N runs going at once.
 - A line between two agents glows while the lower one works for the upper one.
 

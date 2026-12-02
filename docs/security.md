@@ -61,7 +61,7 @@ depth.
 | **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production` (the image sets `production`) | `packages/workspaces/src/remote.ts` | Clear-text git in production |
 | **Caps and pause.** Per-repo daily caps and per-PR caps, checked and counted in one transaction, with schema ceilings; a per-tick limit on new PRs; global and per-repo pause checked at every tick and every node | `packages/shared/src/github.ts`, `trigger.ts`, `review.ts`, `fix.ts` | Cost and noise from a burst of PRs |
 | **Consent cannot be manufactured.** Bundle and instance installs land switched off, and no agent tool creates or enables an automation | `packages/automations/src/service/installs.ts`, `service/instances.ts` | An agent turning on posting by itself |
-| **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), made a git repository of its own from objects only: the commits from the merge base with the pull request's base to the checked commit, each with its tree, shallow at that merge base; no config, remote, credential, hook or other ref of the checkout. That history is walked in the checkout's `.git`, which Bram can write, with grafts (`GIT_GRAFT_FILE=/dev/null`), replace refs and the commit-graph file (`core.commitGraph=false`) off, so a planted file cannot give the head another branch's commit as a parent. A HOME of its own, an env built from nothing, a network of its own per step ([below](#sandboxed-checks-a-network-of-their-own); registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
+| **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), made a git repository of its own from objects only: the commits from the merge base with the pull request's base to the checked commit, each with its tree, shallow at that merge base; no config, remote, credential, hook or other ref of the checkout. That history is walked in the checkout's `.git`, which Ayan can write, with grafts (`GIT_GRAFT_FILE=/dev/null`), replace refs and the commit-graph file (`core.commitGraph=false`) off, so a planted file cannot give the head another branch's commit as a parent. A HOME of its own, an env built from nothing, a network of its own per step ([below](#sandboxed-checks-a-network-of-their-own); registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
 
 ### Input from outside contributors
 
@@ -167,7 +167,7 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 **Work without asking** is a per-agent switch (`agents.autonomy`); only the space's owner changes
 it, and every change is in the audit log. It is on by default for a new agent the owner makes and
 for a core catalog agent with direct chat when it is first added. A plugin's own agents are added with it off.
-GitHub's runs use the core agents Wren (reviews) and Bram (fixes), and those untrusted runs never
+GitHub's runs use the core agents Vero (`core/wren`, reviews) and Ayan (`core/bram`, fixes), and those untrusted runs never
 work without asking. A bundle update never writes the switch, and existing agents were not changed when the
 default moved (2026-11-23). A member's new agent starts with it off.
 
@@ -1052,7 +1052,7 @@ on your ElevenLabs account.
   that cannot see the membership, as seen on github.com (#116): such a member's comments are left
   out of answers they did not resolve and out of reviews, unless they are listed in "Who may
   answer".
-- **Prompt injection still changes what Wren says.** It can make a review wrong or
+- **Prompt injection still changes what Vero says.** It can make a review wrong or
   noisy. It cannot make Polvo post anything but an escaped comment review, a marked escalation,
   or a fix PR into the PR's branch.
 - **`search_web` and `ask_web`** can still send question text from a network-off standard run to
