@@ -169,7 +169,7 @@ describe("phone and connections", SCENES, () => {
     fireEvent.click(within(market).getByRole("radio", { name: /^Agents/ }));
     expect(list("apps")).toHaveAttribute("inert");
     expect(list("agents")).not.toHaveAttribute("inert");
-    expect(within(list("agents")).getByText("Bram")).toBeInTheDocument();
+    expect(within(list("agents")).getByText("Ayan")).toBeInTheDocument();
     fireEvent.click(within(market).getByRole("radio", { name: /^Skills/ }));
     expect(list("skills")).not.toHaveAttribute("inert");
     expect(within(list("skills")).getByText(c.skillsMore)).toBeInTheDocument();

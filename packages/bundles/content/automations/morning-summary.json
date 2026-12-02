@@ -1,10 +1,10 @@
 {
   "key": "core/morning-summary",
-  "version": 2,
+  "version": 3,
   "name": "Morning summary",
   "summary": "Every weekday morning your main agent posts what to focus on today.",
   "pitch": "A short weekday note from your main agent in its own thread: what matters today and what is waiting on you.",
-  "whenOn": "Every weekday at 08:00 (your space's time zone), your main agent (Polvo, or the name you gave it) looks at what it knows of your priorities and the workspace and posts a short plan for the day to this routine's thread. It sends nothing outside the app.",
+  "whenOn": "Every weekday at 08:00 (your space's time zone), your main agent looks at what it knows of your priorities and the workspace and posts a short plan for the day to this routine's thread. It sends nothing outside the app.",
   "tags": [
     "routine"
   ],

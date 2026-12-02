@@ -687,7 +687,7 @@ function runScenario(ctx: MockContext, scenario: (typeof DEMO_SCENARIOS)[number]
     overridesOf(ctx).remove(`${spaceId}:core/scout`);
     newer(
       "core/scout",
-      "Scout now says how sure it is about each source.",
+      "Mila now says how sure it is about each source.",
       "\n\nAfter each source, say how sure you are about it: sure, probably, or unsure.",
     );
     return;

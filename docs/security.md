@@ -338,6 +338,7 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    | A message the space's owner sent in the app | yes, with the token |
    | A child, a `delegate` helper or a report wake-up of a computer run | yes, with its parent's grants (inherited) |
    | A schedule routine the owner wrote and switched on, fired by its schedule or by the owner's own Run now or Retry | yes, with the token. Whoever last saved it and last switched it on must be the owner, both when the run copied the routine and now, with the same content |
+   | The same, for a routine the owner added from the Market's own catalog and switched on | yes, with the token, on the same terms. Installing records nobody, so it counts from the owner's switch-on; a Market update records whoever pressed it, so one by anyone else takes it off the owner until they save it. Its text ships with the app's release, so choosing it is trusting what the release says it does. A plugin's automations never count |
    | A channel message (Slack) whose sender id is on the plugin's trusted-senders list | yes, with the token. Empty list: never |
    | A member's message, a member's routine, a member's Run now or Retry | no |
    | A GitHub review or fix run | no: untrusted profile, as before |

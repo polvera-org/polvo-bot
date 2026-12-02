@@ -13,14 +13,15 @@ import { renderApp } from "./helpers";
 const polvera = { spaceId: SPACE.polvera };
 
 describe("github settings: the token's permissions (design 4.5)", () => {
-  it("lists the six repository permissions, and what never to give", () => {
+  it("lists the six repository permissions, the organization's Projects, and what never to give", () => {
     expect(TOKEN_PERMISSIONS.map((p) => `${p.name}: ${p.access}`)).toEqual([
       "Metadata: Read-only",
       "Contents: Read and write",
       "Pull requests: Read and write",
       "Issues: Read and write",
       "Commit statuses: Read-only",
-      "Actions: Read-only",
+      "Actions: Read and write",
+      "Projects (Organization permissions): Read and write",
     ]);
     expect(TOKEN_NEVER).toMatch(/no account permissions/);
     expect(TOKEN_NEVER).toMatch(/Workflows/);
@@ -35,7 +36,7 @@ describe("github settings: the token's permissions (design 4.5)", () => {
     await user.click(screen.getByRole("button", { name: "Not connected" }));
     const section = await screen.findByRole("region", { name: "Connect a bot account" });
     const perms = within(section).getByRole("list", { name: "Permissions to set" });
-    for (const name of ["Commit statuses", "Actions", "Pull requests"])
+    for (const name of ["Commit statuses", "Actions", "Pull requests", "Projects (Organization permissions)"])
       expect(within(perms).getByText(name)).toBeInTheDocument();
     expect(within(section).getByText(/Only select repositories/)).toBeInTheDocument();
     expect(within(section).getByText(/Set an expiry/)).toBeInTheDocument();

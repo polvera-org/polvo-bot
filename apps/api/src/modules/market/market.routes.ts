@@ -48,7 +48,7 @@ export function marketRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.post("/api/market/:id/update", { schema: { params: keyParam, body: marketUpdateInput, response: { 200: marketUpdateResult } } }, (req) =>
-    market.update(spaceOf(req), req.params.id, { keepCopy: req.body.keepCopy }),
+    market.update(spaceOf(req), req.params.id, { keepCopy: req.body.keepCopy, by: { userId: userOf(req).id } }),
   );
 
   app.delete("/api/market/:id", { schema: { params: keyParam, response: { 200: marketRemoveResult } } }, (req) =>

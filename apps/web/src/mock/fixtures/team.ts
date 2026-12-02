@@ -34,31 +34,50 @@ export const edges = (): EdgeRow[] => [
 export const CORE_TEAM: readonly { from: string; to: string; why: string }[] = [
   {
     from: "core/lead",
+    to: "core/juno",
+    why: "The main agent asks the architect for a design before a big job.",
+  },
+  {
+    from: "core/lead",
+    to: "core/bram",
+    why: "The main agent hands code work to the builder.",
+  },
+  {
+    from: "core/lead",
+    to: "core/wren",
+    why: "The main agent asks the reviewer to check a change.",
+  },
+  {
+    from: "core/lead",
+    to: "core/scout",
+    why: "The main agent asks the researcher to look something up or check a fact.",
+  },
+  {
+    from: "core/lead",
+    to: "core/quill",
+    why: "The main agent hands writing to the writer.",
+  },
+  {
+    from: "core/lead",
+    to: "core/pixel",
+    why: "The main agent hands page work to the designer.",
+  },
+  {
+    from: "core/lead",
     to: "core/noor",
     why: "The main agent asks Noor to pin down what done means.",
   },
-  { from: "core/lead", to: "core/bram", why: "The main agent hands code work to Bram." },
-  { from: "core/lead", to: "core/wren", why: "The main agent asks Wren to review a change." },
-  { from: "core/lead", to: "core/scout", why: "The main agent asks Scout to look something up." },
   {
     from: "core/lead",
-    to: "core/juno",
-    why: "The main agent asks Juno for a plan before a big job.",
+    to: "core/sweep",
+    why: "The main agent asks Sweep for housekeeping.",
   },
-  { from: "core/lead", to: "core/pixel", why: "The main agent hands page work to Pixel." },
-  { from: "core/lead", to: "core/quill", why: "The main agent hands writing to Quill." },
-  { from: "core/lead", to: "core/sweep", why: "The main agent asks Sweep for housekeeping." },
-  { from: "core/juno", to: "core/noor", why: "Juno asks Noor to pin down a vague request." },
-  { from: "core/juno", to: "core/scout", why: "Juno asks Scout to find facts before planning." },
-  { from: "core/noor", to: "core/scout", why: "Noor asks Scout for facts that settle a question." },
-  { from: "core/bram", to: "core/wren", why: "Bram asks Wren to review a finished change." },
-  { from: "core/pixel", to: "core/quill", why: "Pixel asks Quill for page copy." },
-  { from: "core/quill", to: "core/scout", why: "Quill asks Scout to check a fact." },
 ];
 
 /**
- * The eight bundled agents, as the demo's "add the ready-made team" puts them in a space (mock
- * only, from the team screen's "Demo states"). Names and jobs are the catalog's.
+ * The nine bundled agents, the main agent first, as the demo's "add the ready-made team" puts them
+ * in a space (mock only, from the team screen's "Demo states"). Names and jobs are the catalog's:
+ * the catalog's team is hub and spoke, so its lines all start at the main agent.
  */
 export const READY_MADE_AGENTS: readonly {
   key: string;
@@ -67,9 +86,15 @@ export const READY_MADE_AGENTS: readonly {
   avatarSeed: string;
 }[] = [
   {
+    key: "core/lead",
+    name: "Ori",
+    job: "Your main agent and thinking partner. Talk to it, and it gets the team on the job",
+    avatarSeed: "otto-lead",
+  },
+  {
     key: "core/juno",
-    name: "Juno",
-    job: "Breaks a goal into small steps and says what to do first",
+    name: "Iza",
+    job: "Designs how a change fits together and splits it into steps",
     avatarSeed: "juno-planner",
   },
   {
@@ -80,32 +105,32 @@ export const READY_MADE_AGENTS: readonly {
   },
   {
     key: "core/bram",
-    name: "Bram",
-    job: "Writes and fixes code in your workspace",
+    name: "Ayan",
+    job: "Writes and fixes code in your workspace, test first",
     avatarSeed: "bram-builder",
   },
   {
     key: "core/wren",
-    name: "Wren",
-    job: "Checks a change and says plainly what is wrong",
+    name: "Vero",
+    job: "Checks a change, runs it, and says plainly what is wrong",
     avatarSeed: "wren-reviewer",
   },
   {
     key: "core/quill",
-    name: "Quill",
-    job: "Writes posts, emails, docs and changelogs in your voice",
+    name: "Pena",
+    job: "Writes posts, emails, pitches, docs and changelogs in your voice",
     avatarSeed: "quill-writer",
   },
   {
     key: "core/scout",
-    name: "Scout",
-    job: "Looks things up and answers in one page, with sources",
+    name: "Mila",
+    job: "Looks things up, checks facts and keeps the docs true, with sources",
     avatarSeed: "scout-researcher",
   },
   {
     key: "core/pixel",
     name: "Pixel",
-    job: "Builds a small website and asks you before it goes live",
+    job: "Designs and builds a small website, and asks you before it goes live",
     avatarSeed: "pixel-page-maker",
   },
   {

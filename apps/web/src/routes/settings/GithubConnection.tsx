@@ -26,8 +26,8 @@ import { safeHref } from "../../lib/links";
 import { loopWaits, needsNewToken, tokenState } from "./githubWords";
 
 /**
- * What to tick on GitHub's token page, and why. Repository permissions only. The same token serves
- * reviews and the agent's computer.
+ * What to tick on GitHub's token page, and why: repository permissions, and one organization
+ * permission for a project board. The same token serves reviews and the agent's computer.
  */
 export const TOKEN_PERMISSIONS = [
   { name: "Metadata", access: "Read-only", why: "GitHub ticks this one for you." },
@@ -43,7 +43,16 @@ export const TOKEN_PERMISSIONS = [
   },
   { name: "Issues", access: "Read and write", why: "For issues, labels and comments." },
   { name: "Commit statuses", access: "Read-only", why: "To show whether checks pass." },
-  { name: "Actions", access: "Read-only", why: "The review loop needs it to see whether CI ran." },
+  {
+    name: "Actions",
+    access: "Read and write",
+    why: "The review loop needs to read whether CI ran. Write lets it re-run a failed CI job once.",
+  },
+  {
+    name: "Projects (Organization permissions)",
+    access: "Read and write",
+    why: "Optional. Lets agents on their computer read and move items on the organization's project board.",
+  },
 ] as const;
 
 /** What the token must never have, said once under the list. */

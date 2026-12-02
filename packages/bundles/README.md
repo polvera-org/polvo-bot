@@ -48,9 +48,9 @@ Bram and Wren are also the GitHub plugin's fixer and reviewer: its automations n
 
 The routines that read the owner's priorities, and the memory tidy-up, run as the main agent (`core/lead`): it is the agent the owner talks to, so its memory holds the priorities. On install `core/lead` resolves to the space's main agent, whatever it was renamed to.
 
-Team shape (`content/team.json`): the main agent (`core/lead`) may hand work to every other bundled agent; Juno to Noor and Scout (inputs to a plan; Juno returns plans and runs none); Noor to Scout; Bram to Wren; Pixel to Quill; Quill to Scout. It is acyclic, and no chain from the main agent is longer than the 3 hops `delegate` allows (tested).
+Team shape (`content/team.json`): hub and spoke. The main agent (`core/lead`) may hand work to every other bundled agent, and no other agent hands work to anyone: the main agent routes between them (a finished change goes to the reviewer through it). The agents' instructions never name another agent, because names differ per install. It is acyclic, and no chain from the main agent is longer than the 3 hops `delegate` allows (tested).
 
-Starter picks (`content/starters.json`): Noor, Bram, Wren, Scout, each with a one-line blurb and a suggested first message about the owner's project. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. When a plugin installs core agents it needs (Bram and Wren with the GitHub plugin, when missing), the main agent gets a line to each agent that install created, unless the line would make a loop or a chain longer than 3 hops. An agent the owner adds from the Market gets no line on its own: the team screen suggests the main agent's line to it from `team.json`.
+Starter picks (`content/starters.json`): `core/juno`, `core/bram`, `core/wren`, `core/scout` (architect, builder, reviewer, researcher), each with a one-line blurb and a suggested first message about the owner's project. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. When a plugin installs core agents it needs (Bram and Wren with the GitHub plugin, when missing), the main agent gets a line to each agent that install created, unless the line would make a loop or a chain longer than 3 hops. An agent the owner adds from the Market gets no line on its own: the team screen suggests the main agent's line to it from `team.json`.
 
 ## What lives where
 
@@ -90,7 +90,7 @@ Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line f
 2. Agents list only skill keys that exist; automations list the agent and skill keys they use, and every `core.prompt_agent` `agentId` must be one of the automation's `agents`.
 3. To change an existing entry, edit it and raise its `version` by one.
 4. Run `pnpm --filter @polvo/bundles lock` to refresh `test/versions.lock.json`, then `pnpm --filter @polvo/bundles test`. The tests check the bundle with `checkBundle`, automation graphs (core nodes only, one trigger, no cycle, templates point upstream, valid schedules), the team shape, starter picks, listings and the kernel's plugin conformance suite.
-5. Keep text plain: short instructions, a "When unsure:" paragraph for agents, a "Use this when" line for skills, no real company or person names, no secrets.
+5. Keep text plain: short instructions, a "When unsure:" paragraph for agents, a "Use this when" line for skills, no real company or person names, no secrets. Everything under `content/` is public and harness-neutral: no personal paths, hosts, vault or tool names of one setup, and no mechanics of one coding tool. A denylist test in `test/content.test.ts` reads every content file and fails on them; it keeps its patterns, not the docs.
 
 ## Things the installer must do (decisions)
 

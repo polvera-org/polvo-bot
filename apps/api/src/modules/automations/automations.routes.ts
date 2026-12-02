@@ -272,7 +272,10 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
     { schema: { params: idParam, body: applyUpdateInput.nullish(), response: { 200: automationSchema } } },
     async (req) => {
       const space = spaceOf(req);
-      const v = await automations.updateFromSource(space, req.params.id, { force: req.body?.force === true });
+      const v = await automations.updateFromSource(space, req.params.id, {
+        force: req.body?.force === true,
+        by: { userId: userOf(req).id },
+      });
       return dtoOf(space, v);
     },
   );

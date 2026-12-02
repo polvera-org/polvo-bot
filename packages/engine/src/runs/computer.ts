@@ -41,9 +41,21 @@ export type ComputerOrigin =
   | { kind: "channel"; senderTrusted: boolean };
 
 /**
- * A routine the owner wrote and switched on (design 2): on, not deleted, a schedule trigger, not a
- * plugin's, and whoever last saved it and whoever last switched it on are both the space's owner
- * (review M1). A member's create, edit, copy or switch-on, or a save by the system, gives no.
+ * `source_plugin` of a routine installed from the core catalog (the Market's own entries; the API
+ * calls it `MARKET_PLUGIN`). apps/api/test/routine-editors.test.ts pins the two together.
+ */
+export const CORE_CATALOG_SOURCE = "bundles";
+
+/**
+ * A routine the owner wrote and switched on (design 2): on, not deleted, a schedule trigger, made
+ * by hand or installed from the core catalog, and whoever last saved it and whoever last switched
+ * it on are both the space's owner (review M1). A member's create, edit, copy, Market update or
+ * switch-on, or a save by the system (an install), gives no.
+ *
+ * A core catalog routine counts because the owner chose it and switched it on: its text ships
+ * with this release of the app, as the agents' own instructions do, and no member or outside party
+ * wrote it. A plugin's routine never counts, whoever switched it on: the GitHub review loop and
+ * its kind read text from outside the space (pull requests, comments).
  */
 export function isOwnerRoutine(
   row: Pick<
@@ -57,7 +69,7 @@ export function isOwnerRoutine(
     row.enabled &&
     !row.deletedAt &&
     row.triggerType === "core.schedule" &&
-    row.sourcePlugin === null &&
+    (row.sourcePlugin === null || row.sourcePlugin === CORE_CATALOG_SOURCE) &&
     row.updatedBy === ownerUserId &&
     row.enabledBy === ownerUserId
   );
