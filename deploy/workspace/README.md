@@ -299,7 +299,9 @@ pool uid. Not yet run under Podman.
 
 `HEALTHCHECK` calls `GET /health` on `127.0.0.1:${POLVO_PORT:-4420}` inside the container: 200
 with the database up, 503 without. Migrations run before the port opens, hence the 120 s start
-period.
+period. compose.yaml's own check gives the workspace longer: `POLVO_START_PERIOD` in `.env`
+(default `600s`), since a first start on a slow host can take minutes; a healthy answer ends the
+wait at once. While `polvo` waits for it, it says every minute that the stack is still starting.
 
 ## Check the walls
 
@@ -856,6 +858,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_IMAGE` | `ghcr.io/polvera-org/polvo` | The image name. |
 | `POLVO_IMAGE_DIGEST` | empty | `sha256:...` from the release's job summary: pins the pulled image, so `POLVO_VERSION` alone cannot change what runs. Leave empty when building here. |
 | `POLVO_BUILD` | empty | Build id passed to `docker compose build` (`version.json`, image label). |
+| `POLVO_START_PERIOD` | `600s` | How long the workspace may take to start before failed health checks count (the migrations of a first start on a slow host). `polvo start`, `upgrade` and the installer wait that long, then three failed checks. |
 | `POLVO_HOST_PORT` | `4420` | Host port of the app, on `127.0.0.1`. Change `POLVO_PUBLIC_URL` with it. |
 | `POLVO_HOST_PAGES_PORT` | `4430` | Host port of published pages, on `127.0.0.1`. Change `POLVO_PAGES_URL` with it. |
 | `POLVO_HOST_VOICE_PORT` | `4440` | Host port of the voice listener, on `127.0.0.1`. Read only with `compose.voice.yaml` (polvo.env sets `POLVO_VOICE_URL`). |

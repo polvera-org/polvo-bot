@@ -73,6 +73,8 @@ case $1 in
         # users-up-unhealthy: its containers start but never become healthy (up --wait fails).
         if [ "$iso" != sandcrab ] && [ -f "$S/users-up-fail" ]; then exit 1; fi
         if [ "$iso" != sandcrab ] && [ -f "$S/users-up-unhealthy" ]; then printf users >"$S/up"; exit 1; fi
+        # up-slow: a first start that takes a few seconds (migrations on a slow host).
+        [ -f "$S/up-slow" ] && sleep 3
         printf '%s' "${"${iso:-users}"}" >"$S/up"; exit 0 ;;
       stop | down) rm -f "$S/up"; exit 0 ;;
       exec)
@@ -977,6 +979,47 @@ test("repin: a failure goes back to users, exit 11", () => {
   assert.match(lastLine(r.out), /^The sandbox could not be re-pinned: the template image .* could not be pulled: denied\. Polvo runs with users isolation\. Fix that and run: sudo polvo sandbox on$/);
   assert.equal(env(w).POLVO_ISOLATION, "users");
   assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
+});
+
+// ── a slow start ────────────────────────────────────────────────────────────────────────────
+
+test("a slow start prints that it is still starting, so a long wait does not look hung; the health budget is 10 min by default and set in .env", () => {
+  const w = world();
+  writeFileSync(path.join(w.state, "up-slow"), "");
+  const r = polvo(w, ["restart"], { extraEnv: { POLVO_START_NOTE_EVERY: "1" } });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /^polvo: still starting \(\d+ s so far\): the first start runs the database migrations, which can take minutes on a slow host\. Compose waits up to POLVO_START_PERIOD \(\.env; 600s by default\), then three failed health checks$/m);
+  assert.match(r.out, /^polvo: running at /m);
+  // No note once it answered: the last line is the end.
+  assert.match(lastLine(r.out), /^polvo: running at /);
+  // A quick start says nothing of the kind.
+  rmSync(path.join(w.state, "up-slow"));
+  const q = polvo(w, ["restart"], { extraEnv: { POLVO_START_NOTE_EVERY: "1" } });
+  assert.equal(q.code, 0, q.all);
+  assert.doesNotMatch(q.out, /still starting/);
+  // Nothing of the note outlives the start: run as install.sh runs it (its stdout also on fd 3),
+  // with the real minute between notes, the output ends when polvo does, not a minute later.
+  const t0 = Date.now();
+  const held = spawnSync("/bin/bash", ["-c", 'exec 3>&1; exec /bin/bash "$0" restart', path.join(w.dir, "bin/polvo")], {
+    env: {
+      PATH: `${w.bin}:${realTools()}`,
+      HOME: w.base,
+      TMPDIR: w.base,
+      LANG: "C",
+      STUB_STATE: w.state,
+      STUB_ROOT: w.root,
+      POLVO_INSTALL_TEST: "1",
+      POLVO_SANDBOX_ROOT: w.root,
+      POLVO_NONINTERACTIVE: "1",
+    },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  assert.equal(held.status, 0, `${held.stdout}${held.stderr}`);
+  assert.ok(Date.now() - t0 < 20_000, `the output stayed open ${Date.now() - t0} ms after polvo ended`);
+  // The budget itself: the workspace's start period, 600 s unless .env says otherwise.
+  const compose = readFileSync(path.join(ROOT, "deploy/workspace/compose.yaml"), "utf8");
+  assert.match(compose, /^ {6}start_period: \$\{POLVO_START_PERIOD:-600s\}$/m);
 });
 
 // ── upgrade and rollback ────────────────────────────────────────────────────────────────────

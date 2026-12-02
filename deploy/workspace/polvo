@@ -301,6 +301,37 @@ wait_health() {
   return 1
 }
 
+# up_wait: `up -d --wait` of the whole project, saying every minute that it is still starting. Compose
+# itself waits for the workspace's health check (compose.yaml: POLVO_START_PERIOD, 600s by
+# default, then three failed checks), and a first start on a slow host (the migrations) can take
+# minutes: without a line now and then that looks hung. POLVO_START_NOTE_EVERY (seconds) is a
+# hook for the tests and counts only with POLVO_INSTALL_TEST=1.
+START_NOTE_EVERY=60
+[ "${POLVO_INSTALL_TEST:-}" != 1 ] || START_NOTE_EVERY=${POLVO_START_NOTE_EVERY:-60}
+up_wait() {
+  local note rc=0
+  (
+    t=0
+    s=""
+    # Stopped by the kill below: its sleep goes with it. The sleep holds none of the caller's
+    # streams either (install.sh keeps its stdout on fd 3): a sleep that outlived this would keep
+    # whoever reads that output waiting for its end.
+    trap '[ -z "$s" ] || kill "$s" 2>/dev/null; exit 0' TERM
+    while :; do
+      sleep "$START_NOTE_EVERY" >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+      s=$!
+      wait "$s" || true
+      t=$((t + START_NOTE_EVERY))
+      say "still starting ($t s so far): the first start runs the database migrations, which can take minutes on a slow host. Compose waits up to POLVO_START_PERIOD (.env; 600s by default), then three failed health checks"
+    done
+  ) &
+  note=$!
+  dc up -d --wait --no-build || rc=$?
+  kill "$note" 2>/dev/null || true
+  wait "$note" 2>/dev/null || true
+  return "$rc"
+}
+
 # The runtime must answer. Only a Colima profile install.sh created (POLVO_RUNTIME_OWNED) is
 # started from here; any other runtime is yours, and this only says how to start it.
 ensure_runtime() {
@@ -398,7 +429,7 @@ cmd_start() {
   cmd_pull
   say "starting the stack (project $PROJECT)"
   # --no-build: the compose file's build section is for a clone; here the image is pulled.
-  dc up -d --wait --no-build || start_failed "the stack did not become healthy. See: polvo logs workspace"
+  up_wait || start_failed "the stack did not become healthy. See: polvo logs workspace"
   wait_health 180 || start_failed "$HEALTH_URL did not answer within 180 s. See: polvo logs workspace"
   say "running at $URL"
 }
@@ -417,7 +448,7 @@ cmd_restart() {
   require_own
   # The whole project, never one service: test-db joins the workspace's namespace (README.md).
   dc stop
-  dc up -d --wait --no-build || start_failed "the stack did not become healthy. See: polvo logs workspace"
+  up_wait || start_failed "the stack did not become healthy. See: polvo logs workspace"
   wait_health 180 || start_failed "$HEALTH_URL did not answer within 180 s"
   say "running at $URL"
 }
@@ -746,7 +777,7 @@ cmd_upgrade() {
   # 4b. With the sandbox on: Sandcrab and the template of the new release, polvo stopped first.
   sb_before_start
   # 5. Start, health, the wall check. Any failure goes back.
-  if ! dc up -d --wait --no-build; then
+  if ! up_wait; then
     why="the stack did not become healthy"
   elif ! wait_health 180; then
     why="$HEALTH_URL did not answer"
@@ -759,7 +790,7 @@ cmd_upgrade() {
     restore_snapshot
     load_cfg
     sb_before_start
-    dc up -d --wait --no-build || start_failed "the rollback to $old did not become healthy either. See: polvo logs workspace"
+    up_wait || start_failed "the rollback to $old did not become healthy either. See: polvo logs workspace"
     wait_health 180 || start_failed "$old did not answer $HEALTH_URL after the rollback either. See: polvo logs workspace"
     verify_or_stop "the rollback to $old"
     die "upgrade to $new failed ($why); back on $old. Migrations $new ran are not undone${backup_file:+; the database as it was before: $backup_file (polvo restore --force)}"
@@ -847,7 +878,7 @@ cmd_rollback() {
   load_cfg
   cmd_pull
   sb_before_start
-  dc up -d --wait --no-build || start_failed "$to did not become healthy. See: polvo logs workspace"
+  up_wait || start_failed "$to did not become healthy. See: polvo logs workspace"
   verify_or_stop "the rollback"
   say "back on $to at $URL"
   [ -z "$SB_FELL_BACK" ] || warn "$SB_FELL_BACK"

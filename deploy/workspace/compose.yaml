@@ -102,12 +102,14 @@ services:
       nofile: { soft: 65536, hard: 65536 }
     stop_grace_period: 30s
     healthcheck:
-      # 200 with the database up, 503 without. Migrations run before the port opens.
+      # 200 with the database up, 503 without. Migrations run before the port opens. A first start
+      # on a slow host can take minutes (about 4 under arm64 emulation): failed checks count only
+      # after the start period, and a healthy answer ends it at once (start_interval).
       test: ["CMD", "curl", "-fsS", "--max-time", "4", "-o", "/dev/null", "http://127.0.0.1:4420/health"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 120s
+      start_period: ${POLVO_START_PERIOD:-600s}
       start_interval: 3s
     networks:
       polvo_net: {}
