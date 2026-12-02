@@ -7,9 +7,16 @@ troubleshooting.
 
 To run Polvo on your own computer for development, see [dev.md](dev.md) instead. The installer's
 every step and flag, for any machine, is in [deploy/workspace](../deploy/workspace/README.md#install).
+To test an install on throwaway machines, see [testing-installs.md](testing-installs.md).
 
-**Not published yet.** The command below fetches the newest published release. Until the first
-release with this server install is published, it fails.
+**Release candidates only, so far.** The command below fetches the newest final release, and none
+is published yet, so it fails (`404`). Until then, install a release candidate from its own address
+([the releases](https://github.com/polvera-org/polvo-bot/releases) list them); its `install.sh`
+carries its version:
+
+```sh
+curl -fsSL https://github.com/polvera-org/polvo-bot/releases/download/v<version>/install.sh | sudo bash
+```
 
 ## What you need
 
@@ -27,7 +34,7 @@ release with this server install is published, it fails.
   `ghcr.io` (the images). The installer checks both before it asks anything.
 - **An address.** Either a domain name with two DNS records pointing at the server (one for the
   app, one for pages, for example `polvo.example.com` and `pages.polvo.example.com`) and ports 80
-  and 443 open, or [Tailscale](#private-with-tailscale).
+  and 443 open ([how](#open-ports-80-and-443)), or [Tailscale](#private-with-tailscale).
 
 ### Which servers get the sandbox
 
@@ -286,6 +293,34 @@ The proxy listens on ports 80 and 443, gets the certificates, and forwards each 
 Use the ports the installer printed at the end, if it chose others. Both names need a DNS record
 pointing at the server before the proxy can get certificates.
 
+### DNS records
+
+Give each name an `A` record with the server's public IPv4 address. Add an `AAAA` record only when
+the server answers on ports 80 and 443 over IPv6 too. Let's Encrypt
+[always tries IPv6 first](https://letsencrypt.org/docs/ipv6-support/) when a name has an `AAAA`
+record, and falls back to IPv4 only when the IPv6 connection times out: an `AAAA` record that
+points at another machine, or at a server whose IPv6 is refused or answered by something else,
+makes the certificate fail.
+
+### Open ports 80 and 443
+
+The proxy needs ports 80 (for the certificate check and the redirect) and 443 open from the
+internet. Polvo's own ports stay closed: they listen on `127.0.0.1` only. When the server runs
+`ufw`:
+
+```sh
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw allow 443/udp     # optional: HTTP/3 (Caddy)
+sudo ufw status
+```
+
+Open the same ports in your provider's firewall (often called a security group or a cloud
+firewall), if it has one: a server can have both, and either one closed means no certificate.
+
+Caddy also serves HTTP/3, over UDP port 443. With only TCP 443 open, browsers use HTTP/2 instead,
+with no error; open UDP 443 as well to use HTTP/3.
+
 ### Why pages need their own address
 
 Pages that agents build run their own scripts. On an origin of their own, those scripts cannot
@@ -315,8 +350,13 @@ sudo systemctl reload caddy
 ```
 
 Nothing else is needed. Caddy passes the `Host` header on unchanged, sets `X-Forwarded-For`, and
-sends Polvo's live updates (server-sent events) to the browser as they come. Polvo sets its own
-security headers, HSTS included, behind any proxy ([security.md](security.md#the-apps-response-headers)).
+sends Polvo's live updates (server-sent events) to the browser as they come. It also redirects
+`http://` to `https://`. Polvo sets its own security headers, HSTS included, behind any proxy
+([security.md](security.md#the-apps-response-headers)). With the ports open, Caddy had
+certificates for both names within seconds of the reload on a clean Ubuntu 24.04 server;
+`sudo journalctl -u caddy` shows how it went.
+
+A name that is not in the Caddyfile gets an empty page from Caddy, not Polvo's own refusal.
 
 ### nginx and certbot
 
@@ -590,13 +630,21 @@ The installer prints its own lines as `FAILED: …` or `WARN: …`, and a flag i
 | `the sandbox could not be turned on: <why>. Polvo runs with users isolation. …` | See [The sandbox](#the-sandbox). Polvo runs. Fix the step named, then `sudo polvo sandbox on` |
 | `the Sandcrab archive does not match the sha256 this release pins; not installed` | The download is not the file the release names. Polvo stays on `users`. Try again later; if it repeats, report it |
 | `The sandbox could not be re-pinned: <why>. Polvo runs with users isolation. …` | After an upgrade or a rollback. Polvo runs on `users`. Fix the step named, then `sudo polvo sandbox on` |
-| `polvo: ERROR: cannot download https://github.com/polvera-org/polvo-bot/releases/latest/download/install.sh to find the newest release: …` | `polvo upgrade` found no published release, or the server is offline. Nothing was changed |
+| `polvo: ERROR: cannot download https://github.com/polvera-org/polvo-bot/releases/latest/download/install.sh to find the newest release: …` | `polvo upgrade` found no published release, or the server is offline. Nothing was changed. On 0.1.0-rc.1 this is expected: its `polvo` reads only `latest`, which serves no release candidate. Run the newer release's install command instead (`…/releases/download/v<version>/install.sh \| sudo bash`), or `sudo polvo upgrade <version> --digest sha256:<digest>` from its release notes |
 | `the isolation self-test failed on this runtime … so the API refused to run and the stack was stopped` (or `the isolation check failed on this runtime …, so polvo was stopped`) | The walls between agents did not hold (exit 5). `sudo polvo logs workspace` and `sudo polvo doctor` say more |
 | `polvo sandbox on failed its isolation check on users isolation too, so agents would not be walled off; …` | Neither the sandbox nor `users` passed the wall check (exit 5). polvo's line above says whether it stopped the stack; if not, `sudo polvo stop`. `sudo polvo doctor` says more |
 | `polvo sandbox off failed its isolation check; …` | A second run with `--sandbox no`: `users` did not pass the wall check (exit 5). polvo's line above says whether it stopped the stack. `sudo polvo doctor` says more |
 | `polvo sandbox on failed with exit 1, and Polvo is not known to run on verified walls …` | The sandbox failed and Polvo did not start again on `users`. `sudo polvo status` and `sudo polvo logs workspace` say more |
 | `/usr/local/bin/polvo: Permission denied` | The install is root's: run `sudo polvo …` |
+| `WARN: NOT verified: this gh (gh version 2.45.0) has no attestation command (gh 2.49 or newer has), …` | A `gh` older than 2.49, such as Ubuntu 24.04's own package. The install goes on; the files were checked against the checksums in `install.sh`, which catches a broken download but not a changed release. To check the signature, install a current `gh` from [cli.github.com](https://cli.github.com) and run the command again |
+| `Docker runs, but this user cannot reach it (permission denied on its socket): …` | You ran the installer without `sudo`, as a user outside the `docker` group, so it tried an install for that user. For a server install run it as root: `… \| sudo bash` |
+| `still starting (60 s so far): the first start runs the database migrations, …` | Normal on a slow or small server: the first start can take minutes. Polvo waits up to `POLVO_START_PERIOD` (in `/opt/polvo/.env`, 600 s by default), then three failed health checks |
+| `polvo did not start, so the stack was stopped …` | Read `sudo polvo logs workspace`. If it was still starting (migrations) when the time ran out, set a longer `POLVO_START_PERIOD` in `/opt/polvo/.env` (for example `900s`), then `sudo polvo start` |
+| `polvo: ERROR: the stack did not become healthy. …` right after you pressed Ctrl-C | The wait was stopped, not Polvo. `sudo polvo status` says whether it is up |
+| `… has no plain manifest.json: not a polvo SQLite backup` and `polvo-restore: ERROR: restore of the database failed …` | A known bug: restoring a SQLite backup fails (issue #83). The database is as it was and the stack is stopped: `sudo polvo start` |
 | The browser shows `This server does not answer for that address.` | The proxy sent a host name Polvo does not know. Check `Host $host` (nginx), and that the names in the proxy are your URL and pages URL |
+| An empty page, behind Caddy | The name you opened is not in the Caddyfile. Use the names in it, or add the name |
+| No certificate: Caddy's log (`sudo journalctl -u caddy`) shows a timeout or a refused connection for the name | Ports 80 and 443 are closed in the server's firewall or the provider's ([Open ports 80 and 443](#open-ports-80-and-443)), or the name's DNS points elsewhere: check its `A` record, and any `AAAA` record ([DNS records](#dns-records)) |
 | Sign-in does not stick | The address is not `https://`. Sign-in needs HTTPS on anything but `localhost` |
 
 `sudo polvo status`, `sudo polvo logs workspace` and `sudo polvo doctor` show the state of the

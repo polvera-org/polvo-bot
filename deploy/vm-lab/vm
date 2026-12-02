@@ -1,0 +1,388 @@
+#!/usr/bin/env bash
+# Throwaway QEMU/KVM VMs for live installer tests: a contributor tool, not part of an install.
+# docs/testing-installs.md is the guide. Plain QEMU, no libvirt: each VM is a qcow2 overlay on a
+# pristine Ubuntu cloud image, set up by a cloud-init seed ISO, on QEMU's user-mode network
+# (slirp), so the host needs no bridge, tap device or firewall change.
+#
+#   vm images                     download the Ubuntu cloud images, checked against SHA256SUMS
+#   vm create <name> <noble|jammy> <amd64|arm64> <memory MB> <cpus> <disk GB> [fwd ...]
+#   vm start [--no-wait] <name>   boot and wait for SSH (amd64 ~30 s, arm64 several minutes)
+#   vm stop <name>                ACPI shutdown, then SIGTERM after 90 s (arm64: 240 s)
+#   vm reset <name>               a fresh overlay from the pristine image, then start
+#   vm destroy <name>             stop, and delete the VM's folder
+#   vm ssh <name> [command ...]   ssh as ubuntu (passwordless sudo)
+#   vm list                       state, sizes, ports, and the budget in use
+#
+# Symbolic links named vm-create, vm-start and so on run the matching command.
+#
+# A forward rule `fwd` is HPORT:GPORT (host 127.0.0.1:HPORT to guest GPORT), ADDR:HPORT:GPORT
+# (0.0.0.0:443:443 is public), or a raw QEMU hostfwd rule (tcp:ADDR:H-:G, udp:...). Slirp forwards
+# IPv4 only. A host port below 1024 needs the copy of QEMU named by POLVO_VMS_LOWPORT_QEMU, which
+# may hold cap_net_bind_service (docs/testing-installs.md, "A public HTTPS test").
+#
+# Needs: qemu-system-x86 (and qemu-system-arm, qemu-efi-aarch64 for arm64), qemu-utils,
+# cloud-image-utils, curl, ssh, and OpenBSD netcat (`nc -U`) for a clean shutdown. Ubuntu or Debian
+# host paths: the arm64 firmware is read from /usr/share/AAVMF.
+set -euo pipefail
+
+ROOT="${POLVO_VMS_ROOT:-$HOME/polvo-vms}"
+IMAGES="$ROOT/images"
+VMS="$ROOT/vms"
+KEY="$ROOT/keys/id_ed25519"
+
+# What all running VMs together may use, so the host keeps room for other work.
+MAX_VMS="${POLVO_VMS_MAX_VMS:-4}"
+MAX_MEM_MB="${POLVO_VMS_MAX_MEM_MB:-12288}"
+MAX_CPUS="${POLVO_VMS_MAX_CPUS:-8}"
+
+SSH_PORT_BASE="${POLVO_VMS_SSH_PORT_BASE:-2220}"
+LOWPORT_QEMU="${POLVO_VMS_LOWPORT_QEMU:-/usr/local/lib/polvo-vms/qemu-system-x86_64-lowports}"
+IMAGE_BASE_URL="${POLVO_VMS_IMAGE_BASE_URL:-https://cloud-images.ubuntu.com}"
+AAVMF_CODE=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd
+AAVMF_VARS=/usr/share/AAVMF/AAVMF_VARS.fd
+
+SSH_OPTS=(-i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+  -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes -o IdentitiesOnly=yes)
+
+die() { echo "error: $*" >&2; exit 1; }
+log() { echo "[$(date +%H:%M:%S)] $*" >&2; }
+
+vmdir() { echo "$VMS/$1"; }
+need_vm() { [ -f "$(vmdir "$1")/config" ] || die "no VM named '$1' (see: vm list)"; }
+# The config holds plain NAME=value lines written by cmd_create.
+load() {
+  need_vm "$1"
+  # shellcheck disable=SC1090,SC1091
+  . "$(vmdir "$1")/config"
+}
+
+pid_of() {
+  local p pid
+  p="$(vmdir "$1")/pid"
+  [ -f "$p" ] || return 1
+  pid=$(cat "$p")
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && grep -q "polvo-vm-$1" "/proc/$pid/cmdline" 2>/dev/null && echo "$pid"
+}
+running() { pid_of "$1" >/dev/null; }
+
+ensure_key() {
+  mkdir -p "$ROOT/keys"
+  chmod 700 "$ROOT/keys"
+  [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C polvo-vms -f "$KEY"
+  chmod 600 "$KEY" "$KEY.pub"
+}
+
+# "HPORT:GPORT" -> tcp:127.0.0.1:HPORT-:GPORT; "ADDR:HPORT:GPORT" -> tcp:ADDR:HPORT-:GPORT;
+# "tcp:..." and "udp:..." pass through unchanged.
+norm_fwd() {
+  local r="$1" a h g
+  case "$r" in
+    tcp:* | udp:*) echo "$r" ;;
+    *:*:*) IFS=: read -r a h g <<<"$r"; echo "tcp:$a:$h-:$g" ;;
+    *:*) IFS=: read -r h g <<<"$r"; echo "tcp:127.0.0.1:$h-:$g" ;;
+    *) die "bad forward rule '$r' (use HPORT:GPORT or ADDR:HPORT:GPORT)" ;;
+  esac
+}
+fwd_host_port() { local x="${1#*:}"; x="${x#*:}"; echo "${x%%-*}"; } # tcp:ADDR:H-:G -> H
+
+port_busy() { ss -Hltn "sport = :$1" | grep -q .; }
+
+next_ssh_port() {
+  local p=$SSH_PORT_BASE used
+  used=$(cat "$VMS"/*/config 2>/dev/null | sed -n 's/^SSH_PORT=//p')
+  while grep -qx "$p" <<<"$used" || port_busy "$p"; do p=$((p + 1)); done
+  echo "$p"
+}
+
+image_for() { echo "$IMAGES/$1-server-cloudimg-$2.img"; }
+
+# vms_using <release> <arch>: the VMs whose overlay is backed by that image, one per line.
+vms_using() {
+  local c
+  for c in "$VMS"/*/config; do
+    [ -f "$c" ] || continue
+    if [ "$(conf_val "$c" RELEASE)" = "$1" ] && [ "$(conf_val "$c" ARCH)" = "$2" ]; then
+      basename "$(dirname "$c")"
+    fi
+  done
+}
+
+# vm images [<release>/<arch> ...]: the pristine images, each checked against its SHA256SUMS.
+cmd_images() {
+  local want=("$@") ra release arch name sums sum users
+  [ ${#want[@]} -gt 0 ] || want=(noble/amd64 jammy/amd64 noble/arm64)
+  mkdir -p "$IMAGES"
+  for ra in "${want[@]}"; do
+    release=${ra%/*} arch=${ra#*/}
+    [[ "$release" =~ ^(noble|jammy)$ && "$arch" =~ ^(amd64|arm64)$ ]] || die "bad image '$ra' (noble|jammy/amd64|arm64)"
+    name="$release-server-cloudimg-$arch.img"
+    sums=$(curl -fsSL --proto '=https' "$IMAGE_BASE_URL/$release/current/SHA256SUMS") || die "cannot fetch $release's SHA256SUMS"
+    sum=$(awk -v f="*$name" '$2 == f || $2 == substr(f, 2) { print $1 }' <<<"$sums")
+    [ -n "$sum" ] || die "$name is not in $release's SHA256SUMS"
+    if [ -f "$IMAGES/$name" ] && sha256sum "$IMAGES/$name" | grep -q "^$sum "; then
+      log "$name: present, checksum matches"
+      continue
+    fi
+    # An overlay reads its base image on every boot: replacing that image under it corrupts the
+    # VM's disk, stopped or not.
+    users=$(vms_using "$release" "$arch" | tr '\n' ' ')
+    if [ -f "$IMAGES/$name" ] && [ -n "$users" ]; then
+      die "$name here does not match the current upstream image, and these VMs are built on the one here: ${users% }. Destroy them (vm destroy <name>) first, then run this again, and create them again after."
+    fi
+    log "$name: downloading"
+    curl -fL --proto '=https' -o "$IMAGES/$name.part" "$IMAGE_BASE_URL/$release/current/$name"
+    sha256sum "$IMAGES/$name.part" | grep -q "^$sum " || { rm -f "$IMAGES/$name.part"; die "$name: checksum does not match"; }
+    mv "$IMAGES/$name.part" "$IMAGES/$name"
+    chmod 444 "$IMAGES/$name"
+    log "$name: checksum matches"
+  done
+}
+
+make_overlay() {
+  local d
+  d=$(vmdir "$NAME")
+  rm -f "$d/disk.qcow2"
+  qemu-img create -q -f qcow2 -F qcow2 -b "$(image_for "$RELEASE" "$ARCH")" "$d/disk.qcow2" "${DISK_GB}G"
+  if [ "$ARCH" = arm64 ]; then cp "$AAVMF_VARS" "$d/efivars.fd"; fi
+  # A new instance-id, so cloud-init treats each overlay as a first boot.
+  printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$NAME" "$(date +%s)" "$NAME" >"$d/meta-data"
+  cloud-localds "$d/seed.iso" "$d/user-data" "$d/meta-data"
+}
+
+cmd_create() {
+  [ $# -ge 6 ] || die "usage: vm create <name> <noble|jammy> <amd64|arm64> <memory MB> <cpus> <disk GB> [fwd ...]"
+  NAME=$1 RELEASE=$2 ARCH=$3 MEM_MB=$4 CPUS=$5 DISK_GB=$6
+  shift 6
+  [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "name must be [a-z0-9-], at most 31 characters"
+  [[ "$RELEASE" =~ ^(noble|jammy)$ ]] || die "release must be noble or jammy"
+  [[ "$ARCH" =~ ^(amd64|arm64)$ ]] || die "arch must be amd64 or arm64"
+  [[ "$MEM_MB$CPUS$DISK_GB" =~ ^[0-9]+$ ]] || die "memory, cpus and disk must be whole numbers"
+  if [ "$MEM_MB" -gt "$MAX_MEM_MB" ] || [ "$CPUS" -gt "$MAX_CPUS" ]; then
+    die "this VM alone is over the budget ($MAX_MEM_MB MB, $MAX_CPUS vCPUs)"
+  fi
+  [ -f "$(image_for "$RELEASE" "$ARCH")" ] || die "missing $(image_for "$RELEASE" "$ARCH"); run: vm images $RELEASE/$ARCH"
+  local d fwds=() r vsize
+  # An overlay cannot be smaller than its base image's virtual disk.
+  vsize=$(qemu-img info --output=json "$(image_for "$RELEASE" "$ARCH")" | sed -n 's/.*"virtual-size": *\([0-9]*\).*/\1/p' | head -n 1)
+  [[ "$vsize" =~ ^[0-9]+$ ]] || die "cannot read the virtual size of $(image_for "$RELEASE" "$ARCH")"
+  if [ $((DISK_GB * 1024 * 1024 * 1024)) -lt "$vsize" ]; then
+    die "disk ${DISK_GB} GB is smaller than the image's virtual size ($(((vsize + 1073741823) / 1073741824)) GB)"
+  fi
+  d=$(vmdir "$NAME")
+  [ ! -e "$d" ] || die "VM '$NAME' exists (vm destroy it first)"
+  ensure_key
+  for r in "$@"; do fwds+=("$(norm_fwd "$r")"); done
+  mkdir -p "$d"
+  SSH_PORT=$(next_ssh_port)
+  cat >"$d/user-data" <<EOF
+#cloud-config
+hostname: $NAME
+users:
+  - name: ubuntu
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: true
+    ssh_authorized_keys:
+      - $(cat "$KEY.pub")
+ssh_pwauth: false
+disable_root: true
+EOF
+  {
+    echo "NAME=$NAME"
+    echo "RELEASE=$RELEASE"
+    echo "ARCH=$ARCH"
+    echo "MEM_MB=$MEM_MB"
+    echo "CPUS=$CPUS"
+    echo "DISK_GB=$DISK_GB"
+    echo "SSH_PORT=$SSH_PORT"
+    echo "FWDS=\"${fwds[*]:-}\""
+  } >"$d/config"
+  make_overlay
+  log "created $NAME ($RELEASE/$ARCH, ${MEM_MB} MB, $CPUS vCPU, ${DISK_GB} GB, ssh 127.0.0.1:$SSH_PORT${fwds[*]:+, fwd ${fwds[*]}})"
+}
+
+conf_val() { sed -n "s/^$2=//p" "$1"; }
+
+budget_check() {
+  local n=0 mem=0 cpu=0 c other
+  for c in "$VMS"/*/config; do
+    [ -f "$c" ] || continue
+    other=$(basename "$(dirname "$c")")
+    [ "$other" != "$1" ] || continue
+    running "$other" || continue
+    n=$((n + 1))
+    mem=$((mem + $(conf_val "$c" MEM_MB)))
+    cpu=$((cpu + $(conf_val "$c" CPUS)))
+  done
+  local nn=$((n + 1)) nm=$((mem + MEM_MB)) nc=$((cpu + CPUS))
+  if [ "$nn" -gt "$MAX_VMS" ] || [ "$nm" -gt "$MAX_MEM_MB" ] || [ "$nc" -gt "$MAX_CPUS" ]; then
+    die "over the budget: starting $1 would make $nn VMs, $nm MB, $nc vCPUs (at most $MAX_VMS, $MAX_MEM_MB MB, $MAX_CPUS). Stop a VM first."
+  fi
+}
+
+wait_ssh() {
+  local name=$1 timeout=$2 t0=$SECONDS
+  while [ $((SECONDS - t0)) -lt "$timeout" ]; do
+    running "$name" || die "$name exited during boot; see $(vmdir "$name")/serial.log"
+    if ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" ubuntu@127.0.0.1 true 2>/dev/null; then
+      log "$name: ssh up after $((SECONDS - t0)) s"
+      return 0
+    fi
+    sleep 3
+  done
+  die "$name: no ssh after $timeout s; see $(vmdir "$name")/serial.log"
+}
+
+cmd_start() {
+  local wait=1
+  if [ "${1:-}" = "--no-wait" ]; then wait=0; shift; fi
+  [ $# -eq 1 ] || die "usage: vm start [--no-wait] <name>"
+  load "$1"
+  local d q f lowport=0 nets
+  d=$(vmdir "$NAME")
+  if running "$NAME"; then log "$NAME is already running (pid $(pid_of "$NAME"))"; return 0; fi
+  exec 9>"$ROOT/.start.lock"
+  flock 9
+  budget_check "$NAME"
+  if port_busy "$SSH_PORT"; then die "ssh port $SSH_PORT is in use"; fi
+  nets="user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22"
+  # shellcheck disable=SC2153 # FWDS comes from the VM's config, read by load
+  for f in $FWDS; do
+    if port_busy "$(fwd_host_port "$f")"; then die "host port $(fwd_host_port "$f") is in use"; fi
+    if [ "$(fwd_host_port "$f")" -lt 1024 ]; then lowport=1; fi
+    nets+=",hostfwd=$f"
+  done
+  # shellcheck disable=SC2054 # commas are part of QEMU option values, not array separators
+  local common=(-name "polvo-vm-$NAME" -m "$MEM_MB" -smp "$CPUS"
+    -drive "file=$d/disk.qcow2,if=virtio,format=qcow2,discard=unmap"
+    -drive "file=$d/seed.iso,if=virtio,format=raw,readonly=on"
+    -netdev "$nets" -device virtio-net-pci,netdev=n0,romfile=
+    -device virtio-rng-pci
+    -display none -serial "file:$d/serial.log"
+    -monitor "unix:$d/monitor.sock,server,nowait"
+    -pidfile "$d/pid" -daemonize)
+  if [ "$ARCH" = amd64 ]; then
+    q=qemu-system-x86_64
+    if [ "$lowport" = 1 ]; then
+      [ -x "$LOWPORT_QEMU" ] || die "$NAME forwards a host port below 1024; set up $LOWPORT_QEMU first (docs/testing-installs.md)"
+      q=$LOWPORT_QEMU
+    fi
+    # -cpu host passes nested virtualisation through: /dev/kvm exists in the guest.
+    # shellcheck disable=SC2054 # commas are part of QEMU option values, not array separators
+    common+=(-machine q35,accel=kvm -cpu host)
+  else
+    [ "$lowport" = 0 ] || die "host ports below 1024 are only set up for amd64 VMs"
+    q=qemu-system-aarch64
+    # Emulated (TCG). cortex-a72 is ARMv8.0, Ubuntu's arm64 baseline. With QEMU 10.2 and
+    # AAVMF 2025.11, -cpu max hung in the firmware and cortex-a76 and neoverse-n1 stalled at
+    # GRUB; cortex-a72 boots.
+    # shellcheck disable=SC2054 # commas are part of QEMU option values, not array separators
+    common+=(-machine virt -accel tcg,thread=multi -cpu cortex-a72
+      -drive "if=pflash,format=raw,readonly=on,file=$AAVMF_CODE"
+      -drive "if=pflash,format=raw,file=$d/efivars.fd")
+  fi
+  : >"$d/serial.log"
+  # 9>&-: the daemonized QEMU must not inherit, and so hold, the start lock.
+  "$q" "${common[@]}" 9>&-
+  exec 9>&-
+  log "$NAME started (pid $(cat "$d/pid"), ssh 127.0.0.1:$SSH_PORT)"
+  if [ "$wait" = 1 ]; then
+    if [ "$ARCH" = arm64 ]; then wait_ssh "$NAME" 1200; else wait_ssh "$NAME" 300; fi
+  fi
+}
+
+cmd_stop() {
+  [ $# -eq 1 ] || die "usage: vm stop <name>"
+  load "$1"
+  local d pid t t0
+  d=$(vmdir "$NAME")
+  pid=$(pid_of "$NAME") || { log "$NAME is not running"; rm -f "$d/pid"; return 0; }
+  # The ACPI power button: the guest shuts down cleanly.
+  echo system_powerdown | nc -NU "$d/monitor.sock" >/dev/null 2>&1 || true
+  if [ "$ARCH" = arm64 ]; then t=240; else t=90; fi
+  t0=$SECONDS
+  while kill -0 "$pid" 2>/dev/null && [ $((SECONDS - t0)) -lt "$t" ]; do sleep 2; done
+  if kill -0 "$pid" 2>/dev/null; then
+    log "$NAME: no clean shutdown after $t s, sending SIGTERM"
+    kill "$pid"
+    sleep 3
+    if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid"; fi
+  fi
+  rm -f "$d/pid" "$d/monitor.sock"
+  log "$NAME stopped after $((SECONDS - t0)) s"
+}
+
+cmd_destroy() {
+  [ $# -eq 1 ] || die "usage: vm destroy <name>"
+  need_vm "$1"
+  cmd_stop "$1"
+  rm -rf "$(vmdir "$1")"
+  log "$1 destroyed"
+}
+
+cmd_reset() {
+  [ $# -eq 1 ] || die "usage: vm reset <name>"
+  load "$1"
+  local t0=$SECONDS d pid
+  d=$(vmdir "$NAME")
+  if running "$NAME"; then
+    # A throwaway disk: no clean shutdown needed.
+    pid=$(pid_of "$NAME")
+    kill "$pid"
+    while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+    rm -f "$d/pid" "$d/monitor.sock"
+  fi
+  make_overlay
+  cmd_start "$NAME"
+  log "$NAME reset in $((SECONDS - t0)) s"
+}
+
+cmd_ssh() {
+  [ $# -ge 1 ] || die "usage: vm ssh <name> [command ...]"
+  load "$1"
+  shift
+  running "$NAME" || die "$NAME is not running"
+  exec ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" ubuntu@127.0.0.1 "$@"
+}
+
+cmd_list() {
+  local c n st ov tm=0 tc=0 tn=0
+  printf '%-12s %-8s %-6s %-6s %7s %4s %6s %6s %9s  %s\n' NAME STATE REL ARCH MEM_MB CPU DISK SSH OVERLAY FORWARDS
+  for c in "$VMS"/*/config; do
+    [ -f "$c" ] || continue
+    n=$(basename "$(dirname "$c")")
+    st=stopped
+    if running "$n"; then
+      st=running
+      tn=$((tn + 1))
+      tm=$((tm + $(conf_val "$c" MEM_MB)))
+      tc=$((tc + $(conf_val "$c" CPUS)))
+    fi
+    ov=$(du -h "$(vmdir "$n")/disk.qcow2" 2>/dev/null | cut -f1)
+    printf '%-12s %-8s %-6s %-6s %7s %4s %5sG %6s %9s  %s\n' "$n" "$st" "$(conf_val "$c" RELEASE)" \
+      "$(conf_val "$c" ARCH)" "$(conf_val "$c" MEM_MB)" "$(conf_val "$c" CPUS)" "$(conf_val "$c" DISK_GB)" \
+      "$(conf_val "$c" SSH_PORT)" "${ov:--}" "$(conf_val "$c" FWDS | tr -d '"')"
+  done
+  echo "running: $tn/$MAX_VMS VMs, $tm/$MAX_MEM_MB MB, $tc/$MAX_CPUS vCPUs"
+}
+
+usage="usage: vm {images|create|start|stop|destroy|reset|ssh|list} ..."
+mkdir -p "$VMS"
+case "$(basename "$0")" in
+  vm-images) cmd_images "$@" ;;
+  vm-create) cmd_create "$@" ;;
+  vm-start) cmd_start "$@" ;;
+  vm-stop) cmd_stop "$@" ;;
+  vm-destroy) cmd_destroy "$@" ;;
+  vm-reset) cmd_reset "$@" ;;
+  vm-ssh) cmd_ssh "$@" ;;
+  vm-list) cmd_list "$@" ;;
+  *)
+    sub=${1:-}
+    [ $# -eq 0 ] || shift
+    case "$sub" in
+      images | create | start | stop | destroy | reset | ssh | list) "cmd_$sub" "$@" ;;
+      *) die "$usage" ;;
+    esac
+    ;;
+esac

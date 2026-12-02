@@ -519,7 +519,7 @@ jobs:
           shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo \
             deploy/workspace/release-assets.sh deploy/workspace/backup.sh deploy/workspace/restore.sh \
             deploy/agent/bin/gh deploy/agent/libexec/git-credential-polvo deploy/agent/hooks/pre-push \
-            deploy/checks/polvo-checks deploy/checks/setup.sh
+            deploy/checks/polvo-checks deploy/checks/setup.sh deploy/vm-lab/vm
 
   # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Billed
   # at 10x: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs
