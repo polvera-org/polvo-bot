@@ -4,6 +4,7 @@
  * the engine: it reaches these through callbacks that run inside the transaction, so a throw
  * from one rolls the transaction back.
  */
+import { ts } from "../codec.js";
 import type { SpaceRef } from "../db.js";
 import { getAgent } from "../repos/agents.js";
 import type { Agent } from "../repos/agents.js";
@@ -47,11 +48,14 @@ import {
 } from "../repos/threads.js";
 import type { DeletedChats, SegmentStart } from "../repos/threads.js";
 import { getWorkspace } from "../repos/workspaces.js";
-import type { SessionChanges, ThreadOrigin } from "../types.js";
+import { BUSY_CHILD_STATES } from "../types.js";
+import type { ChildState, SessionChanges, ThreadOrigin } from "../types.js";
 import type { Workspace } from "../repos/workspaces.js";
 import { isUniqueViolation } from "../errors.js";
 import { PROPOSAL_LIVE_UQ } from "../repos/proposals.js";
+import { num } from "../repos/rows.js";
 import { inSpaceTx, onSpace } from "../scope.js";
+import { sql } from "../sql.js";
 
 // ── Credentials ────────────────────────────────────────────────────────────
 
@@ -344,6 +348,80 @@ export function startSegmentWithFolders(
     // One folder, one owner: the ended segment keeps its branch name for the record, not the path.
     await updateSession(db, from.id, { checkoutPath: null });
     return moved ?? created;
+  });
+}
+
+// ── Work status ────────────────────────────────────────────────────────────
+
+/** What the `work_status` tool reads (daily loop design 2.1). Every count is space-wide. */
+export interface WorkCounts {
+  /** Runs with a slot (`running`), of any agent and origin. */
+  runsActive: number;
+  /** Runs waiting for a slot (`queued`). */
+  runsQueued: number;
+  /** Open children, chat not archived, in `queued`, `running` or `waiting`. */
+  childrenWorking: number;
+  /** Open children, chat not archived, in `failed`, `conflicts` or `stopped`. */
+  childrenStuck: number;
+  /** Children created at or after `since`, closed ones included. */
+  childrenStartedToday: number;
+  /**
+   * Open review items, approvals still pending and not past their time, and children with a pull
+   * request open and no open review item: an open `pr_open` child, or a child whose own chat has
+   * a pull request GitHub reports open (`session_work`, a computer run's `gh pr create`).
+   */
+  awaitingOwner: number;
+}
+
+const WORKING: readonly ChildState[] = BUSY_CHILD_STATES;
+const STUCK: readonly ChildState[] = ["failed", "conflicts", "stopped"];
+
+/**
+ * The counts behind `work_status`. `since` is the local midnight the caller computed;
+ * `exceptRunId` leaves out the calling run (an agent asking from its own run is not "busy" by
+ * asking). A pure read.
+ */
+export function readWorkCounts(
+  space: SpaceRef,
+  o: { since: Date; exceptRunId?: string | null },
+): Promise<WorkCounts> {
+  return onSpace(space, async (db) => {
+    const notMine = o.exceptRunId ? sql`AND id <> ${o.exceptRunId}` : sql``;
+    const runs = await db.one<{ active: unknown; queued: unknown }>(sql`
+      SELECT
+        coalesce(sum(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS active,
+        coalesce(sum(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0) AS queued
+      FROM runs WHERE status IN ('running', 'queued') ${notMine}`);
+    const kids = await db.one<{ working: unknown; stuck: unknown; started: unknown }>(sql`
+      SELECT
+        coalesce(sum(CASE WHEN c.closed_at IS NULL AND t.archived_at IS NULL
+          AND c.state IN ${sql.in([...WORKING])} THEN 1 ELSE 0 END), 0) AS working,
+        coalesce(sum(CASE WHEN c.closed_at IS NULL AND t.archived_at IS NULL
+          AND c.state IN ${sql.in([...STUCK])} THEN 1 ELSE 0 END), 0) AS stuck,
+        coalesce(sum(CASE WHEN c.created_at >= ${ts.enc(o.since, db.kind)}
+          THEN 1 ELSE 0 END), 0) AS started
+      FROM children c LEFT JOIN threads t ON t.id = c.child_thread_id`);
+    const at = ts.enc(new Date(), db.kind);
+    const waiting = await db.one<{ review: unknown; approvals: unknown; prs: unknown }>(sql`
+      SELECT
+        (SELECT count(*) FROM review_items WHERE state = 'open') AS review,
+        (SELECT count(*) FROM approvals WHERE status = 'pending' AND expires_at > ${at}) AS approvals,
+        (SELECT count(*) FROM children c
+          WHERE NOT EXISTS (
+              SELECT 1 FROM review_items r WHERE r.child_id = c.id AND r.state = 'open')
+            AND ((c.state = 'pr_open' AND c.closed_at IS NULL)
+              OR EXISTS (
+                SELECT 1 FROM sessions s JOIN session_work w ON w.session_id = s.id
+                WHERE s.thread_id = c.child_thread_id AND w.pr_state = 'open'))) AS prs`);
+    return {
+      runsActive: num(runs?.active ?? 0),
+      runsQueued: num(runs?.queued ?? 0),
+      childrenWorking: num(kids?.working ?? 0),
+      childrenStuck: num(kids?.stuck ?? 0),
+      childrenStartedToday: num(kids?.started ?? 0),
+      awaitingOwner:
+        num(waiting?.review ?? 0) + num(waiting?.approvals ?? 0) + num(waiting?.prs ?? 0),
+    };
   });
 }
 
