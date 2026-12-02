@@ -17,11 +17,11 @@ export const CAST_SEEDS: Readonly<Record<CastId, string>> = {
 };
 
 const NAMES: Readonly<Record<CastId, string>> = {
-  polvo: "Polvo",
-  scout: "Scout",
+  polvo: "Ori",
+  scout: "Mila",
   pixel: "Pixel",
-  quill: "Quill",
-  juno: "Juno",
+  quill: "Pena",
+  juno: "Iza",
 };
 
 export const CAST: Readonly<Record<CastId, PolvoSpec>> = Object.fromEntries(

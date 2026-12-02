@@ -150,7 +150,7 @@ const AFTER_RECHECK: Record<Machine, Machine> = {
 
 /* ---- the first teammate ---- */
 
-/** The catalog's starter picks (Noor, Bram, Wren, Scout): a blurb and a first message each. */
+/** The catalog's starter picks (Iza, Ayan, Vero, Mila): a blurb and a first message each. */
 function starters(): StarterAgent[] {
   return marketStarters.flatMap((s) => {
     const e = marketCatalog.find((x) => x.id === s.entryId);
@@ -168,7 +168,7 @@ function starters(): StarterAgent[] {
   });
 }
 
-/** The main agent's template (`starters.json` `lead`): Polvo, with its first message. */
+/** The main agent's template (`starters.json` `lead`): Ori, with its first message. */
 function lead(): StarterAgent | null {
   const e = marketCatalog.find((x) => x.id === marketLead.entryId);
   return e && e.template.kind === "agent"

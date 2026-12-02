@@ -6,7 +6,7 @@ import { Disclosure } from "../../components/Disclosure";
 const STATES: { id: MarketDemoScenario; label: string }[] = [
   { id: "empty", label: "Nothing added yet" },
   { id: "some", label: "A few added" },
-  { id: "update", label: "Scout has a newer version" },
+  { id: "update", label: "Mila has a newer version" },
   { id: "edited-update", label: "A skill you changed has a newer version" },
   { id: "needs-plugin", label: "Support Triage needs Slack, which is off" },
   { id: "add-fails", label: "The next add fails" },

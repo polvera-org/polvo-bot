@@ -491,7 +491,7 @@ describe("shell: signing out and first run", () => {
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
     // One chat: the main agent's.
     const chats = await screen.findByRole("complementary", { name: "Chats" });
-    expect(await within(chats).findByText("Polvo")).toBeInTheDocument();
+    expect(await within(chats).findByText("Ori")).toBeInTheDocument();
     expect(within(chats).queryByText("Pixel")).toBeNull();
     expect(screen.getByRole("button", { name: /Space: Side project/ })).toBeInTheDocument();
   });
