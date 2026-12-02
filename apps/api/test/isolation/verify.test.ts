@@ -60,7 +60,9 @@ describe.skipIf(!IN_CONTAINER)("isolation: polvo verify against the running API"
     const r = await verify(IN_WORKSPACE);
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).toMatch(/Isolation self-test passed, as uid \d+/);
-    expect(r.stdout.match(/^ {2}pass {2}/gm)).toHaveLength(ISOLATION_CHECK_IDS.length);
+    // Every wall, and the harness folder polvo installs the CLIs into.
+    expect(r.stdout.match(/^ {2}pass {2}/gm)).toHaveLength(ISOLATION_CHECK_IDS.length + 1);
+    expect(r.stdout).toMatch(/^ {2}pass {2}Harness folder: \/opt\/polvo-harness is writable by this user/m);
   });
 
   it("exits 1 when the API answers with a failed line", async () => {
@@ -87,8 +89,8 @@ describe.skipIf(!IN_CONTAINER)("isolation: polvo verify against the running API"
     expect(r.stderr).toMatch(
       /FAIL {2}A run user reaches the egress proxy: The egress proxy is not running/,
     );
-    // Every other line still ran, and passed, against the real walls.
-    expect(r.stderr.match(/^ {2}pass {2}/gm)).toHaveLength(ISOLATION_CHECK_IDS.length - 1);
+    // Every other line still ran, and passed, against the real walls; so did the harness folder's.
+    expect(r.stderr.match(/^ {2}pass {2}/gm)).toHaveLength(ISOLATION_CHECK_IDS.length);
   });
 
   it("asks the running API from a shell without the entrypoint's marker, as `docker compose exec` runs it", async () => {

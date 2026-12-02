@@ -56,7 +56,8 @@ docker build -f deploy/workspace/Dockerfile \
 The app lives at `/opt/polvo/current` with the layout of a built checkout (the repository
 tree, `apps/api/dist`, `apps/web/dist`, production `node_modules`), root-owned and read-only to
 everyone else. No harness CLI is in the image: they are installed at run time, as `polvo`, under
-`/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them); see
+`/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them; the
+entrypoint hands a root-owned one to `polvo`); see
 [Harness CLIs](#harness-clis-install-then-sign-in).
 
 `/opt/polvo/site-kit` holds the page toolchain for Sandcrab runs: `kit/`, `@polvo/site-kit` with
@@ -321,6 +322,11 @@ Settings › Security in the app shows the same lines.
 
 With `POLVO_ISOLATION=sandcrab` it also prints a `Sandcrab:` line: the server reachable and its
 template's self-test passed, or what is wrong.
+
+Last comes a `Harness folder:` line, whatever the isolation: whether the user that runs `verify`
+(`polvo`) can write `/opt/polvo-harness`, where the API installs the harness CLIs and the page
+toolchain. The entrypoint gives a root-owned one (the host folder of a server install) to `polvo`
+at every start.
 
 Exit 0: every line passed (and the Sandcrab server is fine, when there is one). 1: a line failed,
 or the test does not apply. 2: the API did not

@@ -186,11 +186,12 @@ function entrypointRun(o) {
   a.push("--tmpfs", "/run:size=16m");
   if (o.tmpfs !== false) a.push("--tmpfs", polvoTmpfs());
   for (const [k, v] of Object.entries(o.env)) a.push("-e", `${k}=${v}`);
+  a.push(...(o.mounts ?? []));
   a.push(
     `${IMAGE}:${TAG}`,
     "/bin/sh",
     "-c",
-    'echo "started as $(id -un) POLVO_WORKSPACE=$POLVO_WORKSPACE"',
+    `echo "started as $(id -un) POLVO_WORKSPACE=$POLVO_WORKSPACE"${o.then ? ` && ${o.then}` : ""}`,
   );
   return capture("docker", a);
 }
@@ -232,6 +233,17 @@ function entrypointChecks() {
       tmpfs: false,
       ok: false,
       want: /\/run\/polvo-tmp is not a tmpfs mount/,
+    },
+    {
+      // A server install binds the host folder, which install.sh makes root 0755 (finding 1 of
+      // the rc.1 live QA): polvo must own it after the start, or no harness CLI installs.
+      name: "gives a root-owned harness root to polvo",
+      caps: full,
+      env: pool,
+      mounts: ["--tmpfs", "/opt/polvo-harness:mode=0755,uid=0,gid=0"],
+      then: 'mkdir /opt/polvo-harness/probe && echo "harness writable by $(id -un)"',
+      ok: true,
+      want: /harness writable by polvo/,
     },
     {
       name: "drops a POLVO_WORKSPACE passed in from outside when it refuses",

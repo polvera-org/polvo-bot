@@ -14,7 +14,8 @@
 //
 // Development: `pnpm --filter @polvo/api polvo <command>` with POLVO_DB (or DATABASE_URL) in the
 // environment.
-import { lstat, readFile, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, lstat, readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -39,7 +40,7 @@ import type { PushTestResultDto } from "@polvo/shared";
 import { hashPassword } from "better-auth/crypto";
 
 import { errorMessage } from "@polvo/base";
-import { MASTER_KEY_ENV, createIsolationSelfTest, masterKeyFromEnv, openSecrets } from "@polvo/engine";
+import { HARNESS_ROOT, MASTER_KEY_ENV, createIsolationSelfTest, masterKeyFromEnv, openSecrets } from "@polvo/engine";
 
 import { isWorkspaceContainer, isolationOf, vapidFromEnv } from "../config.js";
 import { askIsolation, opsSocketPath, reportLines, sandcrabOk } from "./isolation.js";
@@ -142,6 +143,24 @@ async function present(p: string): Promise<boolean> {
 }
 
 /**
+ * The harness install root, as `polvo verify` runs (as the API's own user): the API installs the
+ * harness CLIs there and builds the page toolchain there for the sandbox, in every isolation mode.
+ * A folder that user cannot write passes every wall and still breaks both (rc.1 live QA, finding 1).
+ */
+async function harnessRootLine(root: string): Promise<{ ok: boolean; line: string }> {
+  try {
+    await access(root, constants.W_OK | constants.X_OK);
+    return { ok: true, line: `  pass  Harness folder: ${root} is writable by this user, so harness CLIs can be installed.` };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? errorMessage(err);
+    return {
+      ok: false,
+      line: `  FAIL  Harness folder: ${root} is not writable by this user (${code}), so harness CLIs cannot be installed and the sandbox cannot build pages. It must belong to polvo: a restart (polvo restart) gives a root-owned one to polvo.`,
+    };
+  }
+}
+
+/**
  * `polvo verify`. When the running API's ops socket is there it is asked, whatever this process's
  * own environment says, and the API's own answer is printed (src/ops/isolation.ts says why the
  * checks are not run here). That is how an operator runs it: `docker compose exec -u polvo
@@ -151,11 +170,16 @@ async function present(p: string): Promise<boolean> {
  * does not apply (isolation none, or not the workspace container) it says so without asking
  * anyone, since the API opens its socket only where it applies. With POLVO_ISOLATION=sandcrab the
  * API's answer also says whether its Sandcrab server answers, its template's self-test passed,
- * and `polvo-site` ran in a sandbox at start (agents build pages with it).
+ * and `polvo-site` ran in a sandbox at start (agents build pages with it). Last, a line of its own:
+ * whether this user can write the harness install root (`harnessRoot`, default HARNESS_ROOT).
  * Exit 0: every line passed (and the Sandcrab server is fine, when there is one). 1: a line
  * failed, or not applicable. 2: no answer.
  */
-export async function verify(env: Env, out: Out, o: { timeoutMs?: number } = {}): Promise<number> {
+export async function verify(
+  env: Env,
+  out: Out,
+  o: { timeoutMs?: number; harnessRoot?: string } = {},
+): Promise<number> {
   const dataDir = env.POLVO_DATA_DIR?.trim();
   const socket = dataDir ? opsSocketPath(dataDir) : null;
   if (!socket || !(await present(socket))) {
@@ -182,8 +206,9 @@ export async function verify(env: Env, out: Out, o: { timeoutMs?: number } = {})
     out.error(errorMessage(err));
     return 2;
   }
-  const passed = r.passed && sandcrabOk(r);
-  for (const l of reportLines(r)) {
+  const harness = await harnessRootLine(o.harnessRoot ?? HARNESS_ROOT);
+  const passed = r.passed && sandcrabOk(r) && harness.ok;
+  for (const l of [...reportLines(r), harness.line]) {
     if (passed) out.log(l);
     else out.error(l);
   }
