@@ -964,7 +964,9 @@ pull" until it is.
    `docker` group): it says that and how to get access, and stops (exit 3) without waiting. It
    never starts or stops a runtime it did not install.
 3. **No runtime at all.** It explains the choices and installs one only after your yes, typed at
-   the prompt or given as `--install-runtime=<choice>`; `--yes` alone never installs a runtime.
+   the prompt (Enter takes the suggested one, which the prompt names; a terminal closed without
+   an answer is `none`) or given as `--install-runtime=<choice>`; `--yes` alone never installs a
+   runtime.
    - macOS, `colima`: `brew install colima docker docker-compose`, then
      `colima start polvo --activate=false --ssh-config=false --runtime docker --cpu <n> --memory <n>
      --disk 40` (half the Mac's CPUs and memory, 2-4 CPUs, 4-8 GB). A profile of its own; your

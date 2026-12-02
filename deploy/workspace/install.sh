@@ -898,14 +898,16 @@ choose_runtime() {
     return 0
   fi
   if [ "$OS" = macos ]; then
-    printf 'Install which? [colima/docker-desktop/none] (suggested: %s) ' "$def" >&2
+    printf 'Install which? [colima/docker-desktop/none] (Enter: %s) ' "$def" >&2
   else
-    printf 'Install Docker Engine with get.docker.com? [get-docker/none] (suggested: %s) ' "$def" >&2
+    printf 'Install Docker Engine with get.docker.com? [get-docker/none] (Enter: %s) ' "$def" >&2
   fi
-  read -r answer <&4 || answer=""
+  # Enter takes the suggested one (each install still asks before it runs anything); a terminal
+  # closed without an answer is none.
+  read -r answer <&4 || answer=none
   case $answer in
     colima | docker-desktop | get-docker) echo "$answer" ;;
-    y | Y | yes) echo "$def" ;;
+    "" | y | Y | yes) echo "$def" ;;
     *) echo none ;;
   esac
 }

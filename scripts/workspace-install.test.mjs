@@ -728,6 +728,27 @@ test("Linux, no runtime, get-docker: downloads, shows the sha256 and its dry run
   assert.match(r.all, /You are NOT in the docker group/);
 });
 
+test("Linux, no runtime, Enter at the question takes the suggested get-docker; its run still needs a yes; no answer at all installs nothing", () => {
+  let w = world({ runtime: "none", os: "Linux" });
+  let r = run(w, ["--no-open"], { tty: "\ny\n" });
+  assert.equal(r.code, 4, r.all);
+  assert.ok(r.err.includes("Install Docker Engine with get.docker.com? [get-docker/none] (Enter: get-docker) "), r.err);
+  assert.match(log(w), /^curl -fsSL --proto =https --tlsv1\.2 -o \S+ https:\/\/get\.docker\.com$/m);
+  assert.match(log(w), /^sudo sh \S+get-docker\.sh$/m);
+  // Enter, then Enter at "Run it now with sudo? [y/N]": downloaded, not run.
+  w = world({ runtime: "none", os: "Linux" });
+  r = run(w, ["--no-open"], { tty: "\n\n" });
+  assert.equal(r.code, 3, r.all);
+  assert.match(r.all, /not run, and the download was removed/);
+  assert.doesNotMatch(log(w), /^sudo/m);
+  // The terminal closes without an answer: none.
+  w = world({ runtime: "none", os: "Linux" });
+  r = run(w, ["--no-open"], { tty: "" });
+  assert.equal(r.code, 3, r.all);
+  assert.match(r.all, /no container runtime, and none installed/);
+  assert.doesNotMatch(log(w), /^(curl|sudo)/m);
+});
+
 test("Linux, no runtime, no consent: get.docker.com is not even downloaded", () => {
   const w = world({ runtime: "none", os: "Linux" });
   const r = run(w, ["--yes", "--no-open"]);
