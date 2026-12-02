@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -423,10 +423,8 @@ describe("a live character", () => {
 /* The colours themselves are tokens in @polvo/ui (theme/tokens.css); its polvoTheme test checks
    them, and that they are still the moodboard prototype's palette. */
 describe("colours", () => {
-  it("keeps raw colours out of the engine and the dither style", () => {
-    const dither = readdirSync(join(HERE, "../src/dither")).map((f) => `dither/${f}`);
-    expect(dither).toContain("dither/shaders.ts");
-    for (const file of ["engine.ts", "runtime.ts", "parts.tsx", ...dither]) {
+  it("keeps raw colours out of the engine", () => {
+    for (const file of ["engine.ts", "runtime.ts", "parts.tsx", "svg.ts", "style.ts"]) {
       const source = readFileSync(join(HERE, "../src", file), "utf8");
       expect(source, file).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
     }

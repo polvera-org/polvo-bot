@@ -171,6 +171,15 @@ describe("the style registry", () => {
     expect(await getStyle("no-such-style")).toBe(polvoStyle);
   });
 
+  it("ships polvo as the only style; an agent saved with the removed dither style draws as polvo", async () => {
+    expect(listStyles()[0]).toEqual({ id: "polvo", name: "Polvo" });
+    expect(listStyles().filter((s) => !s.id.startsWith("fake-"))).toEqual([
+      { id: "polvo", name: "Polvo" },
+    ]);
+    expect(await getStyle("dither")).toBe(polvoStyle);
+    expect(loadedStyle("dither")).toBeUndefined();
+  });
+
   it("loads a lazy style once, on first use, and tries again after a failed load", async () => {
     const fake: CharacterStyle = { ...polvoStyle, id: "fake-lazy", name: "Fake" };
     let calls = 0;

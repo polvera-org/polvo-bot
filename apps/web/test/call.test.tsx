@@ -4,6 +4,7 @@
 // the agent's voice), the hang-up (the button, closing the tab) and each way a call stops. The call
 // going on away from its screen is `call-anywhere.test.tsx`. No network, no microphone.
 import {
+  polvoSpecForSeed,
   registerStyle,
   type CharacterHandle,
   type CharacterState,
@@ -1252,6 +1253,22 @@ describe("the rules underneath", () => {
     await waitFor(() => expect(states).toEqual(["listening", "talking"]));
     unmount();
     expect(disposed).toBe(1);
+  });
+
+  it("the character of an agent saved with the removed dither style is the octopus, from its seed", async () => {
+    const agent: CallAgent = {
+      id: AGENT.cobuShop,
+      name: "Shop Assistant",
+      avatarSeed: "shop",
+      characterStyle: "dither",
+      characterLook: { style: "dither", version: 1, data: { face: 3 } },
+    };
+    const { unmount } = render(<CallCharacter agent={agent} state="idle" level={() => 0} />);
+    const box = screen.getByTestId("call-character");
+    await waitFor(() => expect(box.querySelector("svg")).not.toBeNull());
+    const head = box.querySelector<SVGElement>('[data-part="head"]');
+    expect(head?.style.fill).toBe(`var(--polvo-char-${polvoSpecForSeed("shop").color})`);
+    unmount();
   });
 
   it("the character redraws when the layout changes its size (ResizeObserver)", async () => {

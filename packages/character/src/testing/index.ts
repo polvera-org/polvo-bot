@@ -8,9 +8,6 @@
  * timer functions with counted ones, steps frames itself (so every run draws the same thing), and
  * puts the real ones back after. Run it with no other live character on the page: frames another
  * character asks for would count as left behind.
- *
- * A style that draws with WebGL needs a context; jsdom has none. `installFakeWebGL()` (also here)
- * gives every canvas a fake one, so the GL checks (a context made and lost) are real there too.
  */
 import {
   CHARACTER_STATES,
@@ -20,8 +17,6 @@ import {
   type CharacterStyle,
   type Look,
 } from "../contract.js";
-
-export { installFakeWebGL } from "./fakeWebGL.js";
 
 export interface StyleConformanceCase {
   name: string;

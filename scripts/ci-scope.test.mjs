@@ -161,7 +161,7 @@ describe("decide: changed packages only", () => {
       "packages/base/package.json",
       "packages/ui/src/index.ts",
       "packages/character/src/index.ts",
-      "packages/character/assets/dither-mesh.json",
+      "packages/character/src/engine.ts",
       "packages/base/src/index.ts",
     ])
       assert.equal(run([f]).image, true, f);
