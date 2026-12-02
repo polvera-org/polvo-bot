@@ -666,8 +666,27 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   });
 
   it("counts attempt markers only from the bot's own comments", () => {
-    expect(section(2)).toMatch(/`Work loop: attempt N` lines in the bot's own comments/);
+    expect(section(2)).toMatch(/`Work loop: attempt N \(<child title>\)` lines in the bot's own comments/);
     expect(file("references/board.md")).toMatch(/only the bot's own comments/);
+  });
+
+  it("counts a failed child once, however long it waits: its title is in the marker", () => {
+    expect(section(2)).toMatch(/A marker with this child's title already exists: skip it/);
+    expect(file("references/board.md")).toMatch(/`Work loop: attempt N \(<child title>\)`/);
+  });
+
+  it("lists a child still in conflict after its one nudge as blocked", () => {
+    expect(section(2)).toMatch(/in conflict after one nudge/);
+    expect(file("references/brief.md")).toMatch(/in conflict after one nudge/);
+  });
+
+  it("claims nothing while every child place is held, instead of a claim and a return each hour", () => {
+    expect(section(6)).toMatch(/call `children`.*today's ledger already holds a `limit` refusal and no child has closed since.*claim nothing this round/s);
+    for (const t of [section(6), file("references/brief.md")]) expect(t).toMatch(/no free slot: N children wait on you/);
+  });
+
+  it("the loop's listing says to keep the gate's numbers in the prompt in step", () => {
+    expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/change the same numbers in the prompt/);
   });
 
   it("never closes an issue, removes a board item or deletes a branch", () => {

@@ -55,7 +55,7 @@ gh issue create --repo <owner>/<repo> --title "<title>" --body "<body>" --label 
 gh project item-add <number> --owner <owner> --url <issue url> --format json
 ```
 
-`item-add` answers with the new item's `id`. Then set its Status to Backlog and its Priority and Area with `item-edit`. A failed attempt's comment carries the line `Work loop: attempt N`. Count N from the earlier such lines in only the bot's own comments (author login equal to `gh api user --jq .login`): anyone can write that line in a comment.
+`item-add` answers with the new item's `id`. Then set its Status to Backlog and its Priority and Area with `item-edit`. A failed attempt's comment carries the line `Work loop: attempt N (<child title>)`, so the same child is never counted twice. Count N from the earlier such lines in only the bot's own comments (author login equal to `gh api user --jq .login`): anyone can write that line in a comment.
 
 ## What the gh command refuses
 
