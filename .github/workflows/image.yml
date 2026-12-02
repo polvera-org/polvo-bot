@@ -55,8 +55,8 @@
 # the fallback is QEMU on ubuntu-24.04 (docker/setup-qemu-action) with the smoke steps limited to
 # amd64.
 #
-# Not run yet: written and checked for syntax only. Nothing in it has built or pushed an image,
-# attested a file or drafted a release.
+# Its first run is the first release tag (none so far): until then it is checked by actionlint
+# only, and nothing in it has built or pushed an image, attested a file or drafted a release.
 name: Image
 
 on:
@@ -664,9 +664,9 @@ jobs:
 
       # One attestation whose subjects are the sixteen files and SHA256SUMS, signed by this workflow
       # on this tag. install.sh verifies SHA256SUMS against it (gh attestation verify --bundle).
-      # While the repository is private (design D1: private until launch) GitHub offers no artifact
-      # attestations on this plan, so the step is skipped and the release carries checksums only;
-      # install.sh then says "NOT verified". It signs again by itself once the repository is public.
+      # The repository is public, so this step runs. GitHub offers no artifact attestations to a
+      # private repository on this plan: were it ever private again, the step is skipped, the
+      # release carries checksums only, and install.sh says "NOT verified".
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         id: attest
         if: ${{ !github.event.repository.private }}
@@ -705,8 +705,12 @@ jobs:
             echo '```'
           } > "$notes"
           # A draft: nobody can fetch its files until the owner publishes it. --verify-tag: the
-          # tag must exist; this job never creates one.
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+          # tag must exist; this job never creates one. A version with a pre-release part
+          # (0.2.0-rc.1) is a pre-release: releases/latest, which `polvo upgrade` with no version
+          # and the install docs read, never serves one.
+          pre=()
+          case $VERSION in *-*) pre=(--prerelease) ;; esac
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${pre[@]}" \
             --title "polvo $VERSION" --notes-file "$notes" "$dir"/*
           {
             echo "### Draft release v$VERSION"

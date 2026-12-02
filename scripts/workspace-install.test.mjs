@@ -1102,6 +1102,49 @@ function releaseClone(w) {
   return root;
 }
 
+test("image.yml drafts a version with a pre-release part (0.2.0-rc.1) as a pre-release, so latest never serves it; a release is not one", () => {
+  const yml = readFileSync(path.join(ROOT, ".github/workflows/image.yml"), "utf8");
+  const m = yml.match(/- name: Draft the release\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/);
+  assert.ok(m, "the step Draft the release has no run block");
+  const script = m[1]
+    .split("\n")
+    .map((l) => l.slice(10))
+    .join("\n");
+  for (const [version, pre] of [
+    ["0.2.0-rc.1", true],
+    ["0.2.0", false],
+  ]) {
+    const base = mkdtempSync(path.join(TMP, "draft-"));
+    const bin = path.join(base, "bin");
+    const rel = path.join(base, "release");
+    mkdirSync(bin);
+    mkdirSync(rel);
+    writeFileSync(path.join(bin, "gh"), `#!/bin/bash\nprintf '%s\\n' "$*" >>"${base}/gh.log"\n`, { mode: 0o755 });
+    writeFileSync(path.join(rel, "SHA256SUMS"), `${"0".repeat(64)}  install.sh\n`);
+    writeFileSync(path.join(rel, "install.sh"), "");
+    // As GitHub runs a `shell: bash` step.
+    const r = spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+      env: {
+        PATH: `${bin}:${realTools()}`,
+        RUNNER_TEMP: base,
+        GITHUB_STEP_SUMMARY: path.join(base, "summary"),
+        GITHUB_REPOSITORY: "polvera-org/polvo-bot",
+        IMAGE: "ghcr.io/polvera-org/polvo",
+        TEMPLATE: "ghcr.io/polvera-org/polvo-isolation",
+        VERSION: version,
+        DIGEST,
+        SANDBOX_DIGEST,
+        BUNDLE: "",
+      },
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const call = readFileSync(path.join(base, "gh.log"), "utf8").trim();
+    assert.match(call, new RegExp(`^release create v${version.replace(/\./g, "\\.")} .*--verify-tag --draft `));
+    assert.equal(/(^| )--prerelease( |$)/.test(call), pre, call);
+  }
+});
+
 test("S1: the Sandcrab pin is 0.1.0's x86_64 Linux archive, with a sha256", () => {
   const pin = keyValues(path.join(ROOT, "deploy/sandcrab/sandcrab.pin"));
   assert.deepEqual(Object.keys(pin).sort(), [
