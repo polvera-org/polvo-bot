@@ -3196,6 +3196,29 @@ test("S5: release candidates are ordered as polvo orders them: an older installe
   }
 });
 
+test("version_newer: install.sh's and polvo's copies are the same, and order pre-release words in ASCII under any locale", () => {
+  const fn = (f) => readFileSync(f, "utf8").match(/^version_newer\(\) \{\n[\s\S]*?\n\}\n/m)?.[0];
+  const ours = fn(INSTALL);
+  assert.ok(ours, "no version_newer in install.sh");
+  assert.equal(fn(path.join(ROOT, "deploy/workspace/polvo")), ours);
+  // en_US.UTF-8 collates "alpha" before "Beta" where ASCII puts "B" (66) before "a" (97): the
+  // locale must not decide which release is newer. Where bash's [[ > ]] ignores the locale (bash
+  // 3.2) or en_US.UTF-8 is not installed, this still checks the ASCII order.
+  const newer = (a, b) =>
+    spawnSync("/bin/bash", ["-c", `${ours}\nversion_newer "$1" "$2"`, "_", a, b], {
+      env: { PATH: process.env.PATH, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" },
+      encoding: "utf8",
+    }).status === 0;
+  for (const [a, b] of [
+    ["1.0.0-alpha", "1.0.0-Beta"],
+    ["1.0.0-rc.1", "1.0.0-RC.2"],
+    ["1.0.0-beta.b", "1.0.0-beta.Z"],
+  ]) {
+    assert.equal(newer(a, b), true, `${a} > ${b}`);
+    assert.equal(newer(b, a), false, `${b} < ${a}`);
+  }
+});
+
 test("S5: a server release's Sandcrab files are checked against the sums built into install.sh; a changed one installs nothing", async () => {
   const w = serverWorld();
   tamper(w.rel, "sandcrab-polvo.conf");

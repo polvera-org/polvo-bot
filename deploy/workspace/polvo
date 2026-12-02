@@ -95,6 +95,8 @@ sha256_of() {
 # 1.2.10 > 1.2.9, 1.2.3 > 1.2.3-rc.2 > 1.2.3-rc.1. A leading v and +build are ignored.
 version_newer() {
   local a=${1#v} b=${2#v} i x y pa pb
+  # [[ > ]] compares by the locale's collation; ASCII order is C's.
+  local LC_ALL=C
   a=${a%%+*}
   b=${b%%+*}
   [ "$a" != "$b" ] || return 1

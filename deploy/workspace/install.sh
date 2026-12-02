@@ -483,6 +483,8 @@ version_ge() {
 # polvo's versions; version_ge is for the tools' (Compose's -desktop.1 is not a pre-release).
 version_newer() {
   local a=${1#v} b=${2#v} i x y pa pb
+  # [[ > ]] compares by the locale's collation; ASCII order is C's.
+  local LC_ALL=C
   a=${a%%+*}
   b=${b%%+*}
   [ "$a" != "$b" ] || return 1
