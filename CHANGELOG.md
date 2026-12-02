@@ -4,8 +4,8 @@
 
 - **A run may last up to 2 hours** (was 30 minutes) before it stops with "Stopped: it took too
   long". The idle limit is unchanged: a run with nothing happening for 5 minutes still stops. A
-  harness on subscription billing whose "Subscription: longest run, in minutes" was saved while the
-  default was 30 keeps 30: set it to 120 in Settings › Plugins.
+  harness plugin's "Subscription: longest run, in minutes" saved at 30 (the old default) becomes
+  120 on upgrade; other values are kept.
 
 ## 0.1.0 (2026-12-02)
 
