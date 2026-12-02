@@ -7,7 +7,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 
 | Doc | What it covers |
 | --- | --- |
-| [Install on a server](install.md) | Polvo on a Linux server, used from your phone: the one command and its questions, a reverse proxy with TLS (Caddy, nginx), the private option with Tailscale, claiming it, the app on your phone, the sandbox, upgrade, rollback, uninstall, troubleshooting |
+| [Install on a server](install.md) | Polvo on a Linux server, used from your phone: the one command and its questions, a reverse proxy with TLS (Caddy, nginx), DNS records and open ports, the private option with Tailscale, claiming it, the app on your phone, the sandbox, upgrade, rollback, uninstall, troubleshooting |
 | [Running it locally](dev.md) | The one-command development stack on a Mac: start, stop, status, reset, ports, logs, and what development mode does and does not protect |
 | [First run](onboarding.md) | Setup: your account, your main agent, its team, your first space |
 | [Web tools](web-tools.md) | `search_web` and `ask_web`: keys, costs, limits, the accepted risk |
@@ -31,6 +31,8 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, chats a channel keeps, harnesses over ACP, conformance |
 | [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, agent memory, voice calls, known limits |
 | [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
+| [Testing an install in VMs](testing-installs.md) | Throwaway QEMU VMs for live tests of the server install: the lab script, the test matrix, what to check, a public HTTPS test, the gotchas |
+| [Releasing](releasing.md) | Publishing a version: the version bump, the tag, the approvals, the draft release, upgrade notes, the live test, and the rules (tags never move, a partial publish uses the version up) |
 | [Brief for coding agents](../AGENTS.md) | The rules for a coding agent working in this repository |
 
 ## Project
