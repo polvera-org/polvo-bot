@@ -162,8 +162,10 @@ cmd_create() {
   fi
   [ -f "$(image_for "$RELEASE" "$ARCH")" ] || die "missing $(image_for "$RELEASE" "$ARCH"); run: vm images $RELEASE/$ARCH"
   local d fwds=() r vsize
-  # An overlay cannot be smaller than its base image's virtual disk.
-  vsize=$(qemu-img info --output=json "$(image_for "$RELEASE" "$ARCH")" | sed -n 's/.*"virtual-size": *\([0-9]*\).*/\1/p' | head -n 1)
+  # An overlay cannot be smaller than its base image's virtual disk. Read the top-level
+  # "virtual size:" line (column 0): newer QEMU also prints an indented child "file" node
+  # whose virtual size is the file's size on disk, and in JSON that child can come first.
+  vsize=$(qemu-img info "$(image_for "$RELEASE" "$ARCH")" | sed -n 's/^virtual size: .*(\([0-9]*\) bytes).*/\1/p' | head -n 1)
   [[ "$vsize" =~ ^[0-9]+$ ]] || die "cannot read the virtual size of $(image_for "$RELEASE" "$ARCH")"
   if [ $((DISK_GB * 1024 * 1024 * 1024)) -lt "$vsize" ]; then
     die "disk ${DISK_GB} GB is smaller than the image's virtual size ($(((vsize + 1073741823) / 1073741824)) GB)"
