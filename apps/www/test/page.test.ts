@@ -36,9 +36,11 @@ describe("what the page says about itself", () => {
   it("keeps Polvo the app's mascot and Ori the main agent", () => {
     /* Polvo greets and hosts setup; the agent you talk to is Ori unless you rename it */
     const asAgent =
-      /Polvo is your main agent|(tell|give|ask) Polvo|One chat with me|You talk to me|Behind me/i;
+      /Polvo is your main agent|(tell|give|ask) Polvo|One chat with me|You talk to me|Behind me|\bI stop\b|mine or a teammate/i;
     expect(html).not.toMatch(asAgent);
     expect(words).not.toMatch(asAgent);
+    /* the product is lowercase polvo; capital Polvo is the mascot */
+    expect(words).not.toMatch(/Your Polvo\b|Is Polvo a\b/);
     expect(html).toMatch(/<meta\s+name="description"\s+content="[^"]*Ori/);
     const faq = content.FAQ_SECTION.items.map((item) => item.answer).join(" ");
     expect(faq).toContain("Polvo is the app's mascot");

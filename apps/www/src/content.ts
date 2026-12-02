@@ -503,7 +503,7 @@ export const OK = {
   state: "needs" as PolvoExpression,
   stateLabel: "Needs you",
   says: "This one is your call.",
-  heading: "I stop and ask before anything goes out.",
+  heading: "Nothing goes out without your OK.",
   body: [
     "Publishing a page, opening a pull request, posting to Slack, running a command you haven't allowed yet: the work waits for you.",
     "The card says exactly what will happen, with the facts under it. There is no mascot on it, on purpose. If you don't answer in time, the answer is no.",
@@ -608,9 +608,9 @@ export const BILL = {
   state: "done" as PolvoExpression,
   stateLabel: "Done",
   says: "Done. Here's what it took.",
-  heading: "Done comes with a receipt. At your limit, I stop.",
+  heading: "Done comes with a receipt. At your limit, the work stops.",
   body: [
-    "Every answer, mine or a teammate's, ends with one line: how long the work took and how many steps. Open it to see each step and what the job cost. A cost that is an estimate says so.",
+    "Every answer, Ori's or a teammate's, ends with one line: how long the work took and how many steps. Open it to see each step and what the job cost. A cost that is an estimate says so.",
     "You set the limits: everything together per month, a single job, and one per agent if you want it. At a limit the agent pauses and asks in its chat. Nothing is lost.",
   ],
 } as const;
@@ -632,7 +632,7 @@ export const PHONE_STEPS: readonly { id: PhoneStepId; seconds: number }[] = [
 
 export const PHONE = {
   eyebrow: "Anywhere",
-  heading: "Your Polvo, in your pocket.",
+  heading: "Your polvo, in your pocket.",
   body: [
     "polvo is a web app you can add to your phone's home screen. It opens your own polvo: the phone reaches the computer it runs on, over your home network or your own private tunnel.",
     "There is no app store and no hosted service in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
@@ -1119,7 +1119,7 @@ export const FAQ_SECTION = {
   heading: "Short answers.",
   items: [
     {
-      question: "Is Polvo a chatbot?",
+      question: "Is polvo a chatbot?",
       answer:
         "It is one chat that leads a team. You talk to your main agent, Ori unless you rename it. It answers simple things itself and hands the rest to agents that each do one kind of work, then reports back in plain words.",
     },
