@@ -70,7 +70,7 @@ It takes about five minutes.
      | Actions | Read and write | Read: whether CI ran, and why it failed. The review loop needs it. Write: re-run a failed CI job once. Wanted, not required |
      | Projects (under **Organization permissions**) | Read and write | Agents on [the computer](#the-agents-computer-real-git-and-gh) read and move items on the organization's project board with `gh project`. Only for an organization-owned board; wanted, not required |
 
-     Without the last two the token still works: chats and Work do not need them. Without
+     Without the last three the token still works: chats and Work do not need them. Without
      **Actions: Read** the review loop waits. It cannot see whether CI ran, so it calls no pull
      request ready, starts no CI fix and re-runs nothing
      ([CI Polvo cannot read](#the-review-loop-review-and-fix-issues), step 4). Once Polvo has
@@ -94,10 +94,10 @@ It takes about five minutes.
      **A project board** is reached only with the computer on: the GitHub screen and the review
      loop never read it. Organization › Projects lets the token read and change every project of
      that organization, not only the board you use (projects are not picked one by one, as
-     repositories are). A board owned by a personal account is out of reach: GitHub's fine-grained tokens
-     do not reach user-owned projects, and Polvo is set up for a fine-grained token. Use an
-     organization's board. The board must belong to the token's resource owner, the same
-     organization as the repositories.
+     repositories are). A board owned by a personal account is out of reach: GitHub's
+     fine-grained tokens do not reach user-owned projects, and Polvo is set up for a fine-grained
+     token. Use an organization's board. The board must belong to the token's resource owner, the
+     same organization as the repositories.
 
    - **Never give it Workflows or Administration**, nor Secrets, Environments, Webhooks, Pages or
      Deployments. One effect of no Workflows: GitHub refuses
