@@ -37,7 +37,7 @@ describe("marketplace", () => {
       expect(within(first).getByText(n)).toBeInTheDocument();
     const groups = screen.getByRole("radiogroup", { name: "What to look at" });
     expect(within(groups).getByRole("radio", { name: /Agents 11/ })).toBeChecked();
-    expect(within(groups).getByRole("radio", { name: /Skills 13/ })).toBeInTheDocument();
+    expect(within(groups).getByRole("radio", { name: /Skills 18/ })).toBeInTheDocument();
     expect(within(groups).getByRole("radio", { name: /Routines 7/ })).toBeInTheDocument();
     // eleven agents: a search box earns its place; see the skills group for a long one
     expect(screen.getByRole("searchbox")).toBeInTheDocument();
@@ -256,10 +256,10 @@ describe("a listing", () => {
     expect(
       within(promise).getByRole("heading", { name: "Adding this puts the following in polvera" }),
     ).toBeInTheDocument();
-    for (const n of ["Ayan", "Make a code change", "Keep memory tidy"])
+    for (const n of ["Ayan", "Make a code change", "Find the root cause", "Keep memory tidy"])
       expect(within(promise).getByText(n)).toBeInTheDocument();
-    expect(promise).toHaveTextContent("This agent, and 2 skills.");
-    expect(within(promise).getAllByText("New")).toHaveLength(3);
+    expect(promise).toHaveTextContent("This agent, and 3 skills.");
+    expect(within(promise).getAllByText("New")).toHaveLength(4);
     // how it behaves, the first message, the instructions behind a disclosure
     expect(screen.getByText("Asks first")).toBeInTheDocument();
     expect(
@@ -276,7 +276,7 @@ describe("a listing", () => {
     await user.click(screen.getByRole("button", { name: "Add Ayan to polvera" }));
     const moment = await screen.findByRole("status", { name: "Added" });
     expect(moment).toHaveTextContent("Ayan joins your team.");
-    expect(moment).toHaveTextContent("2 skills came along");
+    expect(moment).toHaveTextContent("3 skills came along");
     expect(await agentNames(server)).toContain("Ayan");
     // now it says it is in the space, and the button is gone
     expect(await screen.findByRole("region", { name: "In polvera" })).toBeInTheDocument();
@@ -354,9 +354,9 @@ describe("a listing", () => {
       screen.getByText(/You changed your copy, so taking the new one would replace your changes/),
     ).toBeInTheDocument();
     expect(screen.getByText("You changed it")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Look at version 3" }));
+    await user.click(screen.getByRole("button", { name: "Look at version 4" }));
     const sheet = await screen.findByRole("dialog", {
-      name: "Take version 3 of Write in the house voice?",
+      name: "Take version 4 of Write in the house voice?",
     });
     expect(within(sheet).getByText("You changed your copy")).toBeInTheDocument();
     const copy = within(sheet).getByRole("checkbox", { name: "Keep my version as a copy" });
