@@ -35,18 +35,19 @@ Every agent is drawn by one engine, `@polvo/character`; the kit wraps it and re-
 `PolvoCharacter` is the character; `AgentAvatar` draws an agent from its saved avatar seed, so the
 same seed gives the same face on every screen.
 
-- The main agent wears Polvo's look by default (sky, no accessory), whatever its name (Ori on a
-  new install). Every other agent is one of eight crayons with one accessory. If you gave your
-  main agent another look at setup, the app draws that.
+- Every agent is a seeded blob: a body grown from its seed, small nubs for tentacles, a face kept
+  clear in the middle, sometimes a second colour or a rare quirk (blush, freckles, brows, a mole).
+- The main agent wears Polvo's look by default (a sky blob, no accessory), whatever its name (Ori
+  on a new install). Every other agent is one of eight crayons with one accessory. If you gave
+  your main agent another look at setup, the app draws that.
 - `state` shows what an agent is doing as a face, a pose and a glyph: `idle`, `thinking`, `working`,
   `needs-you`, `done`, `failed`, `sleeping`, `talking`. The state is also said in words next to it
   (`StatusPill`), so the drawing is never the only signal.
 - Small avatars in lists stay still; larger ones breathe and blink. "Reduce motion" stops all of it
   and the state still shows.
-- An agent can be drawn in another style, picked in the agent editor (**Drawn as**): `polvo`, the
-  octopus, or `dither` (_Portrait_), a dithered bust in the agent's crayon and ink. Only the
-  editor's preview and the call screen draw the chosen style; lists and chats draw the octopus.
-  Styles implement one contract ([packages/character](../packages/character/README.md)).
+- There is one style, `polvo`, and no choice of it in the editor. The engine keeps a style contract
+  ([packages/character](../packages/character/README.md)); an agent saved with the removed
+  `dither` style (_Portrait_) is drawn as the octopus.
 
 The old wizard-octopus character (`Polvera`) is no longer used in the app. The kit still exports it
 for older imports; new screens use `PolvoCharacter`, `PolvoIcon` and `PolvoWordmark`.

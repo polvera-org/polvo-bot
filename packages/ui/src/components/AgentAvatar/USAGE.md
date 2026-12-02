@@ -1,6 +1,6 @@
 # AgentAvatar
 
-An agent, drawn by the Polvo character engine: Polvo's grammar with the agent's own crayon, head and at most one accessory. Same seed → same agent, on every screen and on the landing page. Use it for agents. For people and spaces use `Avatar`.
+An agent, drawn by the Polvo character engine: a blob body grown from the agent's seed, in its own crayon, with at most one accessory. Same seed → same agent, on every screen and on the landing page. Use it for agents. For people and spaces use `Avatar`.
 
 Flat solid colour only, and no tile behind it: the character sits on the page directly. A glyph or a raised arm may reach past the square.
 
@@ -56,19 +56,19 @@ The state never changes the body colour. Say it in words next to the avatar too 
 
 ### Looks
 
-`agentAvatarSpec(seed)` is the drawing for a seed: one of eight crayons, a head, an accessory. Sky is kept for Polvo. The bundled team has fixed looks in `POLVO_PRESETS`, matched by their saved seeds:
+`agentAvatarSpec(seed)` is the drawing for a seed: one of eight crayons, a blob body grown from the seed (sometimes two-toned, now and then a face quirk), an accessory. Sky is kept for Polvo. The bundled team has fixed crayons and accessories in `POLVO_PRESETS`, matched by their saved seeds; each body is its seed's blob:
 
-| Preset  | Seed               | Look                    |
-| ------- | ------------------ | ----------------------- |
-| `polvo` | `otto-lead`, empty | sky, no accessory       |
-| `scout` | `scout-researcher` | sun, round, glasses     |
-| `pixel` | `pixel-page-maker` | rose, wide, beret       |
-| `quill` | `quill-writer`     | lilac, tall, pencil     |
-| `juno`  | `juno-planner`     | leaf, bulb, cap         |
-| `noor`  | `noor-clarifier`   | coral, round, sprout    |
-| `sweep` | `sweep-operator`   | stone, wide, headset    |
-| `bram`  | `bram-builder`     | moss, bell, visor       |
-| `wren`  | `wren-reviewer`    | sand, tall, no accessory |
+| Preset  | Seed               | Look                     |
+| ------- | ------------------ | ------------------------ |
+| `polvo` | `otto-lead`, empty | sky, no accessory        |
+| `scout` | `scout-researcher` | sun, glasses             |
+| `pixel` | `pixel-page-maker` | rose, beret              |
+| `quill` | `quill-writer`     | lilac, pencil            |
+| `juno`  | `juno-planner`     | leaf, cap                |
+| `noor`  | `noor-clarifier`   | coral, sprout            |
+| `sweep` | `sweep-operator`   | stone, headset           |
+| `bram`  | `bram-builder`     | moss, visor              |
+| `wren`  | `wren-reviewer`    | sand, no accessory       |
 
 ## Examples
 
@@ -103,7 +103,7 @@ For a hero where the character is the centre of attention (it follows the pointe
 
 ## Character styles
 
-Pass `characterStyle` (and `characterLook`) to draw an agent in the style it chose in the editor.
-Only the agent editor's preview does so today: lists, chats and cards still pass neither, so every
-agent shows as the octopus there. A lazy style (`dither`) starts loading on first use and swaps in
-when it lands.
+`polvo` is the only style this build ships, and the editor no longer offers a choice. The
+`characterStyle` and `characterLook` props stay for the style contract: a style registered with
+`registerStyle` draws its still picture, a lazy one swaps in when it loads. Any other id, such as
+`dither` saved by an older build, draws the octopus.
