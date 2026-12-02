@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-rc.3 (2026-12-02)
+
 ### Server install
 
 - **`Continue without the sandbox?` now defaults to no** (`[y/N]`). After `--sandbox yes`, when the
@@ -18,6 +20,14 @@
   when `POLVO_PUBLIC_URL` is https on a public name, to requests for that name: never on an IP
   address, a single-label name or a `.lan`, `.local`, `.home.arpa`, `.internal` or `.localhost`
   one, and not when `POLVO_PAGES_URL` is plain http on the same name.
+
+### Docs
+
+- **Install guide:** DNS records (A, and AAAA only when the server serves IPv6), opening ports
+  80 and 443, the tested Caddy recipe, installing a release candidate, and new troubleshooting
+  rows from the live tests of rc.1 and rc.2.
+- **New:** [testing-installs.md](docs/testing-installs.md) (a throwaway QEMU lab,
+  `deploy/vm-lab/vm`, the test matrix and its gotchas) and [releasing.md](docs/releasing.md).
 
 ## 0.1.0-rc.2 (2026-12-02)
 

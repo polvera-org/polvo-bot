@@ -179,7 +179,7 @@ export function sidePorts(env: Env): SidePorts {
   return ports;
 }
 
-const API_VERSION = "0.1.0-rc.2";
+const API_VERSION = "0.1.0-rc.3";
 
 /**
  * Opens the configured database, migrated. Postgres: the landlord and every space schema first,
