@@ -53,7 +53,7 @@ import type { ChildState, SessionChanges, ThreadOrigin } from "../types.js";
 import type { Workspace } from "../repos/workspaces.js";
 import { isUniqueViolation } from "../errors.js";
 import { PROPOSAL_LIVE_UQ } from "../repos/proposals.js";
-import { num } from "../repos/rows.js";
+import { num, stamp } from "../repos/rows.js";
 import { inSpaceTx, onSpace } from "../scope.js";
 import { sql } from "../sql.js";
 
@@ -401,7 +401,8 @@ export function readWorkCounts(
         coalesce(sum(CASE WHEN c.created_at >= ${ts.enc(o.since, db.kind)}
           THEN 1 ELSE 0 END), 0) AS started
       FROM children c LEFT JOIN threads t ON t.id = c.child_thread_id`);
-    const at = ts.enc(new Date(), db.kind);
+    // The app clock, as approvals are stamped and expired with (`decideApproval`, the sweeper).
+    const at = stamp(db.kind);
     const waiting = await db.one<{ review: unknown; approvals: unknown; prs: unknown }>(sql`
       SELECT
         (SELECT count(*) FROM review_items WHERE state = 'open') AS review,

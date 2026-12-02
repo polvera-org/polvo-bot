@@ -44,13 +44,13 @@ describe.skipIf(!reachable)("work counts", () => {
   /** A fresh space with a lead (its default chat) and a helper. */
   async function world() {
     const S: TenantContext = (await t.space("work")).ctx;
-    const space = { id: S.spaceId, schemaName: S.schemaName } as SpaceRef;
-    const [lead, helper] = await withSpaceDb(S, async (db) => [
-      await createAgent(db, { name: "Lead", slug: "lead" }),
-      await createAgent(db, { name: "Helper", slug: "helper" }),
-    ]);
-    const leadThread = await withSpaceDb(S, (db) => getOrCreateDefaultThread(db, lead!.id));
-    return { S, space, lead: lead!, helper: helper!, leadThread };
+    const space: SpaceRef = { id: S.spaceId, schemaName: S.schemaName };
+    const lead = await withSpaceDb(S, (db) => createAgent(db, { name: "Lead", slug: "lead" }));
+    const helper = await withSpaceDb(S, (db) =>
+      createAgent(db, { name: "Helper", slug: "helper" }),
+    );
+    const leadThread = await withSpaceDb(S, (db) => getOrCreateDefaultThread(db, lead.id));
+    return { S, space, lead, helper, leadThread };
   }
 
   type World = Awaited<ReturnType<typeof world>>;
