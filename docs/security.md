@@ -506,7 +506,9 @@ the first `onRequest` hook, so the guard's refusals, 404s and event streams carr
 | `Content-Security-Policy` | `frame-ancestors 'none'` | The same rule for browsers that read the CSP. There is no `script-src` policy yet |
 | `X-Content-Type-Options` | `nosniff` | A file is only what its content type says |
 | `Referrer-Policy` | `same-origin` | App addresses carry space, thread and run ids; a link out sends no `Referer`. Requests to the app keep theirs, and `Origin`, which the CSRF check reads, is unchanged for them |
-| `Strict-Transport-Security` | `max-age=31536000` | Only when `POLVO_PUBLIC_URL` is https on a name that is not loopback, and only to requests whose `Host` is that name. Never on `http://localhost` or another allowed host, and not when `POLVO_PAGES_URL` is plain http on the same name (HSTS covers every port of a host). No `includeSubDomains`: the pages may live on a sibling or child name served another way |
+| `Strict-Transport-Security` | `max-age=31536000` | Only when `POLVO_PUBLIC_URL` is https on a public name, and only to requests whose `Host` is that name. Never on an IP address, a single-label name (`localhost`, `box`) or a private-use one (`.lan`, `.local`, `.home.arpa`, `.internal`, `.localhost`), never to another allowed host, and not when `POLVO_PAGES_URL` is plain http on the same name (HSTS covers every port of a host). No `includeSubDomains`: the pages may live on a sibling or child name served another way |
+
+HSTS covers every port of the name for a year, so give Polvo a name of its own.
 
 The pages listener sends its own set (`SECURITY_HEADERS` in `packages/pages/src/server.ts`). The
 voice listener answers ElevenLabs only and sets none of these.

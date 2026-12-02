@@ -50,8 +50,32 @@ describe("hstsHostOf", () => {
     expect(hstsHostOf("not a url", null)).toBeNull();
   });
 
+  it("is none for a private-use or single-label name, which other services on the network may share", () => {
+    for (const url of [
+      "https://box.lan",
+      "https://polvo.box.lan",
+      "https://box.local",
+      "https://box.home.arpa",
+      "https://polvo.corp.internal",
+      "https://polvo.localhost",
+      "https://box",
+      "https://BOX.LAN:8443",
+      "https://box.lan.",
+    ])
+      expect(hstsHostOf(url, null), url).toBeNull();
+    // A public name that only looks like one still gets it.
+    expect(hstsHostOf("https://lan.example.com", null)).toBe("lan.example.com");
+    expect(hstsHostOf("https://polvo.local.example.com", null)).toBe("polvo.local.example.com");
+  });
+
+  it("is none for an IP address (browsers ignore HSTS there)", () => {
+    expect(hstsHostOf("https://100.64.0.7", null)).toBeNull();
+    expect(hstsHostOf("https://[fd7a:115c:a1e0::1]", null)).toBeNull();
+  });
+
   it("is none when the pages listener is plain http on the same name (HSTS covers every port)", () => {
-    expect(hstsHostOf("https://box.lan", "http://box.lan:4430")).toBeNull();
+    expect(hstsHostOf("https://box.example.com", "http://box.example.com:4430")).toBeNull();
+    expect(hstsHostOf("https://box.example.com", "https://box.example.com:8443")).toBe("box.example.com");
   });
 });
 
