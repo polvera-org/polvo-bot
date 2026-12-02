@@ -387,11 +387,12 @@ export function readWorkCounts(
 ): Promise<WorkCounts> {
   return onSpace(space, async (db) => {
     const notMine = o.exceptRunId ? sql`AND id <> ${o.exceptRunId}` : sql``;
+    // The IN list as `runs_one_active_uq`'s WHERE has it, so SQLite can use that partial index.
     const runs = await db.one<{ active: unknown; queued: unknown }>(sql`
       SELECT
         coalesce(sum(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS active,
         coalesce(sum(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0) AS queued
-      FROM runs WHERE status IN ('running', 'queued') ${notMine}`);
+      FROM runs WHERE status IN ('queued', 'running') ${notMine}`);
     const kids = await db.one<{ working: unknown; stuck: unknown; started: unknown }>(sql`
       SELECT
         coalesce(sum(CASE WHEN c.closed_at IS NULL AND t.archived_at IS NULL
