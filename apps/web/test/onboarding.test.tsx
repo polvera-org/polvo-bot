@@ -678,8 +678,8 @@ describe("first run: the steps", () => {
     expect(problems("space", { ...done, spaceName: "" }).spaceName).toMatch(/even a short one/);
     expect(problems("check", emptyAnswers())).toEqual({});
     expect(problems("lead", { ...done, leadName: " " }).leadName).toMatch(/Give your main agent/);
-    expect(problems("lead", { ...done, leadName: "juno" }, { taken: ["Juno"] }).leadName).toBe(
-      "Juno is a ready-made agent's name. Pick another, so the two don't get mixed up.",
+    expect(problems("lead", { ...done, leadName: "iza" }, { taken: ["Iza"] }).leadName).toBe(
+      "Iza is a ready-made agent's name. Pick another, so the two don't get mixed up.",
     );
   });
 });

@@ -123,16 +123,16 @@ describe("Vero and Ayan added by the GitHub plugin", () => {
 
 describe("the team step's line about GitHub", () => {
   const starter = (id: string, name: string): StarterAgent => ({ id, name, job: "", avatarSeed: name, firstMessage: "" });
-  const wren = starter("core/wren", "Wren");
-  const bram = starter("core/bram", "Bram");
-  const scout = starter("core/scout", "Scout");
+  const wren = starter("core/wren", "Vero");
+  const bram = starter("core/bram", "Ayan");
+  const scout = starter("core/scout", "Mila");
 
-  it("says what Wren and Bram do on GitHub, for whichever is picked", () => {
+  it("says what Vero and Ayan do on GitHub, for whichever is picked", () => {
     expect(githubNote([scout, bram, wren])).toBe(
-      "Once GitHub is connected, Wren can review your pull requests and Bram can fix what the review found.",
+      "Once GitHub is connected, Vero can review your pull requests and Ayan can fix what the review found.",
     );
-    expect(githubNote([wren])).toBe("Once GitHub is connected, Wren can review your pull requests.");
-    expect(githubNote([bram, scout])).toBe("Once GitHub is connected, Bram can fix what a pull request review found.");
+    expect(githubNote([wren])).toBe("Once GitHub is connected, Vero can review your pull requests.");
+    expect(githubNote([bram, scout])).toBe("Once GitHub is connected, Ayan can fix what a pull request review found.");
     expect(githubNote([scout])).toBeNull();
     expect(githubNote([])).toBeNull();
   });
