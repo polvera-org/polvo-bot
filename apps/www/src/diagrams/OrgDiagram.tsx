@@ -1,7 +1,7 @@
 /*
  * The team picture, printed directly on the page: no boxes, no cards.
  *
- * You, a dotted line to Polvo, and curves fanning out from one point under Polvo to its agents.
+ * You, a dotted line to Ori, and curves fanning out from one point under Ori to its agents.
  * The geometry follows the app's own team picture (apps/web/src/routes/team/TeamPicture.tsx):
  * nodes are placed in pixels from the measured width and the lines are an SVG laid over them.
  * Work travels down the curves, results come back up.
@@ -27,7 +27,7 @@ const FALLBACK_WIDTH = 720;
 export interface OrgLayout {
   width: number;
   height: number;
-  /** The middle of the picture: you and Polvo sit on it. */
+  /** The middle of the picture: you and Ori sit on it. */
   cx: number;
   you: number;
   lead: number;
@@ -36,7 +36,7 @@ export interface OrgLayout {
   lineTop: number;
   lineBottom: number;
   leadTop: number;
-  /** The one point under Polvo that every curve leaves from. */
+  /** The one point under Ori that every curve leaves from. */
   fanY: number;
   rowTop: number;
   /** The centre of each agent, left to right. */

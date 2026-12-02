@@ -75,30 +75,30 @@ export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
 
 export const DEMO = {
   caption:
-    "The app, playing one job from the first message to the result: you ask, Polvo hands parts to Scout and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job. You can click around it: each agent's chat, the overview and the other places open. Soon, not in the app yet: the usage rings on the strip, files handed over in a reply, and the Preview and Code switch on a diagram.",
+    "The app, playing one job from the first message to the result: you ask, Ori hands parts to Mila and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job. You can click around it: each agent's chat, the overview and the other places open. Soon, not in the app yet: the usage rings on the strip, files handed over in a reply, and the Preview and Code switch on a diagram.",
   beats: [
     { label: "You ask", from: "typing" },
-    { label: "Polvo plans", from: "plan" },
+    { label: "Ori plans", from: "plan" },
     { label: "The team works", from: "handoff" },
     { label: "You approve", from: "ask" },
     { label: "Done", from: "result" },
   ],
   chats: "Chats",
-  lead: "Polvo",
+  lead: "Ori",
   leadIdle: "Your main agent",
   you: "What do the three pottery studios near us charge for a beginner class? Make it a page I can keep open.",
-  composer: "Message Polvo",
+  composer: "Message Ori",
   thinking: "Thinking…",
   writing: "Writing…",
   working: "Working…",
   needs: "Needs your OK",
-  waitingScout: "Waiting for Scout",
+  waitingScout: "Waiting for Mila",
   waitingPixel: "Waiting for Pixel",
-  plan: "On it. Scout looks up the prices and Pixel builds the page. I'll come back when it's ready, or if I need you.",
+  plan: "On it. Mila looks up the prices and Pixel builds the page. I'll come back when it's ready, or if I need you.",
   scout: {
-    name: "Scout",
+    name: "Mila",
     idle: "Looks things up, with sources.",
-    title: "Polvo asked Scout",
+    title: "Ori asked Mila",
     task: "Look up the beginner class price at three studios",
     workingLine: "Working on it…",
     done: "Three prices found, each with its source.",
@@ -106,20 +106,20 @@ export const DEMO = {
   pixel: {
     name: "Pixel",
     idle: "Builds a small website.",
-    title: "Polvo asked Pixel",
+    title: "Ori asked Pixel",
     task: "Build a one-page price comparison",
     workingLine: "Working on it…",
     done: "Page built and published: class-prices, version 1.",
     stopped: "Stopped. Nothing was published.",
   },
-  /* Pixel's helper: Pixel asks Quill for the words at the top of the page */
+  /* Pixel's helper: Pixel asks Pena for the words at the top of the page */
   quill: {
-    name: "Quill",
+    name: "Pena",
     idle: "Writes in your voice.",
     task: "Write two lines for the top of the page",
     done: "Two lines for the page, written.",
   },
-  others: [{ who: "juno", name: "Juno", preview: "Plans the next steps.", time: "Mon" }],
+  others: [{ who: "juno", name: "Iza", preview: "Plans the next steps.", time: "Mon" }],
   leadDone: "Answered: the page is live.",
   approval: {
     status: "Needs your OK",
@@ -196,7 +196,7 @@ export const TALK_WORDS = {
 export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>> = {
   scout: {
     sub: "Looks things up, with sources.",
-    composer: "Message Scout",
+    composer: "Message Mila",
     lines: [
       { from: "you", text: "Which of the three studios is closest to us?" },
       {
@@ -227,7 +227,7 @@ export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>>
   },
   quill: {
     sub: "Writes in your voice.",
-    composer: "Message Quill",
+    composer: "Message Pena",
     lines: [
       { from: "you", text: "Two lines for the door: we are closed on Monday for a kiln repair." },
       {
@@ -240,7 +240,7 @@ export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>>
   },
   juno: {
     sub: "Plans the next steps.",
-    composer: "Message Juno",
+    composer: "Message Iza",
     lines: [
       { from: "you", text: "Plan the autumn classes. We start on September 1." },
       {
@@ -298,8 +298,8 @@ export const OVERVIEW = {
   waiting: "Waiting for you",
   nothing: "Nothing waits on you.",
   team: "Your team",
-  ask: "Polvo asks: version 1 of class-prices, visible only to you.",
-  forLead: "For Polvo:",
+  ask: "Ori asks: version 1 of class-prices, visible only to you.",
+  forLead: "For Ori:",
   words: { needs: "Needs you", working: "Working" },
 } as const;
 
@@ -313,7 +313,7 @@ type OfficeWho = "polvo" | "scout" | "pixel" | "quill" | "juno";
 
 export interface OfficeMember {
   who: OfficeWho;
-  /** Its job in one word; "Lead" for Polvo. */
+  /** Its job in one word; "Lead" for Ori. */
   role: string;
   /** Its default folder. Null: a chat with no folder runs in a scratch copy. */
   folder: FolderId | null;
@@ -331,8 +331,8 @@ export interface OfficeReach {
 
 /**
  * The team of this page's made-up studio: who can ask whom (the chart), which folder each works
- * in, and what the team can reach. The lines are the catalog's own ("Pixel asks Quill for page
- * copy").
+ * in, and what the team can reach. The lines are this studio's own: the catalog suggests only the
+ * main agent's lines, and Pixel asking Pena for page copy is one the owner drew.
  */
 export const OFFICE = {
   label: "Your team: who can ask whom",
@@ -387,7 +387,7 @@ export const OFFICE = {
   ] satisfies OfficeReach[],
   /* the words the chart, its sentences and its list are made of */
   words: {
-    hierarchy: "You lead Polvo. Polvo asks Scout, Pixel and Juno. Pixel asks Quill.",
+    hierarchy: "You lead Ori. Ori asks Mila, Pixel and Iza. Pixel asks Pena.",
     working: "Working",
     needs: "Needs you",
     done: "Done",
@@ -475,23 +475,23 @@ export const TEAM = {
     "Every hand-off is printed in the chat: who was asked, what for, and what came back. You choose who is on the team, and you can chat with any of them directly.",
   ],
   you: "You",
-  lead: "Polvo",
+  lead: "Ori",
   beats: [
     { label: "You ask", from: "ask" },
-    { label: "Polvo hands off", from: "handoff" },
+    { label: "Ori hands off", from: "handoff" },
     { label: "They work", from: "work" },
     { label: "Results come back", from: "report" },
-    { label: "Polvo answers", from: "answer" },
+    { label: "Ori answers", from: "answer" },
   ],
   /* Names are the bundled team's own. `role` is their job in one word, printed under the name. */
   agents: [
-    { id: "scout", name: "Scout", role: "Research" },
+    { id: "scout", name: "Mila", role: "Research" },
     { id: "pixel", name: "Pixel", role: "Pages" },
-    { id: "quill", name: "Quill", role: "Writing" },
-    { id: "juno", name: "Juno", role: "Planning" },
+    { id: "quill", name: "Pena", role: "Writing" },
+    { id: "juno", name: "Iza", role: "Planning" },
   ],
   caption:
-    "You at the top, Polvo under you, four agents under Polvo. Work travels down the lines and results come back up.",
+    "You at the top, Ori under you, four agents under Ori. Work travels down the lines and results come back up.",
 } as const;
 
 /* ------------------------------------------------------------------ */
@@ -545,7 +545,7 @@ export const LOOP: {
     {
       id: "research",
       label: "Research",
-      text: "Scout looks things up and says where each fact came from.",
+      text: "Mila looks things up and says where each fact came from.",
       gate: false,
       icon: "research",
       state: "working",
@@ -553,7 +553,7 @@ export const LOOP: {
     {
       id: "planning",
       label: "Planning",
-      text: "Juno breaks the goal into small steps and says what comes first.",
+      text: "Iza breaks the goal into small steps and says what comes first.",
       gate: false,
       icon: "plan",
       state: "thinking",
@@ -568,7 +568,7 @@ export const LOOP: {
     {
       id: "building",
       label: "Building",
-      text: "The right agent does the work: Pixel a page, Quill the words, Bram the code.",
+      text: "The right agent does the work: Pixel a page, Pena the words, Ayan the code.",
       gate: false,
       icon: "build",
       state: "working",
@@ -576,7 +576,7 @@ export const LOOP: {
     {
       id: "reviewing",
       label: "Reviewing",
-      text: "Wren checks a change and says plainly what is wrong.",
+      text: "Vero checks a change and says plainly what is wrong.",
       gate: false,
       icon: "review",
       state: "thinking",
@@ -638,7 +638,7 @@ export const PHONE = {
     "There is no app store and no hosted service in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
   ],
   mock: {
-    title: "Quill",
+    title: "Pena",
     idle: "Writes in your voice.",
     working: "Writing…",
     needs: "Needs your OK",
@@ -655,11 +655,11 @@ export const PHONE = {
       yesNote: "Done as asked.",
     },
     posted: "Posted to #studio.",
-    composer: "Message Quill",
+    composer: "Message Pena",
     time: "9:41",
   },
   caption:
-    "The same app on a phone: you ask Quill to post to Slack, read the exact message on the approval card, and allow it.",
+    "The same app on a phone: you ask Pena to post to Slack, read the exact message on the approval card, and allow it.",
 } as const;
 
 /* ------------------------------------------------------------------ */
@@ -909,7 +909,7 @@ export const ROUTINES = {
 /** What the still mocks show. Made-up jobs, told in the app's own words. */
 export const MOCK = {
   tag: "The screens on this page are drawn from the app's real components, in the new look. The jobs are made up.",
-  lead: "Polvo",
+  lead: "Ori",
   approval: {
     status: "Needs your OK",
     title: "Needs your OK: Publish page",
@@ -931,18 +931,18 @@ export const MOCK = {
   inbox: {
     title: "Chats",
     rows: [
-      { who: "polvo", name: "Polvo", preview: "Needs your OK", time: "14:02", kind: "needs" },
+      { who: "polvo", name: "Ori", preview: "Needs your OK", time: "14:02", kind: "needs" },
       { who: "pixel", name: "Pixel", preview: "Working…", time: "14:02", kind: "working" },
       {
         who: "scout",
-        name: "Scout",
+        name: "Mila",
         preview: "Three prices found, each with its source.",
         time: "13:58",
         kind: "done",
       },
       {
         who: "quill",
-        name: "Quill",
+        name: "Pena",
         preview: "Couldn't finish. Open to see why.",
         time: "Tue",
         kind: "failed",
@@ -953,7 +953,7 @@ export const MOCK = {
   },
   receipt: {
     title: "Pixel",
-    sub: "Helping Polvo",
+    sub: "Helping Ori",
     answer:
       "The page is live: three studios, three prices, each with its source. The cheapest beginner class is $45.",
     line: "Worked 3 min · 7 steps",
@@ -979,19 +979,19 @@ export const MOCK = {
       {
         name: "Morning summary",
         when: "Every weekday at 08:00",
-        what: "Polvo posts what to focus on today.",
+        what: "Ori posts what to focus on today.",
         enabled: true,
       },
       {
         name: "Friday changelog",
         when: "Every Friday at 16:00",
-        what: "Quill writes up what changed this week.",
+        what: "Pena writes up what changed this week.",
         enabled: false,
       },
       {
         name: "Weekly memory tidy-up",
         when: "Every Sunday at 18:00",
-        what: "Polvo merges and trims its memory notes.",
+        what: "Ori merges and trims its memory notes.",
         enabled: false,
       },
     ],
@@ -1014,16 +1014,16 @@ export const MOCK = {
     barLabel: "Spent 12 dollars 40 of a 40 dollar limit",
     whoTitle: "Who spent it",
     who: [
-      { who: "polvo", name: "Polvo", amount: "$5.10" },
-      { who: "scout", name: "Scout", amount: "$3.85" },
+      { who: "polvo", name: "Ori", amount: "$5.10" },
+      { who: "scout", name: "Mila", amount: "$3.85" },
       { who: "pixel", name: "Pixel", amount: "$2.60" },
-      { who: "juno", name: "Juno", amount: "$0.85" },
+      { who: "juno", name: "Iza", amount: "$0.85" },
     ],
     limitsTitle: "Where agents stop and ask",
     limits: [
       ["Whole space, per month", "$40.00"],
       ["A single job", "$2.00"],
-      ["Scout, per month", "$10.00"],
+      ["Mila, per month", "$10.00"],
     ],
     limitsNote:
       "At a limit an agent pauses and asks in its chat. You can let it carry on or leave it stopped. Nothing is lost.",
@@ -1146,7 +1146,7 @@ export const FAQ_SECTION = {
     {
       question: "Is Polvo always the name?",
       answer:
-        "Polvo is who greets you here. Your main agent takes whatever name you give it during setup.",
+        "Polvo is who greets you here. Your main agent is called Ori unless you give it another name during setup, and you can rename any agent later.",
     },
   ],
 } as const;

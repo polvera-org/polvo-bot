@@ -8,7 +8,7 @@ import * as content from "../src/content";
 import { SCENES, advance, fakeClock, playUntil, scene } from "./scenes";
 
 describe("the diagrams", SCENES, () => {
-  it("draws the team as an org picture: you, Polvo, and a curve to each agent", () => {
+  it("draws the team as an org picture: you, Ori, and a curve to each agent", () => {
     const { container } = render(<App />);
     fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.pause }));
     const org = scene(container, ".org-fig");
