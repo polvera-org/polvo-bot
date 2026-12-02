@@ -624,7 +624,7 @@ export interface Harness {
 
 **Who enforces limits.** The engine, not the adapter: wall-clock timeout, idle timeout (no event for `idleTimeoutMs`), turn count from `turn` events, cost cap from `cost` events or the estimator. An adapter may pass a limit to the CLI as well (`hardBudget`), as a second line.
 
-**Defaults.** `timeoutMs` 30 min, `idleTimeoutMs` 5 min (paused while the proxy is holding a tool call for that run), `maxTurns` 80, `killGraceMs` 10 s (CHAT-14), `maxCostMicrousd` from the agent.
+**Defaults.** `timeoutMs` 2 h (30 min until 0.1.0), `idleTimeoutMs` 5 min (paused while the proxy is holding a tool call for that run), `maxTurns` 80, `killGraceMs` 10 s (CHAT-14), `maxCostMicrousd` from the agent.
 
 ### 4.1 Claude Code mapping
 
