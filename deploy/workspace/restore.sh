@@ -140,10 +140,14 @@ remove_stage() {
   local -a mnt=()
   [[ -n $RESTORE_STAGE ]] || return 0
   IFS='|' read -r d v i f <<<"$RESTORE_STAGE"
-  RESTORE_STAGE=""
   while IFS= read -r m; do mnt+=("$m"); done < <(data_mount "$v")
-  "$d" run --rm --network none --entrypoint rm "${mnt[@]}" "$i" -rf -- "$f" ||
+  # Forget the copy only once it is gone: a removal cut short (an interrupt while its container
+  # is being created) is tried again by the exit trap.
+  if "$d" run --rm --network none --entrypoint rm "${mnt[@]}" "$i" -rf -- "$f"; then
+    RESTORE_STAGE=""
+  else
     warn "could not remove the database copy $f from the volume $v"
+  fi
 }
 volume_restore() {
   local file=$1 force=$2 yes=$3
@@ -222,7 +226,8 @@ volume_restore() {
   mkdir -p "$bdir"
   work=$(mktemp -d "$bdir/.polvo-restore.XXXXXX")
   RESTORE_WORK=$work
-  trap 'rm -rf -- "$RESTORE_WORK"; remove_stage' EXIT
+  # The exit handler ignores further signals so a second Ctrl-C cannot cut its cleanup short.
+  trap 'trap "" INT TERM HUP; rm -rf -- "$RESTORE_WORK"; remove_stage' EXIT
   # An interrupt ends through the EXIT trap, which removes what this run made.
   trap 'exit 130' INT
   trap 'exit 143' TERM

@@ -265,6 +265,8 @@ case $1 in
         sh -c "$script" sh "$S/volume${"${d#/var/lib/polvo}"}"; exit ;;
       *"--entrypoint rm"*)
         for a in "$@"; do d=$a; done
+        # stage-rm-fail-once: the first removal of a staged copy fails (cut short, say).
+        case $d in /var/lib/polvo/db-restore-copy.*) if [ -f "$S/stage-rm-fail-once" ]; then rm -f "$S/stage-rm-fail-once"; exit 1; fi ;; esac
         case $d in /var/lib/polvo/?*) rm -rf "$S/volume${"${d#/var/lib/polvo}"}" ;; esac
         exit 0 ;;
       *--create*)
@@ -2384,6 +2386,25 @@ test("#83: the staged SQLite copy is the API user's alone, from an archive packe
     readdirSync(vol).filter((f) => f.startsWith("db-restore-copy.")),
     [],
     "an interrupted restore left its staged copy",
+  );
+});
+
+test("#83: a staged copy whose removal fails is removed again on exit", async () => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  writeFileSync(path.join(w.state, "stage-rm-fail-once"), "");
+  clearLog(w);
+  const r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(!existsSync(path.join(w.state, "stage-rm-fail-once")), "the staged copy's removal was never tried");
+  assert.match(r.all, /could not remove the database copy \/var\/lib\/polvo\/db-restore-copy\./);
+  assert.equal((log(w).match(/--entrypoint rm .* -rf -- \/var\/lib\/polvo\/db-restore-copy\./g) ?? []).length, 2, log(w));
+  assert.deepEqual(
+    readdirSync(vol).filter((f) => f.startsWith("db-restore-copy.")),
+    [],
+    "the exit trap did not remove the staged copy again",
   );
 });
 
