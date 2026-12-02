@@ -2870,7 +2870,7 @@ test("S5: a sandbox that cannot be turned on falls back to users: chosen by defa
   assert.ok(final(r).includes("users (the sandbox could not be turned on: Sandcrab needs rootful Docker; sudo polvo sandbox on)"), r.out);
 });
 
-test("S5: polvo sandbox on failing without a fallback (users failed too) fails the install: no final block; exit 5 when polvo stopped the stack, else 1", async () => {
+test("S5: polvo sandbox on failing without a fallback (users failed too) fails the install: no final block; exit 5 when its isolation check failed, else 1", async () => {
   for (const [rc, code, said] of [
     ["5", 5, "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. The isolation check then failed on users isolation too, so the stack was stopped: agents would not be walled off. polvo doctor shows more.\n"],
     ["1", 1, "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. Polvo did not start again on users isolation either: polvo logs workspace; polvo doctor\n"],
@@ -2885,6 +2885,9 @@ test("S5: polvo sandbox on failing without a fallback (users failed too) fails t
       assert.match(r.out, /^ {4}FAILED: /m);
       assert.doesNotMatch(r.out, /is running\.|WARNING: this Polvo is not claimed yet/, "the final block was printed");
       assert.doesNotMatch(r.all, /WARN: the sandbox could not be turned on|Continue without the sandbox/);
+      // Whether the stack was stopped is polvo's to say (its stop may have failed): never claimed here.
+      assert.doesNotMatch(r.out, /FAILED: .*polvo stopped the stack/);
+      if (rc === "5") assert.match(r.out, /^ {4}FAILED: polvo sandbox on failed its isolation check on users isolation too, so agents would not be walled off; polvo's message above says whether the stack was stopped\. .*doctor shows more\.$/m);
       assertNoSecrets(w, r);
     }
   }

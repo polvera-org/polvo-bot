@@ -2610,9 +2610,9 @@ server_sandbox() {
           return 0
           ;;
         10 | 11) ;;
-        # Not a fallback: Polvo is not running on verified walls. polvo stopped the stack (5), or
-        # it did not start again (any other code).
-        5) fail "the sandbox could not be turned on, and the isolation check then failed on users isolation too, so polvo stopped the stack: agents would not be walled off. The lines above say why; $POLVO_CMD doctor shows more." 5 ;;
+        # Not a fallback: Polvo is not running on verified walls. Its isolation check failed (5;
+        # polvo says whether its stop of the stack worked), or it did not start again (any other).
+        5) fail "polvo sandbox on failed its isolation check on users isolation too, so agents would not be walled off; polvo's message above says whether the stack was stopped. $POLVO_CMD doctor shows more." 5 ;;
         *) fail "polvo sandbox on failed with exit $rc, and Polvo is not known to run on verified walls (the lines above say why). See: $POLVO_CMD status; $POLVO_CMD logs workspace" ;;
       esac
       reason=$(printf '%s\n' "$out" | sed -n 's/^.*The sandbox could not be turned on: \(.*\)\. Polvo runs with users isolation.*$/\1/p' | tail -n 1)
