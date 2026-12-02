@@ -1333,7 +1333,7 @@ saved logins will be readable; asks you to type `restore` (`--yes` skips that, f
   volume's top (not `tmp/`, which the entrypoint of a one-off container removes) and runs
   `polvo db-restore` in a one-off container of the workspace image. The copy is made `0700`,
   none of it the group's or others' (an archive packed by hand may say `0755`), and is removed
-  after, whether that worked or not. It takes the database's lock (so the API must be
+  after, whether that worked or not, and on an interrupt. It takes the database's lock (so the API must be
   stopped), refuses a file of a newer schema than this polvo's or one its manifest does not
   describe, copies and checks every file (`integrity_check`) into a new folder beside `db/`, then
   moves `db/` aside to `db.before-restore-<time>/` (kept; the command to remove it is printed)

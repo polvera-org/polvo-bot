@@ -132,6 +132,19 @@ version_ge() { ! version_newer "$2" "$1"; }
 
 # ── Volume mode ───────────────────────────────────────────────────────────────────────────
 RESTORE_WORK=""
+# docker|volume|image|folder of the staged SQLite copy in the volume while it exists; removed on
+# exit, an interrupt included.
+RESTORE_STAGE=""
+remove_stage() {
+  local d v i f m
+  local -a mnt=()
+  [[ -n $RESTORE_STAGE ]] || return 0
+  IFS='|' read -r d v i f <<<"$RESTORE_STAGE"
+  RESTORE_STAGE=""
+  while IFS= read -r m; do mnt+=("$m"); done < <(data_mount "$v")
+  "$d" run --rm --network none --entrypoint rm "${mnt[@]}" "$i" -rf -- "$f" ||
+    warn "could not remove the database copy $f from the volume $v"
+}
 volume_restore() {
   local file=$1 force=$2 yes=$3
   local compose_file=${POLVO_COMPOSE_FILE:-} conf=${POLVO_CONFIG_DIR:-}
@@ -209,7 +222,11 @@ volume_restore() {
   mkdir -p "$bdir"
   work=$(mktemp -d "$bdir/.polvo-restore.XXXXXX")
   RESTORE_WORK=$work
-  trap 'rm -rf -- "$RESTORE_WORK"' EXIT
+  trap 'rm -rf -- "$RESTORE_WORK"; remove_stage' EXIT
+  # An interrupt ends through the EXIT trap, which removes what this run made.
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   if [[ $has_secrets -eq 1 ]]; then
     tar -xf "$file" -C "$work" manifest "$db_member" data.tar.gz secrets.env || die "$file cannot be read"
   else
@@ -355,13 +372,10 @@ volume_restore() {
     # sealed credentials, so after unpacking (tar gives the folder the archive's ./ mode, 0755 in
     # one packed by hand) it is made 0700 and nothing in it is the group's or others'. Not in
     # tmp/: the entrypoint of db-restore's one-off container removes the volume's tmp/ before
-    # db-restore runs (#83). Removed after db-restore, done or not; were it left, step 5 empties
-    # it with the rest.
+    # db-restore runs (#83). Removed after db-restore, done or not, and on an interrupt; were it
+    # left, step 5 empties it with the rest.
     stage=/var/lib/polvo/db-restore-copy.$ts.$$
-    remove_stage() {
-      "$docker" run --rm --network none --entrypoint rm "${mnt[@]}" "$img" -rf -- "$stage" ||
-        warn "could not remove the database copy $stage from the volume $vol"
-    }
+    RESTORE_STAGE="$docker|$vol|$img|$stage"
     log "loading the SQLite copy"
     "$docker" run --rm -i --network none --entrypoint sh "${mnt[@]}" "$img" -c \
       'set -e; d=$1; o=$(stat -c %u:%g /var/lib/polvo); mkdir -m 0700 "$d"; tar --extract --file - --no-same-owner --no-same-permissions -C "$d"; chown -R "$o" "$d"; chmod 0700 "$d"; chmod -R go-rwx "$d"' \

@@ -134,6 +134,17 @@ case $1 in
             # others could read is noted in $S/staged-readable (it holds password hashes).
             for a in "$@"; do src=$a; done
             [ ! -d "$S/volume${"${src#/var/lib/polvo}"}" ] || find "$S/volume${"${src#/var/lib/polvo}"}" \( -perm -g+r -o -perm -o+r \) >>"$S/staged-readable"
+            if [ -f "$S/restore-interrupt" ]; then
+              # TERM to restore.sh while db-restore runs: the topmost restore.sh up the parents (the
+              # nearer ones are its command-substitution subshells).
+              p=$PPID; top=""
+              while [ "$p" -gt 1 ]; do
+                case $(ps -o args= -p "$p") in *restore.sh*) top=$p ;; *) [ -z "$top" ] || break ;; esac
+                p=$(ps -o ppid= -p "$p" | tr -d ' ')
+              done
+              [ -n "$top" ] && kill -TERM "$top"
+              exit 1
+            fi
             if [ -f "$S/db-restore-fail" ] || [ ! -f "$S/volume${"${src#/var/lib/polvo}"}/manifest.json" ]; then
               echo "$src has no plain manifest.json: not a polvo SQLite backup" >&2; exit 1
             fi
@@ -376,6 +387,7 @@ const REAL_TOOLS = [
   "expr",
   "printf",
   "chown",
+  "ps",
 ];
 
 let toolsDir;
@@ -2333,8 +2345,9 @@ test("#83: a SQLite backup restores, the one polvo upgrade takes first too, afte
   assert.deepEqual(leftovers(), []);
 });
 
-test("#83: the staged SQLite copy is the API user's alone, from an archive packed 0755/0644 too", async () => {
+test("#83: the staged SQLite copy is the API user's alone, from an archive packed 0755/0644 too, and an interrupt removes it", async () => {
   const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
   const readable = path.join(w.state, "staged-readable");
   const a = path.join(w.base, "a.tar");
   assert.equal(polvo(w, ["backup", a]).code, 0);
@@ -2358,10 +2371,20 @@ test("#83: the staged SQLite copy is the API user's alone, from an archive packe
     },
     ["manifest", "sqlite.tar", "data.tar.gz"],
   );
-  const r = polvo(w, ["restore", open, "--yes"]);
+  let r = polvo(w, ["restore", open, "--yes"]);
   assert.equal(r.code, 0, r.all);
   assert.ok(existsSync(readable), "db-restore did not read a staged copy");
   assert.equal(readFileSync(readable, "utf8"), "", "the group or others could read the staged copy");
+  // TERM to restore.sh while db-restore runs: the staged copy goes too.
+  writeFileSync(path.join(w.state, "restore-interrupt"), "");
+  r = polvo(w, ["restore", a, "--yes"]);
+  assert.notEqual(r.code, 0, r.all);
+  assert.doesNotMatch(r.all, /Restored 2 database files/);
+  assert.deepEqual(
+    readdirSync(vol).filter((f) => f.startsWith("db-restore-copy.")),
+    [],
+    "an interrupted restore left its staged copy",
+  );
 });
 
 test("restore orders pre-releases as polvo does: a backup of a later release candidate or the final is refused", async () => {
