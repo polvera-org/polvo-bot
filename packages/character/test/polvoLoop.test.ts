@@ -45,6 +45,25 @@ describe("the loop's pace", () => {
     expect(polvoPace(watching, quiet)).toBe("busy");
   });
 
+  it("draws a glance of its own at full rate without counting it as activity; an asked one keeps it awake", () => {
+    const quiet = { quietFor: POLVO_SLEEP_AFTER + 1, blendUntil: 0 };
+    const glance = (self: boolean) => {
+      const state = resting();
+      state.nextGlance = state.t + 60;
+      state.glanceUntil = state.t + 1;
+      state.selfGlance = self;
+      return state;
+    };
+    // its own: every frame (`quick`), but quietFor still grows, so it still sleeps on time
+    expect(polvoPace(glance(true), quiet)).toBe("quick");
+    // asked for (glancePolvo from outside): every frame, and it counts as activity
+    expect(polvoPace(glance(false), quiet)).toBe("busy");
+    // over, with its 0.8 s tail: back to breathing
+    const done = glance(true);
+    done.glanceUntil = done.t - 1;
+    expect(polvoPace(done, awake)).toBe("breathing");
+  });
+
   it("draws a blink or a blend smoothly, and never falls asleep in the middle of one", () => {
     const quiet = { quietFor: POLVO_SLEEP_AFTER + 1, blendUntil: 0 };
     const blinking = resting();
@@ -79,7 +98,12 @@ describe("the shared loop", () => {
     paint.mockClear();
     vi.advanceTimersByTime(1000);
     const perSecond = paint.mock.calls.length;
-    // Breathing, maybe one blink or a glance aside: far from 60 frames a second.
+    // Breathing alone is POLVO_IDLE_FPS. A glance of its own (0.6 to 2.2 s, plus 0.8 s to settle)
+    // is drawn at full rate: a second spent wholly inside one is ~60 frames. This window (5-6 s,
+    // this spec's seed) holds part of one and draws 37 (measured); 45 is a bound for this window,
+    // not a cap on any second. The cost stays bounded because a glance of its own does not count
+    // as activity (`quick`, not `busy`: "the loop's pace" above), so after POLVO_SLEEP_AFTER of
+    // no activity it holds still and the loop sleeps, which the next lines check.
     expect(perSecond).toBeGreaterThanOrEqual(POLVO_IDLE_FPS - 3);
     expect(perSecond).toBeLessThan(45);
 

@@ -118,10 +118,14 @@ describe("reaching", () => {
       v,
       moving({ reach: polvoReachFor("full", point) }),
     );
-    /* four nubs, left side first: hand, foot; then the right hand and foot */
+    /* four nubs, left side first: hand, foot; then the right hand and foot. A nub is short (a
+       fifth of the body's half-height), so turning it toward the point moves its tip about half a
+       unit (0.49, measured, at this reach); the old long arms moved theirs more than 4. */
     const far = (tip: [number, number]) => Math.hypot(tip[0] - point[0], tip[1] - point[1]);
-    expect(far(tipOf(reach.arms, 2))).toBeLessThan(far(tipOf(rest.arms, 2)));
-    expect(tipOf(reach.arms, 0)).toEqual(tipOf(rest.arms, 0));
+    expect(polvoReachFor("full", point)[1].amount).toBeGreaterThan(0.5);
+    expect(far(tipOf(reach.arms, 2))).toBeLessThan(far(tipOf(rest.arms, 2)) - 0.3);
+    /* the left hand and both feet stay where they were */
+    for (const nub of [0, 1, 3]) expect(tipOf(reach.arms, nub)).toEqual(tipOf(rest.arms, nub));
   });
 });
 
