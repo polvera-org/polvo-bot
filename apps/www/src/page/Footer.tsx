@@ -7,7 +7,7 @@ export function Footer() {
     <footer className="foot">
       <div className="wrap foot__in">
         <span className="brand">
-          <PolvoIcon size={24} bare label="" />
+          <PolvoIcon size={32} bare label="" />
           <PolvoWordmark height={18} label="polvo" />
         </span>
         <p>

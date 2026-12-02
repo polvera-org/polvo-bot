@@ -251,7 +251,7 @@ export function Roster({
               key={row.who}
               data-chat={row.who}
               name={row.name}
-              avatar={<Face who={row.who} size={44} expression={row.expression} />}
+              avatar={<Face who={row.who} size={56} expression={row.expression} />}
               preview={row.preview}
               time={row.time}
               tone={row.tone}

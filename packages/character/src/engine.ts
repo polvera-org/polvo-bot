@@ -694,7 +694,7 @@ export const POLVO: Readonly<PolvoSpec> = {
   title: "Orchestrator",
   job: "The one you talk to. Hands work to the team and reports back.",
   color: "sky",
-  head: "polvo",
+  head: "blob",
   accessory: "none",
   gapK: 1,
   eyeYK: 0,
