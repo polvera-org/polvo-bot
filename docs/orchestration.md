@@ -35,7 +35,8 @@ chat, so a lead woken that way leads exactly as when the owner writes there (the
 Morning brief routines rely on it; [packages/bundles](../packages/bundles/README.md)). A lead's run
 also gets a guide to leading children appended to its instructions
 (`packages/engine/src/orchestration/guide.ts`). One of its lines: when a routine wakes the lead to
-start new work, it calls `work_status` first and starts nothing new when `go` is false. The
+start new work, it calls `work_status` first, with the inputs the routine names, and starts
+nothing new when `go` is false or the call fails. The
 owner's own requests in the chat are never held back by it.
 
 Settings › Leads and merging holds the four numbers of the space (`/api/space/settings`):

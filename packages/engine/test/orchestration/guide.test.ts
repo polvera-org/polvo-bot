@@ -65,7 +65,8 @@ describe("leadGuide", () => {
 
   it("checks work_status before a routine's batch, and never holds back the owner's own ask", () => {
     expect(guide).toMatch(/When a routine wakes you to start new work, call work_status first/);
-    expect(guide).toMatch(/go false: start nothing new and say why/);
+    expect(guide).toMatch(/call work_status first, with the inputs it names/);
+    expect(guide).toMatch(/go false, or work_status fails: start nothing new and say why/);
     expect(guide).toMatch(/never holds back what the owner asks/);
   });
 
