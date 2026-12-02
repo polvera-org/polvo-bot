@@ -469,17 +469,23 @@ const envOf = (file) =>
 const mode = (p) => statSync(p).mode & 0o777;
 const sha = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 
-async function freePort() {
+/** A listener on a port the system picked; `close` frees it. */
+async function holdPort() {
   return new Promise((resolve) => {
     const s = net.createServer();
-    s.listen(0, "127.0.0.1", () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
-    });
+    s.listen(0, "127.0.0.1", () => resolve({ port: s.address().port, close: () => new Promise((r) => s.close(r)) }));
   });
 }
+async function freePort() {
+  const h = await holdPort();
+  await h.close();
+  return h.port;
+}
+/** Two free ports, always different: both are held while the second is picked. */
 async function ports() {
-  return [await freePort(), await freePort()];
+  const held = [await holdPort(), await holdPort()];
+  await Promise.all(held.map((h) => h.close()));
+  return held.map((h) => h.port);
 }
 /** `--port` and `--pages-port` on free ports: the defaults (4420, 4430) may be a running Polvo's. */
 async function portArgs() {
