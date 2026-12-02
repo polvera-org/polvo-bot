@@ -25,7 +25,7 @@ import type { AutomationDto, AutomationRunDto, EditorCatalog, GraphIssue } from 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { Client, ORIGIN, SKIP_MESSAGE, dbReachable, removeDir, setupOwner, startStack, tempDir, throwawayDb, until } from "../e2e/support/stack.js";
+import { Client, ORIGIN, SKIP_MESSAGE, dbReachable, finished as runFinished, removeDir, send, setupOwner, startStack, tempDir, threadOf, throwawayDb, until } from "../e2e/support/stack.js";
 import type { Stack } from "../e2e/support/stack.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -295,6 +295,38 @@ describe.skipIf(!reachable)("automations contract (web client against the compos
     expect(again.retryOf).toBe(r.id);
     await waitingOn(again.id);
     run(await web.cancelAutomationRun(again.id));
+  });
+
+  it("a step into the agent's busy chat waits its turn, and the run view says so", async () => {
+    const thread = await threadOf(c, agentId);
+    // The owner is mid-conversation: a reply that takes a while.
+    stack.fake.script([{ sleepMs: 4000 }, ...fakeScripts.reply("Still here.")]);
+    const owner = await send(c, thread, "Let us talk first.");
+    const a = auto(
+      await web.createAutomation({
+        name: "Brief in my chat",
+        enabled: false,
+        nodes: [
+          { id: "when", type: "core.manual", kind: "trigger", label: "When I press run", config: {}, position: { x: 0, y: 0 } },
+          { id: "ask", type: "core.prompt_agent", kind: "action", label: "Brief me", config: { agentId, prompt: "Morning brief.", thread: "agent" }, position: { x: 0, y: 120 } },
+        ],
+        edges: [{ id: "e1", source: "when", target: "ask" }],
+      }),
+    );
+    const r = run(await web.runAutomation(a.id));
+    const waiting = await until(async () => {
+      const got = run(await web.getAutomationRun(r.id));
+      return got.nodes.find((n) => n.nodeId === "ask" && n.status === "waiting") ? got : null;
+    }, "the agent step to wait for the chat");
+    const step = waiting.nodes.find((n) => n.nodeId === "ask")!;
+    expect(step.summary).toBe("Waiting for the chat to be free.");
+    expect(step.waitingFor).toBe("agent");
+    expect(waiting.status).toBe("running");
+    run(await web.cancelAutomationRun(r.id));
+    expect((await runFinished(c, owner.runId)).status).toBe("succeeded");
+    // It started nothing in the busy chat: the owner's run is the only one that ran.
+    expect(stack.fake.runs.some((x) => x.prompt.includes("Let us talk first."))).toBe(true);
+    expect(stack.fake.runs.some((x) => x.prompt.includes("Morning brief."))).toBe(false);
   });
 
   it("an invalid graph saves while off, is refused when switched on or run, with issues the editor can place", async () => {
