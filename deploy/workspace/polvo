@@ -935,6 +935,36 @@ SB_TAIL=", so each agent run will use users isolation instead: its own user insi
 sb_owned() { [ "$(kv_get "$ENV_FILE" POLVO_SANDCRAB_OWNED)" = 1 ]; }
 sb_isolation() { kv_get "$ENV_FILE" POLVO_ISOLATION; }
 
+# sb_size_runs <isolation>: POLVO_MAX_RUNS in polvo.env for that isolation, by install.sh's
+# formula with this server's memory and POLVO_MEMORY: users 4 runs at once when polvo has 6 GB, 2
+# at 4-5 GB, else 1; sandcrab (memory - POLVO_MEMORY) / 2, from 1 to 4, as each sandbox takes 2 GB
+# outside polvo's limit. Only a value polvo or install.sh wrote is changed: POLVO_MAX_RUNS_AUTO in
+# .env records it, and a POLVO_MAX_RUNS that differs from it (set by hand), or no record, is kept.
+# Read when polvo starts: called before the restart that follows.
+sb_size_runs() {
+  local cur auto kb mem want
+  cur=$(kv_get "$DIR/polvo.env" POLVO_MAX_RUNS)
+  auto=$(kv_get "$ENV_FILE" POLVO_MAX_RUNS_AUTO)
+  [ -n "$auto" ] && [ "$cur" = "$auto" ] || return 0
+  kb=$(awk '/^MemTotal:/ { print $2; exit }' "$HOST_ROOT/proc/meminfo" 2>/dev/null || true)
+  mem=$(kv_get "$ENV_FILE" POLVO_MEMORY)
+  mem=${mem%g}
+  case $kb:$mem in *[!0-9:]* | :* | *:) return 0 ;; esac
+  if [ "$1" = sandcrab ]; then
+    want=$(((kb / 1048576 - mem) / 2))
+    [ "$want" -ge 1 ] || want=1
+    [ "$want" -le 4 ] || want=4
+  else
+    want=4
+    [ "$mem" -ge 6 ] || want=2
+    [ "$mem" -ge 4 ] || want=1
+  fi
+  [ "$want" != "$cur" ] || return 0
+  kv_set "$DIR/polvo.env" POLVO_MAX_RUNS "$want"
+  kv_set "$ENV_FILE" POLVO_MAX_RUNS_AUTO "$want"
+  say "runs at once: $cur -> $want (POLVO_MAX_RUNS in polvo.env)"
+}
+
 # sb_why_not: prints why this host cannot run polvo's sandboxes and succeeds; fails (prints
 # nothing) when it can. In the order of the design: the first "no" is the one said.
 sb_why_not() {
@@ -1322,6 +1352,7 @@ sb_fall_back() {
   sb_unstart
   if [ "$2" = sandcrab ]; then
     kv_set "$ENV_FILE" POLVO_ISOLATION users
+    sb_size_runs users
     (cmd_restart) || rc=$?
     if [ "$rc" -ne 0 ]; then
       printf '%s: %s. Polvo did not start again on users isolation either: polvo logs workspace; polvo doctor\n' "$1" "$why"
@@ -1353,6 +1384,7 @@ sb_before_start() {
   if sb_load_pins && sandcrab_converge; then return 0; fi
   sb_unstart
   kv_set "$ENV_FILE" POLVO_ISOLATION users
+  sb_size_runs users
   SB_FELL_BACK="The sandbox could not be re-pinned: $SB_WHY. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on"
   warn "$SB_FELL_BACK"
 }
@@ -1397,6 +1429,7 @@ cmd_sandbox_on() {
   sandcrab_converge || sb_fall_back "The sandbox could not be turned on" "$was"
   if [ "$was" != sandcrab ] || [ "$SB_CHANGED" -eq 1 ]; then
     kv_set "$ENV_FILE" POLVO_ISOLATION sandcrab
+    sb_size_runs sandcrab
     if ! (cmd_restart); then
       SB_WHY="Polvo did not start with the sandbox (polvo logs workspace)"
       sb_fall_back "The sandbox could not be turned on" sandcrab
@@ -1412,6 +1445,7 @@ cmd_sandbox_off() {
   take_lock
   require_own
   kv_set "$ENV_FILE" POLVO_ISOLATION users
+  sb_size_runs users
   cmd_restart
   verify_or_stop "turning the sandbox off"
   say "the sandbox is off: each agent run uses its own user inside polvo's container. sandcrab-server stays installed (sudo polvo sandbox on turns it on again)"
@@ -1474,6 +1508,7 @@ sb_uninstall() {
   systemctl daemon-reload >/dev/null 2>&1 || warn "systemctl daemon-reload failed"
   rm -rf -- "$SC_ETC" "$SC_HOME" "$SC_RUN" "$SC_BIN" "$SC_LIB" "$SC_SCRATCH"
   kv_set "$ENV_FILE" POLVO_ISOLATION users
+  sb_size_runs users
   for p in POLVO_SANDCRAB_OWNED POLVO_SANDCRAB_VERSION POLVO_SANDCRAB_SHA256; do kv_set "$ENV_FILE" "$p" ""; done
   say "Sandcrab removed; polvo's settings say users isolation (the template image stays in Docker)"
 }

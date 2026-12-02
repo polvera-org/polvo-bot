@@ -319,10 +319,12 @@ function latest(w, rel) {
 const POLVO_DATA = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "runs", "untrusted"];
 
 let n = 0;
+const GiB = 1048576; // in kB, as /proc/meminfo counts
 /**
  * A server install of polvo 0.2.0 on host folders, running under `users`, on a supported host
- * (Linux x86_64, root, glibc 2.39, systemd, cgroup v2, rootful Docker), with the release's
- * Sandcrab 0.1.0 archive served. Options change the host.
+ * (Linux x86_64, root, glibc 2.39, systemd, cgroup v2, rootful Docker, 8 GiB of memory), with the
+ * release's Sandcrab 0.1.0 archive served. Its run limit is the one install.sh sized for users
+ * (POLVO_MEMORY 6g: 4 runs), recorded as such. Options change the host.
  */
 function world({ install = {} } = {}) {
   const base = path.join(TMP, `w${++n}`);
@@ -344,6 +346,8 @@ function world({ install = {} } = {}) {
   mkdirSync(path.join(root, "etc/systemd/system"), { recursive: true });
   for (const d of POLVO_DATA) mkdirSync(path.join(root, "var/lib/polvo", d), { recursive: true });
   mkdirSync(path.join(root, "opt/polvo-harness"), { recursive: true });
+  mkdirSync(path.join(root, "proc"), { recursive: true });
+  writeFileSync(path.join(root, "proc/meminfo"), `MemTotal:       ${8 * GiB} kB\nMemFree:  1 kB\n`);
   // The install.
   const scSha = archive({ base, state }, "0.1.0");
   const rel = { version: "0.2.0", digest: POLVO_D1, sandboxDigest: D1, scVersion: "0.1.0", scSha, ...install };
@@ -355,7 +359,7 @@ function world({ install = {} } = {}) {
   writeFileSync(path.join(dir, ".polvo-install"), "a polvo install\n");
   writeFileSync(path.join(dir, "compose.yaml"), "services: {}\n");
   writeFileSync(path.join(dir, "compose.sandcrab.yaml"), "services: {}\n");
-  writeFileSync(path.join(dir, "polvo.env"), "POLVO_REQUIRE_ISOLATION=1\n", { mode: 0o600 });
+  writeFileSync(path.join(dir, "polvo.env"), "POLVO_REQUIRE_ISOLATION=1\nPOLVO_MAX_RUNS=4\n", { mode: 0o600 });
   writeFileSync(
     path.join(dir, ".env"),
     [
@@ -373,6 +377,8 @@ function world({ install = {} } = {}) {
       "POLVO_LAYOUT=host-folders",
       "COMPOSE_FILE=compose.yaml:compose.sandcrab.yaml",
       "POLVO_ISOLATION=users",
+      "POLVO_MEMORY=6g",
+      "POLVO_MAX_RUNS_AUTO=4",
       "",
     ].join("\n"),
     { mode: 0o600 },
@@ -813,6 +819,61 @@ test("off: back on users, restarted and verified; the service stays installed", 
   assert.equal(polvo(w, ["sandbox", "status"]).out, `state=off supported=yes sandcrab=0.1.0 template=${D1}\n`);
   // A second off: still users, verified.
   assert.equal(polvo(w, ["sandbox", "off"]).code, 0);
+});
+
+// ── The run limit ───────────────────────────────────────────────────────────────────────────
+
+const runs = (w) => envOf(path.join(w.dir, "polvo.env")).POLVO_MAX_RUNS;
+
+test("the run limit follows the isolation by install.sh's formula: 8 GiB, on lowers 4 to 1, off raises it to 4 again, a fallback too", () => {
+  const w = world();
+  let r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  // Each sandbox takes 2 GB outside polvo's 6g: (8 - 6) / 2 = 1.
+  assert.equal(runs(w), "1");
+  assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "1");
+  assert.match(r.out, /runs at once: 4 -> 1 \(POLVO_MAX_RUNS in polvo\.env\)/);
+  assert.equal(mode(path.join(w.dir, "polvo.env")), 0o600);
+  assert.equal(envOf(path.join(w.dir, "polvo.env")).POLVO_REQUIRE_ISOLATION, "1", "another line of polvo.env was lost");
+  r = polvo(w, ["sandbox", "off"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(runs(w), "4");
+  assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "4");
+  // A fallback to users sizes it for users again.
+  writeFileSync(path.join(w.state, "sandcrab-verify-fail"), "");
+  r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 11, r.all);
+  assert.equal(env(w).POLVO_ISOLATION, "users");
+  assert.equal(runs(w), "4");
+  // And a re-pin that fails during an upgrade.
+  rmSync(path.join(w.state, "sandcrab-verify-fail"));
+  assert.equal(polvo(w, ["sandbox", "on", "--yes"]).code, 0);
+  assert.equal(runs(w), "1");
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
+  writeFileSync(path.join(w.state, "template-pull-fail"), "");
+  r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_ISOLATION, "users");
+  assert.equal(runs(w), "4");
+});
+
+test("the run limit set by hand is never changed by sandbox on or off; nor one with no record of what polvo set", () => {
+  const w = world();
+  const pe = path.join(w.dir, "polvo.env");
+  writeFileSync(pe, readFileSync(pe, "utf8").replace(/^POLVO_MAX_RUNS=.*$/m, "POLVO_MAX_RUNS=3"));
+  let r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(runs(w), "3");
+  assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "4");
+  assert.doesNotMatch(r.out, /runs at once/);
+  assert.equal(polvo(w, ["sandbox", "off"]).code, 0);
+  assert.equal(runs(w), "3");
+  // An install with no POLVO_MAX_RUNS_AUTO: what polvo.env says may be anyone's; kept.
+  const w2 = world();
+  const e = path.join(w2.dir, ".env");
+  writeFileSync(e, readFileSync(e, "utf8").replace(/^POLVO_MAX_RUNS_AUTO=.*\n/m, ""));
+  assert.equal(polvo(w2, ["sandbox", "on", "--yes"]).code, 0);
+  assert.equal(runs(w2), "4");
 });
 
 test("status: one line before anything is installed, and on an unsupported host", () => {

@@ -1754,6 +1754,9 @@ write_secrets() {
   done
   rm -rf -- "$stage"
   SECRETS_STAGE=""
+  # The run limit just written, so `polvo sandbox on|off` may size it again for the isolation it
+  # switches to; one changed by hand in polvo.env no longer matches this and is kept.
+  [ "$SERVER" -eq 0 ] || kv_set "$DIR/.env" POLVO_MAX_RUNS_AUTO "$MAX_RUNS"
   step secrets ok "generated in $DIR ($list; 0600, never printed)"
   step secrets warn "keep a copy of $DIR/polvo.env in your password manager: its CREDENTIALS_MASTER_KEY is the only key to the saved logins, and backups leave it out unless you ask (polvo backup --include-secrets)"
 }

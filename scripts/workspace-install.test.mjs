@@ -2524,6 +2524,8 @@ test("S5: no terminal takes every default: localhost, the sandbox (supported her
   // 8 GiB: polvo gets 6g, and 2 GB a sandbox leaves room for one run at once.
   assert.equal(env.POLVO_MEMORY, "6g");
   assert.equal(pe.POLVO_MAX_RUNS, "1");
+  // Recorded as the installer's, so polvo sandbox on|off may size it again (never a value set by hand).
+  assert.equal(env.POLVO_MAX_RUNS_AUTO, "1");
   // The Sandcrab files under their asset names, and the release's stamped install.sh, whose pins
   // polvo reads as text.
   assert.deepEqual(readdirSync(path.join(w.dir, "sandcrab")).sort(), Object.keys(SANDCRAB_ASSETS).sort());
