@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import type { Automations, Transition } from "../src/index.js";
+import { busyChat } from "./support/busy.js";
 import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
 import { chain, edge, graph, manual, node } from "./support/graphs.js";
 import { detailOf, nodeOf, statuses } from "./support/run.js";
@@ -86,7 +87,7 @@ describe.skipIf(!available)("recovery", () => {
   });
 
   /** Approves what is asked, lets time pass and ticks, until the run ends or the instance dies. */
-  async function drive(a: Automations, runId: string, rounds = 14): Promise<void> {
+  async function drive(a: Automations, runId: string, rounds = 14, stepMs = 5000): Promise<void> {
     for (let i = 0; i < rounds; i++) {
       await a.idle();
       if (!a.runner.alive) return;
@@ -95,7 +96,7 @@ describe.skipIf(!available)("recovery", () => {
       await a.idle();
       if (!a.runner.alive) return;
       if ((await detailOf(a, w.space, runId)).run.finishedAt) return;
-      w.clock.advance(5000); // the default backoff
+      w.clock.advance(stepMs); // the default backoff, or a busy chat's minute
       await a.tick();
     }
   }
@@ -272,6 +273,90 @@ describe.skipIf(!available)("recovery", () => {
       "node.skipped",
     ])
       expect(killedIn).toContain(`after:${kind}`);
+  }, 180_000);
+
+  it("killed at every point while it waits for a busy agent chat, it resumes and starts exactly one agent run", async () => {
+    w = await createWorld(db, { tools, open: false });
+    // Each new key is refused twice, then goes through: the same story whatever the kill point.
+    busyChat(w.fakes.runs, { firstRefusals: 2 });
+    const g = chain([
+      manual(),
+      node(
+        "ask",
+        "core.prompt_agent",
+        { agentId: w.agentId, prompt: "Morning brief.", thread: "agent" },
+        // The retry covers a kill while `run` itself is in flight (see the first test).
+        { policy: { retries: 1, timeoutMs: 3_600_000 } },
+      ),
+      node("tell", "core.send_message", { text: "Brief: {{ask.output.text}}" }),
+    ]);
+    const minutes = (a: Automations, runId: string) => drive(a, runId, 10, 61_000);
+
+    const first = await w.restart();
+    const automationId = (await first.create(w.space, { name: "Brief", graph: g })).automation.id;
+    const reference = await first.runNow(w.space, automationId, { userId: "owner" });
+    await minutes(first, reference.id);
+    const referenceDetail = await detailOf(first, w.space, reference.id);
+    expect(referenceDetail.run.status).toBe("succeeded");
+    const expected = statuses(referenceDetail);
+    const total = w.transitions.filter((t) => t.runId === reference.id).length;
+    // Two refusals answered, so the wait was settled and resumed more than once.
+    expect(
+      w.transitions.filter(
+        (t) => t.runId === reference.id && t.kind === "node.executed" && t.phase === "resume",
+      ).length,
+    ).toBeGreaterThanOrEqual(2);
+    await first.stop();
+
+    const killedIn = new Set<string>();
+    for (let k = 0; k <= total; k++) {
+      const label = `kill after transition ${k} of ${total}`;
+      let seen = 0;
+      const before: Transition[] = [];
+      const victim: Automations = await w.restart({
+        onTransition: (t) => {
+          before.push(t);
+          if (++seen === k) victim.runner.kill();
+        },
+      });
+      const run = await victim.runNow(w.space, automationId, { userId: "owner" });
+      if (k === 0) victim.runner.kill();
+      await minutes(victim, run.id);
+      expect(victim.runner.alive, label).toBe(false);
+      victim.runner.kill();
+      await victim.idle();
+      await victim.stop();
+      const dead = await detailOf(victim, w.space, run.id);
+      if (nodeOf(dead, "ask").status === "waiting") killedIn.add("ask:waiting");
+      const last = before.at(-1);
+      if (last) killedIn.add(`after:${last.kind}${"phase" in last ? `:${last.phase}` : ""}`);
+
+      const next = await w.restart();
+      await minutes(next, run.id);
+      const d = await detailOf(next, w.space, run.id);
+      expect(
+        d.run.status,
+        `${label}: ${JSON.stringify(d.nodes.map((n) => [n.nodeId, n.status, n.error]))}`,
+      ).toBe("succeeded");
+      expect(statuses(d), label).toEqual(expected);
+
+      // Exactly one agent run, whatever happened: no refusal started one, and a start after the
+      // restart under the same key finds the run that was already there.
+      const agentRuns = w.fakes.runs.started.filter((s) =>
+        s.input.idempotencyKey?.startsWith(`${run.id}:ask:`),
+      );
+      expect(agentRuns, label).toHaveLength(1);
+      expect(
+        w.fakes.sessions.messages.filter((m) => m.msg.idempotencyKey === `${run.id}:tell`),
+        label,
+      ).toHaveLength(1);
+      const mine = w.transitions.filter((t) => t.runId === run.id);
+      expect(mine.filter((t) => t.kind === "run.closed"), label).toHaveLength(1);
+      await next.stop();
+    }
+    // The kill points covered the wait itself and a resume between its answer and its record.
+    expect(killedIn).toContain("ask:waiting");
+    expect(killedIn).toContain("after:node.executed:resume");
   }, 180_000);
 
   it("with no retries, a step that was running at the restart fails in words; Retry finishes the job", async () => {

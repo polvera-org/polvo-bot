@@ -425,7 +425,7 @@ const branch = defineNode({
 | `waiting` | `wait: { kind: "approval" \| "run" \| "until", ref }`. The node holds no worker. On a wake-up the runner calls `resume(ctx, wait)`, which may answer `waiting` again |
 | `failed` | `error`, `reason?: "budget" \| "denied" \| "expired" \| "timeout" \| "error"` |
 
-`NodeRunContext`: `space`, `automation`, `automationRunId`, `nodeId`, `attempt`, `idempotencyKey` (`<automationRunId>:<nodeId>:<attempt>`, pass it to every side effect), `config` (templates resolved), `trigger`, `services`, `signal`, `log`.
+`NodeRunContext`: `space`, `automation`, `automationRunId`, `nodeId`, `attempt`, `idempotencyKey` (`<automationRunId>:<nodeId>:<attempt>`, pass it to every side effect), `config` (templates resolved), `trigger`, `services`, `signal`, `log`, `holdTimeout?`, and `deadline?`: the attempt's start plus the step's `timeoutMs`. The runner times each `run` and `resume` call on its own, so a node that answers `until` and asks again later checks `deadline` to bound its whole wait.
 
 A trigger defines `arm` instead of `run`:
 

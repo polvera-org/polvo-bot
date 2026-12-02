@@ -1,5 +1,6 @@
 // A step's timeout counts work, not time queued (soak1 re-run: fixes waiting for the one sandbox
-// slot hit the 60-minute step timeout before any check ran). Pure, on vitest's fake clock.
+// slot hit the 60-minute step timeout before any check ran), and the deadline a node gets for
+// waits it bounds itself. Pure, on vitest's fake clock.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { contextOf, timed, type StepCore } from "../src/runner/step.js";
@@ -12,7 +13,7 @@ afterEach(() => {
 });
 
 const core = { services: {}, log: { child: () => ({}) } } as unknown as StepCore;
-const job = { space: { id: "s" }, run: { id: "r", automationId: "a", triggerPayload: null }, automationName: "A", node: { id: "n" }, attempt: 1, config: {} };
+const job = { space: { id: "s" }, run: { id: "r", automationId: "a", triggerPayload: null }, automationName: "A", node: { id: "n" }, attempt: 1, startedAt: new Date(0), policy: { timeoutMs: 1000 }, config: {} };
 const ctxOf = (c: AbortController) => contextOf(core, job as never, c);
 
 describe("timed", () => {
@@ -65,5 +66,9 @@ describe("timed", () => {
     expect(c.signal.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(2);
     expect((await done).result).toMatchObject({ reason: "timeout" });
+  });
+
+  it("hands the node its deadline: the attempt's start plus the step's timeout", () => {
+    expect(ctxOf(new AbortController()).deadline).toEqual(new Date(1000));
   });
 });

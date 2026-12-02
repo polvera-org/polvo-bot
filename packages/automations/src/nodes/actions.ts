@@ -1,5 +1,6 @@
 // The five core actions (architecture 9.2): prompt an agent, call a tool, branch, wait for
 // approval, send a message in the app. Each reaches the engine only through kernel service keys.
+import { isCodedError } from "@polvo/base";
 import {
   AUTOMATION_APPROVAL_TTL_MS,
   Approvals,
@@ -15,6 +16,7 @@ import {
   type NodeRunContext,
   type Origin,
   type RunOutcome,
+  type StartedRun,
   type ToolOutcome,
 } from "@polvo/kernel";
 import { z } from "zod";
@@ -126,34 +128,58 @@ function agentRunFailure(outcome: RunOutcome): NodeResult<z.infer<typeof promptO
   }
 }
 
-export function promptAgentNode(): NodeWithExtras {
-  const node = defineNode({
-    type: "core.prompt_agent",
-    kind: "action",
-    label: "Prompt an agent",
-    description: "Asks an agent to do something and waits for its answer.",
-    config: promptConfig,
-    output: promptOutput,
-    // An agent run is not repeated by itself: it costs money and may have changed things.
-    policy: { ...DEFAULT_NODE_POLICY, retries: 0 },
-    summarize: (c) => cut(`Ask: ${c.prompt.replace(/\s+/g, " ")}`, 120),
-    async run(ctx) {
-      const { agentId, prompt } = ctx.config;
-      const budget = await ctx.services.get(Budget).check(ctx.space, {
-        agentId,
-        estimateMicrousd: 0,
-      });
-      if (!budget.ok)
-        return {
-          status: "failed",
-          error: budgetMessage(budget.cap, budget.resetsAt),
-          reason: "budget",
-        };
-      const threadId =
-        ctx.config.thread === "agent"
-          ? (await ctx.services.get(Sessions).agentThread(ctx.space, agentId)).threadId
-          : undefined;
-      const started = await ctx.services.get(Runs).start(ctx.space, {
+/** How long a step into a busy agent chat waits before it asks again. */
+export const BUSY_CHAT_RETRY_MS = 60_000;
+
+type PromptConfig = z.infer<typeof promptConfig>;
+type PromptResult = NodeResult<z.infer<typeof promptOutput>>;
+
+export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras {
+  const now = deps.now ?? (() => new Date());
+
+  /**
+   * The owner's chat with the agent has a run going (the owner is talking, or the agent handles a
+   * report): wait a minute and ask again, never past the step's deadline. Nothing was started, so
+   * the step's key is still unused for the next try.
+   */
+  function waitForChat(ctx: NodeRunContext<PromptConfig>): PromptResult {
+    const at = now().getTime();
+    const deadline = ctx.deadline?.getTime() ?? Number.POSITIVE_INFINITY;
+    if (at >= deadline)
+      return {
+        status: "failed",
+        error:
+          "The agent's chat was busy for the whole of this step's time limit, so nothing was asked. Run it again, or give the step more time.",
+        reason: "timeout",
+      };
+    const next = Math.min(at + BUSY_CHAT_RETRY_MS, deadline);
+    return {
+      status: "waiting",
+      wait: { kind: "until", ref: new Date(next).toISOString() },
+      summary: "Waiting for the chat to be free.",
+    };
+  }
+
+  /** Starts the agent's run under the step's key, or waits its turn in a busy agent chat. */
+  async function ask(ctx: NodeRunContext<PromptConfig>): Promise<PromptResult> {
+    const { agentId, prompt } = ctx.config;
+    const budget = await ctx.services.get(Budget).check(ctx.space, {
+      agentId,
+      estimateMicrousd: 0,
+    });
+    if (!budget.ok)
+      return {
+        status: "failed",
+        error: budgetMessage(budget.cap, budget.resetsAt),
+        reason: "budget",
+      };
+    const inChat = ctx.config.thread === "agent";
+    const threadId = inChat
+      ? (await ctx.services.get(Sessions).agentThread(ctx.space, agentId)).threadId
+      : undefined;
+    let started: StartedRun;
+    try {
+      started = await ctx.services.get(Runs).start(ctx.space, {
         agentId,
         prompt,
         origin: originOf(ctx),
@@ -166,36 +192,67 @@ export function promptAgentNode(): NodeWithExtras {
         title: ctx.automation.name,
         idempotencyKey: ctx.idempotencyKey,
       });
-      return {
-        status: "waiting",
-        wait: { kind: "run", ref: started.runId },
-        summary: "Waiting for the agent to finish.",
-        sessionId: started.sessionId,
-        runId: started.runId,
-      };
-    },
-    async resume(ctx, wait) {
-      if (wait.kind !== "run")
-        return { status: "failed", error: `Cannot continue from a ${wait.kind} wait.` };
-      const outcome = await ctx.services
-        .get(Runs)
-        .wait(ctx.space, wait.ref, { timeoutMs: 0, signal: ctx.signal });
-      if (!outcome) return { status: "waiting", wait };
-      if (outcome.state !== "succeeded") return agentRunFailure(outcome);
-      return {
-        status: "succeeded",
-        output: {
-          text: outcome.summary,
-          state: outcome.state,
-          sessionId: outcome.sessionId,
-          runId: outcome.runId,
-          costMicrousd: outcome.costMicrousd,
-        },
-        summary: cut(outcome.summary.replace(/\s+/g, " ").trim()),
-        costMicrousd: outcome.costMicrousd,
+    } catch (err) {
+      // Only the shared chat can be busy; any other refusal fails the step as before.
+      if (inChat && isCodedError(err, "busy")) return waitForChat(ctx);
+      throw err;
+    }
+    return {
+      status: "waiting",
+      wait: { kind: "run", ref: started.runId },
+      summary: "Waiting for the agent to finish.",
+      sessionId: started.sessionId,
+      runId: started.runId,
+    };
+  }
+
+  /** The step's result once the agent's run ended, or null while it runs. */
+  async function answerOf(
+    ctx: NodeRunContext<PromptConfig>,
+    runId: string,
+  ): Promise<PromptResult | null> {
+    const outcome = await ctx.services
+      .get(Runs)
+      .wait(ctx.space, runId, { timeoutMs: 0, signal: ctx.signal });
+    if (!outcome) return null;
+    if (outcome.state !== "succeeded") return agentRunFailure(outcome);
+    return {
+      status: "succeeded",
+      output: {
+        text: outcome.summary,
+        state: outcome.state,
         sessionId: outcome.sessionId,
         runId: outcome.runId,
-      };
+        costMicrousd: outcome.costMicrousd,
+      },
+      summary: cut(outcome.summary.replace(/\s+/g, " ").trim()),
+      costMicrousd: outcome.costMicrousd,
+      sessionId: outcome.sessionId,
+      runId: outcome.runId,
+    };
+  }
+
+  const node = defineNode({
+    type: "core.prompt_agent",
+    kind: "action",
+    label: "Prompt an agent",
+    description: "Asks an agent to do something and waits for its answer.",
+    config: promptConfig,
+    output: promptOutput,
+    // An agent run is not repeated by itself: it costs money and may have changed things.
+    policy: { ...DEFAULT_NODE_POLICY, retries: 0 },
+    summarize: (c) => cut(`Ask: ${c.prompt.replace(/\s+/g, " ")}`, 120),
+    run: (ctx) => ask(ctx),
+    async resume(ctx, wait) {
+      if (wait.kind === "until" && ctx.config.thread === "agent") {
+        // The chat was busy: ask again. A run that already ended is answered at once.
+        const asked = await ask(ctx);
+        if (asked.status !== "waiting" || asked.wait.kind !== "run") return asked;
+        return (await answerOf(ctx, asked.wait.ref)) ?? asked;
+      }
+      if (wait.kind !== "run")
+        return { status: "failed", error: `Cannot continue from a ${wait.kind} wait.` };
+      return (await answerOf(ctx, wait.ref)) ?? { status: "waiting", wait };
     },
   });
   return {

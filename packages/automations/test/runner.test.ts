@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { AutomationError, OUTPUT_LIMIT_BYTES } from "../src/index.js";
 import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
+import { busyChat } from "./support/busy.js";
 import { lookupTool, publishTool } from "./support/env.js";
 import { chain, edge, graph, manual, node } from "./support/graphs.js";
 import { detailOf, nodeOf, runNow, statuses } from "./support/run.js";
@@ -420,6 +421,63 @@ describe.skipIf(!available)("runner", () => {
     expect(d.run.status).toBe("succeeded");
     expect(nodeOf(d, "publish").output).toEqual({ url: "https://example.invalid/11" });
     expect(w.fakes.tools.calls.filter((c) => c.outcome.status === "ok")).toHaveLength(1);
+  });
+
+  it("into a busy agent chat a step waits its turn, and gives up at its timeout having started nothing", async () => {
+    await world();
+    const chat = busyChat(w.fakes.runs);
+    const brief = chain([
+      manual(),
+      node(
+        "ask",
+        "core.prompt_agent",
+        { agentId: w.agentId, prompt: "Brief me.", thread: "agent" },
+        { policy: { timeoutMs: 180_000 } },
+      ),
+      say("tell", "{{ask.output.text}}"),
+    ]);
+    const minute = async () => {
+      w.clock.advance(60_000);
+      await w.automations.tick();
+      await w.automations.idle();
+    };
+
+    const id = await create("Brief", brief);
+    const t0 = w.clock.now().getTime();
+    let d = await runNow(w.automations, w.space, id);
+    expect(nodeOf(d, "ask")).toMatchObject({ status: "waiting", attempt: 1 });
+    expect(d.waitingOn).toEqual([
+      { nodeId: "ask", kind: "until", ref: new Date(t0 + 60_000).toISOString() },
+    ]);
+    // Not due yet: a tick asks nothing.
+    await w.automations.tick();
+    await w.automations.idle();
+    expect(chat.refused).toBe(1);
+    await minute();
+    d = await detailOf(w.automations, w.space, d.run.id);
+    expect(nodeOf(d, "ask")).toMatchObject({ status: "waiting", attempt: 1 });
+    expect(chat.refused).toBe(2);
+
+    chat.free();
+    await minute();
+    d = await detailOf(w.automations, w.space, d.run.id);
+    expect(d.run.status).toBe("succeeded");
+    expect(nodeOf(d, "ask")).toMatchObject({ status: "succeeded", attempt: 1 });
+    expect(nodeOf(d, "tell").status).toBe("succeeded");
+    expect(w.fakes.runs.started.map((s) => s.input.idempotencyKey)).toEqual([
+      `${d.run.id}:ask:1`,
+    ]);
+
+    // Busy for longer than the step's three minutes: it fails as a timeout, in words.
+    chat.occupy();
+    const late = await runNow(w.automations, w.space, id);
+    for (let i = 0; i < 4; i++) await minute();
+    d = await detailOf(w.automations, w.space, late.run.id);
+    expect(d.run.status).toBe("failed");
+    expect(nodeOf(d, "ask")).toMatchObject({ status: "failed", errorReason: "timeout" });
+    expect(nodeOf(d, "ask").error).toMatch(/chat was busy.*time limit/i);
+    expect(nodeOf(d, "tell").status).toBe("skipped");
+    expect(w.fakes.runs.started).toHaveLength(1);
   });
 
   it("already running: a second run by hand is refused in words", async () => {
