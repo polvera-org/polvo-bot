@@ -9,7 +9,8 @@ import { AGENT, AUTOMATION, SKILL, SPACE } from "./ids";
  * The first block (CORE_*) is GENERATED from `packages/bundles/content` by reading
  * `catalog.bundle`, `catalog.listings`, `catalog.team` and `catalog.starters`: the 9 agents, 16
  * skills and 4 automations, with their real titles, pitches, instructions, bodies and graphs.
- * Regenerate it when the catalog changes; do not hand-edit it. Ids are the bundle keys (`core/juno`).
+ * Regenerate it when the catalog changes; do not hand-edit it. The agents and skills of
+ * CORE_SOURCE come from apps/web/test/automations-gen/core-source.mjs (its first line says how). Ids are the bundle keys (`core/juno`).
  *
  * Below it: the entries plugins ship (Research, Slack). They keep their older ids because the
  * plugin fixtures list them in `contributes.bundles`.
