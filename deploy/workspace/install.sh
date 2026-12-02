@@ -284,8 +284,8 @@ As root on Linux (a server; the install is /opt/polvo, the data /var/lib/polvo):
   --sandbox yes|no          run each agent run in its own Sandcrab sandbox (default yes where the
                             server supports it and has 4 GB of memory or more). When yes cannot
                             be turned on, Polvo runs on users isolation and the run exits 7,
-                            unless you answer y to "Continue without the sandbox? [y/N]" on
-                            a terminal (Enter means no; --yes does not answer it)
+                            unless you answer y or yes to "Continue without the sandbox?
+                            [y/N]" on a terminal (Enter means no; --yes does not answer it)
   With no terminal every default is taken, and --yes takes them on a terminal too. Docker is
   installed only with --install-runtime=get-docker.
 
@@ -2677,8 +2677,8 @@ server_sandbox() {
       SANDBOX_STATE=fallback
       SANDBOX_FAIL_REASON=$reason
       step sandbox warn "the sandbox could not be turned on: $reason. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on"
-      # You asked for it by name: automation must not believe it got one. Only your y on a
-      # terminal accepts users isolation; Enter, no answer and --yes are not that answer (exit 7).
+      # You asked for it by name: automation must not believe it got one. Only your y or yes on
+      # a terminal accepts users isolation; Enter, no answer and --yes are not that answer (exit 7).
       # The default no is for now: once a dedicated no-sandbox mode exists, the installer will
       # install without the sandbox and warn clearly instead of asking.
       if [ "$SANDBOX_EXPLICIT" -eq 1 ]; then

@@ -6,8 +6,8 @@
 
 - **`Continue without the sandbox?` now defaults to no** (`[y/N]`). After `--sandbox yes`, when the
   sandbox cannot be turned on, Enter or no answer leaves Polvo on `users` isolation and the
-  installer exits 7; only `y` gives exit 0. `--yes` still does not answer it. This holds until a
-  dedicated no-sandbox mode exists.
+  installer exits 7; only `y` or `yes` gives exit 0. `--yes` still does not answer it. This holds
+  until a dedicated no-sandbox mode exists.
 
 ## 0.1.0-rc.2 (2026-12-02)
 

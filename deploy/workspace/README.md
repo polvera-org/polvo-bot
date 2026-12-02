@@ -1100,7 +1100,7 @@ installing it (the questions, the proxy or Tailscale, the claim, the sandbox, tr
   `on` warns in one line when the value it keeps is above the formula's).
   When it fails and polvo falls back (`polvo sandbox on` exit 10 or 11), polvo runs on `users`; the
   run warns and exits 0, or exits 7 when `--sandbox yes` asked for it by name, unless you answer `y`
-  to `Continue without the sandbox? [y/N]` on a terminal (asked only without `--yes`; Enter or no
+  or `yes` to `Continue without the sandbox? [y/N]` on a terminal (asked only without `--yes`; Enter or no
   answer means no, and `--yes` never answers it). Any other exit of `polvo sandbox on` means `users` failed too: the install fails
   (exit 5 when its isolation check failed, else 1) and prints no final block; polvo's own lines
   say whether the stack was stopped. A re-run with `--sandbox no` fails the same way when `polvo
@@ -1424,7 +1424,7 @@ The server install, the same way (`S5` in that file): no terminal (every default
 printed), the wizard on a terminal and the final block word for word, `localhost` and its tunnel,
 a host that cannot run the sandbox (and `--sandbox yes` refused there), the memory default, a
 sandbox that cannot be turned on (a warning and exit 0; exit 7 when asked for by name, `--yes`
-and Enter included, unless a `y` on a terminal), `users` failing too after that (exit 1 or 5, no final
+and Enter included, unless a `y` or `yes` on a terminal), `users` failing too after that (exit 1 or 5, no final
 block), the setup code with the output redirected, Docker installed as root, a repair (and its one
 line when the sandbox is off), a changed flag on a second run, an upgrade, an older release
 (release candidates in order) and a non-server install in `/opt/polvo` refused, the Sandcrab files against the
