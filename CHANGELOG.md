@@ -11,26 +11,39 @@
   is `/opt/polvo`, the command is linked as `/usr/local/bin/polvo`, and the data is in the host
   folders `/var/lib/polvo` and `/opt/polvo-harness`, on SQLite. Polvo still listens on
   `127.0.0.1` only: the reverse proxy (Caddy, nginx) or Tailscale is yours to set up. It ends with
-  a warning until Polvo is claimed, the claim URL, the setup code (only to a terminal) and the
-  next steps. Web Push keys are made once when the URL is `https://`. A second run repairs,
-  applies a changed flag, or upgrades to a newer release. The guide: [docs/install.md](docs/install.md).
+  a warning until Polvo is claimed, the claim URL, the setup code (only when the output and the
+  errors both go to a terminal, never into a kept log) and the next steps. Web Push keys are made
+  once when the URL is `https://`. A second run repairs, applies a changed flag, or upgrades to a
+  newer release; an older one is refused, release candidates in their order (`0.2.0-rc.1` <
+  `0.2.0-rc.2` < `0.2.0`). A repair on `users` where the server supports the sandbox says, in one
+  line, that `sudo polvo sandbox on` turns it on. Exit 7: Polvo runs on `users` although
+  `--sandbox yes` asked for the sandbox (only a yes typed on a terminal accepts that, never
+  `--yes`); exit 5 stays "the wall check failed, the stack was stopped". The guide:
+  [docs/install.md](docs/install.md).
   An install as yourself (`~/.polvo`) works as before; the server flags are refused there.
 - **`polvo sandbox check|on|off|repin|status`** on a server install: `on` installs Sandcrab at the
   release's pin (the archive by sha256, the template image by digest), starts `sandcrab-server`,
   switches Polvo to `POLVO_ISOLATION=sandcrab`, restarts it and checks it; any failure goes back to
-  `users` and says which step failed. The installer turns it on by default where the server
+  `users` and says which step failed. When `users` fails too, it is never reported as a fallback:
+  a wall check that fails stops the stack (exit 5), and the installer fails rather than print its
+  final block. `on`, `off` and a fallback size the number of runs at once (`POLVO_MAX_RUNS`) again
+  for the isolation, unless it was set by hand. The installer turns it on by default where the server
   supports it: x86_64, glibc 2.39 or newer, systemd, rootful Docker, cgroup v2, about 4 GB of
   memory or more (the line is 3.5 GiB as the kernel reports it). arm64 servers run `users`.
-  `polvo uninstall` removes a Sandcrab that Polvo installed, and no other.
+  `polvo uninstall` removes a Sandcrab that Polvo installed, and no other; on a server install it
+  asks nothing about data volumes (there are none) and names the host folders and the command's
+  link to remove by hand.
 - **`polvo upgrade` with no version** takes the newest published release, pinned by the digest in
   that release's `install.sh`. With the sandbox on, an upgrade or a rollback brings Sandcrab and
   the template to the release's pins (Sandcrab is never downgraded). When that fails, the upgrade
-  still finishes, on `users`, with a warning and exit 0: check `polvo sandbox status`.
+  still finishes, on `users`, with a warning and exit 0: check `polvo sandbox status`. A rollback
+  keeps the isolation of now: a sandbox turned on or off since the upgrade stays so.
 - **The sandbox template image in each release**: `image.yml` builds the `base` stage for
   `linux/amd64`, pushes `ghcr.io/polvera-org/polvo-isolation` by digest and tests it before the
   release is drafted. A release's `install.sh` carries that digest and the Sandcrab pin
   (`deploy/sandcrab/sandcrab.pin`: Sandcrab 0.1.0 and its archive's sha256), and the release
-  ships the four Sandcrab files (sixteen files in `SHA256SUMS`).
+  ships the four Sandcrab files (sixteen files in `SHA256SUMS`). A version with a pre-release part
+  (`0.2.0-rc.1`) is drafted as a pre-release, so `latest` never serves it.
 - **Sandcrab 0.1.0**: the service files in [deploy/sandcrab](deploy/sandcrab/README.md) follow
   Sandcrab's first release instead of a build from source, and the vendored SDK was checked to
   match it (server API 1.0).
