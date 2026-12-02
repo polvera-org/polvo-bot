@@ -1085,7 +1085,8 @@ installing it (the questions, the proxy or Tailscale, the claim, the sandbox, tr
   to `Continue without the sandbox?` on a terminal (asked only without `--yes`; `--yes` never
   answers it). Any other exit of `polvo sandbox on` means `users` failed too: the install fails
   (exit 5 when its isolation check failed, else 1) and prints no final block; polvo's own lines
-  say whether the stack was stopped. `--sandbox yes` on a host
+  say whether the stack was stopped. A re-run with `--sandbox no` fails the same way when `polvo
+  sandbox off` does (5 passed through, else 1). `--sandbox yes` on a host
   that cannot run it is refused before any change (exit 1).
 - **Web Push keys**: when `POLVO_PUBLIC_URL` is `https://`, made once by the image (`polvo.mjs
   vapid-keys` in a container with no network) into `polvo.env`, never printed.

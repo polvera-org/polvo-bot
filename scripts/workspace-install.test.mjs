@@ -2398,7 +2398,11 @@ case $1 in
         if [ "$rc" = 0 ]; then iso sandcrab; echo "Sandcrab: reachable, self-test passed (docker; /run/sandcrab-server/server.sock, template polvo)."; exit 0; fi
         cat "$S/sandbox-on-out" 2>/dev/null
         exit "$rc" ;;
-      off) iso users; exit 0 ;;
+      off)
+        rc=$(cat "$S/sandbox-off-rc" 2>/dev/null || echo 0)
+        if [ "$rc" = 0 ]; then iso users; exit 0; fi
+        cat "$S/sandbox-off-out" 2>/dev/null
+        exit "$rc" ;;
     esac ;;
 esac
 exit 0
@@ -2890,6 +2894,26 @@ test("S5: polvo sandbox on failing without a fallback (users failed too) fails t
       if (rc === "5") assert.match(r.out, /^ {4}FAILED: polvo sandbox on failed its isolation check on users isolation too, so agents would not be walled off; polvo's message above says whether the stack was stopped\. .*doctor shows more\.$/m);
       assertNoSecrets(w, r);
     }
+  }
+});
+
+test("S5: a second run with --sandbox no fails as polvo sandbox off does: exit 5 when its isolation check failed, else 1", async () => {
+  for (const [rc, code, said] of [
+    ["5", 5, "polvo: ERROR: the isolation check failed after turning the sandbox off, so the stack was stopped: agents would not be walled off. polvo doctor shows more.\n"],
+    ["1", 1, "polvo: ERROR: http://127.0.0.1:4420/health did not answer within 180 s\n"],
+  ]) {
+    const w = serverWorld();
+    assert.equal(srv(w, await portArgs()).code, 0);
+    writeFileSync(path.join(w.state, "sandbox-off-rc"), rc);
+    writeFileSync(path.join(w.state, "sandbox-off-out"), said);
+    const r = srv(w, ["--sandbox", "no"]);
+    assert.equal(r.code, code, `${rc}: ${r.all}`);
+    assert.ok(r.all.includes(said.trim()), "polvo's sentence is shown");
+    assert.match(log(w), /^polvo sandbox off$/m);
+    assert.match(r.out, /^ {4}FAILED: polvo sandbox off failed/m);
+    if (rc === "5") assert.match(r.out, /^ {4}FAILED: polvo sandbox off failed its isolation check; polvo's message above says whether the stack was stopped\. .*doctor shows more\.$/m);
+    assert.doesNotMatch(r.out, /is running\.|WARNING: this Polvo is not claimed yet/, "the final block was printed");
+    assertNoSecrets(w, r);
   }
 });
 

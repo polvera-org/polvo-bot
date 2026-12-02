@@ -2590,7 +2590,13 @@ server_sandbox() {
   case $action in
     off)
       step sandbox start "Turning the sandbox off (polvo sandbox off)"
-      "$POLVO_CMD" sandbox off || fail "polvo sandbox off failed (above)"
+      rc=0
+      "$POLVO_CMD" sandbox off || rc=$?
+      case $rc in
+        0) ;;
+        5) fail "polvo sandbox off failed its isolation check; polvo's message above says whether the stack was stopped. $POLVO_CMD doctor shows more." 5 ;;
+        *) fail "polvo sandbox off failed (above)" ;;
+      esac
       SANDBOX_STATE=users
       step sandbox ok "each agent run now uses users isolation; the Sandcrab service stays installed"
       ;;
