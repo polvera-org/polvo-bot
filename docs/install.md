@@ -224,16 +224,15 @@ Until you claim it, anyone who can reach https://polvo.example.com can open its
 setup page, and whoever enters the setup code becomes its owner. Claim it as
 soon as the address works.
 
-  Claim it at   https://polvo.example.com/welcome
-  Setup code    <the code>
-                (later: sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env)
+  Claim it at   https://polvo.example.com/welcome#code=<the code>
+                (the link carries the setup code; later: sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env)
 
 Next:
   1. Put a reverse proxy with TLS in front of the two ports above:
      https://github.com/polvera-org/polvo-bot/blob/v<version>/docs/install.md#reverse-proxy-and-tls
      To keep Polvo private instead, use Tailscale:
      https://github.com/polvera-org/polvo-bot/blob/v<version>/docs/install.md#private-with-tailscale
-  2. Open the claim URL and enter the setup code.
+  2. Open the claim link: it fills in the setup code.
   3. On your phone, open https://polvo.example.com and add it to the Home Screen
      (iPhone: Share, Add to Home Screen; Android: Install app).
 ```
@@ -246,16 +245,17 @@ What changes in other cases:
 
   ```text
   Next:
-    1. From your computer: ssh -L 4420:127.0.0.1:4420 -L 4430:127.0.0.1:4430 <you>@<this server>, then open http://localhost:4420/welcome
-    2. Open the claim URL and enter the setup code.
+    1. From your computer: ssh -L 4420:127.0.0.1:4420 -L 4430:127.0.0.1:4430 <you>@<this server>
+    2. Open the claim link: it fills in the setup code.
   ```
 
 - **`users` isolation:** `Isolation  users: each agent run has its own user inside Polvo's
   container`. When the sandbox could not be turned on: `Isolation  users (the sandbox could not be
   turned on: <why>; sudo polvo sandbox on)`. On a repair, where the server supports the sandbox,
   one more line under it: `The sandbox is off, and this server supports it: sudo polvo sandbox on`.
-- **No terminal** (or the output going to a file): `Setup code    not printed without a terminal;
-  read it with:` and the `sudo grep` line.
+- **No terminal** (or the output going to a file): the claim link has no code in it, then `Setup
+  code    not printed without a terminal; read it with:` and the `sudo grep` line, and step 2 reads
+  `Open the claim URL and enter the setup code.`
 - **Already claimed** (a repair): the block stops after the `Install` line.
 
 The ports are the ones the installer used; when it chose others, use those in your proxy.
@@ -449,8 +449,11 @@ A new Polvo has no owner. The first person to finish setup with the setup code b
 
 - **Where:** the claim address is your URL plus `/welcome`, for example
   `https://polvo.example.com/welcome`. The installer prints it.
-- **The setup code:** printed once at the end of the install, when it ran in a terminal. To read it
-  again:
+- **The setup code:** printed once at the end of the install, when it ran in a terminal, inside the
+  claim link after `#` (`https://polvo.example.com/welcome#code=<the code>`). A browser never sends
+  the part after `#` to the server or to a proxy's log; the setup page reads the code into its
+  field and takes it out of the address at once. Opened without it, the page asks for the code on
+  its first screen. To read it again:
 
   ```sh
   sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env
@@ -461,8 +464,8 @@ CLIs the server has. Nobody can claim it without the setup code: a wrong code is
 are rate-limited. The code works once: after the claim, setup answers that Polvo is set up already.
 So claim it as soon as the address works. Behind Tailscale only your tailnet can reach the page.
 
-Setup then asks for your account, your main agent, its team and your first space:
-[onboarding.md](onboarding.md).
+Setup then asks for your account and your main agent (its team is one **Change** away), then
+connects a program and says hi: [onboarding.md](onboarding.md).
 
 ## Install it on your phone
 

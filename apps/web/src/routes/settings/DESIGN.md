@@ -14,15 +14,24 @@ section is a real URL, and each page stays short enough for a phone.
 
 | Route | First thing seen | Primary action | Tucked away |
 | --- | --- | --- | --- |
-| `/settings` | the owner and the current space, then four calm groups | none (it is a menu) | nothing |
+| `/settings` | "Your account" on top, the current space only when there is more than one, then four calm groups: Basics, Your team, Connections, More | none (it is a menu) | nothing; "AI connection" says "Not connected" in words when no program is ready |
+| `/settings/ai` ("AI connection") | each program switched on in this space, with its state in words; one that is not ready shows the connect piece in place (the same as setup's) | none; each row acts on itself | the programs switched off are one row away ("Use another program", Plugins); a program whose approvals are on "Approve automatically" says "Works without asking you first" on its row |
+| `/settings/account` ("Your account") | who is signed in | none; Sign out is a quiet row | "Delete account" last, in flame (the same dialog as before) |
 | `/settings/general` | Appearance: three big choices that preview at once | none (theme applies instantly); "Save" only for the space name and time zone | demo reset on the mock only |
-| `/settings/spaces` | the spaces as rows, the current one marked | Add a space | archive is in a row's menu |
-| `/settings/workspaces` ("Folders": the word "workspace" is never shown) | one sentence on what a folder is, then the list | Add a folder | git branch, clone address under "Advanced"; the git words appear only in that disclosure |
-| `/settings/credentials` | a reassurance line, then the model-routing row, then keys by what they are for | Add a key | which sites it may be used on (Advanced) |
-| `/settings/budgets` | what was spent this month, as one calm bar and a list of who spent it | Edit the limits through rows | per-job limit |
-| `/settings/github` (row under "Connected services" while the plugin is on) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | daily limits under a disclosure per repo; "Demo states" on the mock only |
+| `/settings/workspaces` ("Folders": the word "workspace" is never shown) | one sentence on what a folder is, then the list | Add a folder | per folder, one "Advanced · N changed": target branch, check command, "Open pull requests without asking" (switching it on asks first; while on, the folder's row says so outside the disclosure) |
+| `/settings/credentials` ("Keys & logins") | a reassurance line, then keys by what they are for; the optional extras (OpenRouter, web search) as one group with three numbered steps each | Add a key | a known kind opened from its row shows only the secret; its name, who may use it and where it may be sent sit under Advanced |
+| `/settings/budgets` ("Spending"; the address and the search word "budget" stay) | what was spent this month, as one calm bar, then the space's monthly limit as presets ($25, $50, $100, Other…) | a preset saves at once; Other… opens a sheet | the per-job and per-agent limits, under "Advanced · N changed" |
+| `/settings/github` (row under "Connections" while the plugin is on) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | per repo, one Advanced: where fixes land, checks, who may answer, daily limits; "Demo states" on the mock only |
 | `/settings/notifications` | this device: on, off, blocked, or "Add Polvo to your Home Screen first" on an iPhone in Safari | Turn on notifications (the permission prompt opens only from this click) | the per-kind switches and the device list sit below; "Send a test" at the end of the list |
-| `/settings/about` | who is signed in | none; Sign out is a quiet row | the programs list is a group, not a table; "Danger zone" last: delete this space, delete account (each a dialog that lists what goes, then asks for `sudo delete <space name>` and the password) |
+| `/settings/advanced` ("Advanced") | a menu of what most people never change: Helpers and merging (`/settings/leads`), Network and safety checks (`/settings/security`), Spaces (`/settings/spaces`) | none (it is a menu) | "Delete this space" last, in flame (the same dialog as before); Helpers and merging says "N changed" |
+| `/settings/about` | the version, where polvo runs and what that means for safety | none | the no-isolation warning stays here in flame, one tap from the home |
+
+**Advanced, everywhere.** A screen with settings most people never change has one disclosure,
+"Advanced · N changed" (or "nothing changed"), closed by default. It counts only settings with a
+known default that differ from it, never secrets. Inside, a changed field carries a "Changed"
+badge. A risky setting (approvals on "Approve automatically", pull requests opened without asking,
+no isolation) is never only inside one: it is named in words on the page too. Plugin settings pages
+(`SchemaForm`) do the same for the fields their plugin marks `advanced`.
 
 ## Direction A
 
@@ -34,9 +43,9 @@ a row is printed on the row with no tile behind it. Icons are Phosphor through t
   "Switch", "Check", "Replace") is an edged pill.
 - **General**: the theme preview is a piece of a chat printed on the page, with no frame: Polvo's
   words on the paper next to its face, yours in the one bubble.
-- **Budget**: the amount is a heavy number on the page. The bar is sky while money is simply being
+- **Spending**: the amount is a heavy number on the page. The bar is sky while money is simply being
   spent, lime (your turn) close to the limit, flame at it, always with words.
-- **Danger zone** (About): two rows in flame words. The delete dialog is the most serious consent
+- **Hard deletes** (Your account, Advanced): one row each, in flame words, last on its page. The delete dialog is the most serious consent
   in the app, so it is plain and has no mascot or expressions: a flame edge where an approval
   wears ink (flame means "this cannot be undone"), the warning in flame words behind a small flame
   mark, the list of what goes marked in flame, and the kit's solid flame confirm. The behaviour is
@@ -46,7 +55,7 @@ a row is printed on the row with no tile behind it. Icons are Phosphor through t
 ## States
 
 - First use and empty: workspaces and keys teach in one line plus the same action as the bar.
-  Spaces and budgets are never empty (there is always a space).
+  Spaces and spending are never empty (there is always a space).
 - Loading: skeleton rows (`QueryView`). Error: banner with Try again, the frame stays.
 - A lot of content: rows wrap their second line; nothing is truncated without a title.
 - Phone at 360 px: one column, sheets rise from the bottom, no horizontal scroll (the spend bar
@@ -77,7 +86,8 @@ Top to bottom: the connection, the repositories, recent activity, "Pause everyth
   state (sleeping while paused), the name with a lock for private, the last activity and today's
   use against the limits (lime words when a limit is reached). Under it the two switches (Auto
   fix stays off with the reason until Auto review is on and the bot can push), the program
-  picker (the kit's `Select`), and the daily limits under a disclosure. A repo whose automation
+  picker (the kit's `Select`), and one Advanced holding where fixes land, the checks, who may
+  answer and the daily limits. A repo whose automation
   was edited shows "Custom automation" with a link to it and Reset… (a flame-edged confirm: the
   edits cannot be brought back) instead of the switches. A search box appears above 8 repos.
 - **Recent activity.** The Reviewer's face per run, the state in words, the findings, plain-text
@@ -98,5 +108,5 @@ Without server keys it says notifications are off on this server and names the t
 ## Moments of delight
 
 General: the preview changes the moment the theme is picked. Keys: after saving, the secret
-field empties and the row says "Saved. It will not be shown again." Budget: the bar fills in sky
+field empties and the row says "Saved. It will not be shown again." Spending: the bar fills in sky
 and turns lime when close to a limit, with words as well as colour.
