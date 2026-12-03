@@ -23,6 +23,12 @@
 - A delete confirmation for an automation, agent or skill with a long name stays inside the
   dialog on a phone: the button's label ends in "…" and the title wraps.
 
+### Security
+
+- The web app uses react-router 7.18.7, which fixes two high advisories in 7.18.4
+  (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj). Both are in server rendering and turbo-stream
+  paths the single-page app doesn't use (#164).
+
 ## 0.2.0 (2026-12-03)
 
 Agents that keep working on their own, a core team out of the box, simpler setup and settings, and
