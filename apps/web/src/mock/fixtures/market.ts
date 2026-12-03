@@ -513,7 +513,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/work-loop",
     kind: "skill",
-    version: "6",
+    version: "7",
     name: "Run the work loop",
     summary:
       "Keeps the GitHub board moving: picks the next issues, starts one child each, and briefs the owner.",

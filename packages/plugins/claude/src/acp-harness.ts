@@ -22,7 +22,7 @@ import type {
 import { failedHandle } from "@polvo/kernel/harness";
 
 import type { AuthLender, ClaudeAuth } from "./auth.js";
-import { writeSkillsPlugin } from "./files.js";
+import { writeSkillsPluginFolder } from "./files.js";
 import {
   API_KEY_NOT_SUBSCRIPTION,
   observeCredential,
@@ -32,7 +32,6 @@ import {
   type ClaudeCredential,
 } from "./harness.js";
 import {
-  acpHasSkills,
   acpSkillsDir,
   claudeAcpProfile,
   CLAUDE_CLI_BIN,
@@ -73,10 +72,15 @@ function forAcp(req: RunRequest): RunRequest {
   return { ...req, env };
 }
 
-/** `handle` whose `exit` resolves only after `cleanup` ran. */
-function afterExit(handle: RunHandle, cleanup: () => Promise<void>): RunHandle {
+/**
+ * `handle` whose `exit` resolves only after `cleanup` ran. A cleanup that fails is logged, never
+ * turned into the run's result: the run ended as it ended.
+ */
+export function afterExit(handle: RunHandle, cleanup: () => Promise<void>, log: Logger): RunHandle {
   const exit = handle.exit.then(async (x) => {
-    await cleanup();
+    await cleanup().catch((err: unknown) =>
+      log.warn({ err }, "claude: the run's skills folder could not be removed"),
+    );
     return x;
   });
   return { ...handle, exit };
@@ -165,16 +169,24 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
       return failedHandle(`claude: could not read the sign-in (${errorMessage(err)})`);
     }
     const r = forAcp(req);
-    const skills = acpHasSkills(r) ? acpSkillsDir(r) : null;
+    // In the space's state folder (shared by its runs), not the runDir: removed when the run ends,
+    // whichever way it ends, never left for the engine's runDir cleanup.
+    const skills = acpSkillsDir(r);
     const cleanup = () => (skills ? rm(skills, { recursive: true, force: true }) : Promise.resolve());
     try {
-      if (skills) await writeSkillsPlugin(skills, r.skills, r);
+      if (skills) await writeSkillsPluginFolder(skills, r);
     } catch (err) {
       await cleanup();
       return refused(`claude: could not prepare the run (${errorMessage(err)})`);
     }
-    const handle = await (mode === "start" ? acp.start(r) : acp.resume(r));
-    return skills ? afterExit(handle, cleanup) : handle;
+    let handle: RunHandle;
+    try {
+      handle = await (mode === "start" ? acp.start(r) : acp.resume(r));
+    } catch (err) {
+      await cleanup();
+      throw err;
+    }
+    return skills ? afterExit(handle, cleanup, o.log) : handle;
   }
 
   return {

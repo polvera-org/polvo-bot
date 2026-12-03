@@ -116,8 +116,8 @@
     "hash": "5164d54a471c246354d3508bbf55f834b4e7a6aef07998001585a96c167b5db2"
   },
   "core/work-loop": {
-    "version": 6,
-    "hash": "9c92b72bab2570e51cc1aebcb211f41dbabcf44ced639e236853e4ad69774c20"
+    "version": 7,
+    "hash": "166f89e5e29dc05dd1d2abf5070c4ea82df0881e8a17cefdbe6f8edbe647e607"
   },
   "core/wren": {
     "version": 6,

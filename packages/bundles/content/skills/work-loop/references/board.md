@@ -15,6 +15,8 @@ Below, `<owner>` is the board's owner (an organization or a user) and `<number>`
 
    Exactly one: use it, and suggest the owner adds its Board line to the settings. None, or more than one: ask the owner which board, and stop.
 
+Check access by asking for the board itself: `gh project view <number> --owner <owner>`. Never conclude there is no access from `gh api user/orgs` or from `gh repo list` without an owner: with a fine-grained token both come back empty, or with only the account's own repositories, even when the board is readable. To list an organisation's repositories, name it: `gh repo list <owner>`.
+
 ## Read it
 
 ```

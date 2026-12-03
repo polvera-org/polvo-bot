@@ -2,7 +2,7 @@
 // conformance, the `_meta.claudeCode.options` it sends, tokens off argv, the runs that stay on
 // `cli`, a missing pinned CLI, approvals (computer runs: acp-computer.test.ts). No real adapter,
 // CLI or network.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -48,7 +48,7 @@ import {
   NODE_BIN,
   type ClaudeAcpProfileOptions,
 } from "../src/acp.js";
-import { createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp-harness.js";
+import { afterExit, createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp-harness.js";
 import { buildClaudeArgs, claudeRules } from "../src/args.js";
 import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
@@ -272,6 +272,26 @@ describe("the session claude-agent-acp gets", () => {
     expect((optionsSent(req).tools as string[]).includes("Skill")).toBe(true);
   });
 
+  it("writes the skills plugin into the state folder and removes it when the run ends or fails", async () => {
+    const skills = [{ name: "Site builder", description: "Builds.", body: "# Site\nBuild." }];
+    const withState = (turn?: unknown[]) => {
+      const req = request({ request: { skills }, ...(turn ? { turn } : {}) });
+      req.stateDir = join(req.workdir, "..", "state");
+      mkdirSync(req.stateDir);
+      return req;
+    };
+    const req = withState();
+    await run(harness(), req);
+    const root = join(req.stateDir!, "claude", "run-skills");
+    expect(optionsSent(req).plugins).toEqual([{ type: "local", path: join(root, req.runId) }]);
+    expect(readdirSync(root)).toEqual([]);
+    // An adapter that crashes mid-turn still takes the run's skills folder with it.
+    const failed = withState(FAKE_ACP_TURNS.crash);
+    const { events } = await run(harness(), failed);
+    expect(events.at(-1)).toMatchObject({ kind: "error" });
+    expect(readdirSync(join(failed.stateDir!, "claude", "run-skills"))).toEqual([]);
+  });
+
   it("reads the cost from usage_update, exact", async () => {
     const turn = [
       { update: { sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount: 0.25, currency: "USD" } } },
@@ -309,6 +329,26 @@ describe("_meta.claudeCode.options", () => {
     });
     expect(rules.allow).toContain("mcp__polvo__page_publish");
     expect(rules.deny).toEqual(expect.arrayContaining(["WebFetch", "WebSearch", "Bash(git push:*)"]));
+  });
+
+  it("skills: the plugin folder in the state folder is readable, never writable, as on cli", () => {
+    const skills = [{ name: "Work loop", description: "d", body: "b" }];
+    const stateDir = "/var/lib/polvo/harness-state/abcd";
+    const req = fixed({ skills, stateDir });
+    const plugin = `${stateDir}/claude/run-skills/${req.runId}`;
+    const options = claudeAcpOptions(req, PROFILE_OPTIONS);
+    expect(options.plugins).toEqual([{ type: "local", path: plugin }]);
+    expect(options.allowedTools).toContain(`Read(/${plugin}/**)`);
+    expect(options.disallowedTools).toEqual(
+      expect.arrayContaining([
+        `Edit(/${plugin}/**)`,
+        `Write(/${plugin}/**)`,
+        ...["Read", "Edit", "Write"].map((t) => `${t}(/${req.runDir}/**)`),
+      ]),
+    );
+    const untrusted = claudeAcpOptions(fixed({ skills, stateDir, profile: "untrusted" }), PROFILE_OPTIONS);
+    expect(untrusted.plugins).toEqual([]);
+    expect(JSON.stringify(untrusted)).not.toContain("run-skills");
   });
 
   it("read: read tools only, nothing edit-only allowed", () => {
@@ -357,6 +397,17 @@ describe("_meta.claudeCode.options", () => {
 });
 
 describe("the profile's small parts", () => {
+  it("a skills folder that cannot be removed is logged; the run's exit stands", async () => {
+    const log = createMemoryLogger();
+    const ended = { code: 0, signal: null, stderrTail: "" };
+    const handle = { events: (async function* () {})(), cancel: () => Promise.resolve(), exit: Promise.resolve(ended) };
+    const wrapped = afterExit(handle, () => Promise.reject(new Error("EBUSY")), log);
+    await expect(wrapped.exit).resolves.toEqual(ended);
+    expect(log.entries).toEqual([
+      expect.objectContaining({ level: "warn", msg: "claude: the run's skills folder could not be removed" }),
+    ]);
+  });
+
   it("maps model ids to the adapter's aliases, others as they are", () => {
     expect(claudeModelValue("claude-fable-5-2")).toBe("fable");
     expect(claudeModelValue("claude-opus-4-8")).toBe("claude-opus-4-8");

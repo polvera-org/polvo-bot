@@ -319,17 +319,25 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       withMcp: !summary && !untrusted,
       settings: claudeSettings(req, o.sandbox ?? null),
     });
-    const args = buildClaudeArgs({
-      req,
-      mode,
-      conversationId,
-      settingsFile: files.settingsFile,
-      mcpConfigFile: files.mcpConfigFile,
-      instructionsFile: files.instructionsFile,
-      pluginDir: files.pluginDir,
-      permissionTool: o.permissionTool ?? false,
-      extraAllowedTools: o.extraAllowedTools ?? [],
-    });
+    let args: string[];
+    try {
+      args = buildClaudeArgs({
+        req,
+        mode,
+        conversationId,
+        settingsFile: files.settingsFile,
+        mcpConfigFile: files.mcpConfigFile,
+        instructionsFile: files.instructionsFile,
+        pluginDir: files.pluginDir,
+        permissionTool: o.permissionTool ?? false,
+        extraAllowedTools: o.extraAllowedTools ?? [],
+      });
+    } catch (err) {
+      // A refused run (S8, an untrusted resume) leaves nothing behind: the skills folder in the
+      // space's state folder has no other cleanup.
+      await removeRunFiles(files);
+      throw err;
+    }
     return {
       argv: [bin, ...args],
       stdin: promptWithAttachments(req),

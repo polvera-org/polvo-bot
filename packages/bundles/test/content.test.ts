@@ -804,6 +804,19 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(file("references/settings-template.md")).toMatch(/Board: <owner>\/<project number>/);
   });
 
+  it("checks board access on the board itself, never from the account's org or repo list", () => {
+    // Seen live: a fine-grained token got an empty `gh api user/orgs` and only its own repositories
+    // from `gh repo list`, and the loop concluded it had no access while the board read fine.
+    const board = file("references/board.md");
+    expect(board).toContain(
+      "Check access by asking for the board itself: `gh project view <number> --owner <owner>`.",
+    );
+    expect(board).toMatch(
+      /Never conclude there is no access from `gh api user\/orgs` or from `gh repo list` without an owner/,
+    );
+    expect(board).toMatch(/with a fine-grained token both come back empty.*even when the board is readable/);
+  });
+
   // Unattended safety (review of the first cut): the loop runs with nobody watching, on a public board.
   const section = (n: number) => skill.body.slice(skill.body.indexOf(`## ${n}. `), skill.body.indexOf(`## ${n + 1}. `));
 

@@ -1,6 +1,6 @@
 ---
 key: core/work-loop
-version: 6
+version: 7
 name: Run the work loop
 summary: Keeps the GitHub board moving: picks the next issues, starts one child each, and briefs the owner.
 pitch: Your main agent reads the board, starts the next few issues as parallel work, readies three a day, and tells you each morning where things stand.
