@@ -1,6 +1,7 @@
 import { ToastProvider } from "@polvo/ui";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { render, type RenderResult } from "@testing-library/react";
+import { act, render, type RenderResult } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import { RouterProvider } from "react-router";
 import { vi } from "vitest";
 
@@ -18,6 +19,36 @@ export function startMockServer(opts: { resume?: boolean } = {}): MockServer {
   vi.stubEnv("VITE_MOCK", "1");
   setActiveSpaceId(null);
   return configureMockServer({ storage: null, latency: [0, 0], pace: 0, ...opts });
+}
+
+/**
+ * Load the markdown editor's chunk ahead (in `beforeAll`). The first import of Tiptap in a test
+ * file is a cold transform of most of a second, before any screen asserts; a browser that has
+ * shown one editor has the chunk cached the same way.
+ */
+export async function warmMarkdownEditor(): Promise<void> {
+  await import("../src/components/MarkdownEditorSurface");
+}
+
+/**
+ * Click into a markdown editor and put the caret after its last character. jsdom lays nothing
+ * out, so a click cannot say where in the text it landed (the caret stays at the start); the
+ * selection is set as a click at the end would set it, and the editor reads it from the DOM.
+ */
+export async function clickToEnd(user: UserEvent, box: HTMLElement): Promise<void> {
+  await user.click(box);
+  act(() => {
+    const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let last: Node = box;
+    while (texts.nextNode()) last = texts.currentNode;
+    const range = document.createRange();
+    range.selectNodeContents(last);
+    range.collapse(false);
+    const selection = getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
 }
 
 /** Pretend the window is this wide (see `src/lib/viewport.ts`). Default in jsdom: desktop. */

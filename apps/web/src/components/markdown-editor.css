@@ -1,0 +1,122 @@
+/* MarkdownEditor: a markdown field edited formatted. The frame is the field look of Input and
+   Textarea (Input.css, Textarea.css); the text inside reads like rendered markdown (.polvo-md).
+   Tokens only. */
+
+.md-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  color: var(--polvo-text);
+  background: var(--polvo-field-bg);
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: var(--polvo-radius-control);
+  transition:
+    border-color var(--polvo-duration-fast) var(--polvo-ease-standard),
+    box-shadow var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+.md-editor:hover {
+  border-color: var(--polvo-text-subtle);
+}
+/* focus listed after hover at equal specificity: a focused field keeps its accent edge */
+.md-editor:focus-within {
+  border-color: var(--polvo-accent);
+  box-shadow: 0 0 0 3px var(--polvo-accent-subtle);
+}
+.md-editor.md-editor--invalid,
+.md-editor.md-editor--invalid:hover,
+.md-editor.md-editor--invalid:focus-within {
+  border-color: var(--polvo-danger);
+}
+.md-editor.md-editor--invalid:focus-within {
+  box-shadow: 0 0 0 3px var(--polvo-danger-subtle);
+}
+
+/* The formatting buttons, a quiet row over the text. */
+.md-editor__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: var(--polvo-space-1);
+  border-bottom: 1px solid var(--polvo-border);
+}
+/* a format that is on: the selected fill and full ink (an icon button is muted at rest), kept on
+   hover and press through the button's own fill variables */
+.md-editor__tool[aria-pressed="true"] {
+  --_bg: var(--polvo-selected-bg);
+  --_bg-hover: var(--polvo-selected-bg);
+  --_bg-active: var(--polvo-selected-bg);
+  --_fg: var(--polvo-text);
+  color: var(--polvo-text);
+}
+
+/* Grows with the text up to a height, then scrolls inside (themed by .polvo-scroll). */
+.md-editor__scroll {
+  position: relative;
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.md-editor__content {
+  min-height: calc(8 * var(--polvo-leading-normal) * 1em);
+  padding: calc(var(--polvo-space-2) + 1px) calc(var(--polvo-space-3) + 2px);
+  font-size: var(--polvo-text-sm);
+  outline: none;
+  overflow-wrap: anywhere;
+}
+/* The text a field shows when empty: the input's placeholder look, under the caret. */
+.md-editor__placeholder {
+  position: absolute;
+  inset: 0 auto auto 0;
+  margin: 0;
+  padding: calc(var(--polvo-space-2) + 1px) calc(var(--polvo-space-3) + 2px);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  color: var(--polvo-text-subtle);
+  pointer-events: none;
+}
+
+/* Fenced code and kept-as-written blocks (tables): mono on the sunken surface, scrolling sideways. */
+.md-editor__content pre {
+  margin: 0;
+  padding: var(--polvo-space-2) var(--polvo-space-3);
+  overflow-x: auto;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  white-space: pre;
+  overflow-wrap: normal;
+  background-color: var(--polvo-surface-2);
+  border-radius: var(--polvo-radius-control);
+}
+.md-editor__content pre code {
+  padding: 0;
+  font-size: inherit;
+  background: none;
+}
+/* An image kept as its source, selected as one piece. */
+.md-editor__content .ProseMirror-selectednode {
+  outline: 2px solid var(--polvo-accent);
+  outline-offset: 1px;
+}
+
+/* Where Escape puts the focus: after the text, so Tab goes on. The frame keeps its focus edge. */
+.md-editor__exit {
+  display: block;
+  height: 0;
+  outline: none;
+}
+
+.md-editor__loading {
+  padding: var(--polvo-space-3);
+}
+
+/* touch: 16px text, like Input and Textarea, so iOS does not zoom in */
+@media (max-width: 767px) {
+  .md-editor__content,
+  .md-editor__placeholder {
+    font-size: var(--polvo-text-md);
+  }
+  .md-editor__scroll {
+    max-height: min(55vh, 28rem);
+  }
+}
