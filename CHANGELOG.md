@@ -24,10 +24,15 @@
   "Re-plan with <agent>", or says there are none yet with "Set goals with <agent>". Both open your
   chat with a draft; nothing is sent until you send it. Switching the loop on without goals says
   so, and suggests the Morning brief when it is off.
-- **Quieter rounds.** A routine's turn in your chat with an agent that ends well no longer pushes
-  to your phone unless its step has the new "Notify me when it is done" (`notify`) on; the
-  Morning brief has it, the Work loop has not. Failures and limits still push. The routine's
-  prompt shows as one line until Show all, and an empty round answers in one line.
+- **Quieter rounds.** A step that asks an agent in your chat has a new "Notify me when it is
+  done" switch (`notify`), on unless you turn it off. The Work loop has it off, so a round that
+  ends well no longer pushes to your phone; the Morning brief, and routines you installed before,
+  still push. Failures and limits always push. An hour the loop starts nothing leaves no message
+  and no unread in its chat, only a row in its run history; this holds for any automation whose
+  run only reads and branches to nothing. The routine's prompt in your chat shows as one line
+  until Show all, and an empty round answers in one line.
+- **Goals are read the way you write them.** `## Goals`, `**Goals**`, `Sprint goals`, bullets or
+  numbers, links and `<` in a goal: all count. Sub-steps under a goal are not goals.
 
 ### Look
 
