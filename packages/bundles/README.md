@@ -84,7 +84,7 @@ A skill's other files ship with it as `files` (path relative to the skill folder
 - Files are written without the executable bit: SKILL.md runs a script through its interpreter (`node scripts/check.mjs`, `sh scripts/run.sh`).
 - The files are part of the skill's content hash, so changing, adding or removing one needs a version bump like any other edit.
 
-Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line for cards), `pitch` (one line, why you would want it), `tags`, `needs` (plugin ids; `[]` for none). Skills add `description` (must start "Use this when"). Agents add `description` (the router sees it), `avatarSeed`, `tools`, `skills`, `directChat`, the four traits (`role`, `tone`, `autonomy`, `detail`, plus `expertise` tags) and the suggested caps `runCapMicrousd` and `weeklyCapMicrousd` (whole micro-USD). Automations add `whenOn` (plain-language account of what happens when it is on), `agents`, `skills`, `graph`.
+Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line for cards), `pitch` (one line, why you would want it), `tags`, `needs` (plugin ids; `[]` for none). Skills add `description` (must start "Use this when"). Agents add `description` (the router sees it), `avatarSeed`, `tools`, `skills`, `directChat`, the four traits (`role`, `tone`, `autonomy`, `detail`, plus `expertise` tags) and the suggested caps `runCapMicrousd` and `weeklyCapMicrousd` (whole micro-USD); optional `canLead: true` installs it with Can lead on (only on a fresh install, never by an update; not content). Automations add `whenOn` (plain-language account of what happens when it is on), `agents`, `skills`, `graph`.
 
 ## Installing, editing, updating
 

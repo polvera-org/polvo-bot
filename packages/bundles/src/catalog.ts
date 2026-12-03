@@ -80,6 +80,7 @@ export function createCatalog(): Catalog {
         needsPlugins: r.needsPlugins, tags: r.tags,
         ...(r.traits ? { traits: r.traits } : {}),
         ...(r.suggested ? { suggested: r.suggested } : {}),
+        ...(r.canLead ? { canLead: true } : {}),
         ...(r.whenOn ? { whenOn: r.whenOn } : {}),
       });
     }

@@ -167,7 +167,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
                 characterStyle: b.characterStyle,
                 characterLook: b.characterLook,
                 voiceId: b.voiceId,
-                // The owner's own act (design 12.5): only this route, the patch and setup write it.
+                // The owner's own act (design 12.5): only this route, the patch, setup and the
+                // first install of the core main agent (`market/install.ts`) write it.
                 ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
                 ...(autonomy ? { autonomy: true } : {}),
               }),

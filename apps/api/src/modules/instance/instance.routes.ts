@@ -124,8 +124,9 @@ async function shapeLead(
     const agent = await tx.getAgent(leadId);
     if (!agent) throw new ApiError("internal", "The main agent was not saved.");
     const instructions = syncTraits(agent.instructions, traitsInInstructions(agent.instructions), lead.traits);
-    // The main agent leads children (design 13.1): the owner's own act in setup. A bundle never
-    // sets `can_lead`; the market install above left it false.
+    // The main agent leads children (design 13.1): the owner's own act in setup. The market
+    // install above already set it for the core lead (`canLead` in its front matter); written
+    // here too, so a lead installed before that keeps leading.
     await tx.updateAgent(leadId, { name: lead.name, avatarSeed: lead.avatarSeed, instructions, canLead: true });
     await rehashAgent(tx, leadId);
   });

@@ -30,6 +30,7 @@ const agents = catalog.bundle.agents.map((a) => {
     directChat: a.directChat,
     traits: l.traits,
     suggested: l.suggested,
+    ...(l.canLead ? { canLead: true } : {}),
     instructions: a.instructions,
   };
 });
