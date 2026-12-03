@@ -157,6 +157,11 @@ order above checks them.
 - `profile.sessionDirs(req)` (optional): more folders for the session's `additionalDirectories`,
   after the extra folders and the skills folder, each once. For an agent whose tools see only the
   session's folders.
+- `profile.classifyError(err)` gets the JSON-RPC error's `data` too, as the agent sent it.
+  `profile.stopMessage(answer)` (optional): why a turn stopped at a reason other than `end_turn`
+  and `cancelled`, as the failed result's text instead of the agent's text so far.
+  `profile.compaction(update)` (optional, capability `compaction: "self"`): a `usage_update` that
+  reports the agent compacting its own context is a `compacted` event, before its `context`.
 - `profile.homes(req)`: `perRun` folders (inside `req.runDir`, removed by cleanup) and `make`
   folders (inside `req.stateDir` or `req.runDir`, kept) end with mode 2770, group the run's.
   Every folder made above one is 2750 (the run's group enters, never writes). Each folder is made
