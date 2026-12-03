@@ -23,6 +23,12 @@
 - A delete confirmation for an automation, agent or skill with a long name stays inside the
   dialog on a phone: the button's label ends in "…" and the title wraps.
 
+### Agents
+
+- Leaving the agent editor right after typing in long instructions (over 8,000 characters), with
+  a back swipe for example, still asks "Leave without saving?" instead of dropping the last few
+  keys (#166).
+
 ### Security
 
 - The web app uses react-router 7.18.7, which fixes two high advisories in 7.18.4
