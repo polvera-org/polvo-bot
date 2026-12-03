@@ -20,7 +20,7 @@ import { threads } from "./threads";
 import { MEMORY } from "../domains/memory";
 import { memory } from "./memory";
 import { WORK } from "../domains/work";
-import { runEgress, work } from "./work";
+import { runEgress, work, workLoopGoals } from "./work";
 
 /**
  * Every table, freshly built (timestamps relative to now).
@@ -59,6 +59,7 @@ export function seed(): Seed {
     [PROPOSALS]: proposals(),
     [WORK.sessions]: work(o.threads, o.children),
     [WORK.egress]: runEgress(c.runs, o.threads),
+    [WORK.goals]: workLoopGoals(),
     [OFFICE]: office(),
     [MEMORY.runs]: mem.runs,
     [MEMORY.folders]: mem.folders,
