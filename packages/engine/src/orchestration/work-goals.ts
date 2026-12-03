@@ -67,6 +67,7 @@ export async function readNoteGoals(
   try {
     note = await read(space, WORK_LOOP_NOTE);
   } catch {
+    // ignore: a read that fails is the `unreadable` state, which keeps the loop quiet (fails closed)
     return { state: "unreadable", goals: [], modifiedAt: null };
   }
   if (!note.ok) return { state: note.reason === "not_found" ? "missing" : "unreadable", goals: [], modifiedAt: null };

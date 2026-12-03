@@ -45,7 +45,7 @@ const decide = (
   goals: { state: WorkGoalState; count: number } = NO_NOTE,
 ) => decideWorkStatus({ ...DEFAULTS, ...input }, { ...IDLE, ...counts }, clock, goals);
 /** A reader that never finds the note: the gate off, as every space had it before goals. */
-const NO_READER: WorkStatusDeps = { readNote: async () => ({ ok: false, reason: "not_found" }) };
+const NO_READER: WorkStatusDeps = { readNote: () => Promise.resolve({ ok: false, reason: "not_found" }) };
 
 describe("work_status: the decision", () => {
   it("goes when idle, in hours, under today's cap and under the owner's cap", () => {

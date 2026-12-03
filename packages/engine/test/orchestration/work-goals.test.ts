@@ -104,10 +104,9 @@ describe("readNoteGoals: the reader", () => {
   const space = { id: "s1" } as unknown as SpaceRef;
   const reading = (answer: SharedNote | Error) => {
     const asked: string[] = [];
-    const read = async (_s: SpaceRef, name: string) => {
+    const read = (_s: SpaceRef, name: string): Promise<SharedNote> => {
       asked.push(name);
-      if (answer instanceof Error) throw answer;
-      return answer;
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
     };
     return { read, asked };
   };
