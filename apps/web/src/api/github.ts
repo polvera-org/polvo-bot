@@ -85,22 +85,27 @@ export const retryGithubAnswerPost = (id: string) =>
     method: "POST",
   });
 
-/** The pull request a queue entry asks to review again (`QueueEntry.retry`). */
+/**
+ * The pull request a queue entry asks to run again (`QueueEntry.retry`), and the automation whose
+ * run stopped when the queue knows it.
+ */
 export interface GithubPullRef {
   owner: string;
   repo: string;
   number: number;
+  automationId?: string | undefined;
 }
 
 /**
- * Runs the repository's automation again on a pull request's current commit ("Try again" on the
- * Review page). The answer has the run's first ledger rows: one that is `skipped` or `failed`
+ * Runs the automation again on a pull request's current commit ("Try again" on the Review page):
+ * the one whose run stopped (`automationId`) when it still watches the repository, else the
+ * repository's. The answer has the run's first ledger rows: one that is `skipped` or `failed`
  * says the review did not start, and why (`message`); none, that it had not reached its review yet.
  */
 export const reviewGithubPullAgain = (pull: GithubPullRef) =>
   request<GithubRunDto[]>(`${repoPath(`${pull.owner}/${pull.repo}`)}/pulls/${pull.number}/run`, {
     method: "POST",
-    body: {},
+    body: pull.automationId ? { automationId: pull.automationId } : {},
   });
 
 /**

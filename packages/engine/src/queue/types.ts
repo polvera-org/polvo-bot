@@ -67,8 +67,11 @@ export interface QueueEntry {
   url?: string;
   /** A `github` question: its text, its options and the one polvo would pick. Absent otherwise. */
   question?: { text: string; options: string[]; recommended: string | null };
-  /** A `github` entry with the `retry` action: the pull request to review again. Absent otherwise. */
-  retry?: { owner: string; repo: string; number: number };
+  /**
+   * A `github` entry with the `retry` action: the pull request to run again, and the automation
+   * whose run stopped when the ledger knows it. Absent otherwise.
+   */
+  retry?: { owner: string; repo: string; number: number; automationId?: string };
   /** A run or an automation step is held until the owner answers. */
   blocking: boolean;
   /** Its run failed, or its copy could not be read. */

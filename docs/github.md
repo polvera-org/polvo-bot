@@ -533,12 +533,23 @@ automation's review step, under Advanced, switch on **Skip large pull requests**
 changed lines** (3000 when you switch it on). A pull request skipped for its size gets one short
 comment per commit, and its entry on the Review page waits on you with the numbers.
 
-**Review again.** An entry stopped for its size, or because the pull request used its reviews
-(**Reviews per pull request**, in the same step under Advanced), has a **Review again** button on
-the Review page. Change the limit first: in Automations, open the repository's automation, pick
-its "Review it" step and look under Advanced. Then press the button. Polvo reviews the same
-commit, and the entry moves to "Under way". If the limit is unchanged, the review is skipped again
-and the page says why; the entry stays, and the pull request gets no second comment.
+**Try again.** An entry on the Review page whose loop stopped has a **Try again** button: one
+stopped for its size or because the pull request used its reviews (**Reviews per pull request**,
+in the same step under Advanced), a run that failed (for example "That agent does not exist."),
+a fix that did not pass its checks, fix rounds used, and a base branch that could not be merged
+in. Fix what stopped it first: for a limit, in Automations, open the repository's automation, pick
+its "Review it" step and look under Advanced. Then press the button. Polvo runs the automation
+whose run stopped again on the pull request's current commit, and the entry moves to "Under
+way". That is the repository's Auto review automation, or your own automation when it was yours;
+if that one is off or no longer watches the repository, it is Auto review, and when Auto review is
+off, one of your own enabled automations that watches the repository. If the run is refused again
+(a limit that is unchanged, say), the page says why; the entry stays, and the pull request gets
+no second comment.
+
+**Dismiss.** Every entry that waits on you, but a question, has a **Dismiss** button. It takes the
+entry off the Review page and out of the count until a new run on the pull request: a new commit
+that is reviewed, a fix, or **Try again**. Nothing is deleted: the run stays in Recent activity
+with its history. A question is answered instead, here or on GitHub.
 
 **Skips that pass by themselves.** A review skipped because the day's reviews or the budget were
 used is tried again on the same commit after the next midnight (in the space's time zone), once a

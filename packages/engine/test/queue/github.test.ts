@@ -323,6 +323,15 @@ describe("github entries", () => {
     }
   });
 
+  it("retry names the automation whose run stopped, so that one runs again", () => {
+    const a = randomUUID();
+    const stopped = item({ kind: "loop", automationId: a, loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: null, lastStop: { reason: "harness_error", message: "That agent does not exist.", at: new Date() } } });
+    expect(githubEntry(stopped, null).retry).toEqual({ owner: "acme", repo: "app", number: 4, automationId: a });
+    expect(githubEntry(item({ kind: "fix_failed", automationId: a }), null).retry).toEqual({ owner: "acme", repo: "app", number: 4, automationId: a });
+    // Not known on the ledger row: the route picks the repository's automation.
+    expect(githubEntry(item({ kind: "conflict" }), null).retry).toEqual({ owner: "acme", repo: "app", number: 4 });
+  });
+
   it("every waiting entry has something to do in the app besides opening it (#153)", () => {
     const loop = (waitingOn: "owner" | "ci" | "fix", ci?: GithubQueueItem["ci"]) =>
       item({ kind: "loop", loop: { waitingOn, round: { used: 1, of: 3 }, tries: null, ci: null, lastStop: { reason: "harness_error", message: "That agent does not exist.", at: new Date() } }, ...(ci ? { ci } : {}) });

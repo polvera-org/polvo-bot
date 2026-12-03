@@ -547,6 +547,35 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await all()).toEqual([]);
   });
 
+  it("a newer run on the same head that stops after a dismissed Ready to merge shows, anchored on it", async () => {
+    await setup({ own: false });
+    const clean = await review(sha("a"), v2([]));
+    await dismiss(clean.id);
+    expect(await all()).toEqual([]);
+    // A duplicate skip only says the head's outcome stands: still dismissed.
+    await row(1, { state: "skipped", reason: "duplicate" });
+    expect(await all()).toEqual([]);
+    // A manual run on the same head that failed: the posted review is still found, still dismissed,
+    // but the new stop is newer than it and shows.
+    const failed = await row(2, { state: "failed", reason: "invalid_output", source: "manual" });
+    expect(await all()).toEqual([expect.objectContaining({ kind: "loop", id: failed.id })]);
+    // Dismissed in turn: gone again.
+    await dismiss(failed.id);
+    expect(await all()).toEqual([]);
+  });
+
+  it("a newer run on the same head that stops after a dismissed base conflict shows, waiting on the owner", async () => {
+    await setup({ own: false });
+    await review(sha("a"), v2([minor()]));
+    const sync = await row(1, { kind: "sync", state: "escalated", reason: "base_conflict", message: "src/a.ts conflicts with main." });
+    await dismiss(sync.id);
+    expect(await all()).toEqual([]);
+    const failed = await row(2, { state: "failed", reason: "harness_error", message: "That agent does not exist." });
+    expect(await all()).toEqual([
+      expect.objectContaining({ kind: "loop", id: failed.id, loop: expect.objectContaining({ waitingOn: "owner", lastStop: expect.objectContaining({ reason: "harness_error" }) }) }),
+    ]);
+  });
+
   it("answered, not started is dismissed with no loop after it; the question stays answered", async () => {
     await setup({ own: false });
     await review(sha("a"), v2([ask()]));

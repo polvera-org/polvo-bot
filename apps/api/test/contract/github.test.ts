@@ -5,6 +5,7 @@ import { addMember, listAudit, listMembers, schemaNameForSpace } from "@polvo/db
 import { getGhQuestions, getGhRun, insertGhQuestions, insertGhRun, seeGhPr } from "@polvo/db/github";
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
+  automationRunSchema,
   automationSchema,
   githubAnswerResult,
   githubCheckSuggestionsSchema,
@@ -43,6 +44,7 @@ interface GithubClient {
   pauseGithubRepo(fullName: string, body: GithubPauseInput): Promise<unknown>;
   pauseGithub(body: GithubPauseInput): Promise<unknown>;
   resetGithubAutomation(fullName: string): Promise<unknown>;
+  reviewGithubPullAgain(pull: { owner: string; repo: string; number: number; automationId?: string }): Promise<unknown>;
   canPretendGithubStates(): boolean;
 }
 interface PluginsClient {
@@ -51,6 +53,7 @@ interface PluginsClient {
 interface AutomationsClient {
   getAutomation(id: string): Promise<unknown>;
   updateAutomation(id: string, body: AutomationPatch): Promise<unknown>;
+  getAutomationRun(runId: string): Promise<unknown>;
 }
 
 const BOT = { id: 1234567, login: "polvo-bot" };
@@ -422,6 +425,50 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     }
     // Switched off: refused again.
     expect((await m.c.call("POST", `/api/plugins/github/repos/${DOCS}/pulls/4/run`, {})).status).toBe(409);
+  });
+
+  it("Try again runs the automation whose run stopped, not the managed one or the first custom one", async () => {
+    const managed = (await repoOf(APP)).automation;
+    expect(managed).toMatchObject({ enabled: true, custom: false });
+    const nodes = [
+      { id: "pr", type: GITHUB_NODE_TYPES.pullRequest, kind: "trigger", label: "", config: { repo: APP }, position: { x: 0, y: 0 } },
+      { id: "tell", type: "core.send_message", kind: "action", label: "", config: { text: "A pull request." }, position: { x: 0, y: 0 } },
+    ];
+    const make = async (name: string) => {
+      const made = await m.c.call("POST", "/api/automations", { name, enabled: true, nodes, edges: [{ id: "e1", source: "pr", target: "tell" }] });
+      expect(made.status).toBe(201);
+      return automationSchema.parse(made.json).id;
+    };
+    const ids = [await make("My app loop"), await make("My other app loop")];
+    const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
+    const head = "5".repeat(40);
+    gh.pull(APP, { number: 5, sha: head, title: "Again", user: { login: "dev", id: 42 }, head: { ref: "again", sha: head, repo: { full_name: APP } }, base: { ref: "main" } });
+    // Which automation the web client's "Try again" fired, read from its audited run.
+    const fired = async (automationId?: string): Promise<string> => {
+      await web.reviewGithubPullAgain({ owner: "acme", repo: "app", number: 5, ...(automationId ? { automationId } : {}) });
+      const [audit] = await listAudit(space, { action: "github.rerun", limit: 1 });
+      expect(audit).toMatchObject({ target: `${APP}#5` });
+      const runId = (audit!.detail as { automationRunId: string | null }).automationRunId;
+      expect(runId).toEqual(expect.any(String));
+      return automationRunSchema.parse(await automations.getAutomationRun(runId!)).automationId;
+    };
+    try {
+      expect((await repoOf(APP)).others.map((o) => o.automationId)).toEqual([...ids].sort());
+      // Each custom automation whose run stopped, whichever is listed first, with the managed one on.
+      for (const id of ids) expect(await fired(id)).toBe(id);
+      // The managed one, named.
+      expect(await fired(managed!.automationId)).toBe(managed!.automationId);
+      // None named, or one that does not watch the repository: the managed one, as before.
+      expect(await fired()).toBe(managed!.automationId);
+      expect(await fired(crypto.randomUUID())).toBe(managed!.automationId);
+      // Switched off since it stopped: the managed one.
+      await automations.updateAutomation(ids[0]!, { enabled: false });
+      expect(await fired(ids[0])).toBe(managed!.automationId);
+      // Not an id at all: refused.
+      expect((await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/5/run`, { automationId: "nope" })).status).toBe(400);
+    } finally {
+      for (const id of ids) await automations.updateAutomation(id, { enabled: false });
+    }
   });
 
   it("a folder added from GitHub uses the token; one from elsewhere does not", async () => {

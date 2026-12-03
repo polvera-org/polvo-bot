@@ -118,12 +118,15 @@ function loopDetails(l: GithubLoop | undefined, unread = false): { label: string
 const retriable = (i: GithubQueueItem): boolean =>
   i.kind === "fix_failed" || i.kind === "conflict" || i.kind === "rounds" || (i.kind === "loop" && i.loop?.waitingOn === "owner");
 
-/** The stopped entry's pull request, for `retry`: null when it has nothing to retry, or a name the route cannot take. */
-function retryOf(i: GithubQueueItem): { owner: string; repo: string; number: number } | null {
+/**
+ * The stopped entry's pull request, for `retry`, and the automation whose run stopped, so that one
+ * runs again: null when it has nothing to retry, or a name the route cannot take.
+ */
+function retryOf(i: GithubQueueItem): NonNullable<QueueEntry["retry"]> | null {
   if (!retriable(i)) return null;
   const [owner, repo, ...rest] = i.repo.split("/");
   if (!owner || !repo || rest.length || !Number.isInteger(i.prNumber) || i.prNumber < 1) return null;
-  return { owner, repo, number: i.prNumber };
+  return { owner, repo, number: i.prNumber, ...(i.automationId ? { automationId: i.automationId } : {}) };
 }
 
 /** What a loop that stopped asks of the owner, by the stop's reason (the plugin's `OWNER_SKIPS` and the rest). */

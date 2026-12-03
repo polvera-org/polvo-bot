@@ -157,10 +157,16 @@ export const queueEntrySchema = z.object({
     .optional(),
   /**
    * A `github` entry with the `retry` action: the pull request to review again, as the path of
-   * `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run` takes it. Absent otherwise.
+   * `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run` takes it, and the automation
+   * whose run stopped (`automationId`, its body's), when the ledger knows it. Absent otherwise.
    */
   retry: z
-    .object({ owner: z.string().min(1), repo: z.string().min(1), number: z.number().int().positive() })
+    .object({
+      owner: z.string().min(1),
+      repo: z.string().min(1),
+      number: z.number().int().positive(),
+      automationId: z.uuid().optional(),
+    })
     .optional(),
   /** A run or an automation step is held until the owner answers. Listed first. */
   blocking: z.boolean(),

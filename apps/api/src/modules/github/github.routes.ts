@@ -205,7 +205,7 @@ function settingsOf(list: InstanceView[], paused: boolean): GithubRepoSettings {
   };
 }
 
-/** Enabled automations not managed here whose GitHub trigger watches the repo. */
+/** Enabled automations not managed here whose GitHub trigger watches the repo, by id (a stable order). */
 function othersOf(all: AutomationView[], fullName: string): GithubRepoAutomation[] {
   return all
     .filter((v) => v.automation.enabled && !(v.automation.sourcePlugin === PLUGIN && v.automation.sourceInstance))
@@ -213,6 +213,7 @@ function othersOf(all: AutomationView[], fullName: string): GithubRepoAutomation
       const graph = v.automation.graph as { nodes?: { type?: string; config?: { repo?: unknown } }[] };
       return (graph.nodes ?? []).some((n) => n.type === GITHUB_NODE_TYPES.pullRequest && n.config?.repo === fullName);
     })
+    .sort((a, b) => (a.automation.id < b.automation.id ? -1 : a.automation.id > b.automation.id ? 1 : 0))
     .map((v) => linkOf(v.automation, true));
 }
 
@@ -478,9 +479,12 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       const space = spaceOf(req);
       const fullName = fullNameOf(req.params);
-      // The managed automation when it is on, else an enabled custom one that watches the repo.
-      const managed = ((await managedByRepo(deps.automations, space)).get(fullName) ?? []).find((v) => v.automation.enabled)?.automation.id;
-      const on = managed ?? othersOf(await deps.automations.list(space), fullName)[0]?.automationId;
+      // The automation whose run stopped (a queue entry's `retry`) when it is on and watches the
+      // repo; else the managed automation when it is on, else an enabled custom one that watches it.
+      const managed = ((await managedByRepo(deps.automations, space)).get(fullName) ?? []).filter((v) => v.automation.enabled).map((v) => v.automation.id);
+      const custom = othersOf(await deps.automations.list(space), fullName).map((o) => o.automationId);
+      const asked = req.body?.automationId;
+      const on = asked && (managed.includes(asked) || custom.includes(asked)) ? asked : (managed[0] ?? custom[0]);
       if (!on) throw conflict("Switch on Auto review for this repository first.");
       const control = controlOf(deps);
       const payload = await guarded(() => control.prepareRerun(space, fullName, req.params.number));
