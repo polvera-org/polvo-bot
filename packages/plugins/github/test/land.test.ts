@@ -110,8 +110,12 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     return (await finishReview(w.scope, w.fakes.services, started.row.id, o.rubric ?? "standard")).row;
   }
 
-  /** Set: the landing push is accepted by the remote and then throws this. */
-  let errorAfterPush: { error: Error; sha: string } | null = null;
+  /**
+   * Set: the landing push throws `error`. By default after the remote took the commit `sha`;
+   * `reached: false`, before. `lag`: the pull request still reports the head it had (GitHub updates
+   * it some time after a push). `readFails`: the next read of a branch fails.
+   */
+  let errorAfterPush: { error: Error; sha?: string; reached?: boolean; lag?: boolean; readFails?: boolean } | null = null;
 
   /** The engine's publishFix in small: a moved head is refused; the push goes through `receive`. */
   function wirePublish() {
@@ -127,8 +131,15 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
       const message = ws.commits.filter((c) => c.sessionId === q.sessionId).at(-1)!.message;
       const commit = { sha: errorAfterPush?.sha ?? out.pushedSha, message, parents: [q.expectHeadSha], authorId: BOT.id, committerId: BOT.id };
       if (q.mode === "land") {
+        if (errorAfterPush) {
+          if (errorAfterPush.reached !== false) {
+            w.gh.receive(REPO, q.base, commit);
+            if (errorAfterPush.lag) pr.head = { ...pr.head, sha: q.expectHeadSha };
+          }
+          if (errorAfterPush.readFails) w.gh.state.failNext.push({ prefix: `/repos/${REPO}/branches/`, status: 403, count: 1 });
+          throw errorAfterPush.error;
+        }
         w.gh.receive(REPO, q.base, commit);
-        if (errorAfterPush) throw errorAfterPush.error;
         return { prUrl: null, prNumber: null, pushedSha: out.pushedSha };
       }
       w.gh.receive(REPO, branch, commit);
@@ -417,6 +428,50 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(stoppedComments()).toHaveLength(0);
     expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
     expect((w.gh.state.repos[REPO]!.comments[1] ?? []).filter((k) => /<!-- polvo:ready run=/.test(k.body ?? ""))).toHaveLength(1);
+  });
+
+  it("a landed fix whose push errors is landed even while the pull request still reports the old head: the branch decides", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    w.workspaces.commitNext({ sha: sha("c"), files: 1 });
+    errorAfterPush = { sha: sha("c"), lag: true, error: new Error("The push timed out.") };
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    // GitHub has not caught up: the pull request still says `a`, its branch already says `c`.
+    expect(prHead()).toBe(sha("a"));
+    expect(w.gh.state.repos[REPO]!.branches?.[OWN]?.sha).toBe(sha("c"));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(await ledger(fixId(out))).toMatchObject({ state: "fixed", delivered: "landed" });
+    expect(stoppedComments()).toHaveLength(0);
+    expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
+  });
+
+  it("a landed fix whose push fails with a plain error after the remote took it is still landed", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    w.workspaces.commitNext({ sha: sha("c"), files: 1 });
+    errorAfterPush = { sha: sha("c"), error: new Error("socket hang up") };
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(prHead()).toBe(sha("c"));
+    expect(await ledger(fixId(out))).toMatchObject({ state: "fixed", delivered: "landed" });
+    expect(stoppedComments()).toHaveLength(0);
+    expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
+  });
+
+  it("a landing push that fails before the remote took it, when the branch cannot be read either, stops once and asks a person", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    w.workspaces.commitNext({ sha: sha("c"), files: 1 });
+    errorAfterPush = { reached: false, readFails: true, error: new Error("socket hang up") };
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ output: { state: "failed", reason: "push_failed" } });
+    // The branch was read after the push failed, and that read failed.
+    expect(w.gh.state.failNext.filter((f) => f.prefix === `/repos/${REPO}/branches/`)).toEqual([expect.objectContaining({ count: 0 })]);
+    expect(prHead()).toBe(sha("a"));
+    expect(ownUpdates()).toEqual([]);
+    expect(await ledger(fixId(out))).toMatchObject({ state: "failed", reason: "push_failed" });
+    expect(stoppedComments()).toHaveLength(1);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
   });
 
   it("same_repo still needs green checks, and opens no side PR without them: one comment says why (github-loop §2.6)", async () => {

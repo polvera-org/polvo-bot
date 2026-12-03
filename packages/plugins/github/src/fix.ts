@@ -601,12 +601,16 @@ async function finish(
     if (e.detail?.reason === "head_moved")
       return settle("skipped", "stale_head", "The pull request moved on while the fix ran; the fix was thrown away.");
     // A landing push can error after the remote took the commit (a lost response, a timeout, a failed
-    // read-back). The branch says which it was: when its head is the fix commit, the fix landed.
+    // read-back). The branch says which it was: when its head is the fix commit, the fix landed. The
+    // branch ref is read, not the pull request, whose head GitHub updates some time after a push.
     const reached =
       land.kind === "land" && committed.sha
-        ? await withApi(s, (api) => api.pull(review.fullName, review.prNumber)).then(
-            (p) => (p.state === "open" && p.head.sha.toLowerCase() === committed.sha!.toLowerCase() ? committed.sha : null),
-            () => null,
+        ? await withApi(s, (api) => api.branchHead(review.fullName, pull.head.ref)).then(
+            (head) => (head?.toLowerCase() === committed.sha!.toLowerCase() ? committed.sha : null),
+            (readErr: unknown) => {
+              ctx.log.warn({ err: readErr, repo: review.fullName, pr: review.prNumber }, "github: could not read the branch after the landing push errored");
+              return null;
+            },
           )
         : null;
     if (reached) {
