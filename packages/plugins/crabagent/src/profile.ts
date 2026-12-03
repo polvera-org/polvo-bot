@@ -24,6 +24,7 @@
 // and one path on argv, `--templates-dir <dir>`, when the setting names one.
 //   CRABAGENT_SESSIONS_DIR                                      the session journals (resume)
 //   CRABAGENT_ACP_MODE, CRABAGENT_PERMISSION_TIMEOUT_SECS       ask; how long a request may wait
+//   CRABAGENT_MCP_CALL_TIMEOUT_SECS                             longer than polvo holds a tool call
 import { join } from "node:path";
 
 import { isRecord } from "@polvo/base";
@@ -81,8 +82,17 @@ export const CRABAGENT_PERMISSION_TIMEOUT_SECS = 24 * 60 * 60;
  */
 export const CRABAGENT_SETTLE_MS = 5000;
 
-/** Not measured against the real agent: the value Codex was seen to hold (its README). */
+/**
+ * How long polvo holds one call of its own tool (an approval the owner has not answered) before
+ * it answers "pending" and the agent asks again with `wait`.
+ */
 export const CRABAGENT_TOOL_CALL_HOLD_MS = 180_000;
+/**
+ * `CRABAGENT_MCP_CALL_TIMEOUT_SECS`: how long crabagent waits for one MCP call (its default is
+ * 120). The longer of the two, by a minute: polvo always answers by the hold above, so the agent
+ * never gives up (`mcp_timeout`) on a call polvo is still holding for the owner.
+ */
+export const CRABAGENT_MCP_CALL_TIMEOUT_SECS = CRABAGENT_TOOL_CALL_HOLD_MS / 1000 + 60;
 
 export const NOT_SIGNED_IN =
   "crabagent has no API key. Paste the key of the chosen provider on the crabagent plugin page.";
@@ -181,20 +191,18 @@ const sandcrabMeta = (call: ToolCallView): Record<string, unknown> => {
   return isRecord(meta) ? meta : {};
 };
 
-/** `mcp__<server>__<tool>`, as crabagent names an MCP tool: the server is what comes before the next `__`. */
-function mcpName(tool: string): { server: string; tool: string } | null {
-  if (!tool.startsWith("mcp__")) return null;
-  const rest = tool.slice("mcp__".length);
-  const at = rest.indexOf("__");
-  return at > 0 && at + 2 < rest.length ? { server: rest.slice(0, at), tool: rest.slice(at + 2) } : null;
-}
-
-/** The MCP server and tool behind a call (`_meta.sandcrab`, else the tool's own name), or null. */
+/**
+ * The MCP server and tool behind a call, or null. crabagent puts both in `_meta.sandcrab` of the
+ * `tool_call` and of the permission request's `toolCall`, as the host named them: `mcpServer` is
+ * the `name` of the session's `mcpServers` entry and `mcpTool` the tool's name as its server
+ * lists it, both verbatim. `toolName` is the model's name for it (`mcp__<server>__<tool>`, reduced
+ * to `[A-Za-z0-9_-]`, cut and hashed when long), so it is never parsed.
+ */
 function mcpOf(call: ToolCallView): { server: string; tool: string } | null {
   const meta = sandcrabMeta(call);
-  if (typeof meta.mcpServer === "string" && typeof meta.mcpTool === "string" && meta.mcpTool)
-    return { server: meta.mcpServer, tool: meta.mcpTool };
-  return typeof meta.toolName === "string" ? mcpName(meta.toolName) : null;
+  return typeof meta.mcpServer === "string" && meta.mcpServer && typeof meta.mcpTool === "string" && meta.mcpTool
+    ? { server: meta.mcpServer, tool: meta.mcpTool }
+    : null;
 }
 
 /** The polvo tool behind a call, or null. */
@@ -277,6 +285,7 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
       // The mode a session starts in; hardening sets it again and checks the report.
       CRABAGENT_ACP_MODE: CRABAGENT_MODES.read,
       CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
+      CRABAGENT_MCP_CALL_TIMEOUT_SECS: String(CRABAGENT_MCP_CALL_TIMEOUT_SECS),
     },
   };
 }

@@ -16,7 +16,9 @@ import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/tes
 
 import {
   CRABAGENT_KEY_ENV,
+  CRABAGENT_MCP_CALL_TIMEOUT_SECS,
   CRABAGENT_PERMISSION_TIMEOUT_SECS,
+  CRABAGENT_TOOL_CALL_HOLD_MS,
   NO_BACKEND,
   NO_BASE_URL,
   NO_MODEL,
@@ -82,6 +84,7 @@ describe("the launch", () => {
       CRABAGENT_MODEL: "kimi-k3",
       CRABAGENT_ACP_MODE: "ask",
       CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
+      CRABAGENT_MCP_CALL_TIMEOUT_SECS: "240",
       CRABAGENT_SESSIONS_DIR: join(req.runDir, "crabagent-sessions"),
       SANDCRAB_BACKEND: "libkrun",
       OPENCODE_API_KEY: API_KEY,
@@ -268,6 +271,23 @@ describe("permissions", () => {
     expect(events.find((e) => e.kind === "tool" && e.phase === "start")).toMatchObject({ origin: "app" });
   });
 
+  it("a request that names polvo's tool by itself is enough: no earlier frame is needed", async () => {
+    const asked = permissions();
+    const call = mcpCall("polvo", "page_publish");
+    // Only the request: the `tool_call` update never arrived.
+    const req = request({ turn: [permissionFor(call, { expectOption: "allow_once" }), say("Published."), { stop: "end_turn" }] });
+    await run(req, { over: { permissions: asked } });
+    expect(asked.asked).toEqual([]);
+  });
+
+  it("a polvo tool the run was not granted is not allowed by the bridge", async () => {
+    const asked = permissions();
+    const call = mcpCall("polvo", "not_granted");
+    const req = request({ turn: [call, permissionFor(call, { expectOption: "allow_once" }), { stop: "end_turn" }] });
+    await run(req, { over: { permissions: asked } });
+    expect(asked.asked).toHaveLength(1);
+  });
+
   it("another MCP server's tool is asked like any other call", async () => {
     const asked = permissions();
     const call = mcpCall("other", "send");
@@ -297,9 +317,22 @@ describe("tool calls", () => {
     expect(crabagentDescribe(view({ kind: "read", rawInput: { path: "/work/a" } }))).toEqual({ toolName: "read", input: { file_path: "/work/a" } });
   });
 
-  it("finds polvo's tool by `_meta.sandcrab`, else by the tool's own name", () => {
-    expect(crabagentAppTool(view({ meta: { sandcrab: { mcpServer: "polvo", mcpTool: "page_publish" } } }))).toBe("page_publish");
-    expect(crabagentAppTool(view({ meta: { sandcrab: { toolName: "mcp__polvo__send__now" } } }))).toBe("send__now");
+  it("crabagent waits for an MCP call longer than polvo holds one", () => {
+    expect(CRABAGENT_MCP_CALL_TIMEOUT_SECS * 1000).toBeGreaterThan(CRABAGENT_TOOL_CALL_HOLD_MS);
+    expect(capabilitiesOf("opencode").toolCallHoldMs).toBe(CRABAGENT_TOOL_CALL_HOLD_MS);
+  });
+
+  it("finds polvo's tool by the server and the tool crabagent names verbatim, never by the model's name", () => {
+    expect(crabagentAppTool(view({ meta: { sandcrab: { toolName: "mcp__polvo__page_publish", mcpServer: "polvo", mcpTool: "page_publish" } } }))).toBe("page_publish");
+    // The tool's name is the server's own, whatever the model's reduced name looks like.
+    expect(crabagentAppTool(view({ meta: { sandcrab: { toolName: "mcp__polvo__send_message", mcpServer: "polvo", mcpTool: "send.message" } } }))).toBe("send.message");
+    expect(crabagentDescribe(view({ rawInput: { to: "ada" }, meta: { sandcrab: { toolName: "mcp__my_app__send_message", mcpServer: "my app", mcpTool: "send.message" } } }))).toEqual({
+      toolName: "mcp.my app.send.message",
+      input: { to: "ada" },
+    });
+    // The model's name alone proves nothing: another server may be reduced to the same letters.
+    expect(crabagentAppTool(view({ meta: { sandcrab: { toolName: "mcp__polvo__page_publish" } } }))).toBeNull();
+    expect(crabagentAppTool(view({ meta: { sandcrab: { toolName: "mcp__polvo__x", mcpServer: "po.lvo", mcpTool: "x" } } }))).toBeNull();
     expect(crabagentAppTool(view({ meta: { sandcrab: { mcpServer: "other", mcpTool: "page_publish" } } }))).toBeNull();
     expect(crabagentAppTool(view({ meta: { sandcrab: { toolName: "bash" } } }))).toBeNull();
     // A title is not evidence: only crabagent's own fields are read.

@@ -86,14 +86,14 @@ export const BASH_CALL = {
   },
 };
 
-/** The request for a call already announced: it repeats the title, the kind and the raw input. */
+/** The request for a call already announced: it repeats the title, the kind, the raw input and `_meta`. */
 export function permissionFor(
-  call: { update: { toolCallId: string; title: string; kind: string; rawInput: unknown } },
+  call: { update: { toolCallId: string; title: string; kind: string; rawInput: unknown; _meta: unknown } },
   o: { expectOption: string },
 ): Record<string, unknown> {
-  const { toolCallId, title, kind, rawInput } = call.update;
+  const { toolCallId, title, kind, rawInput, _meta } = call.update;
   return {
-    permission: { toolCall: { toolCallId, title, kind, status: "pending", rawInput }, options: OPTIONS },
+    permission: { toolCall: { toolCallId, title, kind, rawInput, _meta }, options: OPTIONS },
     expectOption: o.expectOption,
     onAllow: [{ update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" } }],
     onReject: [{ update: { sessionUpdate: "tool_call_update", toolCallId, status: "failed" } }],
@@ -110,7 +110,8 @@ export function mcpCall(server: string, tool: string) {
       kind: "other",
       status: "pending",
       rawInput: { slug: "home" },
-      _meta: { sandcrab: { toolName: `mcp__${server}__${tool}`, mcpServer: server, mcpTool: tool } },
+      // `toolName` is the model's name: the parts reduced to letters, digits, `_` and `-`.
+      _meta: { sandcrab: { toolName: `mcp__${server}__${tool}`.replace(/[^A-Za-z0-9_-]/g, "_"), mcpServer: server, mcpTool: tool } },
     },
   };
 }
