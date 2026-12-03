@@ -38,7 +38,7 @@ Yes/no confirm on top of `Dialog` (size `sm`). Focus starts on Cancel.
 | `onConfirm`    | `() => void`               | -          | runs on confirm; dialog stays open until you close it    |
 | `title`        | `ReactNode`                | -          | a question: "Delete this task?"                          |
 | `description`  | `ReactNode`                | -          | the consequence: "This can't be undone."                 |
-| `confirmLabel` | `string`                   | -          | the verb: "Delete task" (never "OK")                     |
+| `confirmLabel` | `string`                   | -          | the verb: "Delete task" (never "OK"). A long label ("Delete ‹name›") is cut with "…" on the button, so put the full name in `title`, which wraps |
 | `cancelLabel`  | `string`                   | `"Cancel"` | e.g. "Not now"                                           |
 | `tone`         | `"danger" \| "primary"`    | `"danger"` | `danger` = solid danger button; `primary` = accent       |
 | `irreversible` | `boolean`                  | `false`    | hard delete: the flame edge (`Dialog tone="danger"`)     |
@@ -109,6 +109,8 @@ Tokens: `--polvo-overlay-scrim`, `--polvo-raised`, `--polvo-border`, `--polvo-te
 | `.polvo-dialog__description`| description text     |
 | `.polvo-dialog__body`       | scrollable content   |
 | `.polvo-dialog__footer`     | action row           |
+| `.polvo-confirm__action`    | ConfirmDialog's confirm button; can shrink to the dialog's width |
+| `.polvo-confirm__label`     | the confirm button's label; ends in "…" when too long |
 
 ```css
 .polvo-dialog__panel { border-radius: var(--polvo-radius-full); }

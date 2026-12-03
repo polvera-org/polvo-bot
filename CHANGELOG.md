@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Look
+
+- A delete confirmation for an automation, agent or skill with a long name stays inside the
+  dialog on a phone: the button's label ends in "…" and the title wraps.
+
 ## 0.2.0 (2026-12-03)
 
 Agents that keep working on their own, a core team out of the box, simpler setup and settings, and
