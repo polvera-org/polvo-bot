@@ -58,7 +58,7 @@ export const LIBKRUN_BACKEND_NOTE = "libkrun backend: each sandbox is a microVM 
 /** What the plugins page says about crabagent, also while it is off. */
 export const CRABAGENT_FACTS: PluginFacts = {
   abilities: [
-    "Think, write and answer using a model of the provider you choose: OpenCode, OpenRouter, any OpenAI-compatible server, or Anthropic.",
+    "Think, write and answer using a model of the provider you choose: OpenRouter, OpenAI, any OpenAI-compatible server, or Anthropic.",
     "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). Every file and command tool runs in a Sandcrab sandbox crabagent makes for the conversation, with only those folders in it.",
     "Use the tools you give them.",
     "Read AGENTS.md and CLAUDE.md from the folders.",
@@ -264,13 +264,13 @@ export function createCrabagentPlugin(): Plugin {
             key: "provider",
             kind: "select",
             label: "Model provider",
-            help: "OpenCode and OpenRouter are OpenAI-compatible services with a fixed address. OpenAI-compatible is any other server: give its base URL below. OpenAI is OpenAI's own API with an API key (not a ChatGPT sign-in). Anthropic goes through polvo's model proxy, so its key never reaches the agent's process.",
+            help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-5.4-mini; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. Anthropic goes through polvo's model proxy, so its key never reaches the agent's process.",
             options: [
-              { value: "opencode", label: "OpenCode" },
               { value: "openrouter", label: "OpenRouter" },
-              { value: "openai-compatible", label: "OpenAI-compatible" },
               { value: "openai", label: "OpenAI" },
+              { value: "openai-compatible", label: "OpenAI-compatible" },
               { value: "anthropic", label: "Anthropic" },
+              { value: "opencode", label: "OpenCode (not verified)" },
             ],
             default: CRABAGENT_DEFAULT_PROVIDER,
           },
@@ -285,13 +285,13 @@ export function createCrabagentPlugin(): Plugin {
             key: "models",
             kind: "text",
             label: "Models",
-            help: "Model ids as the provider names them, separated by commas, the default first. Empty: a short list for the provider (none for OpenAI-compatible and OpenAI).",
+            help: "Model ids as the provider names them, separated by commas, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` for OpenRouter or `gpt-5.4-mini` for OpenAI. Empty: a short list for the provider (none for OpenAI-compatible and OpenAI).",
           },
           {
             key: "baseUrl",
             kind: "text",
             label: "Base URL",
-            help: "Required for OpenAI-compatible, ending in the version segment (`.../v1`). For OpenCode or OpenRouter: another address of the same service. Not used for Anthropic.",
+            help: "Required for OpenAI-compatible, ending in the version segment (`.../v1`). For OpenRouter (or the OpenCode preset): another address of the same service. Not used for Anthropic.",
           },
           {
             key: "backend",

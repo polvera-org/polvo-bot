@@ -76,9 +76,9 @@ The template (`template`, default `ts-dev`) needs two things on the host:
 
 | Key | What |
 | --- | --- |
-| `provider` | `opencode` (default), `openrouter`, `openai-compatible`, `openai` (OpenAI's API over Responses, an API key), `anthropic`. Never `codex`: crabagent refuses it in ACP mode |
+| `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `opencode` (a preset built from OpenCode's docs, not verified). Never `codex`: crabagent refuses it in ACP mode |
 | `apiKey` | secret: the provider's key |
-| `models` | model ids, comma-separated, the default first. Empty: a short list per provider (`src/models.ts`) |
+| `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-5.4-mini` (OpenAI). Empty: a short list per provider (`src/models.ts`; OpenRouter's is those two) |
 | `baseUrl` | required for `openai-compatible`; another address for the presets; ignored for `anthropic` |
 | `backend` | `libkrun` or `docker`. No default |
 | `template` | Sandcrab template, default `ts-dev` |
@@ -106,7 +106,7 @@ own (`req.env`); the base refuses a run with a secret on argv.
 | `CRABAGENT_PROVIDER` | the provider |
 | `CRABAGENT_BASE_URL` | the base URL, when set and the provider is not `anthropic` |
 | `CRABAGENT_MODEL` | the run's model, else the first of the list. Absent for `anthropic` with neither (crabagent's own default); any other provider with neither is refused |
-| the key | `OPENCODE_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible` and `openai`) or `ANTHROPIC_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set) |
+| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible` and `openai`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set) |
 | `SANDCRAB_BACKEND` | the backend |
 | `SANDCRAB_HOME`, `SANDCRAB_CRABD` | from the settings, when set |
 | `CRABAGENT_SESSIONS_DIR` | `<stateDir>/crabagent/sessions`, kept so a later run can resume; without a state folder, `<runDir>/crabagent/sessions`. polvo makes the folder above it (its own, writable by the run's group) and crabagent makes `sessions` itself: it exits with code 1 at start when that folder belongs to another user than the one it runs as, which a folder polvo made would under a run user |
@@ -206,8 +206,8 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
 
 The model proxy routes Anthropic's `/v1/messages` only. A proxy route for the OpenAI-compatible
 providers would need: an upstream with `Authorization: Bearer <key>` and the route
-`POST /v1/chat/completions` under the provider's base path (`/inference/openai/v1` for OpenCode,
-`/api/v1` for OpenRouter), streaming (SSE) passed through, and the run's token accepted as a
+`POST /v1/chat/completions` under the provider's base path (`/api/v1` for OpenRouter,
+`/inference/openai/v1` for OpenCode), streaming (SSE) passed through, and the run's token accepted as a
 bearer; the profile would then point `CRABAGENT_BASE_URL` at the proxy and put the token in the
 provider's variable.
 
@@ -219,7 +219,7 @@ Without a proxy route a run's "Work without asking" follows the rule for Codex
 crabagent's model clients honour `HTTPS_PROXY` (an `http://` proxy only, which polvo's egress
 proxy is), which the run's env carries, with loopback in `NO_PROXY`; they follow no redirect. Its
 MCP client never uses a proxy, and polvo's MCP server is on loopback. The egress proxy allows the harness's `modelHosts`:
-`opencode.ai`, `openrouter.ai`, `api.openai.com` or `api.anthropic.com` by provider, or the host of
+`openrouter.ai`, `api.openai.com`, `api.anthropic.com` or `opencode.ai` by provider, or the host of
 `baseUrl` when one is set. The manifest's `uses.hosts` lists the four fixed ones; an `openai-compatible` host is
 the owner's own and is only in `modelHosts`.
 
@@ -337,9 +337,10 @@ description 582 bytes (4 KiB); names up to 16 characters (128); descriptions and
   folders, against the real agent: the live runs had a scratch folder and the memory folders.
 - The egress proxy (`HTTPS_PROXY`) on crabagent's model traffic: the live runs went straight to a
   loopback endpoint.
-- The providers `opencode`, `openrouter`, `openai` and `anthropic`, and the model proxy route for
-  Anthropic, against the real agent. The model ids listed for OpenCode and OpenRouter are examples
-  from crabagent's documentation.
+- The providers `openrouter`, `openai`, `anthropic` and `opencode`, and the model proxy route for
+  Anthropic, against the real agent. The OpenRouter ids (`openai/gpt-5.4-nano`,
+  `anthropic/claude-haiku-5.5`) were checked live by crabagent's gateway probe, not through this
+  plugin; `gpt-5.4-mini` for OpenAI is an example, not checked; `opencode` is built from docs only.
 - The cost figures (`cost` is not read for the provider that was run).
 - Health against the real binary: `session/new` starts a sandbox in the background, which the
   check then ends with the process.

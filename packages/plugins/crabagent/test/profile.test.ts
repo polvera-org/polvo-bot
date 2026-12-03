@@ -62,7 +62,7 @@ function request(o: { profile?: AcpProfile; turn?: unknown[]; request?: Partial<
     profile: o.profile ?? PROFILE,
     turn: o.turn ?? FAKE_ACP_TURNS.reply,
     made,
-    request: { mcp: MCP, model: "kimi-k3", ...o.request },
+    request: { mcp: MCP, model: "openai/gpt-5.4-nano", ...o.request },
   });
 }
 
@@ -87,15 +87,15 @@ describe("the launch", () => {
     expect(cwd).toBe(realpathSync(req.workdir));
     const own = Object.fromEntries(Object.entries(env).filter(([k]) => /^(CRABAGENT_|SANDCRAB_|[A-Z]+_API_KEY$)/.test(k)));
     expect(own).toEqual({
-      CRABAGENT_PROVIDER: "opencode",
-      CRABAGENT_MODEL: "kimi-k3",
+      CRABAGENT_PROVIDER: "openrouter",
+      CRABAGENT_MODEL: "openai/gpt-5.4-nano",
       CRABAGENT_ACP_MODE: "ask",
       CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
       CRABAGENT_MCP_CALL_TIMEOUT_SECS: "240",
       CRABAGENT_SESSIONS_DIR: join(req.runDir, "crabagent", "sessions"),
       CRABAGENT_ALLOWED_ROOTS: req.workdir,
       SANDCRAB_BACKEND: "libkrun",
-      OPENCODE_API_KEY: API_KEY,
+      OPENROUTER_API_KEY: API_KEY,
     });
     // HOME is the engine's: crabagent gets no home of its own.
     expect(env.HOME).toBe(req.env.HOME);

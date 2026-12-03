@@ -28,13 +28,16 @@ const hosted = (config: Record<string, unknown> = {}, secrets: Record<string, st
   });
 
 describe("settings", () => {
-  it("defaults: OpenCode, the ts-dev template, and no backend", () => {
+  it("defaults: OpenRouter, the ts-dev template, and no backend", () => {
     expect(profileOptions({})).toEqual({
-      provider: "opencode",
+      provider: "openrouter",
       baseUrl: null,
       backend: null,
       template: "ts-dev",
-      models: [{ id: "kimi-k3", name: "Kimi K3", tier: "balanced" }],
+      models: [
+        { id: "openai/gpt-5.4-nano", name: "GPT-5.4 nano (OpenRouter)", tier: "fast" },
+        { id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5 (OpenRouter)", tier: "fast" },
+      ],
       sandcrabHome: null,
       crabd: null,
       templatesDir: null,

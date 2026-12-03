@@ -14,7 +14,7 @@ export const API_KEY = "sk-crabagent-test-key-0123456789abcdef";
 export const BINS = { [CRABAGENT_BIN]: FAKE_ACP_PATH };
 
 export const options = (over: Partial<CrabagentProfileOptions> = {}): CrabagentProfileOptions => {
-  const provider = over.provider ?? "opencode";
+  const provider = over.provider ?? "openrouter";
   return {
     provider,
     baseUrl: null,
