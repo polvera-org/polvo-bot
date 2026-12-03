@@ -155,6 +155,7 @@ POST /api/plugins/github/questions/:id/answer/post private space -
 POST /api/plugins/github/repos/:owner/:repo/automation/reset private space -
 POST /api/plugins/github/repos/:owner/:repo/pause private space -
 POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run private space -
+POST /api/plugins/github/runs/:id/dismiss private space -
 POST /api/proposals/:id/approve-stack private space -
 POST /api/proposals/:id/decision private space -
 POST /api/proposals/:id/sync private space -
