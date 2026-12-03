@@ -1,6 +1,10 @@
 // `work_status` (daily loop design 2.1): the `go` truth table and its first reason, the space's
 // wall clock, the hours window, the input contract, and both doors: the kernel tool an
-// automation's `core.call_tool` reaches, and the lead's host tool in its own chat.
+// automation's `core.call_tool` reaches, and the lead's host tool in its own chat. The goals gate
+// (work loop first run design 2.3): `requireGoals` and the `goals` it always reports.
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeScripts } from "@polvo/kernel/testing";
 import type { Origin } from "@polvo/kernel";
@@ -15,7 +19,7 @@ import {
   workStatusKernelTool,
   workStatusOutput,
 } from "../../src/index.js";
-import type { WorkStatus, WorkStatusInput } from "../../src/index.js";
+import type { SharedNote, WorkGoalState, WorkStatus, WorkStatusDeps, WorkStatusInput } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { until } from "../support/engine.js";
@@ -33,11 +37,15 @@ const IDLE: WorkCounts = {
 const DEFAULTS: WorkStatusInput = workStatusInput.parse({});
 const NOON = { localDate: "2026-12-02", localHour: 12 };
 
+const NO_NOTE = { state: "missing" as WorkGoalState, count: 0 };
 const decide = (
   counts: Partial<WorkCounts> = {},
   input: Partial<WorkStatusInput> = {},
   clock = NOON,
-) => decideWorkStatus({ ...DEFAULTS, ...input }, { ...IDLE, ...counts }, clock);
+  goals: { state: WorkGoalState; count: number } = NO_NOTE,
+) => decideWorkStatus({ ...DEFAULTS, ...input }, { ...IDLE, ...counts }, clock, goals);
+/** A reader that never finds the note: the gate off, as every space had it before goals. */
+const NO_READER: WorkStatusDeps = { readNote: async () => ({ ok: false, reason: "not_found" }) };
 
 describe("work_status: the decision", () => {
   it("goes when idle, in hours, under today's cap and under the owner's cap", () => {
@@ -55,6 +63,8 @@ describe("work_status: the decision", () => {
       childrenStartedToday: 3,
       childrenLeftToday: 5,
       awaitingOwner: 5,
+      goals: "missing",
+      goalCount: 0,
     });
     expect(workStatusOutput.parse(s)).toEqual(s);
     expect(decide({ childrenStartedToday: 7 }).why).toBe("Idle; 1 more child allowed today.");
@@ -130,9 +140,55 @@ describe("work_status: the decision", () => {
   });
 });
 
+describe("work_status: the goals gate", () => {
+  const WHY = {
+    missing: "No goals yet: work-loop.md is not in shared memory.",
+    empty: "No goals yet: work-loop.md lists none.",
+    placeholder: "No goals yet: work-loop.md still holds the template's placeholders.",
+    unreadable: "Could not read work-loop.md in shared memory, so nothing starts.",
+  } as const;
+
+  it("with requireGoals, every state but set stops the hour and says so first, even when busy", () => {
+    for (const [state, why] of Object.entries(WHY) as [Exclude<WorkGoalState, "set">, string][]) {
+      const quiet = decide({}, { requireGoals: true }, NOON, { state, count: 0 });
+      expect(quiet).toMatchObject({ go: false, why, goals: state, goalCount: 0, idle: true });
+      expect(workStatusOutput.parse(quiet)).toEqual(quiet);
+      const late = { localDate: "2026-12-02", localHour: 23 };
+      expect(decide({ runsActive: 2, childrenStartedToday: 9 }, { requireGoals: true }, late, { state, count: 0 }).why).toBe(why);
+    }
+  });
+
+  it("with requireGoals and goals set, the old truth table holds and the count is reported", () => {
+    const set = { state: "set" as const, count: 2 };
+    expect(decide({}, { requireGoals: true }, NOON, set)).toMatchObject({
+      go: true,
+      why: "Idle; 8 more children allowed today.",
+      goals: "set",
+      goalCount: 2,
+    });
+    expect(decide({ runsActive: 1 }, { requireGoals: true }, NOON, set)).toMatchObject({
+      go: false,
+      why: "Busy: 1 run active.",
+    });
+  });
+
+  it("without requireGoals, go is unchanged whatever the goals, and they are still reported", () => {
+    for (const state of ["missing", "empty", "placeholder", "unreadable"] as const) {
+      expect(decide({}, {}, NOON, { state, count: 0 })).toMatchObject({
+        go: true,
+        why: "Idle; 8 more children allowed today.",
+        goals: state,
+        goalCount: 0,
+      });
+    }
+    expect(decide({}, {}, NOON, { state: "set", count: 3 })).toMatchObject({ go: true, goals: "set", goalCount: 3 });
+  });
+});
+
 describe("work_status: the input", () => {
   it("has the frozen defaults", () => {
-    expect(DEFAULTS).toEqual({ dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22 });
+    expect(DEFAULTS).toEqual({ dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, requireGoals: false });
+    expect(workStatusInput.safeParse({ requireGoals: "yes" }).success).toBe(false);
   });
 
   it("refuses unknown keys, values out of range, and an empty window", () => {
@@ -149,7 +205,7 @@ describe("work_status: the input", () => {
   });
 
   it("is a free read on both surfaces, with no approval", () => {
-    const tool = workStatusKernelTool();
+    const tool = workStatusKernelTool(NO_READER);
     expect(tool).toMatchObject({ name: WORK_STATUS_TOOL, effect: "read" });
     expect(tool.surface).toEqual(["automation", "agent"]);
     expect(tool).not.toHaveProperty("estimateCost");
@@ -164,10 +220,18 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 describe.skipIf(!reachable)("work_status: in a space", () => {
   let db: TestDb;
   let t: Crew;
+  /** What the kernel tool's reader answers next; null: the engine's own reader. */
+  let fakeNote: SharedNote | Error | null = null;
 
   beforeAll(async () => {
     db = await openTestDb();
-    t = await startCrew({ space: await db.space(), tools: [workStatusKernelTool()] });
+    const deps: WorkStatusDeps = {
+      readNote: async (space, name) => {
+        if (fakeNote instanceof Error) throw fakeNote;
+        return fakeNote ?? t.engine.memory.sharedNote(space, name);
+      },
+    };
+    t = await startCrew({ space: await db.space(), tools: [workStatusKernelTool(deps)] });
   });
   afterAll(async () => {
     await t?.dispose();
@@ -216,6 +280,28 @@ describe.skipIf(!reachable)("work_status: in a space", () => {
     });
   });
 
+  it("an automation with requireGoals gets go false and the reason for each note the reader gives", async () => {
+    await t.settle();
+    const open = { fromHour: 0, toHour: 24, requireGoals: true };
+    try {
+      fakeNote = { ok: false, reason: "not_found" };
+      expect(await statusOf(open)).toMatchObject({ go: false, goals: "missing", goalCount: 0, why: "No goals yet: work-loop.md is not in shared memory." });
+      fakeNote = { ok: false, reason: "unreadable" };
+      expect(await statusOf(open)).toMatchObject({ go: false, goals: "unreadable" });
+      fakeNote = new Error("EIO: the disk said no");
+      expect(await statusOf(open)).toMatchObject({ go: false, goals: "unreadable" });
+      fakeNote = { ok: true, text: "## Goals\n1. <goal>\n", modifiedAt: null };
+      expect(await statusOf(open)).toMatchObject({ go: false, goals: "placeholder" });
+      fakeNote = { ok: true, text: "## Goals\n1. Ship. Done when: #1 closed\n2. Then\n", modifiedAt: null };
+      expect(await statusOf(open)).toMatchObject({ go: true, goals: "set", goalCount: 2 });
+      // Without requireGoals the same missing note does not stop the hour.
+      fakeNote = { ok: false, reason: "not_found" };
+      expect(await statusOf({ fromHour: 0, toHour: 24 })).toMatchObject({ go: true, goals: "missing" });
+    } finally {
+      fakeNote = null;
+    }
+  });
+
   it("refuses an input outside the contract", async () => {
     const r = await callTool({ fromHour: 6, toHour: 6 });
     expect(r.status).not.toBe("ok");
@@ -244,6 +330,31 @@ describe.skipIf(!reachable)("work_status: in a space", () => {
     const r = t.results(WORK_STATUS_TOOL).at(-1);
     expect(r?.ok).toBe(true);
     expect(outputOf<WorkStatus>(r)).toMatchObject({ go: true, idle: true, runsActive: 0 });
+  });
+
+  it("both doors read work-loop.md in the space's shared folder and report the same goals", async () => {
+    const note = path.join(t.knowledgeDir(), "work-loop.md");
+    mkdirSync(t.knowledgeDir(), { recursive: true });
+    const open = { fromHour: 0, toHour: 24, requireGoals: true };
+    const lead = await t.lead("Goal lead");
+    const leadSays = async () => {
+      t.script(lead, [toolStep(WORK_STATUS_TOOL, open), ...reply()]);
+      const sent = await t.ask(lead);
+      await t.done(sent.runId);
+      return outputOf<WorkStatus>(t.results(WORK_STATUS_TOOL).at(-1));
+    };
+    try {
+      rmSync(note, { force: true });
+      await t.settle();
+      expect(await statusOf(open)).toMatchObject({ go: false, goals: "missing" });
+      expect(await leadSays()).toMatchObject({ go: false, goals: "missing", why: "No goals yet: work-loop.md is not in shared memory." });
+      writeFileSync(note, "# Work loop\n- Short-term goals:\n  1. Ship v0.2.1. Done when: milestone v0.2.1 has no open issues\n");
+      await t.settle();
+      expect(await statusOf(open)).toMatchObject({ go: true, goals: "set", goalCount: 1 });
+      expect(await leadSays()).toMatchObject({ go: true, goals: "set", goalCount: 1 });
+    } finally {
+      rmSync(note, { force: true });
+    }
   });
 
   it("an agent that may not lead and was not granted it cannot call it", async () => {

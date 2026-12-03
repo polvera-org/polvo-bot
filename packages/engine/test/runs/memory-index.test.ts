@@ -3,7 +3,7 @@
 // the harness compacted it; never in the instructions, which stay the same bytes across the
 // session's runs.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -886,6 +886,28 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect(await files.read(t.space, agent.id, `${other.slug}/private.md`)).toMatchObject({ ok: false, reason: "not_allowed" });
     expect(await files.read(t.space, agent.id, `memory/../${other.slug}/private.md`)).toMatchObject({ ok: false, reason: "not_allowed" });
     expect(await files.search(t.space, agent.id, "Other's own")).toMatchObject({ ok: true, hits: [] });
+  });
+
+  it("engine.memory.sharedNote: one note of the shared folder, redacted, with its date; a dot-name or a link is refused", async () => {
+    const dir = t.knowledgeDir();
+    mkdirSync(dir, { recursive: true });
+    const note = path.join(dir, "work-loop.md");
+    rmSync(note, { force: true });
+    expect(await t.engine.memory.sharedNote(t.space, "work-loop.md")).toEqual({ ok: false, reason: "not_found" });
+    writeFileSync(note, `# Work loop\n- token ${SECRET}\n`);
+    try {
+      const got = await t.engine.memory.sharedNote(t.space, "work-loop.md");
+      expect(got).toEqual({ ok: true, text: "# Work loop\n- token [redacted]\n", modifiedAt: statSync(note).mtime.toISOString() });
+      // A dot-name is never read, and a link is never followed.
+      writeFileSync(path.join(dir, ".work-loop.md"), "# hidden\n");
+      expect(await t.engine.memory.sharedNote(t.space, ".work-loop.md")).toEqual({ ok: false, reason: "unreadable" });
+      symlinkSync(note, path.join(dir, "linked.md"));
+      expect(await t.engine.memory.sharedNote(t.space, "linked.md")).toMatchObject({ ok: false });
+      // A path out of the folder is refused, not read.
+      expect(await t.engine.memory.sharedNote(t.space, "../INDEX.md")).toEqual({ ok: false, reason: "unreadable" });
+    } finally {
+      for (const f of [note, path.join(dir, ".work-loop.md"), path.join(dir, "linked.md")]) rmSync(f, { force: true });
+    }
   });
 
   it("engine.memory.files: a key across a read boundary or hit by a search never comes back (talker files review B1)", async () => {
