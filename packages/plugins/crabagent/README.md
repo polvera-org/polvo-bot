@@ -107,6 +107,7 @@ own (`req.env`); the base refuses a run with a secret on argv.
 | `CRABAGENT_SESSIONS_DIR` | `<stateDir>/crabagent/sessions`, kept so a later run can resume; without a state folder, a folder in the run's folder |
 | `CRABAGENT_ACP_MODE` | `ask` |
 | `CRABAGENT_PERMISSION_TIMEOUT_SECS` | 86400: an owner may answer hours later; polvo's run limits end the run first |
+| `CRABAGENT_MCP_CALL_TIMEOUT_SECS` | 240: longer than polvo holds one tool call (below) |
 
 A setting crabagent cannot work with (no base URL, no model) is refused by the profile before
 the spawn; crabagent itself would exit with code 1. A missing key is its `-32000` on the session,
@@ -132,7 +133,17 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
   every request (`allow_once` / `reject_once`, never `allow_always`), and refuses a change in a
   read run. crabagent reports its mode after every `session/set_mode`.
 - The model is set by its full id and must be echoed as sent.
-- A polvo tool is `_meta.sandcrab.mcpServer == "polvo"` (else the tool name `mcp__polvo__<tool>`).
+- polvo's tools: crabagent offers the model each MCP tool as `mcp__<server>__<tool>` (reduced to
+  letters, digits, `_` and `-`, cut and hashed when long) and asks before every call of one. The
+  `tool_call` update and the request's own `toolCall` both carry `_meta.sandcrab` =
+  `{ toolName, mcpServer, mcpTool }`; `mcpServer` and `mcpTool` are the names polvo gave, verbatim.
+  A polvo tool is `mcpServer == "polvo"`, and `mcpTool` is its name; the model's `toolName` is
+  never parsed. The bridge allows a granted polvo tool once without asking (polvo's own tool
+  pipeline is its gate: grants, budget, the owner's approval), never `allow_always`.
+- `CRABAGENT_MCP_CALL_TIMEOUT_SECS` is 240, a minute more than polvo holds a tool call
+  (`toolCallHoldMs`, 180 s): polvo always answers first ("pending", then `wait`), so crabagent
+  never times out on a call polvo is holding for the owner. polvo's MCP server listens before any
+  run starts, which `session/new` needs (it connects there, within 20 s).
 - A computer run is refused: its tools would run in crabagent's sandbox, not in the agent's
   computer.
 - The agent's skills are not delivered: crabagent has no skill loader.
@@ -183,9 +194,10 @@ provider and for Anthropic, the plugin conformance suite, the launch's exact arg
 the refusals, the session's folders, hardening, permissions, cost, the model-proxy route, and that
 a launcher bound for harness runs never sees the process.
 
-`test/live/real.test.ts` is skipped unless `CRABAGENT_LIVE_BIN`, `CRABAGENT_LIVE_BASE_URL` and
-`CRABAGENT_LIVE_MODEL` are set (the file's head lists every variable). It starts real sandboxes and
-spends about ten model requests.
+`packages/engine/test/live/crabagent-mcp.test.ts` (in the engine's tests, where the real tool
+proxy is) and `test/live/real.test.ts` are skipped unless `CRABAGENT_LIVE_BIN`, `CRABAGENT_LIVE_BASE_URL` and
+`CRABAGENT_LIVE_MODEL` are set (the plugin file's head lists every variable). They start real
+sandboxes and spend about ten model requests each.
 
 ## Checked against
 
@@ -211,6 +223,23 @@ resume was killed before it left):
 | Cancel, kill grace 3 s | once not gone at 3 s, killed |
 | Cancel, kill grace 300 ms | killed each time; the container was still running right after (two passes) and gone within 3 s |
 
+### polvo's tools
+
+`packages/engine/test/live/crabagent-mcp.test.ts`, 3 December 2026, crabagent of Sandcrab
+`35e5bf7`, same host, backend and model. Real: the engine (threads, runs, the tool pipeline, the
+MCP proxy with its per-run bearer token, approvals, Stop), the ACP base, the profile built from
+the plugin's settings, the binary, its sandbox, the model. Not real: the two tools are test tools
+(one read, one that asks the owner), the harness is registered by the engine's test kit and not
+by the plugin's `enable`, the database is SQLite, and there is no run user. One pass, four tests,
+all passing:
+
+| Run | What was seen |
+| --- | --- |
+| A read tool | the model called `test_read` (to it, `mcp__polvo__test_read`) with the text asked for; the bridge let the request through; the pipeline ran the tool; the run succeeded with the tool's answer in its events. The session had the memory folders as session folders |
+| A tool that asks the owner | `tool.started`, `approval.requested`; nothing posted until the approval; after it `approval.resolved`, `tool.finished`, and the run succeeded |
+| Stop while polvo holds the call | the run ended `cancelled` / `user` 0.4 s after Stop (kill grace 300 ms in the test engine), nothing posted, no approval left pending, no container left |
+| The bearer token | three runs' tokens: in no log line of the engine or of the ACP base, in no stored run event, and in none of the files left in the data folder (the session journals among them) |
+
 ## Not verified
 
 - The `libkrun` backend, and macOS.
@@ -218,11 +247,12 @@ resume was killed before it left):
   owns the files a sandbox writes in the checkout.
 - `POLVO_ISOLATION=sandcrab` end to end: the launch on the host beside polvo's own sandbox
   launcher was checked with fake launchers only.
-- polvo's MCP server through crabagent (the live runs had none), so also `appTool` on real
-  frames and `CRABAGENT_TOOL_CALL_HOLD_MS` (180 s, not measured).
-- The memory folders and the git mirrors as session folders, and
-  `_meta.sandcrab.readOnlyDirectories`, against the real agent (every folder must exist; folders of
-  different modes must not nest; at most 16 mounts).
+- polvo's own tools (pages, memory, delegation) through crabagent: the live run used two test
+  tools, so the model has not been seen to take their names and schemas.
+- A call held past `toolCallHoldMs` (180 s) and finished through `wait`, an MCP session that
+  expired mid-run, and another MCP server than polvo's.
+- The git mirrors as read-only session folders (`_meta.sandcrab.readOnlyDirectories`) and extra
+  folders, against the real agent: the live runs had a scratch folder and the memory folders.
 - The egress proxy (`HTTPS_PROXY`) on crabagent's model traffic: the live runs went straight to a
   loopback endpoint.
 - The providers `opencode`, `openrouter`, `openai` and `anthropic`, and the model proxy route for
