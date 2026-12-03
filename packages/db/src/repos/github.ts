@@ -165,7 +165,9 @@ export const seeGhPr = async (db: Db, pr: GhPrSeen, at: Date): Promise<GhPr> => 
 /**
  * Marks the repo's PRs that are no longer open as closed. `fetchedAt` is when GitHub's list was
  * read: a PR seen after that (updated later than the fetch) is not in the list because the list is
- * older than the PR, not because the PR closed, so it stays open until the next poll.
+ * older than the PR, not because the PR closed, so it stays open until the next poll. That holds
+ * because only PRs GitHub said were open are seen (`seeGhPr`): the next list has them, so its ETag
+ * changes and that poll reads it in full.
  */
 export const closeGhPrsExcept = async (
   db: Db,
