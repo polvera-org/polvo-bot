@@ -46,3 +46,4 @@ A step can start when its status is `todo` and every step it waits for is `done`
 - No loop: following "waits for" from any step never comes back to it.
 - No two steps that can run at the same time edit the same file.
 - Every step that changes something is checked by a later step, and nothing is documented before that check.
+- Code steps are checked together: one run of the project's checks once they are joined, not one per step.
