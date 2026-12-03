@@ -27,7 +27,7 @@ import {
   type RunHandle,
   type RunRequest,
 } from "@polvo/kernel";
-import { execCapture, runHarnessDuplex } from "@polvo/kernel/harness";
+import { currentLauncher, execCapture, runHarnessDuplex } from "@polvo/kernel/harness";
 
 import { acpComputerRun, checkComputerLaunch, HARNESS_ROOT } from "./computer.js";
 import { AcpError } from "./errors.js";
@@ -504,6 +504,8 @@ export function launchAcp(o: {
   name: string;
   driver: AcpDriver;
   settleMs?: number;
+  /** `profile.placement`. `host`: the launcher bound for everything but harness runs. */
+  placement?: "host";
 }): RunHandle {
   return runHarnessDuplex({
     req: o.req,
@@ -512,6 +514,8 @@ export function launchAcp(o: {
     drive: (t, emit) => o.driver.drive(t, emit),
     onCancel: () => o.driver.onCancel(),
     ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),
+    // Read when the run starts, so the launcher bound then is the one used.
+    ...(o.placement === "host" ? { launcher: currentLauncher() } : {}),
   });
 }
 

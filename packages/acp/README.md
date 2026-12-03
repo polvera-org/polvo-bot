@@ -147,6 +147,16 @@ order above checks them.
 ## On the host (`local.ts`)
 
 - Every artifact in `bins` must be an absolute path that exists; otherwise the run is refused.
+- `profile.placement: "host"`: the agent starts through `currentLauncher()` (the launcher bound
+  for everything but harness runs) instead of `currentRunLauncher()`. With
+  `POLVO_ISOLATION=sandcrab` that is the local launcher, so the agent's process runs on the host
+  as the space's run user and not in the run's sandbox; with `users` or `none` both are the same
+  launcher and nothing changes. The spec is the same `launchSpecOf` result, so the run user, the
+  limits, the firewall and the sweep hold. Only for an agent that runs every tool in a sandbox of
+  its own (crabagent); every other profile leaves it out and stays in the run's sandbox.
+- `profile.sessionDirs(req)` (optional): more folders for the session's `additionalDirectories`,
+  after the extra folders and the skills folder, each once. For an agent whose tools see only the
+  session's folders.
 - `profile.homes(req)`: `perRun` folders (inside `req.runDir`, removed by cleanup) and `make`
   folders (inside `req.stateDir` or `req.runDir`, kept) end with mode 2770, group the run's.
   Every folder made above one is 2750 (the run's group enters, never writes). Each folder is made

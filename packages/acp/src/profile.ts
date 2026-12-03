@@ -131,6 +131,22 @@ export interface AcpProfile {
   homes(req: RunRequest): AcpHomes;
   /** Links made in the per-run folders, to state that outlives the run (see `AcpLink`). */
   links?(i: LaunchInput): AcpLink[];
+  /**
+   * Where the agent's process starts. Absent: through the launcher bound for harness runs
+   * (`currentRunLauncher`), so with a sandbox launcher inside the run's sandbox. `host`: through
+   * the launcher bound for everything else (`currentLauncher`), so on this host as the run user
+   * even when harness runs are sandboxed. Only for an agent that runs every tool in a sandbox of
+   * its own making and nothing of the run in its own process; the spec is the same
+   * (`launchSpecOf`), so the run user, its limits and its sweep hold as for any local run.
+   */
+  placement?: "host";
+  /**
+   * More folders for the session's `additionalDirectories`, after `req.extraDirs` and the skills
+   * folder (absolute paths; one already listed is not repeated). For an agent whose tools see
+   * only the session's folders (a sandbox of its own): the memory folders and the git mirrors,
+   * which any other agent reaches through the run's own file system.
+   */
+  sessionDirs?(req: RunRequest): string[];
 
   /** The same ids in ask and auto; never a bypass or auto mode. */
   modes: { read: string; edit: string };
