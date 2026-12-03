@@ -38,7 +38,14 @@ describe("settings", () => {
       sandcrabHome: null,
       crabd: null,
       templatesDir: null,
+      contextWindow: null,
     });
+  });
+
+  it("a context window is a whole number of tokens, or not used", () => {
+    expect(profileOptions({ contextWindow: " 400000 " }).contextWindow).toBe(400_000);
+    expect(profileOptions({ contextWindow: 200_000 }).contextWindow).toBe(200_000);
+    for (const contextWindow of ["400k", "12", "-1", 1.5, ""]) expect(profileOptions({ contextWindow }).contextWindow).toBeNull();
   });
 
   it("the backend is one of the two or nothing: never a fallback", () => {

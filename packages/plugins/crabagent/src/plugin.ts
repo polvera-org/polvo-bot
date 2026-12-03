@@ -103,6 +103,11 @@ const absolute = (v: unknown): string | null => {
   const p = text(v);
   return p && isAbsolute(p) ? p : null;
 };
+/** A context window in tokens: a whole number in a plausible range, or not used at all. */
+const tokens = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : /^\d{4,8}$/.test(text(v) ?? "") ? Number(text(v)) : NaN;
+  return Number.isInteger(n) && n >= 8000 && n <= 10_000_000 ? n : null;
+};
 /** A template name as Sandcrab takes one; anything else is the default. */
 const TEMPLATE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -124,6 +129,7 @@ export function profileOptions(config: Readonly<Record<string, unknown>>): Craba
     sandcrabHome: absolute(config.sandcrabHome),
     crabd: absolute(config.crabdPath),
     templatesDir: absolute(config.templatesDir),
+    contextWindow: tokens(config.contextWindow),
   };
 }
 
@@ -159,6 +165,53 @@ async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>):
 /** What `approvals` means for crabagent. */
 const APPROVALS_HELP =
   "crabagent asks before every file change, every command and every tool of yours. Ask: you approve each one. Auto: every agent on crabagent works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass; polvo notes each approval on the run. Its file and command tools run in the conversation's own sandbox either way. A run that does not pass and a read-only run still ask or are refused.";
+
+/** The settings most installs leave alone. */
+const ADVANCED_FIELDS = [
+  {
+    key: "template",
+    kind: "text",
+    label: "Sandcrab template",
+    help: "The template a sandbox is made from. Its image must be built and pinned on this computer (Sandcrab's `templates/build.sh`).",
+    default: CRABAGENT_DEFAULT_TEMPLATE,
+    advanced: true,
+  },
+  {
+    key: "templatesDir",
+    kind: "text",
+    label: "Sandcrab templates folder",
+    help: "Absolute path of the folder that holds the template's own folder (`--templates-dir`). Empty: crabagent looks in `templates` under the Sandcrab state folder, and a run fails with \"template not found\" when it is not there.",
+    advanced: true,
+  },
+  {
+    key: "sandcrabHome",
+    kind: "text",
+    label: "Sandcrab state folder",
+    help: "Absolute path of Sandcrab's state (SANDCRAB_HOME: template pins, images). The run user must be able to use it. Empty: `.sandcrab` in the run's home, which has no pinned template unless you built one there.",
+    advanced: true,
+  },
+  {
+    key: "crabdPath",
+    kind: "text",
+    label: "crabd binary",
+    help: "Absolute path of the static `crabd` (SANDCRAB_CRABD). Empty: crabagent's own lookup.",
+    advanced: true,
+  },
+  {
+    key: "contextWindow",
+    kind: "text",
+    label: "Context window (tokens)",
+    help: "The model's context window, when crabagent does not know the model: it assumes 128000 then, and compacts the conversation at 80 % of it. Empty: crabagent's own figure.",
+    advanced: true,
+  },
+  {
+    key: "binaryPath",
+    kind: "text",
+    label: "crabagent binary",
+    help: "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN.",
+    advanced: true,
+  },
+] as const;
 
 export function createCrabagentPlugin(): Plugin {
   let host: HostSettings = hostSettings({});
@@ -250,42 +303,7 @@ export function createCrabagentPlugin(): Plugin {
               { value: "docker", label: "Docker" },
             ],
           },
-          {
-            key: "template",
-            kind: "text",
-            label: "Sandcrab template",
-            help: "The template a sandbox is made from. Its image must be built and pinned on this computer (Sandcrab's `templates/build.sh`).",
-            default: CRABAGENT_DEFAULT_TEMPLATE,
-            advanced: true,
-          },
-          {
-            key: "templatesDir",
-            kind: "text",
-            label: "Sandcrab templates folder",
-            help: "Absolute path of the folder that holds the template's own folder (`--templates-dir`). Empty: crabagent looks in `templates` under the Sandcrab state folder, and a run fails with \"template not found\" when it is not there.",
-            advanced: true,
-          },
-          {
-            key: "sandcrabHome",
-            kind: "text",
-            label: "Sandcrab state folder",
-            help: "Absolute path of Sandcrab's state (SANDCRAB_HOME: template pins, images). The run user must be able to use it. Empty: `.sandcrab` in the run's home, which has no pinned template unless you built one there.",
-            advanced: true,
-          },
-          {
-            key: "crabdPath",
-            kind: "text",
-            label: "crabd binary",
-            help: "Absolute path of the static `crabd` (SANDCRAB_CRABD). Empty: crabagent's own lookup.",
-            advanced: true,
-          },
-          {
-            key: "binaryPath",
-            kind: "text",
-            label: "crabagent binary",
-            help: "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN.",
-            advanced: true,
-          },
+          ...ADVANCED_FIELDS,
           approvalsSettingsField(APPROVALS_HELP),
           ...billingSettingsFields(
             "Pay per use: the cost counts against your budgets and a run stops at its budget. Subscription: a flat plan of the provider pays, so runs count $0 here and stop at the turn and time limits below.",

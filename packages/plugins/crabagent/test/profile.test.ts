@@ -19,14 +19,21 @@ import {
   CRABAGENT_MCP_CALL_TIMEOUT_SECS,
   CRABAGENT_PERMISSION_TIMEOUT_SECS,
   CRABAGENT_TOOL_CALL_HOLD_MS,
+  CONTEXT_FULL,
+  NOT_SIGNED_IN,
+  STOPPED_AT_REQUESTS,
   NO_BACKEND,
   NO_BASE_URL,
   NO_MODEL,
   capabilitiesOf,
+  crabagentAllowedRoots,
   crabagentAppTool,
+  crabagentClassifyError,
+  crabagentCompaction,
   crabagentCost,
   crabagentDescribe,
   crabagentProfile,
+  crabagentStopMessage,
   crabagentUpstreamAuth,
   modelHostsOf,
   type CrabagentProfileOptions,
@@ -85,7 +92,8 @@ describe("the launch", () => {
       CRABAGENT_ACP_MODE: "ask",
       CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
       CRABAGENT_MCP_CALL_TIMEOUT_SECS: "240",
-      CRABAGENT_SESSIONS_DIR: join(req.runDir, "crabagent-sessions"),
+      CRABAGENT_SESSIONS_DIR: join(req.runDir, "crabagent", "sessions"),
+      CRABAGENT_ALLOWED_ROOTS: req.workdir,
       SANDCRAB_BACKEND: "libkrun",
       OPENCODE_API_KEY: API_KEY,
     });
@@ -129,7 +137,27 @@ describe("the launch", () => {
     await run(req);
     const sessions = join(stateDir, "crabagent", "sessions");
     expect(launched(req).env.CRABAGENT_SESSIONS_DIR).toBe(sessions);
-    expect(existsSync(sessions)).toBe(true);
+    // polvo makes the folder above; crabagent makes `sessions` itself, as the user it runs as
+    // (it exits at start when that folder belongs to another user).
+    expect(existsSync(join(stateDir, "crabagent"))).toBe(true);
+    expect(existsSync(sessions)).toBe(false);
+  });
+
+  it("names the session's folders as the only allowed roots", async () => {
+    const [extra, memoryDir, mirror] = [temp(), temp(), temp()];
+    const req = request({ request: { extraDirs: [extra], memoryDir, mirrorDirs: [mirror, extra] } });
+    await run(req);
+    expect(launched(req).env.CRABAGENT_ALLOWED_ROOTS).toBe([req.workdir, extra, memoryDir, mirror].join(":"));
+    expect(sent(req, "session/new")[0]!.additionalDirectories).toEqual([extra, memoryDir, mirror]);
+    // A path the list cannot carry: the variable is left out, never written wrong.
+    expect(crabagentAllowedRoots({ ...req, extraDirs: ["/srv/a:b"] })).toBeNull();
+    expect(crabagentAllowedRoots({ ...req, extraDirs: ["relative"] })).toBeNull();
+  });
+
+  it("passes the context window only when the settings give one", async () => {
+    const req = request();
+    await run(req, { profile: profileOf({ contextWindow: 400_000 }) });
+    expect(launched(req).env.CRABAGENT_CONTEXT_WINDOW).toBe("400000");
   });
 
   it("an OpenAI-compatible provider gets its base URL, and that host is the model host", async () => {
@@ -337,6 +365,77 @@ describe("tool calls", () => {
     expect(crabagentAppTool(view({ meta: { sandcrab: { toolName: "bash" } } }))).toBeNull();
     // A title is not evidence: only crabagent's own fields are read.
     expect(crabagentAppTool(view({ title: "mcp__polvo__page_publish" }))).toBeNull();
+  });
+});
+
+describe("how a turn ends", () => {
+  const chunk = { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "so far" } } };
+  const stopped = async (meta?: Record<string, unknown>) => {
+    const req = request({ turn: [chunk, { stop: "max_turn_requests", ...(meta ? { meta: { sandcrab: { stop: meta } } } : {}) }] });
+    return last((await run(req)).events);
+  };
+  const failed = async (error: Record<string, unknown>) => {
+    const { events } = await run(request({ turn: [{ error }] }));
+    return events.filter((e) => e.kind === "error");
+  };
+
+  it("crabagent's own limits say which one, not the model's half answer", async () => {
+    expect(await stopped()).toMatchObject({ ok: false, stopReason: "max_turn_requests", text: STOPPED_AT_REQUESTS });
+    expect(await stopped({ kind: "budget_exceeded", limit: "wall_time", message: "the turn ran 600 s" })).toMatchObject({
+      ok: false,
+      text: "crabagent stopped this turn at a limit: the turn ran 600 s",
+    });
+    expect(await stopped({ kind: "loop_detected", message: "8 rounds" })).toMatchObject({
+      text: "crabagent stopped this turn: the model kept repeating the same calls (8 rounds).",
+    });
+    expect(crabagentStopMessage({ stopReason: "refusal" })).toBeNull();
+  });
+
+  it("a conversation that no longer fits is final and says what to do", async () => {
+    expect(await failed({ code: -32603, message: "the conversation does not fit", data: { kind: "context_limit" } })).toEqual([
+      { kind: "error", message: CONTEXT_FULL, fatal: true, retry: false },
+    ]);
+  });
+
+  it("a model failure is read by its class, never by its words", async () => {
+    const model = (cls: string) => failed({ code: -32603, message: "HTTP 402", data: { kind: "model_error", class: cls } });
+    expect(await model("credits")).toEqual([
+      { kind: "error", message: "The model provider says the account is out of credit: HTTP 402", fatal: true, retry: false },
+    ]);
+    expect((await model("model_unavailable"))[0]).toMatchObject({ retry: false });
+    expect((await model("invalid_request"))[0]).toMatchObject({ retry: false });
+    expect((await model("rate_limited"))[0]).toEqual({ kind: "error", message: "The model provider is limiting requests: HTTP 402", fatal: true });
+    // A class with no reading of its own, and a message that only sounds like one: as it is.
+    expect(crabagentClassifyError({ code: -32603, message: "x", data: { kind: "model_error", class: "transient" } })).toBeNull();
+    expect(crabagentClassifyError({ code: -32603, message: "out of credits, context_limit" })).toBeNull();
+  });
+
+  it("a rejected key is the sign-in message", async () => {
+    expect(await failed({ code: -32000, message: "Authentication required", data: { kind: "model_error", class: "auth" } })).toEqual([
+      { kind: "error", message: NOT_SIGNED_IN, fatal: true, retry: false },
+    ]);
+  });
+
+  it("a lost sandbox says so", async () => {
+    expect((await failed({ code: -32603, message: "the sandbox is gone: exited", data: { kind: "sandbox_lost" } }))[0]).toMatchObject({
+      message: "crabagent lost its Sandcrab sandbox: the sandbox is gone: exited",
+    });
+  });
+});
+
+describe("context", () => {
+  it("reports the window, and a compaction crabagent did itself", async () => {
+    const window = (extra: Record<string, unknown> = {}) => ({ update: { sessionUpdate: "usage_update", used: 30_000, size: 128_000, ...extra } });
+    const compaction = { reason: "overflow", messagesBefore: 40, messagesAfter: 6, tokensBefore: 110_000, tokensAfter: 30_000 };
+    const req = request({ turn: [window({ used: 110_000 }), window({ _meta: { sandcrab: { compaction } } }), { stop: "end_turn" }] });
+    const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "context" || e.kind === "compacted")).toEqual([
+      { kind: "context", usedTokens: 110_000, limitTokens: 128_000 },
+      { kind: "compacted", trigger: "auto", preTokens: 110_000 },
+      { kind: "context", usedTokens: 30_000, limitTokens: 128_000 },
+    ]);
+    expect(crabagentCompaction({ _meta: { sandcrab: { compaction: { reason: "manual" } } } })).toEqual({ trigger: "manual" });
+    expect(crabagentCompaction({ _meta: { sandcrab: { runCostUsd: 1 } } })).toBeNull();
   });
 });
 

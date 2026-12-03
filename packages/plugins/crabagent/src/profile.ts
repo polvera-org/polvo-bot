@@ -25,10 +25,12 @@
 //   CRABAGENT_SESSIONS_DIR                                      the session journals (resume)
 //   CRABAGENT_ACP_MODE, CRABAGENT_PERMISSION_TIMEOUT_SECS       ask; how long a request may wait
 //   CRABAGENT_MCP_CALL_TIMEOUT_SECS                             longer than polvo holds a tool call
-import { join } from "node:path";
+//   CRABAGENT_ALLOWED_ROOTS                                     the session's folders, nothing else
+//   CRABAGENT_CONTEXT_WINDOW                                    optional, from the plugin settings
+import { isAbsolute, join } from "node:path";
 
 import { isRecord } from "@polvo/base";
-import { AcpError, type AcpAuth, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
+import { AcpError, type AcpAuth, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, HarnessModel, RunRequest, UpstreamAuth } from "@polvo/kernel";
 
 import { CRABAGENT_PROVIDER_MODELS, type CrabagentProvider } from "./models.js";
@@ -77,10 +79,11 @@ export const CRABAGENT_PERMISSION_TIMEOUT_SECS = 24 * 60 * 60;
 
 /**
  * How long the process may stay after the result before its group is killed: on stdin's end
- * crabagent destroys the session's sandbox. Measured with a Docker container (README, "Checked
- * against"): 1.1 to 1.9 s in one pass, and past 3 s twice in another.
+ * crabagent destroys the session's sandbox, and it is gone at the latest 8 s after (its own
+ * bound, in every state). Half a second more, so a process that keeps its word is never killed.
+ * Measured with a Docker container (README, "Checked against"): 1.1 to 1.9 s.
  */
-export const CRABAGENT_SETTLE_MS = 5000;
+export const CRABAGENT_SETTLE_MS = 8500;
 
 /**
  * How long polvo holds one call of its own tool (an approval the owner has not answered) before
@@ -121,6 +124,11 @@ export interface CrabagentProfileOptions {
    * crabagent looks in `./templates` of the run's workdir, then `<SANDCRAB_HOME>/templates`.
    */
   templatesDir: string | null;
+  /**
+   * `CRABAGENT_CONTEXT_WINDOW`: the model's context window in tokens. Null: crabagent's own
+   * figure (per model family, else 128000).
+   */
+  contextWindow?: number | null;
 }
 
 export function capabilitiesOf(provider: CrabagentProvider): HarnessCapabilities {
@@ -136,7 +144,9 @@ export function capabilitiesOf(provider: CrabagentProvider): HarnessCapabilities
     hardBudget: false,
     toolCallHoldMs: CRABAGENT_TOOL_CALL_HOLD_MS,
     contextUsage: true,
-    compaction: "engine",
+    // crabagent compacts its own conversation (at 80 % of the window, and when a request does
+    // not fit) and says so in a `usage_update`.
+    compaction: "self",
     // crabagent asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
     permissionPrompt: false,
     hostPrompts: true,
@@ -164,16 +174,20 @@ export function modelHostsOf(o: Pick<CrabagentProfileOptions, "provider" | "base
 }
 
 /**
- * The session journals: the space's state folder, kept across runs (a resume reads them), else
- * the run's folder (nothing survives the run). HOME stays the engine's.
+ * The session journals: under the space's state folder, kept across runs (a resume reads them),
+ * else under the run's folder (nothing survives the run). HOME stays the engine's.
+ *
+ * polvo makes the folder above (its own, writable by the run's group) and crabagent makes
+ * `sessions` in it: crabagent exits at start when its sessions folder belongs to another user,
+ * and a folder polvo made belongs to polvo's user, not to the run user the process runs as.
  */
 export function crabagentHomes(req: RunRequest): AcpHomes {
-  const sessions = req.stateDir ? join(req.stateDir, CRABAGENT_HARNESS_ID, "sessions") : join(req.runDir, "crabagent-sessions");
+  const own = join(req.stateDir ?? req.runDir, CRABAGENT_HARNESS_ID);
   return {
-    env: { CRABAGENT_SESSIONS_DIR: sessions },
+    env: { CRABAGENT_SESSIONS_DIR: join(own, "sessions") },
     args: [],
-    make: req.stateDir ? [sessions] : [],
-    perRun: req.stateDir ? [] : [sessions],
+    make: req.stateDir ? [own] : [],
+    perRun: req.stateDir ? [] : [own],
   };
 }
 
@@ -184,6 +198,74 @@ const readOnlyDirs = (req: RunRequest): string[] => [...new Set(req.mirrorDirs ?
 export function crabagentSessionDirs(req: RunRequest): string[] {
   const memory = [req.memoryDir, req.knowledgeDir].filter((d): d is string => typeof d === "string" && d.length > 0);
   return [...memory, ...readOnlyDirs(req)];
+}
+
+/**
+ * `CRABAGENT_ALLOWED_ROOTS`: every folder the session is given, so crabagent itself refuses any
+ * other (`directory_not_allowed`), whatever a later request asks for. Null when a path cannot be
+ * written in a `:`-separated list or is not absolute: then the variable stays unset, and the
+ * session's own list is the bound as before. The profile gives no skills folder.
+ */
+export function crabagentAllowedRoots(req: RunRequest): string | null {
+  const roots = [...new Set([req.workdir, ...(req.extraDirs ?? []), ...crabagentSessionDirs(req)])];
+  return roots.every((r) => isAbsolute(r) && !r.includes(":")) ? roots.join(":") : null;
+}
+
+const sandcrabOf = (value: Record<string, unknown>): Record<string, unknown> =>
+  isRecord(value._meta) && isRecord(value._meta.sandcrab) ? value._meta.sandcrab : {};
+
+/** A compaction crabagent reports in a `usage_update` (`reason`: `auto`, `manual` or `overflow`). */
+export function crabagentCompaction(update: Record<string, unknown>): { trigger: "auto" | "manual"; preTokens?: number } | null {
+  const c = sandcrabOf(update).compaction;
+  if (!isRecord(c)) return null;
+  const pre = typeof c.tokensBefore === "number" && Number.isFinite(c.tokensBefore) && c.tokensBefore >= 0 ? Math.round(c.tokensBefore) : null;
+  return { trigger: c.reason === "manual" ? "manual" : "auto", ...(pre !== null ? { preTokens: pre } : {}) };
+}
+
+export const STOPPED_AT_REQUESTS = "crabagent stopped this turn at its limit of model requests. Say continue to go on.";
+
+/** Why crabagent ended a turn at one of its own limits (`max_turn_requests`), for the owner. */
+export function crabagentStopMessage(answer: Record<string, unknown>): string | null {
+  if (answer.stopReason !== "max_turn_requests") return null;
+  const stop = sandcrabOf(answer).stop;
+  const said = isRecord(stop) && typeof stop.message === "string" ? stop.message.trim() : "";
+  if (!isRecord(stop) || !said) return STOPPED_AT_REQUESTS;
+  return stop.kind === "loop_detected"
+    ? `crabagent stopped this turn: the model kept repeating the same calls (${said}).`
+    : `crabagent stopped this turn at a limit: ${said}`;
+}
+
+export const CONTEXT_FULL =
+  "This conversation no longer fits the model's context window, and compacting it did not help. Start a new chat, or ask for less at once.";
+
+/** crabagent's prompt errors by `data.kind` and, for a model failure, `data.class`. */
+export function crabagentClassifyError(err: { code: number; message: string; data?: unknown }): AcpFailure | null {
+  const data = isRecord(err.data) ? err.data : {};
+  switch (data.kind) {
+    case "context_limit":
+      return { message: CONTEXT_FULL, retry: false };
+    case "sandbox_unavailable":
+      return { message: `crabagent could not start its Sandcrab sandbox: ${err.message}`, retry: true };
+    case "sandbox_lost":
+      return { message: `crabagent lost its Sandcrab sandbox: ${err.message}`, retry: true };
+    case "model_error":
+      break;
+    default:
+      return null;
+  }
+  switch (data.class) {
+    case "credits":
+      return { message: `The model provider says the account is out of credit: ${err.message}`, retry: false };
+    case "model_unavailable":
+      return { message: `The model provider does not serve this model: ${err.message}`, retry: false };
+    case "invalid_request":
+      return { message: `The model provider refused the request: ${err.message}`, retry: false };
+    case "rate_limited":
+      return { message: `The model provider is limiting requests: ${err.message}`, retry: true };
+    default:
+      // `auth` is ACP's "authentication required" (the base's reading); anything else as it is.
+      return null;
+  }
 }
 
 const sandcrabMeta = (call: ToolCallView): Record<string, unknown> => {
@@ -265,6 +347,7 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
   const model = req.model ?? o.models[0]?.id ?? null;
   // Anthropic has crabagent's own default; every other provider needs a model.
   if (!model && o.provider !== "anthropic") throw new AcpError("refused_run", NO_MODEL);
+  const roots = crabagentAllowedRoots(req);
   return {
     argv: [
       bins[CRABAGENT_BIN] ?? CRABAGENT_BIN,
@@ -286,6 +369,8 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
       CRABAGENT_ACP_MODE: CRABAGENT_MODES.read,
       CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
       CRABAGENT_MCP_CALL_TIMEOUT_SECS: String(CRABAGENT_MCP_CALL_TIMEOUT_SECS),
+      ...(roots ? { CRABAGENT_ALLOWED_ROOTS: roots } : {}),
+      ...(o.contextWindow ? { CRABAGENT_CONTEXT_WINDOW: String(o.contextWindow) } : {}),
     },
   };
 }
@@ -325,6 +410,9 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     appTool: crabagentAppTool,
     describe: crabagentDescribe,
     ...(anthropic ? { cost: crabagentCost } : {}),
+    compaction: crabagentCompaction,
+    stopMessage: crabagentStopMessage,
+    classifyError: crabagentClassifyError,
     // crabagent reads AGENTS.md and CLAUDE.md of the session's folders as instructions and
     // nothing that starts a program; nothing is stripped.
     controlFiles: [],
