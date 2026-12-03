@@ -15,7 +15,8 @@ import {
   type HarnessSignIn as SignIn,
   type Plugin,
 } from "../../api";
-import { CopyLine, copyText } from "../../components/CopyLine";
+import { CopyLine, copyText } from "../CopyLine";
+import "./programs.css";
 
 /** The account a CLI signs in with, by plugin: "Log in with your Claude account". */
 const ACCOUNT: Record<string, string> = { claude: "Claude", codex: "ChatGPT", antigravity: "Google" };

@@ -23,7 +23,7 @@ export type HarnessCheck = SetupStatus["harnesses"][number];
 
 /**
  * `?fresh=1` on any app address puts the in-browser mock back to a fresh install, so the first
- * run can be walked through by hand; `&machine=login|none` picks what the harness check finds and
+ * run can be walked through by hand; `&machine=login|none|manual` picks what the harness check finds and
  * `&code=1` makes setup ask for a setup code. `?demo=1` brings the sample data back, signed in.
  * Read once per page load, before the first `GET /me`, then taken out of the address bar. A real
  * API build ignores all of it (`isMockTransport()` is a constant there).
@@ -41,7 +41,7 @@ async function applyReviewSwitches(): Promise<void> {
       method: "POST",
       space: false,
       body: {
-        machine: machine === "login" || machine === "none" ? machine : "ready",
+        machine: machine === "login" || machine === "none" || machine === "manual" ? machine : "ready",
         code: q.get("code") === "1",
       },
     });

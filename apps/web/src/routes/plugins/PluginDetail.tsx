@@ -27,12 +27,12 @@ import {
 } from "../../api";
 import { LeaveGuard } from "../../components/LeaveGuard";
 import { PageScaffold } from "../../components/PageScaffold";
+import { HarnessInstall } from "../../components/programs/HarnessInstall";
+import { HarnessSignIn, useSignInFor } from "../../components/programs/HarnessSignIn";
 import { Section } from "../../components/Section";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { Brought } from "./Brought";
 import { DemoStates } from "./DemoStates";
-import { HarnessInstall } from "./HarnessInstall";
-import { HarnessSignIn, useSignInFor } from "./HarnessSignIn";
 import { SwitchOffDialog } from "./Dialogs";
 import { hasImpact, impactOf, joinNames, markOf, PluginIcon, Rich, type Impact } from "./model";
 import { SchemaForm } from "./SchemaForm";

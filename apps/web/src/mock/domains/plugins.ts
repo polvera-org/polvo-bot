@@ -55,6 +55,15 @@ function runtimeOf(ctx: MockContext, id: string): PluginRuntimeRow {
 }
 
 /**
+ * Sets what the pretend machine is like for one program in one space: first-run setup uses it so
+ * the Connect step after it shows what the review switch asked for (`?fresh=1&machine=…`).
+ */
+export function pretendProgram(ctx: MockContext, pluginId: string, scenario: PluginScenario): void {
+  const rt = runtimeOf(ctx, pluginId);
+  ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { scenario, checkedAt: ctx.now() });
+}
+
+/**
  * The mock plays the workspace container, which installs the harness CLIs itself: the pinned
  * version, a pretend download that takes `INSTALL_MS`, then "installed, not signed in" (or a
  * failure, in the "install_fails" demo state).
@@ -91,6 +100,20 @@ function installDto(ctx: MockContext, id: string): HarnessInstallDto {
   const pin = PINNED[id];
   if (!pin) throw notFound("A CLI to install for that plugin");
   const rt = runtimeOf(ctx, id);
+  // Installed by the owner (a development machine): this server installs nothing itself.
+  if (rt.scenario === "by_hand")
+    return {
+      pluginId: id,
+      name: pin.name,
+      managed: false,
+      pinned: pin.version,
+      installed: null,
+      state: "idle",
+      phase: null,
+      receivedBytes: 0,
+      totalBytes: null,
+      error: null,
+    };
   const base = {
     pluginId: id,
     name: pin.name,
@@ -192,6 +215,8 @@ function signInDto(ctx: MockContext, id: string): HarnessSignInDto {
   if (!kind || !PINNED[id]) throw notFound("A sign-in for that plugin");
   const { slot } = kind;
   let rt = runtimeOf(ctx, id);
+  // As the real API outside the workspace container: no sign-in from the page at all (404).
+  if (rt.scenario === "by_hand") throw notFound("A sign-in for that plugin");
   let s = rt.signIn;
   const since = s ? Date.parse(ctx.now()) - Date.parse(s.at) : 0;
   const move = (next: Partial<NonNullable<PluginRuntimeRow["signIn"]>>, extra = {}) => {
@@ -302,12 +327,16 @@ function programHealth(
       checks: [
         check("installed", "Installed", "problem", "Not found"),
         check("version", "Version", "unknown"),
-        check("signedin", "Signed in", "unknown"),
+        check("signed-in", "Signed in", "unknown"),
       ],
     };
   }
   const withToken = rt.secretsSet.includes(p.tokenKey);
-  const signedIn = withToken || (p.fromPage ? rt.loginKept === true : rt.scenario !== "not_signed_in");
+  const signedIn =
+    withToken ||
+    (p.fromPage
+      ? rt.loginKept === true
+      : rt.scenario !== "not_signed_in" && rt.scenario !== "by_hand");
   if (!signedIn) {
     return {
       status: "unavailable",
@@ -319,7 +348,7 @@ function programHealth(
       checks: [
         check("installed", "Installed", "ok", `At ${configured}`),
         check("version", "Version", "ok", p.version),
-        check("signedin", "Signed in", "problem", "Not signed in"),
+        check("signed-in", "Signed in", "problem", "Not signed in"),
       ],
     };
   }
@@ -331,7 +360,7 @@ function programHealth(
       check("installed", "Installed", "ok", `At ${configured}`),
       check("version", "Version", "ok", p.version),
       check(
-        "signedin",
+        "signed-in",
         "Signed in",
         "ok",
         withToken

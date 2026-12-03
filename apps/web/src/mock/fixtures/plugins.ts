@@ -744,6 +744,8 @@ export type PluginScenario =
   | "ok"
   | "not_installed"
   | "not_signed_in"
+  /** Installed by the owner on a machine where polvo installs and signs in nothing itself. */
+  | "by_hand"
   | "install_fails"
   | "try_fails"
   | "connection_lost"
@@ -791,6 +793,7 @@ export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> 
     { id: "not_installed", label: "Not installed" },
     { id: "install_fails", label: "Not installed, and the install fails" },
     { id: "not_signed_in", label: "Installed, not signed in" },
+    { id: "by_hand", label: "Installed by hand, not signed in (polvo cannot help here)" },
     { id: "try_fails", label: "Working, but Try it fails" },
   ],
   cursor: [
