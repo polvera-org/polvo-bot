@@ -2,7 +2,7 @@
 import type { AutomationGraph } from "@polvo/kernel";
 import { describe, expect, it } from "vitest";
 
-import { earnsCard, planStep, topoOrder, topology, type NodeSnapshot, type NodeStatus } from "../src/index.js";
+import { earnsCard, isGate, planStep, topoOrder, topology, type NodeSnapshot, type NodeStatus } from "../src/index.js";
 import { edge, graph, node } from "./support/graphs.js";
 
 const NOW = new Date("2026-11-09T12:00:00Z");
@@ -265,25 +265,54 @@ describe("planStep on random graphs", () => {
 });
 
 describe("earnsCard: when a run's card goes into the routine's thread", () => {
-  const loop = graph(
-    [node("t", "core.schedule"), node("status", "core.call_tool"), node("go", "core.branch"), node("ask", "core.prompt_agent")],
-    [edge("t", "status"), edge("status", "go"), edge("go:true", "ask")],
-  );
+  /** The space's tools: `work_status` reads, `page_deploy` writes; anything else is unknown. */
+  const EFFECTS: Record<string, "read" | "write"> = { work_status: "read", page_deploy: "write" };
+  const gate = (n: Parameters<typeof isGate>[0]) => isGate(n, (name) => EFFECTS[name] === "read");
+  const withTool = (tool: string) =>
+    graph(
+      [
+        node("t", "core.schedule"),
+        node("status", "core.call_tool", { tool }),
+        node("go", "core.branch"),
+        node("ask", "core.prompt_agent"),
+      ],
+      [edge("t", "status"), edge("status", "go"), edge("go:true", "ask")],
+    );
+  const loop = withTool("work_status");
   const at = (states: Record<string, NodeStatus>) => rowsOf(states);
+  const NOT_NOW = { t: "succeeded", status: "succeeded", go: "succeeded", ask: "skipped" } as const;
 
   it.each<[string, Record<string, NodeStatus>, "succeeded" | "partial" | "failed" | null, boolean]>([
-    ["only the gate has started: wait", { t: "succeeded", status: "running", go: "pending", ask: "pending" }, null, false],
-    ["the branch said no and the run ended: never", { t: "succeeded", status: "succeeded", go: "succeeded", ask: "skipped" }, "succeeded", false],
+    ["only the read tool has started: wait", { t: "succeeded", status: "running", go: "pending", ask: "pending" }, null, false],
+    ["it only read tools and branched to nothing: never", { t: "succeeded", status: "succeeded", go: "succeeded", ask: "skipped" }, "succeeded", false],
     ["a step past the gate started", { t: "succeeded", status: "succeeded", go: "succeeded", ask: "running" }, null, true],
     ["a gate step waits (an approval)", { t: "succeeded", status: "waiting", go: "pending", ask: "pending" }, null, true],
     ["the gate failed", { t: "succeeded", status: "failed", go: "skipped", ask: "skipped" }, "failed", true],
     ["the run ran to its last step", { t: "succeeded", status: "succeeded", go: "succeeded", ask: "succeeded" }, "succeeded", true],
   ])("%s", (_name, states, close, want) => {
-    expect(earnsCard(loop, at(states), close, "t")).toBe(want);
+    expect(earnsCard(loop, at(states), close, "t", gate)).toBe(want);
+  });
+
+  it("a tool that writes is not a gate: written, then a branch to nothing, it earns its card", () => {
+    expect(earnsCard(withTool("page_deploy"), at(NOT_NOW), "succeeded", "t", gate)).toBe(true);
+    expect(earnsCard(withTool("page_deploy"), at({ t: "succeeded", status: "running", go: "pending", ask: "pending" }), null, "t", gate)).toBe(true);
+  });
+
+  it("a tool the space does not know is not a gate: it earns its card", () => {
+    expect(earnsCard(withTool("gone_tool"), at(NOT_NOW), "succeeded", "t", gate)).toBe(true);
+    expect(earnsCard(graph([node("t", "core.manual"), node("x", "core.call_tool", {})], [edge("t", "x")]), rowsOf({ t: "succeeded", x: "running" }), null, "t", gate)).toBe(true);
+  });
+
+  it("isGate: a branch, or a call of a read tool; nothing else", () => {
+    expect(gate(node("b", "core.branch"))).toBe(true);
+    expect(gate(node("r", "core.call_tool", { tool: "work_status" }))).toBe(true);
+    expect(gate(node("w", "core.call_tool", { tool: "page_deploy" }))).toBe(false);
+    expect(gate(node("u", "core.call_tool", { tool: "gone_tool" }))).toBe(false);
+    expect(gate(node("s", "core.send_message"))).toBe(false);
   });
 
   it("a graph with no gate earns it as soon as its first step starts", () => {
     const g = graph([node("t", "core.manual"), node("say", "core.send_message")], [edge("t", "say")]);
-    expect(earnsCard(g, rowsOf({ t: "succeeded", say: "running" }), null, "t")).toBe(true);
+    expect(earnsCard(g, rowsOf({ t: "succeeded", say: "running" }), null, "t", gate)).toBe(true);
   });
 });

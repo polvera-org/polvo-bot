@@ -85,7 +85,7 @@ export {
   MAX_PARALLEL,
   edgeState,
   earnsCard,
-  GATE_TYPES,
+  isGate,
   planStep,
   type EdgeState,
   type NodeSnapshot,

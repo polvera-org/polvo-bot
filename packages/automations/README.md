@@ -210,10 +210,11 @@ pipeline and agent runs record their own spending.
 **The run card.** One message per run in the routine's thread, with the card
 `{ kind: "automation_run", automationId, automationRunId }`, under the key `<runId>:card`. The
 card renders live from `automation.run.changed`. It is posted once the run has done something
-worth a message (`earnsCard` in `runner/plan.ts`): a step other than `core.call_tool` and
-`core.branch` starts, a step waits, the run fails, or it ends with no step skipped. A run that
-only read and branched to nothing (the Work loop's "not now" hour) posts nothing and adds no
-unread; it is still in the routine's run history. A firing that was skipped posts one line of
+worth a message (`earnsCard` in `runner/plan.ts`): a step starts that is not a gate (`isGate`: a
+`core.branch`, or a `core.call_tool` whose tool's effect is `read`; a tool that writes, or one
+the space does not know, is not a gate), a step waits, the run fails, or it ends with no step
+skipped. A run that only read tools and branched to nothing (the Work loop's "not now" hour)
+posts nothing and adds no unread; it is still in the routine's run history. A firing that was skipped posts one line of
 text instead (one line for a whole outage).
 
 **Secrets.** Stored inputs, outputs and errors go through the kernel's `Redact`.

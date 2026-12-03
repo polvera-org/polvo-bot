@@ -6,7 +6,7 @@ import type { AutomationGraph, GraphNode, NodePolicy, NodeType, SpaceRef } from 
 
 import { TemplateError } from "../graph/templates.js";
 import { nodeName, readGraph } from "../graph/validate.js";
-import { earnsCard, planStep, type NodeSnapshot, type RunCloseState } from "./plan.js";
+import { earnsCard, isGate, planStep, type NodeSnapshot, type RunCloseState } from "./plan.js";
 import type { Transition } from "./runner.js";
 import {
   ACTIVE,
@@ -246,6 +246,12 @@ async function closeRun(p: PlanPass, close: RunCloseState): Promise<string[]> {
   return cancelled;
 }
 
+/** `isGate` with the space's tools: a `core.call_tool` is a gate only when its tool reads. */
+function readGate(core: StepCore, space: SpaceRef): (node: GraphNode) => boolean {
+  const lookup = core.lookup(space.id);
+  return (node) => isGate(node, (name) => lookup.tool?.(name)?.value.effect === "read");
+}
+
 /**
  * One plan transaction, with the run row locked (`run`, as the lock read it): decide what to skip and what to start, mark
  * those nodes `running`, or close the run. Null when the run is not active.
@@ -278,7 +284,7 @@ export async function planRun(
   // No card yet: whether the run has earned one, from its nodes as this pass leaves them.
   const card =
     !p.run.cardMessageId &&
-    earnsCard(graph, snapshotOf(await tx.listNodeRuns(p.run.id)), closing, p.trigger?.id ?? null);
+    earnsCard(graph, snapshotOf(await tx.listNodeRuns(p.run.id)), closing, p.trigger?.id ?? null, readGate(core, space));
   return {
     run: p.run,
     card,
