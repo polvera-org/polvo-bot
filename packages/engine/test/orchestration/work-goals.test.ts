@@ -59,6 +59,7 @@ describe("readWorkGoals: the rule", () => {
     ["an empty note", "", { state: "empty", goals: [] }],
     ["a goals line with nothing under it", "- Short-term goals:\n- Preferences: builds per round 4\n", { state: "empty", goals: [] }],
     ["a title with goals in it, and no list", "# Goals and settings\n\nNothing here yet.\n", { state: "empty", goals: [] }],
+    ["a goals header only inside a code block", "```\n## Goals\n1. fake\n```\n", { state: "empty", goals: [] }],
     [
       "front matter that names goals is not the header",
       "---\ngoals: 3\n---\n# Work loop\n- Board: polvera-org/1\n",
@@ -109,6 +110,25 @@ describe("readWorkGoals: the rule", () => {
       "a lone label's list ends at the next bold label",
       "**Goals**\n1. Ship it\n\n**Preferences**\n- builds per round 4\n",
       ["Ship it"],
+    ],
+    [
+      // Vero round 2: a numbered list at the bullet header's own indent goes on.
+      "numbered goals at the margin under a bullet header",
+      "- Short-term goals:\n1. Ship. Done when: #1\n2. Fix. Done when: #2\n- Preferences: x\n",
+      ["Ship. Done when: #1", "Fix. Done when: #2"],
+    ],
+    ["a heading with words after goals", "## Goals for December\n1. Ship. Done when: #1\n", ["Ship. Done when: #1"]],
+    ["a heading with words before goals", "## My sprint goals\n1. Ship. Done when: #1\n", ["Ship. Done when: #1"]],
+    [
+      "a heading whose list is a placeholder gives way to the next goals heading",
+      "## Goals\n1. <goal>. Done when: <e.g. x>\n## Sprint goals\n1. Real. Done when: #3\n",
+      ["Real. Done when: #3"],
+    ],
+    ["text at the margin inside a goal goes on", "## Goals\n1. Ship\nmore text at margin\n2. Fix\n", ["Ship", "Fix"]],
+    [
+      "a goals heading in a code block is an example, not the note's",
+      "```\n## Goals\n1. fake\n```\n- Short-term goals:\n  1. Real\n",
+      ["Real"],
     ],
     [
       "a header with no goals gives way to the next one",
