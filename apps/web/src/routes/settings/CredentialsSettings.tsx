@@ -36,7 +36,7 @@ import {
   type Agent,
   type Credential,
 } from "../../api";
-import { Disclosure } from "../../components/Disclosure";
+import { AdvancedDisclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import "./settings.css";
@@ -516,7 +516,7 @@ function AddKeySheet({
         >
           <AgentChecks agents={agents} chosen={who} onChange={setWho} />
         </FormField>
-        <Disclosure summary="Advanced">
+        <AdvancedDisclosure>
           <div className="stack">
             {k === "other" ? null : (
               <Input
@@ -535,7 +535,7 @@ function AddKeySheet({
               onChange={(v) => setType(v as CredentialType)}
             />
           </div>
-        </Disclosure>
+        </AdvancedDisclosure>
       </FormStack>
     </Sheet>
   );

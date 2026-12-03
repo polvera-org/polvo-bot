@@ -43,6 +43,7 @@ const approvalsField = (help: string): PluginManifest["settings"]["fields"][numb
     { value: "auto", label: "Approve automatically", warn: AUTO_APPROVALS_WARNING },
   ],
   default: "ask",
+  advanced: true,
 });
 
 const billingFields = (help: string, byDefault: "metered" | "subscription"): PluginManifest["settings"]["fields"] => [
@@ -63,6 +64,7 @@ const billingFields = (help: string, byDefault: "metered" | "subscription"): Plu
     label: "Subscription: most turns per run",
     help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
     default: 320,
+    advanced: true,
   },
   {
     key: "subscriptionTimeoutMin",
@@ -70,6 +72,7 @@ const billingFields = (help: string, byDefault: "metered" | "subscription"): Plu
     label: "Subscription: longest run, in minutes",
     help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
     default: 120,
+    advanced: true,
   },
 ];
 
@@ -156,6 +159,7 @@ export const pluginManifests: PluginManifest[] = [
             { value: "acp", label: "ACP" },
           ],
           default: "cli",
+          advanced: true,
         },
         approvalsField(
           "Used with the ACP transport. Ask: you approve each command or change the allow rules do not cover. Auto: an edit run that passes polvo's checks for working without asking (its own run user, the model proxy, the container) is approved by polvo itself and each approval is noted on the run; anything else still asks. The deny rules hold in both.",
@@ -177,6 +181,7 @@ export const pluginManifests: PluginManifest[] = [
           label: "Subscription: most turns per run",
           help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
           default: 320,
+          advanced: true,
         },
         {
           key: "subscriptionTimeoutMin",
@@ -184,6 +189,7 @@ export const pluginManifests: PluginManifest[] = [
           label: "Subscription: longest run, in minutes",
           help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
           default: 120,
+          advanced: true,
         },
       ],
       actions: [
@@ -265,6 +271,7 @@ export const pluginManifests: PluginManifest[] = [
           label: "Subscription: most turns per run",
           help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
           default: 320,
+          advanced: true,
         },
         {
           key: "subscriptionTimeoutMin",
@@ -272,6 +279,7 @@ export const pluginManifests: PluginManifest[] = [
           label: "Subscription: longest run, in minutes",
           help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
           default: 120,
+          advanced: true,
         },
         {
           key: "continueChats",
@@ -279,6 +287,7 @@ export const pluginManifests: PluginManifest[] = [
           label: "Continue chats (experimental)",
           help: "Each message continues the agent's Cursor chat instead of starting a new one. It can be switched on once Check continue has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
           default: false,
+          advanced: true,
         },
         {
           key: "appTools",
@@ -286,6 +295,7 @@ export const pluginManifests: PluginManifest[] = [
           label: "Polvo's tools (experimental)",
           help: "Agents on Cursor can use polvo's tools: hand work to other agents, merge their work, run checks. It can be switched on once Check tools has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
           default: false,
+          advanced: true,
         },
       ],
       actions: [
@@ -343,6 +353,7 @@ export const pluginManifests: PluginManifest[] = [
           kind: "text",
           label: "Codex ACP adapter",
           help: "Path to the adapter's `dist/index.js`. Empty: the one installed from this page.",
+          advanced: true,
         },
         {
           key: "apiKey",
@@ -407,6 +418,7 @@ export const pluginManifests: PluginManifest[] = [
           kind: "text",
           label: "Antigravity CLI",
           help: "Absolute path to `agy`. Empty: the one installed from this page.",
+          advanced: true,
         },
         {
           key: "apiKey",
@@ -711,6 +723,7 @@ export const pluginManifests: PluginManifest[] = [
           label: "Fast model",
           help: "The OpenRouter model id the agent talks with during a call.",
           default: "deepseek/deepseek-v4.1-flash-1017",
+          advanced: true,
         },
         {
           key: "reasoning",
@@ -718,12 +731,14 @@ export const pluginManifests: PluginManifest[] = [
           label: "Let the fast model reason",
           help: "Slower to answer. Off keeps replies within about a second.",
           default: false,
+          advanced: true,
         },
         {
           key: "fallbackModel",
           kind: "text",
           label: "Fallback model",
           help: "Another OpenRouter model id, tried when the fast model fails. Leave empty for none.",
+          advanced: true,
         },
       ],
       actions: [

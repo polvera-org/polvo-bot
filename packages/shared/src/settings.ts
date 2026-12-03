@@ -134,13 +134,26 @@ const orchestrationFields = {
   maxChildren: z.number().int().min(0).max(20),
 };
 
+/**
+ * The orchestration limits a space starts with, written once: the schema below defaults to them,
+ * and Settings counts how many of them the owner changed.
+ */
+export const ORCHESTRATION_DEFAULTS = {
+  maxChildren: 5,
+  mergeMaxLines: 1000,
+  mergeMaxFiles: 25,
+  mergeMaxConflictFiles: 5,
+} as const satisfies Record<keyof typeof orchestrationFields, number>;
+
 export const spaceSettingsSchema = z.object({
   /** IANA name, e.g. `America/Sao_Paulo`. */
   timezone: z.string().min(1).max(64),
-  mergeMaxLines: orchestrationFields.mergeMaxLines.default(1000),
-  mergeMaxFiles: orchestrationFields.mergeMaxFiles.default(25),
-  mergeMaxConflictFiles: orchestrationFields.mergeMaxConflictFiles.default(5),
-  maxChildren: orchestrationFields.maxChildren.default(5),
+  mergeMaxLines: orchestrationFields.mergeMaxLines.default(ORCHESTRATION_DEFAULTS.mergeMaxLines),
+  mergeMaxFiles: orchestrationFields.mergeMaxFiles.default(ORCHESTRATION_DEFAULTS.mergeMaxFiles),
+  mergeMaxConflictFiles: orchestrationFields.mergeMaxConflictFiles.default(
+    ORCHESTRATION_DEFAULTS.mergeMaxConflictFiles,
+  ),
+  maxChildren: orchestrationFields.maxChildren.default(ORCHESTRATION_DEFAULTS.maxChildren),
 });
 type OrchestrationSettings = keyof typeof orchestrationFields;
 /** The orchestration numbers are optional in the type only; the schema fills them in. */

@@ -9,7 +9,7 @@ import {
   useHarnesses,
   useWorkspaces,
 } from "../../../api";
-import { Disclosure } from "../../../components/Disclosure";
+import { AdvancedDisclosure } from "../../../components/Disclosure";
 import { LinkRow } from "../../../components/LinkRow";
 import { WarnLine } from "../../../components/WarnLine";
 import { FolderPicker } from "./FolderPicker";
@@ -60,7 +60,7 @@ export function AdvancedSection({
     n == null ? "Leave empty for no limit." : `Leave empty to use the space's limit ($${n}).`;
 
   return (
-    <Disclosure summary="Advanced" defaultOpen={defaultOpen}>
+    <AdvancedDisclosure defaultOpen={defaultOpen}>
       <div className="agent-editor__advanced">
         <RowGroup
           title="Where it works"
@@ -263,6 +263,6 @@ export function AdvancedSection({
           ) : null}
         </RowGroup>
       </div>
-    </Disclosure>
+    </AdvancedDisclosure>
   );
 }

@@ -38,7 +38,7 @@ import {
   type Agent,
   type Workspace,
 } from "../../api";
-import { Disclosure } from "../../components/Disclosure";
+import { AdvancedDisclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import "./settings.css";
@@ -613,7 +613,7 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
           error={tried && nameMissing ? "Give it a name." : undefined}
           onChange={(e) => setName(e.target.value)}
         />
-        <Disclosure summary="Advanced" defaultOpen={fromGit && !fromGithub}>
+        <AdvancedDisclosure defaultOpen={fromGit && !fromGithub}>
           <div className="stack">
             {fromGithub ? null : (
             <Input
@@ -631,7 +631,7 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
               onChange={(e) => setBranch(e.target.value)}
             />
           </div>
-        </Disclosure>
+        </AdvancedDisclosure>
       </FormStack>
     </Sheet>
   );
