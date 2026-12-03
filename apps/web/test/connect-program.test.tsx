@@ -78,6 +78,13 @@ describe("programs: where a program stands", () => {
     expect(programState(plugin({ enabled: false, config: { approvals: "auto" } })).worksWithoutAsking).toBe(
       false,
     );
+    // Degraded, or no health at all: still on, still approving on its own.
+    const degraded = plugin({ config: { approvals: "auto" } });
+    (degraded.status as { health: unknown }).health = { ...degraded.status.health, status: "degraded" };
+    expect(programState(degraded)).toMatchObject({ status: "problem", worksWithoutAsking: true });
+    const blind = plugin({ config: { approvals: "auto" } });
+    (blind.status as { health: unknown }).health = null;
+    expect(programState(blind)).toMatchObject({ status: "problem", worksWithoutAsking: true });
     const off = { ...plugin({ enabled: false }), id: "cursor" } as Plugin;
     const slack = { ...plugin({}), id: "slack", provides: ["ui"] } as unknown as Plugin;
     expect(programsOf([off, slack, plugin({})]).map((p) => p.plugin.id)).toEqual(["claude", "cursor"]);

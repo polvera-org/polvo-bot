@@ -94,6 +94,8 @@ export function AiSettings() {
                     <StatusPill tone="needs" size="xs">
                       Needs you
                     </StatusPill>
+                    {/* Not ready is not off: it still runs with these approvals once it can. */}
+                    {p.worksWithoutAsking ? <WorksWithoutAsking /> : null}
                   </div>
                   <ConnectProgram pluginId={p.plugin.id} />
                 </div>
@@ -139,15 +141,21 @@ function ReadyRow({ program: p }: { program: ProgramState }) {
           <StatusPill tone="done" size="xs">
             {p.words}
           </StatusPill>
-          {p.worksWithoutAsking ? (
-            // Approvals on "Approve automatically" live under Advanced on the plugin page: named
-            // here in words, so it is never on and out of sight.
-            <span className="set-program__warn">
-              <Icon icon={WarningIcon} size={14} /> Works without asking you first
-            </span>
-          ) : null}
+          {p.worksWithoutAsking ? <WorksWithoutAsking /> : null}
         </span>
       }
     />
+  );
+}
+
+/**
+ * Approvals on "Approve automatically" live under Advanced on the plugin page: named on the
+ * program's row in words, ready or not, so it is never on and out of sight.
+ */
+function WorksWithoutAsking() {
+  return (
+    <span className="set-program__warn">
+      <Icon icon={WarningIcon} size={14} /> Works without asking you first
+    </span>
   );
 }

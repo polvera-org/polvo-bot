@@ -278,6 +278,24 @@ describe("AI connection", () => {
     expect(screen.getByRole("link", { name: /^Use another program/ })).toHaveAttribute("href", "/plugins");
   });
 
+  it("names approving on its own on a program that is on but not ready, outside any disclosure", async () => {
+    await openAfter("/settings/ai", async (server) => {
+      await api(server, "/plugins/claude/demo", {
+        method: "POST",
+        body: JSON.stringify({ scenario: "not_signed_in" }),
+      });
+      await api(server, "/plugins/claude", {
+        method: "PATCH",
+        body: JSON.stringify({ config: { approvals: "auto" } }),
+      });
+    });
+    await screen.findByRole("button", { name: "Log in with your Claude account" });
+    const warn = screen.getByText("Works without asking you first");
+    // On the program's head, not tucked in the connect piece or a closed Advanced.
+    expect(warn.closest(".set-program__head")).not.toBeNull();
+    expect(warn.closest("details, [hidden]")).toBeNull();
+  });
+
   it("shows the connect piece in place for a program that is not ready", async () => {
     await openAfter("/settings/ai", (server) =>
       api(server, "/plugins/claude/demo", { method: "POST", body: JSON.stringify({ scenario: "not_installed" }) }),
