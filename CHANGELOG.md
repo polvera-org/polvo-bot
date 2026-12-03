@@ -7,6 +7,12 @@
   as what it holds. A short chat is as tall as its messages. A chat cleared on another device
   opens at its end, and "Jump to latest" no longer lingers after clearing or sending.
 
+- **Every GitHub item in Review can be settled there.** Any GitHub item waiting on you, besides a
+  question, has a Dismiss button that keeps it off the queue until a new run on the pull request. A
+  stopped loop (a failed run such as "That agent does not exist." too), a fix that failed its
+  checks, used fix rounds and a base conflict also have "Try again" (was "Review again", only for
+  reviews skipped for a limit), which runs the automation whose run stopped when it is still on.
+
 - **A run may last up to 2 hours and 320 turns** (was 30 minutes and 80 turns) before it stops
   with "Stopped: it took too long" or at its turn limit. The idle limit is unchanged: a run with
   nothing happening for 5 minutes still stops. A harness plugin's "Subscription: longest run, in

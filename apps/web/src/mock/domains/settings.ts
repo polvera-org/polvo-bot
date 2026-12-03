@@ -1,4 +1,5 @@
 import {
+  ORCHESTRATION_DEFAULTS,
   spaceSettingsPatch,
   budgetPatch,
   credentialCreateInput,
@@ -77,12 +78,7 @@ type SpaceSettingsRow = { id: string; spaceId: string; timezone: string } & Part
 const SPACE_SETTINGS = "space-settings";
 
 type Limits = Required<Omit<SpaceSettingsDto, "timezone">>;
-const LIMIT_DEFAULTS: Limits = {
-  mergeMaxLines: 1000,
-  mergeMaxFiles: 25,
-  mergeMaxConflictFiles: 5,
-  maxChildren: 5,
-};
+const LIMIT_DEFAULTS: Limits = ORCHESTRATION_DEFAULTS;
 
 /** The space's merge limits and child cap, with their defaults. */
 export function orchestrationLimits(ctx: MockContext): Limits {

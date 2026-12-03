@@ -166,7 +166,7 @@ describe("settings", () => {
   it("checks a number and keeps optional fields marked", async () => {
     const user = userEvent.setup();
     renderApp("/plugins/research", polvera);
-    await user.click(await screen.findByRole("button", { name: "Advanced" }));
+    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
     const field = () =>
       screen.getByLabelText(/Most stories to read each time/, { selector: "input" });
     await screen.findByLabelText(/Most stories to read each time/, { selector: "input" });
@@ -207,6 +207,10 @@ describe("settings", () => {
 });
 
 /** The "Off for now." reason of a locked toggle, found by what its button is called. */
+/** The engineer's settings sit under the page's "Advanced" (settings-simplify §5). */
+const openAdvanced = async (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(await screen.findByRole("button", { name: /^Advanced/ }));
+
 const lockSaying = (button: string): HTMLElement | undefined =>
   screen.queryAllByText(/Off for now\./).find((el) => el.textContent?.includes(`Press ${button}`));
 
@@ -214,6 +218,8 @@ describe("Continue chats", () => {
   it("the switch is off and disabled with the reason until Check continue passes, then it can be saved on", async () => {
     const user = userEvent.setup();
     const { server } = renderApp("/plugins/cursor", polvera);
+    await openAdvanced(user);
+
     const toggle = await screen.findByRole("switch", { name: "Continue chats (experimental)" });
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -248,6 +254,8 @@ describe("Continue chats", () => {
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       const { server, queryClient } = renderApp("/plugins/cursor", polvera);
+      await openAdvanced(user);
+
       const toggle = await screen.findByRole("switch", { name: "Continue chats (experimental)" });
       await user.click(screen.getByRole("button", { name: "Check continue" }));
       await waitFor(() => expect(toggle).toBeEnabled());
@@ -278,6 +286,8 @@ describe("Continue chats", () => {
   it("as the real kernel: a failed check says so, and a stored on is switched off, so a later pass shows off until saved", async () => {
     const user = userEvent.setup();
     const { server } = renderApp("/plugins/cursor", polvera);
+    await openAdvanced(user);
+
     const toggle = await screen.findByRole("switch", { name: "Continue chats (experimental)" });
     await user.click(screen.getByRole("button", { name: "Check continue" }));
     await waitFor(() => expect(toggle).toBeEnabled());
@@ -325,6 +335,8 @@ describe("Polvo's tools", () => {
   it("the switch is off and disabled until Check tools passes; Check continue does not unlock it", async () => {
     const user = userEvent.setup();
     const { server } = renderApp("/plugins/cursor", polvera);
+    await openAdvanced(user);
+
     const toggle = await screen.findByRole("switch", { name: "Polvo's tools (experimental)" });
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -359,6 +371,8 @@ describe("Polvo's tools", () => {
   it("as the real kernel: a failed Check tools says so and switches the stored on off; Continue chats keeps its own state", async () => {
     const user = userEvent.setup();
     const { server } = renderApp("/plugins/cursor", polvera);
+    await openAdvanced(user);
+
     const tools = await screen.findByRole("switch", { name: "Polvo's tools (experimental)" });
     const resume = screen.getByRole("switch", { name: "Continue chats (experimental)" });
     await user.click(screen.getByRole("button", { name: "Check tools" }));
@@ -829,6 +843,8 @@ describe("approvals and transport", () => {
     const user = userEvent.setup();
     renderApp(`/plugins/${id}`, polvera);
     await screen.findByRole("heading", { level: 1, name: new RegExp(name) });
+    await openAdvanced(user);
+
     const approvals = await screen.findByRole("combobox", { name: "Approvals" });
     expect(approvals).toHaveTextContent("Ask me");
     const warning = "Commands run without asking. The sandbox is the only boundary.";
@@ -853,8 +869,10 @@ describe("approvals and transport", () => {
     ["codex", "Codex", "ChatGPT sign-in"],
     ["antigravity", "Antigravity", "Google sign-in"],
   ])("%s: no separate work-without-asking setting; Approvals says what automatic means for the sign-in", async (id, name, signIn) => {
+    const user = userEvent.setup();
     renderApp(`/plugins/${id}`, polvera);
     await screen.findByRole("heading", { level: 1, name: new RegExp(name) });
+    await openAdvanced(user);
     await screen.findByRole("combobox", { name: "Approvals" });
     expect(screen.queryByRole("combobox", { name: "Work without asking on this sign-in" })).toBeNull();
     expect(
@@ -864,6 +882,7 @@ describe("approvals and transport", () => {
 
   it("Antigravity says what Ask means there: commands, changes outside its folder and tool calls, not edits inside it", async () => {
     renderApp("/plugins/antigravity", polvera);
+    await openAdvanced(userEvent.setup());
     expect(
       await screen.findByText(/asks before every command, every file change outside its folder and every tool call, and you answer/),
     ).toBeInTheDocument();
@@ -873,6 +892,8 @@ describe("approvals and transport", () => {
   it("the warning stays after saving automatic approvals, and is there on the next visit", async () => {
     const user = userEvent.setup();
     renderApp("/plugins/codex", polvera);
+    await openAdvanced(user);
+
     await user.click(await screen.findByRole("combobox", { name: "Approvals" }));
     await user.click(await screen.findByRole("option", { name: "Approve automatically" }));
     await user.click(screen.getByRole("button", { name: "Save settings" }));
@@ -884,6 +905,8 @@ describe("approvals and transport", () => {
   it("Claude Code's transport is a choice of two, CLI by default, with what each does", async () => {
     const user = userEvent.setup();
     renderApp("/plugins/claude", polvera);
+    await openAdvanced(user);
+
     const transport = await screen.findByRole("combobox", { name: "Transport" });
     expect(transport).toHaveTextContent("CLI");
     expect(screen.getByText(/How polvo talks to Claude Code/)).toBeInTheDocument();

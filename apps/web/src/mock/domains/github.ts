@@ -18,6 +18,7 @@ import {
   type GithubAnswerResult,
   type GithubAnswerer,
   type GithubConnectionDto,
+  type GithubDismissResult,
   type GithubFixMode,
   type GithubLimitsDto,
   type GithubOverviewDto,
@@ -44,7 +45,12 @@ import {
   type ManagedKind,
 } from "../fixtures/github";
 import { defaultRuntime, type PluginRuntimeRow } from "../fixtures/plugins";
-import { GITHUB_QUEUE_SPACE, githubQueueEntries, githubReviewAgain } from "../fixtures/githubQueue";
+import {
+  GITHUB_QUEUE_SPACE,
+  githubQueueEntries,
+  githubReviewAgain,
+  isDismissableGithubEntry,
+} from "../fixtures/githubQueue";
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { T, type AgentRow, type AutomationRow, type AutomationRunRow } from "../types";
 import { ensurePluginAgents } from "./market";
@@ -61,8 +67,10 @@ import { inSpace } from "./util";
 const STATE = "githubState";
 /** Questions of the review queue answered here (`fixtures/githubQueue.ts`), by id. */
 const ANSWERED = "githubAnswered";
-/** Stopped pull requests of the review queue whose review started again, by the entry's id. */
+/** Entries of the review queue run again ("Try again"), by the entry's id. */
 const REVIEWING = "githubReviewing";
+/** Entries of the review queue dismissed here, by the entry's id. */
+const DISMISSED = "githubDismissed";
 const SOURCES = "automationSources";
 const RUNTIME = "pluginRuntime";
 const BASE = "/plugins/github";
@@ -405,17 +413,23 @@ export function answeredGithubQuestions(ctx: MockContext): Set<string> {
   );
 }
 
-/** The queue's stopped pull requests reviewed again in this space: under way. */
-export function reviewingGithubPulls(ctx: MockContext): Set<string> {
+/** The ids of `table`'s rows in this space. */
+function idsInSpace(ctx: MockContext, table: string): Set<string> {
   const space = ctx.space();
   return new Set(
     ctx.db
-      .table<{ id: string; space: string }>(REVIEWING)
+      .table<{ id: string; space: string }>(table)
       .all()
       .filter((r) => r.space === space)
       .map((r) => r.id),
   );
 }
+
+/** The queue's entries run again in this space: under way. */
+export const reviewingGithubPulls = (ctx: MockContext): Set<string> => idsInSpace(ctx, REVIEWING);
+
+/** The queue's entries dismissed in this space: gone from the queue. */
+export const dismissedGithubRuns = (ctx: MockContext): Set<string> => idsInSpace(ctx, DISMISSED);
 
 /** The mock's stand-in for GitHub refusing the bot's reply: a note that says "offline". */
 const OFFLINE = /offline/i;
@@ -447,8 +461,18 @@ export const routes = [
     return { posted: true, message: null };
   }),
 
-  // "Review again" on a stopped pull request of the review queue (`fixtures/githubQueue.ts`): the
-  // run's ledger row, as the real route answers it. Any other pull request is not open here.
+  // A waiting entry of the review queue dismissed (#153). Idempotent, as the real route; the
+  // question and any id not in the queue are a 404 (a question's id is not a run's).
+  route("POST", `${BASE}/runs/:id/dismiss`, (ctx): GithubDismissResult => {
+    const id = ctx.params.id!;
+    if (ctx.space() !== GITHUB_QUEUE_SPACE || !isDismissableGithubEntry(id)) throw notFound("That run");
+    const table = ctx.db.table<{ id: string; space: string }>(DISMISSED);
+    if (!table.get(id)) table.insert({ id, space: ctx.space() });
+    return { dismissed: true };
+  }),
+
+  // "Try again" on an entry of the review queue that can run again (`fixtures/githubQueue.ts`):
+  // the run's ledger row, as the real route answers it. Any other pull request is not open here.
   route("POST", `${BASE}/repos/:owner/:repo/pulls/:number/run`, (ctx): GithubRunDto[] => {
     const pull = { repo: `${ctx.params.owner}/${ctx.params.repo}`, number: Number(ctx.params.number) };
     const out = ctx.space() === GITHUB_QUEUE_SPACE ? githubReviewAgain(new Date(ctx.now()), pull, () => ctx.uuid()) : null;

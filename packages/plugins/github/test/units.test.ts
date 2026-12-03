@@ -68,6 +68,7 @@ const ghRun = (o: Partial<GhRun> = {}): GhRun => ({
   createdAt: new Date(),
   startedAt: null,
   finishedAt: null,
+  dismissedAt: null,
   ...o,
 });
 

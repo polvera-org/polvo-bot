@@ -128,7 +128,8 @@ function onUpdate(ctx: Ctx, params: Record<string, unknown>): void {
  * For an agent that writes in its folder without asking (`unaskedWrites`): a tool call it reports
  * that names a control file, or changes something in a read run, ends the run (review H2). True
  * when it did. The call's entry is shown and closed as failed before the error (review N3): its
- * start if this update opened it, never the end its own update reported, then every other open one.
+ * start if this update opened it, else its `update` (what it learned, e.g. a path moved onto a
+ * control file), never the end its own update reported, then every other open one.
  */
 function watchCall(ctx: Ctx, update: Record<string, unknown>, events: HarnessEvent[]): boolean {
   if (!ctx.profile.unaskedWrites) return false;

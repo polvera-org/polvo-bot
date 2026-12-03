@@ -9,7 +9,8 @@ import {
   type HarnessInstall as Install,
   type Plugin,
 } from "../../api";
-import { joinNames } from "./model";
+import { joinNames } from "../../routes/plugins/model";
+import "./programs.css";
 
 const MB = 1024 * 1024;
 const mb = (n: number) => Math.round(n / MB);
@@ -34,8 +35,11 @@ function progressOf(s: Install): string {
  * The harness CLI this server installs (the workspace container): whether it is there, an
  * Install or Update button, progress while it runs, and what went wrong. Renders nothing where
  * the owner installs the CLI themselves, so those pages read as before.
+ *
+ * `step`: drawn as one numbered step of `ConnectProgram`, which says the step's words itself, so
+ * a missing CLI is the Install button alone, not a banner around it.
  */
-export function HarnessInstall({ plugin }: { plugin: Plugin }) {
+export function HarnessInstall({ plugin, step = false }: { plugin: Plugin; step?: boolean }) {
   const isHarness = plugin.provides.includes("harness");
   const q = useHarnessInstall(plugin.id, isHarness);
   const install = useInstallHarness();
@@ -101,6 +105,7 @@ export function HarnessInstall({ plugin }: { plugin: Plugin }) {
         Install {s.name}
       </Button>
     );
+    if (step) return <div>{button}</div>;
     // Switched on and missing: this is the one thing the plugin waits on.
     return plugin.state.enabled ? (
       <Banner

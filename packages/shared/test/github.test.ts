@@ -8,6 +8,7 @@ import {
   GITHUB_DEFAULT_CAPS,
   GITHUB_MAX_CAPS,
   githubConnectionSchema,
+  githubDismissResult,
   githubEscalateNodeConfig,
   githubFindingsSchema,
   githubFixBranch,
@@ -445,6 +446,39 @@ describe("a github queue entry to review again", () => {
     expect(queueEntrySchema.parse({ ...plain, actions: ["open"] }).retry).toBeUndefined();
     expect(queueEntrySchema.safeParse({ ...entry, retry: { owner: "acme", repo: "app", number: 0 } }).success).toBe(false);
     expect(queueEntrySchema.safeParse({ ...entry, retry: { owner: "", repo: "app", number: 4 } }).success).toBe(false);
+  });
+});
+
+describe("a github queue entry to dismiss (#153)", () => {
+  const entry = {
+    id: "github:22222222-2222-4222-8222-222222222222",
+    kind: "github",
+    sourceId: "22222222-2222-4222-8222-222222222222",
+    title: "Stopped: Add chat tabs",
+    from: { kind: "automation", threadId: null, agentId: null, label: "Review new PRs · acme/app" },
+    asks: "The loop stopped and waits on you.",
+    details: [],
+    actions: ["retry", "dismiss", "open"],
+    link: "/settings/github",
+    url: "https://github.com/acme/app/pull/4",
+    retry: { owner: "acme", repo: "app", number: 4 },
+    blocking: false,
+    problem: null,
+    since: "2026-11-20T09:00:00.000Z",
+    expiresAt: null,
+    state: "waiting",
+  };
+
+  it("carries dismiss beside retry, and a dismiss-only entry still waits on the owner", () => {
+    expect(queueEntrySchema.parse(entry).actions).toEqual(["retry", "dismiss", "open"]);
+    const { retry: _retry, ...plain } = entry;
+    const parsed = queueEntrySchema.parse({ ...plain, actions: ["dismiss", "open"] });
+    expect(waitsOnOwner(parsed)).toBe(true);
+  });
+
+  it("answers POST /api/plugins/github/runs/:id/dismiss with whether it is dismissed", () => {
+    expect(githubDismissResult.parse({ dismissed: true })).toEqual({ dismissed: true });
+    expect(githubDismissResult.safeParse({}).success).toBe(false);
   });
 });
 

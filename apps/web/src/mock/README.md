@@ -173,16 +173,18 @@ To walk the first run by hand (mock builds only; a real API build ignores all of
 
 | Do this | And you get |
 | --- | --- |
-| Open `http://localhost:4410/?fresh=1` | A fresh install, Claude Code ready, Cursor not installed |
-| `?fresh=1&machine=login` | Claude Code installed but not signed in |
-| `?fresh=1&machine=none` | Nothing installed. _Check again_ plays the owner fixing it: none → needs sign-in → ready |
-| add `&code=1` | Setup asks for a setup code. The mock's code is `polvo-demo` |
+| Open `http://localhost:4410/?fresh=1` | A fresh install, Claude Code ready, Cursor not installed: after the account, `/start` goes straight to _Say hi_ |
+| `?fresh=1&machine=login` | Claude Code installed but not signed in: `/start` shows _Connect_ with _Log in with your Claude account_ and _Paste a key instead_ |
+| `?fresh=1&machine=none` | Nothing installed: _Connect_ starts with _Install Claude Code_ |
+| `?fresh=1&machine=manual` | Claude Code installed by hand, not signed in, on a server that installs and signs in nothing itself: _Connect_ says what to run by hand (the plugin's `by_hand` scenario) |
+| add `&code=1` | Setup asks for a setup code on its first screen. The mock's code is `polvo-demo`; open `/welcome?fresh=1&code=1#code=polvo-demo` to have the installer's link fill it in |
 | Settings → General → **Reset demo data** | A fresh install (default machine) |
 | `?demo=1` | The sample spaces, agents and chats back, signed in |
 
 The switches are read once per page load, before the first `GET /me`, and then removed from the
 address bar (`applyReviewSwitches` in `src/api/auth.ts`). Under them sit `POST /__mock/fresh-install`
-(`{ machine?, code? }`) and `POST /__mock/sample-data`.
+(`{ machine?, code? }`) and `POST /__mock/sample-data`. After the account, the space's Claude Code
+plugin plays the same machine; _Do this later_ on _Connect_ shows _Say hi_ without a program.
 
 `GET /setup?recheck=1` looks for the programs again; `GET /setup` also lists the ready-made agents
 offered as the main agent's team (`starters`, from the bundled catalog's agents) and the main
@@ -262,7 +264,9 @@ POST   /plugins/github/demo          (mock only: { scenario }, see fixtures/gith
 POST   /plugins/github/questions/:id/answer       POST /plugins/github/questions/:id/answer/post
        (the review queue's question; a note with "offline" plays a failed post on GitHub)
 POST   /plugins/github/repos/:owner/:repo/pulls/:number/run
-       (the review queue's "Review again": the size stop starts, the review cap stop is skipped again)
+       (the review queue's "Try again": it starts, but the review cap stop, which is skipped again)
+POST   /plugins/github/runs/:id/dismiss
+       (the review queue's "Dismiss": any GitHub entry but the question; it stays off until run again)
 GET    /market                       POST /market/:id/install
 
 GET    /dictation                    POST /dictation   (a fixed sentence after a short wait; the

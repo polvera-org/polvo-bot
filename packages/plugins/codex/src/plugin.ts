@@ -210,6 +210,7 @@ export function createCodexPlugin(): Plugin {
             kind: "text",
             label: "Codex ACP adapter",
             help: "Path to the adapter's `dist/index.js`. Empty: the one installed from this page.",
+            advanced: true,
           },
           {
             key: CODEX_API_KEY_SLOT,

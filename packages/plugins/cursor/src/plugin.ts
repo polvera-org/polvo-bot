@@ -165,6 +165,7 @@ const CURSOR_MANIFEST: PluginManifest = {
         label: "Cursor CLI binary",
         // No default: an empty setting falls back to POLVO_CURSOR_BIN, then "cursor-agent".
         help: "Path to `cursor-agent`, or its name if it is on the server's PATH. Empty: the server's default.",
+        advanced: true,
       },
       {
         key: API_KEY_SLOT,
@@ -179,6 +180,7 @@ const CURSOR_MANIFEST: PluginManifest = {
         label: "Default model",
         help: `Used when an agent names no model. Empty: Cursor's own pick (${CURSOR_DEFAULT_MODEL}). Agents can name any model your Cursor account offers.`,
         options: CURSOR_MODELS.map((m) => ({ value: m.id, label: m.name })),
+        advanced: true,
       },
       {
         key: "estimateFactor",
@@ -186,6 +188,7 @@ const CURSOR_MANIFEST: PluginManifest = {
         label: "Estimate factor",
         help: "Cursor reports no cost. polvo estimates it from the text a run handles at API list prices, times this number.",
         default: 1,
+        advanced: true,
       },
       ...billingSettingsFields(
         "Pay per use: the estimate counts against your budgets and a run stops at its budget. Subscription: your Cursor plan pays, so runs count $0 here and stop at the turn and time limits below. Paid tools still count.",
@@ -195,6 +198,7 @@ const CURSOR_MANIFEST: PluginManifest = {
         kind: "text",
         label: "Extra allowed commands",
         help: "Commands agents may run without asking, separated by commas, for example `make` or `cargo:build*`.",
+        advanced: true,
       },
       {
         key: CONTINUE_CHATS,
@@ -202,6 +206,7 @@ const CURSOR_MANIFEST: PluginManifest = {
         label: "Continue chats (experimental)",
         help: "Each message continues the agent's Cursor chat instead of starting a new one. It can be switched on once Check continue has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
         default: false,
+        advanced: true,
       },
       {
         key: APP_TOOLS,
@@ -209,6 +214,7 @@ const CURSOR_MANIFEST: PluginManifest = {
         label: "Polvo's tools (experimental)",
         help: "Agents on Cursor can use polvo's tools: hand work to other agents, merge their work, run checks. It can be switched on once Check tools has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
         default: false,
+        advanced: true,
       },
     ],
     actions: [

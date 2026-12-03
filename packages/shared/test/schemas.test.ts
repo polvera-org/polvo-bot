@@ -45,6 +45,7 @@ import {
   type StepKind,
   type ToolDiff,
   type ToolOutput,
+  ORCHESTRATION_DEFAULTS,
 } from "../src/index.js";
 
 const A = "00000000-0000-4000-8000-000000000001";
@@ -448,5 +449,20 @@ describe("the agent's computer: work and egress", () => {
     expect(spaceEgressQuery.parse({ days: "3", refused: "true" })).toEqual({ days: 3, refused: true });
     expect(spaceEgressQuery.safeParse({ days: "31" }).success).toBe(false);
     expect(spaceEgressQuery.safeParse({ days: "0" }).success).toBe(false);
+  });
+});
+
+describe("orchestration defaults, written once (settings-simplify §7.6)", () => {
+  it("are the numbers the space settings default to", () => {
+    expect(ORCHESTRATION_DEFAULTS).toEqual({
+      maxChildren: 5,
+      mergeMaxLines: 1000,
+      mergeMaxFiles: 25,
+      mergeMaxConflictFiles: 5,
+    });
+    expect(spaceSettingsSchema.parse({ timezone: "UTC" })).toEqual({
+      timezone: "UTC",
+      ...ORCHESTRATION_DEFAULTS,
+    });
   });
 });

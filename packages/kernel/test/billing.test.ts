@@ -84,3 +84,15 @@ describe("harness billing settings", () => {
     );
   });
 });
+
+describe("billing fields under Advanced (settings-simplify §5)", () => {
+  it("leave Billing visible and tuck the two subscription limits", () => {
+    const fields = billingSettingsFields("How you pay.");
+    expect(fields.map((f) => [f.key, f.advanced === true])).toEqual([
+      ["billing", false],
+      ["subscriptionMaxTurns", true],
+      ["subscriptionTimeoutMin", true],
+    ]);
+    expect(settingsSchemaSchema.safeParse({ fields }).success).toBe(true);
+  });
+});

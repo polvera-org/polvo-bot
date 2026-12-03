@@ -25,6 +25,7 @@ import {
   type Harness,
   type Plugin,
   type PluginFacts,
+  type SettingsField,
   type SpaceContext,
 } from "@polvo/kernel";
 import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
@@ -126,6 +127,60 @@ export const transportFromSettings = (config: Readonly<Record<string, unknown>>)
 /** What the `approvals` setting means for Claude (design §4.4). */
 const APPROVALS_HELP =
   "Used with the ACP transport. Ask: you approve each command or change the allow rules do not cover. Auto: an edit run that passes polvo's checks for working without asking (its own run user, the model proxy, the container) is approved by polvo itself and each approval is noted on the run; anything else still asks. The deny rules hold in both.";
+
+/**
+ * The settings page. The token and Billing lead; the rest is under "Advanced" (settings-simplify
+ * §5): an empty binary path falls back to the server's, and approvals on automatic is also named
+ * on Settings › AI connection.
+ */
+const CLAUDE_SETTINGS_FIELDS: SettingsField[] = [
+  {
+    key: "binaryPath",
+    kind: "text",
+    label: "Claude Code binary",
+    // No default: an empty setting falls back to POLVO_CLAUDE_BIN, then "claude".
+    help: "Path to `claude`, or its name if it is on the server's PATH. Empty: the server's default.",
+    advanced: true,
+  },
+  {
+    key: TOKEN_SLOT,
+    kind: "secret",
+    label: "Claude Code token",
+    help: "A token from `claude setup-token`, run on any computer with Claude Code, or an Anthropic API key. Signing in with your Claude account on this page fills it for you where the page offers that. In development the account you are signed in with is used when this is empty.",
+    credentialType: "token",
+  },
+  {
+    key: "extraAllowedTools",
+    kind: "text",
+    label: "Extra allowed commands",
+    help: "Claude Code permission rules agents may use without asking, separated by commas, for example `Bash(make:*)`.",
+    advanced: true,
+  },
+  {
+    key: "permissionTool",
+    kind: "toggle",
+    label: "Ask polvo about other commands",
+    help: "Instead of refusing a command that is not allowed, Claude Code asks polvo's `permission` tool. Always on in development.",
+    default: false,
+    advanced: true,
+  },
+  {
+    key: "transport",
+    kind: "select",
+    label: "Transport",
+    help: "How polvo talks to Claude Code. CLI: one `claude -p` per run, as before. ACP: the pinned Claude Code ACP adapter driving the same CLI, with every permission request answered by polvo (cards in Ask, see Approvals). Untrusted and fork runs always use the CLI.",
+    options: [
+      { value: "cli", label: "CLI" },
+      { value: "acp", label: "ACP" },
+    ],
+    default: "cli",
+    advanced: true,
+  },
+  approvalsSettingsField(APPROVALS_HELP),
+  ...billingSettingsFields(
+    "Pay per use: the cost Claude Code reports counts against your budgets and a run stops at its budget. Subscription: your Claude plan pays (a `claude setup-token` token, or your own sign-in in development), so runs count $0 here and stop at the turn and time limits below. Paid tools still count. An Anthropic API key is always pay per use.",
+  ),
+];
 
 const splitRules = (v: unknown): string[] =>
   typeof v === "string"
@@ -256,50 +311,7 @@ export function createClaudePlugin(): Plugin {
       provides: ["harness", "ui"],
       defaultEnabled: true,
       settings: {
-        fields: [
-          {
-            key: "binaryPath",
-            kind: "text",
-            label: "Claude Code binary",
-            // No default: an empty setting falls back to POLVO_CLAUDE_BIN, then "claude".
-            help: "Path to `claude`, or its name if it is on the server's PATH. Empty: the server's default.",
-          },
-          {
-            key: TOKEN_SLOT,
-            kind: "secret",
-            label: "Claude Code token",
-            help: "A token from `claude setup-token`, run on any computer with Claude Code, or an Anthropic API key. Signing in with your Claude account on this page fills it for you where the page offers that. In development the account you are signed in with is used when this is empty.",
-            credentialType: "token",
-          },
-          {
-            key: "extraAllowedTools",
-            kind: "text",
-            label: "Extra allowed commands",
-            help: "Claude Code permission rules agents may use without asking, separated by commas, for example `Bash(make:*)`.",
-          },
-          {
-            key: "permissionTool",
-            kind: "toggle",
-            label: "Ask polvo about other commands",
-            help: "Instead of refusing a command that is not allowed, Claude Code asks polvo's `permission` tool. Always on in development.",
-            default: false,
-          },
-          {
-            key: "transport",
-            kind: "select",
-            label: "Transport",
-            help: "How polvo talks to Claude Code. CLI: one `claude -p` per run, as before. ACP: the pinned Claude Code ACP adapter driving the same CLI, with every permission request answered by polvo (cards in Ask, see Approvals). Untrusted and fork runs always use the CLI.",
-            options: [
-              { value: "cli", label: "CLI" },
-              { value: "acp", label: "ACP" },
-            ],
-            default: "cli",
-          },
-          approvalsSettingsField(APPROVALS_HELP),
-          ...billingSettingsFields(
-            "Pay per use: the cost Claude Code reports counts against your budgets and a run stops at its budget. Subscription: your Claude plan pays (a `claude setup-token` token, or your own sign-in in development), so runs count $0 here and stop at the turn and time limits below. Paid tools still count. An Anthropic API key is always pay per use.",
-          ),
-        ],
+        fields: CLAUDE_SETTINGS_FIELDS,
         actions: [{ id: "testPrompt", label: "Send a test prompt" }],
       },
     },

@@ -149,6 +149,7 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
             label: "Fast model",
             help: "The OpenRouter model id the agent talks with during a call.",
             default: DEFAULT_MODEL,
+            advanced: true,
           },
           {
             key: "reasoning",
@@ -156,12 +157,14 @@ export function createElevenLabsPlugin(o: ElevenLabsPluginOptions = {}): Plugin 
             label: "Let the fast model reason",
             help: "Slower to answer. Off keeps replies within about a second.",
             default: false,
+            advanced: true,
           },
           {
             key: "fallbackModel",
             kind: "text",
             label: "Fallback model",
             help: "Another OpenRouter model id, tried when the fast model fails. Leave empty for none.",
+            advanced: true,
           },
         ],
         actions: [

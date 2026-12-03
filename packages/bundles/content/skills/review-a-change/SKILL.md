@@ -1,6 +1,6 @@
 ---
 key: core/review-a-change
-version: 3
+version: 4
 name: Review a change
 summary: Checks a change and says plainly what is wrong and what is fine.
 pitch: A careful second pair of eyes on code or text changes that runs what it can, with findings ranked by how much they matter.
@@ -27,7 +27,7 @@ Use the diff (`/diff` in the thread, or `git diff` against the base branch). Rea
 2. **Is it correct?** Edge cases, empty input, errors, things that can fail halfway, two runs at once, a retry that repeats a side effect, drift from the design.
 3. **Is it safe?** Go through `references/security.md` for any change that touches input, files, commands, sign-in, secrets, prompts or anything sent outside. A safety problem is always blocking.
 4. **Are the gates intact?** When tests, checks, timeouts or lint and type settings changed, go through `references/weakened-gates.md`. A test, assertion or check the change removed, skipped or loosened is blocking, and so is a widened timeout.
-5. **Is it tested?** Run the tests, the type check and the linter yourself and say what you ran and what it printed. Reading code is not the same as seeing it work. When the change has something you can run, use it; the "Test it live" skill says how.
+5. **Is it tested?** Take the test evidence from the builder's last run of the project's checks (type check, lint, tests): read that run's own output, not the builder's summary of it, and confirm it ran on the commit you are reviewing. Run the checks yourself only when there is no such run, it ran on another commit, you suspect a weakened gate, or you need to prove a specific finding. Say which run you read or what you ran, and what it printed. Reading code is not the same as seeing it work. When the change has something you can run, use it; the "Test it live" skill says how.
 6. **Will the next person understand it?** Only mention this when it will really cause trouble.
 
 For changes to sign-in, payments, keys, encryption or migrations that delete data, say that a second, independent review is worth it.
@@ -39,7 +39,7 @@ Start with one line: **Approved**, or **Changes needed**. Approve only with no b
 - **Blocking**: must be fixed. Each one: the file and line, the problem, the fix.
 - **Should fix**: worth doing now, not a blocker.
 - **Nice to have**: one line each, at most three.
-- **What I checked**: the commands you ran and what you saw.
+- **What I checked**: the run you read (and its commit) or the commands you ran, and what you saw.
 - **Not checked**: what you could not run or reach, so nobody assumes it passed.
 
 When the review you were given states its own labels and output format, use those instead of the sections above.
@@ -48,7 +48,7 @@ Be specific and fair. Praise only what is actually good, in one line. Do not pad
 
 ## 5. When the fix comes back
 
-Check each earlier finding again: fixed, or still open, with the evidence. When the same finding comes back unfixed a second time, stop sending it back: say so plainly, and say whether it looks like a design problem (for whoever designed it) or a trade-off (for the owner).
+Expect every finding fixed in one batch, with one new run of the checks after the fixes; read it the same way as in step 3. Check each earlier finding again: fixed, or still open, with the evidence. When the same finding comes back unfixed a second time, stop sending it back: say so plainly, and say whether it looks like a design problem (for whoever designed it) or a trade-off (for the owner).
 
 ## When unsure
 

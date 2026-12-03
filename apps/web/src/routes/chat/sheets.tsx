@@ -16,6 +16,7 @@ import {
   useToast,
 } from "@polvo/ui";
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router";
 
 import {
   ApiError,
@@ -552,7 +553,11 @@ export function ModelSheet({
         <SkeletonList label="Loading" rows={3} />
       ) : (harnesses.data ?? []).length === 0 ? (
         <p className="sheet-note">
-          No program is switched on in this space. Switch one on under Plugins.
+          No program is switched on in this space.{" "}
+          <Link to="/settings/ai" onClick={onClose}>
+            Connect one in Settings, AI connection
+          </Link>
+          .
         </p>
       ) : (
         (harnesses.data ?? []).map((h) => (

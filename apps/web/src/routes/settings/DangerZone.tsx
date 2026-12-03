@@ -221,42 +221,46 @@ export function DeleteDialog({
   );
 }
 
-/** Settings › About: delete this space, or the whole account. Both go through `DeleteDialog`. */
-export function DangerZone() {
+/**
+ * One hard delete, as the last row of its page under "Cannot be undone": "Delete this space…" on
+ * Settings › Advanced, "Delete account…" on Settings › Your account. Both open `DeleteDialog`,
+ * unchanged: the phrase and the password, checked again by the server.
+ */
+export function DeleteRow({ kind }: { kind: Kind }) {
   const { space, spaces } = useActiveSpace();
-  const [open, setOpen] = useState<Kind | null>(null);
+  const [open, setOpen] = useState(false);
   if (!space) return null;
   return (
     <>
       <RowGroup
-        title="Danger zone"
+        title="Cannot be undone"
         note="Deleting is permanent and happens at once. There is no undo, no trash and no copy kept."
       >
-        <NavRow
-          icon={<Icon icon={TrashIcon} />}
-          tone="danger"
-          label="Delete this space"
-          description={`Hard deletes ${space.name}: its chats, agents, automations, pages, files and keys.`}
-          onClick={() => setOpen("space")}
-        />
-        <NavRow
-          icon={<Icon icon={UserMinusIcon} />}
-          tone="danger"
-          label="Delete account"
-          description="Hard deletes your account and every space, with everything in them."
-          onClick={() => setOpen("account")}
-        />
+        {kind === "space" ? (
+          <NavRow
+            icon={<Icon icon={TrashIcon} />}
+            tone="danger"
+            label="Delete this space…"
+            description={`Hard deletes ${space.name}: its chats, agents, automations, pages, files and keys.`}
+            onClick={() => setOpen(true)}
+          />
+        ) : (
+          <NavRow
+            icon={<Icon icon={UserMinusIcon} />}
+            tone="danger"
+            label="Delete account…"
+            description="Hard deletes your account and every space, with everything in them."
+            onClick={() => setOpen(true)}
+          />
+        )}
       </RowGroup>
-      {(["space", "account"] as const).map((kind) => (
-        <DeleteDialog
-          key={kind}
-          kind={kind}
-          open={open === kind}
-          onClose={() => setOpen(null)}
-          space={space}
-          spaceCount={spaces.length}
-        />
-      ))}
+      <DeleteDialog
+        kind={kind}
+        open={open}
+        onClose={() => setOpen(false)}
+        space={space}
+        spaceCount={spaces.length}
+      />
     </>
   );
 }

@@ -2,7 +2,13 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { SETTINGS_GROUPS } from "../src/layout/destinations";
+import { matchesQuery } from "../src/layout/JumpSheet";
+import {
+  ACCOUNT_DESTINATION,
+  ADVANCED_GROUP,
+  ALL_DESTINATIONS,
+  SETTINGS_GROUPS,
+} from "../src/layout/destinations";
 import { isRoot, placeOf, subjectOf } from "../src/layout/places";
 import { readViewport } from "../src/lib/viewport";
 import { setActiveSpaceId } from "../src/state/activeSpace";
@@ -311,14 +317,47 @@ describe("shell: Settings leads to everything tucked away", () => {
     await within(stage).findByRole("heading", { level: 1, name: "Settings" });
     for (const group of SETTINGS_GROUPS) {
       const region = within(stage).getByRole("region", { name: group.title });
-      expect(
-        within(region)
-          .getAllByRole("link")
-          .map((l) => l.getAttribute("href")),
-      ).toEqual(group.items.map((d) => d.to));
+      // GitHub is on in the demo space: its screen closes Connections.
+      const extra = group.title === "Connections" ? ["/settings/github"] : [];
+      await waitFor(() =>
+        expect(
+          within(region)
+            .getAllByRole("link")
+            .map((l) => l.getAttribute("href")),
+        ).toEqual([...group.items.map((d) => d.to), ...extra]),
+      );
       for (const d of group.items) expect(within(region).getByText(d.gloss)).toBeInTheDocument();
     }
-    expect(within(stage).getByRole("region", { name: "Space" })).toHaveTextContent("polvera");
+    expect(SETTINGS_GROUPS.map((g) => g.title)).toEqual(["Basics", "Your team", "Connections", "More"]);
+    // The owner on top, and (the demo has three spaces) the current space under them.
+    const you = within(stage).getByRole("region", { name: "You" });
+    expect(within(you).getAllByRole("link")[0]).toHaveAttribute("href", "/settings/account");
+    expect(you).toHaveTextContent("polvera");
+    // No row on the home needs an engineer: those wait behind Advanced.
+    for (const d of ADVANCED_GROUP.items)
+      expect(within(stage).queryByRole("link", { name: new RegExp(`^${d.label}`) })).toBeNull();
+  });
+
+  it("gives every destination a scope, and one address each", () => {
+    for (const d of ALL_DESTINATIONS) expect(["me", "space", "server"]).toContain(d.scope);
+    const to = ALL_DESTINATIONS.map((d) => d.to);
+    expect(new Set(to).size).toBe(to.length);
+    expect(ACCOUNT_DESTINATION.scope).toBe("me");
+  });
+
+  it.each([
+    ["budget", "/settings/budgets"],
+    ["security", "/settings/security"],
+    ["leads and merging", "/settings/leads"],
+    ["merging", "/settings/leads"],
+    ["programs", "/settings/ai"],
+    ["sign out", "/settings/account"],
+    ["spaces", "/settings/spaces"],
+  ])("the old word %s still finds its page", (word, to) => {
+    const found = ALL_DESTINATIONS.filter((d) =>
+      matchesQuery(`${d.label} ${d.gloss} ${d.keywords ?? ""}`.toLowerCase(), word),
+    ).map((d) => d.to);
+    expect(found).toContain(to);
   });
 
   it.each(SETTINGS_GROUPS.flatMap((g) => g.items).map((d) => [d.label, d.to] as const))(
@@ -424,10 +463,21 @@ describe("shell: jump sheet", () => {
     await user.type(box, "spend");
     const links = within(sheet).getAllByRole("link");
     expect(links).toHaveLength(1);
-    expect(links[0]).toHaveTextContent("Budget");
+    expect(links[0]).toHaveTextContent("Spending");
     await user.keyboard("{Enter}");
     expect(path(router)).toBe("/settings/budgets");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Jump to" })).toBeNull());
+  });
+
+  it("finds a page behind Advanced by its name", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/", polvera);
+    await h1();
+    await user.keyboard("{Control>}k{/Control}");
+    const sheet = await screen.findByRole("dialog", { name: "Jump to" });
+    await user.type(within(sheet).getByRole("textbox"), "helpers");
+    await user.click(within(sheet).getByRole("link", { name: /^Helpers and merging/ }));
+    expect(path(router)).toBe("/settings/leads");
   });
 
   it("opens from the search button; arrows move through results; nothing found says so", async () => {
@@ -451,10 +501,10 @@ describe("shell: jump sheet", () => {
 });
 
 describe("shell: signing out and first run", () => {
-  it("signs out from Settings › About, then back in", async () => {
+  it("signs out from Settings › Your account, then back in", async () => {
     const user = userEvent.setup();
-    const { router } = renderApp("/settings/about", polvera);
-    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    const { router } = renderApp("/settings/account", polvera);
+    await user.click(await screen.findByRole("button", { name: /^Sign out/ }));
     await waitFor(() => expect(path(router)).toBe("/sign-in"), { timeout: 3000 });
     expect(await h1()).toHaveTextContent("Welcome back");
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
@@ -472,28 +522,28 @@ describe("shell: signing out and first run", () => {
     await server.fetch("/api/__mock/fresh-install", { method: "POST" });
     const { router } = mountApp("/automations");
     await waitFor(() => expect(path(router)).toBe("/welcome"), { timeout: 3000 });
-    expect(await h1()).toHaveTextContent("Let's set up your main agent.");
+    expect(await h1()).toHaveTextContent("Hi, I'm Polvo! First, who are you?");
 
     // The whole first run lives in test/onboarding.test.tsx; here, the shortest way through.
-    await user.click(screen.getByRole("button", { name: "Let's start" }));
     await user.type(await screen.findByLabelText("Your name"), "Sam Rivera");
     await user.type(screen.getByLabelText("Email"), "sam@example.com");
     await user.type(screen.getByLabelText("Password"), "correct horse");
     await user.click(screen.getByRole("button", { name: "Continue" }));
     // The main agent as suggested, and nobody on its team.
-    await user.click(await screen.findByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: /starts with a team of/ }));
     for (const box of await screen.findAllByRole("checkbox")) await user.click(box);
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.type(await screen.findByLabelText("Space name"), "Side project");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
     await user.click(await screen.findByRole("button", { name: "Continue" }));
+    // Signed in now, outside the app's frame: say hi, or not.
+    await waitFor(() => expect(path(router)).toBe("/start"), { timeout: 3000 });
+    expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
     await user.click(await screen.findByRole("button", { name: "Open the chat without sending" }));
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
     // One chat: the main agent's.
     const chats = await screen.findByRole("complementary", { name: "Chats" });
     expect(await within(chats).findByText("Ori")).toBeInTheDocument();
     expect(within(chats).queryByText("Pixel")).toBeNull();
-    expect(screen.getByRole("button", { name: /Space: Side project/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Space: Sam's space/ })).toBeInTheDocument();
   });
 
   it("a signed-in owner never sees the auth screens", async () => {

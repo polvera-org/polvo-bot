@@ -3,6 +3,7 @@ import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGl
 import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import type { GithubLimitsDto, GithubRepoPatch } from "@polvo/shared";
 import {
   AgentAvatar,
@@ -30,13 +31,16 @@ import {
   type GithubRepo,
   type GithubRun,
 } from "../../api/github";
-import { Disclosure } from "../../components/Disclosure";
+import { AdvancedDisclosure } from "../../components/Disclosure";
 import { QueryView } from "../../components/QueryView";
 import { ChecksMode, FixMode, FixSettings, ForRepo, LandFixes } from "./GithubFixSettings";
 import {
+  SAME_REPO_LINE,
   SEARCH_FROM,
   checkLimit,
   fixModesBlocked,
+  landsOnAnyPr,
+  repoAdvancedChanged,
   showsFixSettings,
   filterRepos,
   lastActivity,
@@ -159,6 +163,7 @@ function RepoRow({
 
   const blocked = fixModesBlocked(repo, connection);
   const busy = update.isPending;
+  const issues = pluginIssues(update.error);
 
   return (
     <div className="gh-repo" role="group" aria-label={repo.fullName}>
@@ -184,6 +189,12 @@ function RepoRow({
           {usage && on ? (
             <span className={`set-row__line ${usage.full ? "set-row__line--warn" : ""}`}>
               {usage.text}
+            </span>
+          ) : null}
+          {!custom && landsOnAnyPr(s) ? (
+            // Set under Advanced, but never on and out of sight: it commits onto the owner's PRs.
+            <span className="set-row__line set-row__line--risk">
+              <Icon icon={WarningIcon} size={14} /> {SAME_REPO_LINE}
             </span>
           ) : null}
         </div>
@@ -227,40 +238,50 @@ function RepoRow({
               onCheckedChange={(v) => change({ autoReview: v })}
             />
             <FixMode repo={repo} blocked={blocked} busy={busy} onChange={(fixMode) => change({ fixMode })} />
-            {s.fixMode === "all" ? (
-              <>
-                <LandFixes repo={repo} busy={busy} onChange={(landFixes) => change({ landFixes })} />
-                <ChecksMode repo={repo} busy={busy} onChange={(checksMode) => change({ checksMode })} />
-              </>
-            ) : null}
             {s.autoReview ? (
-              <>
-                <div className="gh-repo__field">
-                  <Select
-                    label={<ForRepo name="Runs on" repo={repo.fullName} />}
-                    hint={
-                      programs.currentOk || !harnesses.data
-                        ? "The program the Reviewer thinks with."
-                        : "This program is switched off here, or cannot review code from GitHub. Pick another, or switch it on in Plugins."
-                    }
-                    options={programs.options}
-                    value={s.harness}
-                    disabled={busy}
-                    onChange={(v) => (v !== s.harness ? change({ harness: v }) : undefined)}
-                  />
+              <div className="gh-repo__field">
+                <Select
+                  label={<ForRepo name="Runs on" repo={repo.fullName} />}
+                  hint={
+                    programs.currentOk || !harnesses.data
+                      ? "The program the Reviewer thinks with."
+                      : "This program is switched off here, or cannot review code from GitHub. Pick another, or switch it on in Plugins."
+                  }
+                  options={programs.options}
+                  value={s.harness}
+                  disabled={busy}
+                  onChange={(v) => (v !== s.harness ? change({ harness: v }) : undefined)}
+                />
+              </div>
+            ) : null}
+            {s.fixMode === "all" || s.autoReview ? (
+              // One per repo: where fixes land, the checks, who may answer, the daily limits, with
+              // what differs from the defaults counted (`repoAdvancedChanged`). Never
+              // re-keyed: the forms inside keep what the owner typed when the server refuses it
+              // (which only follows a Save from inside, so it is open already).
+              <AdvancedDisclosure changed={repoAdvancedChanged(s)}>
+                <div className="gh-repo__advanced">
+                  {s.fixMode === "all" ? (
+                    <>
+                      <LandFixes repo={repo} busy={busy} onChange={(landFixes) => change({ landFixes })} />
+                      <ChecksMode repo={repo} busy={busy} onChange={(checksMode) => change({ checksMode })} />
+                    </>
+                  ) : null}
+                  {s.autoReview && showsFixSettings(s, blocked) ? (
+                    <FixSettings
+                      // Saved values or a new mode start the fields again from what is stored.
+                      key={`${s.fixMode}|${s.checks.join("\n")}|${s.answerers.map((a) => a.id).join(",")}`}
+                      repo={repo}
+                      busy={busy}
+                      error={issues}
+                      onSave={(p) => change(p, "Saved")}
+                    />
+                  ) : null}
+                  {s.autoReview ? (
+                    <Limits repo={repo} busy={busy} onSave={(p) => change(p, "Limits saved")} />
+                  ) : null}
                 </div>
-                {showsFixSettings(s, blocked) ? (
-                  <FixSettings
-                    // Saved values or a new mode start the fields again from what is stored.
-                    key={`${s.fixMode}|${s.checks.join("\n")}|${s.answerers.map((a) => a.id).join(",")}`}
-                    repo={repo}
-                    busy={busy}
-                    error={pluginIssues(update.error)}
-                    onSave={(p) => change(p, "Saved")}
-                  />
-                ) : null}
-                <Limits repo={repo} busy={busy} onSave={(p) => change(p, "Limits saved")} />
-              </>
+              </AdvancedDisclosure>
             ) : null}
           </>
         )}
@@ -282,7 +303,7 @@ function RepoRow({
   );
 }
 
-/** The daily limits, tucked under a disclosure: most people never change them. */
+/** The daily limits, under the repo's Advanced: most people never change them. */
 function Limits({
   repo,
   busy,
@@ -306,34 +327,37 @@ function Limits({
   };
 
   return (
-    <Disclosure summary={`Daily limits: ${s.reviewsPerDay} reviews, ${s.fixesPerDay} fixes`}>
-      <form className="gh-limits" onSubmit={submit} noValidate>
-        <Input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          label="Reviews a day"
-          value={reviews}
-          error={"error" in r ? r.error : undefined}
-          onChange={(e) => setReviews(e.target.value)}
-        />
-        <Input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          label="Fixes a day"
-          hint={s.fixMode !== "off" ? undefined : "Used once fixes are on."}
-          value={fixes}
-          error={"error" in f ? f.error : undefined}
-          onChange={(e) => setFixes(e.target.value)}
-        />
-        <div className="set-actions">
-          <Button type="submit" size="sm" variant="primary" disabled={!changed} loading={busy}>
-            Save limits
-          </Button>
-        </div>
-      </form>
-    </Disclosure>
+    <form
+      className="gh-limits"
+      onSubmit={submit}
+      noValidate
+      aria-label={`Daily limits for ${repo.fullName}`}
+    >
+      <Input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        label="Reviews a day"
+        value={reviews}
+        error={"error" in r ? r.error : undefined}
+        onChange={(e) => setReviews(e.target.value)}
+      />
+      <Input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        label="Fixes a day"
+        hint={s.fixMode !== "off" ? undefined : "Used once fixes are on."}
+        value={fixes}
+        error={"error" in f ? f.error : undefined}
+        onChange={(e) => setFixes(e.target.value)}
+      />
+      <div className="set-actions">
+        <Button type="submit" size="sm" variant="primary" disabled={!changed} loading={busy}>
+          Save limits
+        </Button>
+      </div>
+    </form>
   );
 }
 

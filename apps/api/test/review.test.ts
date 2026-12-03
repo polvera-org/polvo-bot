@@ -173,7 +173,8 @@ describe.skipIf(!reachable)("review routes", () => {
       const listed = reviewListSchema.parse((await call("GET", "/api/review")).json());
       expect(listed.entries.map((e) => [e.kind, e.title, e.actions, e.url])).toEqual([
         ["github", "Question for you: Add chat tabs", ["answer", "open"], `${pr}#discussion_r9`],
-        ["github", "Ready to merge: Add chat tabs", ["open"], pr],
+        // Dismissed in the app (#153), merged on GitHub.
+        ["github", "Ready to merge: Add chat tabs", ["dismiss", "open"], pr],
       ]);
       // The ready entry's checks on the wire: CI passed, and the check runs were not read.
       expect(listed.entries[1]!.details).toContainEqual({

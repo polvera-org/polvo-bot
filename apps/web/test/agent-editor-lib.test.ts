@@ -12,6 +12,7 @@ import {
   toPatch,
   validate,
 } from "../src/routes/agents/editor/form";
+import { draftKey, readDraft } from "../src/routes/agents/editor/draftStore";
 import {
   BLOCK_START,
   ensureTraits,
@@ -165,5 +166,30 @@ describe("work without asking", () => {
     expect(toCreateInput({ ...base, autonomy: false }).autonomy).toBe(false);
     expect(toPatch(base, { ...base, name: "x" })).not.toHaveProperty("autonomy");
     expect(toPatch(base, { ...base, autonomy: false })).toEqual({ autonomy: false });
+  });
+});
+
+describe("an agent's spending limit, said per month (settings-simplify §5)", () => {
+  it("is shown per month and stored per week", () => {
+    const base = { ...blankForm(), name: "Scout", job: "Finds things", monthlyLimit: "" };
+    expect(toCreateInput({ ...base, monthlyLimit: "100" }).weeklyLimitUsd).toBe(23.08);
+    expect(toCreateInput(base).weeklyLimitUsd).toBeNull();
+  });
+
+  it("an untouched limit is never sent again, so a stored weekly value is not rounded", () => {
+    const before = { ...blankForm(), name: "Scout", job: "Finds things", monthlyLimit: "60.01" };
+    expect(toPatch(before, { ...before, job: "Finds more things" })).not.toHaveProperty(
+      "weeklyLimitUsd",
+    );
+    expect(toPatch(before, { ...before, monthlyLimit: "80" })).toMatchObject({ weeklyLimitUsd: 18.46 });
+  });
+
+  it("a draft saved per week comes back per month", () => {
+    const key = draftKey("space", "agent");
+    window.localStorage.setItem(key, JSON.stringify({ form: { weeklyLimit: "10" } }));
+    expect(readDraft(key)?.form.monthlyLimit).toBe("43.33");
+    window.localStorage.setItem(key, JSON.stringify({ form: { monthlyLimit: "50", weeklyLimit: "10" } }));
+    expect(readDraft(key)?.form.monthlyLimit).toBe("50");
+    window.localStorage.removeItem(key);
   });
 });

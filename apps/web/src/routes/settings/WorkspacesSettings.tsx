@@ -3,6 +3,7 @@ import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import {
   Badge,
   Button,
@@ -38,7 +39,7 @@ import {
   type Agent,
   type Workspace,
 } from "../../api";
-import { Disclosure } from "../../components/Disclosure";
+import { AdvancedDisclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import "./settings.css";
@@ -67,7 +68,8 @@ type CheckState =
 /**
  * Route `/settings/workspaces`: says what a workspace is, lists them with where they come from
  * and who uses them, checks that polvo can reach each, adds and removes. Git words live only
- * under "Advanced" in the add sheet.
+ * under "Advanced": in the add sheet, and one per folder for its target branch, its checks and
+ * pull requests without asking.
  */
 export function WorkspacesSettings() {
   const workspaces = useWorkspaces();
@@ -143,12 +145,12 @@ export function WorkspacesSettings() {
                       </span>
                       <span className="set-row__line">{whereFrom(w)}</span>
                       <span className="set-row__line">{usedBy(w, agents.data ?? [])}</span>
-                      <span className="set-row__line" data-testid="target-branch">
-                        {targetBranchWords(w)}
-                      </span>
-                      <span className="set-row__line" data-testid="check-command">
-                        {checkCommandWords(w)}
-                      </span>
+                      {w.openPrsUnasked ? (
+                        // Under Advanced, but never on and out of sight.
+                        <span className="set-row__line set-row__line--risk">
+                          <Icon icon={WarningIcon} size={14} /> Opens pull requests without asking
+                        </span>
+                      ) : null}
                       <span
                         className={`set-row__line ${c?.state === "bad" || (!c && trouble) ? "set-row__line--bad" : ""}`}
                         role="status"
@@ -207,7 +209,37 @@ export function WorkspacesSettings() {
                     </div>
                   </div>
                   <div className="set-folder__body">
-                    <PrsUnasked workspace={w} />
+                    <AdvancedDisclosure changed={folderChanged(w)}>
+                      <div className="set-folder__advanced">
+                        <div className="set-folder__item">
+                          <span className="set-row__line" data-testid="target-branch">
+                            {targetBranchWords(w)}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Change the target branch of ${w.name}`}
+                            onClick={() => setEditingBranch(w)}
+                          >
+                            Change…
+                          </Button>
+                        </div>
+                        <div className="set-folder__item">
+                          <span className="set-row__line" data-testid="check-command">
+                            {checkCommandWords(w)}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Change the checks of ${w.name}`}
+                            onClick={() => setEditingCheck(w)}
+                          >
+                            Change…
+                          </Button>
+                        </div>
+                        <PrsUnasked workspace={w} />
+                      </div>
+                    </AdvancedDisclosure>
                   </div>
                 </div>
               );
@@ -251,6 +283,14 @@ export function WorkspacesSettings() {
   );
 }
 
+/**
+ * How many of a folder's Advanced settings differ from a new folder's: checks before merging, and
+ * pull requests without asking. The target branch has no default the client knows: not counted.
+ */
+export const folderChanged = (
+  w: Pick<Workspace, "checkCommand" | "openPrsUnasked">,
+): number => (w.checkCommand ? 1 : 0) + (w.openPrsUnasked ? 1 : 0);
+
 /** The words of the folder's "Open pull requests without asking" switch, pinned in tests. */
 export const PRS_UNASKED_LABEL = "Open pull requests without asking";
 export const PRS_UNASKED_HELP =
@@ -258,11 +298,55 @@ export const PRS_UNASKED_HELP =
 
 /**
  * "Open pull requests without asking" for one folder. Off by default; only the space's owner may
- * change it (the server says so to anyone else), and the change is audited.
+ * change it (the server says so to anyone else), and the change is audited. Switching it on
+ * removes an approval, so it asks first; switching it off never asks.
  */
 function PrsUnasked({ workspace: w }: { workspace: Workspace }) {
   const update = useUpdateWorkspace();
   const { toast } = useToast();
+  const [asking, setAsking] = useState(false);
+  const save = (on: boolean) =>
+    update.mutate(
+      { id: w.id, patch: { openPrsUnasked: on } },
+      {
+        onSettled: () => setAsking(false),
+        onError: (err) =>
+          toast({
+            title: errorMessage(err, "Couldn't change that. Try again."),
+            variant: "danger",
+          }),
+      },
+    );
+  return (
+    <>
+      <PrsUnaskedSwitch
+        workspace={w}
+        disabled={update.isPending}
+        onChange={(on) => (on ? setAsking(true) : save(false))}
+      />
+      <ConfirmDialog
+        open={asking}
+        onClose={() => setAsking(false)}
+        title={`Open pull requests from ${w.name} without asking?`}
+        description="Each pull request from this folder goes out with no approval card. You still review it on GitHub or in the review queue, and polvo never merges it."
+        confirmLabel="Turn it on"
+        tone="primary"
+        loading={update.isPending}
+        onConfirm={() => save(true)}
+      />
+    </>
+  );
+}
+
+function PrsUnaskedSwitch({
+  workspace: w,
+  disabled,
+  onChange,
+}: {
+  workspace: Workspace;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+}) {
   return (
     <Switch
       label={
@@ -273,19 +357,8 @@ function PrsUnasked({ workspace: w }: { workspace: Workspace }) {
       }
       description={PRS_UNASKED_HELP}
       checked={w.openPrsUnasked ?? false}
-      disabled={update.isPending}
-      onCheckedChange={(on) =>
-        update.mutate(
-          { id: w.id, patch: { openPrsUnasked: on } },
-          {
-            onError: (err) =>
-              toast({
-                title: errorMessage(err, "Couldn't change that. Try again."),
-                variant: "danger",
-              }),
-          },
-        )
-      }
+      disabled={disabled}
+      onCheckedChange={onChange}
     />
   );
 }
@@ -613,7 +686,7 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
           error={tried && nameMissing ? "Give it a name." : undefined}
           onChange={(e) => setName(e.target.value)}
         />
-        <Disclosure summary="Advanced" defaultOpen={fromGit && !fromGithub}>
+        <AdvancedDisclosure defaultOpen={fromGit && !fromGithub}>
           <div className="stack">
             {fromGithub ? null : (
             <Input
@@ -631,7 +704,7 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
               onChange={(e) => setBranch(e.target.value)}
             />
           </div>
-        </Disclosure>
+        </AdvancedDisclosure>
       </FormStack>
     </Sheet>
   );

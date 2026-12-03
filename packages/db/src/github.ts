@@ -32,6 +32,7 @@ export const {
   insertGhRun,
   updateGhRun,
   setGhRunApproval,
+  dismissGhRun,
   listGhRuns,
   countGhRunsByState,
   isGhFixPr,

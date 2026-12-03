@@ -89,6 +89,8 @@ export interface GhRun {
   createdAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;
+  /** The owner dismissed it from the review queue (#153); null while it shows. */
+  dismissedAt: Date | null;
 }
 
 type GhRunRequired =
@@ -250,6 +252,7 @@ export const RUN = table<GhRun>("gh_runs", {
   createdAt: ["created_at", ts],
   startedAt: ["started_at", nts],
   finishedAt: ["finished_at", nts],
+  dismissedAt: ["dismissed_at", nts],
 });
 
 export const DAILY = table<GhDaily>("gh_daily", {

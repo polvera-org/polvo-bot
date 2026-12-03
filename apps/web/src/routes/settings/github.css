@@ -95,6 +95,12 @@
     calc(var(--polvo-space-4) + 36px + var(--polvo-space-3));
   min-width: 0;
 }
+/* the repo's Advanced: where fixes land, the checks, who may answer, the daily limits */
+.gh-repo__advanced {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+}
 .gh-repo__field {
   max-width: 280px;
   min-width: 0;

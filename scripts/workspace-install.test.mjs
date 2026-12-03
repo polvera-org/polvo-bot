@@ -2899,16 +2899,15 @@ Until you claim it, anyone who can reach https://polvo.example.com can open its
 setup page, and whoever enters the setup code becomes its owner. Claim it as
 soon as the address works.
 
-  Claim it at   https://polvo.example.com/welcome
-  Setup code    ${token}
-                (later: sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env)
+  Claim it at   https://polvo.example.com/welcome#code=${token}
+                (the link carries the setup code; later: sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env)
 
 Next:
   1. Put a reverse proxy with TLS in front of the two ports above:
      https://github.com/polvera-org/polvo-bot/blob/v${VERSION}/docs/install.md#reverse-proxy-and-tls
      To keep Polvo private instead, use Tailscale:
      https://github.com/polvera-org/polvo-bot/blob/v${VERSION}/docs/install.md#private-with-tailscale
-  2. Open the claim URL and enter the setup code.
+  2. Open the claim link: it fills in the setup code.
   3. On your phone, open https://polvo.example.com and add it to the Home Screen
      (iPhone: Share, Add to Home Screen; Android: Install app).
 `,
@@ -2961,13 +2960,12 @@ Until you claim it, anyone who can reach port ${p1} on this server can open its
 setup page, and whoever enters the setup code becomes its owner. Claim it as
 soon as the address works.
 
-  Claim it at   ${url}/welcome
-  Setup code    ${token}
-                (later: sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env)
+  Claim it at   ${url}/welcome#code=${token}
+                (the link carries the setup code; later: sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env)
 
 Next:
-  1. From your computer: ssh -L ${p1}:127.0.0.1:${p1} -L ${p2}:127.0.0.1:${p2} <you>@<this server>, then open ${url}/welcome
-  2. Open the claim URL and enter the setup code.
+  1. From your computer: ssh -L ${p1}:127.0.0.1:${p1} -L ${p2}:127.0.0.1:${p2} <you>@<this server>
+  2. Open the claim link: it fills in the setup code.
 `,
   );
   assertNoSecrets(w, r, { tokenShown: true });

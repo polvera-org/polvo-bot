@@ -1,0 +1,172 @@
+/* The programs pieces: installing a program on this server and signing it in. Used by the plugin
+   page, setup and Settings > AI connection. Tokens only. */
+
+/* ---- the harness CLI this server installs (workspace container): words and one button ---- */
+
+.harness-install {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.harness-install__line {
+  margin: 0;
+  font-weight: var(--polvo-weight-bold);
+  color: var(--polvo-text);
+}
+.harness-install__sub {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  max-width: 40rem;
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---- signing the CLI in from the page (workspace container): button, link, code ---- */
+
+.harness-sign-in {
+  display: grid;
+  /* one column that may shrink: an auto column grows to the link's full length and overflows */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-3);
+  min-width: 0;
+  max-width: min(40rem, 100%);
+}
+.harness-sign-in__line {
+  margin: 0;
+  font-weight: var(--polvo-weight-bold);
+  color: var(--polvo-text);
+}
+.harness-sign-in__sub {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.harness-sign-in__link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.harness-sign-in__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+}
+/* the one-time code to type on the vendor's page: large, in the number face, with Copy beside it */
+.harness-sign-in__code-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.harness-sign-in__one-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-radius: var(--polvo-radius-md);
+  background-color: var(--polvo-surface-2);
+}
+.harness-sign-in__one-time-text {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  color: var(--polvo-text);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-2xl);
+  font-weight: var(--polvo-weight-bold);
+  letter-spacing: 0.08em;
+  line-height: var(--polvo-leading-tight);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* ---- connecting one program (ConnectProgram): numbered, one thing to do at a time ---- */
+
+.connect {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-4);
+  min-width: 0;
+  max-width: min(40rem, 100%);
+}
+.connect__steps {
+  display: grid;
+  gap: var(--polvo-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: connect-step;
+}
+.connect__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  padding-left: var(--polvo-space-6);
+  counter-increment: connect-step;
+}
+.connect__step::before {
+  content: counter(connect-step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  color: var(--polvo-text-subtle);
+}
+/* the step that waits for the one before it: its words go quiet until its turn */
+.connect__step[data-waiting] .connect__line {
+  color: var(--polvo-text-muted);
+}
+.connect__alone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.connect__line {
+  margin: 0;
+  font-weight: var(--polvo-weight-bold);
+  color: var(--polvo-text);
+}
+.connect__sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  margin: 0;
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.connect__sub--done,
+.connect__done {
+  color: var(--polvo-text);
+}
+.connect__done {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  margin: 0;
+}
+.connect__footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-2);
+  justify-items: start;
+}
+.connect__footer > div:first-child .polvo-button {
+  margin-left: calc(-1 * var(--polvo-space-2));
+}
+.connect__key {
+  max-width: 28rem;
+}
