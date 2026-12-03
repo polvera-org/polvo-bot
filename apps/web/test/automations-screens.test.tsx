@@ -420,7 +420,7 @@ describe("the words", () => {
         { ...base, error: null, reason: "budget" },
         { type: "core.prompt_agent", label: "Ask Scout" },
       ).next,
-    ).toMatch(/Budget/);
+    ).toMatch(/Spending/);
     expect(
       troubleOf(
         { ...base, error: "No answer", reason: "error" },

@@ -9,7 +9,7 @@ import {
   useHarnesses,
   useWorkspaces,
 } from "../../../api";
-import { Disclosure } from "../../../components/Disclosure";
+import { AdvancedDisclosure } from "../../../components/Disclosure";
 import { LinkRow } from "../../../components/LinkRow";
 import { WarnLine } from "../../../components/WarnLine";
 import { FolderPicker } from "./FolderPicker";
@@ -60,7 +60,7 @@ export function AdvancedSection({
     n == null ? "Leave empty for no limit." : `Leave empty to use the space's limit ($${n}).`;
 
   return (
-    <Disclosure summary="Advanced" defaultOpen={defaultOpen}>
+    <AdvancedDisclosure defaultOpen={defaultOpen}>
       <div className="agent-editor__advanced">
         <RowGroup
           title="Where it works"
@@ -152,13 +152,13 @@ export function AdvancedSection({
               onChange={(e) => onChange({ perRunLimit: e.target.value })}
             />
             <Input
-              label="Most per week"
+              label="Most per month"
               hint="Leave empty to use the space's limit."
               inputMode="decimal"
               leadingIcon={<Icon icon={CurrencyDollarIcon} />}
-              value={form.weeklyLimit}
-              error={errors.weeklyLimit}
-              onChange={(e) => onChange({ weeklyLimit: e.target.value })}
+              value={form.monthlyLimit}
+              error={errors.monthlyLimit}
+              onChange={(e) => onChange({ monthlyLimit: e.target.value })}
             />
           </div>
         </RowGroup>
@@ -248,7 +248,7 @@ export function AdvancedSection({
           />
           <Switch
             label="Can lead"
-            description="Starts helper chats in the background and merges their work, within the limits in Settings, Leads and merging."
+            description="Starts helper chats in the background and merges their work, within the limits in Settings, Advanced, Helpers and merging."
             checked={form.canLead}
             onCheckedChange={(on) => onChange({ canLead: on })}
           />
@@ -263,6 +263,6 @@ export function AdvancedSection({
           ) : null}
         </RowGroup>
       </div>
-    </Disclosure>
+    </AdvancedDisclosure>
   );
 }

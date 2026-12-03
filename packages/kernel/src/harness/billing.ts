@@ -32,6 +32,7 @@ export function billingSettingsFields(billingHelp: string): SettingsField[] {
     },
     {
       key: SUBSCRIPTION_MAX_TURNS_KEY,
+      advanced: true,
       kind: "number",
       label: "Subscription: most turns per run",
       help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
@@ -39,6 +40,7 @@ export function billingSettingsFields(billingHelp: string): SettingsField[] {
     },
     {
       key: SUBSCRIPTION_TIMEOUT_MIN_KEY,
+      advanced: true,
       kind: "number",
       label: "Subscription: longest run, in minutes",
       help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",

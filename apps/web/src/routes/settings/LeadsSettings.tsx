@@ -1,4 +1,5 @@
-import { Banner, Button, FormStack, Input, RowGroup, SkeletonList, useToast } from "@polvo/ui";
+import { ORCHESTRATION_DEFAULTS } from "@polvo/shared";
+import { Badge, Banner, Button, FormStack, Input, RowGroup, SkeletonList, useToast } from "@polvo/ui";
 import { useState, type FormEvent } from "react";
 
 import { errorMessage, useSpaceSettings, useUpdateSpaceSettings } from "../../api";
@@ -15,28 +16,28 @@ const FIELDS: { key: Key; label: string; hint: string; max: number; fallback: nu
     label: "Helpers per lead chat",
     hint: "How many children one lead chat may have working at once. 0 turns starting them off.",
     max: 20,
-    fallback: 5,
+    fallback: ORCHESTRATION_DEFAULTS.maxChildren,
   },
   {
     key: "mergeMaxLines",
     label: "Most changed lines a lead merges on its own",
     hint: "Lines added plus removed. Bigger changes wait in your review queue.",
     max: 100_000,
-    fallback: 1000,
+    fallback: ORCHESTRATION_DEFAULTS.mergeMaxLines,
   },
   {
     key: "mergeMaxFiles",
     label: "Most changed files a lead merges on its own",
     hint: "Changes to more files wait in your review queue.",
     max: 1000,
-    fallback: 25,
+    fallback: ORCHESTRATION_DEFAULTS.mergeMaxFiles,
   },
   {
     key: "mergeMaxConflictFiles",
     label: "Most conflicted files a lead fixes itself",
     hint: "With more files in conflict, the child fixes them in its own copy instead.",
     max: 100,
-    fallback: 5,
+    fallback: ORCHESTRATION_DEFAULTS.mergeMaxConflictFiles,
   },
 ];
 
@@ -88,9 +89,9 @@ export function LeadsSettings() {
 
   return (
     <PageScaffold
-      title="Leads and merging"
-      back="/settings"
-      description="A lead agent can start helpers in the background and merge their work. These limits say how far it goes without you."
+      title="Helpers and merging"
+      back="/settings/advanced"
+      description="A main agent can start helpers in the background and merge their work. These limits say how far it goes without you."
       footer={
         dirty ? (
           <>
@@ -130,7 +131,17 @@ export function LeadsSettings() {
             {FIELDS.map((f) => (
               <Input
                 key={f.key}
-                label={f.label}
+                label={
+                  // Saved off the default: badged, as the "N changed" on the Advanced menu says.
+                  saved(f.key, f.fallback) === String(f.fallback) ? (
+                    f.label
+                  ) : (
+                    <>
+                      {f.label}{" "}
+                      <Badge variant="accent">Changed</Badge>
+                    </>
+                  )
+                }
                 hint={f.hint}
                 inputMode="numeric"
                 value={value(f.key, f.fallback)}

@@ -1,6 +1,7 @@
 import type { AgentCreateInput, AgentPatch } from "@polvo/shared";
 
 import type { Agent } from "../../../api";
+import { monthlyOf, weeklyOf } from "../../settings/shared";
 import { lineDiff, hasChanges } from "../../../lib/diff";
 import { TRAITS, traitById, traitLines } from "./traits";
 
@@ -23,7 +24,8 @@ export interface EditorForm {
   model: string;
   /** USD as typed; "" = the space's limit applies. */
   perRunLimit: string;
-  weeklyLimit: string;
+  /** USD a month as typed; stored per week (`weeklyLimitUsd`). One unit everywhere on screen. */
+  monthlyLimit: string;
   tools: string[];
   credentialIds: string[];
   directChat: boolean;
@@ -50,7 +52,7 @@ export const blankForm = (): EditorForm => ({
   harness: "",
   model: "",
   perRunLimit: "",
-  weeklyLimit: "",
+  monthlyLimit: "",
   tools: [...DEFAULT_TOOLS],
   credentialIds: [],
   directChat: true,
@@ -74,7 +76,7 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   harness: a.harness ?? "",
   model: a.model ?? "",
   perRunLimit: usd(a.perRunLimitUsd),
-  weeklyLimit: usd(a.weeklyLimitUsd),
+  monthlyLimit: usd(monthlyOf(a.weeklyLimitUsd ?? null)),
   tools: a.allowedTools,
   credentialIds: a.credentialIds ?? [],
   directChat: a.directChat,
@@ -103,7 +105,7 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
     a.harness === b.harness &&
     (a.harness === "" || a.model === b.model) &&
     a.perRunLimit.trim() === b.perRunLimit.trim() &&
-    a.weeklyLimit.trim() === b.weeklyLimit.trim() &&
+    a.monthlyLimit.trim() === b.monthlyLimit.trim() &&
     sameList(a.tools, b.tools) &&
     sameList(a.credentialIds, b.credentialIds) &&
     a.directChat === b.directChat &&
@@ -149,7 +151,7 @@ export interface FormErrors {
   name?: string;
   job?: string;
   perRunLimit?: string;
-  weeklyLimit?: string;
+  monthlyLimit?: string;
   instructions?: string;
 }
 
@@ -165,8 +167,8 @@ export function validate(f: EditorForm, takenNames: string[]): FormErrors {
   else if (job.length > 200) e.job = "Shorten it to one sentence (200 letters at most).";
   if (parseUsd(f.perRunLimit) === undefined)
     e.perRunLimit = "Use a number of dollars, like 5 or 2.50.";
-  if (parseUsd(f.weeklyLimit) === undefined)
-    e.weeklyLimit = "Use a number of dollars, like 20 or 12.50.";
+  if (parseUsd(f.monthlyLimit) === undefined)
+    e.monthlyLimit = "Use a number of dollars, like 20 or 12.50.";
   if (f.instructions.length > 50_000)
     e.instructions = "That is too long. Trim it below 50,000 letters.";
   return e;
@@ -195,7 +197,7 @@ function fields(f: EditorForm) {
     traits: f.traits,
     credentialIds: f.credentialIds,
     perRunLimitUsd: parseUsd(f.perRunLimit) ?? null,
-    weeklyLimitUsd: parseUsd(f.weeklyLimit) ?? null,
+    weeklyLimitUsd: weeklyOf(parseUsd(f.monthlyLimit) ?? null),
     voiceId: f.voiceId || null,
   };
 }
@@ -307,7 +309,7 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
   if (base.harness === f.harness)
     add("model", "Model", base.model || "Let polvo choose", f.model || "Let polvo choose");
   add("perRun", "Most per run", money(base.perRunLimit), money(f.perRunLimit));
-  add("weekly", "Most per week", money(base.weeklyLimit), money(f.weeklyLimit));
+  add("monthly", "Most per month", money(base.monthlyLimit), money(f.monthlyLimit));
   if (!sameList(base.tools, f.tools))
     add("tools", "May use", list(base.tools, l.tool), list(f.tools, l.tool));
   if (!sameList(base.credentialIds, f.credentialIds))

@@ -1,4 +1,5 @@
-// Settings › About › Danger zone: hard delete of a space or of the account, behind the phrase
+// The two hard deletes, each the last row of its page (Settings › Advanced: this space; Settings ›
+// Your account: the account): behind the phrase
 // `sudo delete <space name>` and the password. On the mock (the demo's owner has no stored
 // password, so any password passes there, as with sign-in).
 import { screen, waitFor, within } from "@testing-library/react";
@@ -57,8 +58,8 @@ describe("danger zone: the mock speaks the delete contract", () => {
 describe("danger zone: the screens", () => {
   it("delete this space: the button stays off until the phrase matches exactly", async () => {
     const user = userEvent.setup();
-    const { router, server } = renderApp("/settings/about", polvera);
-    expect(await screen.findByText("Danger zone")).toBeInTheDocument();
+    const { router, server } = renderApp("/settings/advanced", polvera);
+    expect(await screen.findByText("Cannot be undone")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: /Delete this space/ }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Delete polvera for good?");
@@ -90,7 +91,7 @@ describe("danger zone: the screens", () => {
 
   it("delete account: needs the phrase too, then first-run setup opens", async () => {
     const user = userEvent.setup();
-    const { router } = renderApp("/settings/about", polvera);
+    const { router } = renderApp("/settings/account", polvera);
     await user.click(await screen.findByRole("button", { name: /Delete account/ }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Delete your account for good?");
@@ -106,7 +107,7 @@ describe("danger zone: the screens", () => {
 
   it("the only space can go too: the app then asks for a new one", async () => {
     const user = userEvent.setup();
-    const { server } = renderApp("/settings/about", polvera);
+    const { server } = renderApp("/settings/advanced", polvera);
     for (const [id, name] of [
       [SPACE.cobu, "COBU"],
       [SPACE.mavu, "Mavu"],
@@ -123,7 +124,7 @@ describe("danger zone: the screens", () => {
 
   it("cancel deletes nothing", async () => {
     const user = userEvent.setup();
-    const { server } = renderApp("/settings/about", polvera);
+    const { server } = renderApp("/settings/advanced", polvera);
     await user.click(await screen.findByRole("button", { name: /Delete this space/ }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));

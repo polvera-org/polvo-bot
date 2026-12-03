@@ -13,6 +13,8 @@ export type SettingsField =
       label: string;
       help?: string;
       required?: boolean;
+      /** Drawn under the page's "Advanced" disclosure: what most owners never change. */
+      advanced?: boolean;
       default?: string | number | boolean;
     }
   | {
@@ -21,6 +23,8 @@ export type SettingsField =
       label: string;
       help?: string;
       required?: boolean;
+      /** Drawn under the page's "Advanced" disclosure: what most owners never change. */
+      advanced?: boolean;
       /** A fixed list, or ids the web app loads from the space. */
       options: { value: string; label: string }[] | { from: "agents" | "workspaces" };
       /** The choice a missing value means; the form then offers no "Not set". */
@@ -33,6 +37,8 @@ export type SettingsField =
       label: string;
       help?: string;
       required?: boolean;
+      /** Drawn under the page's "Advanced" disclosure: what most owners never change. */
+      advanced?: boolean;
       credentialType: CredentialType;
     };
 
@@ -47,6 +53,7 @@ const base = {
   label: z.string().min(1),
   help: z.string().optional(),
   required: z.boolean().optional(),
+  advanced: z.boolean().optional(),
 };
 
 export const settingsFieldSchema = z.discriminatedUnion("kind", [

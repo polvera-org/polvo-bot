@@ -106,7 +106,7 @@ export function SecuritySettings() {
   const span = EGRESS_DAY_OPTIONS.find((o) => o.value === String(days))?.label.toLowerCase();
 
   return (
-    <PageScaffold title="Security" back="/settings">
+    <PageScaffold title="Network and safety checks" back="/settings/advanced">
       <div className="set-pad">
       <p className="set-lede">
         Every host your agents&apos; computers connected to, and the ones the network refused.
