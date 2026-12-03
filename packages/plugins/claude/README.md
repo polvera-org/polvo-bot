@@ -142,8 +142,9 @@ default stays `cli`, whose code is unchanged.
   the MCP headers on argv), `strictMcpConfig: true`, `tools`/`allowedTools`/`disallowedTools` from
   `claudeRules` (exactly what `buildClaudeArgs` puts on the CLI's argv), `settings` from
   `claudeSettings` inline (bypass always disabled), `maxTurns`, `maxBudgetUsd` (the cap alone:
-  the SDK counts this process only), and `plugins` with the skills folder (`<runDir>/claude-plugin`,
-  written before the run and removed before its exit). No `model`: started with
+  the SDK counts this process only), and `plugins` with the skills folder
+  (`<stateDir>/claude/run-skills/<runId>`, or `<runDir>/claude-plugin` when there is no state
+  folder; written before the run and removed when it ends, see [Skills](#skills)). No `model`: started with
   `model: "claude-fable-5-2"`, adapter 0.112.0 listed Fable under that id only and would not take
   it back through `set_config_option` (probed 2026-11-30, no network).
 - **Hardening** (by `@polvo/acp`): mode `acceptEdits` for an edit run, `default` otherwise;
