@@ -48,39 +48,6 @@
   color: var(--polvo-text);
 }
 
-/* ---- progress: one dash per step, inked as you go ---- */
-
-.auth-progress {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  min-width: 0;
-  font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  letter-spacing: var(--polvo-tracking-label);
-  text-transform: uppercase;
-  white-space: nowrap;
-  color: var(--polvo-text-subtle);
-  font-variant-numeric: var(--polvo-numeric);
-}
-.auth-progress__dashes {
-  display: inline-flex;
-  gap: var(--polvo-space-1);
-  min-width: 0;
-}
-.auth-progress__dashes i {
-  flex: 0 1 16px;
-  min-width: 6px;
-  height: 4px;
-  border-radius: var(--polvo-radius-pill);
-  background-color: var(--polvo-border);
-  transition: background-color var(--polvo-duration-slow) var(--polvo-ease-standard);
-}
-.auth-progress__dashes i[data-on] {
-  background-color: var(--polvo-text);
-}
-
 /* ---- a step: the host asks, big; the form answers ---- */
 
 .auth-step {
@@ -266,8 +233,7 @@
     animation: none;
   }
   .auth-host__polvo,
-  .auth-word,
-  .auth-progress__dashes i {
+  .auth-word {
     transition: none;
   }
 }
@@ -424,17 +390,6 @@
   overflow-wrap: anywhere;
 }
 
-/* A polite announcement for "Check again" (visually hidden). */
-.auth-live {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 /* ---- password with a "show" button inside the field ---- */
 
 .auth-password {
@@ -469,33 +424,6 @@
 .auth-form__body > .polvo-row-group,
 .auth-choices {
   margin-inline: calc(-1 * var(--auth-bleed));
-}
-
-/* ---- harness check ---- */
-
-.auth-harness {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--polvo-space-3);
-  padding: var(--polvo-space-4);
-  min-height: var(--polvo-row-h, 56px);
-}
-.auth-harness__text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.auth-harness__name {
-  font-weight: var(--polvo-weight-bold);
-}
-.auth-harness__line {
-  color: var(--polvo-text);
-  font-size: var(--polvo-text-sm);
-}
-.auth-harness__hint {
-  color: var(--polvo-text-muted);
-  font-size: var(--polvo-text-sm);
 }
 
 /* ---- pick one / pick any: roomy rows on the page ---- */

@@ -6,7 +6,7 @@ import { AuthDoor, RequireAuth, RequireSpace } from "./layout/guards";
 import { Shell } from "./layout/Shell";
 import { agentsRoutes } from "./routes/agents";
 import { agentEditorRoutes } from "./routes/agents/editor";
-import { signInRoutes, welcomeRoutes } from "./routes/auth";
+import { signInRoutes, startRoutes, welcomeRoutes } from "./routes/auth";
 import { automationsRoutes } from "./routes/automations";
 import { automationEditorRoutes } from "./routes/automations/editor";
 import { callRoutes } from "./routes/call";
@@ -28,6 +28,7 @@ import { teamRoutes } from "./routes/team";
  *
  * Tree:
  *   AuthDoor → /welcome, /sign-in            (no frame)
+ *   RequireAuth → RequireSpace → /start      (no frame: the first run after the account)
  *   RequireAuth → RequireSpace → Shell → …   (the app: chat list, stage, dock)
  * A pathless child with an errorElement keeps the frame alive when one view throws.
  */
@@ -41,6 +42,7 @@ export const appRoutes: RouteObject[] = [
       {
         element: <RequireSpace />,
         children: [
+          { errorElement: <RouteError />, children: startRoutes },
           {
             element: <Shell />,
             children: [

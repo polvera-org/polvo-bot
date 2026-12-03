@@ -13,7 +13,6 @@ import { useCallback } from "react";
 import { setActiveSpaceId } from "../state/activeSpace";
 import { endLiveCall } from "../state/liveCall";
 import { ApiError, browserTimeZone, request } from "./client";
-import { openAgentChat, sendThreadMessage } from "./threads";
 import { isMockTransport } from "./transport";
 
 export type { SetupStatus, StarterAgent, User };
@@ -135,51 +134,23 @@ export const useSignOut = () => useAuthMutation(signOut);
 
 export interface CompleteSetupInput {
   setup: SetupInput;
-  /** Sent to the first agent once everything exists. Empty = just open its chat. */
-  firstMessage?: string;
-}
-
-export interface CompleteSetupResult extends SetupResult {
-  /** The first agent's thread, when there is one. */
-  threadId: string | null;
-  /** Whether the first message went out; null when none was asked for. */
-  sent: boolean | null;
 }
 
 /**
- * The end of the first run, as one step: create the owner and the space (once: AUTH-1), make the
- * new space the active one, find the first agent's thread and send the first message. A failure
- * after the owner exists (the thread, the message) never fails the whole thing: the owner is in.
+ * The end of setup's first half, as one step: create the owner and the space (once: AUTH-1), and
+ * make the new space the active one. The first message is not sent here: `/start` connects a
+ * program first and sends it then (`openAgentChat`, `sendThreadMessage`).
  *
  * It leaves the query cache alone on purpose: refreshing "who is signed in" here would let the
- * auth guard redirect home before the hand-off to the first chat. The screen calls `useEnterApp()`
- * and then navigates, in the same tick.
+ * auth guard redirect home before the hand-off to `/start`. The screen calls `useEnterApp()` and
+ * then navigates, in the same tick.
  */
 export function useCompleteSetup() {
   return useMutation({
-    mutationFn: async ({ setup, firstMessage }: CompleteSetupInput) => {
+    mutationFn: async ({ setup }: CompleteSetupInput): Promise<SetupResult> => {
       const res = await runSetup(setup);
       setActiveSpaceId(res.spaceId);
-      let threadId: string | null = null;
-      let sent: boolean | null = null;
-      if (res.agentId) {
-        try {
-          // Its main chat, made here if setup did not make it.
-          threadId = (await openAgentChat(res.agentId)).id;
-        } catch {
-          threadId = null;
-        }
-      }
-      const text = firstMessage?.trim();
-      if (threadId && text) {
-        try {
-          await sendThreadMessage(threadId, text);
-          sent = true;
-        } catch {
-          sent = false;
-        }
-      }
-      return { ...res, threadId, sent } satisfies CompleteSetupResult;
+      return res;
     },
   });
 }
