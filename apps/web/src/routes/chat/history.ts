@@ -287,6 +287,14 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
   return rows;
 }
 
+/**
+ * The ids the scroll is anchored on (`useThreadScroll`): what was said and done, without the day
+ * lines and the cleared marker. Those are named by date and kind, so the same one can head two
+ * different scrolls (cleared twice in a day) or the same scroll before and after an earlier page.
+ */
+export const scrollIds = (rows: readonly Row[]): string[] =>
+  rows.filter((r) => r.kind !== "day" && r.kind !== "hidden").map((r) => r.id);
+
 /** Messages of the thread still waiting their turn, oldest first. */
 export const queuedMessages = (history: History): MessageDto[] =>
   history.items.flatMap((i) =>

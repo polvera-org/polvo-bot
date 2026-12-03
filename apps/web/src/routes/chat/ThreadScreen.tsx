@@ -88,7 +88,7 @@ import { compactingLock } from "./composerStatus";
 import { MIC_ON_CALL, VOICE_PLUGIN_PATH } from "./dictation";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
-import { buildTimeline, type Row } from "./history";
+import { buildTimeline, scrollIds, type Row } from "./history";
 import { activityOf, isRunning, pendingApproval, type RunView } from "./run";
 import {
   ApprovalSheet,
@@ -199,10 +199,20 @@ function ParentBack({ name, onClick }: { name: string; onClick: () => void }) {
   );
 }
 
-/** Route `/chat/:threadId`. Keyed by id so all live state resets when switching threads. */
+/**
+ * Route `/chat/:threadId`. Keyed by id so all live state resets when switching threads, and by
+ * each `/clear` sent from here, so the cleared chat gets a new scroll: a phone's browser can keep
+ * the size of the old, tall one on the same element.
+ */
 export function ThreadScreen() {
   const { threadId = "" } = useParams();
-  return <ThreadFrame key={threadId} threadId={threadId} />;
+  const [cleared, setCleared] = useState({ threadId, count: 0 });
+  const count = cleared.threadId === threadId ? cleared.count : 0;
+  const onCleared = useCallback(
+    () => setCleared((c) => ({ threadId, count: (c.threadId === threadId ? c.count : 0) + 1 })),
+    [threadId],
+  );
+  return <ThreadFrame key={`${threadId}:${count}`} threadId={threadId} onCleared={onCleared} />;
 }
 
 /**
@@ -210,7 +220,7 @@ export function ThreadScreen() {
  * routine's thread is the same frame with run cards in the scroll and "Run now" where the box
  * would be.
  */
-function ThreadFrame({ threadId }: { threadId: string }) {
+function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () => void }) {
   const { tail, history, hasOlder, loadingOlder, olderFailed, loadOlder } =
     useThreadHistory(threadId);
   const agents = useAgents().data ?? [];
@@ -316,8 +326,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
 
   const rows = useMemo(() => (history ? buildTimeline({ history, live }) : []), [history, live]);
   const ids = useMemo(() => rows.map((r) => r.id), [rows]);
+  const anchors = useMemo(() => scrollIds(rows), [rows]);
   const scroll = useThreadScroll({
-    ids,
+    ids: anchors,
     revision: rows,
     memoryKey: threadId,
     onNearTop: hasOlder && !loadingOlder && !olderFailed ? loadOlder : null,
@@ -582,6 +593,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       setResetMode(null);
       setUnsaved(null);
       toast({ title: "Chat cleared", variant: "success" });
+      // A new scroll for the cleared chat; the fresh page is in the cache, so no loading flash.
+      onCleared();
     } catch (err) {
       const question = unsavedWorkOf(err);
       if (question && answer === "plain") {
@@ -1026,7 +1039,25 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         </BarContext>
       )}
       <ChatEnvContext.Provider value={env}>
-        <div className="thread-body">
+        <div className={`thread-body${empty ? " thread-body--empty" : ""}`}>
+          {/* First, so right after a `/clear` "Earlier messages hidden" is at the top, above the
+              hello. */}
+          {rows.length > 0 ? (
+            <Conversation
+              rows={rows}
+              hasOlder={hasOlder}
+              loadingOlder={loadingOlder}
+              olderFailed={olderFailed}
+              onLoadOlder={loadOlder}
+              compacting={compactingNow}
+              onRemoveQueued={(id) =>
+                removeQueued.mutate(id, {
+                  onError: (err) => fail(err, "Couldn't remove it. Try again."),
+                  onSettled: () => void refresh().catch(() => undefined),
+                })
+              }
+            />
+          ) : null}
           {empty ? (
             <div className="thread-hello">
               {routine ? (
@@ -1054,22 +1085,6 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 </ul>
               ) : null}
             </div>
-          ) : null}
-          {rows.length > 0 ? (
-            <Conversation
-              rows={rows}
-              hasOlder={hasOlder}
-              loadingOlder={loadingOlder}
-              olderFailed={olderFailed}
-              onLoadOlder={loadOlder}
-              compacting={compactingNow}
-              onRemoveQueued={(id) =>
-                removeQueued.mutate(id, {
-                  onError: (err) => fail(err, "Couldn't remove it. Try again."),
-                  onSettled: () => void refresh().catch(() => undefined),
-                })
-              }
-            />
           ) : null}
           {waiting.length > 0 ? (
             <div className="chat chat--waiting" aria-label="Waiting for you">

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A cleared chat starts at the top.** After `/clear` on a phone, "Earlier messages hidden" sits
+  at the top with the hello under it, with no empty band above, and the chat scrolls only as far
+  as what it holds. A short chat is as tall as its messages. A chat cleared on another device
+  opens at its end, and "Jump to latest" no longer lingers after clearing or sending.
+
 - **A run may last up to 2 hours and 320 turns** (was 30 minutes and 80 turns) before it stops
   with "Stopped: it took too long" or at its turn limit. The idle limit is unchanged: a run with
   nothing happening for 5 minutes still stops. A harness plugin's "Subscription: longest run, in

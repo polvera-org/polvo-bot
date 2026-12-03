@@ -110,6 +110,10 @@ hides in a tab you are not looking at.
 - **Thread:** the newest messages, already at the bottom, right under the top bar: the agent's
   face on its tab and what it is doing at the bar's end ("Working"). Where it works is said once,
   in the line under the message box. No spinner in the middle: a skeleton, then the conversation.
+- **A short or just-cleared thread:** as tall as its messages, from the top: no empty band above
+  the first row, and it scrolls only as far as what it holds. After `/clear`, "Earlier messages
+  hidden" is at the top with the hello under it, and nothing before the clear is loaded. A thread
+  cleared on another device opens at its end.
 - **A thread never used:** the agent, looking pleased, says hello in one line and offers two or
   three first messages made from its job, its skills and where it works. A tap puts one in the box.
 - **Home** (wide screens only; on a phone the chat list is home): the space's name, one line, and

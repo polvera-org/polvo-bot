@@ -23,6 +23,20 @@
      wide table, a path with no spaces) may make the column scroll sideways: what is wide wraps,
      or scrolls inside its own box. */
   overflow-x: hidden;
+  /* Pulling past either end bounces this scroll only, never the page behind it. */
+  overscroll-behavior-y: contain;
+}
+/* The conversation is as tall as what it holds, from the top: a short or just-cleared chat leaves
+   no empty band above its first row. (The kit's flush column is a grid at least the view's
+   height; held to that, a phone's browser can also keep the size of a tall scroll after a
+   `/clear`.) Only an empty chat fills the view, to centre its hello. */
+.thread-screen > .polvo-screen__body > .polvo-screen__column {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.thread-screen:has(.thread-body--empty) > .polvo-screen__body > .polvo-screen__column {
+  min-height: 100%;
 }
 /* the composer brings its own edge; the footer around it stays bare */
 .thread-screen > .polvo-screen__footer {
@@ -32,9 +46,11 @@
 .thread-body {
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   min-width: 0;
   max-width: 100%;
+}
+.thread-body--empty {
+  flex: 1 0 auto;
   min-height: 100%;
 }
 .thread-foot {
