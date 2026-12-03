@@ -41,9 +41,10 @@ export const claimGhSync = (space: SpaceRef, q: Parameters<typeof takeGhSync>[1]
 
 /**
  * Records one poll of a repo's open PRs in one transaction: every PR seen at `at`, the rest
- * closed. Returns the numbers that were open before and are closed now. `fetchedAt` is when the list
- * was read from GitHub (default `at`): a PR seen after it, by a manual run, is not closed by a list
- * that is older than the PR.
+ * closed. `closed`: the numbers that were open before and are closed now. `fetchedAt` is when the
+ * list was read from GitHub (default `at`): a PR seen after it, by a manual run, is not closed by a
+ * list that is older than the PR. `deferred`: the numbers left open only for that reason; while there
+ * are any, the next poll must read the list in full (its ETag may not change if the PR closed again).
  */
 export async function recordGhPoll(
   space: SpaceRef,
@@ -51,13 +52,13 @@ export async function recordGhPoll(
   pulls: GhPrSeen[],
   at: Date,
   fetchedAt: Date = at,
-): Promise<number[]> {
+): Promise<{ closed: number[]; deferred: number[] }> {
   return inSpaceTx(space, async (db) => {
     const before = await listOpenGhPrs(db, fullName);
     for (const p of pulls) await seeGhPr(db, p, at);
-    await closeGhPrsExcept(db, fullName, pulls.map((p) => p.number), at, fetchedAt);
+    const deferred = await closeGhPrsExcept(db, fullName, pulls.map((p) => p.number), at, fetchedAt);
     const still = new Set((await listOpenGhPrs(db, fullName)).map((p) => p.number));
-    return before.filter((p) => !still.has(p.number)).map((p) => p.number);
+    return { closed: before.filter((p) => !still.has(p.number)).map((p) => p.number), deferred };
   });
 }
 

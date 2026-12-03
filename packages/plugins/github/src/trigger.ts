@@ -100,16 +100,21 @@ async function dropCaches(s: Scope, repo: string, closed: number[]): Promise<voi
     );
 }
 
-/** Refreshes the stored open PRs from GitHub. Null when GitHub said nothing changed (304). */
+/**
+ * Refreshes the stored open PRs from GitHub. Null when GitHub said nothing changed (304). A PR seen
+ * after the list was read and missing from it stays open (`recordGhPoll`'s `deferred`); the ETag is
+ * then not kept, so the next poll reads the list in full and closes it if it closed meanwhile, even
+ * when that list is the same as this one.
+ */
 async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } | null> {
   const row = await getGhRepo(s.space, repo);
   const fetchedAt = s.deps.now();
   const answer = await withApi(s, (api) => api.openPulls(repo, row?.etag ?? null));
   if (!answer) return null;
   const now = s.deps.now();
-  const closed = await recordGhPoll(s.space, repo, answer.pulls.map((p) => seenOf(repo, p)), now, fetchedAt);
+  const { closed, deferred } = await recordGhPoll(s.space, repo, answer.pulls.map((p) => seenOf(repo, p)), now, fetchedAt);
   await dropCaches(s, repo, closed);
-  return { etag: answer.etag };
+  return { etag: deferred.length ? null : answer.etag };
 }
 
 /**

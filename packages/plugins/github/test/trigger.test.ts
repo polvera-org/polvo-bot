@@ -112,6 +112,36 @@ describe.skipIf(!available)("github.pull_request", () => {
     expect(await getGhPr(w.space, REPO, 2)).toMatchObject({ closedAt: t1 });
   });
 
+  it("a PR left open because it was seen after the list was read closes on the next poll, even when the list is unchanged (#192)", async () => {
+    w = await world(db);
+    const t0 = w.clock.now;
+    w.gh.pull(REPO, { number: 1, sha: sha("a") });
+    // #3 opened while the list was on its way; a manual run recorded it as open.
+    const seen3 = { fullName: REPO, number: 3, headSha: sha("3"), headRef: "feature-3", baseRef: "main", fromFork: false, draft: false, title: "PR 3", url: `${w.gh.url}/${REPO}/pull/3`, authorLogin: "dev" };
+    await seeGhPr(w.space, seen3, new Date(t0.getTime() + 1000));
+    const lists = () => w.gh.state.requests.filter((r) => r.path === `/repos/${REPO}/pulls`);
+    const t1 = new Date(t0.getTime() + 2000);
+    const scope = { ...w.scope, deps: { ...w.scope.deps, now: () => (lists().length ? t1 : t0) } };
+    const t = trigger();
+    await pollOnce(scope, t.tctx, t.armed, { overdueBy: 0 });
+    expect((await listOpenGhPrs(w.space, REPO)).map((p) => p.number).sort()).toEqual([1, 3]);
+    // The list's ETag is not kept while #3 stays open on an older list.
+    expect((await repoRow())?.etag).toBeNull();
+    // #3 closes on GitHub before the next poll: the open list is the same as the one already read.
+    w.gh.pull(REPO, { number: 3, sha: sha("3"), state: "closed" });
+    later(61_000);
+    await t.poll();
+    expect(lists()[1]!.ifNoneMatch).toBeNull(); // read in full, not answered with a 304
+    expect((await listOpenGhPrs(w.space, REPO)).map((p) => p.number)).toEqual([1]);
+    expect((await getGhPr(w.space, REPO, 3))?.closedAt).not.toBeNull();
+    // Nothing deferred any more: the ETag is kept again, and the next unchanged list is a 304.
+    expect((await repoRow())?.etag).toMatch(/^W\//);
+    later(61_000);
+    await t.poll();
+    expect(lists()[2]!.ifNoneMatch).toMatch(/^W\//);
+    expect((await repoRow())?.lastPollOutcome).toBe("not_modified");
+  });
+
   it("skips a head only for the bot's id AND this install's mark, or the fix branch (R-05)", async () => {
     w = await world(db);
     const ledgerId = "11111111-1111-4111-8111-111111111111";

@@ -176,11 +176,18 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
       await seeGhPr(db, late, later); // a manual run saw it after the poll read GitHub's list
     });
     // The list (read at `fetched`) has neither; it commits after the manual run.
-    const closed = await recordGhPoll(space, "acme/poll", [], new Date("2026-11-11T09:00:05Z"), fetched);
-    expect(closed).toEqual([32]);
+    const first = await recordGhPoll(space, "acme/poll", [], new Date("2026-11-11T09:00:05Z"), fetched);
+    // #31 is left open only because the list is older than it: said, so the caller re-reads the list.
+    expect(first).toEqual({ closed: [32], deferred: [31] });
     await withSpaceDb(ctx, async (db) => {
       expect((await getGhPr(db, "acme/poll", 31))?.closedAt).toBeNull();
       expect((await getGhPr(db, "acme/poll", 32))?.closedAt).not.toBeNull();
+    });
+    // A list read after #31 was seen, still without it: it closes, and nothing is deferred.
+    const second = await recordGhPoll(space, "acme/poll", [], new Date("2026-11-11T09:01:05Z"), new Date("2026-11-11T09:01:00Z"));
+    expect(second).toEqual({ closed: [31], deferred: [] });
+    await withSpaceDb(ctx, async (db) => {
+      expect((await getGhPr(db, "acme/poll", 31))?.closedAt).not.toBeNull();
     });
   });
 
