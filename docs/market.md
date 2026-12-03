@@ -11,13 +11,17 @@ Market says so on their page:
 
 - **Work loop** (`core/hourly-work-loop`): every hour from 06:00 to 22:00 in the space's time
   zone, it reads `work_status` and, only when it says go, wakes the main agent in its own chat.
+  Until you have set goals with the main agent it starts nothing and wakes no one; its page shows
+  the goals, or a Set goals button that opens that chat with a draft. A round that ends well does
+  not push to your phone.
   The main agent follows the "Run the work loop" skill: it reads the GitHub project board with
   `gh`, tends stuck children, moves the next Ready issues to In progress and starts one child per
   issue, readies three Backlog issues a day, and keeps a daily ledger in shared memory. Issues
   that fit your goals go first, then by Priority. Children open pull requests; you merge.
 - **Morning brief** (`core/morning-brief`): every day at 08:00 it wakes the main agent in its own
   chat, even with work in flight, and the main agent briefs you from the board and the ledger. It
-  says which goals look done and, once all do, asks to re-plan. It starts nothing. Morning
+  says which goals look done and, once all do, asks to re-plan; with no goals yet it opens by
+  offering to set them. It starts nothing, and it pushes when it is done. Morning
   summary stays the plain note that needs no GitHub.
 
 Both are added switched off, with the main agent and the "Run the work loop" skill. Before you
