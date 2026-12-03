@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
+  run only for the space's owner, like dismissing a review item. Any other member is refused with
+  "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
+  started the review.
+
 ## 0.2.2 (2026-12-03)
 
 Skills on Claude Code can read the files they bundle again.
@@ -40,6 +49,7 @@ Upgrading from 0.2.1: `sudo polvo upgrade` finds this release by itself. There a
   next free one ("Ori 2"), shown in what the install added.
 - **The Market's main agent installs with Can lead on**, which the Work loop needs. Only a new
   install: updating an installed copy leaves your Can lead setting as it is.
+
 
 ## 0.2.1 (2026-12-03)
 
