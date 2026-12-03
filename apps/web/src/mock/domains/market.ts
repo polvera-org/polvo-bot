@@ -224,10 +224,14 @@ function createRecord(ctx: MockContext, e: MarketCatalogEntry): string {
       new Set(inSpace<AgentRow>(ctx, T.agents).map((a) => a.slug)),
       t.agent.slug,
     );
+    // As the API: never a second agent of a name the space has ("Ori 2" beside the owner's "Ori").
+    const names = new Set(inSpace<AgentRow>(ctx, T.agents).map((a) => a.name.trim().toLowerCase()));
+    let name = t.agent.name;
+    for (let n = 2; names.has(name.toLowerCase()); n++) name = `${t.agent.name} ${n}`;
     ctx.db.table<AgentRow>(T.agents).insert({
       id,
       spaceId,
-      name: t.agent.name,
+      name,
       slug,
       job: t.agent.job ?? "",
       instructions: t.agent.instructions ?? "",
@@ -244,6 +248,7 @@ function createRecord(ctx: MockContext, e: MarketCatalogEntry): string {
       credentialIds: [],
       perRunLimitUsd: t.agent.perRunLimitUsd ?? null,
       weeklyLimitUsd: t.agent.weeklyLimitUsd ?? null,
+      canLead: t.agent.canLead ?? false,
       isBundled: true,
       bundledVersion: version,
       ...by,

@@ -14,7 +14,7 @@ import {
   marketRemoveResult,
   marketUpdateResult,
 } from "@polvo/shared";
-import type { AgentPatch } from "@polvo/shared";
+import type { AgentCreateInput, AgentPatch } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -40,6 +40,8 @@ interface AgentsClient {
   getAgent(id: string): Promise<unknown>;
   updateAgent(id: string, body: AgentPatch): Promise<unknown>;
   listAgents(): Promise<unknown[]>;
+  createAgent(body: AgentCreateInput): Promise<unknown>;
+  deleteAgent(id: string): Promise<void>;
 }
 
 describe.skipIf(!reachable)("market contract (web client against the composed server)", () => {
@@ -188,5 +190,55 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
     expect(r.added).toBeGreaterThan(0);
     // Again: nothing new.
     expect(z.object({ added: z.number() }).parse(await web.applyMarketTeam([pick.from, pick.to])).added).toBe(0);
+  });
+});
+
+// 0.2.2: the main agent installs able to lead, and a routine's bundled main agent never lands as
+// a second agent with the name of one the owner has (0.2.1 added a second "Ori"). A space of its
+// own: these tests need it without a copy of the core lead.
+describe.skipIf(!reachable)("market contract: the main agent", () => {
+  let m: Manage;
+  let web: MarketClient;
+  let agents: AgentsClient;
+  const space = () => ({ id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) });
+  const allAgents = async () => z.array(agentSchema).parse(await agents.listAgents());
+
+  beforeAll(async () => {
+    m = await startManage({ mode: "fake" });
+    web = await m.web<MarketClient>("api/market.ts");
+    agents = await m.web<AgentsClient>("api/agents.ts");
+  });
+  afterAll(async () => {
+    await m?.stop();
+  });
+
+  it("a routine's main agent beside the owner's own of that name: added as \"Ori 2\", the owner's untouched", async () => {
+    const mine = agentSchema.parse(await agents.createAgent({ name: "Ori", job: "My own main agent" }));
+    const r = marketInstallResult.parse(await web.installMarketEntry("core/morning-summary"));
+    const lead = r.added.find((a) => a.kind === "agent" && a.entryId === "core/lead")!;
+    // The install result names it as added.
+    expect(lead).toMatchObject({ name: "Ori 2", alreadyHad: false });
+    expect(lead.id).not.toBe(mine.id);
+    const names = (await allAgents()).map((a) => a.name.toLowerCase());
+    expect(names.filter((n) => n === "ori")).toHaveLength(1);
+    expect(agentSchema.parse(await agents.getAgent(mine.id))).toMatchObject({ name: "Ori", canLead: false, isBundled: false });
+    // The new one reads as unedited, leads, and is who the routine asks.
+    expect(agentSchema.parse(await agents.getAgent(lead.id))).toMatchObject({ editedSinceInstall: false, canLead: true });
+    const auto = r.added.find((a) => a.kind === "automation")!;
+    const graph = (await m.c.get<{ nodes: { type: string; config: Record<string, unknown> }[] }>(`/api/automations/${auto.id}`)).json;
+    expect(graph.nodes.find((n) => n.type === "core.prompt_agent")!.config.agentId).toBe(lead.id);
+    await web.undoMarketInstall("core/morning-summary", r.added.map((a) => a.id));
+    await agents.deleteAgent(mine.id);
+  });
+
+  it("installs the core lead with Can lead on; an update leaves the owner's choice alone", async () => {
+    const r = marketInstallResult.parse(await web.installMarketEntry("core/lead"));
+    expect(agentSchema.parse(await agents.getAgent(r.id))).toMatchObject({ name: "Ori", canLead: true });
+
+    // The owner turned it off; then an update from an older copy.
+    await agents.updateAgent(r.id, { canLead: false });
+    await updateRows(space(), "agents", { id: r.id }, { source_version: "0" });
+    marketUpdateResult.parse(await web.updateMarketEntry("core/lead", { keepCopy: false }));
+    expect(agentSchema.parse(await agents.getAgent(r.id)).canLead).toBe(false);
   });
 });

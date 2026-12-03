@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { DEFAULT_NODE_POLICY, checkBundle, type AutomationGraph, type GraphNode } from "@polvo/kernel";
 
-import { bundles, catalog } from "../src/index.js";
+import { bundles, catalog, contentOf } from "../src/index.js";
 
 const { bundle } = catalog;
 const WORK_LOOP_ROUTINES = ["core/hourly-work-loop", "core/morning-brief"];
@@ -71,6 +71,14 @@ describe("agents", () => {
 
   it("are all offered in chat", () => {
     expect(bundle.agents.every((a) => a.directChat)).toBe(true);
+  });
+
+  it("only the main agent installs able to lead (the Work loop needs it)", () => {
+    const leaders = catalog.listings.filter((x) => x.kind === "agent" && x.canLead).map((x) => x.key);
+    expect(leaders).toEqual(["core/lead"]);
+    // Not content: the owner turning it off never makes the copy "edited".
+    const lead = bundle.agents.find((a) => a.key === "core/lead")!;
+    expect(Object.keys(contentOf("agent", lead))).not.toContain("canLead");
   });
 
   it("carry trait choices and caps in whole micro-USD", () => {
