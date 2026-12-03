@@ -452,8 +452,9 @@ A new Polvo has no owner. The first person to finish setup with the setup code b
 - **The setup code:** printed once at the end of the install, when it ran in a terminal, inside the
   claim link after `#` (`https://polvo.example.com/welcome#code=<the code>`). A browser never sends
   the part after `#` to the server or to a proxy's log; the setup page reads the code into its
-  field and takes it out of the address at once. Opened without it, the page asks for the code on
-  its first screen. To read it again:
+  field and takes it out of the address at once. The link you opened can still sit in the
+  browser's history; that is harmless, because the code stops working once Polvo is claimed.
+  Opened without it, the page asks for the code on its first screen. To read it again:
 
   ```sh
   sudo grep '^POLVO_SETUP_TOKEN=' /opt/polvo/polvo.env
