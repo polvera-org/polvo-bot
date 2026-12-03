@@ -1,13 +1,15 @@
 // `work_status` (daily loop design 2.1): the `go` truth table and its first reason, the space's
 // wall clock, the hours window, the input contract, and both doors: the kernel tool an
 // automation's `core.call_tool` reaches, and the lead's host tool in its own chat. The goals gate
-// (work loop first run design 2.3): `requireGoals` and the `goals` it always reports.
+// (work loop first run design 2.3): `requireGoals` and the `goals` it always reports. The lead
+// gate: `requireLead`, and the agent the routine asks (or the calling agent) with Can lead off.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeScripts } from "@polvo/kernel/testing";
 import type { Origin } from "@polvo/kernel";
+import { createAutomation, fireAutomation, updateAgent } from "@polvo/db";
 import type { WorkCounts } from "@polvo/db";
 
 import {
@@ -19,7 +21,14 @@ import {
   workStatusKernelTool,
   workStatusOutput,
 } from "../../src/index.js";
-import type { SharedNote, WorkGoalState, WorkStatus, WorkStatusDeps, WorkStatusInput } from "../../src/index.js";
+import type {
+  SharedNote,
+  WorkGoalState,
+  WorkLead,
+  WorkStatus,
+  WorkStatusDeps,
+  WorkStatusInput,
+} from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { until } from "../support/engine.js";
@@ -43,7 +52,8 @@ const decide = (
   input: Partial<WorkStatusInput> = {},
   clock = NOON,
   goals: { state: WorkGoalState; count: number } = NO_NOTE,
-) => decideWorkStatus({ ...DEFAULTS, ...input }, { ...IDLE, ...counts }, clock, goals);
+  lead: WorkLead = { state: "unchecked", name: null },
+) => decideWorkStatus({ ...DEFAULTS, ...input }, { ...IDLE, ...counts }, clock, goals, lead);
 /** A reader that never finds the note: the gate off, as every space had it before goals. */
 const NO_READER: WorkStatusDeps = { readNote: () => Promise.resolve({ ok: false, reason: "not_found" }) };
 
@@ -65,6 +75,7 @@ describe("work_status: the decision", () => {
       awaitingOwner: 5,
       goals: "missing",
       goalCount: 0,
+      lead: "unchecked",
     });
     expect(workStatusOutput.parse(s)).toEqual(s);
     expect(decide({ childrenStartedToday: 7 }).why).toBe("Idle; 1 more child allowed today.");
@@ -185,10 +196,63 @@ describe("work_status: the goals gate", () => {
   });
 });
 
+describe("work_status: the lead gate", () => {
+  const OFF: WorkLead = { state: "cannot_lead", name: "Ori" };
+  const GONE: WorkLead = { state: "missing", name: null };
+  const LEADS: WorkLead = { state: "can_lead", name: "Ori" };
+  const SET = { state: "set" as const, count: 2 };
+  const OFF_WHY = "Ori can't lead: Can lead is off in its settings, so nothing starts.";
+  const GONE_WHY = "The agent this routine asks is gone, so nothing starts.";
+
+  it("with requireLead, an agent that can't lead stops the hour and says so first, before goals and busy", () => {
+    const quiet = decide({}, { requireLead: true }, NOON, SET, OFF);
+    expect(quiet).toMatchObject({ go: false, why: OFF_WHY, lead: "cannot_lead", idle: true, goals: "set" });
+    expect(workStatusOutput.parse(quiet)).toEqual(quiet);
+    const late = { localDate: "2026-12-02", localHour: 23 };
+    const worst = decide({ runsActive: 2, childrenStartedToday: 9 }, { requireLead: true, requireGoals: true }, late, NO_NOTE, OFF);
+    expect(worst).toMatchObject({ go: false, why: OFF_WHY });
+  });
+
+  it("with requireLead, an agent that is gone stops the hour", () => {
+    expect(decide({}, { requireLead: true }, NOON, SET, GONE)).toMatchObject({ go: false, why: GONE_WHY, lead: "missing" });
+  });
+
+  it("with requireLead and an agent that can lead, the goals gate and the old truth table hold", () => {
+    expect(decide({}, { requireLead: true }, NOON, SET, LEADS)).toMatchObject({
+      go: true,
+      why: "Idle; 8 more children allowed today.",
+      lead: "can_lead",
+    });
+    expect(decide({}, { requireLead: true, requireGoals: true }, NOON, NO_NOTE, LEADS)).toMatchObject({
+      go: false,
+      why: "No goals yet: work-loop.md is not in shared memory.",
+    });
+    expect(decide({ runsActive: 1 }, { requireLead: true }, NOON, SET, LEADS).why).toBe("Busy: 1 run active.");
+  });
+
+  it("without requireLead, go is unchanged whatever the lead says, and it is reported", () => {
+    for (const lead of [OFF, GONE, LEADS]) {
+      expect(decide({}, {}, NOON, SET, lead)).toMatchObject({
+        go: true,
+        why: "Idle; 8 more children allowed today.",
+        lead: lead.state,
+      });
+    }
+  });
+});
+
 describe("work_status: the input", () => {
   it("has the frozen defaults", () => {
-    expect(DEFAULTS).toEqual({ dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, requireGoals: false });
+    expect(DEFAULTS).toEqual({
+      dailyChildCap: 8,
+      awaitingOwnerCap: 6,
+      fromHour: 6,
+      toHour: 22,
+      requireGoals: false,
+      requireLead: false,
+    });
     expect(workStatusInput.safeParse({ requireGoals: "yes" }).success).toBe(false);
+    expect(workStatusInput.safeParse({ requireLead: "yes" }).success).toBe(false);
   });
 
   it("refuses unknown keys, values out of range, and an empty window", () => {
@@ -302,6 +366,53 @@ describe.skipIf(!reachable)("work_status: in a space", () => {
     }
   });
 
+  it("an automation with requireLead reads the agent its own run asks, and its Can lead switch", async () => {
+    await t.settle();
+    const ori = await t.member("Ori");
+    const routine = async (agentId: string, key: string) => {
+      const automation = await createAutomation(t.space, {
+        name: "Work loop",
+        graph: {
+          nodes: [
+            { id: "status", type: "core.call_tool", config: { tool: WORK_STATUS_TOOL } },
+            { id: "loop", type: "core.prompt_agent", config: { agentId, thread: "agent", prompt: "Go" } },
+          ],
+          edges: [],
+        },
+      });
+      const fired = await fireAutomation(t.space, { automationId: automation.id, triggerType: "manual", triggerKey: key });
+      return { kind: "automation", automationId: automation.id, automationRunId: fired!.run.id, nodeId: "status" } as Origin;
+    };
+    const statusFrom = async (origin: Origin, input: Record<string, unknown>) => {
+      const r = await t.engine.tools.invoke(t.space, {
+        tool: WORK_STATUS_TOOL,
+        input,
+        origin,
+        grants: { tools: [WORK_STATUS_TOOL], credentials: "plugin_slots" },
+      });
+      if (r.status !== "ok") throw new Error(`work_status: ${JSON.stringify(r)}`);
+      return workStatusOutput.parse(r.output);
+    };
+    const open = { fromHour: 0, toHour: 24, requireLead: true };
+    const asksOri = await routine(ori.id, "lead-1");
+    expect(await statusFrom(asksOri, open)).toMatchObject({
+      go: false,
+      lead: "cannot_lead",
+      why: `${ori.name} can't lead: Can lead is off in its settings, so nothing starts.`,
+    });
+    // Without requireLead the same routine starts, and the lead is not read.
+    expect(await statusFrom(asksOri, { fromHour: 0, toHour: 24 })).toMatchObject({ go: true, lead: "unchecked" });
+    await updateAgent(t.space, ori.id, { canLead: true });
+    expect(await statusFrom(asksOri, open)).toMatchObject({ go: true, lead: "can_lead" });
+    // An agent key with no agent installed for it, as an install with no main agent leaves it.
+    const asksNoOne = await routine("core/lead", "lead-2");
+    expect(await statusFrom(asksNoOne, open)).toMatchObject({
+      go: false,
+      lead: "missing",
+      why: "The agent this routine asks is gone, so nothing starts.",
+    });
+  });
+
   it("refuses an input outside the contract", async () => {
     const r = await callTool({ fromHour: 6, toHour: 6 });
     expect(r.status).not.toBe("ok");
@@ -355,6 +466,28 @@ describe.skipIf(!reachable)("work_status: in a space", () => {
     } finally {
       rmSync(note, { force: true });
     }
+  });
+
+  it("an agent granted it is asked about itself: with requireLead, Can lead off stops it", async () => {
+    const helper = await t.member("Helper", { allowedTools: [WORK_STATUS_TOOL] });
+    t.script(helper, [toolStep(WORK_STATUS_TOOL, { fromHour: 0, toHour: 24, requireLead: true }), ...reply()]);
+    const sent = await t.ask(helper);
+    await t.done(sent.runId);
+    const r = t.results(WORK_STATUS_TOOL).at(-1);
+    expect(r?.ok).toBe(true);
+    expect(outputOf<WorkStatus>(r)).toMatchObject({
+      go: false,
+      lead: "cannot_lead",
+      why: `${helper.name} can't lead: Can lead is off in its settings, so nothing starts.`,
+    });
+  });
+
+  it("a lead asking in its own chat with requireLead passes the lead gate", async () => {
+    const lead = await t.lead("Gate lead");
+    t.script(lead, [toolStep(WORK_STATUS_TOOL, { fromHour: 0, toHour: 24, requireLead: true }), ...reply()]);
+    const sent = await t.ask(lead);
+    await t.done(sent.runId);
+    expect(outputOf<WorkStatus>(t.results(WORK_STATUS_TOOL).at(-1))).toMatchObject({ go: true, lead: "can_lead" });
   });
 
   it("an agent that may not lead and was not granted it cannot call it", async () => {

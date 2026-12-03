@@ -4,6 +4,7 @@ import { inAgentsTx, isUniqueViolation } from "@polvo/db";
 import type { AgentOps } from "@polvo/db";
 import type { Bundle, BundledAgentService, Kernel, SpaceRef } from "@polvo/kernel";
 
+import { freeAgentName } from "./hashes.js";
 import { MARKET_PLUGIN } from "./sources.js";
 
 /** compose's original slug rule for plugin agents (a leading digit is allowed), kept as it was. */
@@ -70,12 +71,14 @@ export async function installPluginBundleDeps(
       const s = skillEntries.get(k);
       if (s) skillIds.push(await skill(tx, s));
     }
-    const base = pluginAgentSlug(e.name);
+    // As a core install: never a second live agent of the same name.
+    const name = await freeAgentName(tx, e.name);
+    const base = pluginAgentSlug(name);
     for (let n = 1; n < 20; n++) {
       try {
         return await tx.attempt(async () => {
           const row = await tx.createAgent({
-            name: e.name,
+            name,
             slug: n === 1 ? base : `${base}-${n}`,
             description: e.description,
             instructions: e.instructions,
@@ -93,7 +96,7 @@ export async function installPluginBundleDeps(
         if (!isUniqueViolation(err)) throw err;
       }
     }
-    throw new Error(`No free name for the agent "${e.name}".`);
+    throw new Error(`No free name for the agent "${name}".`);
   }
 
   await inAgentsTx(space, async (tx) => {

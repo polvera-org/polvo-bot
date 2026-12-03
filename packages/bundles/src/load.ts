@@ -76,6 +76,7 @@ export interface RawListing {
   tags: string[];
   traits?: AgentTraits;
   suggested?: SuggestedCaps;
+  canLead?: boolean;
   whenOn?: string;
 }
 
@@ -153,6 +154,8 @@ export function loadContent(root: string = contentRoot): Loaded {
         expertise: list(meta, "expertise", source),
       },
       suggested: { runCapMicrousd: num(meta, "runCapMicrousd", source), weeklyCapMicrousd: num(meta, "weeklyCapMicrousd", source) },
+      // Optional: left out is off.
+      ...(meta.canLead !== undefined && bool(meta, "canLead", source) ? { canLead: true } : {}),
     });
   }
 

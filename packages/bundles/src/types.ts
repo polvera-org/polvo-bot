@@ -43,6 +43,11 @@ export interface Listing {
   traits?: AgentTraits;
   /** Agents only. */
   suggested?: SuggestedCaps;
+  /**
+   * Agents only: a fresh install has Can lead on (the main agent). Written at install only, never
+   * by an update, and not content: the owner's later choice never makes the copy "edited".
+   */
+  canLead?: boolean;
   /** Automations only: what happens when it is on, in plain words. */
   whenOn?: string;
 }

@@ -1,6 +1,6 @@
 ---
 key: core/work-loop
-version: 7
+version: 8
 name: Run the work loop
 summary: Keeps the GitHub board moving: picks the next issues, starts one child each, and briefs the owner.
 pitch: Your main agent reads the board, starts the next few issues as parallel work, readies three a day, and tells you each morning where things stand.
@@ -16,6 +16,8 @@ You are the lead. The board is the backlog: an issue is work, Status says where 
 The board, its fields and the `gh` commands are in `references/board.md`. The morning brief's shape is in `references/brief.md`. Re-planning the goals with the owner, and setting the first ones, is in `references/replan.md`; the settings note's template is in `references/settings-template.md`.
 
 ## 1. Read
+
+No `work_status`, `children` or `spawn` among your tools: Can lead is off for you. Say so once, in one line ("Can lead is off for me: switch it on in my settings to run the work loop."), and stop; do not repeat it each round.
 
 1. Settings: `work-loop.md` in the shared memory folder (the board, the folders in scope, the owner's goals with a done-when each, their preferences). No goals in it (see No goals below): start nothing and spec nothing, write nothing, and answer in one line: "No goals yet: say 'set goals' when you want to plan them." The routine skips you while there are none, so this is rare.
 2. The ledger: `work-loop/<YYYY-MM-DD>.md` in the shared memory folder, today's and yesterday's (the date is `localDate` from `work_status`).

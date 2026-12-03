@@ -103,6 +103,17 @@ describe.skipIf(!reachable)("agents contract (web client against the composed se
     expect(err.code).toBe("validation_error");
   });
 
+  it("updateAgent: an agent whose name another one shares saves its changes, its name sent or not", async () => {
+    // 0.2.1: the Market added a second "Ori"; the owner's own one must still save.
+    const a = agent(await web.createAgent({ name: "Twin", job: "The first one" }));
+    const b = agent(await web.createAgent({ name: "Twin", job: "The second one" }));
+    expect(b.slug).not.toBe(a.slug);
+    expect(agent(await web.updateAgent(a.id, { instructions: "Changed." }))).toMatchObject({ name: "Twin", instructions: "Changed." });
+    expect(agent(await web.updateAgent(a.id, { name: "Twin", job: "Still the first" }))).toMatchObject({ name: "Twin", job: "Still the first" });
+    await web.deleteAgent(b.id);
+    await web.deleteAgent(a.id);
+  });
+
   it("draftAgentInstructions and reviseAgentInstructions: 503 not_configured without a key, with the way out", async () => {
     const d = await refusal(web.draftAgentInstructions({ name: "Scribe", job: "Keeps notes" }));
     expect(d.status).toBe(503);
