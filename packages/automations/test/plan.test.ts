@@ -2,7 +2,7 @@
 import type { AutomationGraph } from "@polvo/kernel";
 import { describe, expect, it } from "vitest";
 
-import { planStep, topoOrder, topology, type NodeSnapshot, type NodeStatus } from "../src/index.js";
+import { earnsCard, planStep, topoOrder, topology, type NodeSnapshot, type NodeStatus } from "../src/index.js";
 import { edge, graph, node } from "./support/graphs.js";
 
 const NOW = new Date("2026-11-09T12:00:00Z");
@@ -261,5 +261,29 @@ describe("planStep on random graphs", () => {
         }),
       ).toMatchObject({ skip: [], start: [] });
     }
+  });
+});
+
+describe("earnsCard: when a run's card goes into the routine's thread", () => {
+  const loop = graph(
+    [node("t", "core.schedule"), node("status", "core.call_tool"), node("go", "core.branch"), node("ask", "core.prompt_agent")],
+    [edge("t", "status"), edge("status", "go"), edge("go:true", "ask")],
+  );
+  const at = (states: Record<string, NodeStatus>) => rowsOf(states);
+
+  it.each<[string, Record<string, NodeStatus>, "succeeded" | "partial" | "failed" | null, boolean]>([
+    ["only the gate has started: wait", { t: "succeeded", status: "running", go: "pending", ask: "pending" }, null, false],
+    ["the branch said no and the run ended: never", { t: "succeeded", status: "succeeded", go: "succeeded", ask: "skipped" }, "succeeded", false],
+    ["a step past the gate started", { t: "succeeded", status: "succeeded", go: "succeeded", ask: "running" }, null, true],
+    ["a gate step waits (an approval)", { t: "succeeded", status: "waiting", go: "pending", ask: "pending" }, null, true],
+    ["the gate failed", { t: "succeeded", status: "failed", go: "skipped", ask: "skipped" }, "failed", true],
+    ["the run ran to its last step", { t: "succeeded", status: "succeeded", go: "succeeded", ask: "succeeded" }, "succeeded", true],
+  ])("%s", (_name, states, close, want) => {
+    expect(earnsCard(loop, at(states), close, "t")).toBe(want);
+  });
+
+  it("a graph with no gate earns it as soon as its first step starts", () => {
+    const g = graph([node("t", "core.manual"), node("say", "core.send_message")], [edge("t", "say")]);
+    expect(earnsCard(g, rowsOf({ t: "succeeded", say: "running" }), null, "t")).toBe(true);
   });
 });

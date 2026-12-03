@@ -62,7 +62,7 @@ describe("review notices", () => {
   });
 
   it("a child chat's run is quiet, like a helper's", () => {
-    const facts = { spaceId: "s", threadId: "t", state: "succeeded", endReason: null, name: "Kid" };
+    const facts = { spaceId: "s", threadId: "t", state: "succeeded", endReason: null, name: "Kid", fromRoutine: false, notify: false };
     expect(runNotice({ ...facts, delegated: true })).toBeNull();
     expect(runNotice({ ...facts, delegated: false })).not.toBeNull();
   });

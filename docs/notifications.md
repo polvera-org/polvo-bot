@@ -42,7 +42,10 @@ has one. The development stack on your Mac
   This one comes wherever you are, even with Polvo open.
 - **A task is done or failed.** An agent finished, failed, ran out of time, or stopped at a
   spending or step limit. This one comes **only when Polvo is not open on any of your screens**.
-  A task you stopped yourself, or one a restart ended, does not notify.
+  A task you stopped yourself, or one a restart ended, does not notify. A routine's turn in your
+  chat with an agent that ends well notifies unless its step has "Notify me when it is done"
+  switched off (the hourly Work loop has it off; the Morning brief, and any step made before the
+  switch existed, notify). One that fails or stops at a limit always does.
 
 What a notification holds: a name and a short line, such as "Reviewer needs your OK" and "Fix on
 acme/app#45". Never the content of a chat, a command, a file or a secret. Tapping it opens the

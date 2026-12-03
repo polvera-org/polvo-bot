@@ -2,6 +2,8 @@
 
 The owner keeps the loop's settings in the shared memory folder as `work-loop.md`, and lists it in the shared `INDEX.md`. The lead reads it every round. The rounds and the brief never change the goals in it; the lead writes new goals only at the end of a re-planning agreed with the owner (`references/replan.md`). To start, copy the block below into that file and fill in each `<...>`.
 
+Easier: ask the lead to set your first goals. It proposes them from your board and writes this note for you (`references/replan.md`, First goals).
+
 ```markdown
 ---
 title: Work loop settings

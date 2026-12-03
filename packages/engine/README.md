@@ -1164,7 +1164,8 @@ owner's routes (`requireSpaceOwner`); no tool, hook or listener calls them.
 | `recovery.ts` | `recoverSpace`, `spaceOpened` |
 | `refusals.ts` | The refusal codes and sentences |
 | `views.ts`, `guide.ts` | Rows for the `children` tool and the API; the lead's guide |
-| `work-status.ts` | `work_status`: the lead's host tool, the kernel tool (`workStatusHost()`, for automations) and the pure `decideWorkStatus` behind both; counts from `readWorkCounts` in `@polvo/db` |
+| `work-status.ts` | `work_status`: the lead's host tool, the kernel tool (`workStatusHost(deps)`, for automations) and the pure `decideWorkStatus` behind both; counts from `readWorkCounts` in `@polvo/db`, goals through the injected `readNote` (`engine.memory.sharedNote`) |
+| `work-goals.ts` | The Work loop's goals: `readWorkGoals`, the one rule that reads them out of `work-loop.md` (states `set`, `missing`, `empty`, `placeholder`, `unreadable`; at most 10, 300 characters each), and `readNoteGoals`, which fails closed. Shared by `work_status` and `GET /api/work-loop/goals` |
 
 **Who gets the tools.** `leadOf(scope)`: depth 0, a thread that is an agent thread with no parent,
 an agent with `can_lead`. Checked in `available` and again in every `call` (`not_lead`).

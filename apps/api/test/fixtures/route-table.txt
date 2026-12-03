@@ -91,6 +91,7 @@ GET /api/threads/:id/children private space -
 GET /api/threads/:id/messages private space -
 GET /api/threads/:id/proposals private space -
 GET /api/threads/:id/work private space -
+GET /api/work-loop/goals private space -
 GET /api/workspaces private space -
 GET /health public no-space -
 PATCH /api/agents/:id private space -

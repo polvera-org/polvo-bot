@@ -1,7 +1,7 @@
 import type { EgressRefusal, RunEgressDto, SessionWorkDto } from "@polvo/shared";
 
 import type { ChildRow } from "../domains/orchestration";
-import type { RunEgressRow, SessionWorkRow } from "../domains/work";
+import type { RunEgressRow, SessionWorkRow, WorkLoopGoalsRow } from "../domains/work";
 import type { RunRow, ThreadRow } from "../types";
 import { ago, SPACE, WORKSPACE } from "./ids";
 import { CHAT, CHILD, CHILD_CHAT } from "./orchestration";
@@ -141,4 +141,23 @@ export function runEgress(runs: readonly RunRow[], threads: readonly ThreadRow[]
       });
     });
   return out;
+}
+
+/**
+ * The Work loop's goals in polvera: two agreed with the lead, the book's sprint. The other spaces
+ * have no `work-loop.md`, so their Work loop page asks for goals.
+ */
+export function workLoopGoals(): WorkLoopGoalsRow[] {
+  return [
+    {
+      id: SPACE.polvera,
+      spaceId: SPACE.polvera,
+      state: "set",
+      goals: [
+        "Finish chapter 4. Done when: milestone Chapter 4 has no open issues",
+        "Print-ready PDF build. Done when: #31 closed",
+      ],
+      modifiedAt: ago(1, 3),
+    },
+  ];
 }

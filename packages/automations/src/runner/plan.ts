@@ -120,3 +120,33 @@ export function planStep(
   }
   return { skip, start, close, nextWakeAt };
 }
+
+/**
+ * Steps that only decide whether a run does anything: read a tool, take a branch. A run that has
+ * run nothing else yet has not done anything worth a message.
+ */
+export const GATE_TYPES: ReadonlySet<string> = new Set(["core.call_tool", "core.branch"]);
+
+/**
+ * Whether the run has earned its card in the routine's thread yet. A run that only read and
+ * branched so far waits; one that ends there, with a step skipped (a branch not taken), never gets
+ * one: an hour the Work loop says "not now" leaves no message and no unread, only its row in the
+ * run history. Anything else gets its card: a step past the gates starts, a step waits (an
+ * approval), the run fails, or it ends with nothing skipped (it did all it was asked).
+ */
+export function earnsCard(
+  graph: AutomationGraph,
+  nodes: ReadonlyMap<string, Pick<NodeSnapshot, "status">>,
+  close: RunCloseState | null,
+  triggerId: string | null,
+): boolean {
+  const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]));
+  for (const [id, { status }] of nodes) {
+    if (status === "waiting") return true;
+    if (id === triggerId || status === "pending" || status === "skipped") continue;
+    if (!GATE_TYPES.has(typeOf.get(id) ?? "")) return true;
+  }
+  if (close === null) return false;
+  if (close !== "succeeded") return true;
+  return ![...nodes.values()].some((n) => n.status === "skipped");
+}

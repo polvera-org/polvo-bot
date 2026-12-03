@@ -29,6 +29,7 @@ import {
   refusedIssues,
   useAutomation,
   useAutomationRuns,
+  useAutomations,
   useDeleteAutomation,
   useApplyAutomationUpdate,
   useDuplicateAutomation,
@@ -36,6 +37,7 @@ import {
   useRunAutomationNow,
   useThreads,
   useUpdateAutomation,
+  useWorkLoopGoals,
 } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
@@ -43,6 +45,7 @@ import { QueryView } from "../../components/QueryView";
 import { readingOrder } from "./editor/model/graph";
 import { referenceNamer, stepSummary } from "./editor/model/words";
 import { RunMark, StepGlyph, useAutomationContext } from "./parts";
+import { FIRST_GOALS_DRAFT, WorkLoopGoals, needsGoals, readsWorkStatus, useGoalsChat } from "./WorkLoopGoals";
 import {
   durationWords,
   isGoing,
@@ -56,6 +59,8 @@ import {
 
 const SHOWN_STEPS = 5;
 const SHOWN_RUNS = 6;
+/** The ready-made routine that asks for the first goals once a day while there are none. */
+const MORNING_BRIEF = "core/morning-brief";
 
 /**
  * "When this, do that", drawn as the flow it is: what starts it at the top, then each step in
@@ -121,6 +126,19 @@ function Sentence({ a }: { a: AutomationDto }) {
 }
 
 /** Route `/automations/:automationId`: one automation, as a sentence you can act on. */
+/**
+ * The words under "Its chat": true to what the routine will post. Waiting for goals it posts
+ * nothing. On with no chat yet (a run that only checks opens none): the first run that does
+ * something opens it.
+ */
+export function chatRowWords(f: { thread: boolean; enabled: boolean; waitsForGoals: boolean }): string {
+  if (f.waitsForGoals) return "Runs post here once you have goals.";
+  if (f.thread) return "Each run posts here, and you can answer from there.";
+  return f.enabled
+    ? "Its first run that starts work will post here."
+    : "Switch it on and each run will post in your chats.";
+}
+
 export function AutomationDetail() {
   const { automationId = "" } = useParams();
   const automation = useAutomation(automationId);
@@ -134,6 +152,14 @@ export function AutomationDetail() {
   const invalidate = useInvalidateSpace();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const workLoop = automation.data ? readsWorkStatus(automation.data) : false;
+  const goals = useWorkLoopGoals(workLoop);
+  const goalsChat = useGoalsChat(automation.data ?? { nodes: [] });
+  // Only the Work loop's switch-on looks for the brief: the list is read once it is on this page.
+  const gated = automation.data ? needsGoals(automation.data) : false;
+  /** The Work loop waits for goals: its runs say nothing until they are set. */
+  const waitsForGoals = gated && goals.data !== undefined && goals.data.state !== "set";
+  const all = useAutomations();
 
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -182,6 +208,31 @@ export function AutomationDetail() {
       },
     );
 
+  /**
+   * The words when the Work loop is switched on: without goals it starts nothing, so say so and
+   * offer the chat that sets them; with the Morning brief off, suggest it in one sentence.
+   */
+  const switchedOn = (name: string) => {
+    const noGoals = waitsForGoals;
+    const brief = (all.data ?? []).find((x) => x.source?.key === MORNING_BRIEF);
+    const said = noGoals
+      ? `It starts nothing until you set goals with ${goalsChat.name}.`
+      : "It will report in your chats.";
+    const why = noGoals ? "it asks for goals each morning" : "it sums up the board each morning";
+    const suggest =
+      !gated || !all.data || brief?.enabled
+        ? ""
+        : ` ${brief ? "Switch on" : "Add"} the Morning brief too: ${why}.`;
+    toast({
+      title: `${name} is on`,
+      description: `${said}${suggest}`,
+      variant: "success",
+      ...(noGoals && goalsChat.available
+        ? { action: { label: "Set goals", onClick: () => goalsChat.open(FIRST_GOALS_DRAFT) } }
+        : {}),
+    });
+  };
+
   const toggle = (enabled: boolean) => {
     if (!a) return;
     setSwitchTo(enabled);
@@ -189,11 +240,7 @@ export function AutomationDetail() {
       { id: a.id, patch: { enabled } },
       {
         onSuccess: () =>
-          toast({
-            title: enabled ? `${a.name} is on` : `${a.name} is off`,
-            description: enabled ? "It will report in your chats." : undefined,
-            variant: "success",
-          }),
+          enabled ? switchedOn(a.name) : toast({ title: `${a.name} is off`, variant: "success" }),
         onError: (err) => {
           const first = refusedIssues(err)?.find((i) => i.severity === "error");
           toast({
@@ -383,6 +430,8 @@ export function AutomationDetail() {
               ) : null}
             </div>
 
+            {workLoop ? <WorkLoopGoals a={auto} goals={goals} /> : null}
+
             <RowGroup title="State">
               <FormField
                 layout="row"
@@ -414,13 +463,13 @@ export function AutomationDetail() {
                   to={`/chat/${thread.id}`}
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description="Each run posts here, and you can answer from there."
+                  description={chatRowWords({ thread: true, enabled: auto.enabled, waitsForGoals })}
                 />
               ) : (
                 <NavRow
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description="Switch it on and each run will post in your chats."
+                  description={chatRowWords({ thread: false, enabled: auto.enabled, waitsForGoals })}
                 />
               )}
               {auto.source ? (

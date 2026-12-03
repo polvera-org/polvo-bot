@@ -6,7 +6,7 @@ import type { AutomationGraph, GraphNode, NodePolicy, NodeType, SpaceRef } from 
 
 import { TemplateError } from "../graph/templates.js";
 import { nodeName, readGraph } from "../graph/validate.js";
-import { planStep, type NodeSnapshot, type RunCloseState } from "./plan.js";
+import { earnsCard, planStep, type NodeSnapshot, type RunCloseState } from "./plan.js";
 import type { Transition } from "./runner.js";
 import {
   ACTIVE,
@@ -273,9 +273,15 @@ export async function planRun(
   };
   if (run.status === "queued") await beginRun(p);
   const { nextWakeAt, close } = await planRounds(p);
-  const cancelledApprovals = close && p.jobs.length === 0 ? await closeRun(p, close) : [];
+  const closing = close && p.jobs.length === 0 ? close : null;
+  const cancelledApprovals = closing ? await closeRun(p, closing) : [];
+  // No card yet: whether the run has earned one, from its nodes as this pass leaves them.
+  const card =
+    !p.run.cardMessageId &&
+    earnsCard(graph, snapshotOf(await tx.listNodeRuns(p.run.id)), closing, p.trigger?.id ?? null);
   return {
     run: p.run,
+    card,
     automationName: p.automationName,
     transitions: p.transitions,
     jobs: p.jobs,

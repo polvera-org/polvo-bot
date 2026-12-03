@@ -127,7 +127,7 @@ Seven core types, each passing the kernel's node conformance suite.
 | --- | --- | --- | --- | --- |
 | `core.schedule` | trigger | `{ at }` | `{ scheduledFor, firedAt, by?, note? }` | `daily HH:MM`, `mon,wed HH:MM`, `every Nh` (N 1 to 24, from local midnight), in the space's time zone. No cron. |
 | `core.manual` | trigger | `{}` | `{ by, note?, text, firedAt }` | Only "Run now". |
-| `core.prompt_agent` | action | `{ agentId, prompt, workspaceId?, thread?, harness?, model? }` | `{ text, state, sessionId, runId, costMicrousd }` | `Budget.check`, then `Runs.start`, then waits on the run. `thread`: `separate` (default, a session of its own, opened from the run) or `agent` (the owner's thread with that agent, from `Sessions.agentThread`). 0 retries. With `agent`, a chat that has a run going (the owner is talking, the agent handles a report) answers `busy`: the step waits its turn (`until`, asks again each minute under the same key) and fails as `timeout` when the chat stays busy past the step's `timeoutMs`, counted from the attempt's start. |
+| `core.prompt_agent` | action | `{ agentId, prompt, workspaceId?, thread?, notify?, harness?, model? }` | `{ text, state, sessionId, runId, costMicrousd }` | `Budget.check`, then `Runs.start`, then waits on the run. `thread`: `separate` (default, a session of its own, opened from the run) or `agent` (the owner's thread with that agent, from `Sessions.agentThread`). 0 retries. With `agent`, a chat that has a run going (the owner is talking, the agent handles a report) answers `busy`: the step waits its turn (`until`, asks again each minute under the same key) and fails as `timeout` when the chat stays busy past the step's `timeoutMs`, counted from the attempt's start. `notify` (default on; its schema says `default: true`) is for `agent`: a turn there that ends well pushes to the owner's phone unless it is `false`, so a graph made before the field keeps pushing; a failed, timed-out or capped turn always pushes. The run finds its step from its idempotency key (`stepKey`/`stepOfKey`). |
 | `core.call_tool` | action | `{ tool, input? }` | the tool's output | `Tools.invoke` with `grants = { tools: [tool], credentials: "plugin_slots" }`. An outward tool waits for its own approval. 2 retries for a `read` tool, else 0. |
 | `core.branch` | action | `{ left, op, right? }` | `{ result }` | Ports `true` and `false`. `op`: `eq`, `ne`, `contains` (ignores case), `gt`, `lt` (numbers), `empty`, `not_empty`. |
 | `core.wait_approval` | action | `{ summary, timeoutHours? }` | `{ decidedAt, decidedBy? }` | `Approvals.request`, default 24 h. Denied or expired fails the step (`denied` / `expired`). |
@@ -208,9 +208,13 @@ adds each step's reported cost to the run. It never calls `Budget.record`: the e
 pipeline and agent runs record their own spending.
 
 **The run card.** One message per run in the routine's thread, with the card
-`{ kind: "automation_run", automationId, automationRunId }`, posted when the run starts under the
-key `<runId>:card`. The card renders live from `automation.run.changed`. A firing that was skipped
-posts one line of text instead (one line for a whole outage).
+`{ kind: "automation_run", automationId, automationRunId }`, under the key `<runId>:card`. The
+card renders live from `automation.run.changed`. It is posted once the run has done something
+worth a message (`earnsCard` in `runner/plan.ts`): a step other than `core.call_tool` and
+`core.branch` starts, a step waits, the run fails, or it ends with no step skipped. A run that
+only read and branched to nothing (the Work loop's "not now" hour) posts nothing and adds no
+unread; it is still in the routine's run history. A firing that was skipped posts one line of
+text instead (one line for a whole outage).
 
 **Secrets.** Stored inputs, outputs and errors go through the kernel's `Redact`.
 

@@ -17,6 +17,23 @@
   milestones, agrees them with you, proposes Priority changes and which Backlog issues to make
   Ready and applies only what you agree to, and only then writes the new goals into
   `work-loop.md`. The loop's rounds and the brief never change your goals.
+- **No goals, no work, no noise.** Until you and your main agent agree on goals, the work loop
+  starts nothing and wakes no one: it checks quietly each hour. The morning brief opens by
+  offering to set them.
+- **Your goals on the routine's page.** The Work loop's page lists its goals, read-only, with
+  "Re-plan with <agent>", or says there are none yet with "Set goals with <agent>". Both open your
+  chat with a draft; nothing is sent until you send it. Switching the loop on without goals says
+  so, and suggests the Morning brief when it is off.
+- **Quieter rounds.** A step that asks an agent in your chat has a new "Notify me when it is
+  done" switch (`notify`), on unless you turn it off. The Work loop has it off, so a round that
+  ends well no longer pushes to your phone; the Morning brief, and routines you installed before,
+  still push. Failures and limits always push. An hour the loop starts nothing leaves no message
+  and no unread in its chat, only a row in its run history; this holds for any automation whose
+  run only calls tools and branches to nothing. The routine's prompt in your chat shows as one line
+  until Show all, and an empty round answers in one line.
+- **Goals are read the way you write them.** `## Goals`, `## Goals for December`, `**Goals**`,
+  `Sprint goals`, bullets or numbers, links and `<` in a goal: all count. Sub-steps under a goal,
+  and goals in a code block, are not goals.
 
 ### Look
 

@@ -3,7 +3,7 @@ import { defineNode, defineTool } from "@polvo/kernel";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { AutomationError, OUTPUT_LIMIT_BYTES } from "../src/index.js";
+import { AutomationError, OUTPUT_LIMIT_BYTES, stepOfKey } from "../src/index.js";
 import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
 import { busyChat } from "./support/busy.js";
 import { lookupTool, publishTool } from "./support/env.js";
@@ -108,6 +108,8 @@ describe.skipIf(!available)("runner", () => {
     const started = w.fakes.runs.started[0]!;
     expect(started.input.prompt).toBe('Summarise ["about octopus"] (1)');
     expect(started.input.idempotencyKey).toBe(`${d.run.id}:ask:1`);
+    // The key reads back as the step that started the run (the push notices find `notify` by it).
+    expect(stepOfKey(started.input.idempotencyKey)).toEqual({ automationRunId: d.run.id, nodeId: "ask", attempt: 1 });
     expect(started.input.origin).toMatchObject({ kind: "automation", automationId: id });
     expect(nodeOf(d, "ask").sessionId).toBe(started.run.sessionId);
     expect(nodeOf(d, "ask").agentRunId).toBe(started.run.runId);
@@ -222,6 +224,69 @@ describe.skipIf(!available)("runner", () => {
     });
     expect(nodeOf(d, "check").port).toBe("true");
     expect(nodeOf(d, "check").output).toEqual({ result: true });
+  });
+
+  /** The Work loop's shape: read a tool, branch on it, and only on `true` ask an agent. */
+  const gated = (right: string) =>
+    graph(
+      [
+        manual(),
+        lookup("status"),
+        node("go", "core.branch", { left: "{{status.output.count}}", op: "eq", right }),
+        node("ask", "core.prompt_agent", { agentId: w.agentId, prompt: "Start the next issue." }),
+      ],
+      [edge("trigger", "status"), edge("status", "go"), edge("go:true", "ask")],
+    );
+
+  it("a run that only read and branched to nothing leaves no card in the thread: only its row", async () => {
+    await world();
+    const id = await create("Gate", gated("2"));
+    const d = await runNow(w.automations, w.space, id);
+    expect(d.run.status).toBe("succeeded");
+    expect(statuses(d)).toMatchObject({ status: "succeeded", go: "succeeded", ask: "skipped" });
+    expect(w.fakes.sessions.messages).toEqual([]);
+    expect(d.run.cardMessageId).toBeNull();
+    // Still in the routine's run history.
+    expect((await w.automations.listRuns(w.space, id)).map((r) => r.id)).toContain(d.run.id);
+  });
+
+  it("a run that gets past the gate posts its card once, before the agent's step, as before", async () => {
+    await world();
+    w.fakes.runs.respond(() => ({ summary: "Started #12.", costMicrousd: 0 }));
+    const id = await create("Gate open", gated("1"));
+    const d = await runNow(w.automations, w.space, id);
+    expect(d.run.status).toBe("succeeded");
+    const thread = await w.fakes.sessions.routineThread(w.space, id);
+    const cards = w.fakes.sessions.messages.filter((m) => m.msg.card);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.sessionId).toBe(thread.sessionId);
+    expect(cards[0]!.msg.text).toBe("Gate open: run started");
+    expect(cards[0]!.msg.card).toEqual({ kind: "automation_run", automationId: id, automationRunId: d.run.id });
+    expect(d.run.cardMessageId).toBe(cards[0]!.messageId);
+  });
+
+  it("a gate-only run that fails, or that ran every step, still gets its card", async () => {
+    await world();
+    w.fakes.tools.handle("sample_lookup", () => ({ status: "error", message: "the board is down" }));
+    const failing = await create("Gate fails", gated("1"));
+    const started = await w.automations.runNow(w.space, failing, { userId: "owner" });
+    await w.automations.idle();
+    // Retrying the read (two retries, 5 s apart) is not yet worth a message.
+    expect(w.fakes.sessions.messages).toEqual([]);
+    for (let i = 0; i < 2; i++) {
+      w.clock.advance(5000);
+      await w.automations.tick();
+      await w.automations.idle();
+    }
+    const f = await detailOf(w.automations, w.space, started.id);
+    expect(f.run.status).toBe("failed");
+    expect(f.run.cardMessageId).not.toBeNull();
+
+    w.fakes.tools.handle("sample_lookup", () => ({ status: "ok", output: { items: [], count: 0 }, text: "", costMicrousd: 0 }));
+    const plain = await create("Read only", chain([manual(), lookup("find")]));
+    const p = await runNow(w.automations, w.space, plain);
+    expect(p.run.status).toBe("succeeded");
+    expect(p.run.cardMessageId).not.toBeNull();
   });
 
   it("retries a failed step after its backoff, on the injected clock", async () => {
