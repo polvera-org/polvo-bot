@@ -48,7 +48,7 @@ import {
   NODE_BIN,
   type ClaudeAcpProfileOptions,
 } from "../src/acp.js";
-import { createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp-harness.js";
+import { afterExit, createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp-harness.js";
 import { buildClaudeArgs, claudeRules } from "../src/args.js";
 import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
@@ -397,6 +397,17 @@ describe("_meta.claudeCode.options", () => {
 });
 
 describe("the profile's small parts", () => {
+  it("a skills folder that cannot be removed is logged; the run's exit stands", async () => {
+    const log = createMemoryLogger();
+    const ended = { code: 0, signal: null, stderrTail: "" };
+    const handle = { events: (async function* () {})(), cancel: () => Promise.resolve(), exit: Promise.resolve(ended) };
+    const wrapped = afterExit(handle, () => Promise.reject(new Error("EBUSY")), log);
+    await expect(wrapped.exit).resolves.toEqual(ended);
+    expect(log.entries).toEqual([
+      expect.objectContaining({ level: "warn", msg: "claude: the run's skills folder could not be removed" }),
+    ]);
+  });
+
   it("maps model ids to the adapter's aliases, others as they are", () => {
     expect(claudeModelValue("claude-fable-5-2")).toBe("fable");
     expect(claudeModelValue("claude-opus-4-8")).toBe("claude-opus-4-8");

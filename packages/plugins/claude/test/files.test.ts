@@ -1,7 +1,7 @@
 // The skills plugin as the run user finds it under users isolation: every folder the host's and
 // the run's group (0750), every file the run user's (0600), one folder per skill named for it.
 // `chown` is recorded, not done: the test runs as any user.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -119,10 +119,26 @@ describe("skills plugin folders", () => {
     const plugin = join(r.stateDir, "claude", "run-skills", r.runId);
     expect(files.pluginDir).toBe(plugin);
     expect(acpSkillsDir(r)).toBe(plugin);
-    expectRunUserReads(plugin);
-    expectDiscoverable(plugin, "review-a-change", REVIEW.description);
-    for (const d of [join(r.stateDir, "claude"), join(r.stateDir, "claude", "run-skills")]) {
+    // Every folder the host's, in the run's group, 0750; every file the host's too, 0640: no run
+    // of the space (they share one uid) can change another's copy.
+    const { dirs, files: written } = tree(plugin);
+    for (const d of dirs) {
       expect({ d, mode: statSync(d).mode & 0o777 }).toEqual({ d, mode: 0o750 });
+      expect({ d, owner: chowns.get(d) }).toEqual({ d, owner: { uid: HOST_UID, gid: RUN_AS.gid } });
+    }
+    expect(written.length).toBe(3);
+    for (const f of written) {
+      expect({ f, mode: statSync(f).mode & 0o777 }).toEqual({ f, mode: 0o640 });
+      expect({ f, owner: chowns.get(f) }).toEqual({ f, owner: { uid: HOST_UID, gid: RUN_AS.gid } });
+    }
+    expectDiscoverable(plugin, "review-a-change", REVIEW.description);
+    // `claude/` may be listed; `run-skills/` only passed through: its names are run ids.
+    const parents: [string, number][] = [
+      [join(r.stateDir, "claude"), 0o750],
+      [join(r.stateDir, "claude", "run-skills"), 0o710],
+    ];
+    for (const [d, mode] of parents) {
+      expect({ d, mode: statSync(d).mode & 0o777 }).toEqual({ d, mode });
       expect({ d, owner: chowns.get(d) }).toEqual({ d, owner: { uid: HOST_UID, gid: RUN_AS.gid } });
     }
     // Nothing of it in the run folder; a stale folder of the same run is replaced, not merged.
@@ -159,5 +175,19 @@ describe("skills plugin folders", () => {
     const r = req({ runAs: null, skills: [REVIEW] });
     await writeSkillsPlugin(join(r.runDir, "claude-plugin"), r.skills, r);
     expect(chowns.size).toBe(0);
+  });
+});
+
+describe("skill files in the state folder", () => {
+  it("are made new: a link planted at a file's place is never written through", async () => {
+    const r = req({ skills: [REVIEW] });
+    r.stateDir = join(r.workdir, "..", "state");
+    const outside = join(r.workdir, "..", "outside.md");
+    writeFileSync(outside, "mine");
+    const plugin = join(r.stateDir, "p");
+    mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
+    symlinkSync(outside, join(plugin, ".claude-plugin", "plugin.json"));
+    await expect(writeSkillsPlugin(plugin, r.skills, r, { shared: true })).rejects.toThrow();
+    expect(readFileSync(outside, "utf8")).toBe("mine");
   });
 });

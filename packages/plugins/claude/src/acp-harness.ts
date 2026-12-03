@@ -72,10 +72,15 @@ function forAcp(req: RunRequest): RunRequest {
   return { ...req, env };
 }
 
-/** `handle` whose `exit` resolves only after `cleanup` ran. */
-function afterExit(handle: RunHandle, cleanup: () => Promise<void>): RunHandle {
+/**
+ * `handle` whose `exit` resolves only after `cleanup` ran. A cleanup that fails is logged, never
+ * turned into the run's result: the run ended as it ended.
+ */
+export function afterExit(handle: RunHandle, cleanup: () => Promise<void>, log: Logger): RunHandle {
   const exit = handle.exit.then(async (x) => {
-    await cleanup();
+    await cleanup().catch((err: unknown) =>
+      log.warn({ err }, "claude: the run's skills folder could not be removed"),
+    );
     return x;
   });
   return { ...handle, exit };
@@ -181,7 +186,7 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
       await cleanup();
       throw err;
     }
-    return skills ? afterExit(handle, cleanup) : handle;
+    return skills ? afterExit(handle, cleanup, o.log) : handle;
   }
 
   return {

@@ -258,6 +258,13 @@ describe("per-run files", () => {
     expect(readdirSync(r.runDir)).toEqual([]);
   });
 
+  it("a run refused after its files were written leaves none of them behind", async () => {
+    // An untrusted run never resumes: buildClaudeArgs refuses it after writeRunFiles ran.
+    const r = req({ profile: "untrusted", conversationId: "c-1", instructions: "Be brief." });
+    await expect(harness().prepare(r)).rejects.toThrow(/never resumes/);
+    expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
   it("the skills folder is removed when the run ends, and when it fails", async () => {
     const ok = withState();
     await echoRun(harness(), ok);

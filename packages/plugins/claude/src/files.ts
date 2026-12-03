@@ -1,7 +1,8 @@
 // Per-run files the CLI reads: the settings, the MCP config (holds the bearer token), the agent's instructions
 // and the skills plugin. They live in `req.runDir`, never in the checkout (SKL-6); the skills plugin
 // lives in the space's state folder instead, where the run may read it (`readableSkillsDirOf`).
-import { chmod, chown, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { chmod, chown, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { skillDirName, skillMarkdown } from "@polvo/acp";
@@ -12,6 +13,15 @@ import { ClaudeError } from "./errors.js";
 
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o750;
+/** A skill file in the space's state folder: the host's; the run's group may read it, never change it. */
+const SHARED_FILE_MODE = 0o640;
+/**
+ * `run-skills/`: the run's group may pass through to its own run's folder, never list the others.
+ * Their names are run ids, and a run id names another run's folder (its MCP token) in the runDirs.
+ */
+const PASS_MODE = 0o710;
+/** A new file only: never through a link, never over a file already there. */
+const NEW_FILE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
 
 /** The plugin name; skills appear to the model as `polvo:<name>`. */
 export const SKILLS_PLUGIN_NAME = "polvo";
@@ -42,6 +52,25 @@ async function writePrivate(path: string, content: string, req: RunRequest): Pro
   await own(path, req, FILE_MODE);
 }
 
+/**
+ * A skill file in the space's state folder, as the ACP base writes its own (`@polvo/acp` local.ts):
+ * made new (never through a link, never over a file), the host's, in the run's group, 0640. Every
+ * run of the space has the same uid: a file the run user owned could be rewritten by any of them.
+ */
+async function writeShared(path: string, content: string, req: RunRequest): Promise<void> {
+  await mkdir(dirname(path), { recursive: true, mode: DIR_MODE });
+  const fh = await open(path, NEW_FILE_FLAGS, FILE_MODE);
+  try {
+    await fh.writeFile(content);
+    await fh.chmod(SHARED_FILE_MODE);
+  } finally {
+    await fh.close();
+  }
+  // By path: the file was made just now in a folder only the host can write, so nothing can stand
+  // at its place.
+  if (req.runAs && typeof process.getuid === "function") await chown(path, process.getuid(), req.runAs.gid);
+}
+
 /** `{ mcpServers: { polvo: { type: 'http', url, headers } } }`. Verified with an HTTP MCP server on 2.1.322. */
 export function mcpConfigJson(mcp: NonNullable<RunRequest["mcp"]>): string {
   return JSON.stringify({
@@ -62,10 +91,19 @@ function insideDir(root: string, path: string): string {
   return target;
 }
 
-/** The skills as a CLI plugin in `dir` (`.claude-plugin/plugin.json`, `skills/<slug>/`). */
-export async function writeSkillsPlugin(dir: string, skills: RunSkill[], req: RunRequest): Promise<void> {
+/**
+ * The skills as a CLI plugin in `dir` (`.claude-plugin/plugin.json`, `skills/<slug>/`). Files are
+ * the run user's (0600) in its runDir; `shared` (the space's state folder): the host's, 0640.
+ */
+export async function writeSkillsPlugin(
+  dir: string,
+  skills: RunSkill[],
+  req: RunRequest,
+  o: { shared?: boolean } = {},
+): Promise<void> {
+  const write = o.shared ? writeShared : writePrivate;
   await mkdir(dir, { recursive: true, mode: DIR_MODE });
-  await writePrivate(
+  await write(
     join(dir, ".claude-plugin", "plugin.json"),
     JSON.stringify({
       name: SKILLS_PLUGIN_NAME,
@@ -80,12 +118,12 @@ export async function writeSkillsPlugin(dir: string, skills: RunSkill[], req: Ru
     for (let i = 2; used.has(name); i += 1) name = `${skillDirName(skill.name)}-${i}`;
     used.add(name);
     const root = join(dir, "skills", name);
-    await writePrivate(join(root, "SKILL.md"), skillMarkdown(skill, name), req);
+    await write(join(root, "SKILL.md"), skillMarkdown(skill, name), req);
     for (const f of skill.files ?? []) {
       const target = insideDir(root, f.path);
       // Compared once normalised: "./SKILL.md" or "refs/../SKILL.md" must not replace it either.
       if (relative(root, target) === "SKILL.md") continue;
-      await writePrivate(target, f.content, req);
+      await write(target, f.content, req);
     }
   }
   // Every folder, not just the top one: the run user (users isolation) is only in the run's
@@ -104,24 +142,26 @@ async function foldersIn(dir: string): Promise<string[]> {
 
 /**
  * The run's skills plugin at `dir` (`skillsPluginDirOf`), both transports. In the space's state
- * folder its parents (`claude/run-skills`) are shared by the space's runs: made by the host, in
- * the run's group, 0750, so a run user can pass through and never write. A folder already there
- * (a crashed run's) is replaced: the folder is this run's alone.
+ * folder its parents are shared by the space's runs, made by the host in the run's group: `claude/`
+ * 0750, `run-skills/` 0710 (passed through, never listed: see `PASS_MODE`). A run user writes
+ * nothing there. A folder already there (an earlier attempt's) is replaced: it is this run's alone.
  */
 export async function writeSkillsPluginFolder(dir: string, req: RunRequest): Promise<void> {
   const root = req.stateDir ? resolve(req.stateDir) : null;
-  if (root && resolve(dir).startsWith(root + sep)) {
+  const shared = root !== null && resolve(dir).startsWith(root + sep);
+  if (shared) {
+    const parents = relative(root, dirname(resolve(dir))).split(sep);
     let p = root;
-    for (const part of relative(root, dirname(resolve(dir))).split(sep)) {
+    for (const [i, part] of parents.entries()) {
       p = join(p, part);
       await mkdir(p, { mode: DIR_MODE }).catch((e: NodeJS.ErrnoException) => {
         if (e.code !== "EEXIST") throw e;
       });
-      await own(p, req, DIR_MODE);
+      await own(p, req, i === parents.length - 1 ? PASS_MODE : DIR_MODE);
     }
     await rm(dir, { recursive: true, force: true });
   }
-  await writeSkillsPlugin(dir, req.skills, req);
+  await writeSkillsPlugin(dir, req.skills, req, { shared });
 }
 
 /**
