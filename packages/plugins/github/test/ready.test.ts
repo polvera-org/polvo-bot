@@ -136,6 +136,23 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     expect(comments()).toHaveLength(1);
   });
 
+  it("still says ready when taking the needs-human label off fails, and logs it", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.repos[REPO]!.labels[1] = ["needs-human"];
+    const prefix = `/repos/${REPO}/issues/1/labels/needs-human`;
+    w.gh.state.failNext.push({ prefix, status: 403, count: 1 });
+    expect(await sayReady(w.scope, review)).toBe(true);
+    // The removal was tried and refused.
+    expect(w.gh.state.failNext.filter((f) => f.prefix === prefix)).toEqual([expect.objectContaining({ count: 0 })]);
+    expect(comments()).toHaveLength(1);
+    expect(await readySha()).toBe(HEAD);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
+    const entries = (w.scope.ctx.log as unknown as { entries: { level: string; msg: string; data: Record<string, unknown> }[] }).entries;
+    expect(entries.filter((e) => e.level === "warn" && e.msg === "github: could not take the needs-human label off")).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ repo: REPO, pr: 1 }) }),
+    ]);
+  });
+
   it("keeps the needs-human label when CI is red", async () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "failure" }]);
     w.gh.state.repos[REPO]!.labels[1] = ["needs-human"];

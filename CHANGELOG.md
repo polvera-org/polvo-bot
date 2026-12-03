@@ -10,11 +10,7 @@
   request `needs-human` and recorded no landed fix. The branch is now read after such an error:
   when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
   re-review can say Ready to merge.
-- **The `needs-human` label comes off when the review loop says "Ready to merge".** Before, a pull request the loop had stopped on, escalated or asked about kept the label after a later commit was fixed and reported ready. A failed removal is logged and does not change the result.
-- **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
-  run only for the space's owner, like dismissing a review item. Any other member is refused with
-  "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
-  started the review.
+- **The `needs-human` label comes off when the review loop says "Ready to merge".** Before, a pull request the loop had stopped on, escalated or asked about kept the `needs-human` label after a later commit was fixed and reported ready. Only `needs-human` comes off: a custom label set on the escalate node stays. A failed removal is logged and does not change the result.
 
 ## 0.2.2 (2026-12-03)
 
