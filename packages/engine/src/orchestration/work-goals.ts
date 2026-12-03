@@ -22,11 +22,24 @@ export const WORK_GOALS_MAX = 10;
 /** The longest goal kept; the rest of it is cut. */
 export const WORK_GOAL_MAX_CHARS = 300;
 
-const HEADER = /^\s*(?:[-*+]\s+|#{1,6}\s+)?(?:short-term\s+)?goals\b/i;
+/**
+ * A goals header: a line that is only a goals label, on a heading (`## Goals`), a bullet
+ * (`- Short-term goals (most important first):`) or alone (`**Goals**`), bold or not, with at most
+ * one word before "goals" (`Sprint goals`, `Current goals`). `# Goals and settings` is a title, not
+ * a header.
+ */
+const HEADER =
+  /^(\s*)(#{1,6}\s+|[-*+]\s+)?(?:\*\*|__)?(?:[\w-]+\s+)?goals(?:\*\*|__)?\s*(?:\([^)]*\))?\s*:?\s*(?:\*\*|__)?\s*$/i;
 const HEADING = /^#{1,6}\s/;
-const TOP_BULLET = /^[-*+]\s/;
-const GOAL = /^\s*\d+[.)]\s+(\S.*)$/;
-const PLACEHOLDER = /<[^<>\n]+>/;
+/** A list item: a number (`1.`, `2)`) or a bullet, with an optional task box (`- [ ]`). */
+const ITEM = /^(\s*)(?:\d+[.)]|[-*+])\s+(?:\[[ xX]\]\s+)?(\S.*)$/;
+/**
+ * The template's own placeholders: `<goal>`, `<what GitHub shows, …>`, `<e.g. …>`. Never an
+ * autolink (`<https://…>`), a type (`Result<T>`) or a comparison (`p95 < 200ms … > 99.9%`).
+ */
+const PLACEHOLDER = /<(?:goal|what GitHub shows[^<>]*|e\.g\.[^<>]*)>/i;
+
+const indentOf = (s: string) => s.replace(/\t/g, "    ").length;
 
 /** Lines after a leading front matter block (`---` … `---`); all lines when it has none or never closes. */
 function body(lines: string[]): string[] {
@@ -35,21 +48,48 @@ function body(lines: string[]): string[] {
   return end < 0 ? lines : lines.slice(end + 1);
 }
 
-/** Pure. The note's text to its goals. Never answers `missing` or `unreadable`: those are the reader's. */
+/**
+ * The goals under the header at `at`: its list's shallowest items, in order (sub-steps under a
+ * goal are not goals). Under a bullet header the list is the lines indented below it, up to the
+ * next line as shallow as the header; under a heading or a lone label, up to the next heading, or
+ * to a line of text at the margin once the list has begun (`**Preferences**`).
+ */
+function section(lines: string[], at: number): string[] {
+  const head = HEADER.exec(lines[at]!)!;
+  const bullet = head[2] !== undefined && !HEADING.test(head[2]);
+  const depth = indentOf(head[1]!);
+  const items: { indent: number; text: string }[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (HEADING.test(line)) break;
+    if (line.trim() === "") continue;
+    const lead = indentOf(/^\s*/.exec(line)![0]);
+    if (bullet && lead <= depth) break;
+    if (HEADER.test(line)) break;
+    const m = ITEM.exec(line);
+    if (m) items.push({ indent: indentOf(m[1]!), text: m[2]!.trim() });
+    else if (!bullet && lead === 0 && items.length) break;
+  }
+  const top = Math.min(...items.map((i) => i.indent));
+  return items.filter((i) => i.indent === top).map((i) => i.text);
+}
+
+/**
+ * Pure. The note's text to its goals. Never answers `missing` or `unreadable`: those are the
+ * reader's. When in doubt it reads goals as set: a false "none" quietly stops the owner's loop.
+ * Each header is tried in order; the first with a real goal wins.
+ */
 export function readWorkGoals(text: string): WorkGoals {
   const lines = body(text.replace(/\r\n?/g, "\n").split("\n"));
-  const at = lines.findIndex((l) => HEADER.test(l));
-  if (at < 0) return { state: "empty", goals: [] };
-  const found: string[] = [];
-  for (const line of lines.slice(at + 1)) {
-    if (HEADING.test(line) || TOP_BULLET.test(line)) break;
-    const m = GOAL.exec(line);
-    if (m) found.push(m[1]!.trim());
+  let placeholders = false;
+  for (let at = 0; at < lines.length; at++) {
+    if (!HEADER.test(lines[at]!)) continue;
+    const found = section(lines, at);
+    const goals = found.filter((g) => !PLACEHOLDER.test(g));
+    if (goals.length)
+      return { state: "set", goals: goals.slice(0, WORK_GOALS_MAX).map((g) => g.slice(0, WORK_GOAL_MAX_CHARS)) };
+    if (found.length) placeholders = true;
   }
-  if (!found.length) return { state: "empty", goals: [] };
-  const goals = found.filter((g) => !PLACEHOLDER.test(g));
-  if (!goals.length) return { state: "placeholder", goals: [] };
-  return { state: "set", goals: goals.slice(0, WORK_GOALS_MAX).map((g) => g.slice(0, WORK_GOAL_MAX_CHARS)) };
+  return { state: placeholders ? "placeholder" : "empty", goals: [] };
 }
 
 /** Reads one note of the space's shared memory folder (`EngineMemory.sharedNote`). */

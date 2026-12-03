@@ -57,7 +57,8 @@ describe("readWorkGoals: the rule", () => {
     ],
     ["front matter only", "---\ntitle: Work loop settings\n---\n", { state: "empty", goals: [] }],
     ["an empty note", "", { state: "empty", goals: [] }],
-    ["a goals line with no numbered lines", "- Short-term goals:\n  - a bullet, not a goal\n", { state: "empty", goals: [] }],
+    ["a goals line with nothing under it", "- Short-term goals:\n- Preferences: builds per round 4\n", { state: "empty", goals: [] }],
+    ["a title with goals in it, and no list", "# Goals and settings\n\nNothing here yet.\n", { state: "empty", goals: [] }],
     [
       "front matter that names goals is not the header",
       "---\ngoals: 3\n---\n# Work loop\n- Board: polvera-org/1\n",
@@ -70,6 +71,60 @@ describe("readWorkGoals: the rule", () => {
     ],
   ])("%s", (_name, text, want) => {
     expect(readWorkGoals(text)).toEqual(want);
+  });
+
+  // Vero's probe table (review of 1b935b42): every way a real note writes its goals reads as set.
+  // When in doubt, set: a false "none" quietly stops the owner's loop.
+  it.each<[string, string, string[]]>([
+    ["a bold label", "**Goals**\n1. Ship it. Done when: #9 closed\n", ["Ship it. Done when: #9 closed"]],
+    ["a bold label with its colon inside", "**Goals:**\n1. Ship it\n", ["Ship it"]],
+    ["a bold heading", "## **Goals**\n1. Ship it\n", ["Ship it"]],
+    ["one word before: Sprint goals", "## Sprint goals\n1. Ship it\n", ["Ship it"]],
+    ["one word before: Current goals", "## Current goals\n1. Ship it\n", ["Ship it"]],
+    ["bullets under a heading", "## Goals\n- Ship it\n- Faster boot\n", ["Ship it", "Faster boot"]],
+    ["task boxes under a heading", "## Goals\n- [ ] Ship it\n- [x] Faster boot\n", ["Ship it", "Faster boot"]],
+    [
+      "indented bullets under a bullet header",
+      "- Short-term goals:\n  - Ship it\n  - Faster boot\n- Preferences: builds per round 4\n",
+      ["Ship it", "Faster boot"],
+    ],
+    [
+      "a title with goals in it before the bullet header",
+      "# Goals and settings\n- Board: polvera-org/1\n- Short-term goals:\n  1. Ship it\n- Preferences: none\n",
+      ["Ship it"],
+    ],
+    ["an autolink in a goal", "## Goals\n1. Docs live at <https://example.com/docs>\n", ["Docs live at <https://example.com/docs>"]],
+    ["a type in a goal", "## Goals\n1. Parse returns Result<T> everywhere\n", ["Parse returns Result<T> everywhere"]],
+    [
+      "a comparison in a goal",
+      "## Goals\n1. p95 < 200ms and uptime > 99.9%. Done when: #40 closed\n",
+      ["p95 < 200ms and uptime > 99.9%. Done when: #40 closed"],
+    ],
+    [
+      "numbered sub-steps under a goal are not goals",
+      "## Goals\n1. Ship it\n   1. write the notes\n   2. tag it\n2. Faster boot\n   - measure first\n",
+      ["Ship it", "Faster boot"],
+    ],
+    [
+      "a lone label's list ends at the next bold label",
+      "**Goals**\n1. Ship it\n\n**Preferences**\n- builds per round 4\n",
+      ["Ship it"],
+    ],
+    [
+      "a header with no goals gives way to the next one",
+      "## Goals\n\nSee below.\n\n- Short-term goals:\n  1. Ship it\n",
+      ["Ship it"],
+    ],
+  ])("reads goals as set: %s", (_name, text, goals) => {
+    expect(readWorkGoals(text)).toEqual({ state: "set", goals });
+  });
+
+  it("only the template's own placeholders are placeholders", () => {
+    expect(readWorkGoals("## Goals\n1. <goal>. Done when: <e.g. #152 closed>\n").state).toBe("placeholder");
+    expect(readWorkGoals("## Goals\n1. Ship. Done when: <what GitHub shows, e.g. #1 closed>\n").state).toBe(
+      "placeholder",
+    );
+    expect(readWorkGoals("## Goals\n1. Ship <it>\n").state).toBe("set");
   });
 
   it("ends the section at the next top-level bullet: Preferences is never swallowed", () => {
