@@ -69,7 +69,8 @@ export function useCannotLead(a: Graph): { agentId: string; name: string } | nul
   if (!startsWork(a)) return null;
   const ask = a.nodes.find((n) => n.type === "core.prompt_agent");
   const agent = ask ? cx.agentOf(ask) : undefined;
-  return agent && agent.canLead === false ? { agentId: agent.id, name: agent.name } : null;
+  // Absent reads as off, as the agent's own settings show it.
+  return agent && agent.canLead !== true ? { agentId: agent.id, name: agent.name } : null;
 }
 
 /**

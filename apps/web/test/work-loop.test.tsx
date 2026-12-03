@@ -238,6 +238,14 @@ describe("the work loop's agent can't lead", () => {
     expect(router.state.location.search).toBe("?focus=advanced");
   });
 
+  it("an agent whose Can lead is absent reads as off, as its settings show it", async () => {
+    const app = renderApp("/automations", { spaceId: SPACE.polvera });
+    app.server.db.table<{ id: string; canLead?: boolean }>(T.agents).update(AGENT.polLesson, { canLead: undefined });
+    const made = await makeWorkLoop(app.server, SPACE.polvera, AGENT.polLesson);
+    await act(() => app.router.navigate(`/automations/${made.id}`));
+    expect(await screen.findByText("Lesson Writer can't lead yet")).toBeInTheDocument();
+  });
+
   it("an older copy without the lead gate shows the banner, and its chat row stays the usual one", async () => {
     await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder, { v3: true });
     expect(await screen.findByText("Builder can't lead yet")).toBeInTheDocument();
