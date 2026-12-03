@@ -229,7 +229,7 @@ describeRefusal(refusal, timezone, { estimated? }) -> "The space's weekly budget
     · about $X API-equivalent". Paid tools and metered helpers still count, and the dollar meter
     still caps them.
   - Turns and time stop the run instead: the plugin's "Subscription: most turns per run" (default
-    80) and "Subscription: longest run, in minutes" (default 30). The engine's own limits stay the
+    320) and "Subscription: longest run, in minutes" (default 120). The engine's own limits stay the
     ceiling: the lower one applies (`runLimitsFor`). The run ends `capped` or `timed_out`.
   - `planRun` never refuses it for a used-up week (the week is counted in dollars, and this run
     adds none). A pay-per-use run in the same space still is refused. There is no weekly turn cap.
@@ -711,7 +711,7 @@ to the proxy, and the owner answers on an approval card in the thread.
   `{"behavior":"deny","message":"..."}`. There is no pending reply: the call is held open.
 - An allow rule that matches answers `allow` at once with no card.
 - Otherwise an approval is created (`tool: "permission"`), with a card that says what and where:
-  "Scout wants to run: npm test", "Scout wants to read /etc/hosts outside its folder", "Scout wants
+  "Mila wants to run: npm test", "Mila wants to read /etc/hosts outside its folder", "Mila wants
   to fetch https://…". Its lifetime is the smaller of the space's chat approval time and the hold
   limit. Approved: consumed, `allow`. Denied: `deny`. Hold limit reached: `deny` ("No one approved
   this in time.") and the approval is `expired`. Run ends while held: the approval is `cancelled`.
@@ -1034,8 +1034,8 @@ answer (`state` says which), so the caller can go on.
 | Start     | `unavailable`     | Whatever `runs.start` refuses (no harness, a deleted agent)                                                        |
 
 A refusal is a tool result `{ status: "refused", reason, message }`. The message is a sentence
-for the model and the owner alike, with what to do next: "You can't ask Wren: no line from you to
-Wren. You can ask: Scout, Quill." The owner reads it on the tool's row, and the caller's log gets
+for the model and the owner alike, with what to do next: "You can't ask Vero: no line from you to
+Vero. You can ask: Mila, Pena." The owner reads it on the tool's row, and the caller's log gets
 `notice delegation_refused` with the same message.
 
 ### What the helper gets
@@ -1071,10 +1071,10 @@ In the caller's run log, in the kernel's shapes (which `@polvo/shared` mirrors a
 renders):
 
 1. `delegation.started { delegationId, toAgentId, childSessionId, childRunId, task }`.
-2. `tool.progress` on the `delegate` call: "Wren started.", "Wren: <what its tool call does>",
-   "Wren needs your OK." At most one every `progressEveryMs` (2 s).
+2. `tool.progress` on the `delegate` call: "Vero started.", "Vero: <what its tool call does>",
+   "Vero needs your OK." At most one every `progressEveryMs` (2 s).
 3. A helper's approval, as `approval.requested` with the first detail
-   `{ label: "Asked by", value: "Wren, helping Lead" }`, and its `approval.resolved`. The approval
+   `{ label: "Asked by", value: "Vero, helping Ori" }`, and its `approval.resolved`. The approval
    row belongs to the helper's run and shows in the root thread (`approvals.list({ threadId })`,
    the thread's `waiting` state); the owner answers it with `approvals.decide` as any other.
    Through several levels the card keeps the name of the helper that asked.
@@ -1092,7 +1092,7 @@ message, and commit, discard and pull request on it are refused (`EngineError` `
 After a restart `recoverDelegations` (or `delegation.recoverSpace`) closes, in each interrupted
 caller's log, the helper approvals still shown as open (`approval.resolved`, `cancelled`) and the
 delegation (`notice delegation_interrupted`, then `delegation.finished`, `failed`, "The app
-restarted while Wren was working on this."), and ends the helpers' sessions. The engine's own
+restarted while Vero was working on this."), and ends the helpers' sessions. The engine's own
 recovery then ends both runs `failed` / `restart`. It must run first, since once the engine has
 closed a log nothing can be added to it: `engine.openSpace` calls it through the extension's
 `recoverSpace` hook. It is idempotent, so a host that still calls it before `openSpace` changes
@@ -1164,6 +1164,7 @@ owner's routes (`requireSpaceOwner`); no tool, hook or listener calls them.
 | `recovery.ts` | `recoverSpace`, `spaceOpened` |
 | `refusals.ts` | The refusal codes and sentences |
 | `views.ts`, `guide.ts` | Rows for the `children` tool and the API; the lead's guide |
+| `work-status.ts` | `work_status`: the lead's host tool, the kernel tool (`workStatusHost()`, for automations) and the pure `decideWorkStatus` behind both; counts from `readWorkCounts` in `@polvo/db` |
 
 **Who gets the tools.** `leadOf(scope)`: depth 0, a thread that is an agent thread with no parent,
 an agent with `can_lead`. Checked in `available` and again in every `call` (`not_lead`).

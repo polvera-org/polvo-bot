@@ -72,13 +72,3 @@ export function loadedStyle(id: string = DEFAULT_STYLE_ID): CharacterStyle | und
 
 registerStyle(polvoStyle);
 
-/*
- * `dither`: a 3D portrait. Its code and its mesh (about 2.1 MB) are fetched the first time it is
- * asked for: this dynamic import is the only way in, so a bundler puts them in a chunk and a file
- * of their own (test/lazyStyle.test.ts holds the main entry to that).
- */
-registerStyle({
-  id: "dither",
-  name: "Portrait",
-  load: () => import("./dither/index.js").then((m) => m.loadDitherStyle()),
-});

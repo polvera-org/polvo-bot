@@ -142,6 +142,7 @@ const ANTIGRAVITY_MANIFEST: PluginManifest = {
         kind: "text",
         label: "Antigravity CLI binary",
         help: "Absolute path to `agy`. Empty: the one this server installed.",
+        advanced: true,
       },
       {
         key: API_KEY_SLOT,

@@ -8,6 +8,7 @@ import {
 } from "../src/harness/index.js";
 import {
   checkHarness,
+  DEFAULT_RUN_LIMITS,
   resolvePluginConfig,
   settingsSchemaSchema,
   validatePluginConfig,
@@ -24,8 +25,10 @@ describe("harness billing settings", () => {
       "subscriptionMaxTurns",
       "subscriptionTimeoutMin",
     ]);
-    expect(DEFAULT_SUBSCRIPTION_MAX_TURNS).toBe(80);
-    expect(DEFAULT_SUBSCRIPTION_TIMEOUT_MIN).toBe(30);
+    expect(DEFAULT_SUBSCRIPTION_MAX_TURNS).toBe(320);
+    expect(DEFAULT_RUN_LIMITS.maxTurns).toBe(320);
+    expect(DEFAULT_SUBSCRIPTION_TIMEOUT_MIN).toBe(120);
+    expect(DEFAULT_RUN_LIMITS.timeoutMs).toBe(2 * 60 * 60_000);
   });
 
   it("billing defaults to metered, so the page shows pay per use rather than Not set (m2)", () => {
@@ -54,8 +57,8 @@ describe("harness billing settings", () => {
   it("turn subscription limits into turns and milliseconds, defaults for bad values", () => {
     expect(billingFromSettings({ billing: "subscription" })).toEqual({
       mode: "subscription",
-      maxTurns: 80,
-      timeoutMs: 30 * 60_000,
+      maxTurns: 320,
+      timeoutMs: 2 * 60 * 60_000,
     });
     expect(
       billingFromSettings({
@@ -70,7 +73,7 @@ describe("harness billing settings", () => {
         subscriptionMaxTurns: 0,
         subscriptionTimeoutMin: "x",
       }),
-    ).toEqual({ mode: "subscription", maxTurns: 80, timeoutMs: 30 * 60_000 });
+    ).toEqual({ mode: "subscription", maxTurns: 320, timeoutMs: 2 * 60 * 60_000 });
   });
 
   it("checkHarness refuses an unknown billing mode", () => {
@@ -79,5 +82,17 @@ describe("harness billing settings", () => {
     expect(checkHarness({ ...h, billing: { mode: "free" } } as unknown as Harness)).toContain(
       "billing.mode must be one of metered, subscription",
     );
+  });
+});
+
+describe("billing fields under Advanced (settings-simplify §5)", () => {
+  it("leave Billing visible and tuck the two subscription limits", () => {
+    const fields = billingSettingsFields("How you pay.");
+    expect(fields.map((f) => [f.key, f.advanced === true])).toEqual([
+      ["billing", false],
+      ["subscriptionMaxTurns", true],
+      ["subscriptionTimeoutMin", true],
+    ]);
+    expect(settingsSchemaSchema.safeParse({ fields }).success).toBe(true);
   });
 });

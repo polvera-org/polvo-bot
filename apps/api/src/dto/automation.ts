@@ -122,6 +122,8 @@ function nodeSummary(n: AutomationNodeRun, type: string | undefined): string | n
       return type === "core.wait_approval"
         ? (str(input.summary) ?? "Shall it go on?")
         : "Waiting for your OK before it goes out.";
+    // An agent step whose chat has a run going waits on a time, then asks again.
+    if (n.waitKind === "until" && type === "core.prompt_agent") return "Waiting for the chat to be free.";
     return "Working on it…";
   }
   if (n.status !== "succeeded") return null;

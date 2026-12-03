@@ -1,13 +1,13 @@
 import type { SettingsField } from "@polvo/shared";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { Button, FormField, FormStack, Icon, Input, Select, Switch } from "@polvo/ui";
+import { Badge, Button, FormField, FormStack, Icon, Input, Select, Switch } from "@polvo/ui";
 import { useState, type FormEvent } from "react";
 
 import { useAgents, useWorkspaces, type Plugin } from "../../api";
-import { Disclosure } from "../../components/Disclosure";
+import { AdvancedDisclosure, Disclosure } from "../../components/Disclosure";
 import { WarnLine } from "../../components/WarnLine";
 import { Rich } from "./model";
-import type { SchemaFormState } from "./formState";
+import { changedKeys, type SchemaFormState } from "./formState";
 
 /**
  * The settings of any plugin, drawn from its settings schema: text, secret, choice, toggle and
@@ -33,6 +33,7 @@ export function SchemaForm({
   const main = form.fields.filter((f) => !f.advanced && !isTucked(f));
   const advanced = form.fields.filter((f) => f.advanced && !isTucked(f));
   const aside = form.fields.filter(isTucked);
+  const changed = new Set(changedKeys(advanced, form.values));
   // Open "Advanced" the first time a problem is inside it, and leave it open after that.
   const [opened, setOpened] = useState(false);
   if (!opened && advanced.some((f) => form.issues[f.key])) setOpened(true);
@@ -64,13 +65,23 @@ export function SchemaForm({
         </Disclosure>
       ) : null}
       {advanced.length > 0 ? (
-        <Disclosure key={opened ? "open" : "closed"} summary="Advanced" defaultOpen={opened}>
+        <AdvancedDisclosure
+          key={opened ? "open" : "closed"}
+          changed={changed.size}
+          defaultOpen={opened}
+        >
           <div className="schema-form__advanced">
             {advanced.map((f) => (
-              <Field key={f.key} field={f} plugin={plugin} form={form} />
+              <Field
+                key={f.key}
+                field={f}
+                plugin={plugin}
+                form={form}
+                changed={changed.has(f.key)}
+              />
             ))}
           </div>
-        </Disclosure>
+        </AdvancedDisclosure>
       ) : null}
       {/* So Enter in a text box saves, without a second Save button on the page. */}
       <button type="submit" hidden tabIndex={-1} aria-hidden />
@@ -82,10 +93,13 @@ function Field({
   field,
   plugin,
   form,
+  changed = false,
 }: {
   field: SettingsField;
   plugin: Plugin;
   form: SchemaFormState;
+  /** Differs from its default: badged, so the "N changed" on the toggle can be found. */
+  changed?: boolean;
 }) {
   const saved = plugin.state.secretsSet.includes(field.key);
   const shownError =
@@ -95,7 +109,16 @@ function Field({
       ? "Not saved yet. polvo needs this one."
       : undefined);
   const common = {
-    label: field.label,
+    label: changed ? (
+      <>
+        {field.label}{" "}
+        <Badge variant="accent" className="schema-form__changed">
+          Changed
+        </Badge>
+      </>
+    ) : (
+      field.label
+    ),
     description: field.help ? <Rich text={field.help} /> : undefined,
     error: shownError,
     optional: !field.required && field.kind !== "toggle",

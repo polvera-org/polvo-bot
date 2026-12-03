@@ -35,6 +35,7 @@ import {
 import type { Ctx, OrchestrationConfig, Reports } from "./service.js";
 import { spawnTools } from "./tools.js";
 import { listViews, viewOf } from "./views.js";
+import { workStatusTool } from "./work-status.js";
 import type { ChildView } from "./views.js";
 
 export interface Orchestration {
@@ -117,7 +118,7 @@ export function createOrchestration(
 
   const extension: EngineExtension = {
     name: "orchestration",
-    hostTools: [...spawnTools(ctx), ...mergeTools(ctx)],
+    hostTools: [...spawnTools(ctx), ...mergeTools(ctx), workStatusTool()],
     recoverSpace: (space) => recoverSpace(ctx, space),
     spaceOpened: (space) => spaceOpened(ctx, space),
     // Design 11.7: a child's runs are background work, with the lead's limits on tools, also
@@ -211,3 +212,15 @@ export { childrenInput, messageChildInput, spawnInput, stopChildInput } from "./
 export type { MessageChildInput, SpawnInput, StopChildInput } from "./tools.js";
 export { batchKey } from "./reports.js";
 export { leadGuide } from "./guide.js";
+export {
+  WORK_STATUS_TOOL,
+  decideWorkStatus,
+  inHours,
+  localClock,
+  readWorkStatus,
+  workStatusHost,
+  workStatusInput,
+  workStatusKernelTool,
+  workStatusOutput,
+} from "./work-status.js";
+export type { WorkStatus, WorkStatusInput } from "./work-status.js";

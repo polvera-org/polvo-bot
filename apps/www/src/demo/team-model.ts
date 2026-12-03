@@ -159,7 +159,7 @@ export function chartLayout(
 
 const w = OFFICE.words;
 
-/** "Pixel", "Pixel and Quill", "Pixel, Quill and Polvo". */
+/** "Pixel", "Pixel and Pena", "Pixel, Pena and Ori". */
 export function listNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} ${w.and} ${names.at(-1)}`;

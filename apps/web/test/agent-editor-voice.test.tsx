@@ -3,13 +3,15 @@
 // sample that plays and stops, and the loading, error, empty and truncated states.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { spaceKey } from "../src/api/queryClient";
 import { setDictationMock, setVoicesMock } from "../src/mock/domains/calls";
 import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { setActiveSpaceId } from "../src/state/activeSpace";
-import { mountApp, renderApp, startMockServer } from "./helpers";
+import { mountApp, renderApp, startMockServer, warmMarkdownEditor } from "./helpers";
+
+beforeAll(warmMarkdownEditor);
 
 const polvera = { spaceId: SPACE.polvera };
 const EDIT = `/agents/${AGENT.polZine}/edit`;
@@ -59,9 +61,7 @@ describe("agent editor: voice picker", () => {
           calls: false,
         }),
       );
-      // the look row stays; only the voice row goes
-      expect(screen.getByRole("heading", { name: "Its look" })).toBeInTheDocument();
-      expect(screen.queryByRole("heading", { name: "Its voice and look" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Its voice" })).toBeNull();
       expect(screen.queryByRole("combobox", { name: /^Voice/ })).toBeNull();
       expect(queryClient.getQueryData(spaceKey(SPACE.polvera, "calls", "voices"))).toBeUndefined();
     },
@@ -70,13 +70,13 @@ describe("agent editor: voice picker", () => {
   it("shows the default voice first, then the voices by name with their kind", async () => {
     const user = userEvent.setup();
     renderApp(EDIT, polvera);
-    expect(await screen.findByRole("heading", { name: "Its voice and look" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Its voice" })).toBeInTheDocument();
     const picker = await voicePicker();
     expect(picker).toHaveTextContent("Default voice (Rachel)");
     expect(document.querySelector("select")).toBeNull();
     await user.click(picker);
     const options = screen.getAllByRole("option");
-    expect(options).toHaveLength(13);
+    expect(options).toHaveLength(14);
     expect(options[0]).toHaveAccessibleName("Default voice (Rachel)");
     expect(options[1]).toHaveAccessibleName("Adam");
     expect(options[1]).toHaveAccessibleDescription("Premade");
@@ -186,7 +186,7 @@ describe("agent editor: voice picker", () => {
     setVoicesMock("truncated");
     renderApp(EDIT, polvera);
     await voicePicker();
-    expect(screen.getByText(/Showing the first 12 voices\./)).toBeInTheDocument();
+    expect(screen.getByText(/Showing the first 13 voices\./)).toBeInTheDocument();
   });
 
   it("a new agent is created with the voice chosen", async () => {

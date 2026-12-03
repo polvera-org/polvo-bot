@@ -25,7 +25,7 @@ import type { AutomationDto, AutomationRunDto, EditorCatalog, GraphIssue } from 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { Client, ORIGIN, SKIP_MESSAGE, dbReachable, removeDir, setupOwner, startStack, tempDir, throwawayDb, until } from "../e2e/support/stack.js";
+import { Client, ORIGIN, SKIP_MESSAGE, dbReachable, finished as runFinished, removeDir, send, setupOwner, startStack, tempDir, threadOf, throwawayDb, until } from "../e2e/support/stack.js";
 import type { Stack } from "../e2e/support/stack.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -297,6 +297,38 @@ describe.skipIf(!reachable)("automations contract (web client against the compos
     run(await web.cancelAutomationRun(again.id));
   });
 
+  it("a step into the agent's busy chat waits its turn, and the run view says so", async () => {
+    const thread = await threadOf(c, agentId);
+    // The owner is mid-conversation: a reply that takes a while.
+    stack.fake.script([{ sleepMs: 4000 }, ...fakeScripts.reply("Still here.")]);
+    const owner = await send(c, thread, "Let us talk first.");
+    const a = auto(
+      await web.createAutomation({
+        name: "Brief in my chat",
+        enabled: false,
+        nodes: [
+          { id: "when", type: "core.manual", kind: "trigger", label: "When I press run", config: {}, position: { x: 0, y: 0 } },
+          { id: "ask", type: "core.prompt_agent", kind: "action", label: "Brief me", config: { agentId, prompt: "Morning brief.", thread: "agent" }, position: { x: 0, y: 120 } },
+        ],
+        edges: [{ id: "e1", source: "when", target: "ask" }],
+      }),
+    );
+    const r = run(await web.runAutomation(a.id));
+    const waiting = await until(async () => {
+      const got = run(await web.getAutomationRun(r.id));
+      return got.nodes.find((n) => n.nodeId === "ask" && n.status === "waiting") ? got : null;
+    }, "the agent step to wait for the chat");
+    const step = waiting.nodes.find((n) => n.nodeId === "ask")!;
+    expect(step.summary).toBe("Waiting for the chat to be free.");
+    expect(step.waitingFor).toBe("agent");
+    expect(waiting.status).toBe("running");
+    run(await web.cancelAutomationRun(r.id));
+    expect((await runFinished(c, owner.runId)).status).toBe("succeeded");
+    // It started nothing in the busy chat: the owner's run is the only one that ran.
+    expect(stack.fake.runs.some((x) => x.prompt.includes("Let us talk first."))).toBe(true);
+    expect(stack.fake.runs.some((x) => x.prompt.includes("Morning brief."))).toBe(false);
+  });
+
   it("an invalid graph saves while off, is refused when switched on or run, with issues the editor can place", async () => {
     const a = auto(
       await web.createAutomation({
@@ -367,16 +399,20 @@ describe.skipIf(!reachable)("automations contract (web client against the compos
     clock.offsetMs = 0;
   });
 
-  it("the four ready-made automations install switched off, with their agents, and run their first step", async () => {
+  it("the six ready-made automations install switched off, with their agents, and run their first step", async () => {
     const bundled = z.array(bundledAutomationSchema).parse(await web.listBundledAutomations());
     const core = bundled.filter((b) => b.pluginId === "bundles");
-    expect(core.map((b) => b.key).sort()).toEqual(["core/friday-changelog", "core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy"]);
+    expect(core.map((b) => b.key).sort()).toEqual([
+      "core/friday-changelog", "core/hourly-work-loop", "core/morning-brief", "core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy",
+    ]);
     expect(core.every((b) => b.whenOn.length > 0 && b.nodes.length > 1)).toBe(true);
 
     for (const b of core) {
       const a = auto(await web.installBundledAutomation(b.key, b.pluginId));
       expect(a.enabled).toBe(false);
       expect(a.runnable, JSON.stringify(a.issues)).toBe(true);
+      // No warning either: a tool a graph calls (work_status) resolves, and every reference has a field.
+      expect(a.issues, b.key).toEqual([]);
       expect(a.source).toMatchObject({ plugin: "bundles", key: b.key, edited: false, updateAvailable: false });
       const r = run(await web.runAutomation(a.id));
       const done = await finished(r.id);
@@ -384,7 +420,7 @@ describe.skipIf(!reachable)("automations contract (web client against the compos
       expect(firstStep?.status, JSON.stringify(done.nodes)).toBe("succeeded");
     }
     const agents = await c.get<{ items: { name: string }[] }>("/api/agents");
-    expect(agents.json.items.map((x) => x.name)).toEqual(expect.arrayContaining(["Polvo", "Quill"]));
+    expect(agents.json.items.map((x) => x.name)).toEqual(expect.arrayContaining(["Ori", "Pena"]));
     const again = z.array(bundledAutomationSchema).parse(await web.listBundledAutomations());
     expect(again.filter((b) => b.pluginId === "bundles").every((b) => b.installedId !== null)).toBe(true);
   });
@@ -442,6 +478,93 @@ describe.skipIf(!reachable)("automations contract (web client against the compos
     expect(web.refusedIssues(on)?.some((i) => i.code === "unknown_type")).toBe(true);
     const ran = await refusal(web.runAutomation(a.id));
     expect(ran.status).toBe(400);
+  });
+
+  it("work_status: in the tool picker as a free read, and a routine branches on its go", async () => {
+    const catalog = editorCatalogSchema.parse(await web.getEditorCatalog());
+    expect(catalog.tools.find((t) => t.name === "work_status")).toMatchObject({
+      pluginId: "core",
+      effect: "read",
+      needsApproval: false,
+      paid: false,
+    });
+    const a = auto(
+      await web.createAutomation({
+        name: "Work gate",
+        enabled: true,
+        nodes: [
+          { id: "when", type: "core.manual", kind: "trigger", label: "When I press run", config: {}, position: { x: 0, y: 0 } },
+          { id: "status", type: "core.call_tool", kind: "action", label: "Work status", config: { tool: "work_status", input: { fromHour: 0, toHour: 24 } }, position: { x: 0, y: 120 } },
+          { id: "go", type: "core.branch", kind: "action", label: "Go?", config: { left: "{{status.output.go}}", op: "eq", right: "true" }, position: { x: 0, y: 240 } },
+          { id: "tell", type: "core.send_message", kind: "action", label: "Tell me", config: { text: "{{status.output.why}}" }, position: { x: 0, y: 360 } },
+        ],
+        edges: [
+          { id: "e1", source: "when", target: "status" },
+          { id: "e2", source: "status", target: "go" },
+          { id: "e3", source: "go", sourcePort: "true", target: "tell" },
+        ],
+      }),
+    );
+    expect(a.issues).toEqual([]);
+    const done = await finished(run(await web.runAutomation(a.id)).id);
+    expect(done.status).toBe("succeeded");
+    const status = done.nodes.find((n) => n.nodeId === "status")!;
+    expect(status.status).toBe("succeeded");
+    const out = status.output as { go: boolean; why: string; localDate: string; childrenLeftToday: number };
+    expect(typeof out.go).toBe("boolean");
+    expect(out.localDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(out.why.length).toBeGreaterThan(0);
+    // The branch follows the tool's answer: "tell" runs only on go.
+    expect(done.nodes.find((n) => n.nodeId === "tell")?.status ?? "skipped").toBe(out.go ? "succeeded" : "skipped");
+    auto(await web.updateAutomation(a.id, { enabled: false }));
+  });
+
+  /** manual → work_status(input) → branch on `left` → "tell" on true, "held" on false. */
+  const gateGraph = (input: Record<string, unknown>, left: string) => ({
+    nodes: [
+      { id: "when", type: "core.manual", kind: "trigger", label: "When I press run", config: {}, position: { x: 0, y: 0 } },
+      { id: "status", type: "core.call_tool", kind: "action", label: "Work status", config: { tool: "work_status", input }, position: { x: 0, y: 120 } },
+      { id: "go", type: "core.branch", kind: "action", label: "Go?", config: { left, op: "eq", right: "true" }, position: { x: 0, y: 240 } },
+      { id: "tell", type: "core.send_message", kind: "action", label: "Start", config: { text: "{{status.output.why}}" }, position: { x: -120, y: 360 } },
+      { id: "held", type: "core.send_message", kind: "action", label: "Hold", config: { text: "Held: {{status.output.why}}" }, position: { x: 120, y: 360 } },
+    ],
+    edges: [
+      { id: "e1", source: "when", target: "status" },
+      { id: "e2", source: "status", target: "go" },
+      { id: "e3", source: "go", sourcePort: "true", target: "tell" },
+      { id: "e4", source: "go", sourcePort: "false", target: "held" },
+    ],
+  });
+  const nodeOf = (r: AutomationRunDto, id: string) => r.nodes.find((n) => n.nodeId === id);
+
+  it("work_status: go false takes the branch's false path, and the next step does not run", async () => {
+    // A daily cap of 0 leaves no child today, whatever else the space is doing.
+    const a = auto(await web.createAutomation({ name: "Work gate, capped", enabled: true, ...gateGraph({ dailyChildCap: 0, fromHour: 0, toHour: 24 }, "{{status.output.go}}") }));
+    expect(a.issues).toEqual([]);
+    const done = await finished(run(await web.runAutomation(a.id)).id);
+    expect(done.status).toBe("succeeded");
+    const out = nodeOf(done, "status")!.output as { go: boolean; childrenLeftToday: number; why: string };
+    expect(out).toMatchObject({ go: false, childrenLeftToday: 0 });
+    expect(nodeOf(done, "go")).toMatchObject({ status: "succeeded", output: { result: false } });
+    expect(nodeOf(done, "held")?.status).toBe("succeeded");
+    expect(nodeOf(done, "tell")?.status ?? "skipped").toBe("skipped");
+    auto(await web.updateAutomation(a.id, { enabled: false }));
+  });
+
+  it("work_status: a branch on a reference that has no value fails, and nothing after it runs", async () => {
+    // A field work_status does not have is caught before any run.
+    const typo = auto(await web.createAutomation({ name: "Work gate, typo", enabled: false, ...gateGraph({}, "{{status.output.goo}}") }));
+    expect(typo.issues?.some((i) => i.code === "unknown_field" && i.nodeId === "go" && i.severity === "error")).toBe(true);
+    expect((await refusal(web.runAutomation(typo.id))).status).toBe(400);
+    // A value that is absent only at run time (no note typed with the run): the branch fails.
+    const a = auto(await web.createAutomation({ name: "Work gate, no note", enabled: true, ...gateGraph({ fromHour: 0, toHour: 24 }, "{{trigger.note}}") }));
+    expect(a.issues?.filter((i) => i.severity === "error")).toEqual([]);
+    const done = await finished(run(await web.runAutomation(a.id)).id);
+    expect(done.status).not.toBe("succeeded");
+    expect(nodeOf(done, "status")?.status).toBe("succeeded");
+    expect(nodeOf(done, "go")?.status).toBe("failed");
+    for (const id of ["tell", "held"]) expect(nodeOf(done, id)?.status ?? "skipped", id).not.toBe("succeeded");
+    auto(await web.updateAutomation(a.id, { enabled: false }));
   });
 
   it("duplicateAutomation and deleteAutomation", async () => {

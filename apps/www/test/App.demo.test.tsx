@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { App } from "../src/App";
 import * as content from "../src/content";
 
-import { SCENES, advance, fakeClock, playUntil, scene } from "./scenes";
+import { advance, fakeClock, playUntil, scene } from "./scenes";
 
-describe("the first-fold demo", SCENES, () => {
+describe("the first-fold demo", () => {
   it("plays one whole job, from the first message to the result, and starts over", () => {
     fakeClock();
     const { container } = render(<App />);
@@ -148,10 +148,10 @@ describe("the first-fold demo", SCENES, () => {
     /* the chart says who waits on you and who is working */
     const overview = within(d.getByTestId("demo-overview"));
     const asking = overview.getByRole("button", {
-      name: /^Polvo, lead\. Needs your OK: Publish page/,
+      name: /^Ori, lead\. Needs your OK: Publish page/,
     });
     expect(asking).toHaveTextContent(content.OFFICE.words.needs);
-    /* the header counts the octopuses the chart draws: Pixel works, Polvo waits on you */
+    /* the header counts the octopuses the chart draws: Pixel works, Ori waits on you */
     const office = overview.getByTestId("demo-chart");
     expect(office.querySelectorAll("[data-agent]")).toHaveLength(5);
     expect(office.querySelectorAll('[data-agent][data-state="working"]')).toHaveLength(1);
@@ -172,7 +172,7 @@ describe("the first-fold demo", SCENES, () => {
     /* whoever waits on you opens its chat, where it can be answered */
     fireEvent.click(
       within(d.getByTestId("demo-overview")).getByRole("button", {
-        name: /^Polvo, lead\. Needs your OK: Publish page/,
+        name: /^Ori, lead\. Needs your OK: Publish page/,
       }),
     );
     expect(d.getByTestId("demo-approval")).toBeInTheDocument();
@@ -204,7 +204,7 @@ describe("the first-fold demo", SCENES, () => {
       expect(d.getByText(content.TALKS[who].lines.at(-1)!.text)).toBeInTheDocument();
       expect(d.getByPlaceholderText(content.TALKS[who].composer)).toBeInTheDocument();
     }
-    /* Juno is open */
+    /* Iza is open */
     const plan = content.TALKS.juno;
     expect(d.getByRole("img", { name: plan.diagram!.label })).toBeInTheDocument();
     fireEvent.click(d.getByRole("radio", { name: content.TALK_WORDS.code }));

@@ -4,10 +4,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_STYLE_ID,
   POLVO_PRESETS,
+  collectPolvoNodes,
   getStyle,
   listStyles,
   loadedStyle,
   normalizePolvoSpec,
+  polvoColor,
   polvoLookOf,
   polvoSpecForSeed,
   polvoSpecOfLook,
@@ -75,10 +77,24 @@ describe("the polvo style's looks", () => {
 
     const chosen = polvoSpecOfLook({
       ...base,
-      data: { ...base.data, color: "moss", head: "bell" },
+      data: { ...base.data, color: "moss", accessory: "cap" },
     });
-    expect(chosen).toMatchObject({ color: "moss", head: "bell" });
+    expect(chosen).toMatchObject({ color: "moss", accessory: "cap", head: "blob" });
     expect(polvoSpecOfLook({ style: "polvo", version: 1, data: {} })).toEqual(polvoSpecForSeed(""));
+  });
+
+  it("draws a look stored with an old head as a blob, its other fields kept, the data untouched", () => {
+    for (const head of ["polvo", "round", "tall", "wide", "bulb", "bell"]) {
+      const base = polvoStyle.defaultLook("agent-3");
+      const stored: Look = { ...base, data: { ...base.data, head, color: "moss" } };
+      const before = JSON.stringify(stored);
+      const spec = polvoSpecOfLook(stored);
+      expect(spec, head).toMatchObject({ head: "blob", color: "moss" });
+      expect(JSON.stringify(stored), head).toBe(before);
+      expect(polvoStyle.avatar(stored, 48), head).toEqual(
+        polvoStyle.avatar({ ...stored, data: { ...stored.data, head: "blob" } }, 48),
+      );
+    }
   });
 
   it("writes a look of a spec that reads back as the same spec", () => {
@@ -109,10 +125,38 @@ describe("the polvo style's avatar", () => {
     );
   });
 
-  it("holds no raw colour: every paint is a token or none", () => {
-    const markup = polvoSvgMarkup(polvoStillFrame(normalizePolvoSpec(), "full", "needs"));
-    for (const [, paint] of markup.matchAll(/(?:fill|stroke):([^;"]+)/g))
-      expect(paint).toMatch(/^(none|var\(--polvo-char-[a-z-]+\))$/);
+  it("draws every part PolvoParts draws, so mount can paint onto it: tone, blush, marks, brow", () => {
+    const specs = SEEDS.map((seed) => polvoSpecForSeed(seed));
+    const twoTone = specs.find((s) => s.tone !== "none" && s.color2 !== "");
+    const marked = specs.find((s) => s.quirks.length > 0);
+    expect(twoTone, "a two-tone seed").toBeDefined();
+    expect(marked, "a seed with a quirk").toBeDefined();
+    for (const spec of [normalizePolvoSpec(), twoTone!, marked!]) {
+      const frame = polvoStillFrame(spec, "full", "idle");
+      const doc = new DOMParser().parseFromString(polvoSvgMarkup(frame), "image/svg+xml");
+      const svg = doc.documentElement as unknown as SVGSVGElement;
+      expect(collectPolvoNodes(svg), spec.seed).not.toBeNull();
+      const d = (part: string) => svg.querySelector(`[data-part="${part}"]`)?.getAttribute("d");
+      expect(d("tone"), spec.seed).toBe(frame.tone);
+      expect(d("blush"), spec.seed).toBe(frame.blush);
+      expect(d("marks"), spec.seed).toBe(frame.marks.d);
+      expect(d("brow"), spec.seed).toBe(frame.brow.d);
+    }
+    const tone = polvoStillFrame(twoTone!, "full", "idle");
+    const markup = polvoSvgMarkup(tone);
+    expect(markup).toContain(`fill:${polvoColor(tone.color2 || tone.color)}`);
+  });
+
+  it("holds no raw colour: every paint is a token, a mix of tokens, or none", () => {
+    const token = String.raw`var\(--polvo-char-[a-z-]+\)`;
+    const mix = String.raw`color-mix\(in oklab, ${token} \d+%, ${token}\)`;
+    const allowed = new RegExp(`^(none|${token}|${mix})$`);
+    const specs = [normalizePolvoSpec(), ...SEEDS.map((seed) => polvoSpecForSeed(seed))];
+    for (const spec of specs) {
+      const markup = polvoSvgMarkup(polvoStillFrame(spec, "full", "needs"));
+      for (const [, paint] of markup.matchAll(/(?:fill|stroke):([^;"]+)/g))
+        expect(paint, spec.seed).toMatch(allowed);
+    }
   });
 });
 
@@ -169,6 +213,15 @@ describe("the style registry", () => {
     expect(loadedStyle()).toBe(polvoStyle);
     expect(await getStyle()).toBe(polvoStyle);
     expect(await getStyle("no-such-style")).toBe(polvoStyle);
+  });
+
+  it("ships polvo as the only style; an agent saved with the removed dither style draws as polvo", async () => {
+    expect(listStyles()[0]).toEqual({ id: "polvo", name: "Polvo" });
+    expect(listStyles().filter((s) => !s.id.startsWith("fake-"))).toEqual([
+      { id: "polvo", name: "Polvo" },
+    ]);
+    expect(await getStyle("dither")).toBe(polvoStyle);
+    expect(loadedStyle("dither")).toBeUndefined();
   });
 
   it("loads a lazy style once, on first use, and tries again after a failed load", async () => {

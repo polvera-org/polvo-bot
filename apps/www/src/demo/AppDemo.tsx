@@ -102,7 +102,7 @@ function Handoff({
 }
 
 /**
- * The chat with Polvo: the job, as far as `view` says it has got. A picture while the script
+ * The chat with Ori: the job, as far as `view` says it has got. A picture while the script
  * plays; once it is yours (`live`), the approval can be answered.
  */
 function LeadStage({
@@ -114,7 +114,7 @@ function LeadStage({
 }: {
   view: DemoView;
   live: boolean;
-  /** You said no: nothing went out, and Polvo says what happens to the draft. */
+  /** You said no: nothing went out, and Ori says what happens to the draft. */
   denied: boolean;
   /** What has been typed into the message box so far. */
   typed: string;
@@ -137,7 +137,7 @@ function LeadStage({
           {view.sent ? <p className="msg-you enter">{DEMO.you}</p> : null}
           {view.thinking ? (
             <div className="msg enter">
-              <Face who="polvo" size={32} />
+              <Face who="polvo" size={40} />
               <p className="msg__text msg__text--quiet">
                 <TypingDots label="" /> {DEMO.thinking}
               </p>
@@ -145,7 +145,7 @@ function LeadStage({
           ) : null}
           {view.plan ? (
             <div className="msg enter">
-              <Face who="polvo" size={32} />
+              <Face who="polvo" size={40} />
               <p className="msg__text">{DEMO.plan}</p>
             </div>
           ) : null}
@@ -172,13 +172,13 @@ function LeadStage({
           {denied ? <Outcome title={a.no} note={a.noNote} refused /> : null}
           {denied ? (
             <div className="msg enter">
-              <Face who="polvo" size={32} />
+              <Face who="polvo" size={40} />
               <p className="msg__text">{DEMO.denied}</p>
             </div>
           ) : null}
           {view.result ? (
             <div className="msg enter">
-              <Face who="polvo" size={32} />
+              <Face who="polvo" size={40} />
               <div className="msg__text">
                 <p>{DEMO.answer}</p>
                 <p className="receipt__line">
@@ -211,7 +211,7 @@ interface Taken {
   answer: Answer;
 }
 
-/** Where the app starts when you take it over: the chat with Polvo, the approval unanswered. */
+/** Where the app starts when you take it over: the chat with Ori, the approval unanswered. */
 const AT_REST: Taken = { place: "chats", who: "polvo", pane: "stage", answer: "waiting" };
 
 /** The step of the script the job stands at once it is yours. */
@@ -235,7 +235,7 @@ function takenView(answer: Answer): DemoView {
   };
 }
 
-/** What is open when it is not the chat with Polvo: the overview, another place, or another chat. */
+/** What is open when it is not the chat with Ori: the overview, another place, or another chat. */
 function OtherStage({
   place,
   who,

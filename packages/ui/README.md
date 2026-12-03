@@ -23,7 +23,7 @@ The design authority is [DESIGN-A.md](DESIGN-A.md); token semantics live in
 | `src/components/<Name>/` | App UI components: `<Name>.tsx`, `<Name>.css`, `index.ts` and `USAGE.md` (template: [USAGE.template.md](USAGE.template.md)) |
 | `src/blocks/<Name>/` | Static-site blocks used by `@polvo/site-kit` (`Hero`, `Section`, `CardGrid`, `FAQ`, `Footer` and others), each with its own `USAGE.md` |
 | `src/internal/` | Shared private utilities |
-| `test/` | Component tests, `contrast.test.ts` (WCAG contrast assertions across light and dark), `polvoTheme.test.ts` (the character tokens, and parity with the moodboard prototype) and `agent-presets.test.ts`. The engine's own tests are in `packages/character/test` |
+| `test/` | Component tests, `contrast.test.ts` (WCAG contrast assertions across light and dark), `polvoTheme.test.ts` (the character tokens, and the moodboard prototype's palette) and `agent-presets.test.ts`. The engine's own tests are in `packages/character/test` |
 
 ## Rules
 

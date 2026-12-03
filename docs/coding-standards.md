@@ -19,8 +19,8 @@ see [patterns.md](patterns.md).
 
 `pnpm check` runs build, lint, typecheck and test in that order. `pnpm checks`
 (`scripts/checks.mjs`) is the whole check as CI scopes it, on Linux with Docker, with a `step`
-scope for each step of a flow and `full` for a merged branch; `node scripts/checks-remote.mjs`
-runs it on a check host ([dev.md](dev.md#checks-on-a-check-host),
+scope for the one check at the end of an implementation and `full` for a merged branch;
+`node scripts/checks-remote.mjs` runs it on a check host ([dev.md](dev.md#checks-on-a-check-host),
 [CONTRIBUTING.md](../CONTRIBUTING.md#the-whole-check-on-one-machine-pnpm-checks)). Prettier is not part of it, and
 some server files have lines longer than 100 columns. Format the lines you touch; do not reformat
 a whole file in a change that is about something else.
@@ -58,8 +58,7 @@ should.
   thing other packages import. A few packages have secondary entries declared in `exports`:
   `@polvo/base/node`, `@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`,
   `@polvo/db/github`, `@polvo/db/testing`, `@polvo/shared/automation-graph`, `@polvo/ui/styles.css`,
-  `@polvo/pages/testing`, `@polvo/acp/testing`, `@polvo/character/dither` (the `dither` style,
-  which the registry loads with a dynamic import), `@polvo/character/testing`,
+  `@polvo/pages/testing`, `@polvo/acp/testing`, `@polvo/character/testing`,
   `@polvo/plugin-elevenlabs/testing`,
   `@polvo/plugin-github/testing`, `@polvo/plugin-research/testing` and
   `@polvo/plugin-slack/testing`. A `/testing` entry is for tests: ESLint refuses every one in

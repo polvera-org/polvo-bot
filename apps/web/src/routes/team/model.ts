@@ -203,14 +203,14 @@ export function arrange(members: readonly Member[], lines: readonly DelegationLi
 
 // ---- words -------------------------------------------------------------------------------------
 
-/** "Noor", "Noor and Scout", "Noor, Scout and Bram". */
+/** "Noor", "Noor and Mila", "Noor, Mila and Ayan". */
 export function names(list: readonly { name: string }[]): string {
   const n = list.map((m) => m.name);
   if (n.length <= 1) return n[0] ?? "";
   return `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
 }
 
-/** "Juno can ask Noor and Scout for help." */
+/** "Iza can ask Noor and Mila for help." */
 export function canAskSentence(team: Team, m: Member): string {
   const h = team.helpersOf(m.id);
   return h.length
@@ -218,7 +218,7 @@ export function canAskSentence(team: Team, m: Member): string {
     : `${m.name} doesn't ask anyone for help yet.`;
 }
 
-/** "Juno and Quill can ask Scout." */
+/** "Iza and Pena can ask Mila." */
 export function askedBySentence(team: Team, m: Member): string {
   const a = team.askersOf(m.id);
   if (a.length) return `${names(a)} can ask ${m.name}.`;
@@ -242,7 +242,7 @@ export type LiveOf = (id: string) => Live | undefined;
 /** The one quiet word under an agent's name, and the state its avatar shows. */
 export interface MemberNow {
   state: Live["state"];
-  /** Short enough to sit under a name: "for Juno", "Needs you", "helper only". */
+  /** Short enough to sit under a name: "for Iza", "Needs you", "helper only". */
   word: string | null;
   /** How the word is printed: sky for work in motion, lime for your turn, flame for a failure. */
   tone: "working" | "needs-you" | "failed" | "quiet";
@@ -251,8 +251,8 @@ export interface MemberNow {
 }
 
 /**
- * The word under a name for who an agent works for: "for Polvo", "for Polvo, Juno",
- * "for Polvo, Juno +2", "for you, Polvo". Null when it works for you alone (the word is then
+ * The word under a name for who an agent works for: "for Ori", "for Ori, Iza",
+ * "for Ori, Iza +2", "for you, Ori". Null when it works for you alone (the word is then
  * "Working") or for nobody.
  */
 export function forWord(askers: readonly Asker[]): string | null {
@@ -261,12 +261,12 @@ export function forWord(askers: readonly Asker[]): string | null {
   return n.length <= 2 ? `for ${n.join(", ")}` : `for ${n[0]}, ${n[1]} +${n.length - 2}`;
 }
 
-/** "Working for Polvo and Juno", for a row; null when it works for nobody. */
+/** "Working for Ori and Iza", for a row; null when it works for nobody. */
 export function forLine(askers: readonly Asker[]): string | null {
   return askers.length ? `Working for ${names(askers)}` : null;
 }
 
-/** "Working for Polvo and Juno right now.", "Working for you right now." */
+/** "Working for Ori and Iza right now.", "Working for you right now." */
 export function forSentence(askers: readonly Asker[]): string {
   return `${forLine(askers) ?? "Working"} right now.`;
 }

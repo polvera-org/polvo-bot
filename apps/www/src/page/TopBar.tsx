@@ -21,7 +21,7 @@ export function TopBar({
   return (
     <header className="top">
       <a className="brand" href="#top" aria-label={CONTROLS.home}>
-        <PolvoIcon size={30} bare label="" />
+        <PolvoIcon size={40} bare label="" />
         <PolvoWordmark height={22} label="" />
       </a>
       <nav className="top__nav" aria-label="Sections">

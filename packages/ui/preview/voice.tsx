@@ -1,14 +1,11 @@
 /*
  * The character in a call, for review in a browser: `pnpm --filter @polvo/ui preview:avatars`, then
- * http://localhost:4405/voice.html (`?theme=dark` for dark, `?style=dither` for the portrait). The
- * live characters are mounted with the chosen style's `mount`, not with React; a fake voice feeds
- * `setLevel`. `dither` loads through the registry, as the app loads it (its chunk, then its mesh).
+ * http://localhost:4405/voice.html (`?theme=dark` for dark). The live characters are mounted with
+ * the `polvo` style's `mount`, not with React; a fake voice feeds `setLevel`.
  */
 import {
   CHARACTER_STATES,
   EMOTIONS,
-  getStyle,
-  listStyles,
   polvoSpecOfLook,
   polvoStyle,
   type CharacterHandle,
@@ -109,14 +106,6 @@ function Avatar({ style, seed, size }: { style: CharacterStyle; seed: string; si
 
 function App() {
   const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
-  const [styleId, setStyleId] = useState(params.get("style") ?? "polvo");
-  // The last style to land (or fail), by id: a stale one shows as loading until the new one lands.
-  const [loaded, setLoaded] = useState<{ id: string; style?: CharacterStyle; error?: string }>({
-    id: polvoStyle.id,
-    style: polvoStyle,
-  });
-  const style = loaded.id === styleId ? (loaded.style ?? null) : null;
-  const failed = loaded.id === styleId ? (loaded.error ?? null) : null;
   const [seed, setSeed] = useState<string>("polvo");
   const [state, setState] = useState<CharacterState>("listening");
   const [emotion, setEmotion] = useState<Emotion | "none">("none");
@@ -126,21 +115,6 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
-
-  useEffect(() => {
-    let live = true;
-    getStyle(styleId).then(
-      (s) => {
-        if (live) setLoaded({ id: styleId, style: s });
-      },
-      (err: unknown) => {
-        if (live) setLoaded({ id: styleId, error: String(err) });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [styleId]);
 
   return (
     <main>
@@ -155,13 +129,6 @@ function App() {
             { value: "light", label: "Light" },
             { value: "dark", label: "Dark" },
           ]}
-        />
-        <SegmentedControl
-          aria-label="Style"
-          size="sm"
-          value={styleId}
-          onValueChange={setStyleId}
-          options={listStyles().map((s) => ({ value: s.id, label: s.name }))}
         />
         <SegmentedControl
           aria-label="Agent"
@@ -192,17 +159,14 @@ function App() {
         </p>
       </header>
 
-      {style ? null : <p className="note">{failed ?? `Loading the ${styleId} style...`}</p>}
-      {style ? (
-        <StyleWalls
-          style={style}
-          seed={seed}
-          state={state}
-          emotion={emotion}
-          voice={voice}
-          onLevel={setLevel}
-        />
-      ) : null}
+      <StyleWalls
+        style={polvoStyle}
+        seed={seed}
+        state={state}
+        emotion={emotion}
+        voice={voice}
+        onLevel={setLevel}
+      />
     </main>
   );
 }
@@ -246,24 +210,17 @@ function StyleWalls({
         </div>
       </section>
 
-      {style.id === polvoStyle.id ? (
-        <section className="wall-block">
-          <h3>The four states as still frames (PolvoCharacter, animated off)</h3>
-          <div className="wall wall--baseline voice-row">
-            {STILL_STATES.map((s) => (
-              <figure key={s} className="voice-figure">
-                <PolvoCharacter
-                  animated={false}
-                  expression={s}
-                  spec={polvoSpecOf(seed)}
-                  size={96}
-                />
-                <figcaption className="note">{s}</figcaption>
-              </figure>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <section className="wall-block">
+        <h3>The four states as still frames (PolvoCharacter, animated off)</h3>
+        <div className="wall wall--baseline voice-row">
+          {STILL_STATES.map((s) => (
+            <figure key={s} className="voice-figure">
+              <PolvoCharacter animated={false} expression={s} spec={polvoSpecOf(seed)} size={96} />
+              <figcaption className="note">{s}</figcaption>
+            </figure>
+          ))}
+        </div>
+      </section>
 
       <section className="wall-block">
         <h3>avatar(look, size): the still picture, no animation loop</h3>

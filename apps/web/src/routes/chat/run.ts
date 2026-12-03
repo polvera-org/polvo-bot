@@ -302,7 +302,7 @@ const PAST: Readonly<Record<string, string>> = {
 
 /**
  * A request that was allowed without asking, as something done. The engine words it as the
- * question an approval card asks ("Run a command: Scout wants to run: gh auth status"); nobody
+ * question an approval card asks ("Run a command: Mila wants to run: gh auth status"); nobody
  * was asked, so the step reads "Ran a command: gh auth status".
  */
 export function allowedWords(message: string): string {

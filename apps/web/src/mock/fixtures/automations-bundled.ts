@@ -19,13 +19,13 @@ export interface BundledEntry {
 export const bundledAutomations: BundledEntry[] = [
   {
     key: "core/friday-changelog",
-    version: 2,
+    version: 3,
     name: "Friday changelog",
-    summary: "Every Friday Quill writes up what changed this week.",
+    summary: "Every Friday your writer writes up what changed this week.",
     pitch:
       "A plain 'what is new' note drafted from the week's real changes, waiting for you to read and send.",
     whenOn:
-      "Every Friday at 16:00, Quill reads this week's changes in its default workspace and drafts a short changelog in this routine's thread. It only drafts: it changes no file in the workspace, and you decide whether and where to send it. Quill needs a default workspace to see changes; without one it says so.",
+      "Every Friday at 16:00, your writer reads this week's changes in its default workspace and drafts a short changelog in this routine's thread. It only drafts: it changes no file in the workspace, and you decide whether and where to send it. The writer needs a default workspace to see changes; without one it says so.",
     agents: ["core/quill"],
     graph: {
       nodes: [
@@ -45,7 +45,7 @@ export const bundledAutomations: BundledEntry[] = [
         {
           id: "draft",
           type: "core.prompt_agent",
-          label: "Ask Quill",
+          label: "Ask your writer",
           config: {
             agentId: "core/quill",
             prompt:
@@ -87,13 +87,13 @@ export const bundledAutomations: BundledEntry[] = [
   },
   {
     key: "core/morning-summary",
-    version: 2,
+    version: 3,
     name: "Morning summary",
     summary: "Every weekday morning your main agent posts what to focus on today.",
     pitch:
       "A short weekday note from your main agent in its own thread: what matters today and what is waiting on you.",
     whenOn:
-      "Every weekday at 08:00 (your space's time zone), your main agent (Polvo, or the name you gave it) looks at what it knows of your priorities and the workspace and posts a short plan for the day to this routine's thread. It sends nothing outside the app.",
+      "Every weekday at 08:00 (your space's time zone), your main agent looks at what it knows of your priorities and the workspace and posts a short plan for the day to this routine's thread. It sends nothing outside the app.",
     agents: ["core/lead"],
     graph: {
       nodes: [
@@ -293,14 +293,14 @@ export const bundledAutomations: BundledEntry[] = [
 export const bundledAgents: { key: string; name: string; summary: string; avatarSeed: string }[] = [
   {
     key: "core/lead",
-    name: "Polvo",
-    summary: "Your main agent. Talk to it, and it gets the team on the job.",
+    name: "Ori",
+    summary: "Your main agent and thinking partner. Talk to it, and it gets the team on the job.",
     avatarSeed: "otto-lead",
   },
   {
     key: "core/quill",
-    name: "Quill",
-    summary: "Writes posts, emails, docs and changelogs in your voice.",
+    name: "Pena",
+    summary: "Writes posts, emails, pitches, docs and changelogs in your voice.",
     avatarSeed: "quill-writer",
   },
 ];

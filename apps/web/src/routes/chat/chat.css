@@ -23,6 +23,20 @@
      wide table, a path with no spaces) may make the column scroll sideways: what is wide wraps,
      or scrolls inside its own box. */
   overflow-x: hidden;
+  /* Pulling past either end bounces this scroll only, never the page behind it. */
+  overscroll-behavior-y: contain;
+}
+/* The conversation is as tall as what it holds, from the top: a short or just-cleared chat leaves
+   no empty band above its first row. (The kit's flush column is a grid at least the view's
+   height; held to that, a phone's browser can also keep the size of a tall scroll after a
+   `/clear`.) Only an empty chat fills the view, to centre its hello. */
+.thread-screen > .polvo-screen__body > .polvo-screen__column {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.thread-screen:has(.thread-body--empty) > .polvo-screen__body > .polvo-screen__column {
+  min-height: 100%;
 }
 /* the composer brings its own edge; the footer around it stays bare */
 .thread-screen > .polvo-screen__footer {
@@ -32,9 +46,11 @@
 .thread-body {
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   min-width: 0;
   max-width: 100%;
+}
+.thread-body--empty {
+  flex: 1 0 auto;
   min-height: 100%;
 }
 .thread-foot {
@@ -137,44 +153,72 @@
   color: var(--polvo-text-muted);
 }
 
-/* first-ever thread: who this is, what it is for, a few ways to start */
+/* first-ever thread: who this is, what it is for, a few ways to start.
+   One column no wider than it is given, so a long way to start wraps instead of pushing the
+   whole greeting off-centre and past the right edge on a phone. */
 .thread-hello {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   justify-items: center;
   align-content: center;
   gap: var(--polvo-space-2);
+  min-width: 0;
+  max-width: 100%;
   padding: var(--polvo-space-7) var(--polvo-page-gutter);
   text-align: center;
 }
 .thread-hello__title {
+  max-width: 100%;
   margin: var(--polvo-space-3) 0 0;
   font-size: var(--polvo-text-xl);
   font-weight: var(--polvo-weight-heavy);
   line-height: var(--polvo-leading-tight);
   letter-spacing: var(--polvo-tracking-tight);
+  overflow-wrap: anywhere;
 }
 .thread-hello__text {
-  max-width: 44ch;
+  max-width: min(44ch, 100%);
   margin: 0;
   color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
 }
 .thread-hello__starters {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--polvo-space-2);
+  width: 100%;
+  min-width: 0;
   max-width: 34rem;
   margin: var(--polvo-space-4) 0 0;
   padding: 0;
   list-style: none;
 }
+.thread-hello__starters > li {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  max-width: 100%;
+}
+/* A pill on one line; on two or more, the same edge with rounded corners. */
 .thread-hello__starters .polvo-suggestion-chip {
+  min-width: 0;
   min-height: 44px;
   height: auto;
-  padding-block: var(--polvo-space-2);
+  max-width: 100%;
+  padding: var(--polvo-space-2) var(--polvo-space-4);
+  border-radius: var(--polvo-radius-xl);
+  line-height: var(--polvo-leading-tight);
+  text-align: center;
+}
+/* The kit cuts a label to one line with an ellipsis; a way to start is read whole. */
+.thread-hello__starters .polvo-suggestion-chip__label {
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
   white-space: normal;
-  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 /* screen-reader only */
@@ -562,7 +606,7 @@
 
 .turn {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-columns: 40px minmax(0, 1fr);
   gap: var(--polvo-space-3);
   align-items: start;
   padding-right: var(--polvo-space-5);

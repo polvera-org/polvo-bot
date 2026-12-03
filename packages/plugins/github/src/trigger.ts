@@ -167,7 +167,7 @@ async function blocked(s: Scope, repo: string): Promise<string | null> {
  * Review skips that pass by themselves, and when the same head may be tried again: the next local
  * midnight for the daily cap and the budget, at once for a pause (a paused repo is not polled, so
  * a tick that gets here is past it). As `DEFERRED_REFUSALS` for a fix of answers. The rest is not
- * tried again here: `too_large` and `pr_cap` wait on the owner ("Review again"), a new head, a
+ * tried again here: `too_large` and `pr_cap` wait on the owner ("Try again"), a new head, a
  * draft made ready or polvo's own commit fire by themselves or not at all.
  */
 export const REVIEW_RETRIES: Readonly<Record<string, "midnight" | "now">> = {

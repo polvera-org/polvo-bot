@@ -4,6 +4,8 @@
 // without `can_lead`. (Untrusted runs get no guide at all: test/runs/guides.test.ts.)
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { Sessions } from "@polvo/kernel";
+
 import { createBudgetService, createDelegation, leadGuide } from "../../src/index.js";
 import { handOff } from "../delegation/support.js";
 import { owner } from "../support/engine.js";
@@ -26,6 +28,7 @@ describe("leadGuide", () => {
       "merge_child",
       "run_checks",
       "delegate",
+      "work_status",
     ])
       expect(guide, tool).toMatch(new RegExp(`\\b${tool}\\b`));
   });
@@ -50,6 +53,18 @@ describe("leadGuide", () => {
     expect(guide).toMatch(/Never split a change, rename or move files/);
     // Checks are advice, not a gate.
     expect(guide).toMatch(/Checks are advice, not a gate/);
+    // Checks are batched: one run at handover (after the merges and the lead's own edits), every
+    // failure fixed together, one rerun. Only an independent child, never merged here, is checked
+    // on its own, once, before its pull request is proposed.
+    expect(guide).toMatch(
+      /After the last merge and your own edits, before handing over, run_checks once on your folder\./,
+    );
+    expect(guide).toMatch(/Fix every failure in one batch/);
+    expect(guide).toMatch(/An independent child: run_checks with child once, then merge_child proposes/);
+    expect(guide.match(/run_checks with child/g)).toHaveLength(1);
+    expect(guide).toMatch(/then run_checks once more/);
+    expect(guide).not.toMatch(/before merging/);
+    expect(guide).toMatch(/its narrow tests/);
     // Children cannot spawn; the same agent may be spawned several times.
     expect(guide).toMatch(/Children cannot spawn/);
     expect(guide).toMatch(/the same agent several times/);
@@ -60,14 +75,22 @@ describe("leadGuide", () => {
     for (const part of ["Goal:", "Files:", "Facts:", "Done when:"]) expect(guide).toContain(part);
   });
 
+  it("checks work_status before a routine's batch, and never holds back the owner's own ask", () => {
+    expect(guide).toMatch(/When a routine wakes you to start new work, call work_status first/);
+    expect(guide).toMatch(/call work_status first, with the inputs it names/);
+    expect(guide).toMatch(/go false, or work_status fails: start nothing new and say why/);
+    expect(guide).toMatch(/never holds back what the owner asks/);
+  });
+
   it("names the pull request tools a lead uses for a child", () => {
     expect(guide).toMatch(/\bpropose_pull_request with child\b/);
     expect(guide).toContain('stack: "none"');
   });
 
   it("stays tight", () => {
-    // 900 before the pull request section (pr-proposals 2.6) took about 35 words.
-    expect(words(guide)).toBeLessThan(950);
+    // 900 before the pull request section (pr-proposals 2.6) took about 35 words, 950 before the
+    // work_status line for routines (daily loop design 2.1) took about 30.
+    expect(words(guide)).toBeLessThan(975);
   });
 });
 
@@ -142,6 +165,20 @@ describe.skipIf(!reachable)("who gets the guide", () => {
     );
     expect(helperRun).toBeDefined();
     expect(helperRun!.instructions).not.toContain("## Leading children");
+  });
+
+  it("a routine's run in the lead's own chat (thread: agent) does: it leads like the owner's", async () => {
+    const lead = await t.lead();
+    t.script(lead, reply());
+    const chat = await t.kernel.services.get(Sessions).agentThread(t.space, lead.id);
+    const started = await t.engine.runs.start(t.space, {
+      agentId: lead.id,
+      prompt: "Work loop.",
+      origin: { kind: "automation", automationId: "a1", automationRunId: "r1", nodeId: "loop" },
+      threadId: chat.threadId,
+    });
+    await t.done(started.runId);
+    expect(instructionsOf(started.runId).endsWith(`\n\n${guide}`)).toBe(true);
   });
 
   it("a lead's run outside a chat (a routine) does not", async () => {

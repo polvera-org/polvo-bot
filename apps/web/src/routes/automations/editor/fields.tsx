@@ -57,7 +57,7 @@ export interface RefTextProps {
 }
 
 /**
- * A field whose text may include results of earlier steps. They show as `⟨Scout's answer⟩` and
+ * A field whose text may include results of earlier steps. They show as `⟨Mila's answer⟩` and
  * are stored as the real reference (`{{nodes.ask.output.text}}`); one Backspace removes a whole
  * one. "Insert" lists what earlier steps answer, in plain words.
  */

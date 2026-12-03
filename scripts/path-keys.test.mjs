@@ -158,13 +158,14 @@ describe("the guard", () => {
     assert.match(bad[0].source, /SUITES/);
   });
 
-  test("a dead NOT_TESTS, CROSS_PATHS, ISOLATION_PATHS or IMAGE_PATHS entry fails", () => {
+  test("a dead NOT_TESTS, CROSS_PATHS, ISOLATION_PATHS, IMAGE_PATHS or SCRIPT_TEST_PATHS entry fails", () => {
     const bad = check({
       notTests: ["apps/web/test/gen2/"],
       crossPaths: ["docs/designs/"],
       // A file entry matches only itself, not as a prefix.
       isolation: ["packages/engine/src/run/", "scripts/test-isolation"],
       image: ["packages/sitekit/", ".dockerignor"],
+      scriptTests: ["packages/db/", "packages/dbx/"],
     });
     assert.deepEqual(
       bad.map((b) => `${b.source.split(" ")[0]} ${b.key}`),
@@ -175,6 +176,7 @@ describe("the guard", () => {
         "ISOLATION_PATHS scripts/test-isolation",
         "IMAGE_PATHS packages/sitekit/",
         "IMAGE_PATHS .dockerignor",
+        "SCRIPT_TEST_PATHS packages/dbx/",
       ],
     );
   });

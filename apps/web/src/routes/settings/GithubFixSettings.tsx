@@ -9,7 +9,7 @@ import {
   CHECKS_MODES,
   CHECKS_MODE_TEXT,
   FIX_MODES,
-  FIX_MODE_TEXT,
+  fixModeText,
   INSIDERS_ANSWER,
   LAND_FIXES,
   LAND_FIXES_TEXT,
@@ -61,7 +61,7 @@ export function FixMode({
         label={<ForRepo name="Fixes" repo={repo.fullName} />}
         hint={
           <span className="gh-fix-hint">
-            <span>{FIX_MODE_TEXT[s.fixMode]}</span>
+            <span>{fixModeText(s)}</span>
             {sameReason ? (
               <span>{blocked[reasons[0]!.value]}</span>
             ) : (

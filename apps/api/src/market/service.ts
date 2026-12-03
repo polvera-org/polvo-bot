@@ -56,15 +56,15 @@ export interface Market {
   install(space: SpaceRef, key: string, o?: { allowExisting?: boolean }): Promise<{ entry: MarketEntryDto; id: string; added: MarketChange[] }>;
   /** Takes back records an add just created. Only ids that belong to the entry's install set. */
   undo(space: SpaceRef, key: string, ids: string[], by: { userId: string }): Promise<void>;
-  update(space: SpaceRef, key: string, o: { keepCopy: boolean }): Promise<{ entry: MarketEntryDto; copyId: string | null }>;
+  update(space: SpaceRef, key: string, o: { keepCopy: boolean; by: { userId: string } }): Promise<{ entry: MarketEntryDto; copyId: string | null }>;
   remove(space: SpaceRef, key: string, by: { userId: string }): Promise<{ entry: MarketEntryDto; removal: MarketRemoval }>;
   team(space: SpaceRef, entryIds: string[]): Promise<number>;
   /** The catalog's team lines between the ready-made agents this space has, as agent ids. */
   suggestedTeam(space: SpaceRef): Promise<{ fromAgentId: string; toAgentId: string; why: string }[]>;
   /**
    * For `createAutomations({ bundleDeps })`: installs an automation's agents and skills. Core
-   * agents it adds for a plugin (`req.pluginId` a plugin's, or `forPlugin`: GitHub's Bram and
-   * Wren) get a line from the main agent, when the delegation rule allows one.
+   * agents it adds for a plugin (`req.pluginId` a plugin's, or `forPlugin`: GitHub's Ayan and
+   * Vero) get a line from the main agent, when the delegation rule allows one.
    */
   bundleDeps(
     space: SpaceRef,
@@ -182,7 +182,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       for (const p of picked) await removeRecord(c, space, p.kind, p.id, by);
     },
 
-    async update(space, key, { keepCopy }) {
+    async update(space, key, { keepCopy, by }) {
       const { src, listing: l } = find(space, key);
       const have = await installed(c, space);
       const rec = recordOf(have, l.kind, key);
@@ -200,7 +200,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           });
           copyId = copy.automation.id;
         }
-        await deps.automations.updateFromSource(space, rec.id, { force: true });
+        await deps.automations.updateFromSource(space, rec.id, { force: true, by });
         return { entry: await entryNow(c, space, key), copyId };
       }
 

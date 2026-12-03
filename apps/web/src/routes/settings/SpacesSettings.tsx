@@ -43,7 +43,7 @@ type Editing = { kind: "add" } | { kind: "rename"; space: Space } | null;
  */
 export function SpacesSettings() {
   const spaces = useSpaces();
-  const { space: current } = useActiveSpace();
+  const { space: current, spaces: all } = useActiveSpace();
   const switchSpace = useSwitchSpace();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -59,7 +59,8 @@ export function SpacesSettings() {
   return (
     <PageScaffold
       title="Spaces"
-      back="/settings"
+      // With one space this page sits behind Advanced; with more, its row is on the home.
+      back={all.length > 1 ? "/settings" : "/settings/advanced"}
       description="A space is one company: its own agents, chats, keys and budget."
       primaryAction={{ label: "Add a space", onClick: () => setEditing({ kind: "add" }) }}
     >

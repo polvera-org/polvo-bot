@@ -331,7 +331,7 @@ owner's hosts, their addresses and settings are in `docs/private/hosts.md` (not 
 From the laptop, one command sends a commit and starts its check there:
 
 ```sh
-node scripts/checks-remote.mjs --scope step --ref HEAD --base origin/feat/x   # a flow step
+node scripts/checks-remote.mjs --scope step --ref HEAD --base origin/feat/x   # end of implementation
 node scripts/checks-remote.mjs --scope full --ref feat/x --base origin/dev    # the merged flow branch
 node scripts/checks-remote.mjs result <run-id> --wait                         # its summary and exit code
 node scripts/checks-remote.mjs status                                         # the host's slots
@@ -346,9 +346,10 @@ green, 1 a failure), `summary.txt`, `output.txt` and a log per job. The hosts co
 
 **Two scopes.** Read the first lines of `summary.txt`: they say which one ran.
 
-- `step`, for each step of a flow: build, lint and typecheck as CI scopes them (the changed
-  packages, and their dependents' typecheck), and the tests of the changed packages only, on
-  SQLite only. In `@polvo/engine`, `@polvo/api` and `@polvo/web` only the test files related to
+- `step`, once at the end of an implementation and once after the batch of fixes, never after
+  each commit or fix ([AGENTS.md](../AGENTS.md#rules)): build, lint and typecheck as CI scopes
+  them (the changed packages, and their dependents' typecheck), and the tests of the changed
+  packages only, on SQLite only. In `@polvo/engine`, `@polvo/api` and `@polvo/web` only the test files related to
   the files changed since the base run (`vitest --changed <merge base>`). The summary says
   `STEP CHECK, NOT A FULL PASS` and the verdict line `scope step: not a full check`.
 - `full`, once on the merged flow branch: the changed packages' whole suites on Postgres and on

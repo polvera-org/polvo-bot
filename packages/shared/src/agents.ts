@@ -63,7 +63,7 @@ const agentFields = {
    * refused for a harness that cannot (Cursor).
    */
   autonomy: z.boolean(),
-  /** Character style id (`polvo`, `dither`). Null: the `polvo` style. */
+  /** Character style id: `polvo` (rows may hold the removed `dither`). Null: the `polvo` style. */
   characterStyle: z.string().trim().min(1).max(64).nullable(),
   /** The style's look for this agent (a JSON object only the style reads). Null: from the seed. */
   characterLook: z.record(z.string(), z.unknown()).nullable(),

@@ -26,8 +26,10 @@ import {
   type PluginStateRow,
   type SpaceRow,
 } from "../types";
+import type { PluginScenario } from "../fixtures/plugins";
 import { installEntry } from "./market";
 import { ORCH } from "./orchestration";
+import { pretendProgram } from "./plugins";
 import { slugify } from "./util";
 
 /**
@@ -43,8 +45,12 @@ import { slugify } from "./util";
 type OwnerRow = User & { id: "owner"; passwordHash: string };
 const OWNER_TABLE = "authOwner";
 
-/** What the pretend host finds, and whether it asks for a setup code. Set by fresh-install. */
-type Machine = "ready" | "login" | "none" | "demo";
+/**
+ * What the pretend host finds, and whether it asks for a setup code. Set by fresh-install.
+ * `manual`: Claude Code installed by hand and not signed in, on a machine where polvo installs and
+ * signs in nothing itself (a development machine).
+ */
+type Machine = "ready" | "login" | "none" | "manual" | "demo";
 type MachineRow = { id: "machine"; machine: Machine; tokenRequired: boolean };
 const MACHINE_TABLE = "authMachine";
 
@@ -138,6 +144,16 @@ const HARNESSES: Record<Machine, HarnessCheck[]> = {
   ready: [CLAUDE_READY, CURSOR_MISSING],
   login: [CLAUDE_LOGIN, CURSOR_MISSING],
   none: [CLAUDE_MISSING, CURSOR_MISSING],
+  manual: [CLAUDE_LOGIN, CURSOR_MISSING],
+};
+
+/** What Claude Code's plugin finds in the first space, after setup: the same machine. */
+const CLAUDE_AFTER_SETUP: Record<Machine, PluginScenario> = {
+  demo: "ok",
+  ready: "ok",
+  login: "not_signed_in",
+  none: "not_installed",
+  manual: "by_hand",
 };
 
 /** "Check again" plays the owner fixing things: nothing found -> needs sign-in -> ready. */
@@ -145,12 +161,13 @@ const AFTER_RECHECK: Record<Machine, Machine> = {
   none: "login",
   login: "ready",
   ready: "ready",
+  manual: "ready",
   demo: "demo",
 };
 
 /* ---- the first teammate ---- */
 
-/** The catalog's starter picks (Noor, Bram, Wren, Scout): a blurb and a first message each. */
+/** The catalog's starter picks (Iza, Ayan, Vero, Mila): a blurb and a first message each. */
 function starters(): StarterAgent[] {
   return marketStarters.flatMap((s) => {
     const e = marketCatalog.find((x) => x.id === s.entryId);
@@ -168,7 +185,7 @@ function starters(): StarterAgent[] {
   });
 }
 
-/** The main agent's template (`starters.json` `lead`): Polvo, with its first message. */
+/** The main agent's template (`starters.json` `lead`): Ori, with its first message. */
 function lead(): StarterAgent | null {
   const e = marketCatalog.find((x) => x.id === marketLead.entryId);
   return e && e.template.kind === "agent"
@@ -238,10 +255,11 @@ async function confirmDelete(ctx: MockContext, confirm: string, password: string
     throw new HttpError("forbidden", "That password isn't right.", { reason: "password" });
 }
 
-/** `{ machine?: "ready" | "login" | "none", code?: boolean }`; anything else falls back. */
+/** `{ machine?: "ready" | "login" | "none" | "manual", code?: boolean }`; anything else falls back. */
 function freshInstallBody(body: unknown): { machine: Exclude<Machine, "demo">; code: boolean } {
   const o = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-  const machine = o.machine === "login" || o.machine === "none" ? o.machine : "ready";
+  const machine =
+    o.machine === "login" || o.machine === "none" || o.machine === "manual" ? o.machine : "ready";
   return { machine, code: o.code === true };
 }
 
@@ -318,6 +336,7 @@ export const routes = [
       // The main agent goes in first: chats made at the same moment keep that order, so its chat
       // heads the list (the real API opens it last, which the newest-first list puts on top).
       const inSpace: MockContext = { ...ctx, spaceId: id, space: () => id };
+      pretendProgram(inSpace, "claude", CLAUDE_AFTER_SETUP[machine(ctx).machine]);
       const leadId = v.lead && leadPick ? (installEntry(inSpace, leadPick.id)?.id ?? null) : null;
       const teamIds = team.flatMap((key) => installEntry(inSpace, key)?.id ?? []);
       if (leadId && v.lead) shapeLead(inSpace, leadId, v.lead, teamIds);

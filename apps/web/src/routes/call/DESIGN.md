@@ -206,7 +206,7 @@ While the call is connected the app tells its agent what the owner sees (`layout
 mounted by the shell beside the call, `PUT /api/calls/:id/screen`): whether this screen is in
 front, the area of the app they are in (`areaOf` in `layout/places.ts`) and the name the chrome
 shows for it, the cards here in order and the one in front. A chat is named as its tab names it
-("Chat with Scout", with the chat's own title after a dot when it is not the main one); any other
+("Chat with Mila", with the chat's own title after a dot when it is not the main one); any other
 screen by the name at its top ("Settings", an agent's name, a published page's title), or its
 area's plain name when it shows none. Never a page's contents or an address.
 

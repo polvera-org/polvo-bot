@@ -80,7 +80,10 @@ export interface CharacterHandle {
 
 /** One way of drawing agents. */
 export interface CharacterStyle {
-  /** Stable id, stored with the agent: `polvo`, `dither`. Lowercase letters, digits and dashes. */
+  /**
+   * Stable id, stored with the agent: `polvo` (rows may hold the removed `dither`). Lowercase
+   * letters, digits and dashes.
+   */
   id: string;
   name: string;
   /** A look for an agent that has none, stable for the same seed (`agents.avatar_seed`, else the name). */

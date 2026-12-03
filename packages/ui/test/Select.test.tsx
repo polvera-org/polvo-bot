@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -235,6 +238,67 @@ describe("Select", () => {
       await user.click(trigger);
       expect(screen.getByRole("textbox", { name: "Search voices" })).toHaveValue("");
       expect(screen.getAllByRole("option")).toHaveLength(5);
+    });
+  });
+
+  // jsdom lays nothing out, so the sizing contract is read from the stylesheet. A long label once
+  // set the trigger's min-content width, and an `auto` grid track (the agent editor's section)
+  // grew to it: the page scrolled sideways on a phone. A native <select> at width 100% adds no
+  // min-content width; this one must not either, yet still size to its label where it is
+  // shrink-wrapped (a toolbar).
+  describe("long labels", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "../src/components/Select/Select.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    const decls = (sel: string) => {
+      const out = new Map<string, string>();
+      for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (m[1]!.trim().replace(/\s+/g, " ") !== sel) continue;
+        for (const d of m[2]!.split(";")) {
+          const i = d.indexOf(":");
+          if (i > 0) out.set(d.slice(0, i).trim(), d.slice(i + 1).trim().replace(/\s+/g, " "));
+        }
+      }
+      return out;
+    };
+
+    it("never grows past its container: the label's track can shrink to nothing", () => {
+      expect(decls(".polvo-select").get("min-width")).toBe("0");
+      expect(decls(".polvo-select").get("max-width")).toBe("100%");
+      const trigger = decls(".polvo-select__trigger");
+      expect(trigger.get("display")).toBe("grid");
+      expect(trigger.get("grid-template-columns")).toBe("minmax(0, 1fr) auto");
+      expect(trigger.get("max-width")).toBe("100%");
+      expect(decls(".polvo-select__current").get("min-width")).toBe("0");
+    });
+
+    it("truncates the chosen label in the trigger, after its icon", () => {
+      const { trigger } = setup({
+        options: [{ value: "a", label: "A".repeat(200), icon: <svg /> }],
+        defaultValue: "a",
+      });
+      // Two cells: what is chosen (icon and label), then the chevron.
+      const [current, chevron] = Array.from(trigger.children);
+      expect(trigger.children).toHaveLength(2);
+      expect(current).toHaveClass("polvo-select__current");
+      expect(current!.firstElementChild).toHaveClass("polvo-select__icon");
+      expect(current!.lastElementChild).toHaveClass("polvo-select__value");
+      expect(chevron).toHaveClass("polvo-select__chevron");
+      const value = decls(".polvo-select__value, .polvo-select__placeholder");
+      expect(value.get("white-space")).toBe("nowrap");
+      expect(value.get("text-overflow")).toBe("ellipsis");
+      expect(value.get("min-width")).toBe("0");
+    });
+
+    it("wraps a long option in the open list, which stays inside the screen", () => {
+      for (const sel of [".polvo-select__option-label", ".polvo-select__option-description"]) {
+        expect(decls(sel).get("white-space"), sel).toBe("normal");
+        expect(decls(sel).get("overflow-wrap"), sel).toBe("anywhere");
+      }
+      expect(decls(".polvo-select__list").get("max-width")).toBe(
+        "min(28rem, calc(100vw - 2 * var(--polvo-space-3)))",
+      );
     });
   });
 });

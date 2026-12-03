@@ -1,6 +1,111 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-03)
+
+Agents that keep working on their own, a core team out of the box, simpler setup and settings, and
+one drawing engine for every agent.
+
+Upgrading from 0.1.0: `sudo polvo upgrade` finds this release by itself, takes a backup first and
+runs the migrations at the first start. There are no new settings or environment variables.
+
+### Work loop
+
+- **Work loop and Morning brief** are new routines in the Market, with the `core/work-loop`
+  skill. Once switched on, the main agent checks the team's GitHub project board every hour
+  within its active hours and starts the next batch of work, up to a daily limit. Each morning
+  it sends a brief of what moved, what is blocked and what waits on you. Both need the GitHub
+  plugin, a main agent with **Can lead** on, and a `work-loop.md` note in shared memory. Nothing
+  runs until you add and switch them on.
+- **`work_status`** lets a routine or a lead read, before it starts a batch: whether the team is
+  idle, the active hours, the day's child count against its cap, and how much waits on you.
+- **Agents can keep an organization's GitHub project board** from a computer run: read it, add
+  items and set fields. The `gh` shim refuses to delete, close or unlink a board or to delete a
+  field. The token guide adds Organization > Projects and Actions (read and write); a token
+  without them still works for everything else.
+- **`prompt_agent` waits for a busy chat** instead of failing; the run says "Waiting for the
+  chat to be free."
+
+### Team
+
+- **A core team on new installs:** Ori is the main agent, with Mila (research and docs), Iza
+  (architecture), Ayan (building), Vero (review), Pixel (design), Pena (writing) and others, each with
+  the skills it works with (Catch me up, Comms craft, Live QA and others). Spaces made before
+  0.2.0 keep their agents and names.
+- **Bundled skills ship the files next to their `SKILL.md`**, such as `references/`.
+- **Checks run in batches.** The bundled builder and reviewer skills and the lead's guide run
+  narrow tests while working and the project's checks once at the end of an implementation, fix
+  every failure in one batch, then check once more. A reviewer reads that last run instead of
+  running everything again. A child that opens its own pull request is checked once before it.
+
+### Setup and settings
+
+- **Setup is two screens** (#155): who you are, then your main agent. Then one step connects a
+  program (Claude Code: install it, then sign in with your Claude account or paste a key) and you
+  say hi. "Do this later" skips it. The space is named "<your name>'s space".
+- **Settings has four groups**: you and your space, Basics (AI connection, Spending,
+  Notifications, General), Your team, and Connections. Options most people never change sit
+  under one **Advanced** section per screen, which counts what you changed; a risky setting that
+  is on stays named outside it. Budget is now **Spending**, shown per month. Settings > About is
+  under **Your account**. Old addresses still open the right screen.
+- **The server install's claim link carries the setup code** (`/welcome#code=…`) and fills it in.
+  The part after `#` never reaches the server or a proxy log, and the page removes it from the
+  address. The code is printed only to a terminal.
+- **Polvo is the host**, and the main agent is a character of its own: Ori on a new install.
+
+### Agents
+
+- **Instructions are edited formatted.** The agent editor's Instructions field shows headings,
+  lists, links and code as they read, with a small toolbar, and scrolls inside its own box.
+  It keeps your text exactly as written; anything it could not save back unchanged opens as
+  plain text, with a note saying so.
+- **A long choice no longer widens the page**: a long label in a dropdown, such as an ElevenLabs
+  voice name, is cut short in the field and wraps in the list.
+
+### Chat
+
+- **A cleared chat starts at the top.** After `/clear` on a phone, "Earlier messages hidden" sits
+  at the top with the hello under it, with no empty band above, and the chat scrolls only as far
+  as what it holds. A short chat is as tall as its messages. A chat cleared on another device
+  opens at its end, and "Jump to latest" no longer lingers after clearing or sending.
+- **Long starter messages wrap** in an empty chat (#154), and a wide code block in a list no
+  longer widens the whole reply.
+
+### Review
+
+- **Every GitHub item in Review can be settled there.** Any GitHub item waiting on you, besides a
+  question, has a Dismiss button that keeps it off the queue until a new run on the pull request. A
+  stopped loop (a failed run such as "That agent does not exist." too), a fix that failed its
+  checks, used fix rounds and a base conflict also have "Try again" (was "Review again", only for
+  reviews skipped for a limit), which runs the automation whose run stopped when it is still on.
+
+### Runs
+
+- **A run may last up to 2 hours and 320 turns** (was 30 minutes and 80 turns) before it stops
+  with "Stopped: it took too long" or at its turn limit. The idle limit is unchanged: a run with
+  nothing happening for 5 minutes still stops. A harness plugin's "Subscription: longest run, in
+  minutes" saved at 30 and "Subscription: most turns per run" saved at 80 (the old defaults) become
+  120 and 320 on upgrade; other values are kept. A single run can therefore cost more than
+  before.
+
+### Look
+
+- **Every agent is a blob** (#137): Polvo and every agent are drawn by one engine as a body grown
+  from the agent's seed, with small nubs for tentacles, the face kept clear in the middle, and now
+  and then a second colour or a face quirk. The bundled team keeps its crayons and accessories.
+  The favicon and the install icons are drawn from the same engine
+  (`node scripts/app-icons.mjs`).
+
+- **The Portrait style is gone.** The agent editor no longer has **Drawn as**, and the voice
+  section is **Its voice** again. An agent saved as Portrait (`character_style` `dither`) keeps
+  that value and is drawn as the octopus everywhere, the call screen included. The 3D bust, its
+  MakeHuman-derived mesh (about 2 MB) and its mesh tools are removed from `packages/character`.
+
+### Contributors
+
+- `AGENTS.md` and the docs describe batched checks on a check host. A spike on jcode as a harness
+  is in `docs/plans/jcode-harness-spike.md`.
+- Fixed: the antigravity plugin's test for a stopped call, and the landing page's scene tests,
+  which now hold animation frames while their clock is fake.
 
 ## 0.1.0 (2026-12-02)
 

@@ -47,7 +47,7 @@ describe("the chart", () => {
       "needs",
     );
     expect(agent("pixel").querySelector(".polvo-status")).toHaveAttribute("data-tone", "working");
-    expect(agent("pixel")).toHaveTextContent("for Polvo");
+    expect(agent("pixel")).toHaveTextContent("for Ori");
     expect(agent("pixel").querySelector(".polvo-character")).toHaveAttribute(
       "data-expression",
       "working",

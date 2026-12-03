@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { CallVoice, CallVoices } from "../../../api";
 import { Section } from "../../../components/Section";
-import { StyleRow } from "./StyleRow";
 
 /** ElevenLabs' kind of voice ("premade") as the list's second line ("Premade"). */
 const kindOf = (category: string | null) =>
@@ -42,29 +41,18 @@ export interface VoicesQuery {
 }
 
 /**
- * Its look, and its voice on a call. The look (a character style) is always here. The voice row
- * (one of the ElevenLabs account's voices, or the Voice calls plugin's default) is shown only
- * while the plugin can reach ElevenLabs: the editor passes `voice` then, and null otherwise.
+ * Its voice on a call: one of the ElevenLabs account's voices, or the Voice calls plugin's default.
+ * Shown only while the plugin can reach ElevenLabs (the editor decides).
  */
-export function LookAndVoiceSection({
-  look,
-  voice,
-}: {
-  look: { style: string; seed: string; name: string; onChange: (style: string) => void };
-  voice: { voices: VoicesQuery; voiceId: string; onChange: (voiceId: string) => void } | null;
+export function VoiceSection(props: {
+  voices: VoicesQuery;
+  /** "" = the default voice. */
+  voiceId: string;
+  onChange: (voiceId: string) => void;
 }) {
   return (
-    <Section
-      id="agent-voice"
-      title={voice ? "Its voice and look" : "Its look"}
-      description={
-        voice ? "How it sounds when you call it, and how it is drawn." : "How it is drawn."
-      }
-    >
-      <div className="agent-editor__traits">
-        <StyleRow value={look.style} seed={look.seed} name={look.name} onChange={look.onChange} />
-        {voice ? <VoiceRow {...voice} /> : null}
-      </div>
+    <Section id="agent-voice" title="Its voice" description="How it sounds when you call it.">
+      <VoiceRow {...props} />
     </Section>
   );
 }

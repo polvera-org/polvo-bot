@@ -1,7 +1,7 @@
 // Bundled content (contract §4): the three automations the repo switches install per repository,
 // as instances (G10): review only, "Fix small things" and "Review and fix issues". They run the
-// roster's own agents, not agents of this plugin: Wren (`core/wren`) reviews and Bram
-// (`core/bram`) fixes and syncs, so a PR review and a chat review share Wren's rubric, and the
+// roster's own agents, not agents of this plugin: Vero (`core/wren`) reviews and Ayan
+// (`core/bram`) fixes and syncs, so a PR review and a chat review share Vero's rubric, and the
 // owner's model and caps on each apply. Installing an automation installs them from the core
 // catalog when missing (`bundleDeps`). Every GitHub run is under the untrusted profile, which the
 // engine enforces whatever the agent: no tools, no skills, no memory, no shell; the host commits
@@ -114,7 +114,7 @@ const RESOLVE_ATTEMPTS = 4;
  */
 export const RESOLVE_RETRY_MODEL = "claude-sonnet-5-5";
 
-/** The fix steps of "Review and fix issues": the fixer (Bram), its tries, landing, checks required. */
+/** The fix steps of "Review and fix issues": the fixer (Ayan), its tries, landing, checks required. */
 const resolveFix = (o: { reviewId: string; findings: "all" | "answered" | "ci" }) => ({
   reviewId: o.reviewId,
   findings: o.findings,

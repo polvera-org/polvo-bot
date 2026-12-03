@@ -6,6 +6,7 @@
 import {
   clearGhIdentity,
   countGhRunsByState,
+  dismissGhRun,
   getGhIdentity,
   getGhRun,
   listGhDaily,
@@ -125,6 +126,11 @@ export interface GitHubControlService {
   answerQuestion(space: SpaceRef, id: string, input: { choice?: string | undefined; note?: string | undefined }): Promise<InAppAnswer>;
   /** Posts an answer given in Polvo on GitHub again, after its first post failed. */
   repostAnswer(space: SpaceRef, id: string): Promise<InAppAnswer>;
+  /**
+   * The owner takes a queue entry off the Review page (#153): marks its ledger row dismissed, once.
+   * The row keeps its history; a new run on the PR shows again. False when there is no such run.
+   */
+  dismissRun(space: SpaceRef, id: string): Promise<boolean>;
   /** `POLVO_ISOLATION=none`. */
   devMode(): boolean;
   /** The hosts the token may go to: the saved credential's allowed hosts. */
@@ -290,6 +296,10 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
     },
     repostAnswer(space, id) {
       return repostInAppAnswer(scope(space), id);
+    },
+    async dismissRun(space, id) {
+      const s = scope(space);
+      return (await dismissGhRun(s.space, id, s.deps.now())) !== null;
     },
     async prepareRerun(space, fullName, prNumber) {
       const s = scope(space);

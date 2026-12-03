@@ -183,7 +183,7 @@ describe.skipIf(!reachable)("the review queue", () => {
     expect(await getLiveReviewItem(t.space, f.child.id)).toBeNull();
   });
 
-  it("no tool decides an item: the lead's tools are the seven of orchestration", () => {
+  it("no tool decides an item: the lead's tools are the eight of orchestration", () => {
     expect(t.orch.extension.hostTools!.map((h) => h.name).sort()).toEqual(
       [
         "children",
@@ -193,6 +193,7 @@ describe.skipIf(!reachable)("the review queue", () => {
         "spawn",
         "stop_child",
         "sync_child",
+        "work_status",
       ].sort(),
     );
   });

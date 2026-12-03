@@ -31,6 +31,7 @@ import {
   type Agent,
 } from "../../../api";
 import { LeaveDialog } from "../../../components/LeaveGuard";
+import type { MarkdownEditorHandle } from "../../../components/MarkdownEditor";
 import { PageScaffold } from "../../../components/PageScaffold";
 import { useGoBack } from "../../../lib/back";
 import { skillTitle } from "../../../lib/skills";
@@ -43,7 +44,6 @@ import {
   blankForm,
   changeList,
   formFromAgent,
-  seedOf,
   sameForm,
   starterInstructions,
   toCreateInput,
@@ -57,7 +57,7 @@ import { InstructionsSection } from "./InstructionsSection";
 import { SkillsSection } from "./SkillsSection";
 import { ensureTraits, syncTraits, traitLines } from "./traits";
 import { TraitsSection } from "./TraitsSection";
-import { LookAndVoiceSection } from "./VoiceSection";
+import { VoiceSection } from "./VoiceSection";
 
 import "./editor.css";
 
@@ -116,7 +116,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
 
   const nameRef = useRef<HTMLInputElement>(null);
   const jobRef = useRef<HTMLInputElement>(null);
-  const textRef = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef<MarkdownEditorHandle>(null);
   const allowLeave = useRef(false);
   const skillsSeen = useRef<string[] | null>(start.skillsSeen);
 
@@ -440,19 +440,13 @@ export function EditorForm({ agent }: { agent?: Agent }) {
 
         <TraitsSection traits={form.traits} onChange={setTraits} />
 
-        <LookAndVoiceSection
-          look={{
-            style: form.characterStyle,
-            seed: seedOf(form),
-            name: form.name,
-            onChange: (characterStyle) => patch({ characterStyle }),
-          }}
-          voice={
-            voiceOn
-              ? { voices, voiceId: form.voiceId, onChange: (voiceId) => patch({ voiceId }) }
-              : null
-          }
-        />
+        {voiceOn ? (
+          <VoiceSection
+            voices={voices}
+            voiceId={form.voiceId}
+            onChange={(voiceId) => patch({ voiceId })}
+          />
+        ) : null}
 
         <InstructionsSection
           form={form}

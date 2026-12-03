@@ -274,7 +274,7 @@ export function troubleOf(
     case "budget":
       return {
         what: said || `${label} stopped because the spending limit was reached.`,
-        next: "Raise the limit in Settings, under Budget, or wait for it to reset. Then run it again.",
+        next: "Raise the limit in Settings, under Spending, or wait for it to reset. Then run it again.",
       };
     case "restart":
       return {

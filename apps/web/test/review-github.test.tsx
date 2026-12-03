@@ -7,11 +7,11 @@ import { renderApp } from "./helpers";
 
 /*
  * The Review page's GitHub entries (github-autofix design 2.6), on the mock's Mavu space: one per
- * row of the design's table, read-only but the question (Polvo never merges; github-loop design §5
- * answers a question here, with its options, a note and a retry of the post on GitHub; a pull
- * request whose review was skipped for a limit can be reviewed again), each
- * opening its page on GitHub in a new tab, and counted with everything else, so the page, the
- * strip's badge and the sidebar's pill agree. jsdom only: the look in light and dark and at 390px
+ * row of the design's table (Polvo never merges; github-loop design §5 answers a question here, with
+ * its options, a note and a retry of the post on GitHub; every other entry can be dismissed, and a
+ * stopped one, a failed fix or used rounds run again, #153), each opening its page on GitHub in a
+ * new tab, and counted with everything else, so the page, the strip's badge and the sidebar's pill
+ * agree. jsdom only: the look in light and dark and at 390px
  * is a browser check.
  */
 const mavu = { spaceId: SPACE.mavu };
@@ -19,11 +19,12 @@ const github = () => screen.getAllByTestId("review-entry").filter((e) => e.datas
 const entryOf = (t: string) => github().find((e) => e.textContent?.includes(t))!;
 
 describe("GitHub on the review page", () => {
-  it("lists each row of the table, opening GitHub in a new tab; only the question and the stopped ones have buttons", async () => {
+  it("lists each row of the table, opening GitHub in a new tab; each one that waits has a button that settles it", async () => {
     renderApp("/review", mavu);
     await screen.findAllByTestId("review-entry");
     // Oldest first, as every entry that holds nothing.
     expect(github().map((e) => e.querySelector("h2")?.textContent)).toEqual([
+      "Stopped: Load the lyrics view",
       "Stopped: Tune the playlist cache",
       "Stopped: Rework the audio pipeline",
       "Fix rounds used: Split the settings screen",
@@ -36,9 +37,16 @@ describe("GitHub on the review page", () => {
     for (const e of github()) {
       expect(e).toHaveTextContent("On GitHub");
       const names = within(e).queryAllByRole("button").map((b) => b.textContent);
-      if (e.textContent?.includes("Stopped:")) expect(names).toEqual(["Review again"]);
-      else if (!e.textContent?.includes("Question for you")) expect(names).toEqual([]);
-      else expect(names).not.toContain("Review again");
+      // Nothing that waits on the owner is left without a way to settle it here.
+      expect(names).not.toEqual([]);
+      if (/Stopped:|Fix did not pass its checks|Fix rounds used/.test(e.textContent ?? ""))
+        expect(names).toEqual(["Try again", "Dismiss"]);
+      else if (!e.textContent?.includes("Question for you")) expect(names).toEqual(["Dismiss"]);
+      else {
+        expect(names).toContain("Send answer");
+        expect(names).not.toContain("Dismiss");
+        expect(names).not.toContain("Try again");
+      }
       for (const a of within(e).getAllByRole("link")) {
         expect(a.getAttribute("href")).toMatch(/^https:\/\/github\.com\/mavu-studio\/player\/pull\/\d+/);
         expect(a).toHaveAttribute("target", "_blank");
@@ -84,7 +92,7 @@ describe("GitHub on the review page", () => {
     expect(await screen.findByText("Answered. The fix starts from your answer.")).toBeInTheDocument();
     // It leaves the queue: the poll would see it answered.
     await waitFor(() => expect(github().some((e) => e.textContent?.includes("Question for you"))).toBe(false));
-    expect(github()).toHaveLength(7);
+    expect(github()).toHaveLength(8);
   });
 
   const waitingList = () => screen.getByRole("list", { name: "Waiting for your decision" });
@@ -100,8 +108,8 @@ describe("GitHub on the review page", () => {
     expect(stopped).toHaveTextContent('pick its "Review it" step, and under Advanced set Skip large pull requests');
     expect(stopped).toHaveTextContent("3,342 changed lines, over the 3,000 limit.");
     expect(screen.getByText(`0 of ${total} decided`)).toBeInTheDocument();
-    await user.click(within(stopped).getByRole("button", { name: "Review again" }));
-    expect(await screen.findByText("Reviewing it again.")).toBeInTheDocument();
+    await user.click(within(stopped).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Trying again.")).toBeInTheDocument();
     // The queue is read again: the entry left what waits on the owner and is under way.
     await waitFor(() => expect(within(waitingList()).queryByText(`Stopped: ${LARGE}`)).not.toBeInTheDocument());
     const moved = within(underWay()).getByTestId("review-entry");
@@ -117,26 +125,26 @@ describe("GitHub on the review page", () => {
     const user = userEvent.setup();
     renderApp("/review", mavu);
     const total = (await screen.findAllByTestId("review-entry")).length;
-    await user.click(within(entryOf(`Stopped: ${CAP}`)).getByRole("button", { name: "Review again" }));
+    await user.click(within(entryOf(`Stopped: ${CAP}`)).getByRole("button", { name: "Try again" }));
     // The entry's "Last stop" row says the same sentence, so the toast is the second one.
     await waitFor(() => expect(screen.getAllByText("This pull request had its 10 reviews.").length).toBeGreaterThan(1));
-    expect(screen.queryByText("Reviewing it again.")).not.toBeInTheDocument();
-    await waitFor(() => expect(within(entryOf(`Stopped: ${CAP}`)).getByRole("button", { name: "Review again" })).toBeEnabled());
+    expect(screen.queryByText("Trying again.")).not.toBeInTheDocument();
+    await waitFor(() => expect(within(entryOf(`Stopped: ${CAP}`)).getByRole("button", { name: "Try again" })).toBeEnabled());
     expect(within(waitingList()).getByText(`Stopped: ${CAP}`)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Under way" })).not.toBeInTheDocument();
     expect(screen.getByTestId("review-count")).toHaveTextContent(`${total} wait on you`);
   });
 
-  it("one by one: Review again there too, and the next entry takes its place", async () => {
+  it("one by one: Try again there too, and the next entry takes its place", async () => {
     const user = userEvent.setup();
     renderApp("/review?focus=github:00000014-0000-4000-8000-000007400007", mavu);
     await waitFor(() => expect(within(waitingList()).getAllByTestId("review-entry")).toHaveLength(1));
     const focused = () => within(waitingList()).getByTestId("review-entry");
     expect(focused()).toHaveTextContent(`Stopped: ${LARGE}`);
-    await user.click(within(focused()).getByRole("button", { name: "Review again" }));
-    expect(await screen.findByText("Reviewing it again.")).toBeInTheDocument();
+    await user.click(within(focused()).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Trying again.")).toBeInTheDocument();
     await waitFor(() => expect(focused()).not.toHaveTextContent(LARGE));
-    expect(within(focused()).queryByRole("button", { name: "Review again" })).not.toBeInTheDocument();
+    expect(focused()).not.toHaveTextContent(`In the loop: ${LARGE}`);
     expect(within(underWay()).getByTestId("review-entry")).toHaveTextContent(`In the loop: ${LARGE}`);
   });
 
@@ -145,7 +153,7 @@ describe("GitHub on the review page", () => {
     renderApp("/review?focus=github:00000014-0000-4000-8000-000007400008", mavu);
     await waitFor(() => expect(within(waitingList()).getAllByTestId("review-entry")).toHaveLength(1));
     const focused = () => within(waitingList()).getByTestId("review-entry");
-    await user.click(within(focused()).getByRole("button", { name: "Review again" }));
+    await user.click(within(focused()).getByRole("button", { name: "Try again" }));
     // The entry's "Last stop" row says the same sentence, so the toast is the second one.
     await waitFor(() => expect(screen.getAllByText("This pull request had its 10 reviews.").length).toBeGreaterThan(1));
     expect(focused()).toHaveTextContent(`Stopped: ${CAP}`);
@@ -159,7 +167,9 @@ describe("GitHub on the review page", () => {
     await user.type(within(question).getByLabelText("Note (optional)"), "GitHub is offline.");
     await user.click(within(question).getByRole("button", { name: "Send answer" }));
     expect(await screen.findByText("Saved. Not posted on GitHub yet.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Try again" }));
+    // The toast's button, not the entries' own "Try again".
+    const toasts = screen.getByRole("status", { name: "Notifications" });
+    await user.click(within(toasts).getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Posted on GitHub.")).toBeInTheDocument();
   });
 
@@ -170,10 +180,92 @@ describe("GitHub on the review page", () => {
     return Number(/(\d+) to review/.exec(badge.getAttribute("aria-label") ?? "")?.[1]);
   };
 
+  const FAILED = "Load the lyrics view";
+
+  it("a failed automation run says why it stopped, and is dismissed: gone, the count and the badge drop", async () => {
+    const user = userEvent.setup();
+    renderApp("/review", mavu);
+    const total = (await screen.findAllByTestId("review-entry")).length;
+    await waitFor(async () => expect(await badgeCount()).toBe(total));
+    const failed = entryOf(`Stopped: ${FAILED}`);
+    expect(failed).toHaveTextContent("That agent does not exist.");
+    await user.click(within(failed).getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("Dismissed.")).toBeInTheDocument();
+    await waitFor(() => expect(github().some((e) => e.textContent?.includes(FAILED))).toBe(false));
+    expect(screen.getByTestId("review-count")).toHaveTextContent(`${total - 1} wait on you`);
+    await waitFor(async () => expect(await badgeCount()).toBe(total - 1));
+    // Gone for good: nothing of it is left under way either.
+    expect(screen.queryByRole("region", { name: "Under way" })).not.toBeInTheDocument();
+  });
+
+  it("every other entry but the question is dismissed too, one after the other", async () => {
+    const user = userEvent.setup();
+    renderApp("/review", mavu);
+    const total = (await screen.findAllByTestId("review-entry")).length;
+    const dismissable = github().filter((e) => !e.textContent?.includes("Question for you"));
+    const titles = dismissable.map((e) => e.querySelector("h2")!.textContent);
+    expect(titles).toHaveLength(8);
+    for (const [k, title] of titles.entries()) {
+      await user.click(within(entryOf(title)).getByRole("button", { name: "Dismiss" }));
+      await waitFor(() => expect(github().some((e) => e.querySelector("h2")?.textContent === title)).toBe(false));
+      expect(screen.getByTestId("review-count")).toHaveTextContent(new RegExp(`^${total - k - 1} waits? on you`));
+    }
+    expect(github().map((e) => e.querySelector("h2")?.textContent)).toEqual([
+      "Question for you: Keep chat tabs across reloads",
+    ]);
+    await waitFor(async () => expect(await badgeCount()).toBe(total - 8));
+  });
+
+  it("one by one: Dismiss leaves the queue and the next entry takes its place", async () => {
+    const user = userEvent.setup();
+    renderApp("/review?focus=github:00000014-0000-4000-8000-000007400009", mavu);
+    await waitFor(() => expect(within(waitingList()).getAllByTestId("review-entry")).toHaveLength(1));
+    const focused = () => within(waitingList()).getByTestId("review-entry");
+    expect(focused()).toHaveTextContent(`Stopped: ${FAILED}`);
+    const total = Number(/(\d+) wait on you/.exec(screen.getByTestId("review-count").textContent ?? "")?.[1]);
+    await user.click(within(focused()).getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("Dismissed.")).toBeInTheDocument();
+    await waitFor(() => expect(focused()).not.toHaveTextContent(FAILED));
+    expect(screen.getByTestId("review-count")).toHaveTextContent(`${total - 1} wait on you`);
+    await waitFor(async () => expect(await badgeCount()).toBe(total - 1));
+  });
+
+  it("one by one: a fix to merge is dismissed there too", async () => {
+    const user = userEvent.setup();
+    renderApp("/review?focus=github:00000014-0000-4000-8000-000007400004", mavu);
+    await waitFor(() => expect(within(waitingList()).getAllByTestId("review-entry")).toHaveLength(1));
+    const focused = () => within(waitingList()).getByTestId("review-entry");
+    expect(focused()).toHaveTextContent("Fix to merge: Sort the settings list");
+    await user.click(within(focused()).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(focused()).not.toHaveTextContent("Fix to merge: Sort the settings list"));
+    expect(github().some((e) => e.textContent?.includes("Sort the settings list"))).toBe(false);
+  });
+
+  it("a failed automation run and a failed fix are tried again: under way, not counted as decisions", async () => {
+    const user = userEvent.setup();
+    renderApp("/review", mavu);
+    const total = (await screen.findAllByTestId("review-entry")).length;
+    await user.click(within(entryOf(`Stopped: ${FAILED}`)).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Trying again.")).toBeInTheDocument();
+    await waitFor(() => expect(within(waitingList()).queryByText(`Stopped: ${FAILED}`)).not.toBeInTheDocument());
+    const moved = within(underWay()).getByTestId("review-entry");
+    expect(moved).toHaveTextContent(`In the loop: ${FAILED}`);
+    expect(moved).toHaveTextContent("In progress");
+    expect(within(moved).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByTestId("review-count")).toHaveTextContent(`${total - 1} wait on you`);
+    expect(screen.getByText(`0 of ${total - 1} decided`)).toBeInTheDocument();
+
+    await user.click(within(entryOf("Fix did not pass its checks")).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(within(underWay()).getByText("In the loop: Move sessions to Postgres")).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("review-count")).toHaveTextContent(`${total - 2} wait on you`);
+  });
+
   it("counts them: the page and the badge agree", async () => {
     renderApp("/review", mavu);
     const all = await screen.findAllByTestId("review-entry");
-    expect(github()).toHaveLength(8);
+    expect(github()).toHaveLength(9);
     expect(screen.getByTestId("review-count")).toHaveTextContent(`${all.length} wait on you`);
     await waitFor(async () => expect(await badgeCount()).toBe(all.length));
   });
@@ -182,7 +274,7 @@ describe("GitHub on the review page", () => {
     renderApp("/", mavu);
     const pill = await screen.findByTestId("needs-you");
     const count = await badgeCount();
-    expect(count).toBeGreaterThanOrEqual(8);
+    expect(count).toBeGreaterThanOrEqual(9);
     expect(pill).toHaveTextContent(`${count} things need you`);
   });
 

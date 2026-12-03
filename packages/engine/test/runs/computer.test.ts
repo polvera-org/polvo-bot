@@ -120,6 +120,13 @@ describe("the trust table (design 2)", () => {
       expect(isOwnerRoutine(routine({ enabledBy: null }), OWNER)).toBe(false);
     });
 
+    it("installed from the core catalog (the Market), saved and switched on by the owner: yes", () => {
+      expect(isOwnerRoutine(routine({ sourcePlugin: "bundles" }), OWNER)).toBe(true);
+      // Installed, never saved or switched on by a person: no.
+      expect(isOwnerRoutine(routine({ sourcePlugin: "bundles", updatedBy: null }), OWNER)).toBe(false);
+      expect(isOwnerRoutine(routine({ sourcePlugin: "bundles", enabledBy: MEMBER }), OWNER)).toBe(false);
+    });
+
     it("off, deleted, not a schedule, a plugin's, or missing: no", () => {
       expect(isOwnerRoutine(routine({ enabled: false }), OWNER)).toBe(false);
       expect(isOwnerRoutine(routine({ deletedAt: new Date() }), OWNER)).toBe(false);

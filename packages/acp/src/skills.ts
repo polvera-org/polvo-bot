@@ -82,8 +82,10 @@ export function skillFiles(skills: RunSkill[]): SkillFile[] {
     const dir = join(SKILLS_IN_ROOT, name);
     files.push({ path: join(dir, "SKILL.md"), content: skillMarkdown(skill, name) });
     for (const f of skill.files ?? []) {
-      if (f.path === "SKILL.md") continue;
-      files.push({ path: join(dir, bundledPath(f.path)), content: f.content });
+      const rel = bundledPath(f.path);
+      // Compared once normalised: "./SKILL.md" or "x/../SKILL.md" must not replace it either.
+      if (rel === "SKILL.md") continue;
+      files.push({ path: join(dir, rel), content: f.content });
     }
   }
   return files;

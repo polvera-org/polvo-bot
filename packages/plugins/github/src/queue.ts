@@ -32,6 +32,10 @@ import { redactorOf, type Scope } from "./scope.js";
  * - `loop`: none of the above; where the loop stands (`loopOf`), shown as in progress, or as
  *   waiting on the owner when it stopped (`waitingOn: "owner"`, e.g. a review skipped for size)
  *   or is held on CI the token cannot read (`waitingOn: "ci"`, `ci.state: "unknown"`).
+ *
+ * Every kind but `question` is a ledger row (`id`), which the owner can dismiss (#153,
+ * `gh_runs.dismissed_at`): a dismissed row leaves no entry, and no `loop` in its place, until a new
+ * run on the PR. A run under way always shows.
  */
 export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds", "conflict", "loop"] as const;
 export type GithubQueueKind = (typeof GITHUB_QUEUE_KINDS)[number];
@@ -142,36 +146,57 @@ async function fixPrOpen(s: Scope, repo: string, url: string | null): Promise<bo
   return !row?.closedAt;
 }
 
-/** The fixes made on the PR's current head that wait on the owner. */
-async function fixItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
-  const out: GithubQueueItem[] = [];
+/** The owner took the row's entry off the queue (#153). */
+const dismissed = (r: GhRun | null | undefined): boolean => Boolean(r?.dismissedAt);
+const live = (r: GhRun) => r.state === "queued" || r.state === "running";
+/** The later of two times, either possibly unset. */
+const latest = (a: Date | null, b: Date | null): Date | null => (a && b ? (a > b ? a : b) : a ?? b);
+
+/**
+ * The fixes made on the PR's current head that wait on the owner. `suppressedAt`: one would show
+ * but the owner dismissed it; the newest such row's `createdAt`, null when none.
+ */
+async function fixItems(s: Scope, f: PrFacts): Promise<{ items: GithubQueueItem[]; suppressedAt: Date | null }> {
+  const items: GithubQueueItem[] = [];
+  let suppressedAt: Date | null = null;
   for (const r of f.runs) {
     if (r.kind !== "fix" || r.headSha !== f.pr.headSha) continue;
     const at = r.finishedAt ?? r.createdAt;
+    let item: GithubQueueItem | null = null;
     if (r.state === "fixed" && r.delivered === "stacked" && (await fixPrOpen(s, r.fullName, r.fixPrUrl)))
-      out.push({ ...base(f, r, at), kind: "fix", id: r.id, url: r.fixPrUrl!, checks: checksOf(r.checks) });
+      item = { ...base(f, r, at), kind: "fix", id: r.id, url: r.fixPrUrl!, checks: checksOf(r.checks) };
     else if (r.state === "escalated" && r.reason === "attempts_used") {
       const draft = r.delivered === "draft" && (await fixPrOpen(s, r.fullName, r.fixPrUrl));
       // A draft that was closed or merged is the owner's answer already.
       if (r.delivered === "draft" && !draft) continue;
-      out.push({ ...base(f, r, at), kind: "fix_failed", id: r.id, url: draft ? r.fixPrUrl! : f.pr.url, message: r.message, draft, checks: checksOf(r.checks) });
+      item = { ...base(f, r, at), kind: "fix_failed", id: r.id, url: draft ? r.fixPrUrl! : f.pr.url, message: r.message, draft, checks: checksOf(r.checks) };
     }
+    if (!item) continue;
+    if (dismissed(r)) suppressedAt = latest(suppressedAt, r.createdAt);
+    else items.push(item);
   }
-  return out;
+  return { items, suppressedAt };
 }
 
-/** Everything one open PR leaves for the owner. */
+/** Everything one open PR leaves for the owner, but what the owner dismissed. */
 async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
   const out = await questionItems(s, f);
+  // An entry the PR's state gives that the owner dismissed: no `loop` of that run or an older one
+  // takes its place. Its row's `createdAt` (the newest such), so a newer run still shows.
+  let suppressedAt: Date | null = null;
+  const keep = (row: GhRun, item: GithubQueueItem) => {
+    if (dismissed(row)) suppressedAt = latest(suppressedAt, row.createdAt);
+    else out.push(item);
+  };
   const newestFix = f.runs.find((r) => r.kind === "fix") ?? null;
   const answered = f.questions.filter((q) => q.state === "answered");
   const refused = newestFix?.state === "skipped" && !!newestFix.reason && (newestFix.reason in DEFERRED_REFUSALS || newestFix.reason === "rounds_used");
   if (answered.length && newestFix && refused)
-    out.push({ ...base(f, newestFix, newestFix.createdAt), kind: "answered", id: newestFix.id, url: f.pr.url, count: answered.length, reason: newestFix.reason, message: newestFix.message });
+    keep(newestFix, { ...base(f, newestFix, newestFix.createdAt), kind: "answered", id: newestFix.id, url: f.pr.url, count: answered.length, reason: newestFix.reason, message: newestFix.message });
   if (f.pr.readySha && f.pr.readySha === f.pr.headSha) {
     const review = f.runs.find((r) => r.kind === "review" && r.headSha === f.pr.headSha && r.state === "posted");
     if (review)
-      out.push({
+      keep(review, {
         ...base(f, review, review.finishedAt ?? review.createdAt),
         kind: "ready",
         id: review.id,
@@ -181,16 +206,24 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
         ci: ciOfPr(f.pr),
       });
   }
-  out.push(...(await fixItems(s, f)));
+  const fixes = await fixItems(s, f);
+  out.push(...fixes.items);
+  suppressedAt = latest(suppressedAt, fixes.suppressedAt);
   // The rounds stopped the loop on this head, and nothing above says it is done.
   if (newestFix?.reason === "rounds_used" && newestFix.headSha === f.pr.headSha && !answered.length && f.pr.readySha !== f.pr.headSha)
-    out.push({ ...base(f, newestFix, newestFix.createdAt), kind: "rounds", id: newestFix.id, url: f.pr.url, message: newestFix.message });
+    keep(newestFix, { ...base(f, newestFix, newestFix.createdAt), kind: "rounds", id: newestFix.id, url: f.pr.url, message: newestFix.message });
   const sync = f.runs.find((r) => r.kind === "sync" && r.headSha === f.pr.headSha);
   if (sync?.state === "escalated" && sync.reason === "base_conflict")
-    out.push({ ...base(f, sync, sync.finishedAt ?? sync.createdAt), kind: "conflict", id: sync.id, url: f.pr.url, message: sync.message });
+    keep(sync, { ...base(f, sync, sync.finishedAt ?? sync.createdAt), kind: "conflict", id: sync.id, url: f.pr.url, message: sync.message });
   if (!out.length) {
-    const newest = f.runs[0]!;
-    out.push({ ...base(f, newest, newest.createdAt), kind: "loop", id: newest.id, url: f.pr.url, loop: loopOf(f.pr, f.runs, f.questions), ci: ciOfPr(f.pr) });
+    // The run the loop stands on: one under way, else the newest that is not a `duplicate` skip
+    // (which only says the head's earlier outcome stands), so dismissing it dismisses that outcome.
+    // It shows unless the owner dismissed it, or dismissed an outcome of the same run or a newer one.
+    const liveRun = f.runs.find(live);
+    const anchor = liveRun ?? f.runs.find((r) => r.reason !== "duplicate") ?? f.runs[0]!;
+    const newer = suppressedAt === null || anchor.createdAt > suppressedAt;
+    if (liveRun || (!dismissed(anchor) && newer))
+      out.push({ ...base(f, anchor, anchor.createdAt), kind: "loop", id: anchor.id, url: f.pr.url, loop: loopOf(f.pr, f.runs, f.questions), ci: ciOfPr(f.pr) });
   }
   return out;
 }

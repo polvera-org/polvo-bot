@@ -12,7 +12,7 @@ export {
   type PolvoWordmarkProps,
 } from "./PolvoLogo.js";
 // Character styles: the contract every style implements and the registry an app picks from
-// (`polvo`, and `dither`, loaded the first time it is asked for).
+// (`polvo` is the one this build ships).
 export {
   CHARACTER_STATES,
   DEFAULT_STYLE_ID,
@@ -69,6 +69,9 @@ export {
   type PolvoGaze,
   type PolvoGlyph,
   type PolvoHead,
+  type PolvoTone,
+  type PolvoQuirk,
+  type PolvoIdleMouth,
   type PolvoPose,
   type PolvoReach,
   type PolvoRole,

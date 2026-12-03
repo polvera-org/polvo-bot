@@ -5,10 +5,10 @@ import { describe, expect, it } from "vitest";
 import { App } from "../src/App";
 import * as content from "../src/content";
 
-import { SCENES, advance, fakeClock, playUntil, scene } from "./scenes";
+import { advance, fakeClock, playUntil, scene } from "./scenes";
 
-describe("the diagrams", SCENES, () => {
-  it("draws the team as an org picture: you, Polvo, and a curve to each agent", () => {
+describe("the diagrams", () => {
+  it("draws the team as an org picture: you, Ori, and a curve to each agent", () => {
     const { container } = render(<App />);
     fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.pause }));
     const org = scene(container, ".org-fig");
@@ -110,7 +110,7 @@ describe("the diagrams", SCENES, () => {
   });
 });
 
-describe("phone and connections", SCENES, () => {
+describe("phone and connections", () => {
   it("shows a Slack post going out from a phone only after it is allowed", () => {
     fakeClock();
     const { container } = render(<App />);
@@ -169,7 +169,7 @@ describe("phone and connections", SCENES, () => {
     fireEvent.click(within(market).getByRole("radio", { name: /^Agents/ }));
     expect(list("apps")).toHaveAttribute("inert");
     expect(list("agents")).not.toHaveAttribute("inert");
-    expect(within(list("agents")).getByText("Bram")).toBeInTheDocument();
+    expect(within(list("agents")).getByText("Ayan")).toBeInTheDocument();
     fireEvent.click(within(market).getByRole("radio", { name: /^Skills/ }));
     expect(list("skills")).not.toHaveAttribute("inert");
     expect(within(list("skills")).getByText(c.skillsMore)).toBeInTheDocument();

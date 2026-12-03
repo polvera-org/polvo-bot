@@ -1,9 +1,10 @@
 import { MagicWandIcon } from "@phosphor-icons/react/dist/csr/MagicWand";
 import { PencilLineIcon } from "@phosphor-icons/react/dist/csr/PencilLine";
-import { Button, Icon, Input, SuggestionChip, Textarea, useToast } from "@polvo/ui";
+import { Button, Icon, Input, SuggestionChip, useToast } from "@polvo/ui";
 import { useRef, useState, type Ref } from "react";
 
 import { draftAgentInstructions, reviseAgentInstructions } from "../../../api";
+import { MarkdownEditor, type MarkdownEditorHandle } from "../../../components/MarkdownEditor";
 import { Section } from "../../../components/Section";
 import {
   helpIsOff,
@@ -48,7 +49,7 @@ export function InstructionsSection({
   onChange: (instructions: string) => void;
   /** Tells the hero the helper is working, so the octopus looks busy. */
   onBusy: (busy: boolean) => void;
-  textRef?: Ref<HTMLTextAreaElement>;
+  textRef?: Ref<MarkdownEditorHandle>;
 }) {
   const { toast } = useToast();
   const [proposal, setProposal] = useState<Proposal | null>(null);
@@ -140,11 +141,9 @@ export function InstructionsSection({
       title="What it should know"
       description="How it should work, in your words or plain rules. It reads this at the start of every conversation."
     >
-      <Textarea
+      <MarkdownEditor
         ref={textRef}
         label="Instructions"
-        autosize
-        rows={8}
         value={form.instructions}
         error={error}
         placeholder={
@@ -157,7 +156,7 @@ export function InstructionsSection({
             ? "Leave it empty and polvo writes it from the job when you create the agent."
             : undefined
         }
-        onChange={(e) => onChange(e.target.value)}
+        onChange={onChange}
       />
 
       <div className="agent-editor__helpers">

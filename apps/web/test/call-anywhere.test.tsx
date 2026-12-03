@@ -311,10 +311,10 @@ describe("the microphone is let go on every way out", () => {
   });
 
   it("signing out waits at most 2 s for the call's write-up", async () => {
-    const { voice, app } = await callThenLeave("/settings/about");
+    const { voice, app } = await callThenLeave("/settings/account");
     // Polvo never answers the hang-up here.
     holdEnds(app);
-    await user().click(await screen.findByRole("button", { name: "Sign out" }));
+    await user().click(await screen.findByRole("button", { name: /^Sign out/ }));
     await waitFor(() => expect(path(app)).toBe("/sign-in"), { timeout: 4_000 });
     expect(voice.ended).toBe(1);
     const urls = urlsOf(app);
@@ -324,8 +324,8 @@ describe("the microphone is let go on every way out", () => {
   }, 10_000);
 
   it("signing out: the call ends before the session does", async () => {
-    const { voice, app } = await callThenLeave("/settings/about");
-    await user().click(await screen.findByRole("button", { name: "Sign out" }));
+    const { voice, app } = await callThenLeave("/settings/account");
+    await user().click(await screen.findByRole("button", { name: /^Sign out/ }));
     await waitFor(() => expect(path(app)).toBe("/sign-in"));
     expect(voice.ended).toBe(1);
     const urls = (app.requests.mock.calls as [string, RequestInit | undefined][]).map(([u]) => u);

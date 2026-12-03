@@ -59,7 +59,7 @@ umask 077
 # .github/workflows/image.yml). In a clone they stay as below, and API_VERSION in
 # apps/api/src/compose.ts is the version; DEFAULT_VERSION is raised with it (a test holds them
 # equal), so an unstamped copy, piped or downloaded, fetches the release of this version.
-DEFAULT_VERSION=0.1.0
+DEFAULT_VERSION=0.2.0
 DEFAULT_DIGEST=
 RELEASE_SUMS=""
 DEFAULT_IMAGE=ghcr.io/polvera-org/polvo
@@ -2692,7 +2692,7 @@ server_sandbox() {
 
 # ── The end, word for word (the design's section 7) ──
 final_block() {
-  local pub=$PUBLIC_URL pages=$PAGES_URL st claimed=0 lh=0 iso upub upages token
+  local pub=$PUBLIC_URL pages=$PAGES_URL st claimed=0 lh=0 iso upub upages token claim
   [ "$DRY" -eq 0 ] || return 0
   pub=${pub:-$(kv_get "$DIR/polvo.env" POLVO_PUBLIC_URL)}
   pages=${pages:-$(kv_get "$DIR/polvo.env" POLVO_PAGES_URL)}
@@ -2733,28 +2733,32 @@ final_block() {
   human "setup page, and whoever enters the setup code becomes its owner. Claim it as"
   human "soon as the address works."
   human ""
-  human "  Claim it at   $pub/welcome"
-  # The only secret ever printed, and only to a terminal (both outputs): logs are often kept.
+  # The only secret ever printed, and only to a terminal (both outputs): logs are often kept. It
+  # rides after `#` in the claim link: a browser never sends that part to a server or a proxy's
+  # log, and the page takes it out of the address once read.
   if interactive && terminal_out; then
     token=$(kv_get "$DIR/polvo.env" POLVO_SETUP_TOKEN)
-    human "  Setup code    $token"
+    human "  Claim it at   $pub/welcome#code=$token"
     token=""
-    human "                (later: sudo grep '^POLVO_SETUP_TOKEN=' $SHOWN_DIR/polvo.env)"
+    human "                (the link carries the setup code; later: sudo grep '^POLVO_SETUP_TOKEN=' $SHOWN_DIR/polvo.env)"
+    claim="Open the claim link: it fills in the setup code."
   else
+    human "  Claim it at   $pub/welcome"
     human "  Setup code    not printed without a terminal; read it with:"
     human "                sudo grep '^POLVO_SETUP_TOKEN=' $SHOWN_DIR/polvo.env"
+    claim="Open the claim URL and enter the setup code."
   fi
   human ""
   human "Next:"
   if [ "$lh" -eq 1 ]; then
-    human "  1. From your computer: ssh -L $upub:127.0.0.1:$PORT -L ${upages:-$PAGES_PORT}:127.0.0.1:$PAGES_PORT <you>@<this server>, then open $pub/welcome"
-    human "  2. Open the claim URL and enter the setup code."
+    human "  1. From your computer: ssh -L $upub:127.0.0.1:$PORT -L ${upages:-$PAGES_PORT}:127.0.0.1:$PAGES_PORT <you>@<this server>"
+    human "  2. $claim"
   else
     human "  1. Put a reverse proxy with TLS in front of the two ports above:"
     human "     https://github.com/$RELEASE_REPO/blob/v$VERSION/docs/install.md#reverse-proxy-and-tls"
     human "     To keep Polvo private instead, use Tailscale:"
     human "     https://github.com/$RELEASE_REPO/blob/v$VERSION/docs/install.md#private-with-tailscale"
-    human "  2. Open the claim URL and enter the setup code."
+    human "  2. $claim"
     human "  3. On your phone, open $pub and add it to the Home Screen"
     human "     (iPhone: Share, Add to Home Screen; Android: Install app)."
   fi

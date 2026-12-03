@@ -1,18 +1,12 @@
 {
   "edges": [
+    { "from": "core/lead", "to": "core/juno", "why": "The main agent asks the architect for a design before a big job." },
+    { "from": "core/lead", "to": "core/bram", "why": "The main agent hands code work to the builder." },
+    { "from": "core/lead", "to": "core/wren", "why": "The main agent asks the reviewer to check a change." },
+    { "from": "core/lead", "to": "core/scout", "why": "The main agent asks the researcher to look something up or check a fact." },
+    { "from": "core/lead", "to": "core/quill", "why": "The main agent hands writing to the writer." },
+    { "from": "core/lead", "to": "core/pixel", "why": "The main agent hands page work to the designer." },
     { "from": "core/lead", "to": "core/noor", "why": "The main agent asks Noor to pin down what done means." },
-    { "from": "core/lead", "to": "core/bram", "why": "The main agent hands code work to Bram." },
-    { "from": "core/lead", "to": "core/wren", "why": "The main agent asks Wren to review a change." },
-    { "from": "core/lead", "to": "core/scout", "why": "The main agent asks Scout to look something up." },
-    { "from": "core/lead", "to": "core/juno", "why": "The main agent asks Juno for a plan before a big job." },
-    { "from": "core/lead", "to": "core/pixel", "why": "The main agent hands page work to Pixel." },
-    { "from": "core/lead", "to": "core/quill", "why": "The main agent hands writing to Quill." },
-    { "from": "core/lead", "to": "core/sweep", "why": "The main agent asks Sweep for housekeeping." },
-    { "from": "core/juno", "to": "core/noor", "why": "Juno asks Noor to pin down a vague request." },
-    { "from": "core/juno", "to": "core/scout", "why": "Juno asks Scout to find facts before planning." },
-    { "from": "core/noor", "to": "core/scout", "why": "Noor asks Scout for facts that settle a question." },
-    { "from": "core/bram", "to": "core/wren", "why": "Bram asks Wren to review a finished change." },
-    { "from": "core/pixel", "to": "core/quill", "why": "Pixel asks Quill for page copy." },
-    { "from": "core/quill", "to": "core/scout", "why": "Quill asks Scout to check a fact." }
+    { "from": "core/lead", "to": "core/sweep", "why": "The main agent asks Sweep for housekeeping." }
   ]
 }

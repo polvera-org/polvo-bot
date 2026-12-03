@@ -65,6 +65,10 @@ Direct `<svg>` children (Phosphor icons through `Icon`) are sized to 16px; compo
 <Select aria-label="Status" variant="ghost" options={statusOptions} value={status} onChange={setStatus} />
 ```
 
+A long label never widens what holds the select: the trigger fills its container and truncates
+the label with an ellipsis, and the open list wraps it. Where the select is shrink-wrapped (a
+toolbar), it is as wide as its label.
+
 A long list is `searchable`, with a `description` for what tells options apart. The search field
 takes the focus when the list opens; typing on the closed trigger opens it with that letter
 searched. Each opening starts with an empty search.

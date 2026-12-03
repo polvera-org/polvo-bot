@@ -127,7 +127,7 @@ Seven core types, each passing the kernel's node conformance suite.
 | --- | --- | --- | --- | --- |
 | `core.schedule` | trigger | `{ at }` | `{ scheduledFor, firedAt, by?, note? }` | `daily HH:MM`, `mon,wed HH:MM`, `every Nh` (N 1 to 24, from local midnight), in the space's time zone. No cron. |
 | `core.manual` | trigger | `{}` | `{ by, note?, text, firedAt }` | Only "Run now". |
-| `core.prompt_agent` | action | `{ agentId, prompt, workspaceId?, thread?, harness?, model? }` | `{ text, state, sessionId, runId, costMicrousd }` | `Budget.check`, then `Runs.start`, then waits on the run. `thread`: `separate` (default, a session of its own, opened from the run) or `agent` (the owner's thread with that agent, from `Sessions.agentThread`). 0 retries. |
+| `core.prompt_agent` | action | `{ agentId, prompt, workspaceId?, thread?, harness?, model? }` | `{ text, state, sessionId, runId, costMicrousd }` | `Budget.check`, then `Runs.start`, then waits on the run. `thread`: `separate` (default, a session of its own, opened from the run) or `agent` (the owner's thread with that agent, from `Sessions.agentThread`). 0 retries. With `agent`, a chat that has a run going (the owner is talking, the agent handles a report) answers `busy`: the step waits its turn (`until`, asks again each minute under the same key) and fails as `timeout` when the chat stays busy past the step's `timeoutMs`, counted from the attempt's start. |
 | `core.call_tool` | action | `{ tool, input? }` | the tool's output | `Tools.invoke` with `grants = { tools: [tool], credentials: "plugin_slots" }`. An outward tool waits for its own approval. 2 retries for a `read` tool, else 0. |
 | `core.branch` | action | `{ left, op, right? }` | `{ result }` | Ports `true` and `false`. `op`: `eq`, `ne`, `contains` (ignores case), `gt`, `lt` (numbers), `empty`, `not_empty`. |
 | `core.wait_approval` | action | `{ summary, timeoutHours? }` | `{ decidedAt, decidedBy? }` | `Approvals.request`, default 24 h. Denied or expired fails the step (`denied` / `expired`). |
@@ -237,6 +237,8 @@ same three things, so the tick makes events a shortcut, not a dependency:
 - **A step left `waiting`** is checked again against what it waits for, with the same attempt
   and the same key. An approval decided or an agent run finished while the app was down is
   picked up here. An approved outward action is carried out once: the approval is used once.
+  A `core.prompt_agent` waiting for a busy chat asks again when its minute is up; its key is
+  unused until a run starts, and a start under a used key finds that run, so it starts one run.
   In `openSpace` this check runs in the background (`runner.recover`): resuming a step can run
   its long tail (a GitHub fix's repository checks take minutes), and boot must not wait on it
   before the API listens. The tick awaits it.
@@ -253,6 +255,7 @@ runner after every single transition of a ten-step run and restarts it):
 | A step not in flight at the kill runs once; one in flight runs at most twice, under different keys | executions counted per idempotency key |
 | The approved outward action happens exactly once | one execution of the publish tool at every kill point |
 | One run card and one closing message | counted in the thread |
+| A step waiting for a busy agent chat starts exactly one agent run | a second run, whose chat refuses each key twice, killed after every transition; agent runs counted under its keys |
 
 The honest limit: execution is at-least-once. If the app dies between a side effect and the row
 update, a retried step repeats the side effect under a new key. That is why steps that change

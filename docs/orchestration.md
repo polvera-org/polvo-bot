@@ -28,9 +28,16 @@ every installed agent starts with it off. On a database made before this round t
 for every agent, including the main one: turn it on by hand.
 
 The lead's tools are offered only in a lead's own chat: a run at depth 0, in an agent chat that is
-not a child, of an agent with Can lead on. A child, a `delegate` helper and a routine never see
-them, and every call checks this again (refusal `not_lead`). A lead's run also gets a guide to
-leading children appended to its instructions (`packages/engine/src/orchestration/guide.ts`).
+not a child, of an agent with Can lead on. A child, a `delegate` helper and a routine run in its
+own conversation never see them, and every call checks this again (refusal `not_lead`). A routine
+step `core.prompt_agent` with `thread: "agent"` is different: its run lands in the agent's own
+chat, so a lead woken that way leads exactly as when the owner writes there (the Work loop and
+Morning brief routines rely on it; [packages/bundles](../packages/bundles/README.md)). A lead's run
+also gets a guide to leading children appended to its instructions
+(`packages/engine/src/orchestration/guide.ts`). One of its lines: when a routine wakes the lead to
+start new work, it calls `work_status` first, with the inputs the routine names, and starts
+nothing new when `go` is false or the call fails. The
+owner's own requests in the chat are never held back by it.
 
 Settings › Leads and merging holds the four numbers of the space (`/api/space/settings`):
 
@@ -102,7 +109,12 @@ that says what to do next; the codes are listed in
 | `stop_child` | `child`, optional `discard` | Removes the child's waiting messages and stops its run. With `discard: true` it also closes the child: its work is committed to its branch, the copy is removed, the chat archived. A run that has not ended within 15 seconds of the stop is not discarded (`child_busy`) | `{ state, closed }` |
 | `sync_child` | `child` | Stacked only. Commits both sides and merges the lead's branch into the child's copy. Conflicts are written into the child's files with markers (state `conflicts`); then tell the child to fix them | `{ state, conflicts, behind }` |
 | `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: asks the owner to approve its pull request | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
-| `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment | `{ result, sha, dirty, detail, tail }` |
+| `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment. The lead's guide has it run once in its copy after the last merge and the lead's own edits, and on a child only when it is independent, once, before its pull request | `{ result, sha, dirty, detail, tail }` |
+| `work_status` | optional `dailyChildCap` (0 to 50, default 8), `awaitingOwnerCap` (0 to 100, default 6), `fromHour` (0 to 23, default 6), `toHour` (1 to 24, default 22) | Reads, space-wide: runs active and waiting for a slot (the caller's own run left out), children working (`queued`, `running`, `waiting`) and stuck (`failed`, `conflicts`, `stopped`), children started since local midnight, and what waits on the owner (open review items, pending approvals, children with an open pull request and no open review item). Hours are the space's time zone, `fromHour` inclusive, `toHour` exclusive; a `toHour` below `fromHour` runs past midnight. Changes nothing | `{ go, why, localDate, localHour, idle, runsActive, runsQueued, childrenWorking, childrenStuck, childrenStartedToday, childrenLeftToday, awaitingOwner }`. `go` is idle, in hours, children left today and less than `awaitingOwnerCap` waiting; `why` is the first of those that fails, in that order |
+
+`work_status` is also a kernel tool (registered under `core` by `workStatusHost()`, on the
+automation and agent surfaces), so an automation's `core.call_tool` can branch on `go` before it
+wakes the lead. Another agent gets it only when it is in the agent's tools.
 
 `spawn` refuses with `limit` when the lead chat already has `maxChildren` live children. A child
 is live until it is closed or its pull request is open. Children cannot spawn.
@@ -619,7 +631,7 @@ On a phone, Home is a link to `/office`; on wider screens it is plain text, and 
 On the picture and in the list:
 
 - **"for A, B"** under a name: the agents (and you) this agent is working for right now. "for
-  Polvo, Juno +2" shows two names and counts the rest. Working for you alone just says "Working".
+  Ori, Iza +2" shows two names and counts the rest. Working for you alone just says "Working".
 - **"×N"**: that agent has N runs going at once.
 - A line between two agents glows while the lower one works for the upper one.
 

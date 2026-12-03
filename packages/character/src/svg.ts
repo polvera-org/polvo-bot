@@ -3,7 +3,14 @@
  * names, same paint), so `collectPolvoNodes` and `paintPolvoParts` work on it too. The `polvo`
  * style uses it for `avatar` and as the first drawing of `mount`.
  */
-import { polvoColor, polvoGlyphColor, type PolvoFrame, type PolvoTier } from "./engine.js";
+import {
+  polvoBlushColor,
+  polvoColor,
+  polvoGlyphColor,
+  polvoMarkColor,
+  type PolvoFrame,
+  type PolvoTier,
+} from "./engine.js";
 
 const INK = "var(--polvo-char-ink)";
 /* accessories and glyph marks off the body take the page's text colour, so they show in dark */
@@ -36,9 +43,18 @@ export function polvoPartsMarkup(frame: PolvoFrame): string {
   const ga = glyph?.a ?? null;
   return (
     `<g data-part="root" transform="${escape(frame.transform)}">` +
-    path("arms", frame.arms, stroke(body), { sw: frame.sw, round: true }) +
+    path("arms", frame.arms, stroke(polvoColor(frame.armsColor)), {
+      sw: frame.sw,
+      round: true,
+    }) +
     path("back", frame.back, `fill:${FG}`) +
     path("head", frame.head, `fill:${body}`) +
+    path("tone", frame.tone, `fill:${polvoColor(frame.color2 || frame.color)}`) +
+    path("blush", frame.blush, `fill:${polvoBlushColor(body)}`) +
+    path("marks", frame.marks.d, stroke(polvoMarkColor(body)), {
+      sw: frame.marks.sw,
+      round: true,
+    }) +
     path("accFill", acc.fill, `fill:${FG}`) +
     path("accThick", acc.thick, stroke(FG), { sw: acc.thickW, round: true }) +
     path("accThin", acc.thin, stroke(FG), { sw: acc.thinW, round: true }) +
@@ -48,6 +64,7 @@ export function polvoPartsMarkup(frame: PolvoFrame): string {
       sw: frame.mouth ? frame.mouth.sw : 1,
       round: true,
     }) +
+    path("brow", frame.brow.d, stroke(INK), { sw: frame.brow.sw, round: true }) +
     path("accInk", acc.ink, stroke(INK), { sw: acc.inkW, round: true }) +
     path(
       "glyphA",

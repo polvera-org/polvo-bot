@@ -1,5 +1,6 @@
 import type { EditorForm } from "./form";
-import { blankForm, knownTraits } from "./form";
+import { monthlyOf } from "../../settings/shared";
+import { blankForm, knownTraits, parseUsd } from "./form";
 
 /**
  * The half-made agent, kept on this device so leaving the screen (to write a skill, to add a
@@ -25,6 +26,13 @@ const strs = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 const str = (v: unknown, d: string) => (typeof v === "string" ? v : d);
 
+/** The limit per month; a draft saved before the editor said it per month held it per week. */
+function monthlyFromDraft(f: Record<string, unknown>): string {
+  if (typeof f.monthlyLimit === "string") return f.monthlyLimit;
+  const weekly = typeof f.weeklyLimit === "string" ? parseUsd(f.weeklyLimit) : null;
+  return weekly == null ? "" : String(monthlyOf(weekly));
+}
+
 /** Anything stored may be stale or hand-edited: take only what has the right shape. */
 export function readDraft(key: string): StoredDraft | null {
   try {
@@ -45,14 +53,13 @@ export function readDraft(key: string): StoredDraft | null {
       harness: str(f.harness, ""),
       model: str(f.model, ""),
       perRunLimit: str(f.perRunLimit, ""),
-      weeklyLimit: str(f.weeklyLimit, ""),
+      monthlyLimit: monthlyFromDraft(f),
       tools: Array.isArray(f.tools) ? strs(f.tools) : d.tools,
       credentialIds: strs(f.credentialIds),
       directChat: typeof f.directChat === "boolean" ? f.directChat : true,
       canLead: typeof f.canLead === "boolean" ? f.canLead : false,
       autonomy: typeof f.autonomy === "boolean" ? f.autonomy : d.autonomy,
       voiceId: str(f.voiceId, ""),
-      characterStyle: str(f.characterStyle, d.characterStyle) || d.characterStyle,
     };
     return {
       form,

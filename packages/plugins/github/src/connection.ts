@@ -20,7 +20,7 @@ export const TOKEN_SLOT = "token";
 
 /** GitHub's new fine-grained token page, prefilled where GitHub takes URL parameters. */
 export const TOKEN_PAGE_URL =
-  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read&statuses=read&actions=write";
+  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read&statuses=read&actions=write&organization_projects=write";
 
 /** Cached checks are this fresh at most (contract §1.1). */
 export const RECHECK_MS = 10 * 60_000;

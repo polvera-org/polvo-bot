@@ -110,6 +110,10 @@ hides in a tab you are not looking at.
 - **Thread:** the newest messages, already at the bottom, right under the top bar: the agent's
   face on its tab and what it is doing at the bar's end ("Working"). Where it works is said once,
   in the line under the message box. No spinner in the middle: a skeleton, then the conversation.
+- **A short or just-cleared thread:** as tall as its messages, from the top: no empty band above
+  the first row, and it scrolls only as far as what it holds. After `/clear`, "Earlier messages
+  hidden" is at the top with the hello under it, and nothing before the clear is loaded. A thread
+  cleared on another device opens at its end.
 - **A thread never used:** the agent, looking pleased, says hello in one line and offers two or
   three first messages made from its job, its skills and where it works. A tap puts one in the box.
 - **Home** (wide screens only; on a phone the chat list is home): the space's name, one line, and
@@ -354,7 +358,8 @@ Left to right, each part only when it applies:
   - last, under a hairline and a small label, **Pull requests**: the chat's proposals, the stack
     bottom first with Approve, Edit, Reject…, Retry, "Approve stack", then the ones that ended with
     their links (`ProposalStack.tsx`). A child's chat links here with `?prs=open`, which opens the
-    sheet;
+    sheet once (the parameter is then dropped from the address, so a `/clear`, a reload or a way
+    back does not open it again);
   - then **On GitHub**: one row per folder with pushed or unpushed work, the chat's own and its
     helpers', with the pull request, the checks and "View changes" (`WorkRows.tsx`). Read-only.
 - **Colour.** Muted words; what is the owner's to settle in ink. No lime and no flame. The one

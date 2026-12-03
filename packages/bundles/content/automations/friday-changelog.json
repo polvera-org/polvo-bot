@@ -1,10 +1,10 @@
 {
   "key": "core/friday-changelog",
-  "version": 2,
+  "version": 3,
   "name": "Friday changelog",
-  "summary": "Every Friday Quill writes up what changed this week.",
+  "summary": "Every Friday your writer writes up what changed this week.",
   "pitch": "A plain 'what is new' note drafted from the week's real changes, waiting for you to read and send.",
-  "whenOn": "Every Friday at 16:00, Quill reads this week's changes in its default workspace and drafts a short changelog in this routine's thread. It only drafts: it changes no file in the workspace, and you decide whether and where to send it. Quill needs a default workspace to see changes; without one it says so.",
+  "whenOn": "Every Friday at 16:00, your writer reads this week's changes in its default workspace and drafts a short changelog in this routine's thread. It only drafts: it changes no file in the workspace, and you decide whether and where to send it. The writer needs a default workspace to see changes; without one it says so.",
   "tags": [
     "routine"
   ],
@@ -33,7 +33,7 @@
       {
         "id": "draft",
         "type": "core.prompt_agent",
-        "label": "Ask Quill",
+        "label": "Ask your writer",
         "config": {
           "agentId": "core/quill",
           "prompt": "It is {{now}}. Draft a changelog of what changed in the workspace in the last 7 days, using the \"Write a changelog\" skill, for the people who use our work. If nothing changed, say exactly that in one line. If you cannot see a workspace, say so and stop. Show the draft in your reply only: do not edit, add or commit files, and do not send or publish anything."

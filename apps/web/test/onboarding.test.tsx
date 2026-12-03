@@ -8,6 +8,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  codeFromHash,
+  defaultSpaceName,
   emptyAnswers,
   problems,
   readDraft,
@@ -16,6 +18,13 @@ import {
   writeDraft,
   type Answers,
 } from "../src/routes/auth/steps";
+import {
+  clearHandoff,
+  readHandoff,
+  startStep,
+  writeHandoff,
+  type StartHandoff,
+} from "../src/routes/auth/start";
 import {
   FIRST_LOOKS,
   NAME_IDEAS,
@@ -27,10 +36,12 @@ import {
   shuffledLooks,
 } from "../src/routes/auth/lead";
 import { MOCK_SETUP_CODE } from "../src/mock/domains/auth";
+import { SPACE } from "../src/mock/fixtures/ids";
+import { setActiveSpaceId } from "../src/state/activeSpace";
 import { mountApp, startMockServer, stubViewport } from "./helpers";
 
 type User = ReturnType<typeof userEvent.setup>;
-type Router = { state: { location: { pathname: string; search: string } } };
+type Router = { state: { location: { pathname: string; search: string; hash: string } } };
 
 const path = (router: Router) => router.state.location.pathname;
 const h1 = () => screen.findByRole("heading", { level: 1 }, { timeout: 3000 });
@@ -42,6 +53,8 @@ const heading = () => screen.getByRole("heading", { level: 1 });
 const focused = (el: () => HTMLElement) =>
   waitFor(() => expect(el()).toHaveFocus(), { timeout: 3000 });
 const button = (name: string | RegExp) => screen.findByRole("button", { name }, { timeout: 3000 });
+const titled = (text: string | RegExp) =>
+  waitFor(() => expect(heading()).toHaveTextContent(text), { timeout: 3000 });
 
 afterEach(() => {
   try {
@@ -51,10 +64,10 @@ afterEach(() => {
   }
 });
 
+type Machine = "ready" | "login" | "none" | "manual";
+
 /** A fresh install, mounted at `at`. */
-async function fresh(
-  opts: { machine?: "ready" | "login" | "none"; code?: boolean; at?: string } = {},
-) {
+async function fresh(opts: { machine?: Machine; code?: boolean; at?: string } = {}) {
   const server = startMockServer();
   const res = await server.fetch("/api/__mock/fresh-install", {
     method: "POST",
@@ -66,24 +79,12 @@ async function fresh(
   return { ...app, server };
 }
 
-async function youStep(user: User, password = "correct horse") {
-  await user.click(await button("Let's start"));
+/** Who you are, then Continue. `code`: typed into the setup code field, when there is one. */
+async function youStep(user: User, o: { password?: string; code?: string } = {}) {
   await user.type(await screen.findByLabelText("Your name"), "Ana Souza");
   await user.type(screen.getByLabelText("Email"), "ana@example.com");
-  await user.type(screen.getByLabelText("Password"), password);
-  await user.click(screen.getByRole("button", { name: "Continue" }));
-}
-
-async function spaceStep(user: User, name = "Padaria Souza") {
-  await user.type(await screen.findByLabelText("Space name"), name);
-  await user.click(screen.getByRole("button", { name: "Continue" }));
-}
-
-/** The main agent and its team, as suggested: the short path is Continue, Continue. */
-async function leadAndTeam(user: User) {
-  expect(await h1()).toHaveTextContent("Meet your main agent.");
-  await user.click(screen.getByRole("button", { name: "Continue" }));
-  expect(await h1()).toHaveTextContent(/Who's on \w+'s team\?/);
+  await user.type(screen.getByLabelText("Password"), o.password ?? "correct horse");
+  if (o.code !== undefined) await user.type(screen.getByLabelText("Setup code"), o.code);
   await user.click(screen.getByRole("button", { name: "Continue" }));
 }
 
@@ -96,55 +97,52 @@ async function inSpace<T>(server: Mock, path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** What the owner has said in a chat so far. */
+async function ownerSaid(server: Mock, threadId: string): Promise<string[]> {
+  const t = await inSpace<{
+    items: { kind: string; message?: { role: string; text?: string } }[];
+  }>(server, `/threads/${threadId}/messages`);
+  return t.items.flatMap((i) =>
+    i.kind === "message" && i.message?.role === "user" ? [i.message.text ?? ""] : [],
+  );
+}
+
 describe("first run", () => {
   it("goes from nothing to a main agent with a team, and a first message in its chat", async () => {
     const user = userEvent.setup();
     const { router, server } = await fresh({ at: "/automations" });
-    // Polvo hosts, big and short: who it is, what this is, how long.
-    expect(await h1()).toHaveTextContent("Hi, I'm Polvo! Let's get you set up.");
-    expect(await h1()).toHaveAccessibleName("Hi, I'm Polvo! Let's get you set up.");
-    expect(
-      screen.getByText("Your own team of AI agents, running on this computer."),
-    ).toBeInTheDocument();
+    // Polvo's hello and the question share the first screen: no screen that only says hello.
+    expect(await h1()).toHaveTextContent("Hi, I'm Polvo! First, who are you?");
     expect(screen.getByText("About a minute")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Polvo, saying hello" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
-    // The deal, before anything is asked: a plain list on the page, with no character in it.
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    // No step counter, and no setup code on an install that doesn't ask for one.
+    expect(screen.queryByText(/Step \d of \d/)).toBeNull();
+    expect(screen.queryByLabelText("Setup code")).toBeNull();
+    // The deal, on the same screen: a plain list, with no character in it.
     const deal = screen.getByRole("region", { name: "The deal" });
     expect(within(deal).getAllByRole("listitem")).toHaveLength(3);
     expect(deal).toHaveTextContent("Publishing and sending wait for your OK.");
     expect(within(deal).queryByRole("img")).toBeNull();
 
     await youStep(user);
-    // Right after the account: the main agent, never a worker agent.
     expect(await h1()).toHaveTextContent("Meet your main agent.");
-    expect(screen.getByText("Step 2 of 6")).toBeInTheDocument();
+    expect(screen.getByText("The one you'll talk to. Rename it any time.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "The deal" })).toBeNull();
     const name = screen.getByLabelText("Name");
-    expect(name).toHaveValue("Polvo");
-    expect(name).toHaveFocus();
-    // The host is the main agent from here on: Polvo, until the owner makes it someone else.
-    expect(screen.getByRole("img", { name: "Polvo, idle" })).toBeInTheDocument();
+    expect(name).toHaveValue("Ori");
+    await focused(() => screen.getByLabelText("Name"));
+    // The host is the main agent from here on: Ori, until the owner makes it someone else.
+    expect(screen.getByRole("img", { name: "Ori, idle" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Another name" }));
     expect(name).toHaveValue("Mara");
     // A look from the grid, and a personality; the preview follows both.
     const looks = screen.getByRole("radiogroup", { name: "Look" });
     expect(within(looks).getAllByRole("radio")).toHaveLength(6);
-    expect(within(looks).getAllByRole("radio")[0]).toBeChecked();
     expect(within(looks).getAllByRole("radio")[0]).toHaveAccessibleName("Look 1: Polvo's own");
     await user.click(within(looks).getByRole("radio", { name: "Look 3: moss with a beret" }));
-    expect(within(looks).getByRole("radio", { name: /^Look 3:/ })).toBeChecked();
-    // The host takes the name and the look as they are picked.
     expect(screen.getByRole("img", { name: "Mara, idle" })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: /^Polvo,/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "More looks" }));
-    // The chosen look stays, first; Polvo's own stays on offer; the others are new.
-    expect(within(looks).getAllByRole("radio")).toHaveLength(6);
-    expect(within(looks).getAllByRole("radio")[0]).toBeChecked();
-    expect(within(looks).getAllByRole("radio")[0]).toHaveAccessibleName(
-      "Look 1: moss with a beret",
-    );
-    expect(within(looks).getByRole("radio", { name: "Look 2: Polvo's own" })).toBeInTheDocument();
     const talks = screen.getByRole("radiogroup", { name: "How it talks" });
     expect(within(talks).getAllByRole("radio")).toHaveLength(5);
     expect(within(talks).getByRole("radio", { name: /Warm & encouraging/ })).toBeChecked();
@@ -152,66 +150,63 @@ describe("first run", () => {
     const preview = screen.getByRole("group", { name: "How it will look" });
     expect(preview).toHaveTextContent("Mara");
     expect(preview).toHaveTextContent(/Let me check a couple of things first/);
-    await user.click(screen.getByRole("button", { name: "Continue" }));
 
-    // The main agent's team: every starter, picked by default, any can go. Mara hosts now.
-    expect(await h1()).toHaveTextContent("Who's on Mara's team?");
-    expect(screen.getByRole("img", { name: "Mara, idle" })).toBeInTheDocument();
-    const team = screen.getByRole("group", { name: "Mara's team" });
+    // The team is one line, every starter, until "Change" is opened.
+    const teamRow = screen.getByRole("button", {
+      name: /Mara starts with a team of four.*Iza, Ayan, Vero and Mila.*Change/,
+    });
+    // The GitHub line only matters to someone choosing: it sits inside "Change".
+    expect(screen.queryByText(/Once GitHub is connected/)).toBeNull();
+    await user.click(teamRow);
+    const sheet = await screen.findByRole("dialog", { name: "Who's on Mara's team?" });
+    const team = within(sheet).getByRole("group", { name: "Mara's team" });
     const boxes = within(team).getAllByRole("checkbox");
     expect(boxes).toHaveLength(4);
     for (const b of boxes) expect(b).toBeChecked();
-    // Wren and Bram are the GitHub plugin's reviewer and fixer too: one line says so.
     expect(
-      screen.getByText(
-        "Once GitHub is connected, Wren can review your pull requests and Bram can fix what the review found.",
+      within(sheet).getByText(
+        "Once GitHub is connected, Vero can review your pull requests and Ayan can fix what the review found.",
       ),
     ).toBeInTheDocument();
-    await user.click(within(team).getByRole("checkbox", { name: /Noor/ }));
-    await user.click(within(team).getByRole("checkbox", { name: /Wren/ }));
+    await user.click(within(team).getByRole("checkbox", { name: /Iza/ }));
+    await user.click(within(team).getByRole("checkbox", { name: /Vero/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(
-      screen.getByText("Once GitHub is connected, Bram can fix what a pull request review found."),
+      screen.getByRole("button", { name: /Mara starts with a team of two.*Ayan and Mila/ }),
     ).toBeInTheDocument();
-    expect(within(team).getByRole("checkbox", { name: /Noor/ })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
-    expect(await h1()).toHaveTextContent("Nice to meet you, Ana. Name your first space.");
-    await spaceStep(user);
-
-    expect(await h1()).toHaveTextContent("This computer is ready.");
-    expect(screen.getByText("Claude Code is installed and signed in.")).toBeInTheDocument();
-    expect(screen.getByText("Cursor CLI is not installed.")).toBeInTheDocument();
-    expect(screen.getByText("Optional")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-
-    expect(await h1()).toHaveTextContent("Mara is ready to meet you.");
-    // Glad about it, and it says so in words too.
+    // The account is made; a program is ready on this machine, so /start says hi at once.
+    await waitFor(() => expect(path(router)).toBe("/start"), { timeout: 3000 });
+    await titled("Mara is ready to meet you.");
     expect(screen.getByRole("img", { name: "Mara, happy" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /You.*Ana Souza/ })).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /Main agent.*Mara · Calm & thorough/ }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Its team.*Bram and Scout/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /First space.*Padaria Souza/ })).toBeInTheDocument();
-    const box = screen.getByLabelText<HTMLTextAreaElement>("Your first message to Mara");
-    // Ready to send as it is: what it and its team can do, questions back, a first thing to do.
+    expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Your first message");
     expect(box.value).toMatch(/^Hi Mara\. Tell me in a few lines what you and your team can do/);
-    expect(box.value).toMatch(/two or three questions about my project/);
     expect(box.value).not.toMatch(/\.\.\.|…|\[|</);
+    // The $50 line is not shipped: signing in does not set the plan's billing (see the report).
+    expect(screen.queryByText(/\$50/)).toBeNull();
     const sent = box.value;
+    // Nothing was sent before the owner says so.
+    const chat = (await inSpace<{ items: { id: string }[] }>(server, "/threads")).items[0]!;
+    expect(await ownerSaid(server, chat.id)).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Say hi to Mara" }));
 
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
     expect(await screen.findAllByText(sent, {}, { timeout: 3000 })).not.toHaveLength(0);
     expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Space: Padaria Souza/ })).toBeInTheDocument();
+    // The space is named for the owner; General renames it.
+    expect(screen.getByRole("button", { name: /Space: Ana's space/ })).toBeInTheDocument();
+    expect(readHandoff()).toBeNull();
+    expect(readDraft()).toBeNull();
 
     // The owner exists now, with the name typed, and setup is closed for good.
     const me = (await (await server.fetch("/api/me")).json()) as { user: unknown };
     expect(me.user).toMatchObject({ name: "Ana Souza", email: "ana@example.com" });
     const again = await server.fetch("/api/setup", { method: "POST", body: "{}" });
     expect(again.status).toBe(409);
-    expect(readDraft()).toBeNull();
 
     // The main agent as made, its team, a line to each, and its chat at the top of the list.
     const agents = (
@@ -225,11 +220,10 @@ describe("first run", () => {
         }[];
       }>(server, "/agents")
     ).items;
-    expect(agents.map((a) => a.name).sort()).toEqual(["Bram", "Mara", "Scout"]);
+    expect(agents.map((a) => a.name).sort()).toEqual(["Ayan", "Mara", "Mila"]);
     const mara = agents.find((a) => a.name === "Mara")!;
     expect(mara.avatarSeed).toBe(FIRST_LOOKS[1]);
     expect(mara.instructions).toMatch(/^You are the owner's main agent\./);
-    expect(mara.instructions).not.toContain("Polvo");
     expect(mara.traits).toEqual(["plain", "thorough", "asks-first"]);
     const edges = (
       await inSpace<{ items: { fromAgentId: string; toAgentId: string }[] }>(server, "/team/edges")
@@ -237,18 +231,17 @@ describe("first run", () => {
     const nameOf = new Map(agents.map((a) => [a.id, a.name]));
     expect(
       edges.map((e) => `${nameOf.get(e.fromAgentId)}>${nameOf.get(e.toAgentId)}`).sort(),
-    ).toEqual(["Mara>Bram", "Mara>Scout"]);
-    const threads = (await inSpace<{ items: { agentId: string | null }[] }>(server, "/threads"))
-      .items;
+    ).toEqual(["Mara>Ayan", "Mara>Mila"]);
+    const threads = (
+      await inSpace<{ items: { id: string; agentId: string | null }[] }>(server, "/threads")
+    ).items;
     expect(threads[0]!.agentId).toBe(mara.id);
-    expect(path(router)).toBe(
-      `/chat/${(await inSpace<{ items: { id: string }[] }>(server, "/threads")).items[0]!.id}`,
-    );
+    expect(path(router)).toBe(`/chat/${threads[0]!.id}`);
   });
 
   it("the main agent can't take a ready-made agent's name, and may work alone", async () => {
     const user = userEvent.setup();
-    const { server } = await fresh();
+    const { server, router } = await fresh();
     await youStep(user);
     const name = await screen.findByLabelText("Name");
     await user.clear(name);
@@ -256,37 +249,33 @@ describe("first run", () => {
     expect(name).toHaveAccessibleDescription(
       "Give your main agent a name. You can change it later.",
     );
-    await user.type(name, "scout{Enter}");
+    await user.type(name, "mila{Enter}");
     expect(
-      await screen.findByText(/Scout is a ready-made agent's name\. Pick another/),
+      await screen.findByText(/Mila is a ready-made agent's name\. Pick another/),
     ).toBeInTheDocument();
-    expect(await h1()).toHaveTextContent("Meet your main agent.");
+    expect(path(router)).toBe("/welcome");
     await user.clear(name);
-    await user.type(name, "Mara{Enter}");
-
-    expect(await h1()).toHaveTextContent("Who's on Mara's team?");
-    const team = screen.getByRole("group", { name: "Mara's team" });
-    for (const b of within(team).getAllByRole("checkbox")) await user.click(b);
-    expect(screen.getByText("Mara works alone for now.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await spaceStep(user);
-    await user.click(await button("Continue"));
-    expect(await h1()).toHaveTextContent("Mara is ready to meet you.");
+    await user.type(name, "Mara");
+    await user.click(screen.getByRole("button", { name: /starts with a team of four/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Who's on Mara's team?" });
+    for (const b of within(sheet).getAllByRole("checkbox")) await user.click(b);
+    expect(within(sheet).getByText("Mara works alone for now.")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
     expect(
-      screen.getByRole("button", { name: /Its team.*Nobody yet: Mara works alone/ }),
+      await button(/Mara works alone for now.*Add teammates any time.*Change/),
     ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await titled("Mara is ready to meet you.");
     await user.click(screen.getByRole("button", { name: "Open the chat without sending" }));
-    await waitFor(async () =>
-      expect(
-        (await inSpace<{ items: { name: string }[] }>(server, "/agents")).items.map((a) => a.name),
-      ).toEqual(["Mara"]),
-    );
+    await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
+    expect(
+      (await inSpace<{ items: { name: string }[] }>(server, "/agents")).items.map((a) => a.name),
+    ).toEqual(["Mara"]);
   });
 
   it("says what is missing next to the field, and Enter continues", async () => {
     const user = userEvent.setup();
     await fresh();
-    await user.click(await button("Let's start"));
     await user.click(await button("Continue"));
     expect(screen.getByLabelText("Your name")).toHaveAccessibleDescription(
       "Type the name your agents should call you.",
@@ -303,13 +292,12 @@ describe("first run", () => {
     await user.type(screen.getByLabelText("Email"), "@example.com");
     await user.type(screen.getByLabelText("Password"), " horse{Enter}");
     expect(await h1()).toHaveTextContent("Meet your main agent.");
-    expect(screen.getByLabelText("Name")).toHaveFocus();
+    await focused(() => screen.getByLabelText("Name"));
   });
 
   it("shows the password on request", async () => {
     const user = userEvent.setup();
     await fresh();
-    await user.click(await button("Let's start"));
     const field = await screen.findByLabelText("Password");
     expect(field).toHaveAttribute("type", "password");
     await user.click(screen.getByRole("button", { name: "Show password" }));
@@ -318,24 +306,16 @@ describe("first run", () => {
     expect(field).toHaveAttribute("type", "password");
   });
 
-  it("going back keeps every answer, and a name idea fills the space", async () => {
+  it("going back keeps every answer", async () => {
     const user = userEvent.setup();
     await fresh();
     await youStep(user);
     await user.click(await button("Another name"));
-    await leadAndTeam(user);
-    await user.click(await button("Ana's company"));
-    expect(screen.getByLabelText("Space name")).toHaveValue("Ana's company");
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(await h1()).toHaveTextContent("Who's on Mara's team?");
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(await screen.findByLabelText("Name")).toHaveValue("Mara");
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByLabelText("Your name")).toHaveValue("Ana Souza");
     expect(screen.getByLabelText("Password")).toHaveValue("correct horse");
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    await leadAndTeam(user);
-    expect(await screen.findByLabelText("Space name")).toHaveValue("Ana's company");
+    expect(await screen.findByLabelText("Name")).toHaveValue("Mara");
   });
 
   it("a reload mid-way picks up where you were, asking only for the password again", async () => {
@@ -344,16 +324,14 @@ describe("first run", () => {
     await youStep(user);
     await user.click(await button("Another name"));
     await user.click(screen.getByRole("radio", { name: /Playful/ }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(await screen.findByRole("checkbox", { name: /Noor/ }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await spaceStep(user);
-    expect(await h1()).toHaveTextContent("This computer is ready");
+    await user.click(screen.getByRole("button", { name: /starts with a team of four/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Iza/ }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
     first.unmount();
 
-    const { router } = mountApp("/welcome?step=check");
+    const { router } = mountApp("/welcome?step=lead");
     expect(await h1()).toHaveTextContent("First, who are you?");
-    expect(router.state.location.search).toBe("?step=you");
+    await waitFor(() => expect(router.state.location.search).toBe(""));
     expect(screen.getByText("Picking up where you left off.")).toBeInTheDocument();
     expect(screen.getByLabelText("Your name")).toHaveValue("Ana Souza");
     expect(screen.getByLabelText("Password")).toHaveValue("");
@@ -361,163 +339,377 @@ describe("first run", () => {
     expect(JSON.stringify(sessionStorage)).not.toMatch(/correct horse/);
 
     await user.type(screen.getByLabelText("Password"), "correct horse{Enter}");
-    expect(await h1()).toHaveTextContent("This computer is ready");
+    expect(await h1()).toHaveTextContent("Meet your main agent.");
     // The main agent and its team came back too.
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await h1()).toHaveTextContent("Mara is ready to meet you.");
-    expect(screen.getByRole("button", { name: /Main agent.*Mara · Playful/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveValue("Mara");
+    expect(screen.getByRole("radio", { name: /Playful/ })).toBeChecked();
     expect(
-      screen.getByRole("button", { name: /Its team.*Bram, Wren and Scout/ }),
+      screen.getByRole("button", { name: /Mara starts with a team of three.*Ayan, Vero and Mila/ }),
     ).toBeInTheDocument();
   });
 
-  it("a deep link past an unanswered step lands on that step", async () => {
+  it("an old address (the eight-step setup's) lands on a step that exists", async () => {
     const { router } = await fresh({ at: "/welcome?step=ready" });
     expect(await h1()).toHaveTextContent("First, who are you?");
-    expect(router.state.location.search).toBe("?step=you");
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+  });
+
+  it("two finishing at once: the second is told to sign in", async () => {
+    const user = userEvent.setup();
+    const { server, router } = await fresh();
+    await youStep(user);
+    await h1();
+    // Someone finished first, on another device (the mock keeps one session: sign it out after).
+    await server.fetch("/api/setup", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Bea",
+        email: "bea@example.com",
+        password: "correct horse",
+        spaceName: "Bea's space",
+      }),
+    });
+    await server.fetch("/api/auth/sign-out", { method: "POST" });
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("This install is already set up.")).toBeInTheDocument();
+    expect(heading()).toHaveTextContent("Meet your main agent.");
+    await user.click(screen.getByRole("button", { name: "Go to sign in" }));
+    await waitFor(() => expect(path(router)).toBe("/sign-in"), { timeout: 3000 });
   });
 
   it("works with the keyboard alone, at phone width", async () => {
     const user = userEvent.setup();
     stubViewport("phone");
     const { router } = await fresh();
-    // The path changes before the step renders; under load a tab could land on an empty page.
-    await button("Let's start");
+    // The first paint leaves focus alone, so a phone does not open its keyboard over the hello.
+    await screen.findByLabelText("Your name");
     await user.tab();
-    expect(screen.getByRole("button", { name: "Let's start" })).toHaveFocus();
-    await user.keyboard("{Enter}");
+    expect(screen.getByLabelText("Your name")).toHaveFocus();
     await user.keyboard("Ana Souza");
     await user.tab();
     await user.keyboard("ana@example.com");
     await user.tab();
     await user.keyboard("correct horse{Enter}");
-    // The main agent: its name has focus; Enter keeps the suggestion.
+    // The main agent: its name has focus; Enter keeps the suggestion and makes the account.
     expect(await h1()).toHaveTextContent("Meet your main agent.");
     await focused(() => screen.getByLabelText("Name"));
     await user.keyboard("{Enter}");
-    // The team: a step with nothing to type puts focus on its question (script-only focus, so
-    // it is a heading, not a tab stop); Space unticks.
-    expect(await h1()).toHaveTextContent("Who's on Polvo's team?");
-    await focused(heading);
-    expect(await h1()).toHaveAttribute("tabindex", "-1");
+    await waitFor(() => expect(path(router)).toBe("/start"), { timeout: 3000 });
+    await titled("Ori is ready to meet you.");
     await user.tab();
-    expect(screen.getByRole("checkbox", { name: /Noor/ })).toHaveFocus();
-    await user.keyboard(" ");
-    expect(screen.getByRole("checkbox", { name: /Noor/ })).not.toBeChecked();
-    for (let i = 0; i < 5; i++) await user.tab(); // Bram, Wren, Scout, Back, Continue
-    expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
-    await user.keyboard("{Enter}");
-    await user.keyboard("Padaria{Enter}");
-    expect(await h1()).toHaveTextContent("This computer is ready");
-    // Back, Check again, Continue follow the question.
-    await focused(heading);
+    expect(screen.getByLabelText("Your first message")).toHaveFocus();
     await user.tab();
+    expect(screen.getByRole("button", { name: "Open the chat without sending" })).toHaveFocus();
     await user.tab();
-    await user.tab();
-    expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
-    await user.keyboard("{Enter}");
-    expect(await h1()).toHaveTextContent("Polvo is ready to meet you.");
-    await focused(heading);
-    for (let i = 0; i < 6; i++) await user.tab(); // five summary rows, then the message
-    expect(screen.getByLabelText("Your first message to Polvo")).toHaveFocus();
-    await user.keyboard("{Tab}{Tab}{Tab}");
-    expect(screen.getByRole("button", { name: "Say hi to Polvo" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Say hi to Ori" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
   });
 });
 
-describe("first run: the harness check", () => {
-  it("nothing found: says what to do, checks again, and lets you carry on", async () => {
-    const user = userEvent.setup();
-    await fresh({ machine: "none" });
-    await youStep(user);
-    await leadAndTeam(user);
-    await spaceStep(user);
-    expect(await h1()).toHaveTextContent("Your agents need a program to think with.");
-    expect(screen.getByText("Claude Code is not installed.")).toBeInTheDocument();
-    expect(screen.getByText("None is ready yet.")).toBeInTheDocument();
-    // The host's state says it is the owner's turn.
-    expect(screen.getByRole("img", { name: "Polvo, needs you" })).toBeInTheDocument();
-
-    // The pretend host plays the owner fixing it: installed, then signed in.
-    await user.click(screen.getByRole("button", { name: "Check again" }));
-    expect(
-      await screen.findByText("Claude Code is installed but not signed in."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Needs sign-in")).toBeInTheDocument();
-    expect(screen.getByText(/run claude and sign in/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Check again" }));
-    expect(await screen.findByText("Claude Code is installed and signed in.")).toBeInTheDocument();
-    expect(screen.getByText("Checked again: Claude Code is ready.")).toBeInTheDocument();
-    expect(await h1()).toHaveTextContent("This computer is ready.");
-    expect(screen.getByRole("img", { name: "Polvo, idle" })).toBeInTheDocument();
-  });
-
-  it("carrying on without one still sets up, and the agent's chat waits", async () => {
+describe("first run: connecting a program (/start)", () => {
+  it("not signed in: the connect piece, then hi once it is ready", async () => {
     const user = userEvent.setup();
     const { router } = await fresh({ machine: "login" });
     await youStep(user);
-    await leadAndTeam(user);
-    await spaceStep(user);
-    expect(await h1()).toHaveTextContent("Your agents need a program to think with.");
-    await user.click(screen.getByRole("button", { name: "Continue without one" }));
-    expect(await h1()).toHaveTextContent("Polvo is ready to meet you.");
-    expect(screen.queryByLabelText(/Your first message/)).toBeNull();
-    expect(screen.getByText("Polvo's chat will be waiting.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open Polvo's chat" }));
+    await user.click(await button("Continue"));
+    await waitFor(() => expect(path(router)).toBe("/start"), { timeout: 3000 });
+    await titled("Almost there. Ori needs a program to think with.");
+    expect(screen.getByRole("img", { name: "Ori, needs you" })).toBeInTheDocument();
+    // Only Claude Code here; the others are one quiet link away.
+    expect(
+      await screen.findByRole("button", { name: "Log in with your Claude account" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use another program" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Do this later" })).toBeInTheDocument();
+    // A key is pasted here: the piece itself carries no face.
+    const piece = screen.getByRole("region", { name: "Connect Claude Code" });
+    expect(piece.querySelector(".polvo-agent-avatar, .polvo-character")).toBeNull();
+
+    await user.click(await button(/Paste a key instead/));
+    await user.type(screen.getByLabelText(/Claude.*token/), "sk-ant-oat01-abcdef");
+    await user.click(screen.getByRole("button", { name: "Save key" }));
+    await titled("Ori is ready to meet you.");
+    expect(document.body.innerHTML).not.toContain("sk-ant-oat01-abcdef");
+    expect(screen.getByLabelText("Your first message")).toBeInTheDocument();
+  });
+
+  it("Do this later: the chat waits, with nothing sent", async () => {
+    const user = userEvent.setup();
+    const { router, server } = await fresh({ machine: "none" });
+    await youStep(user);
+    await user.click(await button("Continue"));
+    await titled("Almost there. Ori needs a program to think with.");
+    expect(await button("Install Claude Code")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Do this later" }));
+    await titled("Ori is ready to meet you.");
+    expect(screen.queryByLabelText("Your first message")).toBeNull();
+    expect(screen.getByText("Ori's chat will be waiting.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Say hi/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Open Ori's chat" }));
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
+    const thread = (await inSpace<{ items: { id: string }[] }>(server, "/threads")).items[0]!;
+    expect(await ownerSaid(server, thread.id)).toEqual([]);
+  });
+
+  it("where polvo can't install or sign in, says what to do by hand", async () => {
+    const user = userEvent.setup();
+    await fresh({ machine: "manual" });
+    await youStep(user);
+    await user.click(await button("Continue"));
+    await titled("Almost there. Ori needs a program to think with.");
+    expect(
+      await screen.findByText("Claude Code is installed but not signed in."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Log in with/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+  });
+
+  it("Use another program goes to Settings, AI connection", async () => {
+    const user = userEvent.setup();
+    const { router } = await fresh({ machine: "login" });
+    await youStep(user);
+    await user.click(await button("Continue"));
+    await user.click(await button("Use another program"));
+    await waitFor(() => expect(path(router)).toBe("/settings/ai"), { timeout: 3000 });
+  });
+
+  it("opened long after setup (no handoff, a program ready): the app", async () => {
+    startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    const { router } = mountApp("/start");
+    await waitFor(() => expect(path(router)).toBe("/"), { timeout: 3000 });
+  });
+
+  it("when the programs can't be read, says so with Try again instead of asking to connect", async () => {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    const real = server.fetch;
+    let down = true;
+    server.fetch = async (url, init) =>
+      down && /\/api\/plugins(\?|$)/.test(String(url))
+        ? new Response(JSON.stringify({ error: { code: "internal", message: "down" } }), {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          })
+        : real(url, init);
+    writeHandoff({ agentId: "a1", agentName: "Ori", avatarSeed: "otto-lead", firstMessage: "Hi" });
+    const user = userEvent.setup();
+    const { router } = mountApp("/start");
+    expect(await screen.findByText("Can't reach polvo.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByText(/needs a program to think with/)).toBeNull();
+    expect(path(router)).toBe("/start");
+    down = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await titled("Ori is ready to meet you.");
+  });
+
+  it("a reload on /start keeps the hello: the handoff is this tab's", async () => {
+    const user = userEvent.setup();
+    const first = await fresh({ machine: "ready" });
+    await youStep(user);
+    await user.click(await button("Continue"));
+    await titled("Ori is ready to meet you.");
+    first.unmount();
+    // The handoff holds no secret.
+    expect(sessionStorage.getItem("polvo.start.v1")).not.toMatch(/correct horse/);
+    const { router } = mountApp("/start");
+    await titled("Ori is ready to meet you.");
+    expect(path(router)).toBe("/start");
   });
 });
 
 describe("first run: the setup code", () => {
-  it("asks for it only when the server wants it, and sends you back to it when wrong", async () => {
+  it("asks for it on the first screen only when the server wants it; wrong sends you back", async () => {
     const user = userEvent.setup();
     const { router } = await fresh({ code: true });
-    await youStep(user);
-    await leadAndTeam(user);
-    await spaceStep(user);
-    expect(await h1()).toHaveTextContent("Your setup code, please.");
-    expect(screen.getByText("POLVO_SETUP_TOKEN")).toBeInTheDocument();
+    const field = await screen.findByLabelText("Setup code");
+    expect(field).toHaveAttribute("type", "password");
+    expect(field).toHaveAccessibleDescription(
+      "The setup code from the install. The link it printed fills it in for you.",
+    );
+    // Never a variable or a file name on the page.
+    expect(document.body.textContent).not.toMatch(/POLVO_SETUP_TOKEN/);
+    await user.type(screen.getByLabelText("Your name"), "Ana Souza");
+    await user.type(screen.getByLabelText("Email"), "ana@example.com");
+    await user.type(screen.getByLabelText("Password"), "correct horse");
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.getByText("Paste the setup code to continue.")).toBeInTheDocument();
-    await user.type(screen.getByLabelText("Setup code"), "not-it{Enter}");
-    await user.click(await button("Continue")); // the check
-    await user.click(await button("Open the chat without sending"));
+    expect(field).toHaveAccessibleDescription(/Paste the setup code from the install\.$/);
 
-    await waitFor(async () => expect(await h1()).toHaveTextContent("Your setup code, please."));
+    await user.type(field, "not-it{Enter}");
+    await user.click(await button("Continue"));
+    // The server checks it when the account is made: back to the first screen, error on the field.
+    await titled("First, who are you?");
     expect(await screen.findByText(/That code doesn't match/)).toBeInTheDocument();
+    // The drawing and its words agree: not a hello now.
+    expect(screen.getByRole("img", { name: "Polvo, failed" })).toBeInTheDocument();
     await user.clear(screen.getByLabelText("Setup code"));
     await user.type(screen.getByLabelText("Setup code"), `${MOCK_SETUP_CODE}{Enter}`);
     await user.click(await button("Continue"));
-    await user.click(await button("Open the chat without sending"));
-    await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
+    await waitFor(() => expect(path(router)).toBe("/start"), { timeout: 3000 });
+    // Never stored.
+    expect(JSON.stringify(sessionStorage)).not.toContain(MOCK_SETUP_CODE);
   });
 
-  it("never shows the step on an install that doesn't ask", () => {
-    const status = { tokenRequired: false, starters: [] } as Pick<
-      SetupStatus,
-      "tokenRequired" | "starters"
-    >;
-    expect(stepsFor(status)).toEqual(["hello", "you", "space", "check", "ready"]);
-    expect(stepsFor({ ...status, tokenRequired: true })).toContain("code");
+  it("the installer's link fills it in, and it leaves the address at once", async () => {
+    const user = userEvent.setup();
+    const { router } = await fresh({ code: true, at: `/welcome#code=${MOCK_SETUP_CODE}` });
+    expect(await screen.findByLabelText("Setup code")).toHaveValue(MOCK_SETUP_CODE);
+    await waitFor(() => expect(router.state.location.hash).toBe(""));
+    await youStep(user);
+    await user.click(await button("Continue"));
+    await waitFor(() => expect(path(router)).toBe("/start"), { timeout: 3000 });
+  });
+});
+
+describe("first run: the steps", () => {
+  const done: Answers = {
+    ...emptyAnswers(),
+    name: "Ana",
+    email: "ana@example.com",
+    password: "correct horse",
+    leadName: "Mara",
+  };
+  const starter = {} as SetupStatus["starters"][number];
+  const lead = {} as NonNullable<SetupStatus["lead"]>;
+
+  it("asks who you are, then the main agent; the team is a line on it", () => {
+    expect(stepsFor({ starters: [starter], lead })).toEqual(["you", "lead"]);
+    // No main agent in the catalog: the second step is the team checklist.
+    expect(stepsFor({ starters: [starter], lead: null })).toEqual(["you", "lead"]);
+    expect(stepsFor({ starters: [], lead: null })).toEqual(["you"]);
   });
 
-  it("asks for the main agent right after the account, then its team", () => {
-    const status = {
-      tokenRequired: false,
-      starters: [{} as SetupStatus["starters"][number]],
-      lead: {} as NonNullable<SetupStatus["lead"]>,
-    };
-    expect(stepsFor(status)).toEqual(["hello", "you", "lead", "team", "space", "check", "ready"]);
-    expect(stepsFor({ ...status, lead: null })).toEqual([
-      "hello",
-      "you",
-      "team",
-      "space",
-      "check",
-      "ready",
-    ]);
+  it("names the first space for the owner", () => {
+    expect(defaultSpaceName("Sam Rivera")).toBe("Sam's space");
+    expect(defaultSpaceName("  ")).toBe("My space");
+  });
+
+  it("never opens past a step that still needs an answer; old addresses fall back to you", () => {
+    const steps = stepsFor({ starters: [starter], lead });
+    expect(resolveStep(steps, "lead", done)).toBe("lead");
+    expect(resolveStep(steps, "lead", { ...done, password: "" })).toBe("you");
+    expect(resolveStep(steps, "lead", done, { codeRequired: true })).toBe("you");
+    expect(resolveStep(steps, "lead", { ...done, setupCode: "x" }, { codeRequired: true })).toBe(
+      "lead",
+    );
+    for (const old of ["hello", "team", "space", "code", "check", "ready"])
+      expect(resolveStep(steps, old, done)).toBe("you");
+    expect(resolveStep(steps, null, emptyAnswers())).toBe("you");
+  });
+
+  it("keeps everything but the password and the code", () => {
+    writeDraft(
+      {
+        ...done,
+        setupCode: "secret-code",
+        leadSeed: "lead-sky",
+        personality: "calm",
+        team: ["core/scout"],
+      },
+      "lead",
+    );
+    const raw = sessionStorage.getItem("polvo.welcome.v3") ?? "";
+    expect(raw).not.toMatch(/correct horse|secret-code/);
+    expect(readDraft()).toMatchObject({
+      name: "Ana",
+      furthest: "lead",
+      leadName: "Mara",
+      leadSeed: "lead-sky",
+      personality: "calm",
+      team: ["core/scout"],
+    });
+    // A hand-edited draft: an unknown personality falls back, a broken team means "everyone".
+    sessionStorage.setItem(
+      "polvo.welcome.v3",
+      JSON.stringify({ personality: "grumpy", team: [1, 2], furthest: "space" }),
+    );
+    expect(readDraft()).toMatchObject({ personality: "warm", team: null, furthest: null });
+  });
+
+  it("reads the older setup's draft once, dropping its space name and step", () => {
+    sessionStorage.setItem(
+      "polvo.welcome.v2",
+      JSON.stringify({
+        name: "Ana",
+        email: "ana@example.com",
+        spaceName: "Padaria",
+        furthest: "check",
+        leadName: "Mara",
+        personality: "calm",
+        team: ["core/scout"],
+        message: "Hello there",
+      }),
+    );
+    const draft = readDraft();
+    expect(draft).toMatchObject({
+      name: "Ana",
+      email: "ana@example.com",
+      leadName: "Mara",
+      personality: "calm",
+      team: ["core/scout"],
+      message: "Hello there",
+      furthest: null,
+    });
+    expect(draft).not.toHaveProperty("spaceName");
+    expect(sessionStorage.getItem("polvo.welcome.v2")).toBeNull();
+    expect(sessionStorage.getItem("polvo.welcome.v3")).not.toContain("Padaria");
+  });
+
+  it("explains each problem in words that say what to do", () => {
+    expect(problems("you", { ...done, password: "1234567" }).password).toBe(
+      "Use at least 8 characters: 1 more to go.",
+    );
+    expect(problems("you", done, { codeRequired: true }).setupCode).toBe(
+      "Paste the setup code from the install.",
+    );
+    expect(problems("you", done)).toEqual({});
+    expect(problems("lead", { ...done, leadName: " " }).leadName).toMatch(/Give your main agent/);
+    // Without a main agent the step is the team checklist, which asks nothing.
+    expect(problems("lead", { ...done, leadName: " " }, { lead: false })).toEqual({});
+    expect(problems("lead", { ...done, leadName: "iza" }, { taken: ["Iza"] }).leadName).toBe(
+      "Iza is a ready-made agent's name. Pick another, so the two don't get mixed up.",
+    );
+  });
+
+  it("reads the setup code after # in the installer's link", () => {
+    expect(codeFromHash("#code=abc-123")).toBe("abc-123");
+    expect(codeFromHash("#code=%20abc%20")).toBe("abc");
+    expect(codeFromHash("")).toBe("");
+    expect(codeFromHash("#other=1")).toBe("");
+  });
+});
+
+describe("first run: after the account (/start)", () => {
+  const handoff: StartHandoff = {
+    agentId: "a1",
+    agentName: "Ori",
+    avatarSeed: "otto-lead",
+    firstMessage: "Hi Ori.",
+  };
+
+  it("connects first, then says hi; without an agent or a handoff it is done", () => {
+    expect(startStep({ anyReady: false, handoff, later: false })).toBe("connect");
+    expect(startStep({ anyReady: true, handoff, later: false })).toBe("hi");
+    expect(startStep({ anyReady: false, handoff, later: true })).toBe("hi");
+    expect(startStep({ anyReady: false, handoff: null, later: false })).toBe("connect");
+    expect(startStep({ anyReady: true, handoff: null, later: false })).toBe("done");
+    expect(startStep({ anyReady: false, handoff: null, later: true })).toBe("done");
+    // Setup made the account but not the agent (`agentId: null`): no hi, the app.
+    const orphan = { ...handoff, agentId: null };
+    expect(startStep({ anyReady: true, handoff: orphan, later: false })).toBe("done");
+  });
+
+  it("keeps the handoff in this tab only, and takes only what has the right shape", () => {
+    writeHandoff(handoff);
+    expect(readHandoff()).toEqual(handoff);
+    sessionStorage.setItem("polvo.start.v1", JSON.stringify({ agentName: 3 }));
+    expect(readHandoff()).toBeNull();
+    sessionStorage.setItem("polvo.start.v1", "{not json");
+    expect(readHandoff()).toBeNull();
+    writeHandoff(handoff);
+    clearHandoff();
+    expect(readHandoff()).toBeNull();
   });
 });
 
@@ -584,7 +776,7 @@ describe("demo switches (mock only)", () => {
   it("offers the catalog's four starter agents with a first message each", async () => {
     const server = startMockServer();
     const status = (await (await server.fetch("/api/setup")).json()) as SetupStatus;
-    expect(status.starters.map((s) => s.name)).toEqual(["Noor", "Bram", "Wren", "Scout"]);
+    expect(status.starters.map((s) => s.name)).toEqual(["Iza", "Ayan", "Vero", "Mila"]);
     for (const s of status.starters) expect(s.firstMessage.length).toBeGreaterThan(10);
   });
 
@@ -594,7 +786,7 @@ describe("demo switches (mock only)", () => {
     expect(status.lead).toBeNull();
     await server.fetch("/api/__mock/fresh-install", { method: "POST" });
     status = (await (await server.fetch("/api/setup")).json()) as SetupStatus;
-    expect(status.lead).toMatchObject({ id: "core/lead", name: "Polvo", avatarSeed: "otto-lead" });
+    expect(status.lead).toMatchObject({ id: "core/lead", name: "Ori", avatarSeed: "otto-lead" });
     expect(status.lead!.firstMessage).toMatch(/^Hi\. /);
   });
 
@@ -608,78 +800,13 @@ describe("demo switches (mock only)", () => {
         email: "ana@example.com",
         password: "correct horse",
         spaceName: "Padaria",
-        lead: { name: "Bram", avatarSeed: "x", traits: [] },
+        lead: { name: "Ayan", avatarSeed: "x", traits: [] },
         team: ["core/bram"],
       }),
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: { message: string } }).error.message).toBe(
-      "Bram is on the team already. Give your main agent another name.",
-    );
-  });
-});
-
-describe("first run: the steps", () => {
-  const done: Answers = {
-    ...emptyAnswers(),
-    name: "Ana",
-    email: "ana@example.com",
-    password: "correct horse",
-    spaceName: "Padaria",
-  };
-  const steps = stepsFor({
-    tokenRequired: false,
-    starters: [{} as SetupStatus["starters"][number]],
-  });
-
-  it("never opens past a step that still needs an answer", () => {
-    expect(resolveStep(steps, "ready", done)).toBe("ready");
-    expect(resolveStep(steps, "ready", { ...done, password: "" })).toBe("you");
-    expect(resolveStep(steps, "ready", { ...done, spaceName: " " })).toBe("space");
-    expect(resolveStep(steps, "code", done)).toBe("hello");
-    expect(resolveStep(steps, null, emptyAnswers())).toBe("hello");
-  });
-
-  it("keeps everything but the password and the code", () => {
-    writeDraft(
-      {
-        ...done,
-        setupCode: "secret-code",
-        leadName: "Mara",
-        leadSeed: "lead-sky",
-        personality: "calm",
-        team: ["core/scout"],
-      },
-      "check",
-    );
-    const raw = sessionStorage.getItem("polvo.welcome.v2") ?? "";
-    expect(raw).not.toMatch(/correct horse|secret-code/);
-    expect(readDraft()).toMatchObject({
-      name: "Ana",
-      spaceName: "Padaria",
-      furthest: "check",
-      leadName: "Mara",
-      leadSeed: "lead-sky",
-      personality: "calm",
-      team: ["core/scout"],
-    });
-    // A hand-edited draft: an unknown personality falls back, a broken team means "everyone".
-    sessionStorage.setItem(
-      "polvo.welcome.v2",
-      JSON.stringify({ personality: "grumpy", team: [1, 2] }),
-    );
-    expect(readDraft()).toMatchObject({ personality: "warm", team: null });
-  });
-
-  it("explains each problem in words that say what to do", () => {
-    expect(problems("you", { ...done, password: "1234567" }).password).toBe(
-      "Use at least 8 characters: 1 more to go.",
-    );
-    expect(problems("space", { ...done, spaceName: "" }).spaceName).toMatch(/even a short one/);
-    expect(problems("check", emptyAnswers())).toEqual({});
-    expect(problems("lead", { ...done, leadName: " " }).leadName).toMatch(/Give your main agent/);
-    expect(problems("lead", { ...done, leadName: "juno" }, { taken: ["Juno"] }).leadName).toBe(
-      "Juno is a ready-made agent's name. Pick another, so the two don't get mixed up.",
+      "Ayan is on the team already. Give your main agent another name.",
     );
   });
 });
@@ -713,7 +840,7 @@ describe("first run: the page's styles", () => {
 
 describe("first run: the main agent", () => {
   it("suggests names that are not taken, in turn", () => {
-    expect(nextName("Polvo")).toBe("Mara");
+    expect(nextName("Ori")).toBe("Mara");
     expect(nextName("Mara", ["Theo"])).toBe("Iris");
     expect(nextName("someone else")).toBe(NAME_IDEAS[0]);
     expect(nextName(NAME_IDEAS[NAME_IDEAS.length - 1]!)).toBe(NAME_IDEAS[0]);

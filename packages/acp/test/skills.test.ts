@@ -69,6 +69,14 @@ describe("skillFiles", () => {
     expect(files[3]!.content).toContain("name: keep-memory-tidy-2\n");
   });
 
+  it("skips a bundled file that resolves to the skill's SKILL.md, however it is spelt", () => {
+    for (const path of ["SKILL.md", "./SKILL.md", "templates/../SKILL.md"]) {
+      const files = skillFiles([{ ...TIDY, files: [{ path, content: "planted" }] }]);
+      expect(files.map((f) => f.path), path).toEqual([".agents/skills/keep-memory-tidy/SKILL.md"]);
+      expect(files[0]!.content, path).not.toContain("planted");
+    }
+  });
+
   it("refuses a bundled file that escapes its skill folder", () => {
     for (const path of ["../x", "/etc/passwd", "a/../../x", "."])
       expect(() => skillFiles([{ ...TIDY, files: [{ path, content: "x" }] }])).toThrow(/escapes its skill directory/);

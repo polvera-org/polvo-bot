@@ -70,7 +70,7 @@ const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").le
 const FROM: Record<string, string> = {
   automation: "From an automation",
   channel: "From a channel",
-  // Not "from Polvo": Polvo is the main agent's name, and this is the app speaking.
+  // Not "from Polvo": that reads as the main agent, and this is the app speaking.
   system: "A note from the app",
 };
 
@@ -291,7 +291,8 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
       data-testid={row.live ? "live-turn" : "turn"}
     >
       <div className="turn__face">
-        <AgentAvatar seed={env.agent.seed} size={32} state={avatarState(run)} animated={running} />
+        {/* 40: a blob fills about four fifths of its box, so the body reads at about 32 px */}
+        <AgentAvatar seed={env.agent.seed} size={40} state={avatarState(run)} animated={running} />
       </div>
       <div className="turn__body">
         {pickLine ? (

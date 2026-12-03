@@ -22,6 +22,23 @@ export function initialValues(fields: SettingsField[], config: Record<string, un
   return out;
 }
 
+/**
+ * The keys whose value differs from the field's declared default (an "Advanced · N changed"
+ * count). A secret is never counted, nor a field with no default; an empty value means the default.
+ */
+export function changedKeys(fields: SettingsField[], values: Partial<Values>): string[] {
+  return fields
+    .filter((f) => {
+      if (f.kind === "secret" || !("default" in f) || f.default === undefined) return false;
+      const v = values[f.key];
+      if (f.kind === "toggle") return (v === true) !== (f.default === true);
+      if (typeof v !== "string" || v.trim() === "") return false;
+      if (f.kind === "number") return Number(v.trim().replace(",", ".")) !== Number(f.default);
+      return v.trim() !== String(f.default);
+    })
+    .map((f) => f.key);
+}
+
 export interface BuiltPatch {
   patch: Pick<PluginPatchInput, "config" | "secrets">;
   /** Problems found before asking the server (a number that is not a number). */

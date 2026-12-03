@@ -123,6 +123,12 @@ const VOICES: [string, string, number][] = [
   ["My voice", "cloned", 587],
   ["Narrator", "generated", 659],
   ["Studio Sam", "professional", 698],
+  // ElevenLabs' library names run long: the picker must truncate it, never widen the page.
+  [
+    "Wren - warm, unhurried storyteller for long-form audiobooks and late-night radio",
+    "generated",
+    740,
+  ],
 ];
 
 /** A short tone as a WAV data URL: 8 kHz, 8-bit, mono, 0.6 s. */

@@ -1,5 +1,5 @@
 /*
- * The hero's simulated app, as plain data and pure functions: what the chat with Polvo shows at
+ * The hero's simulated app, as plain data and pure functions: what the chat with Ori shows at
  * each step of the job, which place is open, and the team as the job stands (the Overview's
  * chart). The components only draw what these say (AppDemo.tsx, shell.tsx, TeamChart.tsx), so
  * the story can be tested without a clock or a browser.
@@ -24,7 +24,7 @@ export interface DemoView {
   handoffs: boolean;
   scout: HelperState;
   pixel: HelperState;
-  /** Pixel's helper: asked for the page's words once Scout is back. */
+  /** Pixel's helper: asked for the page's words once Mila is back. */
   quill: HelperState;
   approval: ApprovalState;
   result: boolean;

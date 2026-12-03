@@ -99,7 +99,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       return slot && !Number.isNaN(slot.getTime()) && slot > since ? slot : since;
     },
   });
-  const coreNodes: NodeWithExtras[] = createCoreNodes({ hub });
+  const coreNodes: NodeWithExtras[] = createCoreNodes({ hub, now });
 
   const spaceLookup = (spaceId: string) => lookup(base, spaceId);
   const runner = createRunner({

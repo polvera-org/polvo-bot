@@ -42,7 +42,7 @@ describe("the team picture", () => {
     expect(l.xs[0]! - l.avatar / 2).toBeGreaterThanOrEqual(0);
     expect(l.xs[3]! + l.avatar / 2).toBeLessThanOrEqual(l.width);
     expect(l.xs[1]! - l.xs[0]!).toBeGreaterThanOrEqual(l.avatar + 10);
-    /* top to bottom: you, the dotted line, Polvo, the fan, the row */
+    /* top to bottom: you, the dotted line, Ori, the fan, the row */
     expect(l.lineTop).toBeGreaterThan(l.you);
     expect(l.leadTop).toBeGreaterThanOrEqual(l.lineBottom);
     expect(l.fanY).toBeGreaterThan(l.leadTop + l.lead);
@@ -93,7 +93,7 @@ describe("the loop", () => {
       expect(point.y - l.node / 2).toBeGreaterThanOrEqual(0);
       expect(point.y + l.node / 2 + 20).toBeLessThanOrEqual(l.height);
     }
-    /* Polvo fits in the middle with room to spare */
+    /* Ori fits in the middle with room to spare */
     expect(l.polvo).toBeLessThan(2 * l.radius - l.node - 40);
   });
 });

@@ -125,7 +125,7 @@
 }
 .msg {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-columns: 40px minmax(0, 1fr);
   gap: 9px;
   align-items: start;
 }

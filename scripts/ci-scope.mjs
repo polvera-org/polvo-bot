@@ -127,6 +127,14 @@ export const IMAGE_PATHS = [
 ];
 /** IMAGE_PATHS as one regex. */
 export const IMAGE = pathsRegex(IMAGE_PATHS);
+/**
+ * Package files a script test reads: a change to one runs the script tests too, as a change outside
+ * the packages does. scripts/app-icons.test.mjs holds the committed icons to what the character
+ * engine draws, in the colours of the theme's tokens. Same form as ISOLATION_PATHS.
+ */
+export const SCRIPT_TEST_PATHS = ["packages/character/src/", "packages/ui/src/theme/tokens.css"];
+/** SCRIPT_TEST_PATHS as one regex. */
+export const SCRIPT_TESTS = pathsRegex(SCRIPT_TEST_PATHS);
 /** What install.sh and its test cover: the script tests run on macOS too (D11). */
 export const MACOS_PATHS =
   /^(deploy\/workspace\/(install\.sh|polvo|release-assets\.sh)|scripts\/workspace-install\.test\.mjs)$/;
@@ -291,6 +299,8 @@ export function decide({ base, files, packages }) {
   if (names.length > 0)
     reasons.push(`changed packages (tested; dependents typechecked): ${names.join(", ")}`);
   if (side.length > 0) reasons.push(`outside the packages (script tests): ${list(side)}`);
+  const scriptReads = all.filter((f) => SCRIPT_TESTS.test(f));
+  if (scriptReads.length > 0) reasons.push(`read by the script tests: ${list(scriptReads)}`);
   if (config.length > 0) reasons.push(`root config (every package typechecked): ${list(config)}`);
   const typecheck =
     config.length > 0
@@ -311,7 +321,7 @@ export function decide({ base, files, packages }) {
     // The root lint holds the database boundary check: cheap, so always.
     lint_root: true,
     isolation: all.some((f) => ISOLATION.test(f)),
-    scripts: side.length > 0,
+    scripts: side.length > 0 || scriptReads.length > 0,
     macos: side.some((f) => MACOS_PATHS.test(f)),
     image: all.some((f) => IMAGE.test(f)),
   };

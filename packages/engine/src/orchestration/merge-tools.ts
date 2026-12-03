@@ -142,7 +142,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
 
   const runChecks: HostTool = {
     name: "run_checks",
-    description: `Runs the folder's check command (set by the owner) in your copy, or in a child's copy, and says whether it passed. ${CHILD_CHECKS_NOTE}`,
+    description: `Runs the folder's check command (set by the owner) in your copy, or in a child's copy, and says whether it passed. Run it once in your copy after the last merge and your own edits; on a child only when it is independent, once, before its pull request. ${CHILD_CHECKS_NOTE}`,
     input: runChecksInput,
     available,
     summarize: (input) => {

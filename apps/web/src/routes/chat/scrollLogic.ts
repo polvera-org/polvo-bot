@@ -37,6 +37,8 @@ export interface ScrollChange {
   prepended: boolean;
   /** The owner was reading the latest when the change came. */
   stuck: boolean;
+  /** The rows were replaced altogether (a `/clear` from elsewhere): a new scroll. */
+  replaced?: boolean;
 }
 
 /**
@@ -45,6 +47,7 @@ export interface ScrollChange {
  * - Earlier messages arrived above: move down by exactly what was added, so the message under
  *   the owner's eyes stays under them.
  * - The owner was at the end: stay at the end (a reply streams, a card grows, a picture loads).
+ * - The rows were replaced: a new scroll opens at its end, wherever the old one was read.
  * - Otherwise they are reading something older: do not move them.
  */
 export function scrollTopAfter(c: ScrollChange): number | null {
@@ -52,7 +55,7 @@ export function scrollTopAfter(c: ScrollChange): number | null {
     const added = c.after.scrollHeight - c.before.scrollHeight;
     return added === 0 ? null : Math.max(0, c.before.scrollTop + added);
   }
-  if (c.stuck) return bottomOf(c.after);
+  if (c.stuck || c.replaced) return bottomOf(c.after);
   return null;
 }
 
@@ -63,4 +66,12 @@ export function scrollTopAfter(c: ScrollChange): number | null {
 export function wasPrepended(beforeFirstId: string | null, ids: readonly string[]): boolean {
   if (beforeFirstId === null || ids.length === 0 || ids[0] === beforeFirstId) return false;
   return ids.includes(beforeFirstId);
+}
+
+/**
+ * Was the scroll replaced altogether? True when the row that used to be first is gone (a `/clear`
+ * from another tab or device). Rows added above or below keep it.
+ */
+export function wasReplaced(beforeFirstId: string | null, ids: readonly string[]): boolean {
+  return beforeFirstId !== null && !ids.includes(beforeFirstId);
 }

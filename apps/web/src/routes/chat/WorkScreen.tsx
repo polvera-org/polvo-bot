@@ -6,6 +6,7 @@ import { useNavigate, useParams } from "react-router";
 import { PageScaffold } from "../../components/PageScaffold";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext } from "./env";
+import { scrollIds } from "./history";
 import { activityOf } from "./run";
 import { useThreadScroll } from "./useThreadScroll";
 import { useWork } from "./useWork";
@@ -22,6 +23,9 @@ export function WorkScreen() {
   return <Work key={sessionId} threadId={threadId} sessionId={sessionId} />;
 }
 
+/** Empty, the work fills the view to centre its hello; otherwise it is as tall as its rows. */
+const bodyClass = (empty: boolean) => `thread-body${empty ? " thread-body--empty" : ""}`;
+
 function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) {
   const { detail, thread, live, running, lost, rows, session, helper, asker, lookOf, env } =
     useWork(threadId, sessionId);
@@ -32,7 +36,7 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
   const routineName = thread.data?.title ?? "The routine";
   const pageTitle = routine ? `${routineName} run` : "Handed-off work";
 
-  const ids = useMemo(() => rows.map((r) => r.id), [rows]);
+  const ids = useMemo(() => scrollIds(rows), [rows]);
   const scroll = useThreadScroll({ ids, revision: rows, onNearTop: null });
 
   if (detail.isPending) {
@@ -96,7 +100,7 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
       }
     >
       <ChatEnvContext.Provider value={env}>
-        <div className="thread-body">
+        <div className={bodyClass(rows.length === 0)}>
           {rows.length === 0 ? (
             <div className="thread-hello">
               <AgentAvatar seed={helper.seed} size="xl" />

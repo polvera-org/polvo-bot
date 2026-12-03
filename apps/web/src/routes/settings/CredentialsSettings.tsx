@@ -36,7 +36,7 @@ import {
   type Agent,
   type Credential,
 } from "../../api";
-import { Disclosure } from "../../components/Disclosure";
+import { AdvancedDisclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import "./settings.css";
@@ -67,16 +67,32 @@ const PLUGIN_LABEL: Record<string, string> = {
 };
 
 type Kind = "router" | "search" | "slack" | "other";
+/** The words of the two optional extras' rows and sheets. */
+export const ROUTER_LABEL =
+  "Better answers about the web, and help writing instructions (OpenRouter)";
+export const SEARCH_LABEL = "Web search (Tavily)";
 const KINDS: Record<Kind, { label: string; name: string; host: string; type: CredentialType }> = {
-  router: {
-    label: "Model routing (OpenRouter)",
-    name: "OpenRouter",
-    host: ROUTER_HOST,
-    type: "api_key",
-  },
-  search: { label: "Web search (Tavily)", name: "Tavily", host: SEARCH_HOST, type: "api_key" },
+  router: { label: ROUTER_LABEL, name: "OpenRouter", host: ROUTER_HOST, type: "api_key" },
+  search: { label: SEARCH_LABEL, name: "Tavily", host: SEARCH_HOST, type: "api_key" },
   slack: { label: "Slack", name: "Slack", host: "slack.com", type: "bearer" },
   other: { label: "Another website or service", name: "", host: "", type: "api_key" },
+};
+
+/**
+ * How to get a key of a known kind, as numbered steps: the account, the key, and pasting it. The
+ * sheet then asks for that one field; everything else is fixed by the kind.
+ */
+const STEPS: Partial<Record<Kind, { site: string; url: string; copy: string }>> = {
+  router: {
+    site: "openrouter.ai",
+    url: "https://openrouter.ai",
+    copy: "Open Keys there and create a key. Copy it.",
+  },
+  search: {
+    site: "tavily.com",
+    url: "https://tavily.com",
+    copy: "Copy the API key on its dashboard.",
+  },
 };
 
 const credsOf = (a: Agent): string[] => a.credentialIds ?? [];
@@ -90,7 +106,7 @@ export const isSearchKey = (c: Credential) =>
 
 /** What a key is for, in plain words. */
 export function purposeOf(c: Credential): string {
-  if (isRouterKey(c)) return "Model routing. " + ROUTER_UNLOCKS;
+  if (isRouterKey(c)) return "OpenRouter. " + ROUTER_UNLOCKS;
   if (isSearchKey(c)) return "Web search. " + SEARCH_UNLOCKS;
   const plugin = c.pluginId ? (PLUGIN_LABEL[c.pluginId] ?? c.pluginId) : null;
   const where = c.allowedHosts.join(", ");
@@ -125,8 +141,8 @@ export function whoMayUse(c: Credential, agents: Agent[]): string {
 }
 
 /**
- * Route `/settings/credentials` ("Keys & logins"). Reassures first, offers the model-routing key
- * as a ready-made row, then lists the rest by what each is for. A secret is write-only: once
+ * Route `/settings/credentials` ("Keys & logins"). Reassures first, offers the two optional
+ * extras (OpenRouter, web search) as ready-made rows, then lists the rest by what each is for. A secret is write-only: once
  * saved it is gone from the screen and from this page's memory.
  */
 export function CredentialsSettings() {
@@ -210,7 +226,7 @@ export function CredentialsSettings() {
           );
           return (
             <>
-              <RowGroup title="Model routing">
+              <RowGroup title="Optional extras">
                 {router.length > 0 ? (
                   router.map(row)
                 ) : (
@@ -221,7 +237,7 @@ export function CredentialsSettings() {
                       </span>
                     </span>
                     <div className="set-row__text">
-                      <span className="set-row__label">Model routing (OpenRouter)</span>
+                      <span className="set-row__label">{ROUTER_LABEL}</span>
                       <span className="set-row__line">{ROUTER_UNLOCKS}</span>
                       <span className="set-row__line">Not set up yet. Optional.</span>
                     </div>
@@ -233,8 +249,6 @@ export function CredentialsSettings() {
                     </div>
                   </div>
                 )}
-              </RowGroup>
-              <RowGroup title="Web search">
                 {search.length > 0 ? (
                   search.map(row)
                 ) : (
@@ -245,7 +259,7 @@ export function CredentialsSettings() {
                       </span>
                     </span>
                     <div className="set-row__text">
-                      <span className="set-row__label">Web search (Tavily)</span>
+                      <span className="set-row__label">{SEARCH_LABEL}</span>
                       <span className="set-row__line">{SEARCH_UNLOCKS}</span>
                       <span className="set-row__line">
                         Not set up yet. Without it, agents can't look things up online.
@@ -396,8 +410,11 @@ function AddKeySheet({
 
   const k = picked ?? kind ?? "other";
   const preset = KINDS[k];
+  // Opened from an extra's own row: the steps and one field. "Add a key" keeps every field.
+  const steps = kind !== null && kind !== "other" ? STEPS[kind] : undefined;
   const nameV = name ?? preset.name;
-  const hostV = host ?? preset.host;
+  // A known kind's website is the kind's own, whatever was typed: a known key never goes elsewhere.
+  const hostV = k === "other" ? (host ?? "") : preset.host;
   const typeV = type ?? preset.type;
   const problems = {
     name: nameV.trim() === "",
@@ -453,11 +470,26 @@ function AddKeySheet({
     }
   }
 
+  const nameField = (
+    <Input
+      label="Name"
+      hint="So you can tell it apart later."
+      value={nameV}
+      error={tried && problems.name ? "Give it a name." : undefined}
+      onChange={(e) => setName(e.target.value)}
+    />
+  );
+  const whoField = (
+    <FormField label="Who may use it?" optional description="Agents you tick can sign in with it.">
+      <AgentChecks agents={agents} chosen={who} onChange={setWho} />
+    </FormField>
+  );
+
   return (
     <Sheet
       open={kind !== null}
       onClose={close}
-      title={k === "router" ? "Add the model-routing key" : "Add a key"}
+      title={k === "other" ? "Add a key" : `Add the ${preset.name} key`}
       description="Kept encrypted on this machine. You won't see it again once saved."
       footer={
         <>
@@ -471,25 +503,34 @@ function AddKeySheet({
       }
     >
       <FormStack onSubmit={(e) => void submit(e)}>
-        <Select
-          label="What is it for?"
-          options={(Object.keys(KINDS) as Kind[]).map((v) => ({ value: v, label: KINDS[v].label }))}
-          value={k}
-          onChange={(v) => {
-            setPicked(v as Kind);
-            setName(null);
-            setHost(null);
-            setType(null);
-          }}
-        />
+        {steps ? null : (
+          <Select
+            label="What is it for?"
+            options={(Object.keys(KINDS) as Kind[]).map((v) => ({ value: v, label: KINDS[v].label }))}
+            value={k}
+            onChange={(v) => {
+              setPicked(v as Kind);
+              setName(null);
+              setHost(null);
+              setType(null);
+            }}
+          />
+        )}
         {k === "router" ? <p className="set-lede">{ROUTER_UNLOCKS}</p> : null}
-        <Input
-          label="Name"
-          hint="So you can tell it apart later."
-          value={nameV}
-          error={tried && problems.name ? "Give it a name." : undefined}
-          onChange={(e) => setName(e.target.value)}
-        />
+        {steps ? (
+          <ol className="set-steps">
+            <li>
+              Make an account at{" "}
+              <a href={steps.url} target="_blank" rel="noreferrer">
+                {steps.site}
+              </a>
+              .
+            </li>
+            <li>{steps.copy}</li>
+            <li>Paste it here.</li>
+          </ol>
+        ) : null}
+        {steps ? null : nameField}
         {k === "other" ? (
           <Input
             label="Which website or service?"
@@ -509,23 +550,17 @@ function AddKeySheet({
           error={tried && problems.secret ? "Paste the key or token." : undefined}
           onChange={(e) => setSecret(e.target.value)}
         />
-        <FormField
-          label="Who may use it?"
-          optional
-          description="Agents you tick can sign in with it."
-        >
-          <AgentChecks agents={agents} chosen={who} onChange={setWho} />
-        </FormField>
-        <Disclosure summary="Advanced">
+        {steps ? null : whoField}
+        <AdvancedDisclosure changed={steps ? (nameV.trim() === preset.name ? 0 : 1) : undefined}>
           <div className="stack">
+            {steps ? nameField : null}
+            {steps ? whoField : null}
             {k === "other" ? null : (
               <Input
                 label="Only on this website or service"
+                hint="Set by the kind of key, so it is only ever sent there."
                 value={hostV}
-                error={
-                  tried && problems.host ? "Write an address like api.example.com." : undefined
-                }
-                onChange={(e) => setHost(e.target.value)}
+                readOnly
               />
             )}
             <Select
@@ -535,7 +570,7 @@ function AddKeySheet({
               onChange={(v) => setType(v as CredentialType)}
             />
           </div>
-        </Disclosure>
+        </AdvancedDisclosure>
       </FormStack>
     </Sheet>
   );
