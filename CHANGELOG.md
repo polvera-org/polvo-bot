@@ -10,7 +10,6 @@
   request `needs-human` and recorded no landed fix. The branch is now read after such an error:
   when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
   re-review can say Ready to merge.
-
 - **Only the space's owner can change GitHub.** Like dismissing a review item, every GitHub action
   that changes something is now the owner's: setting or removing the GitHub token, a repository's
   settings, pausing a repository or all of GitHub, resetting a repository's automation, answering
