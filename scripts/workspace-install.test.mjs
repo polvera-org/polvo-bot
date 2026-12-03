@@ -2490,7 +2490,7 @@ test("upgrade: backup first; a failed wall check rolls back to the previous vers
   const env = envOf(path.join(w.dir, ".env"));
   assert.equal(env.POLVO_VERSION, "0.9.0");
   assert.equal(env.POLVO_PREVIOUS_VERSION, VERSION);
-  assert.match(log(w), /docker pull ghcr\.io\/polvera-org\/polvo:0\.2\.0/);
+  assert.match(log(w), /docker pull ghcr\.io\/polvera-org\/polvo:0\.9\.0/);
 });
 
 test("m1: a failed boot self-test stops the stack and exits 5 (no crash loop); any other failed start is stopped too", async () => {
@@ -2524,7 +2524,7 @@ test("m5: a failed pull puts .env back; an interrupted upgrade puts it back too 
   writeFileSync(path.join(w.state, "pull-fail"), "");
   let r = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, new RegExp(String.raw`could not pull 0\.2\.0; still on ${VERSION_RX}`));
+  assert.match(r.all, new RegExp(String.raw`could not pull 0\.9\.0; still on ${VERSION_RX}`));
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   rmSync(path.join(w.state, "pull-fail"));
   writeFileSync(path.join(w.state, "pull-interrupt"), "");
@@ -3450,7 +3450,7 @@ test("S5: a newer release upgrades through polvo upgrade after one question; an 
   let r = srv(w, [], { cmd: v2, tty: "\n" });
   assert.equal(r.code, 0, r.all);
   assert.ok(r.err.includes(`Upgrade ${VERSION} -> 0.9.0? [Y/n] `));
-  assert.match(log(w), new RegExp(`^polvo upgrade 0\\.2\\.0 --digest ${DIGEST}$`, "m"));
+  assert.match(log(w), new RegExp(`^polvo upgrade 0\\.9\\.0 --digest ${DIGEST}$`, "m"));
   r = srv(w, ["--public-url", "polvo.example.com"], { cmd: v2 });
   assert.equal(r.code, 2, r.all);
   assert.match(r.all, /upgrade first/);
