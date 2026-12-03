@@ -96,7 +96,7 @@ The goals in `work-loop.md` are the owner's sprint, most important first, each w
 
 ## No goals
 
-There are no goals when `work-loop.md` is missing from the shared memory folder, when it has no goals list (the `Short-term goals` line and its numbered goals), or when every numbered goal still holds a `<...>` placeholder from the template. A goal with a `<...>` in it is not a goal: leave it out. `work_status` says the same in its `goals` field.
+The goals are the list under a goals label: a line that is only `Goals`, `Short-term goals` or another one-word `... goals`, as a heading, a bullet or a bold line. Each item at the list's top level is a goal, numbered or bulleted; sub-steps under a goal are not goals. There are no goals when `work-loop.md` is missing from the shared memory folder, when no such list has an item, or when every item still holds one of the template's placeholders (`<goal>`, `<what GitHub shows, ...>`, `<e.g. ...>`); a goal that still holds one is left out. Other angle brackets (a link, `Result<T>`, `p95 < 200ms`) are part of a real goal. `work_status` reads the note the same way and says so in its `goals` field; when in doubt it counts the goals.
 
 Without goals the loop builds nothing and specs nothing, whoever asks for a round. When the owner asks you to run the board anyway, say goals come first and offer to set them now (`references/replan.md`, First goals). Never write goals the owner has not agreed to.
 

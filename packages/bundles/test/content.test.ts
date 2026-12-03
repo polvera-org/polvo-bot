@@ -633,8 +633,9 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     ]);
     expect(String(ask.config.prompt)).toMatch(/\{\{nodes\.status\.output\.childrenLeftToday\}\}/);
     expect(ask.policy).toEqual({ retries: 0, onFailure: "stop", timeoutMs: 3_600_000 });
-    // Quiet: no push when a round ends well, and a round that starts nothing answers in one line.
-    expect(ask.config.notify).toBeUndefined();
+    // Quiet: `notify: false`, no push when a round ends well (absent would push), and a round that
+    // starts nothing answers in one line.
+    expect(ask.config.notify).toBe(false);
     expect(String(ask.config.prompt)).toMatch(/Answer in at most 5 lines; a round that starts nothing answers in one\.$/);
   });
 
@@ -660,12 +661,16 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
 
   // No goals (work loop first run): the loop builds nothing, the brief asks once a day, and the
   // first goals are set in chat, written only after agreement.
-  it("has no goals when the note is missing, has no list, or holds only placeholders, and then builds and specs nothing", () => {
+  it("has no goals when the note is missing, has no list item, or holds only the template's placeholders, and then builds and specs nothing", () => {
     const noGoals = skill.body.slice(skill.body.indexOf("## No goals"), skill.body.indexOf("## Trust"));
     expect(skill.body.indexOf("## Goals")).toBeLessThan(skill.body.indexOf("## No goals"));
     expect(noGoals).toMatch(/`work-loop\.md` is missing from the shared memory folder/);
-    expect(noGoals).toMatch(/when it has no goals list/);
-    expect(noGoals).toMatch(/every numbered goal still holds a `<\.\.\.>` placeholder/);
+    // The same rule as `readWorkGoals` in the engine: when in doubt, the goals are set.
+    expect(noGoals).toMatch(/as a heading, a bullet or a bold line/);
+    expect(noGoals).toMatch(/Each item at the list's top level is a goal, numbered or bulleted; sub-steps under a goal are not goals/);
+    expect(noGoals).toMatch(/when no such list has an item/);
+    expect(noGoals).toContain("every item still holds one of the template's placeholders (`<goal>`, `<what GitHub shows, ...>`, `<e.g. ...>`)");
+    expect(noGoals).toMatch(/Other angle brackets \(a link, `Result<T>`, `p95 < 200ms`\) are part of a real goal/);
     expect(noGoals).toMatch(/the loop builds nothing and specs nothing, whoever asks for a round/);
     expect(noGoals).toMatch(/Never write goals the owner has not agreed to/);
     expect(noGoals).toContain("`references/replan.md`, First goals");

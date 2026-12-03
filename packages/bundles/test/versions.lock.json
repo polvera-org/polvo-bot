@@ -29,7 +29,7 @@
   },
   "core/hourly-work-loop": {
     "version": 3,
-    "hash": "dff0990b06c1e6c5fe99444a2be17e0a46098b1bfc8b1be5e414c0ffa722b31a"
+    "hash": "2ce8e0e891485a1d1cf9f18e04a9802762dc805f94a225c0cb8430fc6c712249"
   },
   "core/house-voice": {
     "version": 3,
@@ -117,7 +117,7 @@
   },
   "core/work-loop": {
     "version": 6,
-    "hash": "045137646a84b667affd79a0b5f2df924154823e3b8fd4cbd13af98a5a724db7"
+    "hash": "9c92b72bab2570e51cc1aebcb211f41dbabcf44ced639e236853e4ad69774c20"
   },
   "core/wren": {
     "version": 6,

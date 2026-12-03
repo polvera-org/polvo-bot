@@ -72,6 +72,7 @@
         "config": {
           "agentId": "core/lead",
           "thread": "agent",
+          "notify": false,
           "prompt": "Work loop, {{now}} (today is {{nodes.status.output.localDate}}). Follow the \"Run the work loop\" skill. Gate: dailyChildCap 8, awaitingOwnerCap 6, fromHour 6, toHour 22, requireGoals true; before you claim, call `work_status` again with these inputs, and start nothing if it says no or fails. Work status: {{nodes.status.output.why}} Stuck children: {{nodes.status.output.childrenStuck}}. Tend stuck children first. Start at most {{nodes.status.output.childrenLeftToday}} children this round, specs included. Write today's ledger. Answer in at most 5 lines; a round that starts nothing answers in one."
         },
         "policy": {
