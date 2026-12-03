@@ -162,16 +162,21 @@ export const seeGhPr = async (db: Db, pr: GhPrSeen, at: Date): Promise<GhPr> => 
   );
 };
 
-/** Marks the repo's PRs that are no longer open as closed. */
+/**
+ * Marks the repo's PRs that are no longer open as closed. `fetchedAt` is when GitHub's list was
+ * read: a PR seen after that (updated later than the fetch) is not in the list because the list is
+ * older than the PR, not because the PR closed, so it stays open until the next poll.
+ */
 export const closeGhPrsExcept = async (
   db: Db,
   fullName: string,
   open: number[],
   at: Date,
+  fetchedAt: Date = at,
 ): Promise<void> => {
   const notOpen = open.length ? sql` AND number NOT IN ${sql.in(open)}` : sql``;
   await db.run(sql`UPDATE gh_prs SET closed_at = ${ts.enc(at, db.kind)}
-    WHERE full_name = ${fullName} AND closed_at IS NULL${notOpen}`);
+    WHERE full_name = ${fullName} AND closed_at IS NULL AND updated_at <= ${ts.enc(fetchedAt, db.kind)}${notOpen}`);
 };
 
 export const setGhPrHeadOwn = async (

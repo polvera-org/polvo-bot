@@ -103,10 +103,11 @@ async function dropCaches(s: Scope, repo: string, closed: number[]): Promise<voi
 /** Refreshes the stored open PRs from GitHub. Null when GitHub said nothing changed (304). */
 async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } | null> {
   const row = await getGhRepo(s.space, repo);
+  const fetchedAt = s.deps.now();
   const answer = await withApi(s, (api) => api.openPulls(repo, row?.etag ?? null));
   if (!answer) return null;
   const now = s.deps.now();
-  const closed = await recordGhPoll(s.space, repo, answer.pulls.map((p) => seenOf(repo, p)), now);
+  const closed = await recordGhPoll(s.space, repo, answer.pulls.map((p) => seenOf(repo, p)), now, fetchedAt);
   await dropCaches(s, repo, closed);
   return { etag: answer.etag };
 }

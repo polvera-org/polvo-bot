@@ -41,15 +41,23 @@ export const claimGhSync = (space: SpaceRef, q: Parameters<typeof takeGhSync>[1]
 
 /**
  * Records one poll of a repo's open PRs in one transaction: every PR seen at `at`, the rest
- * closed. Returns the numbers that were open before and are not any more.
+ * closed. Returns the numbers that were open before and are closed now. `fetchedAt` is when the list
+ * was read from GitHub (default `at`): a PR seen after it, by a manual run, is not closed by a list
+ * that is older than the PR.
  */
-export async function recordGhPoll(space: SpaceRef, fullName: string, pulls: GhPrSeen[], at: Date): Promise<number[]> {
+export async function recordGhPoll(
+  space: SpaceRef,
+  fullName: string,
+  pulls: GhPrSeen[],
+  at: Date,
+  fetchedAt: Date = at,
+): Promise<number[]> {
   return inSpaceTx(space, async (db) => {
     const before = await listOpenGhPrs(db, fullName);
     for (const p of pulls) await seeGhPr(db, p, at);
-    const open = new Set(pulls.map((p) => p.number));
-    await closeGhPrsExcept(db, fullName, [...open], at);
-    return before.filter((p) => !open.has(p.number)).map((p) => p.number);
+    await closeGhPrsExcept(db, fullName, pulls.map((p) => p.number), at, fetchedAt);
+    const still = new Set((await listOpenGhPrs(db, fullName)).map((p) => p.number));
+    return before.filter((p) => !still.has(p.number)).map((p) => p.number);
   });
 }
 
