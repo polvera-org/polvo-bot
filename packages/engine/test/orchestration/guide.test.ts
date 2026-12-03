@@ -53,6 +53,13 @@ describe("leadGuide", () => {
     expect(guide).toMatch(/Never split a change, rename or move files/);
     // Checks are advice, not a gate.
     expect(guide).toMatch(/Checks are advice, not a gate/);
+    // Checks are batched: one run after the last merge, every failure fixed together, one rerun.
+    expect(guide).toMatch(/Never run_checks per child\./);
+    expect(guide).toMatch(/After the last merge, run_checks once on your folder/);
+    expect(guide).toMatch(/fix every failure in one batch/);
+    expect(guide).toMatch(/then run_checks once more/);
+    expect(guide).not.toMatch(/before merging/);
+    expect(guide).toMatch(/its narrow tests/);
     // Children cannot spawn; the same agent may be spawned several times.
     expect(guide).toMatch(/Children cannot spawn/);
     expect(guide).toMatch(/the same agent several times/);
