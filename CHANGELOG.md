@@ -18,6 +18,10 @@ Upgrading from 0.2.1: `sudo polvo upgrade` finds this release by itself. There a
   asking for the board itself (`gh project view`), never from `gh api user/orgs` or an
   unscoped `gh repo list`, which come back empty for such a token even when the board is
   readable. Update the Run the work loop skill from the Market to get it.
+- **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
+  run only for the space's owner, like dismissing a review item. Any other member is refused with
+  "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
+  started the review.
 
 ## 0.2.1 (2026-12-03)
 
