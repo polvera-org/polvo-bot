@@ -22,6 +22,7 @@ import {
   githubCheckSuggestionsSchema,
   githubConnectInput,
   githubConnectionSchema,
+  githubDismissResult,
   githubLimitsSchema,
   githubOverviewSchema,
   githubPauseInput,
@@ -52,7 +53,7 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
-import { spaceOf, userOf } from "../../http/context.js";
+import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, invalid, notFound } from "../../http/errors.js";
 import {
   GitHubControl,
@@ -477,12 +478,14 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       const space = spaceOf(req);
       const fullName = fullNameOf(req.params);
-      const on = ((await managedByRepo(deps.automations, space)).get(fullName) ?? []).find((v) => v.automation.enabled);
+      // The managed automation when it is on, else an enabled custom one that watches the repo.
+      const managed = ((await managedByRepo(deps.automations, space)).get(fullName) ?? []).find((v) => v.automation.enabled)?.automation.id;
+      const on = managed ?? othersOf(await deps.automations.list(space), fullName)[0]?.automationId;
       if (!on) throw conflict("Switch on Auto review for this repository first.");
       const control = controlOf(deps);
       const payload = await guarded(() => control.prepareRerun(space, fullName, req.params.number));
       if (!payload) throw conflict("That pull request is not open.");
-      const fired = await deps.automations.triggers.fire(space, on.automation.id, {
+      const fired = await deps.automations.triggers.fire(space, on, {
         key: `manual:${fullName}#${payload.prNumber}@${payload.headSha}:${Date.now()}`,
         payload,
         triggerType: GITHUB_NODE_TYPES.pullRequest,
@@ -506,6 +509,20 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     if (!run) throw notFound("That run");
     return run;
   });
+
+  // The owner takes a GitHub entry off the Review page (#153): the run is kept, marked dismissed; a
+  // new run on the pull request shows again. Dismissing twice answers the same.
+  app.post(
+    `${base}/runs/:id/dismiss`,
+    { schema: { params: idParams, response: { 200: githubDismissResult } } },
+    async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can dismiss a review item.");
+      const ok = await guarded(() => controlOf(deps).dismissRun(spaceOf(req), req.params.id));
+      if (!ok) throw notFound("That run");
+      await audit(deps, req, "github.run.dismiss", req.params.id);
+      return { dismissed: true };
+    },
+  );
 
   // The owner answers a bot's question on the Review page (github-loop design §5). Recorded once:
   // a second answer, or one after the thread was resolved on GitHub, is a 409.

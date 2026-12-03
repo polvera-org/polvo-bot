@@ -5,7 +5,7 @@
 // show as "answered, not started" and fire again once the cap resets.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, listGhQuestions, saveGhChecks, saveGhIdentity, setGhPrCi, takeGhQuota, type GhRun } from "@polvo/db/github";
+import { getGhPr, getGhRun, insertGhRun, listGhQuestions, saveGhChecks, saveGhIdentity, setGhPrCi, takeGhQuota, updateGhQuestion, type GhNewRun, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import {
@@ -17,6 +17,7 @@ import {
 } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { createControl } from "../src/control.js";
 import { questionMarker } from "../src/markdown.js";
 import { buildNodes } from "../src/nodes.js";
 import { githubQueue } from "../src/queue.js";
@@ -430,5 +431,131 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await fixAll(answersCtx(second.payload))).toMatchObject({ output: { state: "fixed" } });
     expect((await questions())[0]).toMatchObject({ state: "fixed" });
     expect((await queue()).filter((i) => i.kind === "answered")).toEqual([]);
+  });
+
+  // ── Dismissed by the owner (#153) ──────────────────────────────────────────────────────────
+
+  /** The owner dismisses the entry whose id is a run's, through the control the API route calls. */
+  const dismiss = (id: string) => createControl(new Map([[w.space.id, w.scope]]), w.scope.deps).dismissRun(w.space, id);
+  /** A ledger row on PR #1, `s` seconds after every row written so far (newest first is by `createdAt`). */
+  const t0 = Date.now() + 60_000;
+  const row = (s: number, o: Partial<GhNewRun>): Promise<GhRun> =>
+    insertGhRun(w.space, {
+      kind: "review",
+      state: "queued",
+      source: "automation",
+      harness: "claude",
+      fullName: REPO,
+      prNumber: 1,
+      prTitle: "Add chat tabs",
+      prUrl: `https://github.com/${REPO}/pull/1`,
+      headSha: sha("a"),
+      fromFork: false,
+      automationId: AUTOMATION,
+      createdAt: new Date(t0 + s * 1000),
+      ...o,
+    });
+
+  it("dismissing a failed run takes the stopped loop off, keeps the run, and a new run shows again", async () => {
+    await setup({ own: false });
+    await review(sha("a"), v2([minor()]));
+    const failed = await row(1, { state: "failed", reason: "harness_error", message: "That agent does not exist." });
+    expect(await all()).toEqual([
+      expect.objectContaining({ kind: "loop", id: failed.id, loop: expect.objectContaining({ waitingOn: "owner", lastStop: expect.objectContaining({ reason: "harness_error" }) }) }),
+    ]);
+    expect(await dismiss(failed.id)).toBe(true);
+    expect(await all()).toEqual([]);
+    // Idempotent; the run keeps its history.
+    expect(await dismiss(failed.id)).toBe(true);
+    expect(await getGhRun(w.space, failed.id)).toMatchObject({ state: "failed", reason: "harness_error", message: "That agent does not exist.", dismissedAt: w.clock.now });
+    // A run that is not there.
+    expect(await dismiss(randomUUID())).toBe(false);
+    // A newer run on the PR (a retry that failed again) shows again.
+    const again = await row(2, { state: "failed", reason: "checkout_failed" });
+    expect(await all()).toEqual([expect.objectContaining({ kind: "loop", id: again.id, loop: expect.objectContaining({ waitingOn: "owner" }) })]);
+  });
+
+  it("a duplicate skip after a stopped run: the loop names the stopped run, so dismissing it leaves no entry", async () => {
+    await setup({ own: false });
+    await review(sha("a"), v2([minor()]));
+    const failed = await row(1, { state: "failed", reason: "invalid_output" });
+    const dup = await row(2, { state: "skipped", reason: "duplicate" });
+    const [loop] = await all();
+    expect(loop).toMatchObject({ kind: "loop", id: failed.id, loop: { waitingOn: "owner" } });
+    expect(loop!.id).not.toBe(dup.id);
+    await dismiss(failed.id);
+    expect(await all()).toEqual([]);
+    // Work under way always shows, as the run under way.
+    const live = await row(3, { state: "running", source: "manual" });
+    expect(await all()).toEqual([expect.objectContaining({ kind: "loop", id: live.id, loop: expect.objectContaining({ waitingOn: "review" }) })]);
+  });
+
+  it("a loop held on CI it cannot read can be dismissed", async () => {
+    await setup({ own: false });
+    const posted = await review(sha("a"), v2([minor()]));
+    const pr = (await getGhPr(w.space, REPO, 1))!;
+    await setGhPrCi(w.space, REPO, 1, pr.headSha, { ciSha: pr.headSha, ciState: "unknown", ciUnread: [{ source: "workflow runs", denied: true, needs: "actions" }] });
+    expect(await all()).toEqual([expect.objectContaining({ kind: "loop", id: posted.id, loop: expect.objectContaining({ waitingOn: "ci" }), ci: expect.objectContaining({ state: "unknown" }) })]);
+    await dismiss(posted.id);
+    expect(await all()).toEqual([]);
+  });
+
+  it("dismissing Fix did not pass its checks leaves no loop behind it, and a new head's run shows", async () => {
+    await setup({ own: false });
+    checks({ fix: false });
+    const first = await review(sha("a"), findingsMessage([minor()]), { rubric: "standard" });
+    await fixAll(ctx({ reviewId: first.id, findings: "minor" }));
+    const [item] = await all();
+    expect(item).toMatchObject({ kind: "fix_failed" });
+    await dismiss(item!.id);
+    expect(await all()).toEqual([]);
+    expect(await getGhRun(w.space, item!.id)).toMatchObject({ state: "escalated", reason: "attempts_used" });
+    // A person pushes a new head and it is reviewed: that run shows.
+    push(sha("b"));
+    const next = await review(sha("b"), findingsMessage([minor()]), { rubric: "standard" });
+    expect(await all()).toEqual([expect.objectContaining({ kind: "loop", id: next.id })]);
+  });
+
+  it("Fix to merge and Fix rounds used are dismissed one by one, with no loop after them", async () => {
+    await setup({ own: false });
+    checks();
+    const first = await review(sha("a"), v2([minor()]));
+    await fixAll(ctx({ reviewId: first.id, fixPrsPerPr: 1, landFixes: "never" }));
+    await fixAll(ctx({ reviewId: first.id, fixPrsPerPr: 1, landFixes: "never" }));
+    expect(await kinds()).toEqual(["fix", "rounds"]);
+    const items = await all();
+    await dismiss(items.find((i) => i.kind === "rounds")!.id);
+    expect((await all()).map((i) => i.kind)).toEqual(["fix"]);
+    await dismiss(items.find((i) => i.kind === "fix")!.id);
+    expect(await all()).toEqual([]);
+  });
+
+  it("Ready to merge is dismissed with no loop after it", async () => {
+    await setup({ own: false });
+    const clean = await review(sha("a"), v2([]));
+    expect(await all()).toEqual([expect.objectContaining({ kind: "ready", id: clean.id })]);
+    await dismiss(clean.id);
+    expect(await all()).toEqual([]);
+  });
+
+  it("a base conflict is dismissed with no loop after it", async () => {
+    await setup({ own: false });
+    await review(sha("a"), v2([minor()]));
+    const sync = await row(1, { kind: "sync", state: "escalated", reason: "base_conflict", message: "src/a.ts conflicts with main." });
+    expect(await all()).toEqual([expect.objectContaining({ kind: "conflict", id: sync.id })]);
+    await dismiss(sync.id);
+    expect(await all()).toEqual([]);
+  });
+
+  it("answered, not started is dismissed with no loop after it; the question stays answered", async () => {
+    await setup({ own: false });
+    await review(sha("a"), v2([ask()]));
+    const [q] = await questions();
+    await updateGhQuestion(w.space, q!.id, { state: "answered", answer: "Postgres.", answeredAt: w.clock.now });
+    const refused = await row(1, { kind: "fix", state: "skipped", reason: "daily_cap", message: "Today's 1 fix runs for this repo are used. More tomorrow." });
+    expect(await all()).toEqual([expect.objectContaining({ kind: "answered", id: refused.id, count: 1 })]);
+    await dismiss(refused.id);
+    expect(await all()).toEqual([]);
+    expect((await questions())[0]).toMatchObject({ state: "answered" });
   });
 });

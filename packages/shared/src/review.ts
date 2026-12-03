@@ -86,11 +86,12 @@ export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
  *   merge, a fix pull request to merge or that did not pass its checks, fix rounds used. `url` is
  *   the page on GitHub. A question also has `answer` (`POST
  *   /api/plugins/github/questions/:sourceId/answer`, `githubAnswerInput`) and its `question`; the
- *   rest is read-only (`open`), but a pull request whose review was skipped for its size or its
- *   review cap: it has `retry` and names the pull request (`retry`, `POST
- *   /api/plugins/github/repos/:owner/:repo/pulls/:number/run`), so the owner can have the same
- *   commit reviewed once the limit is changed. It closes by itself when GitHub changes, and it
- *   counts (`waitsOnOwner`).
+ *   rest links out (`open`). Every other waiting entry has `dismiss` (`POST
+ *   /api/plugins/github/runs/:sourceId/dismiss`, `githubDismissResult`), which takes it off the
+ *   queue until a new run on the pull request; a stopped loop, a fix that did not pass its checks,
+ *   fix rounds used and a base conflict also have `retry` and name the pull request (`retry`,
+ *   `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`), so the owner can have the
+ *   loop run again. It closes by itself when GitHub changes, and it counts (`waitsOnOwner`).
  */
 export const QUEUE_KINDS = [
   "approval",
@@ -118,6 +119,7 @@ export const QUEUE_ACTIONS = [
   "done",
   "retry",
   "answer",
+  "dismiss",
   "open",
 ] as const;
 export type QueueAction = (typeof QUEUE_ACTIONS)[number];
@@ -239,3 +241,10 @@ export type GithubAnswerInput = z.input<typeof githubAnswerInput>;
  */
 export const githubAnswerResult = z.object({ posted: z.boolean(), message: z.string().nullable() });
 export type GithubAnswerResult = z.infer<typeof githubAnswerResult>;
+
+/**
+ * POST /api/plugins/github/runs/:id/dismiss (#153): the owner takes a `github` entry off the queue.
+ * The run keeps its history; a new run on the pull request shows again. Dismissing twice is fine.
+ */
+export const githubDismissResult = z.object({ dismissed: z.boolean() });
+export type GithubDismissResult = z.infer<typeof githubDismissResult>;

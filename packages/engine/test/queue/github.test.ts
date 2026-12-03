@@ -1,5 +1,6 @@
 // The queue's `github` entries (github-autofix design 2.6): each kind of what the GitHub plugin's
-// loop leaves on GitHub in words, read-only (only `open`) but a question (`answer` too), linking out with `url`, and counted with
+// loop leaves on GitHub in words, linking out with `url`, a question answerable (`answer`), every
+// other waiting entry dismissable (`dismiss`, #153) and a stop retriable (`retry`), and counted with
 // what waits on the owner, so the badge, the pill and the page agree. A plugin that is off gives
 // none; the rest of the queue still shows.
 import { randomUUID } from "node:crypto";
@@ -55,12 +56,15 @@ describe("github entries", () => {
       "Fix did not pass its checks: Add chat tabs",
       "Fix rounds used: Add chat tabs",
     ]);
+    const RETRY = ["retry", "dismiss", "open"];
+    const DISMISS = ["dismiss", "open"];
+    const actions = [["answer", "open"], DISMISS, DISMISS, DISMISS, RETRY, RETRY];
     for (const [i, e] of entries.entries()) {
       expect(e).toMatchObject({
         id: `github:${rows[i]!.id}`,
         kind: "github",
         sourceId: rows[i]!.id,
-        actions: i === 0 ? ["answer", "open"] : ["open"],
+        actions: actions[i],
         url: rows[i]!.url,
         link: "/settings/github",
         blocking: false,
@@ -75,6 +79,8 @@ describe("github entries", () => {
     expect(question!.details).toContainEqual({ label: "Options", value: "Postgres (polvo would pick this); Valkey" });
     expect(question!.question).toEqual(rows[0]!.question);
     expect(entries.slice(1).every((e) => e.question === undefined)).toBe(true);
+    // A failed fix and used rounds name the pull request to run again; the rest have nothing to retry.
+    expect(entries.map((e) => e.retry)).toEqual([undefined, undefined, undefined, undefined, { owner: "acme", repo: "app", number: 4 }, { owner: "acme", repo: "app", number: 4 }]);
     expect(answered!.problem).toBe("Answered, not started: Today's 5 fix runs for this repo are used. More tomorrow.");
     expect(answered!.asks).toContain("starts it again by itself");
     expect(ready!.asks).toContain("Polvo never merges");
@@ -141,7 +147,7 @@ describe("github entries", () => {
 
   it("a base conflict waits on the owner; the loop in progress shows where it stands and does not count", () => {
     const conflict = githubEntry(item({ kind: "conflict", message: "It conflicts with its base, and pnpm-lock.yaml" }), null);
-    expect(conflict).toMatchObject({ title: "Base not merged: Add chat tabs", state: "waiting", actions: ["open"] });
+    expect(conflict).toMatchObject({ title: "Base not merged: Add chat tabs", state: "waiting", actions: ["retry", "dismiss", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
     expect(waitsOnOwner(conflict)).toBe(true);
     const loop = githubEntry(
       item({
@@ -151,6 +157,9 @@ describe("github entries", () => {
       null,
     );
     expect(loop.state).toBe("in_progress");
+    // Under way: nothing to decide, nothing to dismiss.
+    expect(loop.actions).toEqual(["open"]);
+    expect(loop.retry).toBeUndefined();
     expect(waitsOnOwner(loop)).toBe(false);
     expect(loop.details).toEqual(
       expect.arrayContaining([
@@ -177,7 +186,9 @@ describe("github entries", () => {
     );
     expect(held.details).toContainEqual({ label: "Waiting on", value: "You: Polvo cannot read GitHub CI" });
     expect(held.details).toContainEqual({ label: "CI", value: loop.ci });
-    expect(held.actions).toEqual(["open"]);
+    // A review of the same commit would not help; the owner can dismiss it.
+    expect(held.actions).toEqual(["dismiss", "open"]);
+    expect(held.retry).toBeUndefined();
     const working = "Polvo is still working on this pull request. Nothing to do yet.";
     const asks = (ci: GithubQueueItem["ci"], over: Partial<typeof loop> = {}) => githubEntry(item({ kind: "loop", loop: { ...loop, ...over }, ...(ci ? { ci } : {}) }), null).asks;
     // CI still runs, with a source the token cannot be given (check runs).
@@ -193,11 +204,11 @@ describe("github entries", () => {
     // Both tiers wait on the owner; CI that still runs, or was not read on this head, does not.
     const entry = (ci: GithubQueueItem["ci"], over: Partial<typeof loop> = {}) => githubEntry(item({ kind: "loop", loop: { ...loop, ...over }, ...(ci ? { ci } : {}) }), null);
     const unnamed = entry({ state: "unknown", unread: [{ source: "workflow runs", denied: false }] });
-    expect(unnamed).toMatchObject({ title: "Waiting on you: Add chat tabs", state: "waiting", actions: ["open"] });
+    expect(unnamed).toMatchObject({ title: "Waiting on you: Add chat tabs", state: "waiting", actions: ["dismiss", "open"] });
     expect(unnamed.details).toContainEqual({ label: "Waiting on", value: "You: Polvo cannot read GitHub CI" });
     expect(waitingCount([held, unnamed])).toBe(2);
     const running = entry({ state: "pending", unread: [] }, { ci: "pending" });
-    expect(running).toMatchObject({ title: "In the loop: Add chat tabs", state: "in_progress" });
+    expect(running).toMatchObject({ title: "In the loop: Add chat tabs", state: "in_progress", actions: ["open"] });
     expect(running.details).toContainEqual({ label: "Waiting on", value: "GitHub CI" });
     expect(waitsOnOwner(running)).toBe(false);
     expect(entry(undefined).state).toBe("in_progress");
@@ -216,7 +227,7 @@ describe("github entries", () => {
         null,
       );
     const large = stop("too_large", "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request.");
-    expect(large).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", actions: ["retry", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
+    expect(large).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", actions: ["retry", "dismiss", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
     // Where the limit is, said once: "Last stop" has the numbers, this has the place.
     expect(large.asks).toContain('pick its "Review it" step, and under Advanced set Skip large pull requests');
     expect(large.asks).toContain("Or split the pull request.");
@@ -231,7 +242,7 @@ describe("github entries", () => {
     expect(cap).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting" });
     expect(cap.asks).toContain("stops reviewing it");
     expect(cap.asks).toContain("raise Reviews per pull request");
-    expect(cap).toMatchObject({ actions: ["retry", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
+    expect(cap).toMatchObject({ actions: ["retry", "dismiss", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
     expect(stop("needs_human", "1 finding needs a person.").asks).toContain("Last stop says why");
   });
 
@@ -249,7 +260,7 @@ describe("github entries", () => {
         null,
       );
     const paused = loop(true);
-    expect(paused).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", asks: notRun, actions: ["open"] });
+    expect(paused).toMatchObject({ title: "Stopped: Add chat tabs", state: "waiting", asks: notRun, actions: ["retry", "dismiss", "open"] });
     expect(paused.details).toEqual(
       expect.arrayContaining([
         { label: "CI", value: notRun },
@@ -275,33 +286,63 @@ describe("github entries", () => {
     expect(answered.problem).toBe(`Answered, not started: Fixes are paused until CI runs. ${notRun}`);
   });
 
-  it("only a stop a re-run can get past carries retry", () => {
-    const loop = (waitingOn: "owner" | "review" | "idle", reason: string | null) =>
+  it("every stopped loop and stopped fix, rounds or sync carries retry; work under way and the rest do not", () => {
+    const loop = (waitingOn: "owner" | "review" | "idle", reason: string | null, repo = "acme/app") =>
       githubEntry(
-        item({ kind: "loop", loop: { waitingOn, round: { used: 0, of: null }, tries: null, ci: null, lastStop: reason ? { reason, message: null, at: new Date() } : null } }),
+        item({ kind: "loop", repo, loop: { waitingOn, round: { used: 0, of: null }, tries: null, ci: null, lastStop: reason ? { reason, message: null, at: new Date() } : null } }),
         null,
       );
-    const none = (e: ReturnType<typeof githubEntry>) => {
-      expect(e.actions).toEqual(["open"]);
-      expect(e.retry).toBeUndefined();
+    const PR4 = { owner: "acme", repo: "app", number: 4 };
+    const retries = (e: ReturnType<typeof githubEntry>) => {
+      expect(e.actions).toEqual(["retry", "dismiss", "open"]);
+      expect(e.retry).toEqual(PR4);
     };
-    // Stopped for another reason: the run says why, a review of the same commit would not help.
-    none(loop("owner", "needs_human"));
-    none(loop("owner", "token_problem"));
-    none(loop("owner", null));
-    // An older size skip under a loop that moved on: under way, nothing to retry.
-    none(loop("review", "too_large"));
-    none(loop("idle", "pr_cap"));
-    // Every other kind, whatever its reason says.
-    none(githubEntry(item({ kind: "rounds", reason: "too_large" }), null));
-    none(githubEntry(item({ kind: "conflict" }), null));
+    // A stopped loop, whatever stopped it: a review skip, a failed run (an agent that does not
+    // exist), an escalation, CI stuck with no stop.
+    for (const reason of ["too_large", "pr_cap", "checkout_failed", "harness_error", "invalid_output", "post_failed", "push_failed", "token_problem", "needs_human", null])
+      retries(loop("owner", reason));
+    retries(githubEntry(item({ kind: "fix_failed", draft: false }), null));
+    retries(githubEntry(item({ kind: "rounds", reason: "rounds_used" }), null));
+    retries(githubEntry(item({ kind: "conflict" }), null));
+    // An older stop under a loop that moved on: under way, nothing to retry or dismiss.
+    for (const e of [loop("review", "too_large"), loop("idle", "pr_cap")]) {
+      expect(e).toMatchObject({ state: "in_progress", actions: ["open"] });
+      expect(e.retry).toBeUndefined();
+    }
+    // Answered, ready, a fix to merge: dismissed, never retried.
+    for (const kind of ["answered", "ready", "fix"] as const) {
+      const e = githubEntry(item({ kind }), null);
+      expect(e.actions).toEqual(["dismiss", "open"]);
+      expect(e.retry).toBeUndefined();
+    }
     expect(githubEntry(item({ kind: "question", question: { text: "Which?", options: [], recommended: null } }), null).retry).toBeUndefined();
-    // A repository name the route could not take: no button rather than a broken one.
-    const odd = githubEntry(
-      item({ kind: "loop", repo: "app", loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: null, lastStop: { reason: "too_large", message: null, at: new Date() } } }),
-      null,
-    );
-    none(odd);
+    // A repository name the route could not take: no retry button rather than a broken one.
+    for (const odd of [loop("owner", "too_large", "app"), githubEntry(item({ kind: "fix_failed", repo: "a/b/c" }), null), githubEntry(item({ kind: "rounds", prNumber: 0 }), null)]) {
+      expect(odd.actions).toEqual(["dismiss", "open"]);
+      expect(odd.retry).toBeUndefined();
+    }
+  });
+
+  it("every waiting entry has something to do in the app besides opening it (#153)", () => {
+    const loop = (waitingOn: "owner" | "ci" | "fix", ci?: GithubQueueItem["ci"]) =>
+      item({ kind: "loop", loop: { waitingOn, round: { used: 1, of: 3 }, tries: null, ci: null, lastStop: { reason: "harness_error", message: "That agent does not exist.", at: new Date() } }, ...(ci ? { ci } : {}) });
+    const entries = [
+      item({ kind: "question", question: { text: "Which?", options: ["A"], recommended: null } }),
+      item({ kind: "answered", count: 1, reason: "daily_cap" }),
+      item({ kind: "ready" }),
+      item({ kind: "fix" }),
+      item({ kind: "fix_failed" }),
+      item({ kind: "rounds" }),
+      item({ kind: "conflict" }),
+      loop("owner"),
+      loop("ci", { state: "unknown", unread: [] }),
+      loop("fix"),
+    ].map((i) => githubEntry(i, null));
+    const waiting = entries.filter((e) => e.state === "waiting");
+    expect(waiting).toHaveLength(9);
+    for (const e of waiting) expect(e.actions.some((a) => a !== "open")).toBe(true);
+    // A loop under way decides nothing.
+    expect(entries.at(-1)).toMatchObject({ state: "in_progress", actions: ["open"] });
   });
 
   it("a plugin that is off gives no entries, and the rest of the queue still shows", async () => {

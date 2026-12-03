@@ -1,8 +1,8 @@
 // The queue's `github` entries (github-autofix design 2.6): what the GitHub plugin's review loop
 // leaves for the owner on GitHub. Each links out (`url`), since Polvo never merges; a question can
-// also be answered here (`answer`, github-loop design §5), and a pull request whose review was
-// skipped for its size or its review cap can be reviewed again (`retry`); the rest is read-only.
-// Each closes by itself once the plugin's poll sees GitHub change.
+// also be answered here (`answer`, github-loop design §5), every other waiting entry can be
+// dismissed (`dismiss`, #153), and a loop that stopped can be run again (`retry`). Each closes by
+// itself once the plugin's poll sees GitHub change.
 // The plugin reads them from its own tables (`GitHubControl.queue`); this file only puts them in
 // words. The engine does not depend on the plugin: `GithubQueueItem` here is the plugin's shape.
 import type { SpaceRef } from "@polvo/kernel";
@@ -109,16 +109,18 @@ function loopDetails(l: GithubLoop | undefined, unread = false): { label: string
 }
 
 /**
- * The stops a review of the same commit can get past once the owner changed a limit (the plugin's
- * `OWNER_SKIPS`): both limits are on the automation's review step, and the skip left no review of
- * the commit, so `POST .../pulls/:number/run` reviews it. Unchanged, that run is skipped again
- * and says why.
+ * Whether the owner can run the loop again on the pull request (`POST .../pulls/:number/run`, which
+ * fires its automation on the current head): a loop that stopped, whatever stopped it (a review
+ * skipped for a limit the owner may have changed, a failed or escalated run, CI stuck), a fix that
+ * did not pass its checks, fix rounds used, a base sync that conflicted. A run that is refused again
+ * says why.
  */
-const RETRY_STOPS: ReadonlySet<string> = new Set(["too_large", "pr_cap"]);
+const retriable = (i: GithubQueueItem): boolean =>
+  i.kind === "fix_failed" || i.kind === "conflict" || i.kind === "rounds" || (i.kind === "loop" && i.loop?.waitingOn === "owner");
 
-/** The stopped loop's pull request, for `retry`: null when the stop is not one a re-run gets past. */
+/** The stopped entry's pull request, for `retry`: null when it has nothing to retry, or a name the route cannot take. */
 function retryOf(i: GithubQueueItem): { owner: string; repo: string; number: number } | null {
-  if (i.kind !== "loop" || i.loop?.waitingOn !== "owner" || !RETRY_STOPS.has(i.loop.lastStop?.reason ?? "")) return null;
+  if (!retriable(i)) return null;
   const [owner, repo, ...rest] = i.repo.split("/");
   if (!owner || !repo || rest.length || !Number.isInteger(i.prNumber) || i.prNumber < 1) return null;
   return { owner, repo, number: i.prNumber };
@@ -331,15 +333,28 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
   }
 }
 
+/**
+ * What the owner can do with it. A question is answered; any other entry that waits on the owner can
+ * be dismissed (`POST /api/plugins/github/runs/:id/dismiss`, until a new run on the PR) and, when
+ * stopped, retried. A loop under way decides nothing.
+ */
+function actionsOf(i: GithubQueueItem, waiting: boolean, retry: boolean): QueueEntry["actions"] {
+  if (i.kind === "question") return ["answer", "open"];
+  if (!waiting) return ["open"];
+  return retry ? ["retry", "dismiss", "open"] : ["dismiss", "open"];
+}
+
 export function githubEntry(i: GithubQueueItem, automationName: string | null): QueueEntry {
   const retry = retryOf(i);
+  // A loop held on CI it cannot read is not under way: only the owner can let the token read it.
+  const waiting = !(i.kind === "loop" && i.loop?.waitingOn !== "owner" && !heldUnread(i));
   return {
     id: `github:${i.id}`,
     kind: "github",
     sourceId: i.id,
     ...words(i),
     from: { kind: "automation", threadId: null, agentId: null, label: automationName ?? i.repo },
-    actions: i.kind === "question" ? ["answer", "open"] : retry ? ["retry", "open"] : ["open"],
+    actions: actionsOf(i, waiting, retry !== null),
     ...(i.kind === "question" && i.question ? { question: i.question } : {}),
     ...(retry ? { retry } : {}),
     link: i.automationId && i.automationRunId ? `/automations/${i.automationId}/runs/${i.automationRunId}` : "/settings/github",
@@ -347,8 +362,7 @@ export function githubEntry(i: GithubQueueItem, automationName: string | null): 
     blocking: false,
     since: i.since,
     expiresAt: null,
-    // A loop held on CI it cannot read is not under way: only the owner can let the token read it.
-    state: i.kind === "loop" && i.loop?.waitingOn !== "owner" && !heldUnread(i) ? "in_progress" : "waiting",
+    state: waiting ? "waiting" : "in_progress",
   };
 }
 

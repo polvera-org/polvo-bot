@@ -27,6 +27,7 @@ import {
 import {
   retryGithubAnswerPost,
   useAnswerGithubQuestion,
+  useDismissGithubRun,
   useReviewGithubPullAgain,
 } from "../../api/github";
 import { UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
@@ -55,13 +56,11 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
       // Its card brings its own buttons: `ProposalEntry`.
       return null;
     case "github":
-      // A question can be answered here, and a review that was skipped for a limit asked for
-      // again; the rest is settled on GitHub. Polvo never merges.
+      // A question is answered here; anything else that waits can be dismissed, and a stopped
+      // loop run again. Merging is done on GitHub: Polvo never merges.
       if (entry.actions.includes("answer"))
         return <GithubAnswer entry={entry} onDecided={onDecided} />;
-      return entry.actions.includes("retry") && entry.retry ? (
-        <GithubReviewAgain pull={entry.retry} />
-      ) : null;
+      return <GithubActions entry={entry} onDecided={onDecided} />;
   }
 }
 
@@ -484,34 +483,62 @@ function GithubAnswer({ entry, onDecided }: { entry: QueueEntry; onDecided?: () 
 }
 
 /**
- * A pull request whose review was skipped for a limit (its size, its review cap): once the owner
- * changed the limit, "Review again" runs the automation on the same commit. It is not a decision
- * about a change, so it is not counted in the rhythm and plays no sound: the queue is read again,
- * and the entry moves to "Under way" once its review started. A review skipped again, or one that
- * failed to start, says why and the entry stays.
+ * A GitHub entry that waits on the owner, besides a question. "Try again" (`retry`) runs the
+ * automation again on the pull request's current commit, once the owner changed what stopped it. It
+ * is not a decision about a change, so it is not counted in the rhythm and plays no sound: the queue
+ * is read again, and the entry moves to "Under way" once its run started. A run refused again, or
+ * one that failed to start, says why and the entry stays. "Dismiss" takes the entry off the queue
+ * until a new run on the pull request: a decision, so one by one moves on.
  */
-function GithubReviewAgain({ pull }: { pull: NonNullable<QueueEntry["retry"]> }) {
+function GithubActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
   const again = useReviewGithubPullAgain();
+  const dismiss = useDismissGithubRun();
   const { toast } = useToast();
   const refused = (title: string) => toast({ title, variant: "danger" });
+  const pull = entry.actions.includes("retry") ? entry.retry : undefined;
+  const dismissable = entry.actions.includes("dismiss");
+  if (!pull && !dismissable) return null;
+  const busy = again.isPending || dismiss.isPending;
   return (
     <div className="review-item__actions">
-      <Button
-        variant="primary"
-        loading={again.isPending}
-        onClick={() =>
-          again.mutate(pull, {
-            onSuccess: (runs) => {
-              const stopped = runs.find((r) => r.state === "skipped" || r.state === "failed");
-              if (stopped) refused(stopped.message ?? "Polvo did not review it again. The run says why.");
-              else toast({ title: "Reviewing it again.", variant: "success" });
-            },
-            onError: (err) => refused(errorMessage(err, "Couldn't start the review. Try again.")),
-          })
-        }
-      >
-        Review again
-      </Button>
+      {pull ? (
+        <Button
+          variant="primary"
+          loading={again.isPending}
+          disabled={busy}
+          onClick={() =>
+            again.mutate(pull, {
+              onSuccess: (runs) => {
+                const stopped = runs.find((r) => r.state === "skipped" || r.state === "failed");
+                if (stopped) refused(stopped.message ?? "Polvo did not run it again. The run says why.");
+                else toast({ title: "Trying again.", variant: "success" });
+              },
+              onError: (err) => refused(errorMessage(err, "Couldn't start it again. Try again.")),
+            })
+          }
+        >
+          Try again
+        </Button>
+      ) : null}
+      {dismissable ? (
+        <Button
+          variant="secondary"
+          loading={dismiss.isPending}
+          disabled={busy}
+          onClick={() =>
+            dismiss.mutate(entry.sourceId, {
+              onSuccess: () => {
+                toast({ title: "Dismissed.", variant: "info" });
+                onDecided?.();
+              },
+              onError: (err) =>
+                toast({ title: errorMessage(err, "Couldn't dismiss it. Try again."), variant: "danger" }),
+            })
+          }
+        >
+          Dismiss
+        </Button>
+      ) : null}
     </div>
   );
 }

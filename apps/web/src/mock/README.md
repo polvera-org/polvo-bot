@@ -262,7 +262,9 @@ POST   /plugins/github/demo          (mock only: { scenario }, see fixtures/gith
 POST   /plugins/github/questions/:id/answer       POST /plugins/github/questions/:id/answer/post
        (the review queue's question; a note with "offline" plays a failed post on GitHub)
 POST   /plugins/github/repos/:owner/:repo/pulls/:number/run
-       (the review queue's "Review again": the size stop starts, the review cap stop is skipped again)
+       (the review queue's "Try again": it starts, but the review cap stop, which is skipped again)
+POST   /plugins/github/runs/:id/dismiss
+       (the review queue's "Dismiss": any GitHub entry but the question; it stays off until run again)
 GET    /market                       POST /market/:id/install
 
 GET    /dictation                    POST /dictation   (a fixed sentence after a short wait; the

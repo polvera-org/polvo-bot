@@ -11,8 +11,10 @@ import {
 } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 import {
+  dismissGhRun,
   findGhRunForHead,
   getGhDaily,
+  getGhRun,
   getGhPr,
   insertGhRun,
   listGhRuns,
@@ -139,6 +141,26 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
         cursor: { at: page[1]!.createdAt, id: page[1]!.id },
       });
       expect(next.map((r) => r.id)).not.toContain(page[0]!.id);
+    });
+  });
+
+  it("tenant 0034 / space 0010: dismisses a run from the review queue, once, keeping the row (#153)", async () => {
+    await withSpaceDb(ctx, async (db) => {
+      const row = await insertGhRun(
+        db,
+        run({ headSha: "c".repeat(40), state: "failed", reason: "harness_error", message: "That agent does not exist." }),
+      );
+      expect(row.dismissedAt).toBeNull();
+      const t0 = new Date("2026-12-01T10:00:00Z");
+      const dismissed = await dismissGhRun(db, row.id, t0);
+      expect(dismissed).toMatchObject({ id: row.id, state: "failed", reason: "harness_error", message: "That agent does not exist." });
+      expect(dismissed?.dismissedAt?.toISOString()).toBe(t0.toISOString());
+      // A second dismissal keeps the first time.
+      const again = await dismissGhRun(db, row.id, new Date("2026-12-02T10:00:00Z"));
+      expect(again?.dismissedAt?.toISOString()).toBe(t0.toISOString());
+      expect((await getGhRun(db, row.id))?.dismissedAt?.toISOString()).toBe(t0.toISOString());
+      // A terminal row can still be dismissed; a row that is not there cannot.
+      expect(await dismissGhRun(db, "99999999-9999-4999-8999-999999999999", t0)).toBeNull();
     });
   });
 

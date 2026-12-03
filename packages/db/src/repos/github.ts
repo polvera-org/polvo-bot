@@ -340,6 +340,14 @@ export const setGhRunApproval = async (db: Db, id: string, approvalId: string): 
   await db.run(sql`UPDATE gh_runs SET approval_id = ${approvalId} WHERE id = ${id}`);
 };
 
+/** Dismisses a run from the owner's review queue. Idempotent; null when the row is gone. */
+export const dismissGhRun = (db: Db, id: string, at: Date): Promise<GhRun | null> =>
+  RUN.one(
+    db,
+    sql`UPDATE gh_runs SET dismissed_at = COALESCE(dismissed_at, ${ts.enc(at, db.kind)})
+      WHERE id = ${id} RETURNING *`,
+  );
+
 /** Newest first. `cursor` is `<createdAt ISO>|<id>` of the last row of the previous page. */
 export const listGhRuns = (
   db: Db,

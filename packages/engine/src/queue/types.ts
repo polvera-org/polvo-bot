@@ -28,6 +28,7 @@ export const QUEUE_ACTIONS = [
   "done",
   "retry",
   "answer",
+  "dismiss",
   "open",
 ] as const;
 export type QueueAction = (typeof QUEUE_ACTIONS)[number];

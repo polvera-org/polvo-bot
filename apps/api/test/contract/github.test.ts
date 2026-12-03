@@ -1,14 +1,15 @@
 // The GitHub screen's contract (§1, `docs/plans/health-github.contract.md`), live: the real GitHub
 // plugin pointed at the fake GitHub (`POLVO_GITHUB_API_BASE`), driven by the web app's own client
 // (`apps/web/src/api/github.ts`), every answer parsed with the shared schemas.
-import { schemaNameForSpace } from "@polvo/db";
-import { getGhQuestions, insertGhQuestions } from "@polvo/db/github";
+import { addMember, listAudit, listMembers, schemaNameForSpace } from "@polvo/db";
+import { getGhQuestions, getGhRun, insertGhQuestions, insertGhRun, seeGhPr } from "@polvo/db/github";
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
   automationSchema,
   githubAnswerResult,
   githubCheckSuggestionsSchema,
   githubConnectionSchema,
+  githubDismissResult,
   githubLimitsSchema,
   githubOverviewSchema,
   githubRepoListSchema,
@@ -16,6 +17,8 @@ import {
   githubRunPageSchema,
   githubRunSchema,
   GITHUB_BUNDLE_KEYS,
+  GITHUB_NODE_TYPES,
+  reviewListSchema,
 } from "@polvo/shared";
 import type { AutomationPatch, GithubConnectInput, GithubPauseInput, GithubRepoPatch, PluginPatchInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -330,6 +333,95 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     const again = await m.c.call("POST", `${path}/post`);
     expect(again.status).toBe(200);
     expect(githubAnswerResult.parse(again.json).posted).toBe(false);
+  });
+
+  // #153: every waiting GitHub entry can be taken off the queue by the owner.
+  it("dismiss a stopped run from the Review page: the owner only, audited, once, gone from the queue", async () => {
+    const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
+    const head = "3".repeat(40);
+    gh.pull(APP, { number: 3, sha: head, title: "Stop here", user: { login: "dev", id: 42 }, head: { ref: "stop", sha: head, repo: { full_name: APP } }, base: { ref: "main" } });
+    await seeGhPr(space, { fullName: APP, number: 3, headSha: head, headRef: "stop", baseRef: "main", fromFork: false, draft: false, title: "Stop here", url: `https://github.com/${APP}/pull/3`, authorLogin: "dev" }, new Date());
+    const failed = await insertGhRun(space, {
+      kind: "review",
+      state: "failed",
+      reason: "harness_error",
+      message: "That agent does not exist.",
+      source: "automation",
+      harness: "fake",
+      fullName: APP,
+      prNumber: 3,
+      prTitle: "Stop here",
+      prUrl: `https://github.com/${APP}/pull/3`,
+      headSha: head,
+      fromFork: false,
+    });
+    const queue = async () => reviewListSchema.parse((await m.c.call("GET", "/api/review")).json);
+    const before = await queue();
+    const entry = before.entries.find((e) => e.id === `github:${failed.id}`);
+    expect(entry).toMatchObject({ kind: "github", state: "waiting", actions: ["retry", "dismiss", "open"], retry: { owner: "acme", repo: "app", number: 3 } });
+
+    const path = `/api/plugins/github/runs/${failed.id}/dismiss`;
+    const anon = await fetch(new URL(path, m.api), { method: "POST" });
+    expect([401, 403]).toContain(anon.status);
+    // A member who does not own the space: refused, nothing changed.
+    const [owner] = (await listMembers(m.spaceId)).filter((x) => x.role === "owner");
+    await addMember({ spaceId: m.spaceId, userId: owner!.userId, role: "member" });
+    try {
+      const member = await m.c.call("POST", path);
+      expect(member.status).toBe(403);
+      expect((member.json as { error: { message: string } }).error.message).toBe("Only the space's owner can dismiss a review item.");
+    } finally {
+      await addMember({ spaceId: m.spaceId, userId: owner!.userId, role: "owner" });
+    }
+    expect((await getGhRun(space, failed.id))?.dismissedAt).toBeNull();
+
+    expect((await m.c.call("POST", `/api/plugins/github/runs/${crypto.randomUUID()}/dismiss`)).status).toBe(404);
+    expect((await m.c.call("POST", "/api/plugins/github/runs/not-a-uuid/dismiss")).status).toBe(400);
+
+    const first = await m.c.call("POST", path);
+    expect(first.status).toBe(200);
+    expect(githubDismissResult.parse(first.json)).toEqual({ dismissed: true });
+    const after = await queue();
+    expect(after.entries.map((e) => e.id)).not.toContain(`github:${failed.id}`);
+    // No other entry of the pull request takes its place.
+    expect(after.entries.filter((e) => e.kind === "github" && e.url === `https://github.com/${APP}/pull/3`)).toEqual([]);
+    expect(after.count).toBe(before.count - 1);
+    // The run keeps its history.
+    expect(await getGhRun(space, failed.id)).toMatchObject({ state: "failed", reason: "harness_error", dismissedAt: expect.any(Date) });
+    // Again: still dismissed, no error.
+    const again = await m.c.call("POST", path);
+    expect(again.status).toBe(200);
+    expect(githubDismissResult.parse(again.json)).toEqual({ dismissed: true });
+    const audits = await listAudit(space, { action: "github.run.dismiss", limit: 10 });
+    expect(audits.map((a) => a.target)).toEqual([failed.id, failed.id]);
+  });
+
+  it("a manual run also fires an enabled custom automation that watches the repository", async () => {
+    // acme/docs has no managed automation switched on.
+    expect((await m.c.call("POST", `/api/plugins/github/repos/${DOCS}/pulls/4/run`, {})).status).toBe(409);
+    const nodes = [
+      { id: "pr", type: GITHUB_NODE_TYPES.pullRequest, kind: "trigger", label: "", config: { repo: DOCS }, position: { x: 0, y: 0 } },
+      { id: "tell", type: "core.send_message", kind: "action", label: "", config: { text: "A pull request." }, position: { x: 0, y: 0 } },
+    ];
+    const made = await m.c.call("POST", "/api/automations", { name: "My docs loop", enabled: true, nodes, edges: [{ id: "e1", source: "pr", target: "tell" }] });
+    expect(made.status).toBe(201);
+    const id = automationSchema.parse(made.json).id;
+    try {
+      expect((await repoOf(DOCS)).others).toEqual([expect.objectContaining({ automationId: id, custom: true })]);
+      const head = "4".repeat(40);
+      gh.pull(DOCS, { number: 4, sha: head, title: "Docs", user: { login: "dev", id: 42 }, head: { ref: "docs", sha: head, repo: { full_name: DOCS } }, base: { ref: "main" } });
+      const fired = await m.c.call("POST", `/api/plugins/github/repos/${DOCS}/pulls/4/run`, {});
+      expect(fired.status).toBe(201);
+      // It writes no ledger row of its own: nothing to show, but the run was fired.
+      expect(z.array(githubRunSchema).parse(fired.json)).toEqual([]);
+      const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
+      const [audit] = await listAudit(space, { action: "github.rerun", limit: 1 });
+      expect(audit).toMatchObject({ target: `${DOCS}#4`, detail: expect.objectContaining({ automationRunId: expect.any(String) }) });
+    } finally {
+      await automations.updateAutomation(id, { enabled: false });
+    }
+    // Switched off: refused again.
+    expect((await m.c.call("POST", `/api/plugins/github/repos/${DOCS}/pulls/4/run`, {})).status).toBe(409);
   });
 
   it("a folder added from GitHub uses the token; one from elsewhere does not", async () => {
