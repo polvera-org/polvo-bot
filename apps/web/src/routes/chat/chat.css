@@ -562,7 +562,7 @@
 
 .turn {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-columns: 40px minmax(0, 1fr);
   gap: var(--polvo-space-3);
   align-items: start;
   padding-right: var(--polvo-space-5);

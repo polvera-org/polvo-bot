@@ -293,7 +293,7 @@ export function TalkStage({ who, row }: { who: keyof typeof TALKS; row: SideRow 
               </p>
             ) : (
               <div key={line.text} className="msg">
-                <Face who={who} size={32} />
+                <Face who={who} size={40} />
                 <div className="msg__text">
                   <p>{line.text}</p>
                   {i === talk.lines.length - 1 && talk.diagram ? (

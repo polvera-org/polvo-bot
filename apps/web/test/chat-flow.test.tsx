@@ -80,6 +80,8 @@ describe("a thread on the mock", () => {
     await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(1));
     const again = lastTurn();
     expect(again).toHaveTextContent(/finished cleanly/);
+    // the turn's face: 40 px, so the blob's body reads at about 32 px
+    expect(again.querySelector<HTMLElement>(".turn__face .polvo-agent-avatar")?.style.width).toBe("40px");
     const steps = within(again).getAllByTestId("tool-row");
     expect(steps).toHaveLength(2);
     // A row opens to what it really did; the tool's own name is only there.

@@ -53,6 +53,9 @@ describe("the tab strip", () => {
     const tab = await (await strip()).findByRole("tab", { name: GLOSSARY });
     expect(tab).toHaveAttribute("aria-selected", "true");
     expect(tab).toHaveAttribute("aria-controls", "shell-stage");
+    // a blob fills about four fifths of its box: 24 px keeps its face readable in the strip
+    const face = tab.querySelector<HTMLElement>(".polvo-agent-avatar");
+    expect(face?.style.width).toBe("24px");
     expect(document.getElementById("shell-stage")?.tagName).toBe("MAIN");
     expect(saved()).toEqual([CHAT.zineGlossary]);
   });
