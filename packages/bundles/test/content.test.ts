@@ -651,8 +651,71 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   it("the skill stays lean and keeps its depth in reference files", () => {
     expect(skill.body.split("\n").length).toBeLessThan(150);
     expect((skill.files ?? []).map((f) => f.path).sort()).toEqual([
-      "references/board.md", "references/brief.md", "references/settings-template.md", "references/standing-orders.md",
+      "references/board.md", "references/brief.md", "references/replan.md", "references/settings-template.md",
+      "references/standing-orders.md",
     ]);
+  });
+
+  // The owner's goals are the sprint: they rank first, each ends in a done-when GitHub can answer,
+  // and only a re-plan agreed with the owner changes them.
+  it("ranks builds by goal fit, then Priority, then fit for one child; specs by goal fit, then Priority", () => {
+    const at = (s: string, t: string) => s.indexOf(t);
+    const s3 = section(3);
+    expect(s3).toMatch(/From Ready, in order: fit with the owner's goals, then Priority, then fit for one child\./);
+    expect(s3).toMatch(/fits no goal is still built, after every issue that fits one, by Priority/);
+    expect(s3).toMatch(/Every goal done: rank by Priority alone until the goals are re-planned/);
+    const s5 = section(5);
+    expect(at(s5, "fit with the goals")).toBeGreaterThan(-1);
+    expect(at(s5, "fit with the goals")).toBeLessThan(at(s5, "then Priority"));
+    expect(s5).toMatch(/fits no goal comes after every one that does/);
+  });
+
+  it("readies three specs a day, and every copy of that number says three", () => {
+    expect(section(5)).toMatch(/^## 5\. Pick specs\n\nThree specs a day in total/);
+    expect(file("references/settings-template.md")).toMatch(/specs per day 3;/);
+    expect(file("references/brief.md")).toMatch(/at most three a day/);
+    expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/readies 3 Backlog issues a day/);
+    expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/the 3 issues readied/);
+    expect(skill.body).toMatch(/ready up to three issues a day/);
+    const texts = [skill.body, ...(skill.files ?? []).map((f) => f.content), ...WORK_LOOP_ROUTINES.map((k) => catalog.listing(k)!.whenOn)];
+    for (const t of texts) expect(t).not.toMatch(/two specs|specs per day 2|readies (2|two)\b|ready two|the (2|two) issues readied/i);
+  });
+
+  it("gives each goal a done-when GitHub can answer, and says how to read it", () => {
+    const tpl = file("references/settings-template.md");
+    expect(tpl).toMatch(/1\. <goal>\. Done when: </);
+    for (const example of ["milestone v0.3.0 has no open issues", "#152 closed", "every issue labelled <label> closed"])
+      expect(tpl, example).toContain(example);
+    const board = file("references/board.md");
+    expect(board).toMatch(/## Check a goal/);
+    expect(board).toMatch(/gh issue list --repo <owner>\/<repo> --milestone "<milestone>" --state open/);
+    expect(board).toMatch(/gh issue list --repo <owner>\/<repo> --label "<label>" --state open/);
+  });
+
+  it("the brief says which goals look done, and leads with the re-plan question once all do, editing nothing", () => {
+    const brief = file("references/brief.md");
+    expect(brief).toMatch(/"Goal N looks done", and why/);
+    expect(brief).toMatch(/No Ready or Backlog issue fits any goal: say so/);
+    expect(brief).toMatch(/Every goal looks done: the brief opens with its one question, the invitation to re-plan/);
+    expect(brief).toMatch(/Each brief opens with it until the goals are re-planned/);
+    expect(brief).toMatch(/edit no note in this turn/);
+    expect(brief).toMatch(/1\. \*\*Goals\*\*/);
+  });
+
+  it("changes the goals only through a re-plan with the owner: propose, agree, re-rank, then write", () => {
+    const goals = skill.body.slice(skill.body.indexOf("## Goals"), skill.body.indexOf("## Trust"));
+    expect(goals).toMatch(/Rounds rank by them and never change them/);
+    expect(goals).toContain("`references/replan.md`");
+    const replan = file("references/replan.md");
+    const steps = ["1. **Propose.**", "2. **Agree.**", "3. **Re-rank the board.**", "4. **Write.**"].map((s) => replan.indexOf(s));
+    for (const i of steps) expect(i).toBeGreaterThan(-1);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    expect(replan).toMatch(/even in passing/);
+    expect(replan).toMatch(/Skip none, even for one goal changed in passing/);
+    expect(replan).toMatch(/Apply only what the owner agrees to, and only after they agree/);
+    expect(replan).toMatch(/Only now replace the goals in `work-loop\.md`/);
+    expect(replan).toMatch(/With every goal done, they build by Priority alone/);
+    expect(bundle.agents.find((a) => a.key === "core/lead")!.instructions).toMatch(/Re-plan the work loop's goals with the owner/);
   });
 
   it("the skill claims before it spawns, caps attempts at two, and never merges", () => {

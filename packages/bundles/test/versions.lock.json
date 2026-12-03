@@ -44,8 +44,8 @@
     "hash": "823a2387d43e9f0148d09ed9318f5cc40534920835b9f7935de35f083f9af7d8"
   },
   "core/lead": {
-    "version": 10,
-    "hash": "77c4a4098b9a34060bd079504736dc4fbc848df09146d0a9712deaca0e983569"
+    "version": 11,
+    "hash": "bc0856fe2c35dc69de310e5384e0aa59c56a6f2abc82ce4c1de006c61489612f"
   },
   "core/live-qa": {
     "version": 1,
@@ -116,8 +116,8 @@
     "hash": "5164d54a471c246354d3508bbf55f834b4e7a6aef07998001585a96c167b5db2"
   },
   "core/work-loop": {
-    "version": 4,
-    "hash": "a8837a164d6893239375042440546616fc8ad3837df8db139f3385873f4c19ce"
+    "version": 5,
+    "hash": "d3459ec5b75f548474c63fceba7c56ded747c3812983378ad67aa7a05f512af2"
   },
   "core/wren": {
     "version": 6,
