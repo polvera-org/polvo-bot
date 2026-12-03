@@ -3,13 +3,15 @@
 // sample that plays and stops, and the loading, error, empty and truncated states.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { spaceKey } from "../src/api/queryClient";
 import { setDictationMock, setVoicesMock } from "../src/mock/domains/calls";
 import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { setActiveSpaceId } from "../src/state/activeSpace";
-import { mountApp, renderApp, startMockServer } from "./helpers";
+import { mountApp, renderApp, startMockServer, warmMarkdownEditor } from "./helpers";
+
+beforeAll(warmMarkdownEditor);
 
 const polvera = { spaceId: SPACE.polvera };
 const EDIT = `/agents/${AGENT.polZine}/edit`;

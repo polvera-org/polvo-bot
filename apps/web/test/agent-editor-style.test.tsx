@@ -4,12 +4,14 @@
 // drawn as the octopus, here and everywhere.
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { setDictationMock } from "../src/mock/domains/calls";
 import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { setActiveSpaceId } from "../src/state/activeSpace";
-import { mountApp, renderApp, startMockServer } from "./helpers";
+import { mountApp, renderApp, startMockServer, warmMarkdownEditor } from "./helpers";
+
+beforeAll(warmMarkdownEditor);
 
 const polvera = { spaceId: SPACE.polvera };
 const EDIT = `/agents/${AGENT.polZine}/edit`;

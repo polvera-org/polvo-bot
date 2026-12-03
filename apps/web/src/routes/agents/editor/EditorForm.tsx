@@ -31,6 +31,7 @@ import {
   type Agent,
 } from "../../../api";
 import { LeaveDialog } from "../../../components/LeaveGuard";
+import type { MarkdownEditorHandle } from "../../../components/MarkdownEditor";
 import { PageScaffold } from "../../../components/PageScaffold";
 import { useGoBack } from "../../../lib/back";
 import { skillTitle } from "../../../lib/skills";
@@ -115,7 +116,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
 
   const nameRef = useRef<HTMLInputElement>(null);
   const jobRef = useRef<HTMLInputElement>(null);
-  const textRef = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef<MarkdownEditorHandle>(null);
   const allowLeave = useRef(false);
   const skillsSeen = useRef<string[] | null>(start.skillsSeen);
 
