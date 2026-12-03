@@ -1,6 +1,7 @@
 // The Work loop's first run (work loop first run design 2.5, 2.6): the goals on the routine's page,
 // read-only, with the button that opens the main agent's chat with a draft; the toast when it is
-// switched on without goals; and a routine's prompt shown as one line in the owner's chat.
+// switched on without goals; and a routine's prompt shown as one line in the owner's chat. Before
+// the goals, a banner when the loop's agent can't lead (Can lead off), and the toast to match.
 import type { AutomationDto } from "@polvo/shared";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,13 +29,14 @@ beforeEach(() => {
 
 /**
  * A Work loop as the bundle ships it, asking `agentId` (the space's main agent). `v2`: as it was
- * before goals, with no `requireGoals` and no `notify`.
+ * before goals, with no `requireGoals` and no `notify`. `v3`: before the lead gate, with
+ * `requireGoals` and no `requireLead`.
  */
 async function makeWorkLoop(
   server: MockServer,
   spaceId: string,
   agentId: string,
-  { v2 = false }: { v2?: boolean } = {},
+  { v2 = false, v3 = false }: { v2?: boolean; v3?: boolean } = {},
 ): Promise<AutomationDto> {
   const res = await server.fetch("/api/automations", {
     method: "POST",
@@ -51,7 +53,14 @@ async function makeWorkLoop(
           label: "Read the work status",
           config: {
             tool: "work_status",
-            input: { dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, ...(v2 ? {} : { requireGoals: true }) },
+            input: {
+              dailyChildCap: 8,
+              awaitingOwnerCap: 6,
+              fromHour: 6,
+              toHour: 22,
+              ...(v2 ? {} : { requireGoals: true }),
+              ...(v2 || v3 ? {} : { requireLead: true }),
+            },
           },
           position: { x: 240, y: 0 },
         },
@@ -83,8 +92,18 @@ async function makeWorkLoop(
   return (await res.json()) as AutomationDto;
 }
 
-async function openWorkLoop(spaceId: string, agentId: string, opts: { v2?: boolean } = {}) {
+/**
+ * Opens a Work loop asking `agentId`. `canLead` sets the agent's Can lead first (Builder, Mavu's
+ * main agent in the fixtures, has it off; Lesson Writer has it on).
+ */
+async function openWorkLoop(
+  spaceId: string,
+  agentId: string,
+  opts: { v2?: boolean; v3?: boolean; canLead?: boolean } = {},
+) {
   const app = renderApp("/automations", { spaceId });
+  if (opts.canLead !== undefined)
+    app.server.db.table<{ id: string; canLead: boolean }>(T.agents).update(agentId, { canLead: opts.canLead });
   const made = await makeWorkLoop(app.server, spaceId, agentId, opts);
   await act(() => app.router.navigate(`/automations/${made.id}`));
   await screen.findByRole("heading", { level: 1, name: "Work loop" });
@@ -96,6 +115,8 @@ describe("the work loop's goals on its page", () => {
     const user = userEvent.setup();
     const { router } = await openWorkLoop(SPACE.polvera, AGENT.polLesson);
     const group = await screen.findByRole("region", { name: /Goals/ });
+    // Lesson Writer can lead: no banner about it.
+    expect(screen.queryByText(/can't lead yet/)).toBeNull();
     expect(
       within(group)
         .getAllByRole("listitem")
@@ -114,7 +135,7 @@ describe("the work loop's goals on its page", () => {
 
   it("with no goals, says the loop starts nothing until they are agreed, and offers to set them", async () => {
     const user = userEvent.setup();
-    const { router } = await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder);
+    const { router } = await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder, { canLead: true });
     expect(await screen.findByText("No goals yet")).toBeInTheDocument();
     expect(
       screen.getByText(/The work loop starts nothing until you and Builder agree on your first goals\./),
@@ -128,7 +149,7 @@ describe("the work loop's goals on its page", () => {
   });
 
   it("an older Work loop that does not wait for goals says updating it makes it wait", async () => {
-    await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder, { v2: true });
+    await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder, { v2: true, canLead: true });
     expect(await screen.findByText("No goals yet")).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -170,7 +191,7 @@ describe("the work loop's goals on its page", () => {
 
   it("switched on without goals: the toast says it starts nothing, offers Set goals, and suggests the brief", async () => {
     const user = userEvent.setup();
-    const { router } = await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder);
+    const { router } = await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder, { canLead: true });
     await screen.findByText("No goals yet");
     await user.click(await screen.findByRole("switch"));
     const toast = await screen.findByText("Work loop is on");
@@ -198,6 +219,74 @@ describe("the work loop's goals on its page", () => {
   });
 });
 
+describe("the work loop's agent can't lead", () => {
+  it("says so before the goals, and the button opens the agent's settings on Advanced", async () => {
+    const user = userEvent.setup();
+    const { router } = await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder);
+    const title = await screen.findByText("Builder can't lead yet");
+    const banner = title.closest(".polvo-banner") as HTMLElement;
+    expect(
+      within(banner).getByText("So the work loop starts nothing. Switch on Can lead in its settings, under Advanced."),
+    ).toBeInTheDocument();
+    // Before the goals state, which still shows below it.
+    const goals = await screen.findByText("No goals yet");
+    expect(banner.compareDocumentPosition(goals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Its runs wake no one, so its chat says nothing until it can lead.
+    expect(screen.getByText("Runs post here once Builder can lead.")).toBeInTheDocument();
+    await user.click(within(banner).getByRole("button", { name: "Open Builder's settings" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.mavuBuilder}/edit`));
+    expect(router.state.location.search).toBe("?focus=advanced");
+  });
+
+  it("an older copy without the lead gate shows the banner, and its chat row stays the usual one", async () => {
+    await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder, { v3: true });
+    expect(await screen.findByText("Builder can't lead yet")).toBeInTheDocument();
+    expect(screen.queryByText("Runs post here once Builder can lead.")).toBeNull();
+    expect(screen.getByText("Runs post here once you have goals.")).toBeInTheDocument();
+  });
+
+  it("switched on: the toast says it starts nothing until the agent can lead, and opens its settings", async () => {
+    const user = userEvent.setup();
+    const { router } = await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder);
+    await screen.findByText("Builder can't lead yet");
+    await user.click(await screen.findByRole("switch"));
+    const toast = await screen.findByText("Work loop is on");
+    const box = toast.closest(".polvo-toast") as HTMLElement;
+    expect(
+      within(box).getByText("It starts nothing until Builder can lead. Switch on Can lead in Builder's settings."),
+    ).toBeInTheDocument();
+    expect(within(box).queryByRole("button", { name: "Set goals" })).toBeNull();
+    await user.click(within(box).getByRole("button", { name: "Open settings" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.mavuBuilder}/edit`));
+  });
+
+  it("the Morning brief, which starts no work, shows no banner", async () => {
+    const app = renderApp("/automations", { spaceId: SPACE.mavu });
+    const res = await app.server.fetch("/api/automations", {
+      method: "POST",
+      headers: { "x-space-id": SPACE.mavu, "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Morning brief",
+        enabled: false,
+        nodes: [
+          { id: "when", type: "core.schedule", kind: "trigger", label: "Daily", config: { at: "daily 08:00" }, position: { x: 0, y: 0 } },
+          { id: "status", type: "core.call_tool", kind: "action", label: "Read the work status", config: { tool: "work_status", input: {} }, position: { x: 240, y: 0 } },
+          { id: "brief", type: "core.prompt_agent", kind: "action", label: "Brief", config: { agentId: AGENT.mavuBuilder, thread: "agent", prompt: "Brief me." }, position: { x: 480, y: 0 } },
+        ],
+        edges: [
+          { id: "e1", source: "when", target: "status" },
+          { id: "e2", source: "status", target: "brief" },
+        ],
+      }),
+    });
+    const made = (await res.json()) as AutomationDto;
+    await act(() => app.router.navigate(`/automations/${made.id}`));
+    await screen.findByRole("heading", { level: 1, name: "Morning brief" });
+    await screen.findByText("No goals yet");
+    expect(screen.queryByText(/can't lead yet/)).toBeNull();
+  });
+});
+
 describe("the routine's Its chat row", () => {
   it("says what will post there: nothing before goals, the first run that starts work when on with no chat", () => {
     const words = (thread: boolean, enabled: boolean, waitsForGoals = false) =>
@@ -207,6 +296,10 @@ describe("the routine's Its chat row", () => {
     expect(words(true, true)).toBe("Each run posts here, and you can answer from there.");
     expect(words(false, true)).toBe("Its first run that starts work will post here.");
     expect(words(false, false)).toBe("Switch it on and each run will post in your chats.");
+    // Waiting for its agent to lead comes first.
+    expect(chatRowWords({ thread: true, enabled: true, waitsForGoals: true, waitsForLead: "Ori" })).toBe(
+      "Runs post here once Ori can lead.",
+    );
   });
 });
 
