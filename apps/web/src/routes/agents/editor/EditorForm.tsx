@@ -203,7 +203,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
   }, []);
 
   const taken = (agents.data ?? []).filter((a) => a.id !== agent?.id).map((a) => a.name);
-  const found = validate(form, taken);
+  const found = validate(form, taken, agent?.name);
   const errors: FormErrors = tried
     ? { ...found, ...(serverName ? { name: serverName } : {}) }
     : serverName

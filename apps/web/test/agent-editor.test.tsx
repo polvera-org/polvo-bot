@@ -4,7 +4,8 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { setHelperAvailable } from "../src/mock/domains/agentHelp";
 import { AGENT, SPACE } from "../src/mock/fixtures/ids";
-import { clickToEnd, mountApp, renderApp, warmMarkdownEditor } from "./helpers";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { clickToEnd, mountApp, renderApp, startMockServer, warmMarkdownEditor } from "./helpers";
 
 beforeAll(warmMarkdownEditor);
 
@@ -290,6 +291,38 @@ describe("agent editor: editing", () => {
     expect(((await res.json()) as { instructions: string }).instructions).toMatch(
       /Always end with a title/,
     );
+  });
+
+  it("saves an agent whose unchanged name another agent shares, and still refuses a rename onto it", async () => {
+    // Live 0.2.1: the Market installed a second "Ori"; the owner's own Ori could not be saved.
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch(`/api/agents/${AGENT.polResearch}`, {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Zine Editor" }),
+    });
+    const user = userEvent.setup();
+    const { router } = mountApp(`/agents/${AGENT.polZine}/edit`);
+    await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
+
+    await typeInstructions(user, " Keep it short.");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}`));
+    expect(screen.queryByText(/already have an agent with that name/)).toBeNull();
+    const res = await server.fetch(`/api/agents/${AGENT.polZine}`, {
+      headers: { "x-space-id": SPACE.polvera },
+    });
+    expect(((await res.json()) as { instructions: string }).instructions).toMatch(/Keep it short/);
+
+    // The other one: renaming it onto a name another agent has is still refused.
+    cleanup();
+    mountApp(`/agents/${AGENT.polReview}/edit`);
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "zine editor");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText(/already have an agent with that name/)).toBeInTheDocument();
   });
 
   it("several folders: ticks them, marks one default, saves both", async () => {
