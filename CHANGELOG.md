@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **A fix that landed is reported as landed even when its push errored afterwards.** When the
+  push of a fix onto a pull request's branch failed after GitHub had taken the commit (a lost
+  response, a timeout), the run said it stopped: it posted a stop comment, labelled the pull
+  request `needs-human` and recorded no landed fix. The branch is now read after such an error:
+  when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
+  re-review can say Ready to merge.
+
 ## 0.2.2 (2026-12-03)
 
 Skills on Claude Code can read the files they bundle again.
