@@ -23,6 +23,7 @@ export const options = (over: Partial<CrabagentProfileOptions> = {}): CrabagentP
     models: modelsFromSetting(undefined, provider),
     sandcrabHome: null,
     crabd: null,
+    templatesDir: null,
     ...over,
   };
 };

@@ -7,7 +7,7 @@
 // estimates.
 import type { HarnessModel } from "@polvo/kernel";
 
-export const CRABAGENT_PROVIDERS = ["opencode", "openrouter", "openai-compatible", "anthropic"] as const;
+export const CRABAGENT_PROVIDERS = ["opencode", "openrouter", "openai-compatible", "openai", "anthropic"] as const;
 export type CrabagentProvider = (typeof CRABAGENT_PROVIDERS)[number];
 
 /** The owner's first target. */
@@ -18,6 +18,8 @@ export const CRABAGENT_PROVIDER_MODELS: Record<CrabagentProvider, HarnessModel[]
   openrouter: [{ id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5 (OpenRouter)", tier: "fast" }],
   // No list: the server behind the base URL has its own ids.
   "openai-compatible": [],
+  // The OpenAI API over Responses. No list: the ids were not checked against the account's.
+  openai: [],
   anthropic: [
     { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", tier: "balanced" },
     { id: "claude-opus-5-5", name: "Claude Opus 5.5", tier: "deep" },

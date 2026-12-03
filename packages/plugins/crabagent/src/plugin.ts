@@ -38,6 +38,7 @@ import {
   CRABAGENT_DEFAULT_TEMPLATE,
   CRABAGENT_HARNESS_ID,
   CRABAGENT_PROVIDER_HOSTS,
+  CRABAGENT_SETTLE_MS,
   NO_BACKEND,
   crabagentProfile,
   hostOf,
@@ -122,6 +123,7 @@ export function profileOptions(config: Readonly<Record<string, unknown>>): Craba
     models: modelsFromSetting(config.models, provider),
     sandcrabHome: absolute(config.sandcrabHome),
     crabd: absolute(config.crabdPath),
+    templatesDir: absolute(config.templatesDir),
   };
 }
 
@@ -177,6 +179,8 @@ export function createCrabagentPlugin(): Plugin {
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,
       log: ctx.log,
+      // Time for crabagent to destroy its sandbox after the result, before the group is killed.
+      settleMs: CRABAGENT_SETTLE_MS,
     });
   };
 
@@ -207,11 +211,12 @@ export function createCrabagentPlugin(): Plugin {
             key: "provider",
             kind: "select",
             label: "Model provider",
-            help: "OpenCode and OpenRouter are OpenAI-compatible services with a fixed address. OpenAI-compatible is any other server: give its base URL below. Anthropic goes through polvo's model proxy, so its key never reaches the agent's process.",
+            help: "OpenCode and OpenRouter are OpenAI-compatible services with a fixed address. OpenAI-compatible is any other server: give its base URL below. OpenAI is OpenAI's own API with an API key (not a ChatGPT sign-in). Anthropic goes through polvo's model proxy, so its key never reaches the agent's process.",
             options: [
               { value: "opencode", label: "OpenCode" },
               { value: "openrouter", label: "OpenRouter" },
               { value: "openai-compatible", label: "OpenAI-compatible" },
+              { value: "openai", label: "OpenAI" },
               { value: "anthropic", label: "Anthropic" },
             ],
             default: CRABAGENT_DEFAULT_PROVIDER,
@@ -227,7 +232,7 @@ export function createCrabagentPlugin(): Plugin {
             key: "models",
             kind: "text",
             label: "Models",
-            help: "Model ids as the provider names them, separated by commas, the default first. Empty: a short list for the provider (none for OpenAI-compatible).",
+            help: "Model ids as the provider names them, separated by commas, the default first. Empty: a short list for the provider (none for OpenAI-compatible and OpenAI).",
           },
           {
             key: "baseUrl",
@@ -249,8 +254,15 @@ export function createCrabagentPlugin(): Plugin {
             key: "template",
             kind: "text",
             label: "Sandcrab template",
-            help: "The template a sandbox is made from. It must be built and pinned on this computer.",
+            help: "The template a sandbox is made from. Its image must be built and pinned on this computer (Sandcrab's `templates/build.sh`).",
             default: CRABAGENT_DEFAULT_TEMPLATE,
+            advanced: true,
+          },
+          {
+            key: "templatesDir",
+            kind: "text",
+            label: "Sandcrab templates folder",
+            help: "Absolute path of the folder that holds the template's own folder (`--templates-dir`). Empty: crabagent looks in `templates` under the Sandcrab state folder, and a run fails with \"template not found\" when it is not there.",
             advanced: true,
           },
           {

@@ -21,6 +21,7 @@
 //   <the provider's key variable>                               the key (or the model proxy's token)
 //   SANDCRAB_BACKEND                                            docker | libkrun, never a default
 //   SANDCRAB_HOME, SANDCRAB_CRABD                               optional, from the plugin settings
+// and one path on argv, `--templates-dir <dir>`, when the setting names one.
 //   CRABAGENT_SESSIONS_DIR                                      the session journals (resume)
 //   CRABAGENT_ACP_MODE, CRABAGENT_PERMISSION_TIMEOUT_SECS       ask; how long a request may wait
 import { join } from "node:path";
@@ -51,6 +52,7 @@ export const CRABAGENT_KEY_ENV: Record<CrabagentProvider, string> = {
   opencode: "OPENCODE_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
   "openai-compatible": "OPENAI_API_KEY",
+  openai: "OPENAI_API_KEY",
 };
 
 /** The model hosts of the providers with a fixed address. */
@@ -59,6 +61,7 @@ export const CRABAGENT_PROVIDER_HOSTS: Record<CrabagentProvider, string[]> = {
   opencode: ["opencode.ai"],
   openrouter: ["openrouter.ai"],
   "openai-compatible": [],
+  openai: ["api.openai.com"],
 };
 
 export const ANTHROPIC_API_BASE = "https://api.anthropic.com";
@@ -70,6 +73,13 @@ export const CRABAGENT_PROXY_ROUTES = ["POST /v1/messages"];
  * owner may answer a card hours later; polvo's own run limits end a run long before this does.
  */
 export const CRABAGENT_PERMISSION_TIMEOUT_SECS = 24 * 60 * 60;
+
+/**
+ * How long the process may stay after the result before its group is killed: on stdin's end
+ * crabagent destroys the session's sandbox. Measured with a Docker container (README, "Checked
+ * against"): 1.1 to 1.9 s in one pass, and past 3 s twice in another.
+ */
+export const CRABAGENT_SETTLE_MS = 5000;
 
 /** Not measured against the real agent: the value Codex was seen to hold (its README). */
 export const CRABAGENT_TOOL_CALL_HOLD_MS = 180_000;
@@ -96,6 +106,11 @@ export interface CrabagentProfileOptions {
   sandcrabHome: string | null;
   /** `SANDCRAB_CRABD`. Null: crabagent's own lookup. */
   crabd: string | null;
+  /**
+   * `--templates-dir`: the folder holding the template (`<dir>/<template>/sandcrab.toml`). Null:
+   * crabagent looks in `./templates` of the run's workdir, then `<SANDCRAB_HOME>/templates`.
+   */
+  templatesDir: string | null;
 }
 
 export function capabilitiesOf(provider: CrabagentProvider): HarnessCapabilities {
@@ -243,7 +258,14 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
   // Anthropic has crabagent's own default; every other provider needs a model.
   if (!model && o.provider !== "anthropic") throw new AcpError("refused_run", NO_MODEL);
   return {
-    argv: [bins[CRABAGENT_BIN] ?? CRABAGENT_BIN, "--template", o.template, "acp"],
+    argv: [
+      bins[CRABAGENT_BIN] ?? CRABAGENT_BIN,
+      "--template",
+      o.template,
+      // Without it a run finds no template: its cwd is the checkout, not Sandcrab's repository.
+      ...(o.templatesDir ? ["--templates-dir", o.templatesDir] : []),
+      "acp",
+    ],
     env: {
       CRABAGENT_PROVIDER: o.provider,
       // Never for Anthropic: it would win over the model proxy's `ANTHROPIC_BASE_URL`.

@@ -102,7 +102,7 @@ describe("the launch", () => {
 
   it.each(CRABAGENT_PROVIDERS)("%s: the key goes in that provider's own variable, and in no other", async (provider) => {
     const profile = profileOf({ provider, baseUrl: provider === "openai-compatible" ? "https://llm.example/v1" : null });
-    const req = request({ profile });
+    const req = request({ profile, request: { model: "some-model" } });
     await run(req, { profile });
     const { env } = launched(req);
     expect(env.CRABAGENT_PROVIDER).toBe(provider);
@@ -112,11 +112,11 @@ describe("the launch", () => {
   });
 
   it("passes the template, the state folder and crabd from the settings", async () => {
-    const profile = profileOf({ backend: "docker", template: "base", sandcrabHome: "/var/lib/sandcrab", crabd: "/opt/sandcrab/crabd" });
+    const profile = profileOf({ backend: "docker", template: "base", sandcrabHome: "/var/lib/sandcrab", crabd: "/opt/sandcrab/crabd", templatesDir: "/opt/sandcrab/templates" });
     const req = request({ profile });
     await run(req, { profile });
     const { argv, env } = launched(req);
-    expect(argv).toEqual(["--template", "base", "acp"]);
+    expect(argv).toEqual(["--template", "base", "--templates-dir", "/opt/sandcrab/templates", "acp"]);
     expect(env).toMatchObject({ SANDCRAB_BACKEND: "docker", SANDCRAB_HOME: "/var/lib/sandcrab", SANDCRAB_CRABD: "/opt/sandcrab/crabd" });
   });
 
@@ -141,6 +141,7 @@ describe("the launch", () => {
   it("the model hosts follow the provider", () => {
     expect(modelHostsOf({ provider: "opencode", baseUrl: null })).toEqual(["opencode.ai"]);
     expect(modelHostsOf({ provider: "openrouter", baseUrl: null })).toEqual(["openrouter.ai"]);
+    expect(modelHostsOf({ provider: "openai", baseUrl: null })).toEqual(["api.openai.com"]);
     expect(modelHostsOf({ provider: "anthropic", baseUrl: "https://elsewhere.example" })).toEqual(["api.anthropic.com"]);
     expect(modelHostsOf({ provider: "openai-compatible", baseUrl: null })).toEqual([]);
     expect(modelHostsOf({ provider: "opencode", baseUrl: "https://opencode.ai/inference/go/openai/v1" })).toEqual(["opencode.ai"]);

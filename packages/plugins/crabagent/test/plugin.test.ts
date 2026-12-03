@@ -37,6 +37,7 @@ describe("settings", () => {
       models: [{ id: "kimi-k3", name: "Kimi K3", tier: "balanced" }],
       sandcrabHome: null,
       crabd: null,
+      templatesDir: null,
     });
   });
 
@@ -59,14 +60,16 @@ describe("settings", () => {
   });
 
   it("paths must be absolute, and a template a template's name", () => {
-    expect(profileOptions({ sandcrabHome: "/var/lib/sandcrab", crabdPath: "/opt/crabd", template: "base" })).toMatchObject({
+    expect(profileOptions({ sandcrabHome: "/var/lib/sandcrab", crabdPath: "/opt/crabd", templatesDir: "/opt/sandcrab/templates", template: "base" })).toMatchObject({
       sandcrabHome: "/var/lib/sandcrab",
       crabd: "/opt/crabd",
+      templatesDir: "/opt/sandcrab/templates",
       template: "base",
     });
-    expect(profileOptions({ sandcrabHome: "state", crabdPath: "./crabd", template: "--network=open" })).toMatchObject({
+    expect(profileOptions({ sandcrabHome: "state", crabdPath: "./crabd", templatesDir: "templates", template: "--network=open" })).toMatchObject({
       sandcrabHome: null,
       crabd: null,
+      templatesDir: null,
       template: "ts-dev",
     });
   });
@@ -83,7 +86,7 @@ describe("the manifest", () => {
   it("is off until switched on, and names the fixed providers' hosts", () => {
     const { manifest } = crabagentPlugin;
     expect(manifest.defaultEnabled).toBe(false);
-    expect(manifest.uses?.hosts).toEqual(["api.anthropic.com", "opencode.ai", "openrouter.ai"]);
+    expect(manifest.uses?.hosts).toEqual(["api.anthropic.com", "opencode.ai", "openrouter.ai", "api.openai.com"]);
     expect(manifest.uses?.secrets).toEqual([CRABAGENT_API_KEY_SLOT]);
     // The backend's field offers no default: the form shows "Not set" until the owner chooses.
     const backend = manifest.settings!.fields.find((f) => f.key === "backend")!;
