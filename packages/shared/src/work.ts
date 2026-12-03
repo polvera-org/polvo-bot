@@ -140,3 +140,21 @@ export type SpaceEgressQuery = z.input<typeof spaceEgressQuery>;
 /** GET /api/space/egress: the space's hosts, most connections first. */
 export const spaceEgressListSchema = z.object({ items: z.array(spaceEgressSchema) });
 export type SpaceEgressList = z.infer<typeof spaceEgressListSchema>;
+
+/**
+ * The Work loop's goals (work loop first run design 2.4): what `work-loop.md` in the space's
+ * shared memory folder holds, as the routine's page shows it. The states have the same values as
+ * `@polvo/engine`'s `WORK_GOAL_STATES` (an api test compares them). Read-only: goals change only in
+ * the owner's chat with the main agent.
+ */
+export const WORK_LOOP_GOAL_STATES = ["set", "missing", "empty", "placeholder", "unreadable"] as const;
+export type WorkLoopGoalState = (typeof WORK_LOOP_GOAL_STATES)[number];
+
+export const workLoopGoalsSchema = z.object({
+  state: z.enum(WORK_LOOP_GOAL_STATES),
+  /** In order; empty unless `state` is `set`. Plain text, never rendered as markdown. */
+  goals: z.array(z.string()),
+  /** The note's last change; null when it is missing or its date was not read. */
+  modifiedAt: isoDate.nullable(),
+});
+export type WorkLoopGoalsDto = z.infer<typeof workLoopGoalsSchema>;

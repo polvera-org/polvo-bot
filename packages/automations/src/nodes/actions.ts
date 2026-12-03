@@ -84,6 +84,14 @@ const promptConfig = z.strictObject({
     .optional()
     .meta({ title: "Harness", widget: "harness", advanced: true }),
   model: z.string().min(1).optional().meta({ title: "Model", widget: "model", advanced: true }),
+  notify: z.boolean().optional().meta({
+    title: "Notify me when it is done",
+    description:
+      "For a step in your chat with the agent: push to your phone when its turn ends well. On unless you turn it off; a turn that fails or stops at a limit always pushes.",
+    advanced: true,
+    // Left out, it is on: the push notices read `notify !== false`.
+    default: true,
+  }),
 });
 
 const promptOutput = z.strictObject({

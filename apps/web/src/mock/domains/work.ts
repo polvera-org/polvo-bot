@@ -4,6 +4,7 @@ import {
   type SessionWorkDto,
   type SpaceEgressDto,
   type WorkDiff,
+  type WorkLoopGoalsDto,
 } from "@polvo/shared";
 
 import { invalid, notFound, route } from "../http";
@@ -19,11 +20,16 @@ import { getInSpace, inSpace } from "./util";
  * in `fixtures/work.ts`, and changes nothing.
  */
 
-/** Table names. A work row's `id` is its session id; an egress row's is run, host, port, verdict. */
-export const WORK = { sessions: "sessionWork", egress: "runEgress" } as const;
+/**
+ * Table names. A work row's `id` is its session id; an egress row's is run, host, port, verdict;
+ * a goals row's is its space's id (the space's `work-loop.md`, as the API reads it).
+ */
+export const WORK = { sessions: "sessionWork", egress: "runEgress", goals: "workLoopGoals" } as const;
 
 /** One folder of a chat with pushed or unpushed work (the API's `session_work`). */
 export type SessionWorkRow = Scoped<SessionWorkDto & { id: string }>;
+/** What `work-loop.md` in a space's shared memory holds. No row: the note is missing. */
+export type WorkLoopGoalsRow = Scoped<WorkLoopGoalsDto & { id: string }>;
 /** One host a run reached or was refused (the API's `run_egress`). */
 export type RunEgressRow = Scoped<RunEgressDto & { id: string; runId: string }>;
 
@@ -134,6 +140,16 @@ function workDiff(r: SessionWorkRow): WorkDiff {
 }
 
 export const routes = [
+  route("GET", "/work-loop/goals", (ctx): WorkLoopGoalsDto => {
+    const row = inSpace<WorkLoopGoalsRow>(ctx, WORK.goals)[0];
+    if (!row) return { state: "missing", goals: [], modifiedAt: null };
+    return {
+      state: row.state,
+      goals: row.state === "set" ? row.goals : [],
+      modifiedAt: row.modifiedAt,
+    };
+  }),
+
   route("GET", "/sessions/:id/work/diff", (ctx) => {
     const workspaceId = ctx.query.get("workspaceId");
     if (!workspaceId) throw invalid("workspaceId is required");

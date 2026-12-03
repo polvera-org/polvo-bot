@@ -66,6 +66,17 @@ export function Divider({
 const LONG_CHARS = 900;
 const LONG_LINES = 14;
 const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
+/**
+ * A routine's prompt shows as one line until "Show all" (work loop first run design 2.6): it is the
+ * same text every round, and the reply under it is what the owner reads. A prompt is a message
+ * that started a run; an automation's post with no run (`core.send_message`: a summary, a plan) is
+ * what the owner reads, and stays whole. A prompt that fits a short line has nothing to open.
+ */
+const SHORT_CHARS = 80;
+const oneLiner = (m: { author: string; runId: string | null; text: string }) =>
+  m.author === "automation" &&
+  m.runId !== null &&
+  (m.text.length > SHORT_CHARS || m.text.includes("\n"));
 
 const FROM: Record<string, string> = {
   automation: "From an automation",
@@ -88,7 +99,8 @@ function MessageBubble({
   const { message } = row;
   const own = message.author === "owner";
   const queued = message.status === "queued";
-  const long = isLong(message.text);
+  const line = oneLiner(message);
+  const long = line || isLong(message.text);
   const [all, setAll] = useState(false);
   const from = own
     ? null
@@ -115,7 +127,9 @@ function MessageBubble({
           </div>
         ) : null}
         {message.text !== "" ? (
-          <div className={`bubble__text${long && !all ? " bubble__text--clamped" : ""}`}>
+          <div
+            className={`bubble__text${long && !all ? (line ? " bubble__text--line" : " bubble__text--clamped") : ""}`}
+          >
             <Markdown compact topHeading={2}>
               {chatBreaks(message.text)}
             </Markdown>

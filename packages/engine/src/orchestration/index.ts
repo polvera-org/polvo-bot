@@ -118,7 +118,13 @@ export function createOrchestration(
 
   const extension: EngineExtension = {
     name: "orchestration",
-    hostTools: [...spawnTools(ctx), ...mergeTools(ctx), workStatusTool()],
+    hostTools: [
+      ...spawnTools(ctx),
+      ...mergeTools(ctx),
+      // The lead's door reads the goals through the engine's own shared-note reader, as the
+      // kernel tool does (compose.ts), so both doors answer the same.
+      workStatusTool({ readNote: (space, name) => engine.memory.sharedNote(space, name) }),
+    ],
     recoverSpace: (space) => recoverSpace(ctx, space),
     spaceOpened: (space) => spaceOpened(ctx, space),
     // Design 11.7: a child's runs are background work, with the lead's limits on tools, also
@@ -223,4 +229,13 @@ export {
   workStatusKernelTool,
   workStatusOutput,
 } from "./work-status.js";
-export type { WorkStatus, WorkStatusInput } from "./work-status.js";
+export type { WorkStatus, WorkStatusDeps, WorkStatusInput } from "./work-status.js";
+export {
+  WORK_GOAL_STATES,
+  WORK_GOALS_MAX,
+  WORK_GOAL_MAX_CHARS,
+  WORK_LOOP_NOTE,
+  readNoteGoals,
+  readWorkGoals,
+} from "./work-goals.js";
+export type { ReadSharedNote, WorkGoalState, WorkGoals } from "./work-goals.js";

@@ -42,6 +42,12 @@ export interface MarkdownEditorProps {
   value: string;
   /** The markdown after an edit by the owner; never called for a new `value` from outside. */
   onChange: (markdown: string) => void;
+  /**
+   * True from the first key of an edit `onChange` has not had yet, false once it has (or a new
+   * `value` replaced it). Only a long document waits for typing to pause before `onChange`; a
+   * form ORs this into its unsaved state, so leaving in that pause still asks first.
+   */
+  onPending?: (pending: boolean) => void;
   placeholder?: string;
   hint?: ReactNode;
   /** Presence marks the field invalid. */
@@ -64,6 +70,7 @@ export function MarkdownEditor({
   label,
   value,
   onChange,
+  onPending,
   placeholder,
   hint,
   error,
@@ -118,9 +125,12 @@ export function MarkdownEditor({
     surface.current?.load(value);
   }, [value]);
   const onChangeRef = useRef(onChange);
+  const onPendingRef = useRef(onPending);
   useLayoutEffect(() => {
     onChangeRef.current = onChange;
+    onPendingRef.current = onPending;
   });
+  const pendingChanged = useCallback((pending: boolean) => onPendingRef.current?.(pending), []);
   const emit = useCallback((markdown: string) => {
     latest.current = markdown;
     // bounded, for a form that never renders the value back
@@ -180,6 +190,7 @@ export function MarkdownEditor({
             id={baseId}
             initialValue={value}
             onChange={emit}
+            onPending={pendingChanged}
             placeholder={placeholder}
             labelledBy={labelId}
             describedBy={[hintId, errorId].filter(Boolean).join(" ") || undefined}

@@ -38,6 +38,7 @@ import {
 } from "../graph/templates.js";
 import { budgetMessage } from "../nodes/actions.js";
 import { extrasOf, type SpaceLookup } from "../nodes/extras.js";
+import { stepKey } from "./step-key.js";
 import { dayStart } from "../schedule/slots.js";
 import type { Transition } from "./runner.js";
 
@@ -91,6 +92,8 @@ export type AnyResult = NodeResult<unknown> & { costMicrousd?: number };
 export interface Step {
   run: AutomationRun;
   automationName: string;
+  /** Post the run's card now (`earnsCard`): it has none, and has done something worth one. */
+  card: boolean;
   transitions: Transition[];
   jobs: Job[];
   nextWakeAt: Date | null;
@@ -442,7 +445,7 @@ export function contextOf(
     automationRunId: job.run.id,
     nodeId: job.node.id,
     attempt: job.attempt,
-    idempotencyKey: `${job.run.id}:${job.node.id}:${job.attempt}`,
+    idempotencyKey: stepKey(job.run.id, job.node.id, job.attempt),
     config: job.config,
     trigger: job.run.triggerPayload,
     services: core.services,

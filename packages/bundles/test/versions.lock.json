@@ -28,8 +28,8 @@
     "hash": "5cada052ec938064a056129ac22dd7563a8ff8af7925c17d61cd5ae70735d4a5"
   },
   "core/hourly-work-loop": {
-    "version": 2,
-    "hash": "5a1bee6fafff4b7b587f61d598396428a901f524646e53cf6379861abdbcf8d6"
+    "version": 3,
+    "hash": "2ce8e0e891485a1d1cf9f18e04a9802762dc805f94a225c0cb8430fc6c712249"
   },
   "core/house-voice": {
     "version": 3,
@@ -44,8 +44,8 @@
     "hash": "823a2387d43e9f0148d09ed9318f5cc40534920835b9f7935de35f083f9af7d8"
   },
   "core/lead": {
-    "version": 10,
-    "hash": "77c4a4098b9a34060bd079504736dc4fbc848df09146d0a9712deaca0e983569"
+    "version": 11,
+    "hash": "bc0856fe2c35dc69de310e5384e0aa59c56a6f2abc82ce4c1de006c61489612f"
   },
   "core/live-qa": {
     "version": 1,
@@ -56,8 +56,8 @@
     "hash": "9ee0db33b9b34c68053307ebb188f771f0452004634d66d76f62e8fb71a865b2"
   },
   "core/morning-brief": {
-    "version": 1,
-    "hash": "0bbdebeac8a5eda1c6a881195c91daeb1a5f57fc0ab6e584b0465731169fac46"
+    "version": 2,
+    "hash": "9c08c344678232637115b060549b3fadd0e7f4b0d46e3e6628a5f6d2ee697e01"
   },
   "core/morning-summary": {
     "version": 3,
@@ -116,8 +116,8 @@
     "hash": "5164d54a471c246354d3508bbf55f834b4e7a6aef07998001585a96c167b5db2"
   },
   "core/work-loop": {
-    "version": 4,
-    "hash": "a8837a164d6893239375042440546616fc8ad3837df8db139f3385873f4c19ce"
+    "version": 6,
+    "hash": "9c92b72bab2570e51cc1aebcb211f41dbabcf44ced639e236853e4ad69774c20"
   },
   "core/wren": {
     "version": 6,

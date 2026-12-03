@@ -6,7 +6,9 @@
 // Two doors, one answer: a kernel tool registered under `core` (`workStatusHost`), which
 // `core.call_tool` reaches on the automation surface, and a lead's host tool of the same name
 // (`workStatusTool`), offered in a lead's own chat like `children`. The counts come from
-// `readWorkCounts` in `@polvo/db`; the clock is the space's time zone.
+// `readWorkCounts` in `@polvo/db`; the clock is the space's time zone. The goals come from
+// `work-loop.md` in the space's shared memory folder (work-goals.ts), through a reader the caller
+// injects, so no path code lives here; with `requireGoals` the hour starts nothing without them.
 import { defineTool } from "@polvo/kernel";
 import type { HostContribution, SpaceRef } from "@polvo/kernel";
 import { dayStart, readWorkCounts } from "@polvo/db";
@@ -16,6 +18,8 @@ import { z } from "zod";
 import type { HostTool, HostToolResult } from "../extension/index.js";
 import { refuse, sentences } from "./refusals.js";
 import { leadOf } from "./service.js";
+import { WORK_GOAL_STATES, readNoteGoals } from "./work-goals.js";
+import type { ReadSharedNote, WorkGoalState } from "./work-goals.js";
 
 export const WORK_STATUS_TOOL = "work_status";
 
@@ -53,6 +57,10 @@ export const workStatusInput = z
       .describe(
         "Hour new work stops starting, in the space's time zone (exclusive). Default 22. Below fromHour, the hours run past midnight.",
       ),
+    requireGoals: z
+      .boolean()
+      .default(false)
+      .describe("When true, go is false until work-loop.md in shared memory holds goals. Default false."),
   })
   .refine((v) => v.fromHour !== v.toHour, {
     message: "fromHour and toHour must differ. For the whole day use 0 and 24.",
@@ -73,11 +81,13 @@ export const workStatusOutput = z.strictObject({
   childrenStartedToday: z.number(),
   childrenLeftToday: z.number(),
   awaitingOwner: z.number(),
+  goals: z.enum(WORK_GOAL_STATES),
+  goalCount: z.number(),
 });
 export type WorkStatus = z.infer<typeof workStatusOutput>;
 
 const DESCRIPTION =
-  "Says whether to start a new batch of work now: go is true when nothing runs or waits for a slot and no child is working, it is inside the active hours, today's child cap is not reached and less than the cap waits on the owner. why says the first reason in one sentence. Counts are space-wide; your own run is not counted. Reads only.";
+  "Says whether to start a new batch of work now: go is true when nothing runs or waits for a slot and no child is working, it is inside the active hours, today's child cap is not reached and less than the cap waits on the owner. why says the first reason in one sentence. goals says whether work-loop.md in shared memory holds goals (set, missing, empty, placeholder, unreadable); with requireGoals true, go is false until it is set. Counts are space-wide; your own run is not counted. Reads only.";
 
 /** The wall clock in `timezone`: the date as YYYY-MM-DD and the hour, 0 to 23. */
 export function localClock(at: Date, timezone: string): { localDate: string; localHour: number } {
@@ -107,21 +117,34 @@ export function inHours(hour: number, fromHour: number, toHour: number): boolean
 const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** Why nothing starts, by goal state, when `requireGoals` is on and the goals are not set. */
+const NO_GOALS: Record<Exclude<WorkGoalState, "set">, string> = {
+  missing: "No goals yet: work-loop.md is not in shared memory.",
+  empty: "No goals yet: work-loop.md lists none.",
+  placeholder: "No goals yet: work-loop.md still holds the template's placeholders.",
+  unreadable: "Could not read work-loop.md in shared memory, so nothing starts.",
+};
+
 /**
- * The answer from the counts and the clock. `go` is idle && in hours && children left today &&
- * less than the cap waiting on the owner; `why` names the first of those that fails, in that order.
+ * The answer from the counts, the clock and the goals. `go` is (goals set, when `requireGoals`) &&
+ * idle && in hours && children left today && less than the cap waiting on the owner; `why` names
+ * the first of those that fails, in that order. The goals are always reported.
  */
 export function decideWorkStatus(
   input: WorkStatusInput,
   counts: WorkCounts,
   clock: { localDate: string; localHour: number },
+  goals: { state: WorkGoalState; count: number },
 ): WorkStatus {
+  const goalsOk = !input.requireGoals || goals.state === "set";
   const idle = counts.runsActive === 0 && counts.runsQueued === 0 && counts.childrenWorking === 0;
   const hours = inHours(clock.localHour, input.fromHour, input.toHour);
   const left = Math.max(0, input.dailyChildCap - counts.childrenStartedToday);
   const ownerFree = counts.awaitingOwner < input.awaitingOwnerCap;
   let why: string;
-  if (!idle) {
+  if (goals.state !== "set" && input.requireGoals) {
+    why = NO_GOALS[goals.state];
+  } else if (!idle) {
     const busy = [
       counts.runsActive > 0 && `${plural(counts.runsActive, "run")} active`,
       counts.runsQueued > 0 && `${plural(counts.runsQueued, "run")} waiting for a slot`,
@@ -138,31 +161,42 @@ export function decideWorkStatus(
     why = `Idle; ${left} more ${left === 1 ? "child" : "children"} allowed today.`;
   }
   return {
-    go: idle && hours && left > 0 && ownerFree,
+    go: goalsOk && idle && hours && left > 0 && ownerFree,
     why,
     ...clock,
     idle,
     ...counts,
     childrenLeftToday: left,
+    goals: goals.state,
+    goalCount: goals.state === "set" ? goals.count : 0,
   };
+}
+
+/** What the doors need besides the database: the reader of the space's shared notes. */
+export interface WorkStatusDeps {
+  readNote: ReadSharedNote;
 }
 
 /** The answer for `space` now. `exceptRunId`: the calling run, left out of the run counts. */
 export async function readWorkStatus(
+  deps: WorkStatusDeps,
   space: SpaceRef,
   input: WorkStatusInput,
   o: { at?: Date; exceptRunId?: string | null } = {},
 ): Promise<WorkStatus> {
   const at = o.at ?? new Date();
-  const counts = await readWorkCounts(space, {
-    since: dayStart(space.timezone, at),
-    exceptRunId: o.exceptRunId ?? null,
+  const [counts, goals] = await Promise.all([
+    readWorkCounts(space, { since: dayStart(space.timezone, at), exceptRunId: o.exceptRunId ?? null }),
+    readNoteGoals(deps.readNote, space),
+  ]);
+  return decideWorkStatus(input, counts, localClock(at, space.timezone), {
+    state: goals.state,
+    count: goals.goals.length,
   });
-  return decideWorkStatus(input, counts, localClock(at, space.timezone));
 }
 
 /** The kernel tool: what `core.call_tool` runs, and any agent the owner grants it to. */
-export function workStatusKernelTool() {
+export function workStatusKernelTool(deps: WorkStatusDeps) {
   return defineTool({
     name: WORK_STATUS_TOOL,
     title: "Work status",
@@ -172,23 +206,23 @@ export function workStatusKernelTool() {
     effect: "read",
     surface: ["automation", "agent"],
     async execute(input, ctx) {
-      const status = await readWorkStatus(ctx.space, input, { exceptRunId: ctx.run?.runId ?? null });
+      const status = await readWorkStatus(deps, ctx.space, input, { exceptRunId: ctx.run?.runId ?? null });
       return { output: status };
     },
   });
 }
 
 /** Registers the kernel tool under `core` in every space (`createKernel({ host })`). */
-export function workStatusHost(): HostContribution {
+export function workStatusHost(deps: WorkStatusDeps): HostContribution {
   return {
     enable(ctx) {
-      ctx.register.tool(workStatusKernelTool());
+      ctx.register.tool(workStatusKernelTool(deps));
     },
   };
 }
 
 /** The lead's door: offered in a lead's own chat, like `children`, with no grant to list. */
-export function workStatusTool(): HostTool {
+export function workStatusTool(deps: WorkStatusDeps): HostTool {
   return {
     name: WORK_STATUS_TOOL,
     description: DESCRIPTION,
@@ -197,7 +231,7 @@ export function workStatusTool(): HostTool {
     summarize: () => "Reading the work status",
     async call(raw, hctx): Promise<HostToolResult> {
       if (!(await leadOf(hctx.scope))) return refuse("not_lead", sentences.notLead);
-      const status = await readWorkStatus(hctx.scope.space, raw as WorkStatusInput, {
+      const status = await readWorkStatus(deps, hctx.scope.space, raw as WorkStatusInput, {
         exceptRunId: hctx.scope.runId,
       });
       return { ok: true, output: status, summary: status.why };

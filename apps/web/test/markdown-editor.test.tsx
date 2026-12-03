@@ -305,5 +305,75 @@ describe("MarkdownEditor", () => {
       for (let i = 0; i < 4; i++) await user.keyboard("{Control>}z{/Control}");
       await waitFor(() => expect(screen.getByTestId("value").textContent).toBe(LONG));
     });
+
+    it("says an edit is waiting from its first key, and when it is reported or replaced", async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      const onPending = vi.fn();
+      function Form() {
+        const [value, setValue] = useState(LONG);
+        return (
+          <>
+            <MarkdownEditor
+              label="Notes"
+              value={value}
+              onChange={(md) => {
+                setValue(md);
+                onChange(md);
+              }}
+              onPending={onPending}
+            />
+            <button type="button" onClick={() => setValue("From outside.")}>
+              Replace
+            </button>
+          </>
+        );
+      }
+      render(<Form />);
+      const box = await editorBox();
+      await clickToEnd(user, box);
+      await user.keyboard("ab");
+      // Before any write-back, and once for the whole burst of keys.
+      expect(onChange).not.toHaveBeenCalled();
+      expect(onPending.mock.calls).toEqual([[true]]);
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith(`${LONG}ab`));
+      expect(onPending.mock.calls).toEqual([[true], [false]]);
+
+      // A value from outside drops the waiting edit, and says so.
+      onPending.mockClear();
+      onChange.mockClear();
+      await user.keyboard("c");
+      expect(onPending.mock.calls).toEqual([[true]]);
+      act(() => screen.getByRole("button", { name: "Replace" }).click());
+      expect(onPending.mock.calls).toEqual([[true], [false]]);
+      expect(within(box).getByText("From outside.")).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("reports a waiting edit when it goes, and says nothing is waiting", async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      const onPending = vi.fn();
+      const { unmount } = render(
+        <MarkdownEditor label="Notes" value={LONG} onChange={onChange} onPending={onPending} />,
+      );
+      await clickToEnd(user, await editorBox());
+      await user.keyboard("z");
+      unmount();
+      expect(onChange).toHaveBeenCalledWith(`${LONG}z`);
+      expect(onPending.mock.calls).toEqual([[true], [false]]);
+    });
+  });
+
+  it("never says an edit is waiting in a short document: every key is written back at once", async () => {
+    const user = userEvent.setup();
+    const onPending = vi.fn();
+    const onChange = vi.fn();
+    render(<MarkdownEditor label="Notes" value="Hello" onChange={onChange} onPending={onPending} />);
+    await clickToEnd(user, await editorBox());
+    await user.keyboard(" there");
+    expect(onChange).toHaveBeenLastCalledWith("Hello there");
+    expect(onPending).not.toHaveBeenCalled();
   });
 });

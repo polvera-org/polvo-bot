@@ -137,6 +137,8 @@ export function createRunner(deps: RunnerDeps): Runner {
   const resuming = new Set<string>();
   const wakeTimers = new Map<string, unknown>();
   const cardAttempted = new Set<string>();
+  /** Each active run's automation name, for a card posted outside a plan (a step that waits). */
+  const names = new Map<string, string>();
   const pending = new Set<Promise<unknown>>();
 
   const track = <T>(p: Promise<T>): Promise<T> => {
@@ -243,7 +245,9 @@ export function createRunner(deps: RunnerDeps): Runner {
     if (step.transitions.length > 0) changed(space, step.run);
     for (const approvalId of step.cancelledApprovals)
       deps.events.emit("approval.resolved", { spaceId: space.id, approvalId, status: "cancelled" });
-    if (ACTIVE.includes(step.run.status)) await ensureCard(space, step.run, step.automationName);
+    names.set(runId, step.automationName);
+    if (step.card) await ensureCard(space, step.run, step.automationName);
+    if (!ACTIVE.includes(step.run.status)) names.delete(runId);
     if (!alive) return;
     for (const job of step.jobs) background("a node", execute(job));
     if (step.nextWakeAt) wakeLater(space, runId, step.nextWakeAt);
@@ -315,6 +319,9 @@ export function createRunner(deps: RunnerDeps): Runner {
     if (!alive) return;
     changed(space, stored.run);
     if (stored.status === "waiting") {
+      // A step that waits (an approval, a busy chat) is worth the card, even a gate's.
+      const name = names.get(runId);
+      if (name !== undefined) await ensureCard(space, stored.run, name);
       // What it waits for may already have happened (the event can come before the row).
       if (result.status === "waiting" && result.wait.kind === "until")
         wakeLater(space, runId, new Date(result.wait.ref), nodeId);

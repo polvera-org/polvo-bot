@@ -73,7 +73,19 @@ export interface EngineMemory {
   ): Promise<Pick<MemoryIndex, "text" | "truncated"> | null>;
   /** Read-only access to the agent's memory folder and the space's shared folder, for a voice call. */
   files: AgentFilesService;
+  /**
+   * One note of the space's shared memory folder (`_shared/<name>`), read as the run user with
+   * every path rule of `@polvo/workspaces` and redacted whole (work loop first run design 2.2).
+   * `not_found` when it is not there; any other refusal is `unreadable`. Throws on a failed read.
+   */
+  sharedNote(space: SpaceRef, name: string): Promise<SharedNote>;
 }
+
+/** A note of the shared memory folder, as `EngineMemory.sharedNote` answers it. */
+export type SharedNote =
+  /** `modifiedAt`: ISO, null when the folder's listing did not reach the note. */
+  | { ok: true; text: string; modifiedAt: string | null }
+  | { ok: false; reason: "not_found" | "unreadable" };
 
 /**
  * `text` redacted whole, with every line break kept: a masked span becomes `[redacted]` followed by
@@ -254,8 +266,29 @@ export function createRunMemory(d: {
     },
   };
 
+  async function sharedNote(space: SpaceRef, name: string): Promise<SharedNote> {
+    const rt = await spaces.resolve(space);
+    const o: MemoryFilesInput = {
+      roots: [{ name: "shared", dir: path.join(spaces.paths(rt).memoryRoot, SHARED_DIR) }],
+      runAs: rt.runAs,
+    };
+    const want = `shared/${name}`;
+    try {
+      const r = await workspaces.readMemoryFile(o, want);
+      if (!r.ok) return { ok: false, reason: r.reason === "not_found" ? "not_found" : "unreadable" };
+      // The note's last change, from the folder's listing: null past its first
+      // MEMORY_LIST_MAX_ENTRIES entries, which is only a date lost.
+      const listed = await workspaces.listMemoryFiles(o, "shared");
+      const entry = listed.ok ? listed.entries.find((e) => e.path === want) : undefined;
+      return { ok: true, text: redactLines(redactor, r.text), modifiedAt: entry ? iso(entry.modifiedAt) : null };
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+  }
+
   return {
     files,
+    sharedNote,
 
     async changes(space, runId) {
       const { run, sha, dir, root } = await withMemory(space, runId);

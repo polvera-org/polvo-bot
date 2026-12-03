@@ -93,9 +93,14 @@ type Prop = JsonSchema & {
   maximum?: number;
   enum?: string[];
   anyOf?: JsonSchema[];
+  /** What the step does when the field is left out (a switch that is on unless turned off). */
+  default?: unknown;
 };
 const propsOf = (schema: JsonSchema) =>
   Object.entries((schema.properties ?? {}) as Record<string, Prop>);
+/** A switch reads as its schema's default while the field is left out. */
+const isOn = (value: unknown, p: Prop): boolean =>
+  value === true || (value === undefined && p.default === true);
 const typeOf = (p: Prop): string | undefined =>
   p.type ?? p.anyOf?.map((a) => (a as Prop).type).find((t) => t !== undefined && t !== "null");
 
@@ -442,7 +447,7 @@ function renderField(
       <Switch
         label={label}
         description={hint}
-        checked={value === true}
+        checked={isOn(value, prop)}
         onCheckedChange={(v) => setField(key, v)}
       />
     );
@@ -521,7 +526,7 @@ function ToolInput({
             <Switch
               key={key}
               label={label}
-              checked={value === true}
+              checked={isOn(value, prop)}
               onCheckedChange={(v) => set(key, v)}
             />
           );

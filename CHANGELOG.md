@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.2.1 (2026-12-03)
+
+The work loop runs on your goals: it waits until you set them with your main agent, builds what fits them first, and stays quiet when there is nothing to do.
+
+Upgrading from 0.2.0: `sudo polvo upgrade` finds this release by itself. Installed Work loop and Morning brief copies keep working as they are; update them from the Market to get the goals behaviour. There are no new settings or environment variables.
+
+### Work loop
+
+- **Your goals are the sprint.** The work loop builds issues that fit your goals first, then by
+  Priority; issues that fit no goal still get built, after those. It readies three Backlog issues
+  a day instead of two.
+- **Each goal says when it is done**, as something GitHub can answer: "milestone v0.3.0 has no
+  open issues", "#152 closed", "every issue labelled X closed". The `work-loop.md` template shows
+  the format.
+- **The morning brief checks your goals.** It says which goals look done and why, and when no
+  Ready or Backlog issue fits any goal. Once every goal looks done, it opens by asking to re-plan,
+  and the loop builds by Priority alone until you do.
+- **Re-planning is a chat with your main agent.** It proposes the next goals from your board and
+  milestones, agrees them with you, proposes Priority changes and which Backlog issues to make
+  Ready and applies only what you agree to, and only then writes the new goals into
+  `work-loop.md`. The loop's rounds and the brief never change your goals.
+- **No goals, no work, no noise.** Until you and your main agent agree on goals, the work loop
+  starts nothing and wakes no one: it checks quietly each hour. The morning brief opens by
+  offering to set them.
+- **Your goals on the routine's page.** The Work loop's page lists its goals, read-only, with
+  "Re-plan with <agent>", or says there are none yet with "Set goals with <agent>". Both open your
+  chat with a draft; nothing is sent until you send it. Switching the loop on without goals says
+  so, and suggests the Morning brief when it is off.
+- **Quieter rounds.** A step that asks an agent in your chat has a new "Notify me when it is
+  done" switch (`notify`), on unless you turn it off. The Work loop has it off, so a round that
+  ends well no longer pushes to your phone; the Morning brief, and routines you installed before,
+  still push. Failures and limits always push. An hour the loop starts nothing leaves no message
+  and no unread in its chat, only a row in its run history; this holds for any automation whose
+  run only read tools and branched to nothing; a run whose tool wrote something gets its
+  message. The routine's prompt in your chat shows as one line until Show all, and an empty round
+  answers in one line.
+- **Goals are read the way you write them.** `## Goals`, `## Goals for December`, `**Goals**`,
+  `Sprint goals`, bullets or numbers, links and `<` in a goal: all count. Sub-steps under a goal,
+  and goals in a code block, are not goals.
+
+### Look
+
+- A delete confirmation for an automation, agent or skill with a long name stays inside the
+  dialog on a phone: the button's label ends in "…" and the title wraps.
+
+### Agents
+
+- Leaving the agent editor right after typing in long instructions (over 8,000 characters), with
+  a back swipe for example, still asks "Leave without saving?" instead of dropping the last few
+  keys (#166).
+
+### Security
+
+- The web app uses react-router 7.18.7, which fixes two high advisories in 7.18.4
+  (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj). Both are in server rendering and turbo-stream
+  paths the single-page app doesn't use (#164).
+
 ## 0.2.0 (2026-12-03)
 
 Agents that keep working on their own, a core team out of the box, simpler setup and settings, and

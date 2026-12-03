@@ -180,7 +180,7 @@ export function sidePorts(env: Env): SidePorts {
   return ports;
 }
 
-const API_VERSION = "0.2.0";
+const API_VERSION = "0.2.1";
 
 /**
  * Opens the configured database, migrated. Postgres: the landlord and every space schema first,
@@ -394,8 +394,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       pagesHost(pages),
       // `search_web` and `ask_web`: every agent has them (a sandboxed run cannot reach the web).
       webToolsHost({ keys, ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
-      // `work_status`: the read an automation branches on before a batch of work (daily loop).
-      workStatusHost(),
+      // `work_status`: the read an automation branches on before a batch of work (daily loop). It
+      // reads the goals in shared memory through the engine, made below; the closure runs only
+      // when the tool is called.
+      workStatusHost({ readNote: (space, name) => engine.memory.sharedNote(space, name) }),
     ],
     env: pluginHostEnv(config, { buildPath, installer: managedBins }),
     // Plugin `uses` declarations are audited; POLVO_PLUGIN_STRICT=1 refuses undeclared services.

@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -237,6 +237,31 @@ describe("agent editor: drafts and leaving", () => {
     expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Scribe");
     expect(await screen.findByText("Meeting notes")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove Meeting notes" })).toBeInTheDocument();
+  });
+
+  it("asks before a back gesture right after typing in long instructions, and keeps the keys", async () => {
+    // Long instructions are written back once typing pauses; a back swipe gives no blur first.
+    const long = Array.from({ length: 400 }, (_, i) => `Rule ${i}: keep it short.`).join("\n\n");
+    const user = userEvent.setup();
+    const { router, server, queryClient } = renderApp("/agents", polvera);
+    const res = await server.fetch(`/api/agents/${AGENT.polZine}`, {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ instructions: long }),
+    });
+    expect(res.status).toBe(200);
+    await queryClient.invalidateQueries();
+    await act(() => router.navigate(`/agents/${AGENT.polZine}/edit`));
+
+    await typeInstructions(user, "!");
+    await act(() => router.navigate(-1));
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}/edit`);
+
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await instructionsText()).toMatch(/Rule 399: keep it short\.!$/);
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 });
 
