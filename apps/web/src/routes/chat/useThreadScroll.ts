@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from "react";
 
-import { recallScroll, rememberScroll } from "./scrollMemory";
+import { forgetScroll, recallScroll, rememberScroll } from "./scrollMemory";
 import {
   bottomOf,
   distanceFromBottom,
@@ -9,6 +9,7 @@ import {
   isNearTop,
   scrollTopAfter,
   wasPrepended,
+  wasReplaced,
   type ScrollMetrics,
 } from "./scrollLogic";
 
@@ -87,11 +88,20 @@ export function useThreadScroll({
         el.scrollTop = Math.max(0, bottomOf(el) - fromBottom);
       } else el.scrollTop = bottomOf(el);
     } else {
+      const replaced = wasReplaced(before.firstId, ids);
+      if (replaced) {
+        // A new scroll (cleared elsewhere): what the owner was reading is gone, so is their place.
+        stuck.current = true;
+        setAway(false);
+        setUnseen(false);
+        if (memory.current) forgetScroll(memory.current);
+      }
       const top = scrollTopAfter({
         before: before.metrics,
         after: el,
         prepended: wasPrepended(before.firstId, ids),
         stuck: stuck.current,
+        replaced,
       });
       if (top !== null) el.scrollTop = top;
       if (!stuck.current && lastId !== before.lastId && lastId !== null) setUnseen(true);
@@ -141,6 +151,9 @@ export function useThreadScroll({
 
   const stick = useCallback(() => {
     stuck.current = true;
+    setAway(false);
+    setUnseen(false);
+    if (memory.current) forgetScroll(memory.current);
     const el = ref.current;
     if (el) el.scrollTop = bottomOf(el);
   }, []);
