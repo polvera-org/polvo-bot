@@ -125,7 +125,6 @@ function Sentence({ a }: { a: AutomationDto }) {
   );
 }
 
-/** Route `/automations/:automationId`: one automation, as a sentence you can act on. */
 /**
  * The words under "Its chat": true to what the routine will post. Waiting for goals it posts
  * nothing. On with no chat yet (a run that only checks opens none): the first run that does
@@ -139,6 +138,7 @@ export function chatRowWords(f: { thread: boolean; enabled: boolean; waitsForGoa
     : "Switch it on and each run will post in your chats.";
 }
 
+/** Route `/automations/:automationId`: one automation, as a sentence you can act on. */
 export function AutomationDetail() {
   const { automationId = "" } = useParams();
   const automation = useAutomation(automationId);
