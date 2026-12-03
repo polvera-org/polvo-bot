@@ -1,15 +1,22 @@
 @layer polvo.components {
   .polvo-select {
     position: relative;
+    min-width: 0;
+    max-width: 100%;
   }
 
-  /* Field look matches .polvo-input (Input.css). */
+  /* Field look matches .polvo-input (Input.css).
+     Two cells: what is chosen, then the chevron. The first is minmax(0, 1fr), so the trigger adds
+     no min-content width (like a native <select> at width 100%): a long label truncates instead of
+     widening an `auto` grid track or flex row around it, while a shrink-wrapped select (a toolbar)
+     still sizes to its label. */
   .polvo-select__trigger {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
     gap: var(--polvo-space-2);
     width: 100%;
+    max-width: 100%;
     height: var(--polvo-control-h-md);
     padding: 0 var(--polvo-space-3);
     font: inherit;
@@ -70,8 +77,16 @@
   .polvo-select__placeholder {
     color: var(--polvo-text-muted);
   }
+  /* the chosen option: its icon, then its label, which takes the rest and truncates */
+  .polvo-select__current {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    min-width: 0;
+  }
   .polvo-select__value,
   .polvo-select__placeholder {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -111,6 +126,9 @@
     position: fixed;
     z-index: var(--polvo-z-dropdown);
     box-sizing: border-box;
+    /* At least the trigger's width (set inline), at most the screen less a margin: a long option
+       wraps instead of pushing the list off the side. */
+    max-width: min(28rem, calc(100vw - 2 * var(--polvo-space-3)));
     max-height: min(320px, var(--polvo-available-height, 50vh));
     margin: 0;
     padding: 6px;
@@ -157,17 +175,18 @@
     justify-content: space-between;
     gap: var(--polvo-space-2);
     min-height: var(--polvo-item-h);
-    padding: 0 var(--polvo-space-2) 0 var(--polvo-space-3);
+    padding: var(--polvo-space-1) var(--polvo-space-2) var(--polvo-space-1) var(--polvo-space-3);
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
     border-radius: var(--polvo-radius-item);
     cursor: pointer;
     transition: background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
+  /* The open list has the room to show a whole name: it wraps, even a name with no spaces. */
   .polvo-select__option-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   /* With a description: the label over a muted second line. */
   .polvo-select__option-text {
@@ -175,12 +194,10 @@
     flex: 1;
     flex-direction: column;
     min-width: 0;
-    padding-block: var(--polvo-space-1);
   }
   .polvo-select__option-description {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     font-size: var(--polvo-text-xs);
     font-weight: var(--polvo-weight-regular);
     color: var(--polvo-text-muted);

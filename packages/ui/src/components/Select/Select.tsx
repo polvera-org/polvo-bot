@@ -47,17 +47,22 @@ export interface SelectProps {
   noMatches?: ReactNode;
 }
 
-/** What the trigger shows: the selected option (with its icon), or the placeholder. */
+/**
+ * What the trigger shows: the selected option (with its icon), or the placeholder, in one cell
+ * that can shrink to nothing (Select.css), then the chevron.
+ */
 function TriggerValue({ selected, placeholder }: { selected: SelectOption | undefined; placeholder: string }) {
   return (
     <>
-      {selected?.icon != null && (
-        <span className="polvo-select__icon" aria-hidden="true">
-          {selected.icon}
+      <span className="polvo-select__current">
+        {selected?.icon != null && (
+          <span className="polvo-select__icon" aria-hidden="true">
+            {selected.icon}
+          </span>
+        )}
+        <span className={selected ? "polvo-select__value" : "polvo-select__placeholder"}>
+          {selected ? selected.label : placeholder}
         </span>
-      )}
-      <span className={selected ? "polvo-select__value" : "polvo-select__placeholder"}>
-        {selected ? selected.label : placeholder}
       </span>
       <span className="polvo-select__chevron" aria-hidden="true">
         <Icon icon={CaretDownIcon} />

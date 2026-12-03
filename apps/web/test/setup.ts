@@ -33,3 +33,27 @@ HTMLCanvasElement.prototype.getContext = (() =>
 if (typeof Element.prototype.scrollIntoView !== "function") {
   Element.prototype.scrollIntoView = function scrollIntoView() {};
 }
+
+// jsdom lays nothing out. The markdown editor (ProseMirror) asks where a click or the caret is;
+// with no layout, the answer is "nowhere" and it falls back to the DOM selection, as it does for
+// a hidden editor in a browser.
+if (typeof document.elementFromPoint !== "function") {
+  document.elementFromPoint = () => null;
+}
+const noRect = (): DOMRect => ({
+  x: 0,
+  y: 0,
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0,
+  width: 0,
+  height: 0,
+  toJSON: () => ({}),
+});
+if (typeof Range.prototype.getBoundingClientRect !== "function") {
+  Range.prototype.getBoundingClientRect = noRect;
+}
+if (typeof Range.prototype.getClientRects !== "function") {
+  Range.prototype.getClientRects = () => Object.assign([], { item: () => null });
+}
