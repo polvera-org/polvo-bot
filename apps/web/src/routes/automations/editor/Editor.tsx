@@ -140,10 +140,11 @@ export function Editor({
   const [restored, setRestored] = useState(start.restored);
   const dirty = saved ? !sameDoc(doc, saved) : true;
 
-  const [selected, setSelected] = useState<string | null>(null);
-  const [addSlot, setAddSlot] = useState<Slot | null>(null);
   // `?update=1` (the detail page's "See what changed"): open where the update can be taken.
+  // `?step=<id>` (the Work loop's "Choose an agent"): open on that step's settings.
   const [search] = useSearchParams();
+  const [selected, setSelected] = useState<string | null>(() => search.get("step"));
+  const [addSlot, setAddSlot] = useState<Slot | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(() => search.get("update") === "1");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [onRefused, setOnRefused] = useState<GraphIssue[] | null>(null);

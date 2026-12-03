@@ -45,7 +45,17 @@ import { QueryView } from "../../components/QueryView";
 import { readingOrder } from "./editor/model/graph";
 import { referenceNamer, stepSummary } from "./editor/model/words";
 import { RunMark, StepGlyph, useAutomationContext } from "./parts";
-import { FIRST_GOALS_DRAFT, WorkLoopGoals, needsGoals, readsWorkStatus, useGoalsChat } from "./WorkLoopGoals";
+import {
+  FIRST_GOALS_DRAFT,
+  WorkLoopGoals,
+  WorkLoopLead,
+  leadSettingsPath,
+  needsGoals,
+  needsLead,
+  readsWorkStatus,
+  useGoalsChat,
+  useLeadGap,
+} from "./WorkLoopGoals";
 import {
   durationWords,
   isGoing,
@@ -126,11 +136,20 @@ function Sentence({ a }: { a: AutomationDto }) {
 }
 
 /**
- * The words under "Its chat": true to what the routine will post. Waiting for goals it posts
- * nothing. On with no chat yet (a run that only checks opens none): the first run that does
- * something opens it.
+ * The words under "Its chat": true to what the routine will post. Waiting for an agent in place of
+ * the gone one (`agentGone`), for its agent to lead (`waitsForLead`: the agent's name), or for
+ * goals, it posts nothing. On with no chat yet (a run that only checks opens none): the first run
+ * that does something opens it.
  */
-export function chatRowWords(f: { thread: boolean; enabled: boolean; waitsForGoals: boolean }): string {
+export function chatRowWords(f: {
+  thread: boolean;
+  enabled: boolean;
+  waitsForGoals: boolean;
+  waitsForLead?: string | null;
+  agentGone?: boolean;
+}): string {
+  if (f.agentGone) return "Runs post here once you choose an agent for it.";
+  if (f.waitsForLead) return `Runs post here once ${f.waitsForLead} can lead.`;
   if (f.waitsForGoals) return "Runs post here once you have goals.";
   if (f.thread) return "Each run posts here, and you can answer from there.";
   return f.enabled
@@ -159,6 +178,12 @@ export function AutomationDetail() {
   const gated = automation.data ? needsGoals(automation.data) : false;
   /** The Work loop waits for goals: its runs say nothing until they are set. */
   const waitsForGoals = gated && goals.data !== undefined && goals.data.state !== "set";
+  /** The Work loop's agent can't lead, or is gone: no loop starts anything until that is fixed. */
+  const leadGap = useLeadGap(automation.data ?? { nodes: [] });
+  /** From v4 it also wakes no one meanwhile, so its runs say nothing (older copies do post). */
+  const quiet = leadGap !== null && automation.data !== undefined && needsLead(automation.data);
+  const waitsForLead = quiet && leadGap.state === "cannot_lead" ? leadGap.name : null;
+  const agentGone = quiet && leadGap.state === "missing";
   const all = useAutomations();
 
   const [noteOpen, setNoteOpen] = useState(false);
@@ -213,6 +238,18 @@ export function AutomationDetail() {
    * offer the chat that sets them; with the Morning brief off, suggest it in one sentence.
    */
   const switchedOn = (name: string) => {
+    // A gone agent never gets here: the server refuses to switch on a routine whose agent is gone.
+    if (leadGap?.state === "cannot_lead") {
+      // Before goals: without Can lead nothing starts, whatever the goals say.
+      const { agentId, name: lead } = leadGap;
+      toast({
+        title: `${name} is on`,
+        description: `It starts nothing until ${lead} can lead. Switch on Can lead in ${lead}'s settings.`,
+        variant: "success",
+        action: { label: "Open settings", onClick: () => void navigate(leadSettingsPath(agentId)) },
+      });
+      return;
+    }
     const noGoals = waitsForGoals;
     const brief = (all.data ?? []).find((x) => x.source?.key === MORNING_BRIEF);
     const said = noGoals
@@ -430,6 +467,7 @@ export function AutomationDetail() {
               ) : null}
             </div>
 
+            {workLoop ? <WorkLoopLead a={auto} /> : null}
             {workLoop ? <WorkLoopGoals a={auto} goals={goals} /> : null}
 
             <RowGroup title="State">
@@ -463,13 +501,13 @@ export function AutomationDetail() {
                   to={`/chat/${thread.id}`}
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description={chatRowWords({ thread: true, enabled: auto.enabled, waitsForGoals })}
+                  description={chatRowWords({ thread: true, enabled: auto.enabled, waitsForGoals, waitsForLead, agentGone })}
                 />
               ) : (
                 <NavRow
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description={chatRowWords({ thread: false, enabled: auto.enabled, waitsForGoals })}
+                  description={chatRowWords({ thread: false, enabled: auto.enabled, waitsForGoals, waitsForLead, agentGone })}
                 />
               )}
               {auto.source ? (

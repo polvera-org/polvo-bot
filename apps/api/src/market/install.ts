@@ -7,7 +7,7 @@ import { checkDelegationLine } from "@polvo/shared";
 
 import { conflict, notFound } from "../http/errors.js";
 import type { MarketCtx } from "./entries.js";
-import { agentSlugOf, liveEdges, skillNameOf } from "./hashes.js";
+import { agentSlugOf, freeAgentName, liveEdges, skillNameOf } from "./hashes.js";
 import { MARKET_PLUGIN } from "./sources.js";
 import type { Source } from "./sources.js";
 
@@ -51,15 +51,19 @@ export async function installAgent(tx: AgentOps, src: Source, key: string): Prom
   for (const k of e.skills) if (src.skills.has(k)) skills.push(await installSkill(tx, src, k));
   const existing = await tx.findAgentBySource(src.plugin, key);
   if (existing) return { agent: existing, created: false, skills };
-  const suggested = src.listings.find((l) => l.key === key)?.suggested;
-  const hash = sourceHash("agent", e);
-  const base = agentSlugOf(e.name);
+  const listing = src.listings.find((l) => l.key === key);
+  const suggested = listing?.suggested;
+  // Never a second live agent of the same name: the bundled one takes the next free name, and
+  // the hashes take that name, so the copy reads as unedited (as an update keeps the owner's).
+  const name = await freeAgentName(tx, e.name);
+  const hash = sourceHash("agent", { ...e, name });
+  const base = agentSlugOf(name);
   for (let n = 1; n < 20; n++) {
     const slug = n === 1 ? base : `${base.slice(0, 36)}-${n}`;
     try {
       const agent = await tx.attempt(async () => {
         const created = await tx.createAgent({
-          name: e.name,
+          name,
           slug,
           description: e.description,
           instructions: e.instructions,
@@ -70,6 +74,9 @@ export async function installAgent(tx: AgentOps, src: Source, key: string): Prom
           // 2026-11-23). Only on its first install: an update never writes the setting, so an
           // agent the owner turned off stays off. A plugin's agents (GitHub's) stay off.
           ...(src.plugin === MARKET_PLUGIN && e.directChat ? { autonomy: true } : {}),
+          // The core main agent leads children from its first install (the Work loop needs it).
+          // Only here: an update never writes it, so an agent the owner turned off stays off.
+          ...(src.plugin === MARKET_PLUGIN && listing?.canLead ? { canLead: true } : {}),
           runCapMicrousd: suggested?.runCapMicrousd ?? null,
           weekCapMicrousd: suggested?.weeklyCapMicrousd ?? null,
           sourcePlugin: src.plugin,
@@ -88,7 +95,7 @@ export async function installAgent(tx: AgentOps, src: Source, key: string): Prom
       if (raced) return { agent: raced, created: false, skills };
     }
   }
-  throw conflict(`No free name for the agent "${e.name}".`);
+  throw conflict(`No free name for the agent "${name}".`);
 }
 
 export async function removeRecord(c: MarketCtx, space: SpaceRef, kind: "agent" | "skill" | "automation", id: string, by: { userId: string }): Promise<void> {

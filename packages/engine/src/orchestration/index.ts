@@ -223,13 +223,22 @@ export {
   decideWorkStatus,
   inHours,
   localClock,
+  WORK_LEAD_STATES,
+  readWorkLead,
   readWorkStatus,
   workStatusHost,
   workStatusInput,
   workStatusKernelTool,
   workStatusOutput,
 } from "./work-status.js";
-export type { WorkStatus, WorkStatusDeps, WorkStatusInput } from "./work-status.js";
+export type {
+  WorkAsker,
+  WorkLead,
+  WorkLeadState,
+  WorkStatus,
+  WorkStatusDeps,
+  WorkStatusInput,
+} from "./work-status.js";
 export {
   WORK_GOAL_STATES,
   WORK_GOALS_MAX,

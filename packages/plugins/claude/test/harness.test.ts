@@ -1,8 +1,8 @@
 // What the adapter hands the CLI (via the fake CLI's echo), the files it writes, auth, probe.
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
@@ -211,6 +211,76 @@ describe("per-run files", () => {
     );
     await p.cleanup();
     expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
+  /** A run with skills and the space's state folder, as the engine gives one. */
+  const withState = (over: Partial<RunRequest> = {}): RunRequest => {
+    const r = req({
+      skills: [
+        { name: "Work loop", description: "d", body: "b", files: [{ path: "references/board.md", content: "B" }] },
+      ],
+      ...over,
+    });
+    r.stateDir = join(r.workdir, "..", "state");
+    mkdirSync(r.stateDir);
+    return r;
+  };
+  const listAfter = (argv: string[], flag: string) => {
+    const out: string[] = [];
+    for (const a of argv.slice(argv.indexOf(flag) + 1)) {
+      if (a.startsWith("--")) break;
+      out.push(a);
+    }
+    return out;
+  };
+
+  it("the skills plugin lives in the state folder, readable, never writable; the run folder stays shut", async () => {
+    const r = withState({
+      instructions: "Be brief.",
+      mcp: { name: "polvo", url: "http://127.0.0.1:4421/mcp", token: "run-token", tools: [] },
+    });
+    const p = await harness().prepare(r);
+    const plugin = p.argv[p.argv.indexOf("--plugin-dir") + 1]!;
+    try {
+      expect(plugin).toBe(join(resolve(r.stateDir!), "claude", "run-skills", r.runId));
+      expect(readFileSync(join(plugin, "skills", "work-loop", "references", "board.md"), "utf8")).toBe("B");
+      // Nothing of the plugin in the run folder, which stays denied whole.
+      expect(readdirSync(r.runDir)).not.toContain("claude-plugin");
+      const runDir = resolve(r.runDir);
+      const deny = listAfter(p.argv, "--disallowedTools");
+      expect(deny).toEqual(expect.arrayContaining(["Read", "Edit", "Write"].map((t) => `${t}(/${runDir}/**)`)));
+      expect(listAfter(p.argv, "--allowedTools")).toContain(`Read(/${plugin}/**)`);
+      expect(deny).toEqual(expect.arrayContaining([`Edit(/${plugin}/**)`, `Write(/${plugin}/**)`]));
+    } finally {
+      await p.cleanup();
+    }
+    expect(existsSync(plugin)).toBe(false);
+    expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
+  it("a run refused after its files were written leaves none of them behind", async () => {
+    // An untrusted run never resumes: buildClaudeArgs refuses it after writeRunFiles ran.
+    const r = req({ profile: "untrusted", conversationId: "c-1", instructions: "Be brief." });
+    await expect(harness().prepare(r)).rejects.toThrow(/never resumes/);
+    expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
+  it("the skills folder is removed when the run ends, and when it fails", async () => {
+    const ok = withState();
+    await echoRun(harness(), ok);
+    expect(readdirSync(join(ok.stateDir!, "claude", "run-skills"))).toEqual([]);
+    const crashed = withState();
+    Object.assign(crashed.env, { FAKE_CLI_FIXTURE: fixture("reply.jsonl"), FAKE_CLI_SCENARIO: "crash" });
+    const { events } = await collectRun(await harness().start(crashed));
+    expect(events.at(-1)).toMatchObject({ kind: "error", fatal: true });
+    expect(readdirSync(join(crashed.stateDir!, "claude", "run-skills"))).toEqual([]);
+    // A bad skill file fails the run before any process, and leaves no folder behind.
+    const bad = withState({
+      skills: [{ name: "bad", description: "d", body: "b", files: [{ path: "../../escape.md", content: "x" }] }],
+    });
+    const failed = await collectRun(await harness().start(bad));
+    expect(failed.events.at(-1)).toMatchObject({ kind: "error", fatal: true });
+    expect(readdirSync(join(bad.stateDir!, "claude", "run-skills"))).toEqual([]);
   });
 
   it("a skill file that escapes its directory fails the run before any process", async () => {

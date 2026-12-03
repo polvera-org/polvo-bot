@@ -9,9 +9,13 @@
 // `readWorkCounts` in `@polvo/db`; the clock is the space's time zone. The goals come from
 // `work-loop.md` in the space's shared memory folder (work-goals.ts), through a reader the caller
 // injects, so no path code lives here; with `requireGoals` the hour starts nothing without them.
+// With `requireLead` it starts nothing while the agent it would wake cannot lead: an automation's
+// own run names that agent in its `core.prompt_agent` step; an agent asking is asked about itself.
+// Without Can lead that agent has no `work_status`, children or spawn tools, so a woken round could
+// only say so, every hour.
 import { defineTool } from "@polvo/kernel";
-import type { HostContribution, SpaceRef } from "@polvo/kernel";
-import { dayStart, readWorkCounts } from "@polvo/db";
+import type { HostContribution, Origin, SpaceRef } from "@polvo/kernel";
+import { dayStart, getAgent, getAutomationRun, readWorkCounts } from "@polvo/db";
 import type { WorkCounts } from "@polvo/db";
 import { z } from "zod";
 
@@ -61,12 +65,31 @@ export const workStatusInput = z
       .boolean()
       .default(false)
       .describe("When true, go is false until work-loop.md in shared memory holds goals. Default false."),
+    requireLead: z
+      .boolean()
+      .default(false)
+      .describe(
+        "When true, go is false while the agent to wake cannot lead (Can lead is off, or it is gone): the agent of the routine's prompt step, or you. Default false.",
+      ),
   })
   .refine((v) => v.fromHour !== v.toHour, {
     message: "fromHour and toHour must differ. For the whole day use 0 and 24.",
     path: ["toHour"],
   });
 export type WorkStatusInput = z.output<typeof workStatusInput>;
+
+/**
+ * Whether the agent to wake can lead. `unchecked`: `requireLead` was off, so it was not read.
+ * `missing`: the agent is gone, or there is none to name.
+ */
+export const WORK_LEAD_STATES = ["unchecked", "can_lead", "cannot_lead", "missing"] as const;
+export type WorkLeadState = (typeof WORK_LEAD_STATES)[number];
+/** The agent to wake: its state, and its name for `why` (null when it is not known). */
+export interface WorkLead {
+  state: WorkLeadState;
+  name: string | null;
+}
+const UNCHECKED: WorkLead = { state: "unchecked", name: null };
 
 export const workStatusOutput = z.strictObject({
   go: z.boolean(),
@@ -83,11 +106,12 @@ export const workStatusOutput = z.strictObject({
   awaitingOwner: z.number(),
   goals: z.enum(WORK_GOAL_STATES),
   goalCount: z.number(),
+  lead: z.enum(WORK_LEAD_STATES),
 });
 export type WorkStatus = z.infer<typeof workStatusOutput>;
 
 const DESCRIPTION =
-  "Says whether to start a new batch of work now: go is true when nothing runs or waits for a slot and no child is working, it is inside the active hours, today's child cap is not reached and less than the cap waits on the owner. why says the first reason in one sentence. goals says whether work-loop.md in shared memory holds goals (set, missing, empty, placeholder, unreadable); with requireGoals true, go is false until it is set. Counts are space-wide; your own run is not counted. Reads only.";
+  "Says whether to start a new batch of work now: go is true when nothing runs or waits for a slot and no child is working, it is inside the active hours, today's child cap is not reached and less than the cap waits on the owner. why says the first reason in one sentence. goals says whether work-loop.md in shared memory holds goals (set, missing, empty, placeholder, unreadable); with requireGoals true, go is false until it is set. With requireLead true, go is false while the agent to wake cannot lead (lead says which). Counts are space-wide; your own run is not counted. Reads only.";
 
 /** The wall clock in `timezone`: the date as YYYY-MM-DD and the hour, 0 to 23. */
 export function localClock(at: Date, timezone: string): { localDate: string; localHour: number } {
@@ -125,24 +149,36 @@ const NO_GOALS: Record<Exclude<WorkGoalState, "set">, string> = {
   unreadable: "Could not read work-loop.md in shared memory, so nothing starts.",
 };
 
+/** Why nothing starts when `requireLead` is on and the agent to wake cannot lead. */
+const NO_LEAD = {
+  cannot_lead: (name: string | null) =>
+    `${name ?? "Your main agent"} can't lead: Can lead is off in its settings, so nothing starts.`,
+  missing: () => "The agent this routine asks is gone, so nothing starts.",
+};
+
 /**
- * The answer from the counts, the clock and the goals. `go` is (goals set, when `requireGoals`) &&
- * idle && in hours && children left today && less than the cap waiting on the owner; `why` names
- * the first of those that fails, in that order. The goals are always reported.
+ * The answer from the counts, the clock, the goals and the lead. `go` is (the agent can lead, when
+ * `requireLead`) && (goals set, when `requireGoals`) && idle && in hours && children left today &&
+ * less than the cap waiting on the owner; `why` names the first of those that fails, in that
+ * order. The goals are always reported; the lead when `requireLead` read it.
  */
 export function decideWorkStatus(
   input: WorkStatusInput,
   counts: WorkCounts,
   clock: { localDate: string; localHour: number },
   goals: { state: WorkGoalState; count: number },
+  lead: WorkLead = UNCHECKED,
 ): WorkStatus {
+  const leadOk = !input.requireLead || lead.state === "can_lead";
   const goalsOk = !input.requireGoals || goals.state === "set";
   const idle = counts.runsActive === 0 && counts.runsQueued === 0 && counts.childrenWorking === 0;
   const hours = inHours(clock.localHour, input.fromHour, input.toHour);
   const left = Math.max(0, input.dailyChildCap - counts.childrenStartedToday);
   const ownerFree = counts.awaitingOwner < input.awaitingOwnerCap;
   let why: string;
-  if (goals.state !== "set" && input.requireGoals) {
+  if (!leadOk) {
+    why = lead.state === "cannot_lead" ? NO_LEAD.cannot_lead(lead.name) : NO_LEAD.missing();
+  } else if (goals.state !== "set" && input.requireGoals) {
     why = NO_GOALS[goals.state];
   } else if (!idle) {
     const busy = [
@@ -161,7 +197,7 @@ export function decideWorkStatus(
     why = `Idle; ${left} more ${left === 1 ? "child" : "children"} allowed today.`;
   }
   return {
-    go: goalsOk && idle && hours && left > 0 && ownerFree,
+    go: leadOk && goalsOk && idle && hours && left > 0 && ownerFree,
     why,
     ...clock,
     idle,
@@ -169,6 +205,57 @@ export function decideWorkStatus(
     childrenLeftToday: left,
     goals: goals.state,
     goalCount: goals.state === "set" ? goals.count : 0,
+    lead: lead.state,
+  };
+}
+
+/** Who asks: an agent's run asks about itself; an automation's run about its prompt step's agent. */
+export interface WorkAsker {
+  agentId?: string | null;
+  automationRunId?: string | null;
+}
+
+/** The agent of the first `core.prompt_agent` step in a run's graph snapshot, or null. */
+function askedAgentId(graph: unknown): string | null {
+  const nodes = (graph as { nodes?: unknown } | null)?.nodes;
+  if (!Array.isArray(nodes)) return null;
+  const ask = nodes.find(
+    (n): n is { config?: { agentId?: unknown } } =>
+      typeof n === "object" && n !== null && (n as { type?: unknown }).type === "core.prompt_agent",
+  );
+  const id = ask?.config?.agentId;
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
+const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The agent to wake and whether it can lead. The automation's run is read, not the automation: the
+ * run's graph is the copy that runs, and its prompt step holds the agent's id (an install swaps
+ * `core/lead` for it). A key left unswapped, a deleted agent or no prompt step is `missing`.
+ */
+export async function readWorkLead(space: SpaceRef, asker: WorkAsker): Promise<WorkLead> {
+  let agentId = asker.agentId ?? null;
+  if (!agentId && asker.automationRunId) {
+    const run = await getAutomationRun(space, asker.automationRunId);
+    agentId = askedAgentId(run?.graph);
+  }
+  // An unswapped key (`core/lead`) is not an id: Postgres refuses it as a uuid, so never ask.
+  if (!agentId || !AGENT_ID.test(agentId)) return { state: "missing", name: null };
+  const agent = await getAgent(space, agentId);
+  if (!agent || agent.deletedAt) return { state: "missing", name: null };
+  return { state: agent.canLead ? "can_lead" : "cannot_lead", name: agent.name };
+}
+
+/** Who asks a kernel tool call: the calling agent, or else the automation run that called it. */
+export function askerOf(o: {
+  origin: Origin;
+  run?: { agentId: string } | undefined;
+  call?: { agentId: string } | undefined;
+}): WorkAsker {
+  return {
+    agentId: o.run?.agentId ?? o.call?.agentId ?? null,
+    automationRunId: o.origin.kind === "automation" ? o.origin.automationRunId : null,
   };
 }
 
@@ -182,17 +269,22 @@ export async function readWorkStatus(
   deps: WorkStatusDeps,
   space: SpaceRef,
   input: WorkStatusInput,
-  o: { at?: Date; exceptRunId?: string | null } = {},
+  o: { at?: Date; exceptRunId?: string | null; asker?: WorkAsker } = {},
 ): Promise<WorkStatus> {
   const at = o.at ?? new Date();
-  const [counts, goals] = await Promise.all([
+  const [counts, goals, lead] = await Promise.all([
     readWorkCounts(space, { since: dayStart(space.timezone, at), exceptRunId: o.exceptRunId ?? null }),
     readNoteGoals(deps.readNote, space),
+    // Read only when it gates: no other caller needs it.
+    input.requireLead ? readWorkLead(space, o.asker ?? {}) : UNCHECKED,
   ]);
-  return decideWorkStatus(input, counts, localClock(at, space.timezone), {
-    state: goals.state,
-    count: goals.goals.length,
-  });
+  return decideWorkStatus(
+    input,
+    counts,
+    localClock(at, space.timezone),
+    { state: goals.state, count: goals.goals.length },
+    lead,
+  );
 }
 
 /** The kernel tool: what `core.call_tool` runs, and any agent the owner grants it to. */
@@ -206,7 +298,10 @@ export function workStatusKernelTool(deps: WorkStatusDeps) {
     effect: "read",
     surface: ["automation", "agent"],
     async execute(input, ctx) {
-      const status = await readWorkStatus(deps, ctx.space, input, { exceptRunId: ctx.run?.runId ?? null });
+      const status = await readWorkStatus(deps, ctx.space, input, {
+        exceptRunId: ctx.run?.runId ?? null,
+        asker: askerOf(ctx),
+      });
       return { output: status };
     },
   });
@@ -233,6 +328,7 @@ export function workStatusTool(deps: WorkStatusDeps): HostTool {
       if (!(await leadOf(hctx.scope))) return refuse("not_lead", sentences.notLead);
       const status = await readWorkStatus(deps, hctx.scope.space, raw as WorkStatusInput, {
         exceptRunId: hctx.scope.runId,
+        asker: { agentId: hctx.scope.agentId },
       });
       return { ok: true, output: status, summary: status.why };
     },

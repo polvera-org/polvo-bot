@@ -127,6 +127,8 @@ export function useAutomationContext() {
     const names: AgentName[] = list.map((a) => ({ id: a.id, name: a.name }));
     return {
       ready: Boolean(catalog.data && agents.data),
+      /** The agents list has come: an id missing from it is no live agent, not one still on its way. */
+      agentsLoaded: agents.data !== undefined,
       catalog: catalog.data,
       agents: list,
       names,

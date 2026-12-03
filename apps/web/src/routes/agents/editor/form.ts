@@ -155,12 +155,19 @@ export interface FormErrors {
   instructions?: string;
 }
 
-export function validate(f: EditorForm, takenNames: string[]): FormErrors {
+/**
+ * What is wrong with the form, by field. `takenNames`: the other agents' names. `savedName`: the
+ * edited agent's name as saved; keeping it never counts as taken, even when another agent shares
+ * it (the Market once added a second "Ori"), so a duplicate the owner did not make never blocks
+ * saving their other changes.
+ */
+export function validate(f: EditorForm, takenNames: string[], savedName?: string): FormErrors {
   const e: FormErrors = {};
   const name = f.name.trim();
+  const same = (n: string) => n.trim().toLowerCase() === name.toLowerCase();
   if (!name) e.name = "Give it a name. It is how you will find it in your chats.";
   else if (name.length > 80) e.name = "Make the name a little shorter (80 letters at most).";
-  else if (takenNames.some((n) => n.trim().toLowerCase() === name.toLowerCase()))
+  else if ((savedName === undefined || !same(savedName)) && takenNames.some(same))
     e.name = "You already have an agent with that name. Try another.";
   const job = f.job.trim();
   if (!job) e.job = "Say in one sentence what it is for. polvo starts its instructions from this.";

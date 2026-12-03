@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.2.2 (2026-12-03)
+
+Skills on Claude Code can read the files they bundle again.
+
+Upgrading from 0.2.1: `sudo polvo upgrade` finds this release by itself. There are no new settings or environment variables.
+
+### Fixes
+
+- **Skills on Claude Code can read their own files.** A run on Claude Code was refused when it
+  read the files a skill bundles (`references/` and the like), because the skills sat in the run
+  folder, which is closed to reads. A run's skills now live in the space's harness state folder,
+  readable and never writable by the run, and are removed when the run ends; the run folder (its
+  settings, polvo's tool token) stays closed as before. Every bundled skill with reference files,
+  the Work loop among them, needed this.
+- **The Work loop no longer misreads a fine-grained token as no access.** It checks access by
+  asking for the board itself (`gh project view`), never from `gh api user/orgs` or an
+  unscoped `gh repo list`, which come back empty for such a token even when the board is
+  readable. Update the Run the work loop skill from the Market to get it.
+- **The Work loop stays quiet while your main agent can't lead.** With Can lead off, the agent has
+  no tools to start work, yet every idle hour woke it to say so. Its work status step now has
+  `requireLead: true`: while the agent it wakes can't lead, the hour ends there, with no message
+  and no push. The routine's page says "<agent> can't lead yet" above the goals, with a button to
+  that agent's settings, and so does the toast when you switch the routine on. Update the Work
+  loop and the Run the work loop skill from the Market to get it; an older copy keeps working as
+  before.
+- **The Work loop's page says when the agent it asks is gone.** With the lead check on, a Work
+  loop whose agent was deleted, or that still names the Market's key for it (`core/lead`), ended
+  every hour quietly while its page showed nothing. The page now says "The agent this routine asks
+  is gone", with a button that opens the routine's editor on the step that asks it, and its chat
+  row says runs post nothing until you choose one.
+- **Editing an agent saves even when another agent has its name.** The editor refused every
+  change to an agent ("You already have an agent with that name") when a second agent shared its
+  name, even with the name untouched. Keeping an agent's own name is never refused now; renaming
+  it onto another agent's name still is.
+- **The Market no longer adds a second agent with a name you have.** A routine that brings the
+  main agent (Work loop, Morning brief and the rest) added a second "Ori" beside your own when
+  your main agent was not the Market's copy. A bundled agent whose name is taken now gets the
+  next free one ("Ori 2"), shown in what the install added.
+- **The Market's main agent installs with Can lead on**, which the Work loop needs. Only a new
+  install: updating an installed copy leaves your Can lead setting as it is.
+
 ## 0.2.1 (2026-12-03)
 
 The work loop runs on your goals: it waits until you set them with your main agent, builds what fits them first, and stays quiet when there is nothing to do.
