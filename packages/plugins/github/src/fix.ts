@@ -600,8 +600,22 @@ async function finish(
     const e = err as { code?: string; detail?: { reason?: string } };
     if (e.detail?.reason === "head_moved")
       return settle("skipped", "stale_head", "The pull request moved on while the fix ran; the fix was thrown away.");
-    if (e.code === "refused") return settle("escalated", "fix_refused", shortError(err));
-    return settle("failed", "push_failed", shortError(err));
+    // A landing push can error after the remote took the commit (a lost response, a timeout, a failed
+    // read-back). The branch says which it was: when its head is the fix commit, the fix landed.
+    const reached =
+      land.kind === "land" && committed.sha
+        ? await withApi(s, (api) => api.pull(review.fullName, review.prNumber)).then(
+            (p) => (p.state === "open" && p.head.sha.toLowerCase() === committed.sha!.toLowerCase() ? committed.sha : null),
+            () => null,
+          )
+        : null;
+    if (reached) {
+      ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber, sha: reached }, "github: the landing push errored after the remote accepted it");
+      published = { prUrl: null, prNumber: null, pushedSha: reached };
+    } else {
+      if (e.code === "refused") return settle("escalated", "fix_refused", shortError(err));
+      return settle("failed", "push_failed", shortError(err));
+    }
   }
   if (!published) return stopWithoutPr("fix_refused", NOT_LANDED_SAME_REPO);
   if (land.kind === "land") {

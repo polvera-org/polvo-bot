@@ -70,6 +70,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
    */
   async function setup(o: { own?: boolean; recorded?: boolean; ref?: string; fork?: boolean; rubric?: "standard" | "autonomous"; findings?: string } = {}): Promise<GhRun> {
     w = await world(db);
+    errorAfterPush = null;
     const ref = o.ref ?? OWN;
     w.gh.pull(REPO, {
       number: 1,
@@ -109,6 +110,9 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     return (await finishReview(w.scope, w.fakes.services, started.row.id, o.rubric ?? "standard")).row;
   }
 
+  /** Set: the landing push is accepted by the remote and then throws this. */
+  let errorAfterPush: { error: Error; sha: string } | null = null;
+
   /** The engine's publishFix in small: a moved head is refused; the push goes through `receive`. */
   function wirePublish() {
     const ws = w.workspaces;
@@ -121,9 +125,10 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
         throw Object.assign(new Error("The pull request moved after the fix was made."), { code: "refused", detail: { reason: "head_moved" } });
       const out = await record(space, q);
       const message = ws.commits.filter((c) => c.sessionId === q.sessionId).at(-1)!.message;
-      const commit = { sha: out.pushedSha, message, parents: [q.expectHeadSha], authorId: BOT.id, committerId: BOT.id };
+      const commit = { sha: errorAfterPush?.sha ?? out.pushedSha, message, parents: [q.expectHeadSha], authorId: BOT.id, committerId: BOT.id };
       if (q.mode === "land") {
         w.gh.receive(REPO, q.base, commit);
+        if (errorAfterPush) throw errorAfterPush.error;
         return { prUrl: null, prNumber: null, pushedSha: out.pushedSha };
       }
       w.gh.receive(REPO, branch, commit);
@@ -394,6 +399,25 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
   /** The comments on PR #1 that carry a stopped-fix marker. */
   const stoppedComments = () =>
     (w.gh.state.repos[REPO]!.comments[1] ?? []).filter((k) => /<!-- polvo:stopped run=/.test(k.body ?? ""));
+
+  it("a landed fix whose push errors afterwards is still landed: no stop comment, no needs-human, Ready to merge after the clean re-review", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    // The commit the Fixer made is the one the remote takes; the push then fails on the way back.
+    w.workspaces.commitNext({ sha: sha("c"), files: 1 });
+    errorAfterPush = {
+      sha: sha("c"),
+      error: Object.assign(new Error("The push response was lost."), { code: "refused", detail: { reason: "network" } }),
+    };
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(prHead()).not.toBe(sha("a"));
+    expect(await ledger(fixId(out))).toMatchObject({ state: "fixed", delivered: "landed" });
+    expect(await review(prHead(), { rubric: "autonomous" }, v2([]))).toMatchObject({ state: "posted", headSha: prHead() });
+    expect(stoppedComments()).toHaveLength(0);
+    expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
+    expect((w.gh.state.repos[REPO]!.comments[1] ?? []).filter((k) => /<!-- polvo:ready run=/.test(k.body ?? ""))).toHaveLength(1);
+  });
 
   it("same_repo still needs green checks, and opens no side PR without them: one comment says why (github-loop §2.6)", async () => {
     const cases: [string, Record<string, unknown>, Parameters<typeof checks>[0] | null, string, string][] = [
