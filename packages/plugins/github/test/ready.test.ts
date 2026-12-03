@@ -122,6 +122,27 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     expect(body.trimEnd().split("\n").at(-1)).toMatch(/^<!-- polvo:ready run=/);
   });
 
+  it("removes the needs-human label when it says ready", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.repos[REPO]!.labels[1] = ["bug", "needs-human"];
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()).toHaveLength(1);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["bug"]);
+  });
+
+  it("says ready on a pull request without the label, with no error and no extra comment", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()).toHaveLength(1);
+  });
+
+  it("keeps the needs-human label when CI is red", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "failure" }]);
+    w.gh.state.repos[REPO]!.labels[1] = ["needs-human"];
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
+  });
+
   // github-loop §4.1: red in Polvo's sandbox while CI is green there is the sandbox's failure.
   it("a check that fails only in the sandbox, with CI green, does not hold it back and is named so", async () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
