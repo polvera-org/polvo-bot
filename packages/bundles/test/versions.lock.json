@@ -28,8 +28,8 @@
     "hash": "5cada052ec938064a056129ac22dd7563a8ff8af7925c17d61cd5ae70735d4a5"
   },
   "core/hourly-work-loop": {
-    "version": 3,
-    "hash": "2ce8e0e891485a1d1cf9f18e04a9802762dc805f94a225c0cb8430fc6c712249"
+    "version": 4,
+    "hash": "eb00d8abb3bc9d46576de2a2b6ea60b67edb73f406abb31088baa003cc5de4ee"
   },
   "core/house-voice": {
     "version": 3,
@@ -116,8 +116,8 @@
     "hash": "5164d54a471c246354d3508bbf55f834b4e7a6aef07998001585a96c167b5db2"
   },
   "core/work-loop": {
-    "version": 7,
-    "hash": "166f89e5e29dc05dd1d2abf5070c4ea82df0881e8a17cefdbe6f8edbe647e607"
+    "version": 8,
+    "hash": "69bf3a45a3ef18a5668f159a01fd8be673888902075323444891cb8c0d9c03c1"
   },
   "core/wren": {
     "version": 6,

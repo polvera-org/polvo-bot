@@ -2352,7 +2352,7 @@ export const fullEditorCatalog: EditorCatalog = {
       name: "work_status",
       title: "Work status",
       description:
-        "Says whether to start a new batch of work now: go is true when nothing runs or waits for a slot and no child is working, it is inside the active hours, today's child cap is not reached and less than the cap waits on the owner. why says the first reason in one sentence. goals says whether work-loop.md in shared memory holds goals (set, missing, empty, placeholder, unreadable); with requireGoals true, go is false until it is set. Counts are space-wide; your own run is not counted. Reads only.",
+        "Says whether to start a new batch of work now: go is true when nothing runs or waits for a slot and no child is working, it is inside the active hours, today's child cap is not reached and less than the cap waits on the owner. why says the first reason in one sentence. goals says whether work-loop.md in shared memory holds goals (set, missing, empty, placeholder, unreadable); with requireGoals true, go is false until it is set. With requireLead true, go is false while the agent to wake cannot lead (lead says which). Counts are space-wide; your own run is not counted. Reads only.",
       effect: "read",
       pluginId: "core",
       needsApproval: false,
@@ -2396,6 +2396,12 @@ export const fullEditorCatalog: EditorCatalog = {
             default: false,
             description:
               "When true, go is false until work-loop.md in shared memory holds goals. Default false.",
+            type: "boolean",
+          },
+          requireLead: {
+            default: false,
+            description:
+              "When true, go is false while the agent to wake cannot lead (Can lead is off, or it is gone): the agent of the routine's prompt step, or you. Default false.",
             type: "boolean",
           },
         },
@@ -2448,6 +2454,10 @@ export const fullEditorCatalog: EditorCatalog = {
           goalCount: {
             type: "number",
           },
+          lead: {
+            type: "string",
+            enum: ["unchecked", "can_lead", "cannot_lead", "missing"],
+          },
         },
         required: [
           "go",
@@ -2464,6 +2474,7 @@ export const fullEditorCatalog: EditorCatalog = {
           "awaitingOwner",
           "goals",
           "goalCount",
+          "lead",
         ],
         additionalProperties: false,
       },
@@ -2523,6 +2534,10 @@ export const fullEditorCatalog: EditorCatalog = {
         {
           path: "goalCount",
           type: "number",
+        },
+        {
+          path: "lead",
+          type: "string",
         },
       ],
     },

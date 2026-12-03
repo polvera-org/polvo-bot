@@ -18,6 +18,13 @@ Upgrading from 0.2.1: `sudo polvo upgrade` finds this release by itself. There a
   asking for the board itself (`gh project view`), never from `gh api user/orgs` or an
   unscoped `gh repo list`, which come back empty for such a token even when the board is
   readable. Update the Run the work loop skill from the Market to get it.
+- **The Work loop stays quiet while your main agent can't lead.** With Can lead off, the agent has
+  no tools to start work, yet every idle hour woke it to say so. Its work status step now has
+  `requireLead: true`: while the agent it wakes can't lead, the hour ends there, with no message
+  and no push. The routine's page says "<agent> can't lead yet" above the goals, with a button to
+  that agent's settings, and so does the toast when you switch the routine on. Update the Work
+  loop and the Run the work loop skill from the Market to get it; an older copy keeps working as
+  before.
 
 ## 0.2.1 (2026-12-03)
 
