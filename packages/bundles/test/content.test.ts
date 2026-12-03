@@ -587,10 +587,11 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   const skill = bundle.skills.find((s) => s.key === "core/work-loop")!;
   const file = (path: string) => skill.files?.find((f) => f.path === path)?.content ?? "";
   // The work_status contract (engine `work-status.ts`): the only fields a graph may pass or read.
-  const STATUS_INPUT = ["dailyChildCap", "awaitingOwnerCap", "fromHour", "toHour", "requireGoals"];
+  const STATUS_INPUT = ["dailyChildCap", "awaitingOwnerCap", "fromHour", "toHour", "requireGoals", "requireLead"];
   const STATUS_OUTPUT = [
     "go", "why", "localDate", "localHour", "idle", "runsActive", "runsQueued", "childrenWorking",
     "childrenStuck", "childrenStartedToday", "childrenLeftToday", "awaitingOwner", "goals", "goalCount",
+    "lead",
   ];
 
   it("ships both routines, each with the main agent, the skill and the GitHub plugin", () => {
@@ -623,7 +624,7 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     const g = auto("core/hourly-work-loop").graph;
     expect(node("core/hourly-work-loop", "core.schedule").config.at).toBe("every 1h");
     expect(node("core/hourly-work-loop", "core.call_tool").config.input).toEqual({
-      dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, requireGoals: true,
+      dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, requireGoals: true, requireLead: true,
     });
     const gate = node("core/hourly-work-loop", "core.branch");
     expect(gate.config).toEqual({ left: "{{nodes.status.output.go}}", op: "eq", right: "true" });
@@ -642,8 +643,16 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   it("the loop wakes no one while there are no goals, and its listing says so", () => {
     expect(node("core/hourly-work-loop", "core.call_tool").config.input).toMatchObject({ requireGoals: true });
     const whenOn = catalog.listing("core/hourly-work-loop")!.whenOn;
-    expect(whenOn).toMatch(/until you set them with your main agent, it checks quietly each hour and wakes no one/);
+    expect(whenOn).toMatch(/until your main agent can lead and you set goals with it, it checks quietly each hour and wakes no one/);
     expect(whenOn).not.toMatch(/work-loop\.md note in shared memory naming the board/);
+  });
+
+  it("the loop wakes no one while the main agent can't lead, and the skill says so once", () => {
+    expect(node("core/hourly-work-loop", "core.call_tool").config.input).toMatchObject({ requireLead: true });
+    expect(String(node("core/hourly-work-loop", "core.prompt_agent").config.prompt)).toContain(
+      "requireGoals true, requireLead true;",
+    );
+    expect(skill.body).toMatch(/No `work_status`, `children` or `spawn` among your tools: Can lead is off for you\. Say so once/);
   });
 
   it("the brief runs daily at 08:00, whatever work is in flight, and starts nothing", () => {
