@@ -322,12 +322,13 @@ describe("github settings: what Advanced hides is never out of sight", () => {
 
   it("the visible words agree with where fixes land and what gates them", () => {
     expect(fixModeText(all)).toMatch(/On pull requests polvo opened/);
-    expect(fixModeText(all)).toMatch(/GitHub CI on the pull request decides/);
-    expect(fixModeText(all)).not.toMatch(/runs your checks before/);
+    expect(fixModeText(all)).toMatch(/judged by GitHub CI/);
+    expect(fixModeText(all)).not.toMatch(/sandbox/);
     const yolo = fixModeText({ ...all, landFixes: "same_repo", checksMode: "sandbox" });
     expect(yolo).toMatch(/any pull request in this repository, yours too/);
     expect(yolo).not.toMatch(/On pull requests polvo opened/);
-    expect(yolo).toMatch(/runs your checks in its sandbox before/);
+    expect(yolo).toMatch(/passes your checks in polvo's sandbox/);
+    expect(yolo).not.toMatch(/GitHub CI/);
     expect(fixModeText({ ...all, fixMode: "small" })).toMatch(/^Opens a small pull request/);
   });
 

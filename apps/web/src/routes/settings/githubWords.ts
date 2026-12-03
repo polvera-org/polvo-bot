@@ -227,8 +227,8 @@ export const FIX_MODE_TEXT: Record<Exclude<GithubFixMode, "all">, string> = {
 };
 
 const ALL_GATES: Record<GithubChecksMode, string> = {
-  ci: "GitHub CI on the pull request decides whether a fix holds; if CI fails, polvo fixes that next.",
-  sandbox: "polvo runs your checks in its sandbox before a fix goes onto a branch.",
+  ci: "Each fix is judged by GitHub CI, and polvo fixes what CI fails.",
+  sandbox: "Each fix passes your checks in polvo's sandbox before it lands.",
 };
 
 /**
