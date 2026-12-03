@@ -12,6 +12,7 @@ import {
 } from "@polvo/shared";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { githubRepoSettingsDefaults } from "@polvo/shared";
 import { describe, expect, it } from "vitest";
 
 import type { MockServer } from "../src/mock";
@@ -27,7 +28,10 @@ import {
   checkLimit,
   filterRepos,
   findingsText,
+  fixModeText,
   fixModesBlocked,
+  repoAdvancedChanged,
+  SAME_REPO_LINE,
   LOOP_WAITS,
   loopWaits,
   parseChecks,
@@ -297,6 +301,49 @@ describe("github settings: the mock speaks the contract", () => {
   it("asks for the plugin to be switched on first", async () => {
     const { server } = renderApp("/", polvera);
     expect((await api(server, "/overview", {}, SPACE.cobu)).status).toBe(409);
+  });
+});
+
+describe("github settings: what Advanced hides is never out of sight", () => {
+  const all = { ...githubRepoSettingsDefaults, autoReview: true, fixMode: "all" as const, checks: ["pnpm test"] };
+
+  it("counts where fixes land, what gates them and the daily limits, against their defaults", () => {
+    expect(repoAdvancedChanged(all)).toBe(0);
+    // Stored `never` and `own_prs` land the same: neither is a change.
+    expect(repoAdvancedChanged({ ...all, landFixes: "own_prs" })).toBe(0);
+    expect(repoAdvancedChanged({ ...all, landFixes: "same_repo" })).toBe(1);
+    expect(repoAdvancedChanged({ ...all, landFixes: "same_repo", checksMode: "sandbox" })).toBe(2);
+    expect(repoAdvancedChanged({ ...all, reviewsPerDay: all.reviewsPerDay + 1 })).toBe(1);
+    // Landing and gating apply to Everything it can only.
+    expect(
+      repoAdvancedChanged({ ...all, fixMode: "small", landFixes: "same_repo", checksMode: "sandbox" }),
+    ).toBe(0);
+  });
+
+  it("the visible words agree with where fixes land and what gates them", () => {
+    expect(fixModeText(all)).toMatch(/On pull requests polvo opened/);
+    expect(fixModeText(all)).toMatch(/GitHub CI on the pull request decides/);
+    expect(fixModeText(all)).not.toMatch(/runs your checks before/);
+    const yolo = fixModeText({ ...all, landFixes: "same_repo", checksMode: "sandbox" });
+    expect(yolo).toMatch(/any pull request in this repository, yours too/);
+    expect(yolo).not.toMatch(/On pull requests polvo opened/);
+    expect(yolo).toMatch(/runs your checks in its sandbox before/);
+    expect(fixModeText({ ...all, fixMode: "small" })).toMatch(/^Opens a small pull request/);
+  });
+
+  it("with fixes committed onto any PR's branch, says so while Advanced is closed", async () => {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    const patch = (body: unknown) => post(server, `/repos/${BOT}`, body, "PATCH");
+    expect((await patch({ fixMode: "all", checks: ["pnpm test"] })).status).toBe(200);
+    expect((await patch({ landFixes: "same_repo", checksMode: "sandbox" })).status).toBe(200);
+    mountApp("/settings/github");
+    const bot = await repoGroup(BOT);
+    expect(await within(bot).findByText(SAME_REPO_LINE)).toBeInTheDocument();
+    // Closed: the setting itself is not on the page, the line and the count are.
+    expect(within(bot).queryByRole("combobox", { name: new RegExp(`^Fixes go onto for ${BOT}`) })).toBeNull();
+    expect(within(bot).getByRole("button", { name: "Advanced · 2 changed" })).toBeInTheDocument();
+    expect(within(bot).queryByText(/On pull requests polvo opened/)).toBeNull();
   });
 });
 

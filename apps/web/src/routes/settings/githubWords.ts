@@ -4,10 +4,12 @@ import {
   GITHUB_MAX_CAPS,
   githubCheckCommand,
   githubLogin,
+  githubRepoSettingsDefaults,
   type GithubChecksMode,
   type GithubConnectionDto,
   type GithubFixMode,
   type GithubRepoDto,
+  type GithubRepoSettings,
   type GithubRepoUsage,
   type GithubRunDto,
 } from "@polvo/shared";
@@ -217,13 +219,60 @@ export const CHECKS_MODE_TEXT: Record<GithubChecksMode, string> = {
   sandbox: "polvo runs your checks in its own sandbox, with no network and no secrets, before a fix goes onto the branch.",
 };
 
-/** What each fix mode does, in a sentence or three. */
-export const FIX_MODE_TEXT: Record<GithubFixMode, string> = {
+/** What each fix mode does, in a sentence or three. Everything it can: see `fixModeText`. */
+export const FIX_MODE_TEXT: Record<Exclude<GithubFixMode, "all">, string> = {
   off: "Reviews only. What needs a person comes to you.",
   small:
     "Opens a small pull request with fixes for the small things, and asks you about the rest. Pull requests from forks get a review only.",
-  all: "Fixes every problem the review finds, with tests, and runs your checks before a fix goes out. It asks you only about architecture and product, in a thread on the pull request: answer there and resolve the thread, and the work goes on. On pull requests polvo opened, a fix that passes its checks goes straight onto the branch. Pull requests from forks get a review only.",
 };
+
+const ALL_GATES: Record<GithubChecksMode, string> = {
+  ci: "GitHub CI on the pull request decides whether a fix holds; if CI fails, polvo fixes that next.",
+  sandbox: "polvo runs your checks in its sandbox before a fix goes onto a branch.",
+};
+
+/**
+ * What the fix mode does, in words that agree with the settings under Advanced: what gates a fix
+ * (`checksMode`) and where it lands (`landFixes`), so the visible hint never says otherwise.
+ */
+export function fixModeText(
+  s: Pick<GithubRepoSettings, "fixMode" | "landFixes" | "checksMode">,
+): string {
+  if (s.fixMode !== "all") return FIX_MODE_TEXT[s.fixMode];
+  const lands =
+    s.landFixes === "same_repo"
+      ? "A fix goes straight onto the branch of any pull request in this repository, yours too."
+      : "On pull requests polvo opened, a fix goes straight onto the branch; elsewhere it opens a small pull request.";
+  return `Fixes every problem the review finds, with tests. It asks you only about architecture and product, in a thread on the pull request: answer there and resolve the thread, and the work goes on. ${ALL_GATES[s.checksMode]} ${lands} Pull requests from forks get a review only.`;
+}
+
+/** Said on a repo's row, outside Advanced, while fixes are committed onto anyone's PR branch. */
+export const SAME_REPO_LINE = "Commits fixes onto any pull request's branch, yours too";
+
+/** Whether fixes land on any PR's branch: only Everything it can lands (`paramsOf`). */
+export const landsOnAnyPr = (s: Pick<GithubRepoSettings, "fixMode" | "landFixes">) =>
+  s.fixMode === "all" && s.landFixes === "same_repo";
+
+/**
+ * How many settings under a repo's Advanced differ from their default (`githubRepoSettingsDefaults`):
+ * where fixes land and what gates them (Everything it can only), and the two daily limits. Stored
+ * `never` and `own_prs` land the same, so only `same_repo` counts. The checks and who may answer
+ * have no default worth counting: Everything it can needs a check.
+ */
+export function repoAdvancedChanged(
+  s: Pick<
+    GithubRepoSettings,
+    "fixMode" | "landFixes" | "checksMode" | "reviewsPerDay" | "fixesPerDay"
+  >,
+): number {
+  const d = githubRepoSettingsDefaults;
+  return [
+    landsOnAnyPr(s),
+    s.fixMode === "all" && s.checksMode !== d.checksMode,
+    s.reviewsPerDay !== d.reviewsPerDay,
+    s.fixesPerDay !== d.fixesPerDay,
+  ].filter(Boolean).length;
+}
 
 /** Why `Everything it can` cannot be chosen yet, past what stops any fix. */
 export const NEEDS_CHECKS =

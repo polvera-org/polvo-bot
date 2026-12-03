@@ -21,7 +21,7 @@ section is a real URL, and each page stays short enough for a phone.
 | `/settings/workspaces` ("Folders": the word "workspace" is never shown) | one sentence on what a folder is, then the list | Add a folder | per folder, one "Advanced · N changed": target branch, check command, "Open pull requests without asking" (switching it on asks first; while on, the folder's row says so outside the disclosure) |
 | `/settings/credentials` ("Keys & logins") | a reassurance line, then keys by what they are for; the optional extras (OpenRouter, web search) as one group with three numbered steps each | Add a key | a known kind opened from its row shows only the secret; its name, who may use it and where it may be sent sit under Advanced |
 | `/settings/budgets` ("Spending"; the address and the search word "budget" stay) | what was spent this month, as one calm bar, then the space's monthly limit as presets ($25, $50, $100, Other…) | a preset saves at once; Other… opens a sheet | the per-job and per-agent limits, under "Advanced · N changed" |
-| `/settings/github` (row under "Connections" while the plugin is on) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | per repo, one Advanced: where fixes land, checks, who may answer, daily limits; "Demo states" on the mock only |
+| `/settings/github` (row under "Connections" while the plugin is on) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | per repo, one "Advanced · N changed": where fixes land, checks, who may answer, daily limits (counted against their defaults); while fixes land on any pull request's branch, the repo's row says so outside it; "Demo states" on the mock only |
 | `/settings/notifications` | this device: on, off, blocked, or "Add Polvo to your Home Screen first" on an iPhone in Safari | Turn on notifications (the permission prompt opens only from this click) | the per-kind switches and the device list sit below; "Send a test" at the end of the list |
 | `/settings/advanced` ("Advanced") | a menu of what most people never change: Helpers and merging (`/settings/leads`), Network and safety checks (`/settings/security`), Spaces (`/settings/spaces`) | none (it is a menu) | "Delete this space" last, in flame (the same dialog as before); Helpers and merging says "N changed" |
 | `/settings/about` | the version, where polvo runs and what that means for safety | none | the no-isolation warning stays here in flame, one tap from the home |
@@ -30,7 +30,8 @@ section is a real URL, and each page stays short enough for a phone.
 "Advanced · N changed" (or "nothing changed"), closed by default. It counts only settings with a
 known default that differ from it, never secrets. Inside, a changed field carries a "Changed"
 badge. A risky setting (approvals on "Approve automatically", pull requests opened without asking,
-no isolation) is never only inside one: it is named in words on the page too. Plugin settings pages
+fixes committed onto any pull request's branch on GitHub, no isolation) is never only inside one:
+it is named in words on the page too. Plugin settings pages
 (`SchemaForm`) do the same for the fields their plugin marks `advanced`.
 
 ## Direction A

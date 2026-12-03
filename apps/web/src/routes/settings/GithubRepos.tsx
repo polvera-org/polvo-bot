@@ -3,6 +3,7 @@ import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGl
 import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import type { GithubLimitsDto, GithubRepoPatch } from "@polvo/shared";
 import {
   AgentAvatar,
@@ -34,9 +35,12 @@ import { AdvancedDisclosure } from "../../components/Disclosure";
 import { QueryView } from "../../components/QueryView";
 import { ChecksMode, FixMode, FixSettings, ForRepo, LandFixes } from "./GithubFixSettings";
 import {
+  SAME_REPO_LINE,
   SEARCH_FROM,
   checkLimit,
   fixModesBlocked,
+  landsOnAnyPr,
+  repoAdvancedChanged,
   showsFixSettings,
   filterRepos,
   lastActivity,
@@ -187,6 +191,12 @@ function RepoRow({
               {usage.text}
             </span>
           ) : null}
+          {!custom && landsOnAnyPr(s) ? (
+            // Set under Advanced, but never on and out of sight: it commits onto the owner's PRs.
+            <span className="set-row__line set-row__line--risk">
+              <Icon icon={WarningIcon} size={14} /> {SAME_REPO_LINE}
+            </span>
+          ) : null}
         </div>
         {on ? (
           <div className="set-row__end">
@@ -245,10 +255,11 @@ function RepoRow({
               </div>
             ) : null}
             {s.fixMode === "all" || s.autoReview ? (
-              // One per repo: where fixes land, the checks, who may answer, the daily limits. Never
+              // One per repo: where fixes land, the checks, who may answer, the daily limits, with
+              // what differs from the defaults counted (`repoAdvancedChanged`). Never
               // re-keyed: the forms inside keep what the owner typed when the server refuses it
               // (which only follows a Save from inside, so it is open already).
-              <AdvancedDisclosure>
+              <AdvancedDisclosure changed={repoAdvancedChanged(s)}>
                 <div className="gh-repo__advanced">
                   {s.fixMode === "all" ? (
                     <>
