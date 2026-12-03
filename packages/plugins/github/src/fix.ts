@@ -606,7 +606,10 @@ async function finish(
       land.kind === "land" && committed.sha
         ? await withApi(s, (api) => api.pull(review.fullName, review.prNumber)).then(
             (p) => (p.state === "open" && p.head.sha.toLowerCase() === committed.sha!.toLowerCase() ? committed.sha : null),
-            () => null,
+            (readErr: unknown) => {
+              ctx.log.warn({ err: readErr, repo: review.fullName, pr: review.prNumber }, "github: the pull request could not be read after the landing push errored");
+              return null;
+            },
           )
         : null;
     if (reached) {
