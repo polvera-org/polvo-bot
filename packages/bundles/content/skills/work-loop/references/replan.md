@@ -15,7 +15,7 @@ In this order. Skip none, even for one goal changed in passing.
 
 1. **Propose.** Read the board (`references/board.md`) and the open milestones (Check a goal there). Propose the next goals, most important first, each with one line on why and a done-when GitHub can answer, in the settings' format (`references/settings-template.md`). Draw them from what is on the board and in the milestones, not from nothing.
 2. **Agree.** The owner changes, drops or adds goals. The list is agreed when they say so.
-3. **Re-rank the board.** Propose the Priority changes and which Backlog issues should become Ready, so the board serves the agreed goals. A Backlog issue becomes Ready only when it passes the readiness check (SKILL.md, section 4); one that does not goes on the spec list instead. Issues whose author is not trusted stay where they are. Apply only what the owner agrees to, and only after they agree. They may agree to no change.
+3. **Re-rank the board.** Propose the Priority changes and which Backlog issues should become Ready, so the board serves the agreed goals. A Backlog issue becomes Ready only when it passes the readiness check (SKILL.md, section 4); one that does not is left for a spec child (SKILL.md, section 5). Issues whose author is not trusted stay where they are, Priority included. Apply only what the owner agrees to, and only after they agree. They may agree to no change.
 4. **Write.** Only now replace the goals in `work-loop.md` with the agreed list, done-whens included, and leave the rest of the note as it is. Write a line in today's ledger: re-planned, with the new goals.
 
 ## Never

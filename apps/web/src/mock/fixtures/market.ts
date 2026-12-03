@@ -733,7 +733,7 @@ export const CORE_SOURCE: CoreSource[] = [
     summary:
       "Every hour your main agent starts the next issues on your GitHub board, when nothing else is running.",
     pitch:
-      "Your main agent keeps the GitHub board moving: when the space is idle it starts the next few Ready issues as parallel work and readies two more a day.",
+      "Your main agent keeps the GitHub board moving: when the space is idle it starts the next few Ready issues as parallel work and readies three a day.",
     tags: ["routine", "github"],
     needsPlugins: ["github"],
     whenOn:

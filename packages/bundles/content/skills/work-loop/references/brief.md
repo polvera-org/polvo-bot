@@ -14,7 +14,7 @@ The Morning brief routine wakes you in your own chat with the owner. You read an
 ## Goal check
 
 - For each goal whose done-when is met: "Goal N looks done", and why, in a few words ("#152 is closed").
-- No Ready or Backlog issue fits any goal: say so.
+- No Ready or Backlog issue fits any goal: say so, unless every goal looks done (the re-plan question covers it).
 - Every goal looks done: the brief opens with its one question, the invitation to re-plan ("Every goal looks done. Shall we re-plan the next ones?"), and one line saying the loop builds by Priority alone meanwhile. Each brief opens with it until the goals are re-planned (`references/replan.md`).
 
 You only report. The goals change only when the owner re-plans with you, never in the brief.

@@ -676,8 +676,9 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(file("references/brief.md")).toMatch(/at most three a day/);
     expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/readies 3 Backlog issues a day/);
     expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/the 3 issues readied/);
+    expect(catalog.listing("core/hourly-work-loop")!.pitch).toMatch(/readies three a day\./);
     expect(skill.body).toMatch(/ready up to three issues a day/);
-    const texts = [skill.body, ...(skill.files ?? []).map((f) => f.content), ...WORK_LOOP_ROUTINES.map((k) => catalog.listing(k)!.whenOn)];
+    const texts = [skill.body, ...(skill.files ?? []).map((f) => f.content), ...WORK_LOOP_ROUTINES.flatMap((k) => [catalog.listing(k)!.whenOn, catalog.listing(k)!.pitch])];
     for (const t of texts) expect(t).not.toMatch(/two specs|specs per day 2|readies (2|two)\b|ready two|the (2|two) issues readied/i);
   });
 
