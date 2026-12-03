@@ -47,4 +47,20 @@ describe("ConfirmDialog", () => {
     expect(confirm).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
   });
+
+  it("a long confirm label sits in a truncating span and keeps its whole accessible name", () => {
+    const name = "Delete Review new PRs · polvera-org/polvo-bot";
+    render(
+      <ConfirmDialog
+        open
+        onClose={() => undefined}
+        onConfirm={() => undefined}
+        title="Delete Review new PRs · polvera-org/polvo-bot?"
+        confirmLabel={name}
+      />,
+    );
+    const confirm = screen.getByRole("button", { name });
+    expect(confirm).toHaveClass("polvo-confirm__action");
+    expect(confirm.querySelector(".polvo-confirm__label")).toHaveTextContent(name);
+  });
 });

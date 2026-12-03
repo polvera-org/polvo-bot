@@ -70,8 +70,11 @@ export function ConfirmDialog({
             tone="solid"
             loading={loading}
             onClick={onConfirm}
+            className="polvo-confirm__action"
           >
-            {confirmLabel}
+            {/* A label carrying a long name ("Delete ‹name>") ends in "…" instead of
+                pushing the button past the dialog; the title still shows it whole. */}
+            <span className="polvo-confirm__label">{confirmLabel}</span>
           </Button>
         </>
       }
