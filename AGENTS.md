@@ -30,21 +30,33 @@ for background; do not treat them as current instructions, and do not edit them.
   open the page, use it, and look at it in light and dark. A person still has the final look:
   hand over the URL and say what you checked and what you did not. Never describe something as
   checked by a person unless a person looked at it.
-- Tests and builds that run without a browser are expected: `pnpm --filter <pkg> test`,
-  `pnpm --filter <pkg> build`, `pnpm --filter <pkg> typecheck`. Before each commit run
-  `pnpm check:changed`: the build, lint, typecheck and tests CI would run for what your branch
-  changed since `origin/dev` (committed or not), and it says what it skipped and why (`--base <ref>`
-  for another base). Without `TEST_DATABASE_URL` the database suites skip there unless you set
-  `POLVO_TEST_DB=sqlite`, which runs them on SQLite with no server; CI runs them on both backends.
-  The full check, before you hand a branch over or when unsure:
-  `pnpm turbo run build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+- Checks are batched: compute is the bottleneck, so run them once per phase, not once per edit.
+  - **While you implement**, run only the narrowest test for what you are changing, as the
+    red/green loop: one test file, or that package's tests (`pnpm --filter <pkg> test`). Do not
+    run the repo-wide typecheck, lint, the whole test suite or a step check after each slice, fix,
+    commit or merge.
+  - **At the end of the implementation**, when every slice is on one integrated branch, run one
+    check: build, lint, typecheck and the tests for what changed. `pnpm check:changed` runs what
+    CI would for what your branch changed since `origin/dev` (committed or not), and says what it
+    skipped and why (`--base <ref>` for another base). Without `TEST_DATABASE_URL` the database
+    suites skip there unless you set `POLVO_TEST_DB=sqlite`, which runs them on SQLite with no
+    server; CI runs them on both backends.
+  - **Then fix in a batch**: collect every failure, group them by area, fix them all (in parallel
+    where the areas do not overlap), and run the check once more. Review findings go the same
+    way: fix all of them, then one rerun.
+  - **A reviewer** takes that last run as the test evidence, read from the run's own output, not
+    from the builder's summary, and confirms it ran on the commit under review. It runs the checks
+    again only on a mismatch, when it suspects a weakened gate, or to prove a specific finding.
+  - **A release** still gets one full check on the merged branch: `pnpm turbo run build`,
+    `pnpm lint`, `pnpm typecheck`, `pnpm test`.
 - The whole check in one go is `pnpm checks` (`scripts/checks.mjs`), on Linux with Docker. Where
-  you have a check host, run it there, not on a laptop: `node scripts/checks-remote.mjs --scope
-  step --ref HEAD --base origin/<branch>` for each step of a flow (build, lint, typecheck, and the
-  changed packages' tests on SQLite only: not a full pass), then `--scope full` once on the merged
-  branch, and `node scripts/checks-remote.mjs result <run-id> --wait` for the verdict. A host runs
-  a few checks at once (its slots). [docs/dev.md](docs/dev.md#checks-on-a-check-host) has the
-  rest. Host names and addresses live in `~/.config/polvo-checks/hosts.json` and the gitignored
+  you have a check host, run the checks there, not on a laptop: `node scripts/checks-remote.mjs
+  --scope step --ref HEAD --base origin/<branch>` for the one check at the end of the
+  implementation and its rerun (build, lint, typecheck, and the changed packages' tests on SQLite
+  only: not a full pass), `--scope full` once on the merged branch, and
+  `node scripts/checks-remote.mjs result <run-id> --wait` for the verdict. A host runs a few
+  checks at once (its slots). [docs/dev.md](docs/dev.md#checks-on-a-check-host) has the rest. Host
+  names and addresses live in `~/.config/polvo-checks/hosts.json` and the gitignored
   `docs/private/`, never in a committed file.
 - A test that reads another package's files (a path into `apps/<x>` or `packages/<x>`, or an
   `@polvo/*` import) needs that package as a dependency in its `package.json`. Where that is wrong,

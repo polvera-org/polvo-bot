@@ -207,3 +207,33 @@ describe("a long way to start a first thread", () => {
     expect(label).toMatch(/text-overflow:\s*clip/);
   });
 });
+
+/*
+ * A short or just-cleared chat is as tall as what it holds, from the top: no empty band above
+ * "Earlier messages hidden" on a phone. Only a chat with nothing in it fills the view, to centre
+ * its hello. (The kit's flush column is a grid at least the view's height; the chat's is not.)
+ */
+describe("a chat's height", () => {
+  it("is what its rows take, starting at the top", () => {
+    const body = rule(".thread-body");
+    expect(body).not.toMatch(/justify-content:\s*flex-end/);
+    expect(body).not.toMatch(/min-height:\s*100%/);
+    const column = rule(".thread-screen > .polvo-screen__body > .polvo-screen__column");
+    expect(column).toMatch(/display:\s*flex/);
+    expect(column).toMatch(/flex-direction:\s*column/);
+    expect(column).toMatch(/min-height:\s*0/);
+  });
+
+  it("fills the view only while the chat is empty, to centre its hello", () => {
+    expect(rule(".thread-body--empty")).toMatch(/min-height:\s*100%/);
+    expect(
+      rule(".thread-screen:has(.thread-body--empty) > .polvo-screen__body > .polvo-screen__column"),
+    ).toMatch(/min-height:\s*100%/);
+  });
+
+  it("keeps a scroll at its ends to itself", () => {
+    const scroller = rule(".thread-screen > .polvo-screen__body");
+    expect(scroller).toMatch(/overscroll-behavior-y:\s*contain/);
+    expect(scroller).toMatch(/overflow-anchor:\s*none/);
+  });
+});

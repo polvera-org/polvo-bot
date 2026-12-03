@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { AGENT, AUTOMATION, routineThread, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { CHAT } from "../src/mock/fixtures/orchestration";
 import { STOP_GUARD_MS } from "../src/routes/chat/Composer";
+import { recallScroll, rememberScroll } from "../src/routes/chat/scrollMemory";
 import { box, composer, idle, lastTurn, say, sendButton, stopButton, user } from "./chat-helpers";
 import { mountApp, renderApp } from "./helpers";
 
@@ -194,6 +195,70 @@ describe("a thread on the mock", () => {
     expect(marker).toHaveTextContent("Earlier messages hidden");
     await u.click(marker);
     expect(screen.getByTestId("divider")).toHaveTextContent(/You cleared this chat/);
+  });
+
+  it("a cleared chat starts again from the top, in a fresh scroll, with no old place kept", async () => {
+    const u = user();
+    renderApp(copywriter, cobu);
+    await box();
+    const threadId = threadOf(AGENT.cobuCopy);
+    expect(screen.getAllByTestId("message").length).toBeGreaterThan(0);
+    const thread = () => main().querySelector<HTMLElement>(".thread-body")!;
+    expect(thread()).not.toHaveClass("thread-body--empty");
+
+    // The owner scrolled well up: "Jump to latest" shows, and the place is kept for a switch.
+    const scroller = main().querySelector<HTMLElement>(".polvo-screen__body")!;
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 5000 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 600 });
+    scroller.scrollTop = 1000;
+    fireEvent.scroll(scroller);
+    expect(await screen.findByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+    rememberScroll(threadId, { fromBottom: 3400, lastId: "kept" });
+
+    await u.click(bar().getByRole("button", { name: "Chat options" }));
+    await u.click(await screen.findByRole("menuitem", { name: "Clear this chat…" }));
+    await u.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear this chat" }));
+    expect(await screen.findByText("Chat cleared")).toBeInTheDocument();
+
+    // The earlier messages are gone from the page, not just out of view.
+    expect(screen.queryAllByTestId("message")).toHaveLength(0);
+    // A new scroll: the old one (and whatever a phone's browser remembered of its size) is gone.
+    const fresh = main().querySelector<HTMLElement>(".polvo-screen__body")!;
+    expect(fresh).not.toBe(scroller);
+    expect(scroller.isConnected).toBe(false);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+    expect(recallScroll(threadId, "kept")).toBeNull();
+    // The marker first, at the top, then the hello under it.
+    const marker = screen.getByText("Earlier messages hidden");
+    const hello = main().querySelector(".thread-hello")!;
+    expect(marker.compareDocumentPosition(hello) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(thread()).toHaveClass("thread-body--empty");
+
+    // The first new message: the chat is as tall as what it holds again.
+    await say(u, "Fresh start");
+    await waitFor(() => expect(screen.queryAllByTestId("message").length).toBeGreaterThan(0));
+    expect(main().querySelector(".thread-hello")).toBeNull();
+    expect(thread()).not.toHaveClass("thread-body--empty");
+  });
+
+  it("a chat opened with ?prs=open shows the Changes sheet once: closed, a /clear keeps it shut", async () => {
+    const u = user();
+    const { router } = renderApp(`${copywriter}?prs=open`, cobu);
+    // Pointed at its pull requests: the sheet is open, and the address no longer says so.
+    expect(await screen.findByRole("dialog", { name: "Changes" })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).not.toContain("prs"));
+    expect(router.state.location.pathname).toBe(copywriter);
+
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Changes" })).toBeNull());
+
+    await u.click(bar().getByRole("button", { name: "Chat options" }));
+    await u.click(await screen.findByRole("menuitem", { name: "Clear this chat…" }));
+    await u.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear this chat" }));
+    expect(await screen.findByText("Chat cleared")).toBeInTheDocument();
+    // The cleared chat is a fresh frame; it must not open the sheet the owner already closed.
+    expect(await screen.findByText("Say hello to Copywriter")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Changes" })).toBeNull();
   });
 
   it("an endless thread opens at the newest page and reads earlier ones on demand", async () => {

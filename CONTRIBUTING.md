@@ -187,11 +187,13 @@ On a check host, start it through the launcher, as root (below):
 `polvo-checks --ref origin/<branch> --detach`. From a laptop, `node scripts/checks-remote.mjs`
 sends a commit to a check host and starts it there ([docs/dev.md](docs/dev.md#checks-on-a-check-host)).
 
-`--scope full` (the default) is what is described below. `--scope step` is for each step of a
-flow: the same build, lint and typecheck, but only the changed packages' tests on SQLite, and in
-`@polvo/engine`, `@polvo/api` and `@polvo/web` only the test files related to what changed since
-the merge base (`vitest --changed`). Its summary says `STEP CHECK, NOT A FULL PASS`; run
-`--scope full` once on the merged branch.
+`--scope full` (the default) is what is described below. `--scope step` is the one check at the
+end of an implementation, and its rerun after the batch of fixes: the same build, lint and
+typecheck, but only the changed packages' tests on SQLite, and in `@polvo/engine`, `@polvo/api`
+and `@polvo/web` only the test files related to what changed since the merge base
+(`vitest --changed`). Its summary says `STEP CHECK, NOT A FULL PASS`; run
+`--scope full` once on the merged branch. Neither runs after each commit or fix
+([AGENTS.md](AGENTS.md#rules) says when to check).
 
 By default it checks what changed since the merge base with `origin/dev` (committed or not),
 exactly as CI scopes it (`scripts/ci-scope.mjs`). **Only the changed packages are tested**: a

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A cleared chat starts at the top.** After `/clear` on a phone, "Earlier messages hidden" sits
+  at the top with the hello under it, with no empty band above, and the chat scrolls only as far
+  as what it holds. A short chat is as tall as its messages. A chat cleared on another device
+  opens at its end, and "Jump to latest" no longer lingers after clearing or sending.
+
 - **Every GitHub item in Review can be settled there.** Any GitHub item waiting on you, besides a
   question, has a Dismiss button that keeps it off the queue until a new run on the pull request. A
   stopped loop (a failed run such as "That agent does not exist." too), a fix that failed its

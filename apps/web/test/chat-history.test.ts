@@ -6,6 +6,7 @@ import {
   mergeOlder,
   mergeTail,
   queuedMessages,
+  scrollIds,
   type History,
 } from "../src/routes/chat/history";
 import { newRunView } from "../src/routes/chat/run";
@@ -19,6 +20,7 @@ import {
   scrollTopAfter,
   STICK_PX,
   wasPrepended,
+  wasReplaced,
 } from "../src/routes/chat/scrollLogic";
 
 const at = (minute: number, day = 1) =>
@@ -223,6 +225,24 @@ describe("the timeline", () => {
     const partial = base([message(3)], { clearedAt: at(0), prevCursor: "c" });
     expect(buildTimeline({ history: partial, live: null }).some((r) => r.kind === "hidden")).toBe(false);
   });
+
+  it("the scroll is anchored on what was said, not on the day line or the cleared marker", () => {
+    const rows = (h: History) => buildTimeline({ history: h, live: null });
+    const firstOf = (h: History) => scrollIds(rows(h))[0] ?? null;
+    // Cleared a second time on another device, the same day: the marker and the day line are the
+    // same rows as before, but what was said is all new.
+    const once = base([message(3), message(4)], { clearedAt: at(0) });
+    const twice = base([message(9)], { clearedAt: at(8) });
+    expect(rows(once)[0]!.id).toBe(rows(twice)[0]!.id);
+    expect(wasReplaced(firstOf(once), scrollIds(rows(twice)))).toBe(true);
+    // An earlier page from the same day: the day line is first both times, the rows went above.
+    const newest = base(range(5, 8), { prevCursor: "c" });
+    const more = base(range(1, 8), { prevCursor: "c2" });
+    expect(rows(newest)[0]!.id).toBe(rows(more)[0]!.id);
+    expect(wasPrepended(firstOf(newest), scrollIds(rows(more)))).toBe(true);
+    expect(wasReplaced(firstOf(newest), scrollIds(rows(more)))).toBe(false);
+    expect(scrollIds(rows(more))).toEqual(range(1, 8).map((i) => i.id));
+  });
 });
 
 describe("scroll: sticking, anchoring, loading", () => {
@@ -276,5 +296,29 @@ describe("scroll: sticking, anchoring, loading", () => {
     expect(wasPrepended("m40", ["m90", "m91"])).toBe(false);
     expect(wasPrepended(null, ["m1"])).toBe(false);
     expect(wasPrepended("m1", [])).toBe(false);
+  });
+
+  it("tells a scroll replaced altogether (a /clear from elsewhere) from one that grew", () => {
+    expect(wasReplaced("m40", ["m90", "m91"])).toBe(true);
+    // Cleared to nothing at all.
+    expect(wasReplaced("m40", [])).toBe(true);
+    // Rows added at the end or above keep the old first row: the same scroll.
+    expect(wasReplaced("m40", ["m40", "m41", "m42"])).toBe(false);
+    expect(wasReplaced("m40", ["m0", "m40", "m41"])).toBe(false);
+    // Nothing was showing before: nothing to replace.
+    expect(wasReplaced(null, ["m1"])).toBe(false);
+    expect(wasReplaced(null, [])).toBe(false);
+  });
+
+  it("a replaced scroll opens at its end, whether you were reading the end or scrolled up", () => {
+    const after = { scrollHeight: 900, clientHeight: 600 };
+    // Scrolled up, far from the end: a scroll that is gone holds nothing to stay on.
+    expect(scrollTopAfter({ before: view(300), after, prepended: false, stuck: false, replaced: true })).toBe(300);
+    // At the end: still the end.
+    expect(scrollTopAfter({ before: view(2400), after, prepended: false, stuck: true, replaced: true })).toBe(300);
+    // Shorter than the view: the top, which is the end.
+    expect(
+      scrollTopAfter({ before: view(2400), after: { scrollHeight: 200, clientHeight: 600 }, prepended: false, stuck: false, replaced: true }),
+    ).toBe(0);
   });
 });
