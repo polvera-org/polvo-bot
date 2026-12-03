@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { App } from "../src/App";
 import * as content from "../src/content";
 
-import { SCENES, advance, fakeClock, playUntil, scene } from "./scenes";
+import { advance, fakeClock, playUntil, scene } from "./scenes";
 
-describe("the diagrams", SCENES, () => {
+describe("the diagrams", () => {
   it("draws the team as an org picture: you, Ori, and a curve to each agent", () => {
     const { container } = render(<App />);
     fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.pause }));
@@ -110,7 +110,7 @@ describe("the diagrams", SCENES, () => {
   });
 });
 
-describe("phone and connections", SCENES, () => {
+describe("phone and connections", () => {
   it("shows a Slack post going out from a phone only after it is allowed", () => {
     fakeClock();
     const { container } = render(<App />);
