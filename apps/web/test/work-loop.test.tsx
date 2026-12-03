@@ -10,6 +10,7 @@ import type { MockServer } from "../src/mock";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { mid } from "../src/mock/fixtures/chat";
 import { T } from "../src/mock/types";
+import { chatRowWords } from "../src/routes/automations/AutomationDetail";
 import { readDraft } from "../src/routes/chat/drafts";
 import { renderApp } from "./helpers";
 
@@ -194,6 +195,18 @@ describe("the work loop's goals on its page", () => {
       screen.getByText("It will report in your chats. Add the Morning brief too: it sums up the board each morning."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Set goals" })).toBeNull();
+  });
+});
+
+describe("the routine's Its chat row", () => {
+  it("says what will post there: nothing before goals, the first run that starts work when on with no chat", () => {
+    const words = (thread: boolean, enabled: boolean, waitsForGoals = false) =>
+      chatRowWords({ thread, enabled, waitsForGoals });
+    expect(words(true, true, true)).toBe("Runs post here once you have goals.");
+    expect(words(false, false, true)).toBe("Runs post here once you have goals.");
+    expect(words(true, true)).toBe("Each run posts here, and you can answer from there.");
+    expect(words(false, true)).toBe("Its first run that starts work will post here.");
+    expect(words(false, false)).toBe("Switch it on and each run will post in your chats.");
   });
 });
 

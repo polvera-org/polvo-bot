@@ -126,6 +126,19 @@ function Sentence({ a }: { a: AutomationDto }) {
 }
 
 /** Route `/automations/:automationId`: one automation, as a sentence you can act on. */
+/**
+ * The words under "Its chat": true to what the routine will post. Waiting for goals it posts
+ * nothing. On with no chat yet (a run that only checks opens none): the first run that does
+ * something opens it.
+ */
+export function chatRowWords(f: { thread: boolean; enabled: boolean; waitsForGoals: boolean }): string {
+  if (f.waitsForGoals) return "Runs post here once you have goals.";
+  if (f.thread) return "Each run posts here, and you can answer from there.";
+  return f.enabled
+    ? "Its first run that starts work will post here."
+    : "Switch it on and each run will post in your chats.";
+}
+
 export function AutomationDetail() {
   const { automationId = "" } = useParams();
   const automation = useAutomation(automationId);
@@ -450,21 +463,13 @@ export function AutomationDetail() {
                   to={`/chat/${thread.id}`}
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description={
-                    waitsForGoals
-                      ? "Runs post here once you have goals."
-                      : "Each run posts here, and you can answer from there."
-                  }
+                  description={chatRowWords({ thread: true, enabled: auto.enabled, waitsForGoals })}
                 />
               ) : (
                 <NavRow
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description={
-                    waitsForGoals
-                      ? "Runs post here once you have goals."
-                      : "Switch it on and each run will post in your chats."
-                  }
+                  description={chatRowWords({ thread: false, enabled: auto.enabled, waitsForGoals })}
                 />
               )}
               {auto.source ? (
