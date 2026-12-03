@@ -1,4 +1,5 @@
 import { mergeAttributes, Node, type AnyExtension, type JSONContent } from "@tiptap/core";
+import { CodeBlock } from "@tiptap/extension-code-block";
 import { OrderedList } from "@tiptap/extension-list";
 import { Markdown, type MarkdownManager } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
@@ -19,7 +20,9 @@ import { Marked, Tokenizer, type marked, type Tokens } from "marked";
  * - reference links become inline links, `<https://…>` stays literal text;
  * - `&lt;`, `&gt;`, `&amp;`, `&quot;` and numeric references become the character;
  * - the trailing newline goes; an empty paragraph made in the editor is written as blank lines,
- *   which read back as none.
+ *   which read back as none;
+ * - a code fence is written with its own character (``` or ~~~), one longer than any run of it
+ *   that starts a line inside, and never shorter than three.
  */
 
 /** The parser: GFM without raw HTML, bare-URL links or checkboxes, all kept as the text they are. */
@@ -120,6 +123,48 @@ const MarkedOrderedList = OrderedList.extend({
       ...(start !== 1 ? { attrs: { start } } : {}),
       content: token.items ? helpers.parseChildren(token.items) : [],
     };
+  },
+});
+
+/** The longest run of `char` that starts a line of `text` (after up to three spaces). */
+function longestLeadingRun(text: string, char: "`" | "~"): number {
+  const run = char === "`" ? /^ {0,3}(`+)/gm : /^ {0,3}(~+)/gm;
+  let longest = 0;
+  for (const m of text.matchAll(run)) longest = Math.max(longest, m[1]!.length);
+  return longest;
+}
+
+/**
+ * Code blocks with a fence that holds them. Tiptap writes three backticks whatever the code
+ * holds, so a ```json example inside a ~~~ or ```` block closes it early, and the block comes
+ * apart a little more on every save. The source's fence character is kept; its length is one
+ * more than any run of it that opens a line inside, three at least.
+ */
+const FencedCodeBlock = CodeBlock.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      fence: { default: null, rendered: false, keepOnSplit: true },
+    };
+  },
+  parseMarkdown: (token, helpers) => {
+    const fence = /^ {0,3}(~{3,}|`{3,})/.exec(token.raw ?? "")?.[1]?.[0] ?? null;
+    if (fence === null && token.codeBlockStyle !== "indented") return [];
+    return helpers.createNode(
+      "codeBlock",
+      {
+        language: typeof token.lang === "string" && token.lang !== "" ? token.lang : null,
+        fence: fence === "~" ? "~" : null,
+      },
+      token.text ? [helpers.createTextNode(token.text)] : [],
+    );
+  },
+  renderMarkdown: (node, h) => {
+    const char = node.attrs?.fence === "~" ? "~" : "`";
+    const code = node.content ? h.renderChildren(node.content) : "";
+    const fence = char.repeat(Math.max(3, longestLeadingRun(code, char) + 1));
+    const language = typeof node.attrs?.language === "string" ? node.attrs.language : "";
+    return code === "" ? `${fence}${language}\n${fence}` : `${fence}${language}\n${code}\n${fence}`;
   },
 });
 
@@ -267,9 +312,11 @@ export function markdownExtensions(): AnyExtension[] {
       // It adds an empty paragraph after a closing list or code block at the first click, a
       // change nobody made (the form turns dirty). Enter twice leaves a list; ArrowDown a code block.
       trailingNode: false,
+      codeBlock: false,
       link: { openOnClick: false, autolink: false, linkOnPaste: true },
     }),
     MarkedOrderedList,
+    FencedCodeBlock,
     RawMarkdownBlock,
     RawMarkdownInline,
     InstructionsMarkdown.configure({ marked: createMarked() }),

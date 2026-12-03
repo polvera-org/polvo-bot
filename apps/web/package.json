@@ -20,6 +20,7 @@
     "@polvo/ui": "workspace:*",
     "@tanstack/react-query": "5.104.5",
     "@tiptap/core": "3.32.0",
+    "@tiptap/extension-code-block": "3.32.0",
     "@tiptap/extension-list": "3.32.0",
     "@tiptap/markdown": "3.32.0",
     "@tiptap/pm": "3.32.0",

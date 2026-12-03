@@ -315,3 +315,25 @@ describe("escapeMarkdownText", () => {
     expect(escapeMarkdownText("Issue #", { inHeading: true, closesBlock: true })).toBe("Issue \\#");
   });
 });
+
+describe("markdown editor round trip: code fences", () => {
+  it.each([
+    ["a tilde fence around a backtick one", "~~~md\nAnswer like:\n```json\n{}\n```\n~~~"],
+    ["a longer backtick fence around a short one", "````\n```\nx\n```\n````"],
+    [
+      "a long fence in a tight numbered list",
+      "1. Run:\n   ````md\n   ```\n   y\n   ```\n   ````\n2. Done",
+    ],
+  ])("keeps %s as written, save after save", (_name, markdown) => {
+    const out = roundTrip(markdown);
+    expect(out).toBe(markdown);
+    expect(roundTrip(out)).toBe(out);
+  });
+
+  it("opens a fence longer than any it holds, never shorter than three", () => {
+    expect(roundTrip("```\nplain\n```")).toBe("```\nplain\n```");
+    expect(roundTrip("~~~\n`````\n~~~")).toBe("~~~\n`````\n~~~");
+    expect(roundTrip("```\n~~~~\n```")).toBe("```\n~~~~\n```");
+    expect(roundTrip("    indented\n    ```\n")).toBe("````\nindented\n```\n````");
+  });
+});
