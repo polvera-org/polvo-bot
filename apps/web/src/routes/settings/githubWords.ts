@@ -226,7 +226,8 @@ export const FIX_MODE_TEXT: Record<GithubFixMode, string> = {
 };
 
 /** Why `Everything it can` cannot be chosen yet, past what stops any fix. */
-export const NEEDS_CHECKS = "Add at least one check first: polvo runs them before a fix goes out.";
+export const NEEDS_CHECKS =
+  "Add at least one check first, under Advanced: polvo runs them before a fix goes out.";
 
 /**
  * Why each fix mode is greyed out, or null when it can be chosen. Off always can; the others need

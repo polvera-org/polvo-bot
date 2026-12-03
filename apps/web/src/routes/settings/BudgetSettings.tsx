@@ -6,6 +6,7 @@ import {
   Input,
   NavRow,
   RowGroup,
+  SegmentedControl,
   Select,
   Sheet,
   useToast,
@@ -21,20 +22,17 @@ import {
   type Agent,
   type Budget,
 } from "../../api";
+import { AdvancedDisclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
-import { money, monthName, WEEKS_PER_MONTH } from "./shared";
+import { money, monthlyOf, monthName, weeklyOf } from "./shared";
 import "./settings.css";
 
 const PRESETS = [5, 10, 25, 50, 100, 250, 500];
 const NONE = "none";
 const CUSTOM = "custom";
 
-/** The monthly figure of an agent's weekly limit, to the cent. */
-export const monthlyOf = (weekly: number | null): number | null =>
-  weekly === null ? null : Math.round(weekly * WEEKS_PER_MONTH * 100) / 100;
-export const weeklyOf = (monthly: number | null): number | null =>
-  monthly === null ? null : Math.round((monthly / WEEKS_PER_MONTH) * 100) / 100;
+export { monthlyOf, weeklyOf };
 
 /** How close the month is to a limit, in words as well as colour. */
 export function standing(spent: number, limit: number | null): "free" | "ok" | "near" | "over" {
@@ -46,6 +44,18 @@ export function standing(spent: number, limit: number | null): "free" | "ok" | "
 
 const limitText = (n: number | null, per = "") => (n === null ? "No limit" : `${money(n)}${per}`);
 
+/** The space limits one tap away. Anything else, "No limit" included, is behind "Other…". */
+export const SPACE_PRESETS = [25, 50, 100] as const;
+const OTHER = "other";
+
+/** Which of the space's choices a saved limit is: a preset, or "other" (never rewritten). */
+export const spaceChoiceOf = (limit: number | null): string =>
+  limit !== null && (SPACE_PRESETS as readonly number[]).includes(limit) ? String(limit) : OTHER;
+
+/** How many of the limits under Advanced are set: a single job, and each agent's own. */
+export const advancedLimitsSet = (b: Pick<Budget, "perRunLimitUsd">, agents: Agent[]): number =>
+  (b.perRunLimitUsd === null ? 0 : 1) + agents.filter((a) => a.weeklyLimitUsd != null).length;
+
 interface LimitTarget {
   title: string;
   description: string;
@@ -54,14 +64,17 @@ interface LimitTarget {
 }
 
 /**
- * Route `/settings/budgets` ("Budget"): what was spent this month as one calm picture, and the
- * limits where agents stop and ask. No token counts anywhere. "No limit" is a real choice.
+ * Route `/settings/budgets` ("Spending"): what was spent this month as one calm picture, and the
+ * limits where agents stop and ask. No token counts anywhere. The space's monthly limit is one tap
+ * ($25, $50, $100) or "Other…", where every amount and "No limit" (a real choice) still are. The
+ * single job's and each agent's limits wait under Advanced.
  */
 export function BudgetSettings() {
   const budget = useBudget();
   const agents = useAgents();
   const updateBudget = useUpdateBudget();
   const updateAgent = useUpdateAgent();
+  const { toast } = useToast();
   const [target, setTarget] = useState<LimitTarget | null>(null);
 
   const spaceTarget = (b: Budget): LimitTarget => ({
@@ -176,36 +189,77 @@ export function BudgetSettings() {
                 title="Where agents stop and ask"
                 note="At a limit an agent pauses and asks in its chat. You can let it carry on or leave it stopped. Nothing is lost."
               >
-                <NavRow
-                  label="Whole space, per month"
-                  description="All your agents together"
-                  value={limitText(b.monthlyLimitUsd)}
-                  onClick={() => setTarget(spaceTarget(b))}
-                />
-                <NavRow
-                  label="A single job"
-                  description="One piece of work, from start to finish"
-                  value={limitText(b.perRunLimitUsd)}
-                  onClick={() => setTarget(jobTarget(b))}
-                />
+                <div className="set-pad set-limit">
+                  <span className="set-limit__label" aria-hidden>
+                    Whole space, per month
+                  </span>
+                  <SegmentedControl
+                    aria-label="Whole space, per month"
+                    options={[
+                      ...SPACE_PRESETS.map((n) => ({ value: String(n), label: money(n) })),
+                      { value: OTHER, label: "Other…" },
+                    ]}
+                    value={spaceChoiceOf(b.monthlyLimitUsd)}
+                    onValueChange={(v) => {
+                      if (v === OTHER) return setTarget(spaceTarget(b));
+                      const next = Number(v);
+                      updateBudget.mutate(
+                        { monthlyLimitUsd: next },
+                        {
+                          onSuccess: () =>
+                            toast({ title: `Limit set to ${money(next)}`, variant: "success" }),
+                          onError: (err) =>
+                            toast({
+                              title:
+                                err instanceof ApiError
+                                  ? err.message
+                                  : "Couldn't save the limit. Try again.",
+                              variant: "danger",
+                            }),
+                        },
+                      );
+                    }}
+                  />
+                </div>
+                {spaceChoiceOf(b.monthlyLimitUsd) === OTHER ? (
+                  // Saved as picked: an amount off the presets is shown, never rounded to one.
+                  <NavRow
+                    label={`Other… · ${limitText(b.monthlyLimitUsd, " a month")}`}
+                    description="All your agents together"
+                    value="Change"
+                    onClick={() => setTarget(spaceTarget(b))}
+                  />
+                ) : null}
               </RowGroup>
 
-              {list.length > 0 ? (
-                <RowGroup
-                  title="Per agent, per month"
-                  note="Optional. An agent with no limit follows the space's."
-                >
-                  {list.map((a) => (
+              <AdvancedDisclosure changed={advancedLimitsSet(b, list)}>
+                <div className="set-advanced">
+                  <RowGroup aria-label="A single job">
                     <NavRow
-                      key={a.id}
-                      icon={<AgentAvatar seed={a.avatarSeed ?? a.name} size="sm" />}
-                      label={a.name}
-                      value={limitText(monthlyOf(a.weeklyLimitUsd ?? null))}
-                      onClick={() => setTarget(agentTarget(a))}
+                      label="A single job"
+                      description="One piece of work, from start to finish"
+                      value={limitText(b.perRunLimitUsd)}
+                      onClick={() => setTarget(jobTarget(b))}
                     />
-                  ))}
-                </RowGroup>
-              ) : null}
+                  </RowGroup>
+                  {list.length > 0 ? (
+                    <RowGroup
+                      title="Per agent, per month"
+                      note="Optional. An agent with no limit follows the space's."
+                    >
+                      {list.map((a) => (
+                        <NavRow
+                          key={a.id}
+                          icon={<AgentAvatar seed={a.avatarSeed ?? a.name} size="sm" />}
+                          label={a.name}
+                          value={limitText(monthlyOf(a.weeklyLimitUsd ?? null))}
+                          onClick={() => setTarget(agentTarget(a))}
+                        />
+                      ))}
+                    </RowGroup>
+                  ) : null}
+                </div>
+              </AdvancedDisclosure>
             </>
           );
         }}

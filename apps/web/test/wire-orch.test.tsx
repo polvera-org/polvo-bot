@@ -983,6 +983,8 @@ describe("lead settings on the real API", () => {
     });
     const u = user();
     mount(<WorkspacesSettings />);
+    // The folder's checks wait under its Advanced.
+    await u.click(await screen.findByRole("button", { name: /^Advanced/ }));
     expect(await screen.findByTestId("check-command")).toHaveTextContent(
       "Checks before merging: pnpm test",
     );
@@ -1045,6 +1047,7 @@ describe("lead settings on the real API", () => {
     });
     const u = user();
     mount(<WorkspacesSettings />);
+    await u.click(await screen.findByRole("button", { name: "Advanced · nothing changed" }));
     const toggle = await screen.findByRole("switch", { name: `${PRS_UNASKED_LABEL} for book` });
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(screen.getByText(PRS_UNASKED_HELP)).toBeInTheDocument();
@@ -1054,6 +1057,9 @@ describe("lead settings on the real API", () => {
     expect(PRS_UNASKED_HELP).toContain("polvo never merges it");
 
     await u.click(toggle);
+    // On removes an approval: it asks first.
+    const ask = await screen.findByRole("dialog", { name: /without asking/ });
+    await u.click(within(ask).getByRole("button", { name: "Turn it on" }));
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
     // A member is refused by the server; the screen says why and the switch stays as it was.
     answer = refusal(403, "forbidden", "Only the space's owner can change whether pull requests open without asking.");

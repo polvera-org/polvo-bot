@@ -328,3 +328,60 @@
   color: var(--polvo-danger);
   font-weight: var(--polvo-weight-medium);
 }
+
+/* Spending: the space's limit as presets, then Advanced with the single job and each agent */
+.set-limit {
+  gap: var(--polvo-space-2);
+}
+.set-limit__label {
+  font-weight: var(--polvo-weight-medium);
+}
+.set-limit .polvo-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.set-advanced {
+  display: grid;
+  gap: var(--polvo-space-5);
+  min-width: 0;
+}
+
+/* A folder: a risky setting named on its row (flame, as WarnLine); its engineer settings in one Advanced */
+.set-row__line--risk {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  color: var(--polvo-danger);
+  font-weight: var(--polvo-weight-medium);
+}
+.set-folder__advanced {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+}
+.set-folder__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.set-folder__item > .set-row__line {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Keys: how to get a key of a known kind, as numbered steps */
+.set-steps {
+  display: grid;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  padding-left: var(--polvo-space-5);
+  font-size: var(--polvo-text-sm);
+}
+.set-steps li::marker {
+  color: var(--polvo-text-muted);
+  font-weight: var(--polvo-weight-medium);
+}

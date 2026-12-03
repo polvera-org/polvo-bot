@@ -16,10 +16,11 @@ describe("a folder's target branch", () => {
       server.db.table<{ id: string; name: string; defaultBranch: string }>(T.workspaces).get(WORKSPACE.cobuSite)!;
     const name = row().name;
     /** The folder's own row: the space has more than one folder. */
-    const line = async () => {
-      const more = await screen.findByRole("button", { name: `More for ${name}` });
-      return within(more.closest<HTMLElement>(".set-folder")!).getByTestId("target-branch");
-    };
+    const folder = async () =>
+      (await screen.findByRole("button", { name: `More for ${name}` })).closest<HTMLElement>(".set-folder")!;
+    const line = async () => within(await folder()).getByTestId("target-branch");
+    // The target branch waits under the folder's Advanced.
+    await u.click(within(await folder()).getByRole("button", { name: /^Advanced/ }));
     expect(await line()).toHaveTextContent("Work starts from main, and pull requests go into it");
 
     const open = async () => {

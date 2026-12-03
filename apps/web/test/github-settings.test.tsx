@@ -346,6 +346,9 @@ describe("github settings: the screen", () => {
     const user = userEvent.setup();
     renderApp("/settings/github", polvera);
     const bot = await repoGroup(BOT);
+    // Fixes stay in view; where they land, the checks and who may answer wait under Advanced.
+    expect(within(bot).queryByRole("textbox", { name: new RegExp(`^Checks for ${BOT}`) })).toBeNull();
+    await user.click(within(bot).getByRole("button", { name: /^Advanced/ }));
     const checks = within(bot).getByRole("textbox", { name: new RegExp(`^Checks for ${BOT}`) });
     expect(checks).toHaveValue("pnpm turbo run build");
 

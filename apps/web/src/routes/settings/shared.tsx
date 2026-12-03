@@ -1,6 +1,13 @@
 /** The server stores limits per week and speaks per month (x 52/12). */
 export const WEEKS_PER_MONTH = 52 / 12;
 
+/** The monthly figure of a weekly limit, to the cent. */
+export const monthlyOf = (weekly: number | null): number | null =>
+  weekly === null ? null : Math.round(weekly * WEEKS_PER_MONTH * 100) / 100;
+/** The weekly figure the server stores for a monthly limit, to the cent. */
+export const weeklyOf = (monthly: number | null): number | null =>
+  monthly === null ? null : Math.round((monthly / WEEKS_PER_MONTH) * 100) / 100;
+
 /**
  * Dollars for people: no cents once an amount is round or large, two decimals otherwise. The
  * format follows the owner's locale; the currency is the one the server counts in (USD).

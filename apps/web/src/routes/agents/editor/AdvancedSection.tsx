@@ -152,13 +152,13 @@ export function AdvancedSection({
               onChange={(e) => onChange({ perRunLimit: e.target.value })}
             />
             <Input
-              label="Most per week"
+              label="Most per month"
               hint="Leave empty to use the space's limit."
               inputMode="decimal"
               leadingIcon={<Icon icon={CurrencyDollarIcon} />}
-              value={form.weeklyLimit}
-              error={errors.weeklyLimit}
-              onChange={(e) => onChange({ weeklyLimit: e.target.value })}
+              value={form.monthlyLimit}
+              error={errors.monthlyLimit}
+              onChange={(e) => onChange({ monthlyLimit: e.target.value })}
             />
           </div>
         </RowGroup>

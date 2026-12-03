@@ -327,6 +327,9 @@ describe("settings for leads", () => {
   it("a folder shows its check command and edits it", async () => {
     const u = user();
     renderApp("/settings/workspaces", polvera);
+    // Each folder's checks wait under its own Advanced.
+    await screen.findByRole("button", { name: "More for book" });
+    for (const toggle of screen.getAllByRole("button", { name: /^Advanced/ })) await u.click(toggle);
     const lines = await screen.findAllByTestId("check-command");
     expect(
       lines.some((l) => l.textContent === "Checks before merging: pnpm turbo run typecheck test"),
