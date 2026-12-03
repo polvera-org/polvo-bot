@@ -227,6 +227,8 @@ function askedAgentId(graph: unknown): string | null {
   return typeof id === "string" && id !== "" ? id : null;
 }
 
+const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * The agent to wake and whether it can lead. The automation's run is read, not the automation: the
  * run's graph is the copy that runs, and its prompt step holds the agent's id (an install swaps
@@ -238,7 +240,8 @@ export async function readWorkLead(space: SpaceRef, asker: WorkAsker): Promise<W
     const run = await getAutomationRun(space, asker.automationRunId);
     agentId = askedAgentId(run?.graph);
   }
-  if (!agentId) return { state: "missing", name: null };
+  // An unswapped key (`core/lead`) is not an id: Postgres refuses it as a uuid, so never ask.
+  if (!agentId || !AGENT_ID.test(agentId)) return { state: "missing", name: null };
   const agent = await getAgent(space, agentId);
   if (!agent || agent.deletedAt) return { state: "missing", name: null };
   return { state: agent.canLead ? "can_lead" : "cannot_lead", name: agent.name };
