@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { App } from "../src/App";
 import * as content from "../src/content";
 
-import { SCENES, advance, fakeClock, playUntil, scene } from "./scenes";
+import { advance, fakeClock, playUntil, scene } from "./scenes";
 
-describe("the first-fold demo", SCENES, () => {
+describe("the first-fold demo", () => {
   it("plays one whole job, from the first message to the result, and starts over", () => {
     fakeClock();
     const { container } = render(<App />);
