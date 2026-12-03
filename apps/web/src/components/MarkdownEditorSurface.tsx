@@ -142,6 +142,8 @@ interface SurfaceProps {
   /** Read once, when the editor is made; a later value arrives through `SurfaceControl.load`. */
   initialValue: string;
   onChange: (markdown: string) => void;
+  /** An edit is waiting to be reported (long documents only), or no longer is. */
+  onPending: (pending: boolean) => void;
   placeholder: string | undefined;
   labelledBy: string;
   describedBy: string | undefined;
@@ -170,6 +172,7 @@ function Surface({
   id,
   initialValue,
   onChange,
+  onPending,
   placeholder,
   labelledBy,
   describedBy,
@@ -190,8 +193,10 @@ function Surface({
     doc: null,
   });
   const onChangeRef = useRef(onChange);
+  const onPendingRef = useRef(onPending);
   useLayoutEffect(() => {
     onChangeRef.current = onChange;
+    onPendingRef.current = onPending;
   });
 
   const contentId = `${id}-content`;
@@ -210,22 +215,28 @@ function Surface({
   const exit = useRef<HTMLSpanElement>(null);
   const editorRef = useRef<Editor | null>(null);
 
-  /** A report waiting for typing to pause (long documents only). */
+  /**
+   * A report waiting for typing to pause (long documents only). The field says when one starts
+   * and when none is left, so a form counts the edit as unsaved from its first key: leaving
+   * before the report (a back swipe gives no blur) still asks first.
+   */
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setPending = (timer: ReturnType<typeof setTimeout> | null) => {
+    const was = pending.current !== null;
+    if (pending.current !== null) clearTimeout(pending.current);
+    pending.current = timer;
+    if (was !== (timer !== null)) onPendingRef.current(timer !== null);
+  };
   const report = (markdown: string) => {
     current.current = markdown;
     onChangeRef.current(markdown);
   };
-  const cancelPending = () => {
-    if (pending.current === null) return false;
-    clearTimeout(pending.current);
-    pending.current = null;
-    return true;
-  };
   /** Report the waiting change now: on blur, and before the field goes. */
   const flush = () => {
+    if (pending.current === null) return;
     const ed = editorRef.current;
-    if (cancelPending() && ed && !ed.isDestroyed) report(ed.getMarkdown());
+    if (ed && !ed.isDestroyed) report(ed.getMarkdown());
+    setPending(null);
   };
 
   // Made once for the editor's life; what changes is read through refs.
@@ -263,15 +274,22 @@ function Surface({
       },
     },
     onUpdate: ({ editor: changed }) => {
-      cancelPending();
       const { markdown, doc } = baseline.current;
       // Back to the document that came in: its exact value, so the form reads unchanged.
-      if (doc && changed.state.doc.eq(doc)) return report(markdown);
-      if (changed.state.doc.content.size <= EAGER_UP_TO) return report(changed.getMarkdown());
-      pending.current = setTimeout(() => {
-        pending.current = null;
-        if (!changed.isDestroyed) report(changed.getMarkdown());
-      }, SETTLE_MS);
+      if (doc && changed.state.doc.eq(doc)) {
+        report(markdown);
+        return setPending(null);
+      }
+      if (changed.state.doc.content.size <= EAGER_UP_TO) {
+        report(changed.getMarkdown());
+        return setPending(null);
+      }
+      setPending(
+        setTimeout(() => {
+          if (!changed.isDestroyed) report(changed.getMarkdown());
+          setPending(null);
+        }, SETTLE_MS),
+      );
     },
     onBlur: () => flush(),
   }));
@@ -306,7 +324,8 @@ function Surface({
       // A new value from outside (a suggestion taken, an undo, a style line): load it, quietly.
       load: (markdown) => {
         if (markdown === current.current || editor.isDestroyed) return;
-        cancelPending();
+        // The value from outside replaces the edit that was waiting.
+        setPending(null);
         current.current = markdown;
         if (codec && !holdsAsWritten(markdown, codec)) {
           onPlain();
@@ -317,7 +336,7 @@ function Surface({
       },
     });
     return () => onReady(null);
-    // `cancelPending` and `onPlain` only touch refs and stable state setters.
+    // `setPending` and `onPlain` only touch refs and stable state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, onReady]);
 

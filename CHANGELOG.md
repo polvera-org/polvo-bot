@@ -23,6 +23,12 @@
 - A delete confirmation for an automation, agent or skill with a long name stays inside the
   dialog on a phone: the button's label ends in "…" and the title wraps.
 
+### Agents
+
+- Leaving the agent editor right after typing in long instructions (over 8,000 characters), with
+  a back swipe for example, asks "Leave without saving?" again instead of dropping the last few
+  keys (#166).
+
 ## 0.2.0 (2026-12-03)
 
 Agents that keep working on their own, a core team out of the box, simpler setup and settings, and
