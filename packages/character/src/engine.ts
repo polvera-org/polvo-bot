@@ -1585,6 +1585,26 @@ function disc(x: number, y: number, r: number, rev = false): string {
 const KEY_GLYPHS: ReadonlySet<PolvoGlyph> = new Set<PolvoGlyph>(["alert", "check", "cross"]);
 
 /*
+ * Where a glyph sits. A blob body is drawn well inside its tier's head box, so the box's corner
+ * would leave the glyph floating: on a blob it sits just off the body's upper-left edge, a badge's
+ * disc overlapping that edge by a fifth of its radius, so it reads as worn by the body at every
+ * size. Under a wide hat (beret, headset) it moves further down the side, below the brim. The old
+ * superellipse heads keep their place beside the box. Never past the drawing's edge.
+ */
+function glyphAnchor(T: PolvoTierSpec, hb: HeadBox, glyphU: number, wideHat: boolean): Pt {
+  const min = 1.5 + 6.7 * glyphU;
+  if (!hb.outline)
+    return [
+      Math.max(hb.cx - hb.rx - (T.glyphDx ?? 0) - (wideHat ? 3.5 : 0), min),
+      T.glyphY ?? 0,
+    ];
+  const th = (wideHat ? -0.85 : -0.75) * Math.PI;
+  const [ex, ey] = superPoint(hb, th);
+  const out = 6.6 * glyphU * 0.8;
+  return [Math.max(ex + Math.cos(th) * out, min), Math.max(ey + Math.sin(th) * out, min)];
+}
+
+/*
  * State glyphs: one small mark beside the head that names the state at a glance.
  * Two kinds. Marks say what the agent is doing and are drawn in the page text colour:
  *   thinking  three rising dots    working  two turning arcs    talking  a speech bubble    sleeping  two Zs
@@ -1606,8 +1626,9 @@ function glyphFor(
   const glyphU = T.glyphU ?? 1;
   let u = glyphU * pop;
   const lw = T.line * 0.95 * pop;
-  const gx = Math.max(hb.cx - hb.rx - (T.glyphDx ?? 0) - (wideHat ? 3.5 : 0), 1.5 + 6.7 * glyphU);
-  let gy = T.glyphY ?? 0;
+  const at = glyphAnchor(T, hb, glyphU, wideHat);
+  const gx = at[0];
+  let gy = at[1];
   const bob = t !== null ? Math.sin(t * 2.1) * 0.7 : 0;
   const P = (x: number, y: number) => `${f(gx + x * u)} ${f(gy + y * u)}`;
 

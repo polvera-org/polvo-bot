@@ -237,6 +237,47 @@ describe("frames", () => {
     expect(polvoStillFrame(spec, "full", "needs", { glyph: false }).glyph).toBeNull();
   });
 
+  it("wears a badge on the blob's upper-left edge at every size: touching the body, off the face", () => {
+    /* the points a closed path is written with (the outline's corners and midpoints) */
+    const points = (d: string): [number, number][] => {
+      const n = (d.match(/-?\d*\.?\d+/g) ?? []).map(Number);
+      const out: [number, number][] = [];
+      for (let i = 0; i + 1 < n.length; i += 2) out.push([n[i]!, n[i + 1]!]);
+      return out;
+    };
+    const specs = [
+      normalizePolvoSpec(),
+      ...generatePolvoTeam("team-001"),
+      ...Array.from({ length: 30 }, (_, i) => generatePolvoAgent(`agent-${i}`)),
+    ];
+    for (const tier of ["small", "mid", "full"] as const)
+      for (const spec of specs)
+        for (const e of ["needs", "done", "failed"] as const) {
+          const frame = polvoStillFrame(spec, tier, e);
+          const disc = /^M(-?[\d.]+) (-?[\d.]+)a([\d.]+) /.exec(frame.glyph!.a!.d)!;
+          const r = Number(disc[3]);
+          const c: [number, number] = [Number(disc[1]) + r, Number(disc[2])];
+          const name = `${spec.seed} ${tier} ${e}`;
+          const body = points(frame.head);
+          const near = Math.min(...body.map(([x, y]) => Math.hypot(x - c[0], y - c[1])));
+          /* the disc reaches the body (its edge points are a little inside the drawn curve) */
+          expect(near, name).toBeLessThanOrEqual(r * 1.1);
+          /* and is not swallowed by it */
+          expect(near, name).toBeGreaterThanOrEqual(r * 0.4);
+          /* upper left of the body, inside the drawing, clear of both eyes */
+          const xs = body.map(([x]) => x);
+          const ys = body.map(([, y]) => y);
+          expect(c[0], name).toBeLessThan((Math.min(...xs) + Math.max(...xs)) / 2);
+          expect(c[1], name).toBeLessThan((Math.min(...ys) + Math.max(...ys)) / 2);
+          expect(c[0] - r, name).toBeGreaterThanOrEqual(0);
+          expect(c[1] - r, name).toBeGreaterThanOrEqual(0);
+          for (const eye of frame.eyes) {
+            const [ex, ey] = points(eye.d)[0]!;
+            expect(Math.hypot(ex - c[0], ey - c[1]), name).toBeGreaterThan(r + eye.sw / 2);
+          }
+        }
+  });
+
   it("colours the badges by meaning: lime asks for you, flame failed, the check follows the page", () => {
     const spec = normalizePolvoSpec();
     const needs = polvoStillFrame(spec, "full", "needs").glyph!;
