@@ -1,0 +1,316 @@
+// The crabagent plugin: manifest, settings, health and the harness registration. The harness is
+// the ACP base (`@polvo/acp`) with the crabagent profile (profile.ts).
+//
+// What the host passes in `HostContext.env` (the composition root fills it; the plugin reads no
+// process.env):
+//   POLVO_ISOLATION       "none" in development: no run user
+//   POLVO_CRABAGENT_BIN   the `crabagent` binary, overridden by the plugin setting
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+
+import {
+  approvalsFromSettings,
+  approvalsSettingsField,
+  createAcpHarness,
+  type AcpAuthLender,
+  type AcpHarness,
+} from "@polvo/acp";
+import {
+  definePlugin,
+  RunPermissions,
+  type Plugin,
+  type PluginFacts,
+  type SpaceContext,
+} from "@polvo/kernel";
+import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
+
+import {
+  CRABAGENT_DEFAULT_PROVIDER,
+  CRABAGENT_PROVIDER_MODELS,
+  CRABAGENT_PROVIDERS,
+  modelsFromSetting,
+  type CrabagentProvider,
+} from "./models.js";
+import {
+  CRABAGENT_BACKENDS,
+  CRABAGENT_BIN,
+  CRABAGENT_DEFAULT_TEMPLATE,
+  CRABAGENT_HARNESS_ID,
+  CRABAGENT_PROVIDER_HOSTS,
+  NO_BACKEND,
+  crabagentProfile,
+  hostOf,
+  type CrabagentBackend,
+  type CrabagentProfileOptions,
+} from "./profile.js";
+
+export const CRABAGENT_PLUGIN_ID = "crabagent";
+/** The secret field the provider's API key is stored in. */
+export const CRABAGENT_API_KEY_SLOT = "apiKey";
+
+/** Said on the health line: what the chosen backend asks of the host. */
+export const DOCKER_BACKEND_NOTE =
+  "Docker backend: the run user needs the Docker socket, which is as good as root on this computer. Use it only on a computer one person owns.";
+export const LIBKRUN_BACKEND_NOTE = "libkrun backend: each sandbox is a microVM of the run user's own, with no daemon.";
+
+/** What the plugins page says about crabagent, also while it is off. */
+export const CRABAGENT_FACTS: PluginFacts = {
+  abilities: [
+    "Think, write and answer using a model of the provider you choose: OpenCode, OpenRouter, any OpenAI-compatible server, or Anthropic.",
+    "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). Every file and command tool runs in a Sandcrab sandbox crabagent makes for the conversation, with only those folders in it.",
+    "Use the tools you give them.",
+    "Read AGENTS.md and CLAUDE.md from the folders.",
+  ],
+  needs: [
+    "The `crabagent` binary on this computer (its path below, or POLVO_CRABAGENT_BIN).",
+    "A Sandcrab backend chosen below, docker or libkrun, that the run user can use, and the Sandcrab template built on this computer.",
+    "The API key of the chosen provider pasted below.",
+  ],
+  contributes: () => ({
+    harnesses: [
+      {
+        id: CRABAGENT_HARNESS_ID,
+        name: "crabagent",
+        models: CRABAGENT_PROVIDER_MODELS[CRABAGENT_DEFAULT_PROVIDER].map((m) => ({ id: m.id, name: m.name })),
+        reportsCost: false,
+      },
+    ],
+    channels: [],
+    tools: [],
+    automationNodes: [],
+    bundles: [],
+  }),
+};
+
+interface HostSettings {
+  /** POLVO_ISOLATION=none: no run user, so no OS boundary around the agent's own process. */
+  development: boolean;
+  /** The binary from the host; null: not set. */
+  bin: string | null;
+}
+
+export function hostSettings(env: Readonly<Record<string, string | undefined>>): HostSettings {
+  return { development: env.POLVO_ISOLATION === "none", bin: env.POLVO_CRABAGENT_BIN || null };
+}
+
+const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+const oneOf = <T extends string>(v: unknown, all: readonly T[]): T | null =>
+  typeof v === "string" && (all as readonly string[]).includes(v) ? (v as T) : null;
+/** A path setting: absolute, or not used at all. */
+const absolute = (v: unknown): string | null => {
+  const p = text(v);
+  return p && isAbsolute(p) ? p : null;
+};
+/** A template name as Sandcrab takes one; anything else is the default. */
+const TEMPLATE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * The profile's options from the plugin's saved settings. The backend has no default: unset, or
+ * not one of the two, it is null and every run is refused with what to choose.
+ */
+export function profileOptions(config: Readonly<Record<string, unknown>>): CrabagentProfileOptions {
+  const provider: CrabagentProvider = oneOf(config.provider, CRABAGENT_PROVIDERS) ?? CRABAGENT_DEFAULT_PROVIDER;
+  const baseUrl = text(config.baseUrl);
+  const template = text(config.template);
+  return {
+    provider,
+    // Only a URL with a host; never for Anthropic (the model proxy sets its own).
+    baseUrl: provider !== "anthropic" && hostOf(baseUrl) ? baseUrl : null,
+    backend: oneOf<CrabagentBackend>(config.backend, CRABAGENT_BACKENDS),
+    template: template && TEMPLATE.test(template) ? template : CRABAGENT_DEFAULT_TEMPLATE,
+    models: modelsFromSetting(config.models, provider),
+    sandcrabHome: absolute(config.sandcrabHome),
+    crabd: absolute(config.crabdPath),
+  };
+}
+
+/** The pinned artifact, from the plugin setting, else the host: an absolute path, or the run is refused. */
+export function crabagentBins(config: Readonly<Record<string, unknown>>, host: HostSettings): Record<string, string> {
+  return { [CRABAGENT_BIN]: text(config.binaryPath) ?? host.bin ?? CRABAGENT_BIN };
+}
+
+/**
+ * The stored key, else nothing. The key is lent: `fn` runs inside `ctx.secrets.use`, so the
+ * store's leak guard checks what `fn` returns, and the key is never handed back out of it.
+ */
+function authLender(ctx: SpaceContext): AcpAuthLender {
+  return async (fn) => {
+    if (!(await ctx.secrets.has(CRABAGENT_API_KEY_SLOT))) return fn({ kind: "none" });
+    return ctx.secrets.use(CRABAGENT_API_KEY_SLOT, (s) => {
+      const value = "value" in s ? s.value : "password" in s ? s.password : "";
+      return fn(value ? { kind: "secret", value } : { kind: "none" });
+    });
+  };
+}
+
+/** A probe env like a run's: built from nothing, HOME a throwaway directory. */
+async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
+  const home = await mkdtemp(join(tmpdir(), "polvo-crabagent-probe-"));
+  try {
+    return await fn(buildHarnessEnv({ home, tmpdir: home }));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+/** What `approvals` means for crabagent. */
+const APPROVALS_HELP =
+  "crabagent asks before every file change, every command and every tool of yours. Ask: you approve each one. Auto: every agent on crabagent works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass; polvo notes each approval on the run. Its file and command tools run in the conversation's own sandbox either way. A run that does not pass and a read-only run still ask or are refused.";
+
+export function createCrabagentPlugin(): Plugin {
+  let host: HostSettings = hostSettings({});
+  // One harness per space while the plugin is on (as Codex): what enable and health learn about
+  // the sign-in is what the registered harness bills by.
+  const live = new Map<string, AcpHarness>();
+
+  const harnessFor = (ctx: SpaceContext): AcpHarness => {
+    const options = profileOptions(ctx.config);
+    return createAcpHarness(crabagentProfile(options), {
+      bins: crabagentBins(ctx.config, host),
+      auth: authLender(ctx),
+      approvals: approvalsFromSettings(ctx.config),
+      // Without a model-proxy route the run carries its key (as Codex): the agent's "Work
+      // without asking" switch is the one consent. Anthropic goes through the model proxy.
+      ...(options.provider === "anthropic" ? {} : { ownLoginAutonomy: true }),
+      billing: billingFromSettings(ctx.config),
+      permissions: ctx.services.maybe(RunPermissions),
+      space: ctx.space,
+      log: ctx.log,
+    });
+  };
+
+  return definePlugin({
+    manifest: {
+      id: CRABAGENT_PLUGIN_ID,
+      name: "crabagent",
+      version: "1.0.0",
+      apiVersion: 1,
+      icon: "terminal-window",
+      // `run-permissions`: every request crabagent makes is answered through it. The hosts of an
+      // OpenAI-compatible base URL are the owner's own and cannot be listed here; a run's egress
+      // follows the harness's `modelHosts`, which has them.
+      uses: {
+        services: [RunPermissions.id],
+        secrets: [CRABAGENT_API_KEY_SLOT],
+        hosts: [...new Set(Object.values(CRABAGENT_PROVIDER_HOSTS).flat())],
+      },
+      summary: "Runs agents on crabagent, Sandcrab's own coding agent, with its tools in a Sandcrab sandbox.",
+      description:
+        "Agents chat, read files, and change files or run commands through the `crabagent` binary on this machine. crabagent's own process runs on this computer as the space's run user and holds the model key; every file and command tool runs in a Sandcrab sandbox it creates for the conversation, with the agent's folders mounted and nothing else. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
+      provides: ["harness", "ui"],
+      // Off until the owner switches it on: not checked against the real binary yet (README).
+      defaultEnabled: false,
+      settings: {
+        fields: [
+          {
+            key: "provider",
+            kind: "select",
+            label: "Model provider",
+            help: "OpenCode and OpenRouter are OpenAI-compatible services with a fixed address. OpenAI-compatible is any other server: give its base URL below. Anthropic goes through polvo's model proxy, so its key never reaches the agent's process.",
+            options: [
+              { value: "opencode", label: "OpenCode" },
+              { value: "openrouter", label: "OpenRouter" },
+              { value: "openai-compatible", label: "OpenAI-compatible" },
+              { value: "anthropic", label: "Anthropic" },
+            ],
+            default: CRABAGENT_DEFAULT_PROVIDER,
+          },
+          {
+            key: CRABAGENT_API_KEY_SLOT,
+            kind: "secret",
+            label: "API key",
+            help: "The key of the provider chosen above. Billed per use by that provider.",
+            credentialType: "api_key",
+          },
+          {
+            key: "models",
+            kind: "text",
+            label: "Models",
+            help: "Model ids as the provider names them, separated by commas, the default first. Empty: a short list for the provider (none for OpenAI-compatible).",
+          },
+          {
+            key: "baseUrl",
+            kind: "text",
+            label: "Base URL",
+            help: "Required for OpenAI-compatible, ending in the version segment (`.../v1`). For OpenCode or OpenRouter: another address of the same service. Not used for Anthropic.",
+          },
+          {
+            key: "backend",
+            kind: "select",
+            label: "Sandcrab backend",
+            help: "Where crabagent makes its sandboxes. There is no default, and no run starts until one is chosen. libkrun: a microVM per conversation, started by the run user itself, no daemon. Docker: a container per conversation; the run user must reach the Docker socket, which is as good as root on this computer, so only where one person owns it.",
+            options: [
+              { value: "libkrun", label: "libkrun (microVM)" },
+              { value: "docker", label: "Docker" },
+            ],
+          },
+          {
+            key: "template",
+            kind: "text",
+            label: "Sandcrab template",
+            help: "The template a sandbox is made from. It must be built and pinned on this computer.",
+            default: CRABAGENT_DEFAULT_TEMPLATE,
+            advanced: true,
+          },
+          {
+            key: "sandcrabHome",
+            kind: "text",
+            label: "Sandcrab state folder",
+            help: "Absolute path of Sandcrab's state (SANDCRAB_HOME: template pins, images). The run user must be able to use it. Empty: `.sandcrab` in the run's home, which has no pinned template unless you built one there.",
+            advanced: true,
+          },
+          {
+            key: "crabdPath",
+            kind: "text",
+            label: "crabd binary",
+            help: "Absolute path of the static `crabd` (SANDCRAB_CRABD). Empty: crabagent's own lookup.",
+            advanced: true,
+          },
+          {
+            key: "binaryPath",
+            kind: "text",
+            label: "crabagent binary",
+            help: "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN.",
+            advanced: true,
+          },
+          approvalsSettingsField(APPROVALS_HELP),
+          ...billingSettingsFields(
+            "Pay per use: the cost counts against your budgets and a run stops at its budget. Subscription: a flat plan of the provider pays, so runs count $0 here and stop at the turn and time limits below.",
+          ),
+        ],
+      },
+    },
+    facts: CRABAGENT_FACTS,
+    load(h) {
+      host = hostSettings(h.env);
+    },
+    async enable(ctx) {
+      const harness = harnessFor(ctx);
+      // The engine reads billing when a run starts, before the run lends the key: read it now.
+      await harness.readSignIn();
+      live.set(ctx.space.id, harness);
+      ctx.onDispose(() => {
+        if (live.get(ctx.space.id) === harness) live.delete(ctx.space.id);
+      });
+      ctx.register.harness(harness);
+    },
+    async health(ctx) {
+      const options = profileOptions(ctx.config);
+      // Before the probe: without a backend the launch is refused, and this says what to do.
+      if (!options.backend) return { status: "unavailable", message: NO_BACKEND };
+      const harness = live.get(ctx.space.id) ?? harnessFor(ctx);
+      await harness.readSignIn();
+      const health = await withProbeEnv((env) => harness.probe({ env }));
+      const note = options.backend === "docker" ? DOCKER_BACKEND_NOTE : LIBKRUN_BACKEND_NOTE;
+      return {
+        status: health.status,
+        message: `${health.message} ${note}`,
+        ...(health.version ? { detail: { version: health.version } } : {}),
+      };
+    },
+  });
+}
+
+/** The plugin object `apps/api` hands the kernel. */
+export const crabagentPlugin = createCrabagentPlugin();

@@ -494,6 +494,22 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/plugins/crabagent:
+    dependencies:
+      '@polvo/acp':
+        specifier: workspace:*
+        version: link:../../acp
+      '@polvo/base':
+        specifier: workspace:*
+        version: link:../../base
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../../kernel
+    devDependencies:
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/plugins/cursor:
     dependencies:
       '@polvo/base':
