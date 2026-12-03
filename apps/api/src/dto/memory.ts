@@ -1,7 +1,8 @@
 // Agent memory as the wire carries it (agent memory design, phase 2): what a run's memory commit
-// changed in its agent's folder, and an agent's folder. Patches were redacted by the engine.
-import type { RunMemoryView } from "@polvo/engine";
-import type { MemoryFolderDto, MemoryFileChange, RunMemoryChanges } from "@polvo/shared";
+// changed in its agent's folder, and an agent's folder. Patches were redacted by the engine. And the
+// Work loop's goals, read from the shared folder (work loop first run design 2.4).
+import type { RunMemoryView, WorkGoals } from "@polvo/engine";
+import type { MemoryFolderDto, MemoryFileChange, RunMemoryChanges, WorkLoopGoalsDto } from "@polvo/shared";
 import type { MemoryFolder } from "@polvo/workspaces";
 
 import { iso } from "./map.js";
@@ -49,4 +50,8 @@ export function memoryFolderDto(agentId: string, f: MemoryFolder): MemoryFolderD
     totalBytes: f.totalBytes,
     truncated: f.truncated,
   };
+}
+
+export function workLoopGoalsDto(g: WorkGoals & { modifiedAt: string | null }): WorkLoopGoalsDto {
+  return { state: g.state, goals: g.state === "set" ? g.goals : [], modifiedAt: g.modifiedAt };
 }
