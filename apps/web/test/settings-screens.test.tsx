@@ -45,6 +45,15 @@ describe("settings: plain helpers", () => {
     expect(Math.round(monthlyOf(weekly)!)).toBe(25);
   });
 
+  it("never turns a small monthly limit into no money at all", () => {
+    // $0.01 or $0.02 a month is under half a cent a week: still a limit, never $0.00.
+    expect(weeklyOf(0.01)).toBe(0.01);
+    expect(weeklyOf(0.02)).toBe(0.01);
+    expect(weeklyOf(0.05)).toBe(0.01);
+    // Zero is a choice of its own, and stays zero.
+    expect(weeklyOf(0)).toBe(0);
+  });
+
   it("says how close the month is to a limit", () => {
     expect(standing(10, null)).toBe("free");
     expect(standing(10, 60)).toBe("ok");
