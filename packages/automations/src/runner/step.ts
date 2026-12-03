@@ -92,6 +92,8 @@ export type AnyResult = NodeResult<unknown> & { costMicrousd?: number };
 export interface Step {
   run: AutomationRun;
   automationName: string;
+  /** Post the run's card now (`earnsCard`): it has none, and has done something worth one. */
+  card: boolean;
   transitions: Transition[];
   jobs: Job[];
   nextWakeAt: Date | null;
