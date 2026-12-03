@@ -74,7 +74,7 @@ describe("agent editor: voice picker", () => {
     expect(document.querySelector("select")).toBeNull();
     await user.click(picker);
     const options = screen.getAllByRole("option");
-    expect(options).toHaveLength(13);
+    expect(options).toHaveLength(14);
     expect(options[0]).toHaveAccessibleName("Default voice (Rachel)");
     expect(options[1]).toHaveAccessibleName("Adam");
     expect(options[1]).toHaveAccessibleDescription("Premade");
@@ -184,7 +184,7 @@ describe("agent editor: voice picker", () => {
     setVoicesMock("truncated");
     renderApp(EDIT, polvera);
     await voicePicker();
-    expect(screen.getByText(/Showing the first 12 voices\./)).toBeInTheDocument();
+    expect(screen.getByText(/Showing the first 13 voices\./)).toBeInTheDocument();
   });
 
   it("a new agent is created with the voice chosen", async () => {
