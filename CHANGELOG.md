@@ -29,10 +29,11 @@
   ends well no longer pushes to your phone; the Morning brief, and routines you installed before,
   still push. Failures and limits always push. An hour the loop starts nothing leaves no message
   and no unread in its chat, only a row in its run history; this holds for any automation whose
-  run only reads and branches to nothing. The routine's prompt in your chat shows as one line
+  run only calls tools and branches to nothing. The routine's prompt in your chat shows as one line
   until Show all, and an empty round answers in one line.
-- **Goals are read the way you write them.** `## Goals`, `**Goals**`, `Sprint goals`, bullets or
-  numbers, links and `<` in a goal: all count. Sub-steps under a goal are not goals.
+- **Goals are read the way you write them.** `## Goals`, `## Goals for December`, `**Goals**`,
+  `Sprint goals`, bullets or numbers, links and `<` in a goal: all count. Sub-steps under a goal,
+  and goals in a code block, are not goals.
 
 ### Look
 
