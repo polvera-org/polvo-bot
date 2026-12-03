@@ -203,8 +203,19 @@ export interface AcpProfile {
   cost?(update: Record<string, unknown>, req: RunRequest): number | null;
   /** Agent text that is the adapter talking, not the model. Dropped. */
   noise?(text: string): boolean;
-  /** JSON-RPC error → what the owner reads; null for the default mapping. */
-  classifyError?(err: { code: number; message: string }): AcpFailure | null;
+  /** JSON-RPC error (`data` as the agent sent it, unchecked) → what the owner reads; null for the default mapping. */
+  classifyError?(err: { code: number; message: string; data?: unknown }): AcpFailure | null;
+  /**
+   * The agent compacted its own context, read from a `usage_update`; null when the update says no
+   * such thing. Only with capability `compaction: "self"`: the base then emits `compacted`.
+   */
+  compaction?(update: Record<string, unknown>): { trigger: "auto" | "manual"; preTokens?: number } | null;
+  /**
+   * Why a turn that did not end by itself stopped, from the `session/prompt` answer (a stop reason
+   * other than `end_turn` and `cancelled`), for the owner; null for the agent's text so far. It
+   * becomes the failed result's text.
+   */
+  stopMessage?(answer: Record<string, unknown>): string | null;
 
   /**
    * How the agent gets the agent's skills (`req.skills`). `extraRoot`: it loads

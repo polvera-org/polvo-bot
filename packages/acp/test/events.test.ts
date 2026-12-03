@@ -82,6 +82,19 @@ describe("mapUpdate", () => {
     ]);
   });
 
+  it("a usage_update the profile reads a compaction from is `compacted` first, only with compaction self", () => {
+    const compaction = (u: Record<string, unknown>) => (u.compacted === true ? { trigger: "auto" as const, preTokens: 900 } : null);
+    const update = { sessionUpdate: "usage_update", used: 100, size: 1000, compacted: true };
+    const self = mapper({ ...TEST_PROFILE, capabilities: { ...TEST_PROFILE.capabilities, compaction: "self" }, compaction });
+    expect(self.map(update)).toEqual([
+      { kind: "compacted", trigger: "auto", preTokens: 900 },
+      { kind: "context", usedTokens: 100, limitTokens: 1000 },
+    ]);
+    expect(self.map({ ...update, compacted: false })).toEqual([{ kind: "context", usedTokens: 100, limitTokens: 1000 }]);
+    const engine = mapper({ ...TEST_PROFILE, capabilities: { ...TEST_PROFILE.capabilities, compaction: "engine" }, compaction });
+    expect(engine.map(update)).toEqual([{ kind: "context", usedTokens: 100, limitTokens: 1000 }]);
+  });
+
   it("ignores plans, commands, session info, unknown kinds and garbage", () => {
     const { map } = mapper();
     for (const u of [
