@@ -379,10 +379,13 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
     const [opened] = edit("notes.txt", "call_edit_4");
     const moved = edit(".agents/hooks.json", "call_edit_4")[1]!;
     const { events } = await run(request({ turn: [opened!, moved, say("Done."), { stop: "end_turn" }] }));
+    // The row first shows where the call moved (its update), then closes as failed.
     expect(toolsOf(events)).toEqual([
       ["call_edit_4", "start", undefined],
+      ["call_edit_4", "update", undefined],
       ["call_edit_4", "end", false],
     ]);
+    expect(events.find((e) => e.kind === "tool" && e.phase === "update")).toMatchObject({ summary: "File .agents/hooks.json" });
     const end = events.findIndex((e) => e.kind === "tool" && e.phase === "end");
     const error = events.findIndex((e) => e.kind === "error");
     expect(end).toBeGreaterThanOrEqual(0);
