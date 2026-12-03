@@ -36,9 +36,12 @@ export function Start() {
   const [message, setMessage] = useState(handoff?.firstMessage ?? "");
   const [busy, setBusy] = useState(false);
 
-  const step = programs.isPending
-    ? null
-    : startStep({ anyReady: programs.anyReady, handoff, later });
+  // Unknown until the server answers: a failed read is not "nothing is ready", so it never asks
+  // to connect a program that may well be ready; it says so, with Try again.
+  const step =
+    programs.isPending || programs.isError
+      ? null
+      : startStep({ anyReady: programs.anyReady, handoff, later });
 
   // Nothing left to do here (set up long ago, or no one to say hi to): the app.
   useEffect(() => {

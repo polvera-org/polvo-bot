@@ -481,6 +481,29 @@ describe("first run: connecting a program (/start)", () => {
     await waitFor(() => expect(path(router)).toBe("/"), { timeout: 3000 });
   });
 
+  it("when the programs can't be read, says so with Try again instead of asking to connect", async () => {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    const real = server.fetch;
+    let down = true;
+    server.fetch = async (url, init) =>
+      down && /\/api\/plugins(\?|$)/.test(String(url))
+        ? new Response(JSON.stringify({ error: { code: "internal", message: "down" } }), {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          })
+        : real(url, init);
+    writeHandoff({ agentId: "a1", agentName: "Ori", avatarSeed: "otto-lead", firstMessage: "Hi" });
+    const user = userEvent.setup();
+    const { router } = mountApp("/start");
+    expect(await screen.findByText("Can't reach polvo.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByText(/needs a program to think with/)).toBeNull();
+    expect(path(router)).toBe("/start");
+    down = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await titled("Ori is ready to meet you.");
+  });
+
   it("a reload on /start keeps the hello: the handoff is this tab's", async () => {
     const user = userEvent.setup();
     const first = await fresh({ machine: "ready" });
