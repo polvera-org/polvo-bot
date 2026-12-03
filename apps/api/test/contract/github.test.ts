@@ -483,6 +483,32 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect((await m.c.call("POST", "/api/workspaces", { name: "reused", source: { kind: "clone", url: "https://example.com/acme/x.git" } })).status).toBe(409);
   });
 
+  describe("write routes are the space owner's: a plain member gets 403", () => {
+    const writes: Array<[string, string, string, unknown, string]> = [
+      ["POST", "/connection", "set the GitHub token", { token: TOKEN }, "connection"],
+      ["DELETE", "/connection", "remove the GitHub token", undefined, "disconnect"],
+      ["PATCH", `/repos/${APP}`, "change a repository's settings", { autoReview: false }, "repo settings"],
+      ["POST", `/repos/${APP}/pause`, "pause a repository", { paused: true }, "repo pause"],
+      ["POST", "/pause", "pause GitHub", { paused: true }, "global pause"],
+      ["POST", `/repos/${APP}/automation/reset`, "reset a repository's automation", { discardEdits: true }, "automation reset"],
+      ["POST", `/questions/${"1".repeat(8)}-1111-4111-8111-${"1".repeat(12)}/answer`, "answer a question", { note: "x" }, "answer"],
+      ["POST", `/questions/${"1".repeat(8)}-1111-4111-8111-${"1".repeat(12)}/answer/post`, "post an answer again", undefined, "answer post"],
+    ];
+    for (const [method, path, what, body, name] of writes) {
+      it(`${name}: refused for a member`, async () => {
+        const [owner] = (await listMembers(m.spaceId)).filter((x) => x.role === "owner");
+        await addMember({ spaceId: m.spaceId, userId: owner!.userId, role: "member" });
+        try {
+          const res = await m.c.call(method, `/api/plugins/github${path}`, body);
+          expect(res.status).toBe(403);
+          expect((res.json as { error: { message: string } }).error.message).toBe(`Only the space's owner can ${what}.`);
+        } finally {
+          await addMember({ spaceId: m.spaceId, userId: owner!.userId, role: "owner" });
+        }
+      });
+    }
+  });
+
   it("disconnect: the repo list refuses again; the automations stay", async () => {
     githubConnectionSchema.parse(await web.disconnectGithub());
     expect((await refusal(web.listGithubRepos())).status).toBe(409);
