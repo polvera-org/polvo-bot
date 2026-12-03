@@ -52,7 +52,6 @@ export function readDraft(key: string): StoredDraft | null {
       canLead: typeof f.canLead === "boolean" ? f.canLead : false,
       autonomy: typeof f.autonomy === "boolean" ? f.autonomy : d.autonomy,
       voiceId: str(f.voiceId, ""),
-      characterStyle: str(f.characterStyle, d.characterStyle) || d.characterStyle,
     };
     return {
       form,

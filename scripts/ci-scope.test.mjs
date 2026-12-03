@@ -31,6 +31,7 @@ const WORKSPACE = [
   { name: "@polvo/engine", path: "packages/engine" },
   { name: "@polvo/kernel", path: "packages/kernel" },
   { name: "@polvo/ui", path: "packages/ui" },
+  { name: "@polvo/character", path: "packages/character" },
   { name: "@polvo/workspaces", path: "packages/workspaces" },
   { name: "@polvo/automations", path: "packages/automations" },
   { name: "@polvo/plugin-github", path: "packages/plugins/github" },
@@ -114,6 +115,21 @@ describe("decide: changed packages only", () => {
     );
   });
 
+  test("the files a script test reads turn the script tests on: the engine and the tokens", () => {
+    // scripts/app-icons.test.mjs holds the icons to the engine's drawing in the tokens' colours
+    for (const f of [
+      "packages/character/src/engine.ts",
+      "packages/character/src/svg.ts",
+      "packages/ui/src/theme/tokens.css",
+    ]) {
+      const s = run([f]);
+      assert.equal(s.scripts, true, f);
+      assert.ok(s.reasons.some((r) => r.startsWith("read by the script tests:")), f);
+    }
+    for (const f of ["packages/character/test/polvoStyle.test.ts", "packages/ui/src/index.ts"])
+      assert.equal(run([f]).scripts, false, f);
+  });
+
   test("the walls' code turns isolation on", () => {
     assert.equal(run(["packages/workspaces/src/index.ts"]).isolation, true);
     assert.equal(run(["packages/engine/src/sandbox/slot.ts"]).isolation, true);
@@ -161,7 +177,7 @@ describe("decide: changed packages only", () => {
       "packages/base/package.json",
       "packages/ui/src/index.ts",
       "packages/character/src/index.ts",
-      "packages/character/assets/dither-mesh.json",
+      "packages/character/src/engine.ts",
       "packages/base/src/index.ts",
     ])
       assert.equal(run([f]).image, true, f);

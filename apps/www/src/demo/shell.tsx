@@ -251,7 +251,7 @@ export function Roster({
               key={row.who}
               data-chat={row.who}
               name={row.name}
-              avatar={<Face who={row.who} size={44} expression={row.expression} />}
+              avatar={<Face who={row.who} size={56} expression={row.expression} />}
               preview={row.preview}
               time={row.time}
               tone={row.tone}
@@ -293,7 +293,7 @@ export function TalkStage({ who, row }: { who: keyof typeof TALKS; row: SideRow 
               </p>
             ) : (
               <div key={line.text} className="msg">
-                <Face who={who} size={32} />
+                <Face who={who} size={40} />
                 <div className="msg__text">
                   <p>{line.text}</p>
                   {i === talk.lines.length - 1 && talk.diagram ? (

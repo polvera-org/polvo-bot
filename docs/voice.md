@@ -119,15 +119,13 @@ first time you call it and updated at the next call after its name or voice chan
 ElevenLabs agent where the plugin is on. Switching the plugin off, or deleting the space, deletes
 nothing on ElevenLabs: remove the agents and the secret there yourself.
 
-### 3. Each agent's voice and look
+### 3. Each agent's voice
 
-In the agent editor, **Its voice and look**:
+In the agent editor, **Its voice**: a voice from your ElevenLabs account, with **Play sample**.
+Empty uses the plugin's Default voice. The section shows while the plugin is on with its API key.
 
-- **Voice**: a voice from your ElevenLabs account, with **Play sample**. Empty uses the plugin's
-  Default voice. The row shows while the plugin is on with its API key.
-- **Drawn as**: **Polvo** (the octopus) or **Portrait** (a dithered 3D bust). The call screen and
-  the editor's preview draw the chosen style. Lists and chats still draw the octopus for a
-  Portrait agent.
+On the call screen the agent is the same octopus as everywhere else, drawn live: its state follows
+the call and its mouth follows its voice.
 
 ## Using it
 
@@ -513,8 +511,7 @@ report, not a test suite:
 - the card in the chat at the hang-up, and the agent knowing about the call afterwards;
 - muting the microphone;
 - interrupting the agent;
-- web search on a call, with a space-wide Tavily key;
-- the Portrait style on the call screen.
+- web search on a call, with a space-wide Tavily key.
 
 ## Not yet tested against real ElevenLabs
 
@@ -569,8 +566,6 @@ The plugin's README has the exact ElevenLabs calls and where each was confirmed:
 
 ## Known gaps
 
-- A Portrait agent is drawn as the Portrait only in the agent editor and on the call screen; lists
-  and chats still draw the octopus (issue #85).
 - Building a page during a call fails under Sandcrab isolation (`POLVO_ISOLATION=sandcrab`): runs
   there cannot reach the page tool (issue #84). It is a Sandcrab gap, not a voice one.
 - ElevenLabs' minutes are not recorded in Polvo. Muting the agent's voice does not lower them.

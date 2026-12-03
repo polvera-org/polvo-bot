@@ -176,7 +176,7 @@ has no current segment, under the thread row's lock, so callers at once all get 
 
 | Where | What |
 | --- | --- |
-| `agents.character_style`, `character_look`, `voice_id` | The agent's character style id, its stored look (`jsonb` / `TEXT`, the style's own JSON) and its ElevenLabs voice id. Null: the `polvo` style, the look from the seed, the Voice calls plugin's default voice |
+| `agents.character_style`, `character_look`, `voice_id` | The agent's character style id, its stored look (`jsonb` / `TEXT`, the style's own JSON) and its ElevenLabs voice id. Null: the `polvo` style, the look from the seed, the Voice calls plugin's default voice. The app no longer writes a style (`polvo` is the only one); rows saved as `dither` keep it and are drawn as `polvo` |
 | `sessions.kind` | Adds `call` (`SESSION_KINDS`): a voice call's session, outside any thread, harness label `polvo-voice`. Its lines are its messages; work handed off from it are child sessions (`parent_session_id`, `root_session_id`) |
 | `spend.kind` | Adds `voice` (`SPEND_KINDS`): a call's fast-model turns and lookups |
 | `listCallSessions(db, { agentId?, before?, beforeId?, limit? })` | The Calls list, newest first, each row with its first line and task count, paged by `(created_at, id)` |

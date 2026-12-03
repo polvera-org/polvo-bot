@@ -5,15 +5,15 @@ import { AgentAvatar, CountBadge, Icon, TypingDots, WindowTab, WindowTabs } from
 import { RoutineMark } from "../components/RoutineMark";
 import { useOpenChats, type OpenChat } from "./useTabThreads";
 
-/** A tab's 20px face: the agent's, a routine's bolt, nothing while the chat is read. */
+/** A tab's 24px face: the agent's, a routine's bolt, nothing while the chat is read. */
 export function TabMedia({ chat }: { chat: OpenChat }) {
   if (chat.kind === "loading") return null;
   if (chat.kind === "routine") return <RoutineMark size="sm" />;
-  return <AgentAvatar seed={chat.seed} size={20} state={chat.face} />;
+  return <AgentAvatar seed={chat.seed} size={24} state={chat.face} />;
 }
 
 /**
- * The state at the end of a tab. At 20px the face draws no glyph, so each state that matters has
+ * The state at the end of a tab. At 24px the face draws no glyph, so each state that matters has
  * a mark of its own shape, never colour alone. The selected tab shows no unread count.
  */
 export function TabMark({ chat, selected }: { chat: OpenChat; selected: boolean }) {

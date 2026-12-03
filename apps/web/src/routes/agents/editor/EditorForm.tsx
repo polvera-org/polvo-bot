@@ -43,7 +43,6 @@ import {
   blankForm,
   changeList,
   formFromAgent,
-  seedOf,
   sameForm,
   starterInstructions,
   toCreateInput,
@@ -57,7 +56,7 @@ import { InstructionsSection } from "./InstructionsSection";
 import { SkillsSection } from "./SkillsSection";
 import { ensureTraits, syncTraits, traitLines } from "./traits";
 import { TraitsSection } from "./TraitsSection";
-import { LookAndVoiceSection } from "./VoiceSection";
+import { VoiceSection } from "./VoiceSection";
 
 import "./editor.css";
 
@@ -440,19 +439,13 @@ export function EditorForm({ agent }: { agent?: Agent }) {
 
         <TraitsSection traits={form.traits} onChange={setTraits} />
 
-        <LookAndVoiceSection
-          look={{
-            style: form.characterStyle,
-            seed: seedOf(form),
-            name: form.name,
-            onChange: (characterStyle) => patch({ characterStyle }),
-          }}
-          voice={
-            voiceOn
-              ? { voices, voiceId: form.voiceId, onChange: (voiceId) => patch({ voiceId }) }
-              : null
-          }
-        />
+        {voiceOn ? (
+          <VoiceSection
+            voices={voices}
+            voiceId={form.voiceId}
+            onChange={(voiceId) => patch({ voiceId })}
+          />
+        ) : null}
 
         <InstructionsSection
           form={form}

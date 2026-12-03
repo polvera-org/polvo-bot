@@ -246,7 +246,7 @@ function NewAgentRow({
         <ChatRow
           name={agent.name}
           avatar={
-            <AgentAvatar seed={agentSeed(agent)} size={44} state={paused ? "sleeping" : "idle"} />
+            <AgentAvatar seed={agentSeed(agent)} size={56} state={paused ? "sleeping" : "idle"} />
           }
           preview={agent.job || "Say hello"}
           {...(paused ? { previewPrefix: "Paused · " } : {})}

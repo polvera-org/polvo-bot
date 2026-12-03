@@ -36,7 +36,8 @@ const pictureOf = (el: Element) => el.querySelector("img.polvo-agent-avatar__pic
 
 describe("AgentAvatar with a character style", () => {
   it("draws the octopus for no style, polvo and a style this build does not have", () => {
-    for (const style of [undefined, null, "polvo", "no-such-style"]) {
+    // `dither` (Portrait) was removed; agents saved with it are drawn as the octopus
+    for (const style of [undefined, null, "polvo", "no-such-style", "dither"]) {
       const { container, unmount } = render(<AgentAvatar seed="Scout" characterStyle={style} />);
       expect(container.querySelector("svg.polvo-character")).not.toBeNull();
       expect(pictureOf(container)).toBeNull();

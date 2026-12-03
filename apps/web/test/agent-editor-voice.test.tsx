@@ -59,9 +59,7 @@ describe("agent editor: voice picker", () => {
           calls: false,
         }),
       );
-      // the look row stays; only the voice row goes
-      expect(screen.getByRole("heading", { name: "Its look" })).toBeInTheDocument();
-      expect(screen.queryByRole("heading", { name: "Its voice and look" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Its voice" })).toBeNull();
       expect(screen.queryByRole("combobox", { name: /^Voice/ })).toBeNull();
       expect(queryClient.getQueryData(spaceKey(SPACE.polvera, "calls", "voices"))).toBeUndefined();
     },
@@ -70,7 +68,7 @@ describe("agent editor: voice picker", () => {
   it("shows the default voice first, then the voices by name with their kind", async () => {
     const user = userEvent.setup();
     renderApp(EDIT, polvera);
-    expect(await screen.findByRole("heading", { name: "Its voice and look" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Its voice" })).toBeInTheDocument();
     const picker = await voicePicker();
     expect(picker).toHaveTextContent("Default voice (Rachel)");
     expect(document.querySelector("select")).toBeNull();

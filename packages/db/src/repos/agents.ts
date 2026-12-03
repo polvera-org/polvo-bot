@@ -43,7 +43,7 @@ export interface Agent {
   pausedAt: Date | null;
   canLead: boolean;
   autonomy: boolean;
-  /** Character style id (`polvo`, `dither`). Null: the `polvo` style. */
+  /** Character style id: `polvo` (rows may hold the removed `dither`). Null: the `polvo` style. */
   characterStyle: string | null;
   /** The style's look for this agent, as the style wrote it. Null: the look from the seed. */
   characterLook: CharacterLook | null;

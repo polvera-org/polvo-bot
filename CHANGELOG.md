@@ -7,6 +7,15 @@
   nothing happening for 5 minutes still stops. A harness plugin's "Subscription: longest run, in
   minutes" saved at 30 and "Subscription: most turns per run" saved at 80 (the old defaults) become
   120 and 320 on upgrade; other values are kept.
+- **Every agent is a blob** (#137): Polvo and every agent are drawn by one engine as a body grown
+  from the agent's seed, with small nubs for tentacles, the face kept clear in the middle, and now
+  and then a second colour or a face quirk. The bundled team keeps its crayons and accessories.
+  The favicon and the install icons are drawn from the same engine
+  (`node scripts/app-icons.mjs`).
+- **The Portrait style is gone.** The agent editor no longer has **Drawn as**, and the voice
+  section is **Its voice** again. An agent saved as Portrait (`character_style` `dither`) keeps
+  that value and is drawn as the octopus everywhere, the call screen included. The 3D bust, its
+  MakeHuman-derived mesh (about 2 MB) and its mesh tools are removed from `packages/character`.
 
 ## 0.1.0 (2026-12-02)
 

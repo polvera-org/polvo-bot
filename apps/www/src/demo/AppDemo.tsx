@@ -137,7 +137,7 @@ function LeadStage({
           {view.sent ? <p className="msg-you enter">{DEMO.you}</p> : null}
           {view.thinking ? (
             <div className="msg enter">
-              <Face who="polvo" size={32} />
+              <Face who="polvo" size={40} />
               <p className="msg__text msg__text--quiet">
                 <TypingDots label="" /> {DEMO.thinking}
               </p>
@@ -145,7 +145,7 @@ function LeadStage({
           ) : null}
           {view.plan ? (
             <div className="msg enter">
-              <Face who="polvo" size={32} />
+              <Face who="polvo" size={40} />
               <p className="msg__text">{DEMO.plan}</p>
             </div>
           ) : null}
@@ -172,13 +172,13 @@ function LeadStage({
           {denied ? <Outcome title={a.no} note={a.noNote} refused /> : null}
           {denied ? (
             <div className="msg enter">
-              <Face who="polvo" size={32} />
+              <Face who="polvo" size={40} />
               <p className="msg__text">{DEMO.denied}</p>
             </div>
           ) : null}
           {view.result ? (
             <div className="msg enter">
-              <Face who="polvo" size={32} />
+              <Face who="polvo" size={40} />
               <div className="msg__text">
                 <p>{DEMO.answer}</p>
                 <p className="receipt__line">

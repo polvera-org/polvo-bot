@@ -16,7 +16,6 @@ import type {
 import { isCharacterState, isEmotion } from "./contract.js";
 import {
   POLVO_ACCESSORIES,
-  POLVO_HEADS,
   POLVO_TEAM_COLORS,
   normalizePolvoSpec,
   polvoStillFrame,
@@ -52,7 +51,7 @@ export interface PolvoLookData {
 /* the ranges the seeded generator draws from (`generatePolvoAgent`); Polvo's own values are inside */
 const RANGES = {
   gapK: [0.9, 1.16],
-  eyeYK: [-0.05, 0.07],
+  eyeYK: [-0.12, 0.1],
   mouthK: [0.82, 1.18],
   spread: [0.9, 1.12],
   curlK: [0.75, 1.2],
@@ -82,7 +81,9 @@ export function polvoLookOf(spec: PolvoSpec): Look {
 /**
  * The spec a stored look draws. A look is data from the database, so each field is checked: the
  * seed gives everything a field leaves out or gets wrong, a colour must be one of Polvo's crayons
- * (never a raw CSS colour), and the seeded numbers stay in the generator's ranges.
+ * (never a raw CSS colour), and the seeded numbers stay in the generator's ranges. Every body is
+ * a blob: a stored `head` (looks saved before the blob engine hold `round`, `tall`, `wide`, `bulb`,
+ * `bell` or `polvo`) is not read, and the stored data is left as it is.
  */
 export function polvoSpecOfLook(look: Look): PolvoSpec {
   const data: Record<string, LookValue> =
@@ -90,8 +91,7 @@ export function polvoSpecOfLook(look: Look): PolvoSpec {
   const seed = typeof data.seed === "string" ? data.seed : "";
   const spec: PolvoSpec = { ...polvoSpecForSeed(seed) };
   if (typeof data.color === "string" && COLORS.has(data.color)) spec.color = data.color;
-  if (typeof data.head === "string" && Object.prototype.hasOwnProperty.call(POLVO_HEADS, data.head))
-    spec.head = data.head as PolvoSpec["head"];
+  spec.head = "blob";
   if (
     typeof data.accessory === "string" &&
     (POLVO_ACCESSORIES as readonly string[]).includes(data.accessory)

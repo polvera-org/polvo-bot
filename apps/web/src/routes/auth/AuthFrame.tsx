@@ -34,7 +34,7 @@ export function AuthFrame({
       <div className="auth-frame__column">
         <div className="auth-frame__bar">
           <span className="auth-frame__brand">
-            <PolvoIcon size={28} bare label="" />
+            <PolvoIcon size={36} bare label="" />
             <PolvoWordmark height={19} label="polvo" />
           </span>
           {top}

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -82,17 +82,17 @@ describe("size tiers", () => {
 });
 
 describe("specs and the seeded generator", () => {
-  it("draws Polvo bare: sky, its own head, no accessory", () => {
-    expect(POLVO).toMatchObject({ name: "Polvo", color: "sky", head: "polvo", accessory: "none" });
+  it("draws Polvo bare: a sky blob, no accessory", () => {
+    expect(POLVO).toMatchObject({ name: "Polvo", color: "sky", head: "blob", accessory: "none" });
     expect(normalizePolvoSpec()).toEqual(POLVO);
   });
 
-  it("falls back for a shape it does not know", () => {
+  it("falls back to a blob and no accessory for a shape it does not know", () => {
     const odd = normalizePolvoSpec({
       head: "cube" as PolvoHead,
       accessory: "crown" as PolvoSpec["accessory"],
     });
-    expect(odd.head).toBe("round");
+    expect(odd.head).toBe("blob");
     expect(odd.accessory).toBe("none");
   });
 
@@ -101,13 +101,13 @@ describe("specs and the seeded generator", () => {
     expect(generatePolvoAgent("seed-a")).not.toEqual(generatePolvoAgent("seed-b"));
   });
 
-  it("never gives an agent Polvo's colour or head, and ties the accessory to the role", () => {
+  it("never gives an agent Polvo's colour, draws each as a blob, and ties the accessory to the role", () => {
     for (let i = 0; i < 60; i++) {
       const role = POLVO_ROLES[i % POLVO_ROLES.length]!;
       const agent = generatePolvoAgent(`agent-${i}`, role);
       expect(POLVO_TEAM_COLORS).toContain(agent.color);
       expect(agent.color).not.toBe("sky");
-      expect(agent.head).not.toBe("polvo");
+      expect(agent.head).toBe("blob");
       expect(Object.keys(POLVO_HEADS)).toContain(agent.head);
       expect(agent.accessory).toBe(role.acc);
       expect(agent.role).toBe(role.id);
@@ -197,11 +197,13 @@ describe("frames", () => {
         const sleeping = polvoStillFrame(spec, tier, "sleeping");
         for (const i of [0, 1] as const) {
           const name = `${spec.name} ${tier} eye ${i}`;
-          /* a dot is a point drawn with a round, thick stroke; a shut eye is a thin line */
-          expect(working.eyes[i].d, name).toMatch(/h0\.01$/);
-          expect(idle.eyes[i].d, name).toMatch(/h0\.01$/);
-          expect(sleeping.eyes[i].d, name).not.toMatch(/h0\.01$/);
-          expect(working.eyes[i].sw, name).toBeGreaterThan(line * 1.5);
+          /* an open eye is a point (or, for a tall eye, a short upright line) drawn with a round,
+             thick stroke; a shut eye is a thin curve */
+          const open = /(h0\.01|v[\d.]+)$/;
+          expect(working.eyes[i].d, name).toMatch(open);
+          expect(idle.eyes[i].d, name).toMatch(open);
+          expect(sleeping.eyes[i].d, name).not.toMatch(open);
+          expect(working.eyes[i].sw, name).toBeGreaterThan(line * 1.3);
           expect(sleeping.eyes[i].sw, name).toBe(line);
           /* nearly as big as a resting eye, and looking down at what the hands do */
           expect(working.eyes[i].sw, name).toBeGreaterThan(idle.eyes[i].sw * 0.8);
@@ -233,6 +235,47 @@ describe("frames", () => {
       expect(glyphOf("small", e)).toBeNull();
     for (const e of EXPRESSIONS) expect(glyphOf("tiny", e)).toBeNull();
     expect(polvoStillFrame(spec, "full", "needs", { glyph: false }).glyph).toBeNull();
+  });
+
+  it("wears a badge on the blob's upper-left edge at every size: touching the body, off the face", () => {
+    /* the points a closed path is written with (the outline's corners and midpoints) */
+    const points = (d: string): [number, number][] => {
+      const n = (d.match(/-?\d*\.?\d+/g) ?? []).map(Number);
+      const out: [number, number][] = [];
+      for (let i = 0; i + 1 < n.length; i += 2) out.push([n[i]!, n[i + 1]!]);
+      return out;
+    };
+    const specs = [
+      normalizePolvoSpec(),
+      ...generatePolvoTeam("team-001"),
+      ...Array.from({ length: 30 }, (_, i) => generatePolvoAgent(`agent-${i}`)),
+    ];
+    for (const tier of ["small", "mid", "full"] as const)
+      for (const spec of specs)
+        for (const e of ["needs", "done", "failed"] as const) {
+          const frame = polvoStillFrame(spec, tier, e);
+          const disc = /^M(-?[\d.]+) (-?[\d.]+)a([\d.]+) /.exec(frame.glyph!.a!.d)!;
+          const r = Number(disc[3]);
+          const c: [number, number] = [Number(disc[1]) + r, Number(disc[2])];
+          const name = `${spec.seed} ${tier} ${e}`;
+          const body = points(frame.head);
+          const near = Math.min(...body.map(([x, y]) => Math.hypot(x - c[0], y - c[1])));
+          /* the disc reaches the body (its edge points are a little inside the drawn curve) */
+          expect(near, name).toBeLessThanOrEqual(r * 1.1);
+          /* and is not swallowed by it */
+          expect(near, name).toBeGreaterThanOrEqual(r * 0.4);
+          /* upper left of the body, inside the drawing, clear of both eyes */
+          const xs = body.map(([x]) => x);
+          const ys = body.map(([, y]) => y);
+          expect(c[0], name).toBeLessThan((Math.min(...xs) + Math.max(...xs)) / 2);
+          expect(c[1], name).toBeLessThan((Math.min(...ys) + Math.max(...ys)) / 2);
+          expect(c[0] - r, name).toBeGreaterThanOrEqual(0);
+          expect(c[1] - r, name).toBeGreaterThanOrEqual(0);
+          for (const eye of frame.eyes) {
+            const [ex, ey] = points(eye.d)[0]!;
+            expect(Math.hypot(ex - c[0], ey - c[1]), name).toBeGreaterThan(r + eye.sw / 2);
+          }
+        }
   });
 
   it("colours the badges by meaning: lime asks for you, flame failed, the check follows the page", () => {
@@ -419,12 +462,10 @@ describe("a live character", () => {
 });
 
 /* The colours themselves are tokens in @polvo/ui (theme/tokens.css); its polvoTheme test checks
-   them, and that this engine still draws what the moodboard prototype draws. */
+   them, and that they are still the moodboard prototype's palette. */
 describe("colours", () => {
-  it("keeps raw colours out of the engine and the dither style", () => {
-    const dither = readdirSync(join(HERE, "../src/dither")).map((f) => `dither/${f}`);
-    expect(dither).toContain("dither/shaders.ts");
-    for (const file of ["engine.ts", "runtime.ts", "parts.tsx", ...dither]) {
+  it("keeps raw colours out of the engine", () => {
+    for (const file of ["engine.ts", "runtime.ts", "parts.tsx", "svg.ts", "style.ts"]) {
       const source = readFileSync(join(HERE, "../src", file), "utf8");
       expect(source, file).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
     }
