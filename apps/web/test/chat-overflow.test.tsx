@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { SuggestionChip } from "@polvo/ui";
 import { describe, expect, it } from "vitest";
 
 import { UNKNOWN_AGENT } from "../src/lib/agents";
@@ -28,6 +29,7 @@ const css = [
   read("../../../packages/ui/src/components/ToolRow/ToolRow.css"),
   read("../../../packages/ui/src/components/CodeBlock/CodeBlock.css"),
   read("../../../packages/ui/src/components/Diff/Diff.css"),
+  read("../../../packages/ui/src/components/SuggestionChip/SuggestionChip.css"),
 ].join("\n");
 
 /** The declarations of every rule whose selector list is exactly `selector`. */
@@ -144,5 +146,64 @@ describe("a 2,000-character command with no spaces", () => {
     expect(rule(".thread-body")).toMatch(/min-width:\s*0/);
     // What an agent or the owner wrote breaks anywhere rather than pushing out.
     expect(rule(".bubble")).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+});
+
+/** A way to start that is long in words, then one token with nowhere to break. */
+const STARTER = `Look through last week's invoices and tell me who still owes us money ${"x".repeat(300)}`;
+
+describe("a long way to start a first thread", () => {
+  it("lands in the chip's label, inside a list item of the starters", () => {
+    render(
+      <div className="thread-hello">
+        <ul className="thread-hello__starters" role="list" aria-label="Ways to start">
+          <li>
+            <SuggestionChip>{STARTER}</SuggestionChip>
+          </li>
+        </ul>
+      </div>,
+    );
+    const chip = within(screen.getByRole("list", { name: "Ways to start" })).getByRole("button");
+    const label = chip.querySelector(".polvo-suggestion-chip__label");
+    expect(label).toHaveTextContent(STARTER);
+    // The same path the stylesheet's selectors walk.
+    expect(
+      document.querySelector(
+        ".thread-hello .thread-hello__starters > li > .polvo-suggestion-chip .polvo-suggestion-chip__label",
+      ),
+    ).toBe(label);
+  });
+
+  it("cannot widen the empty state: its one column takes the width it is given", () => {
+    const hello = rule(".thread-hello");
+    expect(hello).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\)/);
+    expect(hello).toMatch(/min-width:\s*0/);
+    expect(hello).toMatch(/max-width:\s*100%/);
+    for (const words of [".thread-hello__title", ".thread-hello__text"]) {
+      expect(rule(words)).toMatch(/overflow-wrap:\s*anywhere/);
+      expect(rule(words)).toMatch(/max-width:\s*(100%|min\()/);
+    }
+    const starters = rule(".thread-hello__starters");
+    expect(starters).toMatch(/(^|[;\s])width:\s*100%/);
+    expect(starters).toMatch(/min-width:\s*0/);
+    const item = rule(".thread-hello__starters > li");
+    expect(item).toMatch(/min-width:\s*0/);
+    expect(item).toMatch(/max-width:\s*100%/);
+  });
+
+  it("wraps on words and breaks a long token, with no ellipsis", () => {
+    const chip = rule(".thread-hello__starters .polvo-suggestion-chip");
+    expect(chip).toMatch(/max-width:\s*100%/);
+    expect(chip).toMatch(/(^|[;\s])height:\s*auto/);
+    expect(chip).toMatch(/min-height:\s*44px/);
+    expect(chip).toMatch(/border-radius:\s*var\(--polvo-radius-xl\)/);
+    // The kit's label stays on one line with an ellipsis; here it gives that up.
+    expect(rule(".polvo-suggestion-chip__label")).toMatch(/white-space:\s*nowrap/);
+    const label = rule(".thread-hello__starters .polvo-suggestion-chip__label");
+    expect(label).toMatch(/min-width:\s*0/);
+    expect(label).toMatch(/white-space:\s*normal/);
+    expect(label).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(label).toMatch(/overflow:\s*visible/);
+    expect(label).toMatch(/text-overflow:\s*clip/);
   });
 });
