@@ -311,9 +311,22 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   /** What the server said is unsaved when it refused `/new` or `/clear` (409). */
   const [unsaved, setUnsaved] = useState<UnsavedWorkDetails | null>(null);
   // A child's chat links to its lead's with `?prs=open`: the pull requests are in the Changes
-  // sheet, so it opens where it was pointed to.
-  const [params] = useSearchParams();
-  const [changesOpen, setChangesOpen] = useState(params.get("prs") === "open");
+  // sheet, so it opens where it was pointed to. The address is read once and then dropped, so a
+  // `/clear` (which mounts the frame afresh), a reload or a way back does not open it again.
+  const [params, setParams] = useSearchParams();
+  const pointedToChanges = params.get("prs") === "open";
+  const [changesOpen, setChangesOpen] = useState(pointedToChanges);
+  useEffect(() => {
+    if (!pointedToChanges) return;
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete("prs");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [pointedToChanges, setParams]);
   const [discarding, setDiscarding] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);

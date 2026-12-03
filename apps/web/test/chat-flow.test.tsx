@@ -241,6 +241,26 @@ describe("a thread on the mock", () => {
     expect(thread()).not.toHaveClass("thread-body--empty");
   });
 
+  it("a chat opened with ?prs=open shows the Changes sheet once: closed, a /clear keeps it shut", async () => {
+    const u = user();
+    const { router } = renderApp(`${copywriter}?prs=open`, cobu);
+    // Pointed at its pull requests: the sheet is open, and the address no longer says so.
+    expect(await screen.findByRole("dialog", { name: "Changes" })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).not.toContain("prs"));
+    expect(router.state.location.pathname).toBe(copywriter);
+
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Changes" })).toBeNull());
+
+    await u.click(bar().getByRole("button", { name: "Chat options" }));
+    await u.click(await screen.findByRole("menuitem", { name: "Clear this chat…" }));
+    await u.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear this chat" }));
+    expect(await screen.findByText("Chat cleared")).toBeInTheDocument();
+    // The cleared chat is a fresh frame; it must not open the sheet the owner already closed.
+    expect(await screen.findByText("Say hello to Copywriter")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Changes" })).toBeNull();
+  });
+
   it("an endless thread opens at the newest page and reads earlier ones on demand", async () => {
     const u = user();
     renderApp(`/chat/${threadOf(AGENT.polZine)}`, polvera);
