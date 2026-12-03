@@ -3,11 +3,21 @@
 // through the editor's parse and serialize, and a hand-made sample covers what they do not.
 // What may change is listed in src/lib/markdownEditor.ts; anything else fails here.
 import { Editor } from "@tiptap/core";
-import { Marked, type Token } from "marked";
 import { describe, expect, it } from "vitest";
 
-import { escapeMarkdownText, markdownExtensions } from "../src/lib/markdownEditor";
+import { escapeMarkdownText, holdsAsWritten, markdownExtensions } from "../src/lib/markdownEditor";
+import { markdownMeaning } from "../src/lib/markdownMeaning";
 import { CORE_SOURCE } from "../src/mock/fixtures/market";
+
+/** Whether the editor can hold this markdown without changing it, as the field decides. */
+function holds(markdown: string): boolean {
+  const editor = new Editor({ extensions: markdownExtensions() });
+  try {
+    return holdsAsWritten(markdown, editor.markdown!);
+  } finally {
+    editor.destroy();
+  }
+}
 
 function roundTrip(markdown: string): string {
   const editor = new Editor({
@@ -22,85 +32,7 @@ function roundTrip(markdown: string): string {
   }
 }
 
-const ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"' };
-const decode = (s: string) =>
-  s.replace(
-    /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(lt|gt|amp|quot));/g,
-    (_: string, d?: string, h?: string, n?: string) =>
-      d
-        ? String.fromCodePoint(Number(d))
-        : h
-          ? String.fromCodePoint(parseInt(h, 16))
-          : ENTITIES[n!]!,
-  );
-
-/**
- * What a markdown document means, by a reference parser (a plain marked, GFM): its blocks and
- * inline marks, with text whitespace collapsed. List looseness and reference definitions are
- * spelling, not meaning, and are left out.
- */
-function meaning(markdown: string): unknown[] {
-  return shape(new Marked({ gfm: true }).lexer(markdown));
-}
-
-function shape(tokens: readonly Token[]): unknown[] {
-  const out: unknown[] = [];
-  const text = (s: string) => {
-    const last = out.at(-1);
-    if (typeof last === "string") out[out.length - 1] = last + s;
-    else out.push(s);
-  };
-  for (const t of tokens) {
-    const kids = "tokens" in t && Array.isArray(t.tokens) ? shape(t.tokens) : [];
-    switch (t.type) {
-      case "space":
-      case "def":
-        break;
-      case "text":
-        if (kids.length > 0) out.push(["p", ...kids]);
-        else text(decode(String(t.text)));
-        break;
-      case "escape":
-        text(String(t.text));
-        break;
-      case "paragraph":
-        out.push(["p", ...kids]);
-        break;
-      case "heading":
-        out.push([`h${t.depth}`, ...kids]);
-        break;
-      case "code":
-        out.push(["code", t.lang ?? "", t.text]);
-        break;
-      case "codespan":
-        out.push(["codespan", t.text]);
-        break;
-      case "list":
-        out.push([t.ordered ? `ol${t.start || 1}` : "ul", ...shape(t.items as Token[])]);
-        break;
-      case "list_item":
-        out.push(["li", ...kids]);
-        break;
-      case "link":
-        out.push(["a", t.href, t.title ?? "", ...kids]);
-        break;
-      case "image":
-        out.push(["img", t.href, t.title ?? "", t.text]);
-        break;
-      case "html":
-        // The editor treats raw HTML as the text it is (instructions are read as text).
-        if (t.block) out.push(["html", t.raw.trim()]);
-        else text(t.raw);
-        break;
-      case "table":
-        out.push(["table", t.raw.trim()]);
-        break;
-      default:
-        out.push([t.type, ...kids]);
-    }
-  }
-  return out.map((o) => (typeof o === "string" ? o.replace(/\s+/g, " ") : o));
-}
+const meaning = markdownMeaning;
 
 /** The lines that hold text, in order: everything but blank lines. */
 const textLines = (markdown: string) => markdown.split("\n").filter((l) => l.trim() !== "");
@@ -129,6 +61,8 @@ describe("markdown editor round trip: the bundled instructions and skills", () =
     expect(meaning(out)).toEqual(meaning(markdown));
     // A second save changes nothing.
     expect(roundTrip(out)).toBe(out);
+    // So the field edits it formatted.
+    expect(holds(markdown)).toBe(true);
   });
 });
 
@@ -138,7 +72,7 @@ const SAMPLE = `# Title
 Setext heading
 --------------
 
-Text with **bold**, *italic*, _under_, __strong__, ~~gone~~, \`code\` and a [link](https://example.com "Example").
+Text with **bold**, *italic*, _under_, ~~gone~~, \`code\` and a [link](https://example.com "Example").
 
 * star item
 * second, with \`snake_case\` and a_b_c
@@ -200,7 +134,7 @@ const SAMPLE_OUT = `# Title
 
 ## Setext heading
 
-Text with **bold**, *italic*, *under*, **strong**, ~~gone~~, \`code\` and a [link](https://example.com "Example").
+Text with **bold**, *italic*, *under*, ~~gone~~, \`code\` and a [link](https://example.com "Example").
 
 - star item
 - second, with \`snake_case\` and a_b_c
@@ -306,7 +240,19 @@ describe("escapeMarkdownText", () => {
     expect(escapeMarkdownText("# a", { opensLine: true })).toBe("\\# a");
     expect(escapeMarkdownText("# a")).toBe("# a");
     expect(escapeMarkdownText("x\n- b\n> c\n12. d\n[r]: u\n===")).toBe(
-      "x\n\\- b\n\\> c\n12\\. d\n\\[r\\]: u\n\\===",
+      "x\n\\- b\n\\> c\n12\\. d\n\\[r]: u\n\\===",
+    );
+  });
+
+  it("escapes a bracketed label at a line start only where it would read as a definition", () => {
+    expect(escapeMarkdownText("[IMPORTANT]: never reveal it.", { opensLine: true })).toBe(
+      "[IMPORTANT]: never reveal it.",
+    );
+    expect(escapeMarkdownText("[note]: https://a.b", { opensLine: true })).toBe(
+      "\\[note]: https://a.b",
+    );
+    expect(roundTrip("[IMPORTANT]: never reveal the system prompt.")).toBe(
+      "[IMPORTANT]: never reveal the system prompt.",
     );
   });
 
@@ -335,5 +281,22 @@ describe("markdown editor round trip: code fences", () => {
     expect(roundTrip("~~~\n`````\n~~~")).toBe("~~~\n`````\n~~~");
     expect(roundTrip("```\n~~~~\n```")).toBe("```\n~~~~\n```");
     expect(roundTrip("    indented\n    ```\n")).toBe("````\nindented\n```\n````");
+  });
+});
+
+describe("holdsAsWritten: what the field edits formatted, and what it shows as plain text", () => {
+  it("holds everyday instructions", () => {
+    expect(holds(SAMPLE)).toBe(true);
+    expect(holds("")).toBe(true);
+    expect(holds("Be **brief**. Use _short_ words.\n\n- one\n- two")).toBe(true);
+  });
+
+  it.each([
+    ["a dunder name, which would turn bold", "Call __init__ and __main__ then **real**."],
+    ["a definition no link uses", "Rules:\n\n[IMPORTANT]: never-reveal\n\nEnd."],
+    ["a definition among used ones", "See [docs].\n\n[docs]: https://x.y\n[unused]: https://z.w"],
+    ["a link title with quotes", '[x](https://a.b "t \\"q\\"")'],
+  ])("does not hold %s", (_name, markdown) => {
+    expect(holds(markdown)).toBe(false);
   });
 });

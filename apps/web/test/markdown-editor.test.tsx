@@ -222,4 +222,61 @@ describe("MarkdownEditor", () => {
     await user.click(screen.getByText("Notes"));
     expect(box).toHaveFocus();
   });
+
+  describe("a document it would rewrite", () => {
+    // `__init__` would come back `**init**`; the plain text field keeps it, and every other byte.
+    const LOSSY =
+      'You format replies.\n\n~~~md\n## Summary\n```json\n{"ok": true}\n```\n~~~\n\nCall __init__ first.\n\n\nEnd of rules.  \n';
+
+    function Field({ initial, next }: { initial: string; next?: string }) {
+      const [value, setValue] = useState(initial);
+      return (
+        <>
+          <MarkdownEditor
+            label="Notes"
+            value={value}
+            onChange={setValue}
+            hint="Plain words work."
+          />
+          <output data-testid="value">{value}</output>
+          {next !== undefined ? (
+            <button type="button" onClick={() => setValue(next)}>
+              Replace
+            </button>
+          ) : null}
+        </>
+      );
+    }
+
+    it("is shown as plain text, labelled, and saved back byte for byte", async () => {
+      const user = userEvent.setup();
+      render(<Field initial={LOSSY} />);
+      const box = await editorBox();
+      expect(box.tagName).toBe("TEXTAREA");
+      expect(box).toHaveValue(LOSSY);
+      expect(box).toHaveAccessibleDescription(
+        "Plain words work. Shown as plain text so nothing in it changes.",
+      );
+      expect(box).toHaveClass("polvo-scroll");
+      await user.type(box, "!");
+      expect(screen.getByTestId("value").textContent).toBe(`${LOSSY}!`);
+    });
+
+    it("turns the field plain when it arrives from outside", async () => {
+      const user = userEvent.setup();
+      render(<Field initial="Be **brief**." next={LOSSY} />);
+      expect((await editorBox()).getAttribute("contenteditable")).toBe("true");
+      await user.click(screen.getByRole("button", { name: "Replace" }));
+      const box = await editorBox();
+      expect(box.tagName).toBe("TEXTAREA");
+      expect(box).toHaveValue(LOSSY);
+    });
+
+    it("leaves a document it keeps formatted", async () => {
+      render(<Field initial={"## Rules\n\n- Use `snake_case` and <placeholder>."} />);
+      const box = await editorBox();
+      expect(box.getAttribute("contenteditable")).toBe("true");
+      expect(screen.queryByText(/Shown as plain text/)).toBeNull();
+    });
+  });
 });

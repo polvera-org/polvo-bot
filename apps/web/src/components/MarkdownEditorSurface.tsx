@@ -10,7 +10,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorContent, useEditor, useEditorState, type UseEditorOptions } from "@tiptap/react";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { markdownExtensions } from "../lib/markdownEditor";
+import { holdsAsWritten, markdownExtensions } from "../lib/markdownEditor";
 
 /** What the field's handle reaches once the editor has loaded. */
 export interface SurfaceControl {
@@ -147,15 +147,10 @@ interface SurfaceProps {
   describedBy: string | undefined;
   invalid: boolean;
   onReady: (control: SurfaceControl | null) => void;
+  /** The value is one the editor would rewrite (`holdsAsWritten`): show it as plain text. */
+  onPlain: () => void;
 }
 
-/**
- * The Tiptap host. It renders as seldom as it can: every render of a `useEditor` host hands the
- * options back to the editor a moment later, which rewrites the selection under the caret (between
- * two keystrokes, or mid-composition on a phone keyboard). So the value comes and goes through
- * `SurfaceControl` and callbacks, not props, and what follows the editor's state (toolbar,
- * placeholder) renders in children.
- */
 function Surface({
   id,
   initialValue,
@@ -165,6 +160,7 @@ function Surface({
   describedBy,
   invalid,
   onReady,
+  onPlain,
 }: SurfaceProps) {
   /** The value the editor is made from. */
   const firstValue = useRef(initialValue);
@@ -250,8 +246,10 @@ function Surface({
     if (editor && !editor.isDestroyed) editor.view.setProps({});
   }, [editor, attrKey]);
 
-  useEffect(() => {
+  // Before paint, so a value shown as plain text never flashes formatted first.
+  useLayoutEffect(() => {
     if (!editor) return;
+    const codec = editor.markdown;
     // The editor this field holds, which is not always the first one made (StrictMode mounts
     // twice, and `onCreate` can name the editor that was thrown away). A new one is as it was
     // made: `initialValue`, unedited.
@@ -259,18 +257,28 @@ function Surface({
       editorRef.current = editor;
       baseline.current = { markdown: firstValue.current, doc: editor.state.doc };
       current.current = firstValue.current;
+      if (codec && !holdsAsWritten(firstValue.current, codec)) {
+        onPlain();
+        return;
+      }
     }
     onReady({
       focus: (focusOptions) => editor.view.dom.focus(focusOptions),
       // A new value from outside (a suggestion taken, an undo, a style line): load it, quietly.
       load: (markdown) => {
         if (markdown === current.current || editor.isDestroyed) return;
+        current.current = markdown;
+        if (codec && !holdsAsWritten(markdown, codec)) {
+          onPlain();
+          return;
+        }
         editor.commands.setContent(markdown, { contentType: "markdown", emitUpdate: false });
         baseline.current = { markdown, doc: editor.state.doc };
-        current.current = markdown;
       },
     });
     return () => onReady(null);
+    // `onPlain` is a stable state setter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, onReady]);
 
   if (!editor) return null;

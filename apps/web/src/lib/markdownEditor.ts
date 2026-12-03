@@ -5,6 +5,8 @@ import { Markdown, type MarkdownManager } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { Marked, Tokenizer, type marked, type Tokens } from "marked";
 
+import { sameMeaning } from "./markdownMeaning";
+
 /*
  * The markdown the editor reads and writes. The stored value is the markdown string (agent
  * instructions, which a model reads as plain text), so a round trip must keep the text as written,
@@ -13,7 +15,7 @@ import { Marked, Tokenizer, type marked, type Tokens } from "marked";
  * instructions and skills through parse and serialize and fails on any drift.
  *
  * Accepted normalisations (same meaning, a different spelling):
- * - bullets `*` and `+` become `-`; `_em_` becomes `*em*`, `__strong__` becomes `**strong**`;
+ * - bullets `*` and `+` become `-`; `_em_` becomes `*em*`;
  * - a setext heading becomes `#`; an indented code block becomes a fenced one;
  * - blank lines: a paragraph directly followed by a list gets one, a loose list's go (it becomes
  *   tight), and a blank line inside a fence in a list item carries the item's indent;
@@ -23,6 +25,10 @@ import { Marked, Tokenizer, type marked, type Tokens } from "marked";
  *   which read back as none;
  * - a code fence is written with its own character (``` or ~~~), one longer than any run of it
  *   that starts a line inside, and never shorter than three.
+ *
+ * Whatever else a value holds that the editor would rewrite (a `__dunder__`, a definition no
+ * link uses, an unstable link title) fails `holdsAsWritten`, and the field shows that value as
+ * plain text instead of rewriting it.
  */
 
 /** The parser: GFM without raw HTML, bare-URL links or checkboxes, all kept as the text they are. */
@@ -178,9 +184,17 @@ const DECODED_REFERENCE = /^&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|lt|gt|quot|amp);/
 const LINE_START =
   /^( {0,3})(?:(#{1,6})(?=[ \t]|$)|(>)|([-+*])(?=[ \t]|$)|(\d{1,9})([.)])(?=[ \t]|$)|(=+|-+)(?=[ \t]*$)|(\[)(?=[^\]\n]*\]:))/;
 
+/** A plain parser, to ask whether a line would read as a link reference definition. */
+const definitionCheck = new Marked({ gfm: true });
+const readsAsDefinition = (line: string) =>
+  Object.keys(definitionCheck.lexer(line).links).length > 0;
+
 function escapeLineStart(line: string): string {
   const m = LINE_START.exec(line);
   if (!m) return line;
+  // `[label]: words` is text unless it parses as a definition (`[label]: url "title"`): only then
+  // does its `[` need escaping.
+  if (m[8] !== undefined && !readsAsDefinition(line)) return line;
   const lead = m[1]!;
   const rest = line.slice(lead.length);
   // An ordered marker escapes its dot (`1\.`); everything else its first character.
@@ -221,7 +235,7 @@ function needsEscape(
         (prev !== undefined && next !== undefined && isSpace(prev) && isSpace(next))
       );
     case "]":
-      return next === undefined ? !closesBlock : next === "(" || next === "[" || next === ":";
+      return next === undefined ? !closesBlock : next === "(" || next === "[";
     case "&":
       return DECODED_REFERENCE.test(rest);
     default:
@@ -321,4 +335,18 @@ export function markdownExtensions(): AnyExtension[] {
     RawMarkdownInline,
     InstructionsMarkdown.configure({ marked: createMarked() }),
   ];
+}
+
+/** Parse and write markdown: what `holdsAsWritten` needs of the editor's `MarkdownManager`. */
+type MarkdownCodec = Pick<MarkdownManager, "parse" | "serialize">;
+
+/**
+ * Whether the editor can hold this markdown without changing what it says: its rewriting means
+ * the same (`sameMeaning`) and a second save writes it the same again. One edit writes the whole
+ * document back, so a value that fails is shown as plain text, and stays exactly as written.
+ */
+export function holdsAsWritten(markdown: string, codec: MarkdownCodec): boolean {
+  const once = codec.serialize(codec.parse(markdown));
+  const twice = codec.serialize(codec.parse(once));
+  return once === twice && sameMeaning(markdown, once);
 }

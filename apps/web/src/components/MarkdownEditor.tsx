@@ -1,4 +1,4 @@
-import { SkeletonList } from "@polvo/ui";
+import { SkeletonList, Textarea } from "@polvo/ui";
 import {
   lazy,
   Suspense,
@@ -8,6 +8,7 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
   type Ref,
 } from "react";
@@ -23,6 +24,9 @@ import "./markdown-editor.css";
 const MarkdownEditorSurface = lazy(() =>
   import("./MarkdownEditorSurface").then((m) => ({ default: m.MarkdownEditorSurface })),
 );
+
+/** Why a value is in a plain text field (see `holdsAsWritten` in lib/markdownEditor.ts). */
+const PLAIN_NOTE = "Shown as plain text so nothing in it changes.";
 
 /** How far the editor's reports may run ahead of the form's renders. */
 const MAX_ECHOES = 64;
@@ -52,6 +56,9 @@ export interface MarkdownEditorProps {
  * and the value stays a markdown string. Use it for long markdown a person writes (agent
  * instructions). Keyboard: the usual markdown shortcuts and Mod-B / Mod-I; Escape leaves the
  * field, so Tab goes on to the next control (in a list, Tab indents).
+ *
+ * A value the editor would rewrite (a `__dunder__` name, a definition no link uses) is shown in a
+ * plain text field instead, with a note, and kept byte for byte.
  */
 export function MarkdownEditor({
   label,
@@ -71,13 +78,24 @@ export function MarkdownEditor({
   const errorId = error ? `${baseId}-error` : undefined;
   const invalid = error != null && error !== false;
 
+  // Plain text from the first value the editor would rewrite on, for the field's life.
+  const [plain, setPlain] = useState(false);
+  const onPlain = useCallback(() => setPlain(true), []);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+
   // The surface registers itself once it has loaded; a focus asked for before then waits for it.
   const surface = useRef<SurfaceControl | null>(null);
   const pendingFocus = useRef<FocusOptions | null>(null);
   const focus = (options?: FocusOptions) => {
-    if (surface.current) surface.current.focus(options);
+    if (plain) textarea.current?.focus(options);
+    else if (surface.current) surface.current.focus(options);
     else pendingFocus.current = options ?? {};
   };
+  useEffect(() => {
+    if (!plain || !pendingFocus.current) return;
+    textarea.current?.focus(pendingFocus.current);
+    pendingFocus.current = null;
+  }, [plain]);
   useImperativeHandle(ref, () => ({ focus }));
 
   // The editor takes the value through its control, so typing does not render it again; the latest
@@ -120,6 +138,30 @@ export function MarkdownEditor({
     }
   }, []);
 
+  if (plain) {
+    const field = (
+      <Textarea
+        ref={textarea}
+        id={baseId}
+        className="md-editor__plain polvo-scroll"
+        label={label}
+        value={value}
+        placeholder={placeholder}
+        autosize
+        rows={8}
+        error={error}
+        hint={
+          <>
+            {hint ? <>{hint} </> : null}
+            {PLAIN_NOTE}
+          </>
+        }
+        onChange={(e) => onChangeRef.current(e.target.value)}
+      />
+    );
+    return className ? <div className={className}>{field}</div> : field;
+  }
+
   return (
     <div className={["polvo-field", "md-editor-field", className].filter(Boolean).join(" ")}>
       {/* Not a <label>: the field is no form control. A click on it still focuses the editor. */}
@@ -143,6 +185,7 @@ export function MarkdownEditor({
             describedBy={[hintId, errorId].filter(Boolean).join(" ") || undefined}
             invalid={invalid}
             onReady={onReady}
+            onPlain={onPlain}
           />
         </Suspense>
       </div>

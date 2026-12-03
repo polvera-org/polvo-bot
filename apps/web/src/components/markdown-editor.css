@@ -106,6 +106,13 @@
   outline: none;
 }
 
+/* A value shown as plain text (see MarkdownEditor): the textarea grows with it up to the rich
+   box's height, then scrolls inside (the kit's autosize hides overflow; this caps it). */
+.md-editor__plain.polvo-textarea {
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+}
+
 .md-editor__loading {
   padding: var(--polvo-space-3);
 }
@@ -116,7 +123,8 @@
   .md-editor__placeholder {
     font-size: var(--polvo-text-md);
   }
-  .md-editor__scroll {
+  .md-editor__scroll,
+  .md-editor__plain.polvo-textarea {
     max-height: min(55vh, 28rem);
   }
 }
