@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Work loop
+
+- **Your goals are the sprint.** The work loop builds issues that fit your goals first, then by
+  Priority; issues that fit no goal still get built, after those. It readies three Backlog issues
+  a day instead of two.
+- **Each goal says when it is done**, as something GitHub can answer: "milestone v0.3.0 has no
+  open issues", "#152 closed", "every issue labelled X closed". The `work-loop.md` template shows
+  the format.
+- **The morning brief checks your goals.** It says which goals look done and why, and when no
+  Ready or Backlog issue fits any goal. Once every goal looks done, it opens by asking to re-plan,
+  and the loop builds by Priority alone until you do.
+- **Re-planning is a chat with your main agent.** It proposes the next goals from your board and
+  milestones, agrees them with you, proposes Priority changes and which Backlog issues to make
+  Ready and applies only what you agree to, and only then writes the new goals into
+  `work-loop.md`. The loop's rounds and the brief never change your goals.
+
 ### Look
 
 - A delete confirmation for an automation, agent or skill with a long name stays inside the
