@@ -50,7 +50,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/lead",
     kind: "agent",
-    version: "12",
+    version: "11",
     name: "Ori",
     summary: "Your main agent and thinking partner. Talk to it, and it gets the team on the job.",
     pitch:

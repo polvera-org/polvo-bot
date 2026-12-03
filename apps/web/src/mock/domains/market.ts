@@ -242,8 +242,6 @@ function createRecord(ctx: MockContext, e: MarketCatalogEntry): string {
       skills,
       avatarSeed: t.agent.avatarSeed ?? slug,
       directChat: t.agent.directChat ?? true,
-      // As the API: a bundle never switches Can lead on; the owner does (setup does for the main agent).
-      canLead: false,
       traits: t.agent.traits ?? [],
       credentialIds: [],
       perRunLimitUsd: t.agent.perRunLimitUsd ?? null,
