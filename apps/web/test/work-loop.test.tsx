@@ -25,8 +25,16 @@ beforeEach(() => {
   );
 });
 
-/** A Work loop as the bundle ships it, asking `agentId` (the space's main agent). */
-async function makeWorkLoop(server: MockServer, spaceId: string, agentId: string): Promise<AutomationDto> {
+/**
+ * A Work loop as the bundle ships it, asking `agentId` (the space's main agent). `v2`: as it was
+ * before goals, with no `requireGoals` and no `notify`.
+ */
+async function makeWorkLoop(
+  server: MockServer,
+  spaceId: string,
+  agentId: string,
+  { v2 = false }: { v2?: boolean } = {},
+): Promise<AutomationDto> {
   const res = await server.fetch("/api/automations", {
     method: "POST",
     headers: { "x-space-id": spaceId, "content-type": "application/json" },
@@ -40,7 +48,10 @@ async function makeWorkLoop(server: MockServer, spaceId: string, agentId: string
           type: "core.call_tool",
           kind: "action",
           label: "Read the work status",
-          config: { tool: "work_status", input: { dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, requireGoals: true } },
+          config: {
+            tool: "work_status",
+            input: { dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, ...(v2 ? {} : { requireGoals: true }) },
+          },
           position: { x: 240, y: 0 },
         },
         {
@@ -56,7 +67,7 @@ async function makeWorkLoop(server: MockServer, spaceId: string, agentId: string
           type: "core.prompt_agent",
           kind: "action",
           label: "Ask your main agent",
-          config: { agentId, thread: "agent", prompt: "Work loop round. Follow the skill." },
+          config: { agentId, thread: "agent", prompt: "Work loop round. Follow the skill.", ...(v2 ? {} : { notify: false }) },
           position: { x: 720, y: 0 },
         },
       ],
@@ -71,9 +82,9 @@ async function makeWorkLoop(server: MockServer, spaceId: string, agentId: string
   return (await res.json()) as AutomationDto;
 }
 
-async function openWorkLoop(spaceId: string, agentId: string) {
+async function openWorkLoop(spaceId: string, agentId: string, opts: { v2?: boolean } = {}) {
   const app = renderApp("/automations", { spaceId });
-  const made = await makeWorkLoop(app.server, spaceId, agentId);
+  const made = await makeWorkLoop(app.server, spaceId, agentId, opts);
   await act(() => app.router.navigate(`/automations/${made.id}`));
   await screen.findByRole("heading", { level: 1, name: "Work loop" });
   return { ...app, made };
@@ -108,9 +119,43 @@ describe("the work loop's goals on its page", () => {
       screen.getByText(/The work loop starts nothing until you and Builder agree on your first goals\./),
     ).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: /Goals/ })).toBeNull();
+    // Its chat says nothing until there are goals, and the row says so.
+    expect(screen.getByText("Runs post here once you have goals.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Set goals with Builder" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.mavuBuilder)}`));
     expect(readDraft(threadOf(AGENT.mavuBuilder))).toBe("Let's set the work loop's first goals.");
+  });
+
+  it("an older Work loop that does not wait for goals says updating it makes it wait", async () => {
+    await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder, { v2: true });
+    expect(await screen.findByText("No goals yet")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This copy starts work without goals. Update it from the Market and it waits until you and Builder agree on your first goals.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/checks quietly/)).toBeNull();
+    // It runs as before, so its chat row is the usual one.
+    expect(screen.queryByText("Runs post here once you have goals.")).toBeNull();
+  });
+
+  /** Opens the loop's editor, then its agent step's Advanced fields, and gives the Notify switch. */
+  async function notifySwitch(opts: { v2?: boolean }) {
+    const user = userEvent.setup();
+    const { server, router } = renderApp("/automations", { spaceId: SPACE.polvera, viewport: "phone" });
+    const made = await makeWorkLoop(server, SPACE.polvera, AGENT.polLesson, opts);
+    await act(() => router.navigate(`/automations/${made.id}/edit`));
+    await user.click(await screen.findByRole("button", { name: /^Ask your main agent\./ }, { timeout: 5000 }));
+    await user.click(await screen.findByText("Advanced"));
+    return screen.findByRole("switch", { name: /Notify me when it is done/ });
+  }
+
+  it("the agent step's Notify switch reads on when the field is left out, as the push does", async () => {
+    expect(await notifySwitch({ v2: true })).toBeChecked();
+  });
+
+  it("the Work loop's agent step has Notify off", async () => {
+    expect(await notifySwitch({})).not.toBeChecked();
   });
 
   it("a note the server could not read says so, with the same way to set goals", async () => {
@@ -170,6 +215,24 @@ describe("a routine's turn in the owner's chat", () => {
     await user.click(more);
     expect(bubble.querySelector(".bubble__text--line")).toBeNull();
     expect(within(bubble).getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("an automation's post that started no run (a summary, a plan) stays whole", async () => {
+    const post = [
+      "Morning summary, Thursday.",
+      "Three pull requests wait for you; the release branch is green.",
+      "Today: the date bug, then the onboarding copy.",
+    ].join("\n");
+    const { server, router } = renderApp("/", { spaceId: SPACE.mavu });
+    server.db
+      .table<{ id: string; author: string; text: string; runId: string | null }>(T.messages)
+      .update(mid(302, 0), { author: "automation", text: post, runId: null });
+    await act(() => router.navigate(`/chat/${threadOf(AGENT.mavuBuilder)}`));
+    const from = await screen.findByText("From an automation");
+    const bubble = from.closest(".bubble") as HTMLElement;
+    expect(bubble.querySelector(".bubble__text--line")).toBeNull();
+    expect(within(bubble).queryByRole("button", { name: "Show all" })).toBeNull();
+    expect(bubble).toHaveTextContent("Today: the date bug, then the onboarding copy.");
   });
 
   it("the owner's own message is not clamped to a line", async () => {

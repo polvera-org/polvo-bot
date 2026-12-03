@@ -144,6 +144,8 @@ export function AutomationDetail() {
   const goalsChat = useGoalsChat(automation.data ?? { nodes: [] });
   // Only the Work loop's switch-on looks for the brief: the list is read once it is on this page.
   const gated = automation.data ? needsGoals(automation.data) : false;
+  /** The Work loop waits for goals: its runs say nothing until they are set. */
+  const waitsForGoals = gated && goals.data !== undefined && goals.data.state !== "set";
   const all = useAutomations();
 
   const [noteOpen, setNoteOpen] = useState(false);
@@ -198,7 +200,7 @@ export function AutomationDetail() {
    * offer the chat that sets them; with the Morning brief off, suggest it in one sentence.
    */
   const switchedOn = (name: string) => {
-    const noGoals = gated && goals.data !== undefined && goals.data.state !== "set";
+    const noGoals = waitsForGoals;
     const brief = (all.data ?? []).find((x) => x.source?.key === MORNING_BRIEF);
     const said = noGoals
       ? `It starts nothing until you set goals with ${goalsChat.name}.`
@@ -448,13 +450,21 @@ export function AutomationDetail() {
                   to={`/chat/${thread.id}`}
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description="Each run posts here, and you can answer from there."
+                  description={
+                    waitsForGoals
+                      ? "Runs post here once you have goals."
+                      : "Each run posts here, and you can answer from there."
+                  }
                 />
               ) : (
                 <NavRow
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description="Switch it on and each run will post in your chats."
+                  description={
+                    waitsForGoals
+                      ? "Runs post here once you have goals."
+                      : "Switch it on and each run will post in your chats."
+                  }
                 />
               )}
               {auto.source ? (

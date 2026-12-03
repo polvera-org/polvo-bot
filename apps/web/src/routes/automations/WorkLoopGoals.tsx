@@ -30,6 +30,13 @@ export const needsGoals = (a: Graph): boolean =>
       (n.config.input as Record<string, unknown>).requireGoals === true,
   );
 
+/**
+ * A Work loop from before goals (v2, or a copy of it): it branches on `work_status` to start work,
+ * but does not wait for goals. The Morning brief has no branch: it starts nothing either way.
+ */
+export const startsWithoutGoals = (a: Graph): boolean =>
+  readsWorkStatus(a) && !needsGoals(a) && a.nodes.some((n) => n.type === "core.branch");
+
 /** The agent the routine asks: its `core.prompt_agent` step's. */
 export const askedAgentId = (a: Graph): string | null => {
   const id = a.nodes.find((n) => n.type === "core.prompt_agent")?.config.agentId;
@@ -116,8 +123,9 @@ export function WorkLoopGoals({ a, goals }: { a: AutomationDto; goals: UseQueryR
         ) : null
       }
     >
-      The work loop starts nothing until you and {chat.name} agree on your first goals. Until then
-      it checks quietly and says nothing.
+      {startsWithoutGoals(a)
+        ? `This copy starts work without goals. Update it from the Market and it waits until you and ${chat.name} agree on your first goals.`
+        : `The work loop starts nothing until you and ${chat.name} agree on your first goals. Until then it checks quietly and says nothing.`}
     </Banner>
   );
 }
