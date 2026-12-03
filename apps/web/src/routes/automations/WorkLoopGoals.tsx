@@ -60,27 +60,58 @@ export const askedAgentId = (a: Graph): string | null => {
 /** Where the agent's Can lead switch is: its settings, opened on Advanced. */
 export const leadSettingsPath = (agentId: string): string => `/agents/${agentId}/edit?focus=advanced`;
 
+/** The routine's editor, opened on step `stepId`'s settings. */
+export const editStepPath = (automationId: string, stepId: string): string =>
+  `/automations/${automationId}/edit?step=${encodeURIComponent(stepId)}`;
+
 /**
- * The Work loop's agent when it is known and can't lead (Can lead off), else null. Without Can
- * lead it has no `work_status`, children or spawn tools, so the loop starts nothing.
+ * Why the Work loop's agent won't lead, as the engine's `readWorkLead` reads it. `cannot_lead`: the
+ * agent is here with Can lead off. `missing`: its ask step names no live agent (deleted, unknown,
+ * or a key such as `core/lead` that was never swapped for an id); `stepId` is that step.
  */
-export function useCannotLead(a: Graph): { agentId: string; name: string } | null {
+export type LeadGap =
+  | { state: "cannot_lead"; agentId: string; name: string }
+  | { state: "missing"; stepId: string };
+
+/**
+ * The Work loop's lead gap, else null. Without Can lead the agent has no `work_status`, children or
+ * spawn tools, and without the agent there is no one to wake: either way the loop starts nothing.
+ * Nothing is said while the agents list is still loading, when every agent would look missing.
+ */
+export function useLeadGap(a: Graph): LeadGap | null {
   const cx = useAutomationContext();
-  if (!startsWork(a)) return null;
+  if (!startsWork(a) || !cx.agentsLoaded) return null;
   const ask = a.nodes.find((n) => n.type === "core.prompt_agent");
-  const agent = ask ? cx.agentOf(ask) : undefined;
+  if (!ask) return null;
+  const agent = cx.agentOf(ask);
+  if (!agent) return { state: "missing", stepId: ask.id };
   // Absent reads as off, as the agent's own settings show it.
-  return agent && agent.canLead !== true ? { agentId: agent.id, name: agent.name } : null;
+  return agent.canLead !== true ? { state: "cannot_lead", agentId: agent.id, name: agent.name } : null;
 }
 
 /**
- * Shown before the goals: the Work loop's agent can't lead, so the loop starts nothing whatever
- * the goals say. The button opens that agent's settings, where the Can lead switch is.
+ * Shown before the goals: the Work loop's agent can't lead, or is gone, so the loop starts nothing
+ * whatever the goals say. The button opens where it is fixed: that agent's settings, where the Can
+ * lead switch is, or the routine's editor on the step that asks the agent.
  */
 export function WorkLoopLead({ a }: { a: AutomationDto }) {
-  const gap = useCannotLead(a);
+  const gap = useLeadGap(a);
   const navigate = useNavigate();
   if (!gap) return null;
+  if (gap.state === "missing")
+    return (
+      <Banner
+        tone="warning"
+        title="The agent this routine asks is gone"
+        action={
+          <Button size="sm" onClick={() => void navigate(editStepPath(a.id, gap.stepId))}>
+            Choose an agent
+          </Button>
+        }
+      >
+        So the work loop starts nothing. Choose another agent in the step that asks it.
+      </Banner>
+    );
   return (
     <Banner
       tone="warning"

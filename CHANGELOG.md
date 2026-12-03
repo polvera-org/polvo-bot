@@ -25,6 +25,11 @@ Upgrading from 0.2.1: `sudo polvo upgrade` finds this release by itself. There a
   that agent's settings, and so does the toast when you switch the routine on. Update the Work
   loop and the Run the work loop skill from the Market to get it; an older copy keeps working as
   before.
+- **The Work loop's page says when the agent it asks is gone.** With the lead check on, a Work
+  loop whose agent was deleted, or that still names the Market's key for it (`core/lead`), ended
+  every hour quietly while its page showed nothing. The page now says "The agent this routine asks
+  is gone", with a button that opens the routine's editor on the step that asks it, and its chat
+  row says runs post nothing until you choose one.
 - **Editing an agent saves even when another agent has its name.** The editor refused every
   change to an agent ("You already have an agent with that name") when a second agent shared its
   name, even with the name untouched. Keeping an agent's own name is never refused now; renaming

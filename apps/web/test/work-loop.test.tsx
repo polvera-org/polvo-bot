@@ -1,7 +1,8 @@
 // The Work loop's first run (work loop first run design 2.5, 2.6): the goals on the routine's page,
 // read-only, with the button that opens the main agent's chat with a draft; the toast when it is
 // switched on without goals; and a routine's prompt shown as one line in the owner's chat. Before
-// the goals, a banner when the loop's agent can't lead (Can lead off), and the toast to match.
+// the goals, a banner when the loop's agent can't lead (Can lead off) or is gone, and the toast to
+// match.
 import type { AutomationDto } from "@polvo/shared";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -246,6 +247,62 @@ describe("the work loop's agent can't lead", () => {
     expect(await screen.findByText("Lesson Writer can't lead yet")).toBeInTheDocument();
   });
 
+  it("a deleted agent reads as gone: the banner, its chat row, and Choose an agent opens its step", async () => {
+    const user = userEvent.setup();
+    const app = renderApp("/automations", { spaceId: SPACE.polvera });
+    const made = await makeWorkLoop(app.server, SPACE.polvera, AGENT.polLesson);
+    app.server.db.table(T.agents).remove(AGENT.polLesson);
+    await act(() => app.router.navigate(`/automations/${made.id}`));
+    const title = await screen.findByText("The agent this routine asks is gone");
+    const banner = title.closest(".polvo-banner") as HTMLElement;
+    expect(
+      within(banner).getByText("So the work loop starts nothing. Choose another agent in the step that asks it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/can't lead yet/)).toBeNull();
+    // Its runs wake no one, so its chat says nothing until there is an agent to ask.
+    expect(screen.getByText("Runs post here once you choose an agent for it.")).toBeInTheDocument();
+    await user.click(within(banner).getByRole("button", { name: "Choose an agent" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/automations/${made.id}/edit`));
+    expect(app.router.state.location.search).toBe("?step=loop");
+    // The editor opens on the step that asks the agent.
+    expect(
+      await screen.findByRole("complementary", { name: "Ask your main agent" }, { timeout: 5000 }),
+    ).toBeInTheDocument();
+  });
+
+  it("an unswapped agent key (core/lead) reads as gone, and it can't be switched on", async () => {
+    const app = renderApp("/automations", { spaceId: SPACE.polvera });
+    const made = await makeWorkLoop(app.server, SPACE.polvera, "core/lead");
+    await act(() => app.router.navigate(`/automations/${made.id}`));
+    expect(await screen.findByText("The agent this routine asks is gone")).toBeInTheDocument();
+    expect(screen.getByText("Runs post here once you choose an agent for it.")).toBeInTheDocument();
+    // The server refuses to switch it on while its agent is gone, so no switch-on toast can say so.
+    expect(await screen.findByRole("switch")).toBeDisabled();
+  });
+
+  it("says nothing about a gone agent while the agents list is still loading", async () => {
+    const app = renderApp("/automations", { spaceId: SPACE.polvera });
+    const made = await makeWorkLoop(app.server, SPACE.polvera, AGENT.polLesson);
+    app.server.db.table(T.agents).remove(AGENT.polLesson);
+    // Hold the agents list: every agent looks missing until it comes.
+    const real = app.server.fetch;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    app.server.fetch = async (url, init) => {
+      if (/\/agents$/.test(String(url)) && (init?.method ?? "GET") === "GET") await held;
+      return real(url, init);
+    };
+    await act(() => app.queryClient.resetQueries({ predicate: (q) => q.queryKey.at(-1) === "agents" }));
+    await act(() => app.router.navigate(`/automations/${made.id}`));
+    await screen.findByRole("heading", { level: 1, name: "Work loop" });
+    await screen.findByRole("region", { name: /Goals/ });
+    expect(screen.queryByText("The agent this routine asks is gone")).toBeNull();
+    expect(screen.queryByText("Runs post here once you choose an agent for it.")).toBeNull();
+    // Once it has come, the gone agent shows.
+    release();
+    expect(await screen.findByText("The agent this routine asks is gone")).toBeInTheDocument();
+  });
+
   it("an older copy without the lead gate shows the banner, and its chat row stays the usual one", async () => {
     await openWorkLoop(SPACE.mavu, AGENT.mavuBuilder, { v3: true });
     expect(await screen.findByText("Builder can't lead yet")).toBeInTheDocument();
@@ -307,6 +364,10 @@ describe("the routine's Its chat row", () => {
     // Waiting for its agent to lead comes first.
     expect(chatRowWords({ thread: true, enabled: true, waitsForGoals: true, waitsForLead: "Ori" })).toBe(
       "Runs post here once Ori can lead.",
+    );
+    // An agent that is gone comes before both.
+    expect(chatRowWords({ thread: false, enabled: true, waitsForGoals: true, agentGone: true })).toBe(
+      "Runs post here once you choose an agent for it.",
     );
   });
 });
