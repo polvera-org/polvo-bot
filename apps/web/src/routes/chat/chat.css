@@ -510,6 +510,18 @@
   -webkit-line-clamp: 12;
   line-clamp: 12;
 }
+/* a routine's prompt: its first line only, cut with an ellipsis, until "Show all" (the same
+   words every round). The rich text is a grid, which a line clamp does not reach, so the first
+   block is held to one line and the rest is hidden. */
+.bubble__text--line .polvo-md > * {
+  margin-block: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bubble__text--line .polvo-md > :not(:first-child) {
+  display: none;
+}
 .bubble__more.polvo-button,
 .bubble__remove.polvo-button {
   font-size: var(--polvo-text-sm);

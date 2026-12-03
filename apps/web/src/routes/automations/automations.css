@@ -589,3 +589,19 @@
     transition: none;
   }
 }
+
+/* ---- the Work loop's goals: a numbered list printed as one row of the group ---- */
+
+.auto-goals__list {
+  margin: 0;
+  padding: var(--polvo-space-3) var(--polvo-space-4) var(--polvo-space-3) var(--polvo-space-6);
+  display: grid;
+  gap: var(--polvo-space-2);
+  font-size: var(--polvo-text-md);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}
+.auto-goals__goal::marker {
+  font-family: var(--polvo-font-mono);
+  color: var(--polvo-text-muted);
+}
