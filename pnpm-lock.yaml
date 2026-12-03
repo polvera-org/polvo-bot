@@ -80,6 +80,9 @@ importers:
       '@polvo/plugin-codex':
         specifier: workspace:*
         version: link:../../packages/plugins/codex
+      '@polvo/plugin-crabagent':
+        specifier: workspace:*
+        version: link:../../packages/plugins/crabagent
       '@polvo/plugin-cursor':
         specifier: workspace:*
         version: link:../../packages/plugins/cursor

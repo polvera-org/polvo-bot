@@ -66,6 +66,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/acp` | `@polvo/acp` | The base for harnesses that speak the Agent Client Protocol: a plugin describes its agent as an `AcpProfile`, and `createAcpHarness` gives the engine an ordinary `Harness`. A library, not a plugin ([README](../packages/acp/README.md)) |
 | `packages/plugins/claude` | `@polvo/plugin-claude` | The Claude Code harness, with two transports: `cli` (the default, the CLI's own JSON stream) and `acp` (the Claude Code ACP adapter over `@polvo/acp`). Both run one pinned CLI ([README](../packages/plugins/claude/README.md)) |
 | `packages/plugins/codex` | `@polvo/plugin-codex` | The Codex harness, on `@polvo/acp`. Off until switched on ([README](../packages/plugins/codex/README.md)) |
+| `packages/plugins/crabagent` | `@polvo/plugin-crabagent` | The crabagent harness (Sandcrab's own agent), on `@polvo/acp`. Its process starts on the host and its tools run in a Sandcrab sandbox it makes itself. Off until switched on ([README](../packages/plugins/crabagent/README.md)) |
 | `packages/plugins/antigravity` | `@polvo/plugin-antigravity` | The Antigravity CLI harness, on `@polvo/acp`. Off until switched on ([README](../packages/plugins/antigravity/README.md)) |
 | `packages/plugins/cursor` | `@polvo/plugin-cursor` | The Cursor harness. Less tested than Claude Code; its README says exactly what was and was not run ([README](../packages/plugins/cursor/README.md)) |
 | `packages/plugins/slack` | `@polvo/plugin-slack` | Slack: a channel, the `slack_post` tool, a message trigger and a send step. Tested against a fake only ([README](../packages/plugins/slack/README.md)) |
@@ -85,7 +86,7 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
 - `base` imports nothing. Every other package may import it; its `.` entry runs in the browser
   too, and `@polvo/base/node` is for server code only.
 - `kernel` imports `base` only. Plugins import `kernel` and never the engine. The Claude Code,
-  Codex and Antigravity plugins also import `acp`; the GitHub plugin imports `db`,
+  Codex, Antigravity and crabagent plugins also import `acp`; the GitHub plugin imports `db`,
   `automations` and `shared`; the research plugin imports `db`, `automations` and `web-tools`;
   the Voice calls plugin imports `db` and `shared`.
 - `engine` imports `kernel`, `db` and `workspaces`. It does not import Fastify, a plugin or
@@ -162,7 +163,7 @@ environment; every problem is reported together and the process exits with code 
    orchestration, `assertGit` stops the start on git older than 2.38. The engine provides the
    kernel's service keys. The host adds `PluginFailures` (the failure ledger), `BundledAgents`,
    `OrchestrationService` and `FastModel` (a voice call's model turn, `src/fast-model.ts`).
-7. `kernel.load(firstPartyPlugins())`: Claude, Cursor, Codex, Antigravity, Slack, Research,
+7. `kernel.load(firstPartyPlugins())`: Claude, Cursor, Codex, Antigravity, crabagent, Slack, Research,
    GitHub, Voice calls and the bundles,
    from `apps/api/src/plugins/registry.ts`.
 8. The MCP proxy and the model proxy start (`engine.start()`). With `POLVO_TEST_PG_URL` set,

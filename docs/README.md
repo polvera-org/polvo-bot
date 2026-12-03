@@ -72,6 +72,7 @@ The detail of each part lives next to its code.
 | The base for ACP harnesses | [packages/acp](../packages/acp/README.md) |
 | Claude Code harness | [packages/plugins/claude](../packages/plugins/claude/README.md) |
 | Codex harness | [packages/plugins/codex](../packages/plugins/codex/README.md) |
+| crabagent harness | [packages/plugins/crabagent](../packages/plugins/crabagent/README.md) |
 | Antigravity harness | [packages/plugins/antigravity](../packages/plugins/antigravity/README.md) |
 | Cursor harness | [packages/plugins/cursor](../packages/plugins/cursor/README.md) |
 | Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |

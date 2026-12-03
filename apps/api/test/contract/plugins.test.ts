@@ -41,9 +41,9 @@ describe.skipIf(!reachable)("plugins contract (web client against the composed s
 
   it("listPlugins: the seven real manifests; Claude Code on and ready, signed in", async () => {
     const list = z.array(pluginDtoSchema).parse(await web.listPlugins());
-    expect(list.map((p) => p.id).sort()).toEqual(["antigravity", "claude", "codex", "cursor", "elevenlabs", "github", "research", "slack"]);
-    // Codex and Antigravity ship switched off.
-    expect(list.filter((p) => p.state.enabled).map((p) => p.id)).not.toEqual(expect.arrayContaining(["codex", "antigravity"]));
+    expect(list.map((p) => p.id).sort()).toEqual(["antigravity", "claude", "codex", "crabagent", "cursor", "elevenlabs", "github", "research", "slack"]);
+    // Codex, Antigravity and crabagent ship switched off.
+    for (const id of ["codex", "antigravity", "crabagent"]) expect(list.find((p) => p.id === id)!.state.enabled).toBe(false);
     const claude = list.find((p) => p.id === "claude")!;
     expect(claude.state.enabled).toBe(true);
     expect(claude.status.health).toMatchObject({ status: "ok" });
