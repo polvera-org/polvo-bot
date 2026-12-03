@@ -87,12 +87,12 @@ describe("specs and the seeded generator", () => {
     expect(normalizePolvoSpec()).toEqual(POLVO);
   });
 
-  it("falls back for a shape it does not know", () => {
+  it("falls back to a blob and no accessory for a shape it does not know", () => {
     const odd = normalizePolvoSpec({
       head: "cube" as PolvoHead,
       accessory: "crown" as PolvoSpec["accessory"],
     });
-    expect(odd.head).toBe("round");
+    expect(odd.head).toBe("blob");
     expect(odd.accessory).toBe("none");
   });
 

@@ -723,10 +723,10 @@ export const POLVO: Readonly<PolvoSpec> = {
   quirks: [],
 };
 
-/** Fill anything a partial spec leaves out with Polvo's own values; unknown shapes fall back. */
+/** Fill anything a partial spec leaves out with Polvo's own values; an unknown head is a blob. */
 export function normalizePolvoSpec(spec: Partial<PolvoSpec> = {}): PolvoSpec {
   const s: PolvoSpec = { ...POLVO, ...spec };
-  if (!Object.prototype.hasOwnProperty.call(POLVO_HEADS, s.head)) s.head = "round";
+  if (!Object.prototype.hasOwnProperty.call(POLVO_HEADS, s.head)) s.head = "blob";
   if (!POLVO_ACCESSORIES.includes(s.accessory)) s.accessory = "none";
   if (!IDLE_MOUTHS.includes(s.idleMouth)) s.idleMouth = "smile";
   if (!TONES.includes(s.tone) || (s.tone !== "none" && !s.color2)) s.tone = "none";
