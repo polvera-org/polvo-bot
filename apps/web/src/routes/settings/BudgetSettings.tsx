@@ -85,7 +85,7 @@ export function BudgetSettings() {
 
   return (
     <PageScaffold
-      title="Budget"
+      title="Spending"
       back="/settings"
       description="What your agents have spent, and where they stop and ask you before spending more."
     >

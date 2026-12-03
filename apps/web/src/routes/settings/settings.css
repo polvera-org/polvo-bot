@@ -300,3 +300,31 @@
   font-family: var(--polvo-font-mono);
   overflow-wrap: anywhere;
 }
+
+/* ---- AI connection: one program per row, its state in words ---- */
+.set-program {
+  gap: var(--polvo-space-3);
+}
+.set-program__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.set-program__name {
+  font-weight: var(--polvo-weight-bold);
+  color: var(--polvo-text);
+}
+.set-program__lines {
+  display: grid;
+  justify-items: start;
+  gap: var(--polvo-space-1);
+}
+/* what a choice costs (approvals on automatic): flame words, as `WarnLine`, inside a row */
+.set-program__warn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  color: var(--polvo-danger);
+  font-weight: var(--polvo-weight-medium);
+}

@@ -248,7 +248,7 @@ export function AdvancedSection({
           />
           <Switch
             label="Can lead"
-            description="Starts helper chats in the background and merges their work, within the limits in Settings, Leads and merging."
+            description="Starts helper chats in the background and merges their work, within the limits in Settings, Advanced, Helpers and merging."
             checked={form.canLead}
             onCheckedChange={(on) => onChange({ canLead: on })}
           />

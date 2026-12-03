@@ -8,7 +8,7 @@ import { useAgents, useAutomations, usePages, useThreads } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { LinkRow } from "../components/LinkRow";
 import { agentSeed } from "../lib/agents";
-import { SETTINGS_GROUPS } from "./destinations";
+import { ALL_DESTINATIONS } from "./destinations";
 import { PLACES } from "./places";
 import { faceOfThread } from "./status";
 
@@ -92,7 +92,8 @@ function useJumps(): Jump[] {
       haystack: place.label.toLowerCase(),
     });
   }
-  for (const d of SETTINGS_GROUPS.flatMap((g) => g.items)) {
+  // The settings, the pages behind Advanced included: tucked away is never unfindable.
+  for (const d of ALL_DESTINATIONS) {
     jumps.push({
       id: `dest-${d.to}`,
       group: "Go to",

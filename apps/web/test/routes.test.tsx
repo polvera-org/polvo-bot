@@ -81,14 +81,19 @@ describe("route smoke tests (mock transport)", () => {
   it("settings: spaces", () => expectView("/settings/spaces", "Spaces"));
   it("settings: workspaces", () => expectView("/settings/workspaces", "Folders"));
   it("settings: keys & logins", () => expectView("/settings/credentials", "Keys & logins"));
-  it("settings: budget", () => expectView("/settings/budgets", "Budget"));
+  it("settings: spending", () => expectView("/settings/budgets", "Spending"));
   it("settings: about", () => expectView("/settings/about", "About"));
-  it("settings: security", () => expectView("/settings/security", "Security"));
+  it("settings: network and safety checks", () =>
+    expectView("/settings/security", "Network and safety checks"));
+  it("settings: AI connection", () => expectView("/settings/ai", "AI connection"));
+  it("settings: your account", () => expectView("/settings/account", "Your account"));
+  it("settings: advanced", () => expectView("/settings/advanced", "Advanced"));
 
   // web-proto (orchestration)
   it("review", () => expectView("/review", "Review"));
   it("one agent's chats", () => expectView(`/chats/${agent}`, "Chats with Zine Editor"));
-  it("settings: leads", () => expectView("/settings/leads", "Leads and merging"));
+  it("settings: helpers and merging", () =>
+    expectView("/settings/leads", "Helpers and merging"));
 
   // calls-screen (voice calls): the mock's scripted call
   it("call", () => expectView(`/call/${agent}?thread=${threadOf(agent)}`, "Call with Zine Editor"));

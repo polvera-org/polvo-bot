@@ -88,9 +88,9 @@ export function LeadsSettings() {
 
   return (
     <PageScaffold
-      title="Leads and merging"
-      back="/settings"
-      description="A lead agent can start helpers in the background and merge their work. These limits say how far it goes without you."
+      title="Helpers and merging"
+      back="/settings/advanced"
+      description="A main agent can start helpers in the background and merge their work. These limits say how far it goes without you."
       footer={
         dirty ? (
           <>

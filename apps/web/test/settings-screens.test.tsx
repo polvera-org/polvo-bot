@@ -9,10 +9,19 @@ import { monthlyOf, standing, weeklyOf } from "../src/routes/settings/BudgetSett
 import { safetyText } from "../src/routes/settings/AboutSettings";
 import { money } from "../src/routes/settings/shared";
 import { suggestName, usedBy, whereFrom } from "../src/routes/settings/WorkspacesSettings";
-import { renderApp } from "./helpers";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { mountApp, renderApp, startMockServer } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
 const title = (name: string) => screen.findByRole("heading", { level: 1, name });
+
+/** The mock changed first (as another tab or the server would), then the app opened at `path`. */
+async function openAfter(path: string, change: (server: MockServer) => Promise<unknown>) {
+  const server = startMockServer();
+  setActiveSpaceId(SPACE.polvera);
+  await change(server);
+  return { server, ...mountApp(path) };
+}
 
 const api = (server: MockServer, path: string, init: RequestInit = {}, space = SPACE.polvera) =>
   server.fetch(`/api${path}`, {
@@ -215,12 +224,103 @@ describe("settings home", () => {
     expect(await title("Settings")).toBeInTheDocument();
     const space = await screen.findByRole("link", { name: /polvera/i });
     expect(space).toHaveAttribute("href", "/settings/spaces");
-    for (const label of ["Folders", "Keys & logins", "Budget", "General", "About"])
-      expect(screen.getByRole("link", { name: new RegExp(label) })).toBeInTheDocument();
-    // the budget row shows this month's spend
+    for (const label of ["AI connection", "Folders", "Keys & logins", "Spending", "General", "Advanced", "About"])
+      expect(screen.getByRole("link", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
+    // the spending row shows this month's spend
     await waitFor(() =>
-      expect(screen.getByRole("link", { name: /Budget/ })).toHaveTextContent("$"),
+      expect(screen.getByRole("link", { name: /^Spending/ })).toHaveTextContent("$"),
     );
+    // a program is ready in the demo space: the row says which, and nothing waits on you
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: /^AI connection/ })).toHaveTextContent(
+        /Claude Code.*ready/,
+      ),
+    );
+    expect(document.querySelector(".polvo-status--needs")).toBeNull();
+  });
+
+  it("with one space, the space waits behind Advanced", async () => {
+    await openAfter("/settings", async (server) => {
+      for (const id of [SPACE.cobu, SPACE.mavu])
+        await api(server, `/spaces/${id}/archive`, { method: "POST" });
+    });
+    expect(await title("Settings")).toBeInTheDocument();
+    await screen.findByRole("link", { name: /^AI connection/ });
+    expect(screen.queryByRole("link", { name: /^polvera/ })).toBeNull();
+  });
+
+  it("says, in one place, when no program is ready", async () => {
+    await openAfter("/settings", (server) =>
+      api(server, "/plugins/claude/demo", { method: "POST", body: JSON.stringify({ scenario: "not_installed" }) }),
+    );
+    const row = await screen.findByRole("link", { name: /^AI connection/ });
+    await waitFor(() => expect(row).toHaveTextContent("Not connected"));
+    expect(row.querySelector(".polvo-status--needs")).not.toBeNull();
+  });
+});
+
+describe("AI connection", () => {
+  it("lists the programs switched on, how each is paid for, and what works without asking", async () => {
+    await openAfter("/settings/ai", (server) =>
+      api(server, "/plugins/claude", {
+        method: "PATCH",
+        body: JSON.stringify({ config: { approvals: "auto", billing: "subscription" } }),
+      }),
+    );
+    expect(await title("AI connection")).toBeInTheDocument();
+    const claude = await screen.findByRole("link", { name: /^Claude Code/ });
+    expect(claude).toHaveAttribute("href", "/plugins/claude");
+    expect(claude).toHaveTextContent("Uses your plan");
+    expect(claude).toHaveTextContent("Ready");
+    expect(claude).toHaveTextContent("Works without asking you first");
+    expect(screen.getByRole("link", { name: /^Use another program/ })).toHaveAttribute("href", "/plugins");
+  });
+
+  it("shows the connect piece in place for a program that is not ready", async () => {
+    await openAfter("/settings/ai", (server) =>
+      api(server, "/plugins/claude/demo", { method: "POST", body: JSON.stringify({ scenario: "not_installed" }) }),
+    );
+    expect(await screen.findByRole("button", { name: "Install Claude Code" })).toBeInTheDocument();
+    expect(screen.getAllByText("Needs you").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /^Claude Code/ })).toBeNull();
+  });
+});
+
+describe("your account", () => {
+  it("says who is signed in, signs out, and keeps the account delete last", async () => {
+    renderApp("/settings/account", polvera);
+    expect(await title("Your account")).toBeInTheDocument();
+    expect(await screen.findByText(/signed in on this device/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Sign out/ })).toBeInTheDocument();
+    const del = screen.getByRole("button", { name: /^Delete account/ });
+    expect(del.className).toMatch(/danger/);
+    expect(screen.queryByRole("button", { name: /^Delete this space/ })).toBeNull();
+  });
+});
+
+describe("advanced", () => {
+  it("is a calm menu of what most people never change, with the space delete last", async () => {
+    renderApp("/settings/advanced", polvera);
+    expect(await title("Advanced")).toBeInTheDocument();
+    expect(screen.getByText("You can leave all of this alone. The defaults are safe.")).toBeInTheDocument();
+    for (const [label, to] of [
+      ["Helpers and merging", "/settings/leads"],
+      ["Network and safety checks", "/settings/security"],
+      ["Spaces", "/settings/spaces"],
+    ] as const)
+      expect(screen.getByRole("link", { name: new RegExp(`^${label}`) })).toHaveAttribute("href", to);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons[buttons.length - 1]).toHaveAccessibleName(/^Delete this space/);
+    expect(screen.queryByRole("button", { name: /^Delete account/ })).toBeNull();
+  });
+
+  it("the pages behind it go back to it", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/settings/advanced", polvera);
+    await user.click(await screen.findByRole("link", { name: /^Helpers and merging/ }));
+    expect(await title("Helpers and merging")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/settings/advanced"));
   });
 });
 
@@ -408,10 +508,10 @@ describe("keys & logins", () => {
   });
 });
 
-describe("budget", () => {
+describe("spending", () => {
   it("shows the month as one picture and who spent it, with no token counts", async () => {
     renderApp("/settings/budgets", polvera);
-    expect(await title("Budget")).toBeInTheDocument();
+    expect(await title("Spending")).toBeInTheDocument();
     expect(await screen.findByRole("progressbar")).toBeInTheDocument();
     expect(await screen.findByText("Who spent it")).toBeInTheDocument();
     expect(screen.getByText("Researcher", { selector: ".set-who__name" })).toBeInTheDocument();
@@ -464,22 +564,23 @@ describe("budget", () => {
 });
 
 describe("about", () => {
-  it("says who is signed in, where it runs and which programs are ready", async () => {
+  it("says where it runs and what that means, and nothing else", async () => {
     renderApp("/settings/about", polvera);
     expect(await title("About")).toBeInTheDocument();
-    expect(await screen.findByText(/Signed in as/)).toBeInTheDocument();
     expect(await screen.findByText(/demo data in your browser/i)).toBeInTheDocument();
-    expect(await screen.findByText("Claude Code")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /Start over as a fresh install/ }),
     ).toBeInTheDocument();
+    // The account, the programs and the deletes moved to their own pages.
+    expect(screen.queryByText(/Signed in as/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
   });
 
-  it("signs out", async () => {
+  it("signs out from Your account", async () => {
     const user = userEvent.setup();
-    const { router } = renderApp("/settings/about", polvera);
-    await user.click(await screen.findByRole("button", { name: /Sign out/ }));
+    const { router } = renderApp("/settings/account", polvera);
+    await user.click(await screen.findByRole("button", { name: /^Sign out/ }));
     await waitFor(() => expect(router.state.location.pathname).toMatch(/sign-in|welcome/));
   });
 });
