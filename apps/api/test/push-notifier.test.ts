@@ -162,7 +162,7 @@ describe("which events notify, and in which words", () => {
   });
 
   it("runs: done, failed, capped notify; cancelled, stopped by you, helpers and threadless runs do not", () => {
-    const base = { spaceId: SPACE, threadId: THREAD, endReason: null, delegated: false, name: "Ada" };
+    const base = { spaceId: SPACE, threadId: THREAD, endReason: null, delegated: false, fromRoutine: false, notify: false, name: "Ada" };
     expect(runNotice({ ...base, state: "succeeded" })).toMatchObject({ kind: "runs", title: "Ada is done", onlyWhenAway: true, tag: `run:${THREAD}` });
     expect(runNotice({ ...base, state: "failed", endReason: "error" })?.title).toBe("Ada couldn't finish");
     expect(runNotice({ ...base, state: "timed_out", endReason: "timeout" })?.body).toMatch(/out of time/);
@@ -172,6 +172,17 @@ describe("which events notify, and in which words", () => {
     expect(runNotice({ ...base, state: "failed", endReason: "shutdown" })).toBeNull();
     expect(runNotice({ ...base, state: "succeeded", delegated: true })).toBeNull();
     expect(runNotice({ ...base, state: "succeeded", threadId: null })).toBeNull();
+  });
+
+  it("a routine's turn in the owner's chat: quiet when it ends well, unless its step asks to notify; a failure always pushes", () => {
+    const base = { spaceId: SPACE, threadId: THREAD, endReason: null, delegated: false, fromRoutine: true, name: "Ori" };
+    expect(runNotice({ ...base, state: "succeeded", notify: false })).toBeNull();
+    expect(runNotice({ ...base, state: "succeeded", notify: true })).toMatchObject({ kind: "runs", title: "Ori is done" });
+    expect(runNotice({ ...base, state: "failed", endReason: "error", notify: false })?.title).toBe("Ori couldn't finish");
+    expect(runNotice({ ...base, state: "timed_out", endReason: "timeout", notify: false })?.body).toMatch(/out of time/);
+    expect(runNotice({ ...base, state: "capped", endReason: "budget", notify: false })?.title).toBe("Ori stopped at a limit");
+    // The owner's own turn in the same chat still pushes.
+    expect(runNotice({ ...base, fromRoutine: false, state: "succeeded", notify: false })).not.toBeNull();
   });
 });
 

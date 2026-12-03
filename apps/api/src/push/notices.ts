@@ -4,9 +4,11 @@
 //
 // Little content, no secrets: a name, a short verb phrase the approval card already shows, and a
 // path inside the app. Never a command, a summary, a file or a message text.
+import { readGraph, stepOfKey } from "@polvo/automations";
 import {
   getAgent,
   getAutomation,
+  getAutomationRun,
   getChild,
   getReviewItem,
   getRun,
@@ -90,6 +92,13 @@ export interface RunFacts {
   endReason: string | null;
   /** A helper's run reports to its caller, not to the owner. */
   delegated: boolean;
+  /**
+   * A routine's turn in the owner's chat with an agent (a `core.prompt_agent` step with
+   * `thread: "agent"`): it ending well is quiet unless the step asked to `notify`.
+   */
+  fromRoutine: boolean;
+  /** That step's `notify`: its successful turn pushes like the owner's own (the morning brief). */
+  notify: boolean;
   /** The agent's name, or the routine's for a routine thread. */
   name: string | null;
 }
@@ -100,6 +109,8 @@ const QUIET_END_REASONS = new Set(["user", "shutdown", "restart", "parent"]);
 export function runNotice(f: RunFacts): Notice | null {
   if (!f.threadId || f.delegated) return null;
   if (f.endReason && QUIET_END_REASONS.has(f.endReason)) return null;
+  // A routine's round that went well is in the chat for later; one that failed needs the owner.
+  if (f.fromRoutine && f.state === "succeeded" && !f.notify) return null;
   const who = f.name ?? "Your agent";
   let title: string;
   let body: string;
@@ -182,6 +193,22 @@ export interface NoticeSource {
   review?(e: KernelEvents["review.requested"]): Promise<{ userIds: string[]; notice: Notice } | null>;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Whether the automation step that started a run asked to `notify`: the step is found from the
+ * run's idempotency key, and its config read from the graph the automation run was started with
+ * (an edit since does not change a run already made). False when any of it is gone.
+ */
+async function stepNotifies(space: Parameters<typeof getAutomationRun>[0], key: string | null): Promise<boolean> {
+  const step = stepOfKey(key);
+  if (!step || !UUID.test(step.automationRunId)) return false;
+  const arun = await getAutomationRun(space, step.automationRunId);
+  if (!arun) return false;
+  const node = readGraph(arun.graph).nodes.find((n) => n.id === step.nodeId);
+  return node?.config.notify === true;
+}
+
 /** The real source: the space's owner, facts from the engine and the space's tables. */
 export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?: () => number }): NoticeSource {
   const now = o.now ?? Date.now;
@@ -231,7 +258,9 @@ export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?:
         else name = (await getAgent(space, run.agentId))?.name ?? null;
         // A child chat's run is quiet like a helper's: the owner hears about children through
         // the lead and the review queue (orchestration design 12.6).
-        return { delegated: run.parentRunId !== null || thread.parentThreadId !== null, name };
+        const delegated = run.parentRunId !== null || thread.parentThreadId !== null;
+        const fromRoutine = run.origin === "automation" && thread.kind === "agent";
+        return { delegated, name, fromRoutine, notify: fromRoutine && (await stepNotifies(space, run.idempotencyKey)) };
       })();
       if (!facts) return null;
       const notice = runNotice({

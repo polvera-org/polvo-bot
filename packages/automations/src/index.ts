@@ -102,6 +102,7 @@ export {
   type Timers,
   type Transition,
 } from "./runner/runner.js";
+export { stepKey, stepOfKey } from "./runner/step-key.js";
 
 // Triggers and schedules.
 export {

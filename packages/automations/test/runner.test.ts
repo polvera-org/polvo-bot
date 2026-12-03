@@ -3,7 +3,7 @@ import { defineNode, defineTool } from "@polvo/kernel";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { AutomationError, OUTPUT_LIMIT_BYTES } from "../src/index.js";
+import { AutomationError, OUTPUT_LIMIT_BYTES, stepOfKey } from "../src/index.js";
 import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
 import { busyChat } from "./support/busy.js";
 import { lookupTool, publishTool } from "./support/env.js";
@@ -108,6 +108,8 @@ describe.skipIf(!available)("runner", () => {
     const started = w.fakes.runs.started[0]!;
     expect(started.input.prompt).toBe('Summarise ["about octopus"] (1)');
     expect(started.input.idempotencyKey).toBe(`${d.run.id}:ask:1`);
+    // The key reads back as the step that started the run (the push notices find `notify` by it).
+    expect(stepOfKey(started.input.idempotencyKey)).toEqual({ automationRunId: d.run.id, nodeId: "ask", attempt: 1 });
     expect(started.input.origin).toMatchObject({ kind: "automation", automationId: id });
     expect(nodeOf(d, "ask").sessionId).toBe(started.run.sessionId);
     expect(nodeOf(d, "ask").agentRunId).toBe(started.run.runId);
