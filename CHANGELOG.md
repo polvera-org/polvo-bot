@@ -11,6 +11,14 @@
   when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
   re-review can say Ready to merge.
 
+- **Only the space's owner can change GitHub.** Like dismissing a review item, every GitHub action
+  that changes something is now the owner's: setting or removing the GitHub token, a repository's
+  settings, pausing a repository or all of GitHub, resetting a repository's automation, answering
+  a bot's question, posting an answer again, and **Try again** on the Review page (running a
+  review again). Any other member is refused with a message that names the action ("Only the
+  space's owner can run a review again.") and nothing changes; before, a member could do each of
+  these.
+
 ## 0.2.2 (2026-12-03)
 
 Skills on Claude Code can read the files they bundle again.

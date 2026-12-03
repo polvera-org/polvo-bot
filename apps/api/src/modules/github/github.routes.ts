@@ -468,7 +468,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     `${base}/repos/:owner/:repo/automation/reset`,
     { schema: { params: repoParams, body: githubAutomationResetInput, response: { 200: githubRepoSchema } } },
     async (req) => {
-    await requireSpaceOwner(req, "Only the space's owner can reset a repository's automation.");
+      await requireSpaceOwner(req, "Only the space's owner can reset a repository's automation.");
       const space = spaceOf(req);
       const fullName = fullNameOf(req.params);
       const rel = relevantOf((await managedByRepo(deps.automations, space)).get(fullName) ?? []);
@@ -540,7 +540,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     `${base}/questions/:id/answer`,
     { schema: { params: idParams, body: githubAnswerInput, response: { 200: githubAnswerResult } } },
     async (req) => {
-    await requireSpaceOwner(req, "Only the space's owner can answer a question.");
+      await requireSpaceOwner(req, "Only the space's owner can answer a question.");
       const out = answered(await guarded(() => controlOf(deps).answerQuestion(spaceOf(req), req.params.id, req.body)));
       await audit(deps, req, "github.question.answer", req.params.id, { choice: req.body.choice ?? null, note: !!req.body.note, posted: out.posted });
       return out;
@@ -552,7 +552,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     `${base}/questions/:id/answer/post`,
     { schema: { params: idParams, response: { 200: githubAnswerResult } } },
     async (req) => {
-    await requireSpaceOwner(req, "Only the space's owner can post an answer again.");
+      await requireSpaceOwner(req, "Only the space's owner can post an answer again.");
       const out = answered(await guarded(() => controlOf(deps).repostAnswer(spaceOf(req), req.params.id)));
       await audit(deps, req, "github.question.answer.post", req.params.id, { posted: out.posted });
       return out;
