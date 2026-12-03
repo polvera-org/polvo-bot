@@ -59,7 +59,7 @@ umask 077
 # .github/workflows/image.yml). In a clone they stay as below, and API_VERSION in
 # apps/api/src/compose.ts is the version; DEFAULT_VERSION is raised with it (a test holds them
 # equal), so an unstamped copy, piped or downloaded, fetches the release of this version.
-DEFAULT_VERSION=0.2.1
+DEFAULT_VERSION=0.2.2
 DEFAULT_DIGEST=
 RELEASE_SUMS=""
 DEFAULT_IMAGE=ghcr.io/polvera-org/polvo

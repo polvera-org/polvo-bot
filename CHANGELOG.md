@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 (2026-12-03)
+
+Skills on Claude Code can read the files they bundle again.
+
+Upgrading from 0.2.1: `sudo polvo upgrade` finds this release by itself. There are no new settings or environment variables.
 
 ### Fixes
 
