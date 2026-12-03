@@ -4,10 +4,6 @@
 
 ### Fixes
 
-- **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
-  run only for the space's owner, like dismissing a review item. Any other member is refused with
-  "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
-  started the review.
 - **A fix that landed is reported as landed even when its push errored afterwards.** When the
   push of a fix onto a pull request's branch failed after GitHub had taken the commit (a lost
   response, a timeout), the run said it stopped: it posted a stop comment, labelled the pull
