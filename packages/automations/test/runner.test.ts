@@ -30,6 +30,17 @@ const paidTool = defineTool({
   execute: () => Promise.resolve({ output: { ok: true }, costMicrousd: 400_000 }),
 });
 
+/** A write tool: changes the space's own data, without asking. */
+const saveTool = defineTool({
+  name: "sample_save",
+  title: "Save",
+  description: "Saves a note in the space.",
+  input: z.strictObject({ text: z.string() }),
+  output: z.strictObject({ count: z.number() }),
+  effect: "write",
+  execute: () => Promise.resolve({ output: { count: 1 } }),
+});
+
 /** A step that answers whatever its config says, for limits no real step should hit. */
 const oddNode = defineNode({
   type: "sample.odd",
@@ -73,7 +84,7 @@ describe.skipIf(!available)("runner", () => {
     await w.dispose();
   });
   const world = async () =>
-    (w = await createWorld(db, { tools: [lookupTool, publishTool, paidTool], nodes: [oddNode] }));
+    (w = await createWorld(db, { tools: [lookupTool, publishTool, paidTool, saveTool], nodes: [oddNode] }));
   const create = async (name: string, g: unknown, extra: Record<string, unknown> = {}) =>
     (await w.automations.create(w.space, { name, graph: g, ...extra })).automation.id;
 
@@ -238,7 +249,7 @@ describe.skipIf(!available)("runner", () => {
       [edge("trigger", "status"), edge("status", "go"), edge("go:true", "ask")],
     );
 
-  it("a run that only read and branched to nothing leaves no card in the thread: only its row", async () => {
+  it("a run that only read tools and branched to nothing leaves no card in the thread: only its row", async () => {
     await world();
     const id = await create("Gate", gated("2"));
     const d = await runNow(w.automations, w.space, id);
@@ -265,7 +276,29 @@ describe.skipIf(!available)("runner", () => {
     expect(d.run.cardMessageId).toBe(cards[0]!.messageId);
   });
 
-  it("a gate-only run that fails, or that ran every step, still gets its card", async () => {
+  it("a run that wrote with a tool, then branched to nothing, gets its card: it changed something", async () => {
+    await world();
+    const id = await create(
+      "Write then nothing",
+      graph(
+        [
+          manual(),
+          node("save", "core.call_tool", { tool: "sample_save", input: { text: "hello" } }),
+          node("go", "core.branch", { left: "{{save.output.count}}", op: "eq", right: "2" }),
+          node("ask", "core.prompt_agent", { agentId: w.agentId, prompt: "Never asked." }),
+        ],
+        [edge("trigger", "save"), edge("save", "go"), edge("go:true", "ask")],
+      ),
+    );
+    const d = await runNow(w.automations, w.space, id);
+    expect(d.run.status).toBe("succeeded");
+    expect(statuses(d)).toMatchObject({ save: "succeeded", go: "succeeded", ask: "skipped" });
+    const cards = w.fakes.sessions.messages.filter((m) => m.msg.card);
+    expect(cards).toHaveLength(1);
+    expect(d.run.cardMessageId).toBe(cards[0]!.messageId);
+  });
+
+  it("a run of read tools and branches that fails, or that ran every step, still gets its card", async () => {
     await world();
     w.fakes.tools.handle("sample_lookup", () => ({ status: "error", message: "the board is down" }));
     const failing = await create("Gate fails", gated("1"));
