@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
@@ -211,6 +211,45 @@ describe("per-run files", () => {
     );
     await p.cleanup();
     expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
+  it("the skills plugin is readable; everything else written to the run folder stays unreadable", async () => {
+    const r = req({
+      instructions: "Be brief.",
+      mcp: { name: "polvo", url: "http://127.0.0.1:4421/mcp", token: "run-token", tools: [] },
+      skills: [
+        {
+          name: "Work loop",
+          description: "d",
+          body: "b",
+          files: [{ path: "references/board.md", content: "B" }],
+        },
+      ],
+    });
+    const p = await harness().prepare(r);
+    try {
+      const after = (flag: string) => {
+        const out: string[] = [];
+        for (const a of p.argv.slice(p.argv.indexOf(flag) + 1)) {
+          if (a.startsWith("--")) break;
+          out.push(a);
+        }
+        return out;
+      };
+      const plugin = p.argv[p.argv.indexOf("--plugin-dir") + 1]!;
+      const runDir = resolve(r.runDir);
+      expect(plugin).toBe(join(r.runDir, "claude-plugin"));
+      expect(after("--allowedTools")).toContain(`Read(/${resolve(plugin)}/**)`);
+      const deny = after("--disallowedTools");
+      expect(deny).not.toContain(`Read(/${runDir}/**)`);
+      expect(deny).toEqual(expect.arrayContaining([`Edit(/${runDir}/**)`, `Write(/${runDir}/**)`]));
+      // Every other entry the run wrote is denied by name: a new file must join RUN_DIR_PRIVATE.
+      const others = readdirSync(r.runDir).filter((n) => n !== "claude-plugin");
+      expect(others.length).toBeGreaterThan(0);
+      for (const name of others) expect(deny, name).toContain(`Read(/${join(runDir, name)})`);
+    } finally {
+      await p.cleanup();
+    }
   });
 
   it("a skill file that escapes its directory fails the run before any process", async () => {

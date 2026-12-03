@@ -23,7 +23,13 @@ import { isRecord } from "@polvo/base";
 import type { AcpAuth, AcpProfile, ToolCallView } from "@polvo/acp";
 import { mcpToolName, type RunRequest } from "@polvo/kernel";
 
-import { claudeBudgetUsd, claudeRules, computerRun } from "./args.js";
+import {
+  claudeBudgetUsd,
+  claudeRules,
+  computerRun,
+  skillsPluginDirOf,
+  SKILLS_PLUGIN_DIR,
+} from "./args.js";
 import {
   authEnv,
   isApiKeyAuth,
@@ -68,11 +74,10 @@ export const THINKING_DISPLAY = "summarized";
 
 /** Where `acp-harness.ts` writes a run's skills plugin: in the run's folder, as on `cli`. */
 export const acpSkillsDir = (req: Pick<RunRequest, "runDir">): string =>
-  join(req.runDir, "claude-plugin");
+  join(req.runDir, SKILLS_PLUGIN_DIR);
 
 /** Whether a run gets the skills plugin. Untrusted runs are on `cli`; checked again anyway. */
-export const acpHasSkills = (req: RunRequest): boolean =>
-  req.skills.length > 0 && req.purpose !== "summary" && req.profile !== "untrusted";
+export const acpHasSkills = (req: RunRequest): boolean => skillsPluginDirOf(req) !== null;
 
 export interface ClaudeAcpProfileOptions {
   /** Development: the CLI's sandbox around shell commands (`claudeSettings`). */

@@ -9,6 +9,7 @@ import {
   CLAUDE_HOME_READ_DENIED,
   DEFAULT_BASH_ALLOW,
   outsideDenies,
+  RUN_DIR_PRIVATE,
 } from "../src/args.js";
 
 const req = (over: Parameters<typeof tempRunRequest>[0] = {}) => {
@@ -29,6 +30,19 @@ function values(args: string[], flag: string): string[] {
   return out;
 }
 const value = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+/**
+ * Whether an absolute-path `Read(...)` deny covers `path`: `Read(/<dir>/**)` for anything under
+ * `<dir>`, `Read(/<file>)` for that path alone. Only the shapes this package writes.
+ */
+function readDenied(deny: string[], path: string): boolean {
+  return deny.some((d) => {
+    const m = /^Read\(\/(\/.*)\)$/.exec(d);
+    if (!m) return false;
+    const p = m[1]!;
+    return p.endsWith("/**") ? path.startsWith(p.slice(0, -2)) : path === p;
+  });
+}
 
 const base = {
   mode: "start" as const,
@@ -174,6 +188,58 @@ describe("claude argv", () => {
     expect(value(args, "--plugin-dir")).toBe("/run/claude-plugin");
     expect(values(args, "--tools")).toContain("Skill");
     expect(values(args, "--allowedTools")).toContain("Skill");
+  });
+
+  it("the run's own skills folder is readable, never writable; the rest of the run folder stays shut", () => {
+    // As on a server: the run folder under /var/lib/polvo, the plugin inside it.
+    const runDir = "/var/lib/polvo/runs/r1";
+    const plugin = `${runDir}/claude-plugin`;
+    const reference = `${plugin}/skills/work-loop/references/board.md`;
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", runDir });
+    for (const permission of ["edit", "read"] as const) {
+      const args = buildClaudeArgs({ ...base, req: { ...r, permission }, pluginDir: plugin });
+      const allow = values(args, "--allowedTools");
+      const deny = values(args, "--disallowedTools");
+      expect(allow).toContain(`Read(/${plugin}/**)`);
+      expect(readDenied(deny, reference)).toBe(false);
+      // Never writable: no edit allow, and the whole run folder denied to Edit and Write.
+      expect(allow.filter((a) => a.includes(plugin) && !a.startsWith("Read("))).toEqual([]);
+      expect(deny).toEqual(expect.arrayContaining([`Edit(/${runDir}/**)`, `Write(/${runDir}/**)`]));
+      // What else the run folder holds stays unreadable: the MCP token, the settings, the TMPDIR.
+      for (const name of RUN_DIR_PRIVATE) expect(readDenied(deny, `${runDir}/${name}`), name).toBe(true);
+      expect(readDenied(deny, `${runDir}/tmp/x`)).toBe(true);
+      expect(RUN_DIR_PRIVATE).toEqual(
+        expect.arrayContaining(["claude-mcp.json", "claude-settings.json", "claude-instructions.md"]),
+      );
+    }
+    // Without a plugin the whole run folder stays unreadable, as before.
+    const none = values(buildClaudeArgs({ ...base, req: r }), "--disallowedTools");
+    expect(none).toContain(`Read(/${runDir}/**)`);
+    expect(values(buildClaudeArgs({ ...base, req: r }), "--allowedTools").join(" ")).not.toContain(
+      runDir,
+    );
+  });
+
+  it("a skills folder on another root keeps that root open, and still never writable", () => {
+    const runDir = "/var/lib/polvo/runs/r1";
+    const plugin = `${runDir}/claude-plugin`;
+    const r = req({ workdir: "/home/polvo/work/s1", runDir });
+    const deny = values(buildClaudeArgs({ ...base, req: r, pluginDir: plugin }), "--disallowedTools");
+    expect(deny).not.toContain("Read(//var/**)");
+    expect(readDenied(deny, `${plugin}/skills/s/SKILL.md`)).toBe(false);
+    expect(deny).toEqual(expect.arrayContaining([`Edit(/${runDir}/**)`, `Write(/${runDir}/**)`]));
+    expect(deny).toContain("Read(//etc/**)");
+    // Without the plugin, that root is denied as before.
+    expect(values(buildClaudeArgs({ ...base, req: r }), "--disallowedTools")).toContain("Read(//var/**)");
+  });
+
+  it("an untrusted run gets no skills folder rules, whatever it is handed", () => {
+    const runDir = "/var/lib/polvo/runs/r1";
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", runDir, profile: "untrusted" });
+    const args = buildClaudeArgs({ ...base, req: r, pluginDir: `${runDir}/claude-plugin` });
+    expect(values(args, "--allowedTools").join(" ")).not.toContain(runDir);
+    expect(values(args, "--disallowedTools")).toContain(`Read(/${runDir}/**)`);
+    expect(args).not.toContain("--plugin-dir");
   });
 
   it("extra allowed rules from the settings apply to edit runs only", () => {

@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { skillDirName, skillMarkdown } from "@polvo/acp";
 import type { RunRequest, RunSkill } from "@polvo/kernel";
 
+import { RUN_FILE_NAMES, SKILLS_PLUGIN_DIR } from "./args.js";
 import { ClaudeError } from "./errors.js";
 
 const FILE_MODE = 0o600;
@@ -106,7 +107,7 @@ export async function writeRunFiles(
   o: { withSkills: boolean; withMcp: boolean; settings: object },
 ): Promise<RunFiles> {
   const files: RunFiles = {
-    settingsFile: join(req.runDir, "claude-settings.json"),
+    settingsFile: join(req.runDir, RUN_FILE_NAMES.settings),
     mcpConfigFile: null,
     instructionsFile: null,
     pluginDir: null,
@@ -116,17 +117,17 @@ export async function writeRunFiles(
     files.written.push(files.settingsFile);
     await writePrivate(files.settingsFile, JSON.stringify(o.settings), req);
     if (o.withMcp && req.mcp) {
-      files.mcpConfigFile = join(req.runDir, "claude-mcp.json");
+      files.mcpConfigFile = join(req.runDir, RUN_FILE_NAMES.mcp);
       files.written.push(files.mcpConfigFile);
       await writePrivate(files.mcpConfigFile, mcpConfigJson(req.mcp), req);
     }
     if (req.instructions.trim()) {
-      files.instructionsFile = join(req.runDir, "claude-instructions.md");
+      files.instructionsFile = join(req.runDir, RUN_FILE_NAMES.instructions);
       files.written.push(files.instructionsFile);
       await writePrivate(files.instructionsFile, req.instructions, req);
     }
     if (o.withSkills && req.skills.length > 0) {
-      files.pluginDir = join(req.runDir, "claude-plugin");
+      files.pluginDir = join(req.runDir, SKILLS_PLUGIN_DIR);
       files.written.push(files.pluginDir);
       await writeSkillsPlugin(files.pluginDir, req.skills, req);
     }

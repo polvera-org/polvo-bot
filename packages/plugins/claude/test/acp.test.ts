@@ -311,6 +311,22 @@ describe("_meta.claudeCode.options", () => {
     expect(rules.deny).toEqual(expect.arrayContaining(["WebFetch", "WebSearch", "Bash(git push:*)"]));
   });
 
+  it("skills: the plugin folder is readable, never writable, as on cli; untrusted gets none", () => {
+    const skills = [{ name: "Work loop", description: "d", body: "b" }];
+    const req = fixed({ skills });
+    const plugin = `${req.runDir}/claude-plugin`;
+    const options = claudeAcpOptions(req, PROFILE_OPTIONS);
+    expect(options.plugins).toEqual([{ type: "local", path: plugin }]);
+    expect(options.allowedTools).toContain(`Read(/${plugin}/**)`);
+    expect(options.disallowedTools).not.toContain(`Read(/${req.runDir}/**)`);
+    expect(options.disallowedTools).toEqual(
+      expect.arrayContaining([`Edit(/${req.runDir}/**)`, `Write(/${req.runDir}/**)`, `Read(/${req.runDir}/claude-mcp.json)`]),
+    );
+    const untrusted = claudeAcpOptions(fixed({ skills, profile: "untrusted" }), PROFILE_OPTIONS);
+    expect(untrusted.plugins).toEqual([]);
+    expect((untrusted.allowedTools as string[]).some((a) => a.includes("claude-plugin"))).toBe(false);
+  });
+
   it("read: read tools only, nothing edit-only allowed", () => {
     const options = claudeAcpOptions(fixed({ permission: "read" }), PROFILE_OPTIONS);
     expect(options.tools).toEqual(["Read", "Glob", "Grep"]);

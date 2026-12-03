@@ -270,6 +270,27 @@ describe("claude plugin", () => {
     }
   });
 
+  it("development: the run's skills folder is readable by shell commands, never writable", async () => {
+    const env = { POLVO_ISOLATION: "none", HOME: "/Users/dev", USER: "dev" };
+    const skills = [
+      { name: "Work loop", description: "d", body: "b", files: [{ path: "references/board.md", content: "B" }] },
+    ];
+    const inRunDir = (list: string[], runDir: string) =>
+      list.filter((x) => x === runDir || x.startsWith(runDir + sep));
+    const { req, settings } = await prepared({ env, req: { skills } });
+    const fs = settings.sandbox!.filesystem;
+    expect(fs.denyRead).toEqual(["/Users/dev", req.runDir]);
+    expect(inRunDir(fs.allowRead!, req.runDir)).toEqual([join(req.runDir, "claude-plugin")]);
+    expect(inRunDir(fs.allowWrite!, req.runDir)).toEqual([]);
+    expect(fs.denyWrite).toContain(req.runDir);
+    // No skills, no entry: the run folder stays wholly unreadable.
+    const none = await prepared({ env });
+    expect(inRunDir(none.settings.sandbox!.filesystem.allowRead!, none.req.runDir)).toEqual([]);
+    // An untrusted run is handed no skills at all.
+    const untrusted = await prepared({ env, req: { skills, profile: "untrusted" } });
+    expect(inRunDir(untrusted.settings.sandbox!.filesystem.allowRead!, untrusted.req.runDir)).toEqual([]);
+  });
+
   it("development: the space's shared folder gets the agent folder's sandbox entries", async () => {
     const home = mkdtempSync(join(tmpdir(), "polvo-fake-home-"));
     const data = join(home, ".polvo-dev");

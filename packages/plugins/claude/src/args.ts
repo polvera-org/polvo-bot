@@ -1,6 +1,6 @@
 // The Claude Code command line for one run. Ported from cib:apps/agentd/src/harness/claude.ts
 // `buildClaudeArgs` and checked against CLI 2.1.322 (see the README for what was run for real).
-import { resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 
 import { mcpToolName, type RunRequest } from "@polvo/kernel";
 
@@ -144,11 +144,50 @@ export function outsideDenies(workdir: string, keep: string[] = []): string[] {
   );
 }
 
-/** The per-run directory holds the MCP bearer token: the run may not read, list or change it. */
-export function runDirDenies(runDir: string): string[] {
+/** The run's skills plugin, in its runDir (`writeRunFiles`, `acpSkillsDir`). */
+export const SKILLS_PLUGIN_DIR = "claude-plugin";
+/** The per-run settings, the MCP config (the bearer token) and the agent's instructions. */
+export const RUN_FILE_NAMES = {
+  settings: "claude-settings.json",
+  mcp: "claude-mcp.json",
+  instructions: "claude-instructions.md",
+} as const;
+
+/**
+ * Everything a Claude run's folder holds besides the skills plugin: this package's files, the
+ * engine's computer-run broker token (`BROKER_TOKEN_FILE`) and the run's TMPDIR (`runTmpOf`). With
+ * a plugin, the runDir is read-denied by these names, not as a whole (a deny beats any allow, so
+ * a whole-folder deny would shut the plugin out); an entry added to the runDir must join this list.
+ */
+export const RUN_DIR_PRIVATE = [...Object.values(RUN_FILE_NAMES), "broker-token", "tmp"];
+
+/**
+ * The run's skills plugin folder, resolved, when it is written: the run has skills and is neither
+ * a summary nor untrusted (both transports, `writeRunFiles` and `acpHasSkills`).
+ */
+export function skillsPluginDirOf(
+  req: Pick<RunRequest, "runDir" | "skills" | "purpose" | "profile">,
+): string | null {
+  return req.skills.length > 0 && req.purpose !== "summary" && req.profile !== "untrusted"
+    ? join(resolve(req.runDir), SKILLS_PLUGIN_DIR)
+    : null;
+}
+
+/**
+ * The per-run directory holds the MCP bearer token: the run may not read, list or change it. With
+ * the skills plugin (`skills`), the plugin is left readable, so reads are denied by name
+ * (`RUN_DIR_PRIVATE`); the whole folder, plugin included, stays unwritable. The shell rules match
+ * the command's text, not a path, so `ls` and `cat` naming the runDir stay denied either way: the
+ * plugin is read with Read, Glob and Grep.
+ */
+export function runDirDenies(runDir: string, skills = false): string[] {
   const p = resolve(runDir);
+  const reads = skills
+    ? RUN_DIR_PRIVATE.flatMap((n) => [`Read(/${p}/${n})`, `Read(/${p}/${n}/**)`])
+    : [`Read(/${p}/**)`];
   return [
-    ...["Read", "Edit", "Write"].map((t) => `${t}(/${p}/**)`),
+    ...reads,
+    ...["Edit", "Write"].map((t) => `${t}(/${p}/**)`),
     `Bash(ls *${p}*)`,
     `Bash(cat *${p}*)`,
   ];
@@ -306,10 +345,14 @@ export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
   const mems = untrusted ? [] : memoryDirsOf(req);
   // The agent's other folders: each its own checkout, with exactly the checkout's rules.
   const extra = extraDirsOf(req);
+  // The run's skills plugin (`<runDir>/claude-plugin`): its SKILL.md files load through the plugin,
+  // but their bundled files (`references/`) are read with Read. Readable, never writable.
+  const plugin = skills ? join(resolve(req.runDir), SKILLS_PLUGIN_DIR) : null;
   const allow = unique([
     `Read(/${wd}/**)`,
     ...extra.map((d) => `Read(/${d}/**)`),
     ...mems.map((m) => `Read(/${m}/**)`),
+    ...(plugin ? [`Read(/${plugin}/**)`] : []),
     ...(edit ? [`Edit(/${wd}/**)`] : []),
     ...(edit ? extra.map((d) => `Edit(/${d}/**)`) : []),
     ...(edit ? mems.map((m) => `Edit(/${m}/**)`) : []),
@@ -323,8 +366,8 @@ export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
     ...DENIED_ALWAYS,
     ...(web ? [] : WEB_TOOLS),
     ...(untrusted ? UNTRUSTED_DENIED : []),
-    ...outsideDenies(req.workdir, [...extra, ...mems]),
-    ...runDirDenies(req.runDir),
+    ...outsideDenies(req.workdir, [...extra, ...mems, ...(plugin ? [plugin] : [])]),
+    ...runDirDenies(req.runDir, plugin !== null),
   ]);
   // Every Write deny has its Edit twin, or the run is not started (spike S8).
   const alone = writeDeniesWithoutEdit(deny);

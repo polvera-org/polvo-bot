@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
 
-import { autonomousRun, extraDirsOf, memoryDirsOf } from "./args.js";
+import { autonomousRun, extraDirsOf, memoryDirsOf, skillsPluginDirOf } from "./args.js";
 
 /**
  * Development on the owner's own machine (isolation `none`): runs are the owner, with the real
@@ -112,6 +112,9 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
   const memory = memoryDirsOf(req);
   // The agent's other folders: checkouts like the workdir, with the same entries.
   const extra = extraDirsOf(req);
+  // The run's skills plugin, inside the denied runDir: readable (a skill's bundled files), never
+  // writable (the runDir stays in `denyWrite`). None for a summary or untrusted run.
+  const plugin = skillsPluginDirOf(req);
   settings.sandbox = {
     enabled: true,
     // No sandbox means no boundary: refuse to run rather than run open.
@@ -125,6 +128,7 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
         workdir,
         ...extra,
         ...memory,
+        ...(plugin ? [plugin] : []),
         caches,
         ...toolRoots(sandbox.buildPath),
         ...HOME_READ.map((p) => join(home, p)),
