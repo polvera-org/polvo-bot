@@ -54,8 +54,10 @@ Folders, not a setting here
 - **Actions:** `github.review` (one COMMENT review from an untrusted, read-only run on the pinned
   head; Claude only; `maxDiffLines` is optional and absent means no size limit, while a head over
   a set limit is skipped as `too_large` with one PR comment per head and the loop waits on the
-  owner, `src/size.ts`, `src/loop.ts`; the Review page's "Review again" on that entry, and on a
-  `pr_cap` one, is `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`), `github.escalate` (needs-human comment, label and an approval; approve
+  owner, `src/size.ts`, `src/loop.ts`; the Review page's "Try again" on that entry, as on any
+  stopped loop, failed fix, used rounds or conflict, is `POST
+  /api/plugins/github/repos/:owner/:repo/pulls/:number/run`; any waiting entry but a question can
+  also be dismissed, `POST /api/plugins/github/runs/:id/dismiss`, until a new run on the PR), `github.escalate` (needs-human comment, label and an approval; approve
   means "fix it"), `github.fix` (an untrusted edit run on `agent/fix-<pr>-<sha12>`, committed by
   the host, checked in `Sandbox.exec`, published as a stacked PR from `polvo/fix-<pr>-<sha12>`
   into the PR's own branch; a draft

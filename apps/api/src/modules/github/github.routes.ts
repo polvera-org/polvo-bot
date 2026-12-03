@@ -22,6 +22,7 @@ import {
   githubCheckSuggestionsSchema,
   githubConnectInput,
   githubConnectionSchema,
+  githubDismissResult,
   githubLimitsSchema,
   githubOverviewSchema,
   githubPauseInput,
@@ -52,7 +53,7 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
-import { spaceOf, userOf } from "../../http/context.js";
+import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, invalid, notFound } from "../../http/errors.js";
 import {
   GitHubControl,
@@ -204,7 +205,7 @@ function settingsOf(list: InstanceView[], paused: boolean): GithubRepoSettings {
   };
 }
 
-/** Enabled automations not managed here whose GitHub trigger watches the repo. */
+/** Enabled automations not managed here whose GitHub trigger watches the repo, by id (a stable order). */
 function othersOf(all: AutomationView[], fullName: string): GithubRepoAutomation[] {
   return all
     .filter((v) => v.automation.enabled && !(v.automation.sourcePlugin === PLUGIN && v.automation.sourceInstance))
@@ -212,6 +213,7 @@ function othersOf(all: AutomationView[], fullName: string): GithubRepoAutomation
       const graph = v.automation.graph as { nodes?: { type?: string; config?: { repo?: unknown } }[] };
       return (graph.nodes ?? []).some((n) => n.type === GITHUB_NODE_TYPES.pullRequest && n.config?.repo === fullName);
     })
+    .sort((a, b) => (a.automation.id < b.automation.id ? -1 : a.automation.id > b.automation.id ? 1 : 0))
     .map((v) => linkOf(v.automation, true));
 }
 
@@ -477,12 +479,17 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       const space = spaceOf(req);
       const fullName = fullNameOf(req.params);
-      const on = ((await managedByRepo(deps.automations, space)).get(fullName) ?? []).find((v) => v.automation.enabled);
+      // The automation whose run stopped (a queue entry's `retry`) when it is on and watches the
+      // repo; else the managed automation when it is on, else an enabled custom one that watches it.
+      const managed = ((await managedByRepo(deps.automations, space)).get(fullName) ?? []).filter((v) => v.automation.enabled).map((v) => v.automation.id);
+      const custom = othersOf(await deps.automations.list(space), fullName).map((o) => o.automationId);
+      const asked = req.body?.automationId;
+      const on = asked && (managed.includes(asked) || custom.includes(asked)) ? asked : (managed[0] ?? custom[0]);
       if (!on) throw conflict("Switch on Auto review for this repository first.");
       const control = controlOf(deps);
       const payload = await guarded(() => control.prepareRerun(space, fullName, req.params.number));
       if (!payload) throw conflict("That pull request is not open.");
-      const fired = await deps.automations.triggers.fire(space, on.automation.id, {
+      const fired = await deps.automations.triggers.fire(space, on, {
         key: `manual:${fullName}#${payload.prNumber}@${payload.headSha}:${Date.now()}`,
         payload,
         triggerType: GITHUB_NODE_TYPES.pullRequest,
@@ -506,6 +513,20 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     if (!run) throw notFound("That run");
     return run;
   });
+
+  // The owner takes a GitHub entry off the Review page (#153): the run is kept, marked dismissed; a
+  // new run on the pull request shows again. Dismissing twice answers the same.
+  app.post(
+    `${base}/runs/:id/dismiss`,
+    { schema: { params: idParams, response: { 200: githubDismissResult } } },
+    async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can dismiss a review item.");
+      const ok = await guarded(() => controlOf(deps).dismissRun(spaceOf(req), req.params.id));
+      if (!ok) throw notFound("That run");
+      await audit(deps, req, "github.run.dismiss", req.params.id);
+      return { dismissed: true };
+    },
+  );
 
   // The owner answers a bot's question on the Review page (github-loop design §5). Recorded once:
   // a second answer, or one after the thread was resolved on GitHub, is a 409.

@@ -178,10 +178,13 @@ export type GithubRunListQuery = z.input<typeof githubRunListQuery>;
 /**
  * `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`: run the repo's managed
  * automation now for this PR's current head, even if that head was reviewed (it counts against
- * the caps). Goes through the automation's trigger as a manual firing, so it shows up in the
- * automation's runs like any other. `409` when no managed automation is enabled for the repo.
+ * the caps), else an enabled custom one that watches the repo. `automationId` (a review queue
+ * entry's `retry`): that automation, the one whose run stopped, when it is enabled and is the
+ * repo's managed one or a custom one that watches the repo; otherwise the same pick as without it.
+ * Goes through the automation's trigger as a manual firing, so it shows up in the automation's
+ * runs like any other. `409` when no automation is enabled for the repo.
  * `201` with the ledger rows the run wrote in its first seconds: a row `skipped` or `failed` says
  * the review did not start, and why (`message`); none means the run had not reached its review yet.
  */
-export const githubRerunInput = z.object({ note: z.string().max(200).optional() });
+export const githubRerunInput = z.object({ note: z.string().max(200).optional(), automationId: z.uuid().optional() });
 export type GithubRerunInput = z.input<typeof githubRerunInput>;
