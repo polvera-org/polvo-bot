@@ -192,8 +192,9 @@ spends about ten model requests.
 The live test, 3 December 2026: crabagent of Sandcrab `c4b5364` (release build) with its static
 `crabd`, Linux x86_64, the Docker backend, template `ts-dev`, provider `openai-compatible` with
 `openai/gpt-5.4-nano`, the profile built from the plugin's settings and driven through
-`createAcpHarness`. No run user (`runAs: null`), no MCP server, no extra folders. Two passes, six
-tests, all passing on the second:
+`createAcpHarness`. No run user (`runAs: null`), no MCP server, no extra folders. Three passes of
+six tests; all six passed on the second and the third (in the first, with a settle time of 3 s, the
+resume was killed before it left):
 
 | Run | What was seen |
 | --- | --- |
@@ -205,10 +206,10 @@ tests, all passing on the second:
 
 | Timing | Seen |
 | --- | --- |
-| From the result to the process's end (stdin ended) | 1.1, 1.4, 1.9 and 1.3 s in the second pass. In the first pass, with a settle time of 3 s, two of four runs were still there at 3 s and were killed; hence 5 s |
-| Cancel, kill grace 15 s | left by itself after 1.9 s with code 143 (SIGTERM); no container left |
+| From the result to the process's end (stdin ended) | 1.1 to 1.9 s in the second and third pass (eight runs). In the first pass, with a settle time of 3 s, two of four runs were still there at 3 s and were killed; hence 5 s |
+| Cancel, kill grace 15 s | left by itself after 1.9 and 1.8 s with code 143 (SIGTERM); no container left |
 | Cancel, kill grace 3 s | once not gone at 3 s, killed |
-| Cancel, kill grace 300 ms | killed each time; in one pass the container was still running right after and gone within 3 s |
+| Cancel, kill grace 300 ms | killed each time; the container was still running right after (two passes) and gone within 3 s |
 
 ## Not verified
 
