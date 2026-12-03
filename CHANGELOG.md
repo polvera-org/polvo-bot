@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Skills on Claude Code can read their own files.** A run on Claude Code was refused when it
+  read the files a skill bundles (`references/` and the like), because the whole run folder,
+  skills included, was closed to reads. The skills folder is now readable and still never
+  writable; the rest of the run folder (its settings, polvo's tool token, its temporary folder)
+  stays closed. Every bundled skill with reference files, the Work loop among them, needed this.
+- **The Work loop no longer misreads a fine-grained token as no access.** It checks access by
+  asking for the board itself (`gh project view`), never from `gh api user/orgs` or an
+  unscoped `gh repo list`, which come back empty for such a token even when the board is
+  readable. Update the Run the work loop skill from the Market to get it.
+
 ## 0.2.1 (2026-12-03)
 
 The work loop runs on your goals: it waits until you set them with your main agent, builds what fits them first, and stays quiet when there is nothing to do.
