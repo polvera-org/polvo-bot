@@ -94,10 +94,13 @@ export interface RunFacts {
   delegated: boolean;
   /**
    * A routine's turn in the owner's chat with an agent (a `core.prompt_agent` step with
-   * `thread: "agent"`): it ending well is quiet unless the step asked to `notify`.
+   * `thread: "agent"`): it ending well pushes unless the step says `notify: false`.
    */
   fromRoutine: boolean;
-  /** That step's `notify`: its successful turn pushes like the owner's own (the morning brief). */
+  /**
+   * That step's `notify`, on unless the step turns it off (the hourly Work loop does). A graph made
+   * before the field, an installed Morning brief say, has none and keeps pushing.
+   */
   notify: boolean;
   /** The agent's name, or the routine's for a routine thread. */
   name: string | null;
@@ -196,17 +199,18 @@ export interface NoticeSource {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Whether the automation step that started a run asked to `notify`: the step is found from the
- * run's idempotency key, and its config read from the graph the automation run was started with
- * (an edit since does not change a run already made). False when any of it is gone.
+ * Whether the automation step that started a run notifies: only `notify: false` turns it off. The
+ * step is found from the run's idempotency key, and its config read from the graph the automation
+ * run was started with (an edit since does not change a run already made). True when any of it is
+ * gone: a push too many is better than a lost one.
  */
 async function stepNotifies(space: Parameters<typeof getAutomationRun>[0], key: string | null): Promise<boolean> {
   const step = stepOfKey(key);
-  if (!step || !UUID.test(step.automationRunId)) return false;
+  if (!step || !UUID.test(step.automationRunId)) return true;
   const arun = await getAutomationRun(space, step.automationRunId);
-  if (!arun) return false;
+  if (!arun) return true;
   const node = readGraph(arun.graph).nodes.find((n) => n.id === step.nodeId);
-  return node?.config.notify === true;
+  return node?.config.notify !== false;
 }
 
 /** The real source: the space's owner, facts from the engine and the space's tables. */
@@ -260,7 +264,11 @@ export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?:
         // the lead and the review queue (orchestration design 12.6).
         const delegated = run.parentRunId !== null || thread.parentThreadId !== null;
         const fromRoutine = run.origin === "automation" && thread.kind === "agent";
-        return { delegated, name, fromRoutine, notify: fromRoutine && (await stepNotifies(space, run.idempotencyKey)) };
+        // Read only for a turn that ended well: a failure pushes whatever the step says, so nothing
+        // here can lose it.
+        const notify =
+          !fromRoutine || e.state !== "succeeded" || (await stepNotifies(space, run.idempotencyKey));
+        return { delegated, name, fromRoutine, notify };
       })();
       if (!facts) return null;
       const notice = runNotice({

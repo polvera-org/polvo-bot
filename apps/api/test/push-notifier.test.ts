@@ -174,7 +174,7 @@ describe("which events notify, and in which words", () => {
     expect(runNotice({ ...base, state: "succeeded", threadId: null })).toBeNull();
   });
 
-  it("a routine's turn in the owner's chat: quiet when it ends well, unless its step asks to notify; a failure always pushes", () => {
+  it("a routine's turn in the owner's chat: pushes when it ends well unless its step turns notify off; a failure always pushes", () => {
     const base = { spaceId: SPACE, threadId: THREAD, endReason: null, delegated: false, fromRoutine: true, name: "Ori" };
     expect(runNotice({ ...base, state: "succeeded", notify: false })).toBeNull();
     expect(runNotice({ ...base, state: "succeeded", notify: true })).toMatchObject({ kind: "runs", title: "Ori is done" });

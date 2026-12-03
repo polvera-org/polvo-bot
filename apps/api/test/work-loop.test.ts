@@ -1,7 +1,7 @@
 // The Work loop's first run over HTTP (work loop first run design 2.4, 2.6): the goals read from
 // `work-loop.md` in the space's shared memory folder for the routine's page, in each state; and the
-// push a routine's turn in the owner's chat makes, which is quiet when it ends well unless its step
-// asked to notify.
+// push a routine's turn in the owner's chat makes, which is quiet when it ends well only when its
+// step says `notify: false` (the Work loop's).
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -113,18 +113,20 @@ describe.skipIf(!reachable)("work loop routes and pushes", () => {
     });
   }
 
-  it("a routine's turn in the owner's chat that ends well pushes nothing", async () => {
-    expect(await routineTurn({})).toBeNull();
+  it("a step with no notify pushes when its turn ends well: a Morning brief installed before the field", async () => {
+    const got = await routineTurn({});
+    expect(got?.notice).toMatchObject({ kind: "runs", title: "Lead is done", onlyWhenAway: true });
+    expect((await routineTurn({ notify: true }))?.notice.title).toBe("Lead is done");
+  });
+
+  it("a step with notify false, as the Work loop's, is quiet when its turn ends well", async () => {
     expect(await routineTurn({ notify: false })).toBeNull();
   });
 
-  it("a step with notify pushes when its turn ends well, as the morning brief does", async () => {
-    const got = await routineTurn({ notify: true });
-    expect(got?.notice).toMatchObject({ kind: "runs", title: "Lead is done", onlyWhenAway: true });
-  });
-
   it("a routine's turn that fails still pushes, notify or not", async () => {
-    const got = await routineTurn({}, fakeScripts.crash("the harness fell over"));
-    expect(got?.notice.title).toBe("Lead couldn't finish");
+    for (const config of [{}, { notify: false }, { notify: true }]) {
+      const got = await routineTurn(config, fakeScripts.crash("the harness fell over"));
+      expect(got?.notice.title).toBe("Lead couldn't finish");
+    }
   });
 });
