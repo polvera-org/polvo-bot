@@ -18,6 +18,16 @@ Upgrading from 0.2.1: `sudo polvo upgrade` finds this release by itself. There a
   asking for the board itself (`gh project view`), never from `gh api user/orgs` or an
   unscoped `gh repo list`, which come back empty for such a token even when the board is
   readable. Update the Run the work loop skill from the Market to get it.
+- **Editing an agent saves even when another agent has its name.** The editor refused every
+  change to an agent ("You already have an agent with that name") when a second agent shared its
+  name, even with the name untouched. Keeping an agent's own name is never refused now; renaming
+  it onto another agent's name still is.
+- **The Market no longer adds a second agent with a name you have.** A routine that brings the
+  main agent (Work loop, Morning brief and the rest) added a second "Ori" beside your own when
+  your main agent was not the Market's copy. A bundled agent whose name is taken now gets the
+  next free one ("Ori 2"), shown in what the install added.
+- **The Market's main agent installs with Can lead on**, which the Work loop needs. Only a new
+  install: updating an installed copy leaves your Can lead setting as it is.
 
 ## 0.2.1 (2026-12-03)
 
