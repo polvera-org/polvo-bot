@@ -279,4 +279,31 @@ describe("MarkdownEditor", () => {
       expect(screen.queryByText(/Shown as plain text/)).toBeNull();
     });
   });
+
+  describe("a long document", () => {
+    // Writing 50,000 characters of markdown back takes tens of milliseconds: not on every key.
+    const LONG = Array.from(
+      { length: 400 },
+      (_, i) => `Rule ${i}: keep **this** and \`that\`.`,
+    ).join("\n\n");
+
+    it("reports its markdown once typing pauses, at once on leaving, and undo still lands home", async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(<Controlled initial={LONG} onChange={onChange} />);
+      const box = await editorBox();
+      await clickToEnd(user, box);
+      await user.keyboard("abc");
+      expect(onChange).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.getByTestId("value").textContent).toBe(`${LONG}abc`));
+      expect(onChange).toHaveBeenCalledTimes(1);
+
+      await user.keyboard("d{Escape}");
+      expect(screen.getByTestId("value").textContent).toBe(`${LONG}abcd`);
+
+      act(() => box.focus());
+      for (let i = 0; i < 4; i++) await user.keyboard("{Control>}z{/Control}");
+      await waitFor(() => expect(screen.getByTestId("value").textContent).toBe(LONG));
+    });
+  });
 });

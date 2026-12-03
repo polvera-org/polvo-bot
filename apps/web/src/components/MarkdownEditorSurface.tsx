@@ -151,6 +151,21 @@ interface SurfaceProps {
   onPlain: () => void;
 }
 
+/**
+ * Up to this size the markdown is written back on every change (a millisecond or two). Above it,
+ * once typing pauses for `SETTLE_MS`, and at once when the field loses focus: 50,000 characters
+ * take tens of milliseconds to write, too long for every key.
+ */
+const EAGER_UP_TO = 8_000;
+const SETTLE_MS = 150;
+
+/**
+ * The Tiptap host. It renders as seldom as it can: every render of a `useEditor` host hands the
+ * options back to the editor a moment later, which rewrites the selection under the caret (between
+ * two keystrokes, or mid-composition on a phone keyboard). So the value comes and goes through
+ * `SurfaceControl` and callbacks, not props, and what follows the editor's state (toolbar,
+ * placeholder) renders in children.
+ */
 function Surface({
   id,
   initialValue,
@@ -195,6 +210,24 @@ function Surface({
   const exit = useRef<HTMLSpanElement>(null);
   const editorRef = useRef<Editor | null>(null);
 
+  /** A report waiting for typing to pause (long documents only). */
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const report = (markdown: string) => {
+    current.current = markdown;
+    onChangeRef.current(markdown);
+  };
+  const cancelPending = () => {
+    if (pending.current === null) return false;
+    clearTimeout(pending.current);
+    pending.current = null;
+    return true;
+  };
+  /** Report the waiting change now: on blur, and before the field goes. */
+  const flush = () => {
+    const ed = editorRef.current;
+    if (cancelPending() && ed && !ed.isDestroyed) report(ed.getMarkdown());
+  };
+
   // Made once for the editor's life; what changes is read through refs.
   const [options] = useState((): UseEditorOptions => ({
     extensions: markdownExtensions(),
@@ -230,11 +263,17 @@ function Surface({
       },
     },
     onUpdate: ({ editor: changed }) => {
+      cancelPending();
       const { markdown, doc } = baseline.current;
-      const next = doc && changed.state.doc.eq(doc) ? markdown : changed.getMarkdown();
-      current.current = next;
-      onChangeRef.current(next);
+      // Back to the document that came in: its exact value, so the form reads unchanged.
+      if (doc && changed.state.doc.eq(doc)) return report(markdown);
+      if (changed.state.doc.content.size <= EAGER_UP_TO) return report(changed.getMarkdown());
+      pending.current = setTimeout(() => {
+        pending.current = null;
+        if (!changed.isDestroyed) report(changed.getMarkdown());
+      }, SETTLE_MS);
     },
+    onBlur: () => flush(),
   }));
   const editor = useEditor(options);
 
@@ -267,6 +306,7 @@ function Surface({
       // A new value from outside (a suggestion taken, an undo, a style line): load it, quietly.
       load: (markdown) => {
         if (markdown === current.current || editor.isDestroyed) return;
+        cancelPending();
         current.current = markdown;
         if (codec && !holdsAsWritten(markdown, codec)) {
           onPlain();
@@ -277,9 +317,13 @@ function Surface({
       },
     });
     return () => onReady(null);
-    // `onPlain` is a stable state setter.
+    // `cancelPending` and `onPlain` only touch refs and stable state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, onReady]);
+
+  // A change still waiting is reported before the field goes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => () => flush(), []);
 
   if (!editor) return null;
   return (
