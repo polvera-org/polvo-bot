@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-03)
+
+The work loop runs on your goals: it waits until you set them with your main agent, builds what fits them first, and stays quiet when there is nothing to do.
+
+Upgrading from 0.2.0: `sudo polvo upgrade` finds this release by itself. Installed Work loop and Morning brief copies keep working as they are; update them from the Market to get the goals behaviour. There are no new settings or environment variables.
 
 ### Work loop
 
