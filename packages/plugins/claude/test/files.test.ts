@@ -1,7 +1,7 @@
 // The skills plugin as the run user finds it under users isolation: every folder the host's and
 // the run's group (0750), every file the run user's (0600), one folder per skill named for it.
 // `chown` is recorded, not done: the test runs as any user.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,7 +10,7 @@ import type { RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { acpSkillsDir } from "../src/acp.js";
-import { SKILLS_PLUGIN_NAME, writeRunFiles, writeSkillsPlugin } from "../src/files.js";
+import { removeRunFiles, SKILLS_PLUGIN_NAME, writeRunFiles, writeSkillsPlugin } from "../src/files.js";
 
 const chowns = vi.hoisted(() => new Map<string, { uid: number; gid: number }>());
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -106,9 +106,32 @@ describe("skills plugin folders", () => {
 
   it("acp: the same layout and ownership in the folder the session's plugins name", async () => {
     const r = req({ skills: [REVIEW] });
-    await writeSkillsPlugin(acpSkillsDir(r), r.skills, r);
-    expectRunUserReads(acpSkillsDir(r));
-    expectDiscoverable(acpSkillsDir(r), "review-a-change", REVIEW.description);
+    await writeSkillsPlugin(acpSkillsDir(r)!, r.skills, r);
+    expectRunUserReads(acpSkillsDir(r)!);
+    expectDiscoverable(acpSkillsDir(r)!, "review-a-change", REVIEW.description);
+  });
+
+  it("in the state folder: the plugin and its shared parents are the host's, the run's group may only pass", async () => {
+    const r = req({ skills: [REVIEW] });
+    r.stateDir = join(r.workdir, "..", "state");
+    mkdirSync(r.stateDir);
+    const files = await writeRunFiles(r, { withSkills: true, withMcp: false, settings: {} });
+    const plugin = join(r.stateDir, "claude", "run-skills", r.runId);
+    expect(files.pluginDir).toBe(plugin);
+    expect(acpSkillsDir(r)).toBe(plugin);
+    expectRunUserReads(plugin);
+    expectDiscoverable(plugin, "review-a-change", REVIEW.description);
+    for (const d of [join(r.stateDir, "claude"), join(r.stateDir, "claude", "run-skills")]) {
+      expect({ d, mode: statSync(d).mode & 0o777 }).toEqual({ d, mode: 0o750 });
+      expect({ d, owner: chowns.get(d) }).toEqual({ d, owner: { uid: HOST_UID, gid: RUN_AS.gid } });
+    }
+    // Nothing of it in the run folder; a stale folder of the same run is replaced, not merged.
+    expect(readdirSync(r.runDir)).not.toContain("claude-plugin");
+    writeFileSync(join(plugin, "stale.md"), "x");
+    await writeRunFiles(r, { withSkills: true, withMcp: false, settings: {} });
+    expect(existsSync(join(plugin, "stale.md"))).toBe(false);
+    await removeRunFiles(files);
+    expect(existsSync(plugin)).toBe(false);
   });
 
   it("a bundled file that resolves to the skill's SKILL.md never replaces it", async () => {

@@ -9,8 +9,10 @@ import {
   CLAUDE_HOME_READ_DENIED,
   DEFAULT_BASH_ALLOW,
   outsideDenies,
-  RUN_DIR_PRIVATE,
+  skillsPluginDirOf,
 } from "../src/args.js";
+
+const SKILLS = [{ name: "Work loop", description: "d", body: "b" }];
 
 const req = (over: Parameters<typeof tempRunRequest>[0] = {}) => {
   const r = tempRunRequest(over);
@@ -190,55 +192,69 @@ describe("claude argv", () => {
     expect(values(args, "--allowedTools")).toContain("Skill");
   });
 
-  it("the run's own skills folder is readable, never writable; the rest of the run folder stays shut", () => {
-    // As on a server: the run folder under /var/lib/polvo, the plugin inside it.
+  it("the run's skills folder, in the space's state folder, is readable and never writable", () => {
+    // As on a server: the run folder and the state folder under /var/lib/polvo.
     const runDir = "/var/lib/polvo/runs/r1";
-    const plugin = `${runDir}/claude-plugin`;
+    const stateDir = "/var/lib/polvo/harness-state/abcd";
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", runDir, stateDir, runId: "r1", skills: SKILLS });
+    const plugin = `${stateDir}/claude/run-skills/r1`;
+    expect(skillsPluginDirOf(r)).toBe(plugin);
     const reference = `${plugin}/skills/work-loop/references/board.md`;
-    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", runDir });
     for (const permission of ["edit", "read"] as const) {
       const args = buildClaudeArgs({ ...base, req: { ...r, permission }, pluginDir: plugin });
+      expect(value(args, "--plugin-dir")).toBe(plugin);
       const allow = values(args, "--allowedTools");
       const deny = values(args, "--disallowedTools");
       expect(allow).toContain(`Read(/${plugin}/**)`);
       expect(readDenied(deny, reference)).toBe(false);
-      // Never writable: no edit allow, and the whole run folder denied to Edit and Write.
+      // Never writable: no edit allow, an Edit and a Write deny on the folder.
       expect(allow.filter((a) => a.includes(plugin) && !a.startsWith("Read("))).toEqual([]);
-      expect(deny).toEqual(expect.arrayContaining([`Edit(/${runDir}/**)`, `Write(/${runDir}/**)`]));
-      // What else the run folder holds stays unreadable: the MCP token, the settings, the TMPDIR.
-      for (const name of RUN_DIR_PRIVATE) expect(readDenied(deny, `${runDir}/${name}`), name).toBe(true);
-      expect(readDenied(deny, `${runDir}/tmp/x`)).toBe(true);
-      expect(RUN_DIR_PRIVATE).toEqual(
-        expect.arrayContaining(["claude-mcp.json", "claude-settings.json", "claude-instructions.md"]),
+      expect(deny).toEqual(expect.arrayContaining([`Edit(/${plugin}/**)`, `Write(/${plugin}/**)`]));
+      // The run folder stays denied whole, exactly as without skills.
+      expect(deny).toEqual(
+        expect.arrayContaining(["Read", "Edit", "Write"].map((t) => `${t}(/${runDir}/**)`)),
+      );
+      expect(deny.filter((d) => d.includes(runDir))).toEqual(
+        values(buildClaudeArgs({ ...base, req: { ...r, permission, skills: [] } }), "--disallowedTools").filter(
+          (d) => d.includes(runDir),
+        ),
       );
     }
-    // Without a plugin the whole run folder stays unreadable, as before.
-    const none = values(buildClaudeArgs({ ...base, req: r }), "--disallowedTools");
-    expect(none).toContain(`Read(/${runDir}/**)`);
-    expect(values(buildClaudeArgs({ ...base, req: r }), "--allowedTools").join(" ")).not.toContain(
-      runDir,
-    );
   });
 
-  it("a skills folder on another root keeps that root open, and still never writable", () => {
-    const runDir = "/var/lib/polvo/runs/r1";
-    const plugin = `${runDir}/claude-plugin`;
-    const r = req({ workdir: "/home/polvo/work/s1", runDir });
+  it("a state folder on another root keeps that root open for the skills folder", () => {
+    const stateDir = "/srv/polvo/harness-state/abcd";
+    const r = req({ workdir: "/home/polvo/work/s1", stateDir, runId: "r1", skills: SKILLS });
+    const plugin = `${stateDir}/claude/run-skills/r1`;
     const deny = values(buildClaudeArgs({ ...base, req: r, pluginDir: plugin }), "--disallowedTools");
-    expect(deny).not.toContain("Read(//var/**)");
+    expect(deny).not.toContain("Read(//srv/**)");
     expect(readDenied(deny, `${plugin}/skills/s/SKILL.md`)).toBe(false);
-    expect(deny).toEqual(expect.arrayContaining([`Edit(/${runDir}/**)`, `Write(/${runDir}/**)`]));
     expect(deny).toContain("Read(//etc/**)");
-    // Without the plugin, that root is denied as before.
-    expect(values(buildClaudeArgs({ ...base, req: r }), "--disallowedTools")).toContain("Read(//var/**)");
+    // Without skills, that root is denied as before.
+    const none = values(buildClaudeArgs({ ...base, req: { ...r, skills: [] } }), "--disallowedTools");
+    expect(none).toContain("Read(//srv/**)");
   });
 
-  it("an untrusted run gets no skills folder rules, whatever it is handed", () => {
+  it("without a state folder the plugin stays in the run folder: no new rules, the run folder shut", () => {
     const runDir = "/var/lib/polvo/runs/r1";
-    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", runDir, profile: "untrusted" });
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", runDir, skills: SKILLS });
+    expect(skillsPluginDirOf(r)).toBe(`${runDir}/claude-plugin`);
+    // A run id that is not one plain segment never names a folder in the state folder.
+    for (const runId of ["../x", "a/b", ".."])
+      expect(skillsPluginDirOf({ ...r, stateDir: "/var/lib/polvo/harness-state/abcd", runId })).toBe(
+        `${runDir}/claude-plugin`,
+      );
     const args = buildClaudeArgs({ ...base, req: r, pluginDir: `${runDir}/claude-plugin` });
     expect(values(args, "--allowedTools").join(" ")).not.toContain(runDir);
     expect(values(args, "--disallowedTools")).toContain(`Read(/${runDir}/**)`);
+  });
+
+  it("an untrusted run gets no skills folder and no rules for one, whatever it is handed", () => {
+    const stateDir = "/var/lib/polvo/harness-state/abcd";
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", stateDir, runId: "r1", skills: SKILLS, profile: "untrusted" });
+    expect(skillsPluginDirOf(r)).toBeNull();
+    const args = buildClaudeArgs({ ...base, req: r, pluginDir: `${stateDir}/claude/run-skills/r1` });
+    expect(args.join(" ")).not.toContain("run-skills");
     expect(args).not.toContain("--plugin-dir");
   });
 

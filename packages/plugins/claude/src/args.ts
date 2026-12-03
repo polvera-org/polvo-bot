@@ -144,53 +144,51 @@ export function outsideDenies(workdir: string, keep: string[] = []): string[] {
   );
 }
 
-/** The run's skills plugin, in its runDir (`writeRunFiles`, `acpSkillsDir`). */
-export const SKILLS_PLUGIN_DIR = "claude-plugin";
-/** The per-run settings, the MCP config (the bearer token) and the agent's instructions. */
-export const RUN_FILE_NAMES = {
-  settings: "claude-settings.json",
-  mcp: "claude-mcp.json",
-  instructions: "claude-instructions.md",
-} as const;
-
-/**
- * Everything a Claude run's folder holds besides the skills plugin: this package's files, the
- * engine's computer-run broker token (`BROKER_TOKEN_FILE`) and the run's TMPDIR (`runTmpOf`). With
- * a plugin, the runDir is read-denied by these names, not as a whole (a deny beats any allow, so
- * a whole-folder deny would shut the plugin out); an entry added to the runDir must join this list.
- */
-export const RUN_DIR_PRIVATE = [...Object.values(RUN_FILE_NAMES), "broker-token", "tmp"];
-
-/**
- * The run's skills plugin folder, resolved, when it is written: the run has skills and is neither
- * a summary nor untrusted (both transports, `writeRunFiles` and `acpHasSkills`).
- */
-export function skillsPluginDirOf(
-  req: Pick<RunRequest, "runDir" | "skills" | "purpose" | "profile">,
-): string | null {
-  return req.skills.length > 0 && req.purpose !== "summary" && req.profile !== "untrusted"
-    ? join(resolve(req.runDir), SKILLS_PLUGIN_DIR)
-    : null;
-}
-
-/**
- * The per-run directory holds the MCP bearer token: the run may not read, list or change it. With
- * the skills plugin (`skills`), the plugin is left readable, so reads are denied by name
- * (`RUN_DIR_PRIVATE`); the whole folder, plugin included, stays unwritable. The shell rules match
- * the command's text, not a path, so `ls` and `cat` naming the runDir stay denied either way: the
- * plugin is read with Read, Glob and Grep.
- */
-export function runDirDenies(runDir: string, skills = false): string[] {
+/** The per-run directory holds the MCP bearer token: the run may not read, list or change it. */
+export function runDirDenies(runDir: string): string[] {
   const p = resolve(runDir);
-  const reads = skills
-    ? RUN_DIR_PRIVATE.flatMap((n) => [`Read(/${p}/${n})`, `Read(/${p}/${n}/**)`])
-    : [`Read(/${p}/**)`];
   return [
-    ...reads,
-    ...["Edit", "Write"].map((t) => `${t}(/${p}/**)`),
+    ...["Read", "Edit", "Write"].map((t) => `${t}(/${p}/**)`),
     `Bash(ls *${p}*)`,
     `Bash(cat *${p}*)`,
   ];
+}
+
+/** The fallback place of the skills plugin, without a state folder: in the runDir, as before. */
+export const SKILLS_PLUGIN_DIR = "claude-plugin";
+/** Under the space's state folder: `claude/run-skills/<runId>`, one plugin folder per run. */
+export const SKILLS_STATE_DIR = join("claude", "run-skills");
+
+/** Whether a run gets the skills plugin: it has skills and is neither a summary nor untrusted. */
+export function hasSkillsPlugin(req: Pick<RunRequest, "skills" | "purpose" | "profile">): boolean {
+  return req.skills.length > 0 && req.purpose !== "summary" && req.profile !== "untrusted";
+}
+
+/**
+ * The run's own skills folder outside its runDir, resolved: `<stateDir>/claude/run-skills/<runId>`,
+ * or null (no skills, or no state folder). The runDir stays wholly denied (it holds the MCP token),
+ * so the plugin lives where the run may read it: the space's state folder, which every isolation
+ * mode already gives the run (a launch folder, `launchSpecOf`), host-owned and not writable by the
+ * run user. Its bundled files (`references/`) are read with Read: allowed, never edited.
+ */
+export function readableSkillsDirOf(
+  req: Pick<RunRequest, "skills" | "purpose" | "profile" | "stateDir" | "runId">,
+): string | null {
+  // The run id is one path segment (the engine's UUID); anything else never names a folder here.
+  if (!hasSkillsPlugin(req) || !req.stateDir || !/^[A-Za-z0-9_-]+$/.test(req.runId)) return null;
+  return join(resolve(req.stateDir), SKILLS_STATE_DIR, req.runId);
+}
+
+/**
+ * Where the run's skills plugin is written, or null: `readableSkillsDirOf`, else (an engine that
+ * gives no state folder) `<runDir>/claude-plugin`, where SKILL.md still loads through
+ * `--plugin-dir` but the bundled files stay behind the runDir's deny.
+ */
+export function skillsPluginDirOf(
+  req: Pick<RunRequest, "skills" | "purpose" | "profile" | "stateDir" | "runId" | "runDir">,
+): string | null {
+  if (!hasSkillsPlugin(req)) return null;
+  return readableSkillsDirOf(req) ?? join(req.runDir, SKILLS_PLUGIN_DIR);
 }
 
 /**
@@ -345,9 +343,9 @@ export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
   const mems = untrusted ? [] : memoryDirsOf(req);
   // The agent's other folders: each its own checkout, with exactly the checkout's rules.
   const extra = extraDirsOf(req);
-  // The run's skills plugin (`<runDir>/claude-plugin`): its SKILL.md files load through the plugin,
-  // but their bundled files (`references/`) are read with Read. Readable, never writable.
-  const plugin = skills ? join(resolve(req.runDir), SKILLS_PLUGIN_DIR) : null;
+  // The run's skills folder (`readableSkillsDirOf`): SKILL.md loads through the plugin, its
+  // bundled files (`references/`) are read with Read. Readable, never writable.
+  const plugin = skills ? readableSkillsDirOf(req) : null;
   const allow = unique([
     `Read(/${wd}/**)`,
     ...extra.map((d) => `Read(/${d}/**)`),
@@ -367,7 +365,8 @@ export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
     ...(web ? [] : WEB_TOOLS),
     ...(untrusted ? UNTRUSTED_DENIED : []),
     ...outsideDenies(req.workdir, [...extra, ...mems, ...(plugin ? [plugin] : [])]),
-    ...runDirDenies(req.runDir, plugin !== null),
+    ...(plugin ? ["Edit", "Write"].map((t) => `${t}(/${plugin}/**)`) : []),
+    ...runDirDenies(req.runDir),
   ]);
   // Every Write deny has its Edit twin, or the run is not started (spike S8).
   const alone = writeDeniesWithoutEdit(deny);

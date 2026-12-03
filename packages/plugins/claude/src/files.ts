@@ -1,12 +1,13 @@
 // Per-run files the CLI reads: the settings, the MCP config (holds the bearer token), the agent's instructions
-// and the skills plugin. All of them live in `req.runDir`, never in the checkout (SKL-6).
+// and the skills plugin. They live in `req.runDir`, never in the checkout (SKL-6); the skills plugin
+// lives in the space's state folder instead, where the run may read it (`readableSkillsDirOf`).
 import { chmod, chown, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { skillDirName, skillMarkdown } from "@polvo/acp";
 import type { RunRequest, RunSkill } from "@polvo/kernel";
 
-import { RUN_FILE_NAMES, SKILLS_PLUGIN_DIR } from "./args.js";
+import { skillsPluginDirOf } from "./args.js";
 import { ClaudeError } from "./errors.js";
 
 const FILE_MODE = 0o600;
@@ -101,13 +102,38 @@ async function foldersIn(dir: string): Promise<string[]> {
   return found;
 }
 
-/** Writes what the run needs into `req.runDir`. Throws on a bad skill file path. */
+/**
+ * The run's skills plugin at `dir` (`skillsPluginDirOf`), both transports. In the space's state
+ * folder its parents (`claude/run-skills`) are shared by the space's runs: made by the host, in
+ * the run's group, 0750, so a run user can pass through and never write. A folder already there
+ * (a crashed run's) is replaced: the folder is this run's alone.
+ */
+export async function writeSkillsPluginFolder(dir: string, req: RunRequest): Promise<void> {
+  const root = req.stateDir ? resolve(req.stateDir) : null;
+  if (root && resolve(dir).startsWith(root + sep)) {
+    let p = root;
+    for (const part of relative(root, dirname(resolve(dir))).split(sep)) {
+      p = join(p, part);
+      await mkdir(p, { mode: DIR_MODE }).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== "EEXIST") throw e;
+      });
+      await own(p, req, DIR_MODE);
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+  await writeSkillsPlugin(dir, req.skills, req);
+}
+
+/**
+ * Writes what the run needs into `req.runDir`, and its skills plugin into the space's state folder
+ * (`readableSkillsDirOf`; the runDir without one). Throws on a bad skill file path.
+ */
 export async function writeRunFiles(
   req: RunRequest,
   o: { withSkills: boolean; withMcp: boolean; settings: object },
 ): Promise<RunFiles> {
   const files: RunFiles = {
-    settingsFile: join(req.runDir, RUN_FILE_NAMES.settings),
+    settingsFile: join(req.runDir, "claude-settings.json"),
     mcpConfigFile: null,
     instructionsFile: null,
     pluginDir: null,
@@ -117,19 +143,20 @@ export async function writeRunFiles(
     files.written.push(files.settingsFile);
     await writePrivate(files.settingsFile, JSON.stringify(o.settings), req);
     if (o.withMcp && req.mcp) {
-      files.mcpConfigFile = join(req.runDir, RUN_FILE_NAMES.mcp);
+      files.mcpConfigFile = join(req.runDir, "claude-mcp.json");
       files.written.push(files.mcpConfigFile);
       await writePrivate(files.mcpConfigFile, mcpConfigJson(req.mcp), req);
     }
     if (req.instructions.trim()) {
-      files.instructionsFile = join(req.runDir, RUN_FILE_NAMES.instructions);
+      files.instructionsFile = join(req.runDir, "claude-instructions.md");
       files.written.push(files.instructionsFile);
       await writePrivate(files.instructionsFile, req.instructions, req);
     }
-    if (o.withSkills && req.skills.length > 0) {
-      files.pluginDir = join(req.runDir, SKILLS_PLUGIN_DIR);
+    const plugin = o.withSkills ? skillsPluginDirOf(req) : null;
+    if (plugin) {
+      files.pluginDir = plugin;
       files.written.push(files.pluginDir);
-      await writeSkillsPlugin(files.pluginDir, req.skills, req);
+      await writeSkillsPluginFolder(plugin, req);
     }
   } catch (err) {
     await removeRunFiles(files);

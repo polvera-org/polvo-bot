@@ -17,19 +17,12 @@
 // name). Started with `options.model: "claude-fable-5-2"`, it listed Fable under that id only,
 // with `default` current, and setting either name made a network call ("model not changed" in the
 // probe): the run failed with "did not accept the model". Sonnet, Opus and Haiku kept their aliases.
-import { join } from "node:path";
 
 import { isRecord } from "@polvo/base";
 import type { AcpAuth, AcpProfile, ToolCallView } from "@polvo/acp";
 import { mcpToolName, type RunRequest } from "@polvo/kernel";
 
-import {
-  claudeBudgetUsd,
-  claudeRules,
-  computerRun,
-  skillsPluginDirOf,
-  SKILLS_PLUGIN_DIR,
-} from "./args.js";
+import { claudeBudgetUsd, claudeRules, computerRun, skillsPluginDirOf } from "./args.js";
 import {
   authEnv,
   isApiKeyAuth,
@@ -72,12 +65,14 @@ export const CLAUDEAI_MCP_ENV = { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } as cons
  */
 export const THINKING_DISPLAY = "summarized";
 
-/** Where `acp-harness.ts` writes a run's skills plugin: in the run's folder, as on `cli`. */
-export const acpSkillsDir = (req: Pick<RunRequest, "runDir">): string =>
-  join(req.runDir, SKILLS_PLUGIN_DIR);
+/**
+ * Where `acp-harness.ts` writes a run's skills plugin, as on `cli` (`skillsPluginDirOf`), or null.
+ * Untrusted runs are on `cli`; checked again anyway.
+ */
+export const acpSkillsDir = (req: RunRequest): string | null => skillsPluginDirOf(req);
 
-/** Whether a run gets the skills plugin. Untrusted runs are on `cli`; checked again anyway. */
-export const acpHasSkills = (req: RunRequest): boolean => skillsPluginDirOf(req) !== null;
+/** Whether a run gets the skills plugin. */
+export const acpHasSkills = (req: RunRequest): boolean => acpSkillsDir(req) !== null;
 
 export interface ClaudeAcpProfileOptions {
   /** Development: the CLI's sandbox around shell commands (`claudeSettings`). */
@@ -129,8 +124,8 @@ export function claudeAppTool(call: ToolCallView): string | null {
  * bridge's answer changes, and bypass stays disabled (`autonomy: false` for the settings).
  */
 export function claudeAcpOptions(req: RunRequest, o: ClaudeAcpProfileOptions): Record<string, unknown> {
-  const skills = acpHasSkills(req);
-  const rules = claudeRules({ req, skills, extraAllowedTools: o.extraAllowedTools });
+  const plugin = acpSkillsDir(req);
+  const rules = claudeRules({ req, skills: plugin !== null, extraAllowedTools: o.extraAllowedTools });
   // The SDK's budget counts this process only (spike 3, O-2): the cap alone, no prior cost.
   const budget = claudeBudgetUsd({ ...req, priorCostMicrousd: 0 });
   return {
@@ -148,7 +143,7 @@ export function claudeAcpOptions(req: RunRequest, o: ClaudeAcpProfileOptions): R
     ...(budget !== null ? { maxBudgetUsd: budget } : {}),
     // No `model`: hardening sets it through `set_config_option` and checks it (see the header).
     // O-13: an accepted option key (spike 3, read); the plugin folder itself not yet run.
-    plugins: skills ? [{ type: "local", path: acpSkillsDir(req) }] : [],
+    plugins: plugin ? [{ type: "local", path: plugin }] : [],
   };
 }
 
