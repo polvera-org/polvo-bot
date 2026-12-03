@@ -53,10 +53,15 @@ describe("leadGuide", () => {
     expect(guide).toMatch(/Never split a change, rename or move files/);
     // Checks are advice, not a gate.
     expect(guide).toMatch(/Checks are advice, not a gate/);
-    // Checks are batched: one run after the last merge, every failure fixed together, one rerun.
-    expect(guide).toMatch(/Never run_checks per child\./);
-    expect(guide).toMatch(/After the last merge, run_checks once on your folder/);
-    expect(guide).toMatch(/fix every failure in one batch/);
+    // Checks are batched: one run at handover (after the merges and the lead's own edits), every
+    // failure fixed together, one rerun. Only an independent child, never merged here, is checked
+    // on its own, once, before its pull request is proposed.
+    expect(guide).toMatch(
+      /After the last merge and your own edits, before handing over, run_checks once on your folder\./,
+    );
+    expect(guide).toMatch(/Fix every failure in one batch/);
+    expect(guide).toMatch(/An independent child: run_checks with child once, then merge_child proposes/);
+    expect(guide.match(/run_checks with child/g)).toHaveLength(1);
     expect(guide).toMatch(/then run_checks once more/);
     expect(guide).not.toMatch(/before merging/);
     expect(guide).toMatch(/its narrow tests/);
