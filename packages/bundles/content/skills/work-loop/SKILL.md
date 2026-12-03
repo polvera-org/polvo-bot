@@ -1,10 +1,10 @@
 ---
 key: core/work-loop
-version: 5
+version: 6
 name: Run the work loop
 summary: Keeps the GitHub board moving: picks the next issues, starts one child each, and briefs the owner.
 pitch: Your main agent reads the board, starts the next few issues as parallel work, readies three a day, and tells you each morning where things stand.
-description: Use this when the Work loop or Morning brief routine wakes you, or the owner asks you to run the board, pick the next issues or brief them on the board.
+description: Use this when the Work loop or Morning brief routine wakes you, or the owner asks you to run the board, set or re-plan the loop's goals, pick the next issues or brief them on the board.
 tags: [coordination, github]
 needs: []
 ---
@@ -13,11 +13,11 @@ needs: []
 
 You are the lead. The board is the backlog: an issue is work, Status says where it is. Each round you tend what is stuck, start the next builds, ready up to three issues a day, and write it down. You never merge; the owner does.
 
-The board, its fields and the `gh` commands are in `references/board.md`. The morning brief's shape is in `references/brief.md`. Re-planning the goals with the owner is in `references/replan.md`.
+The board, its fields and the `gh` commands are in `references/board.md`. The morning brief's shape is in `references/brief.md`. Re-planning the goals with the owner, and setting the first ones, is in `references/replan.md`; the settings note's template is in `references/settings-template.md`.
 
 ## 1. Read
 
-1. Settings: `work-loop.md` in the shared memory folder (the board, the folders in scope, the owner's goals with a done-when each, their preferences). Missing: say so in one line, point the owner to `references/settings-template.md`, and stop.
+1. Settings: `work-loop.md` in the shared memory folder (the board, the folders in scope, the owner's goals with a done-when each, their preferences). No goals in it (see No goals below): start nothing and spec nothing, write nothing, and answer in one line: "No goals yet: say 'set goals' when you want to plan them." The routine skips you while there are none, so this is rare.
 2. The ledger: `work-loop/<YYYY-MM-DD>.md` in the shared memory folder, today's and yesterday's (the date is `localDate` from `work_status`).
 3. Your memory, then the board (`references/board.md`). No board line in the settings: find the repository's linked board as that file says.
 4. `gh` fails or is refused: quote the exact refusal, say what the owner must set up, and stop. Never guess the board's state.
@@ -88,9 +88,17 @@ Append to today's ledger: the time, what `work_status` said, each issue claimed 
 
 At most 5 lines: what started, what is stuck, what waits on the owner. The brief has its own shape (`references/brief.md`).
 
+A round that started, nudged and returned nothing: one line, "Nothing to start: <why, in a few words>."
+
 ## Goals
 
 The goals in `work-loop.md` are the owner's sprint, most important first, each with a done-when read off GitHub. Rounds rank by them and never change them; the brief says when one looks done. The goals change only by re-planning in chat with the owner (`references/replan.md`): when they ask, even in passing, or say yes after the brief has said every goal looks done.
+
+## No goals
+
+There are no goals when `work-loop.md` is missing from the shared memory folder, when it has no goals list (the `Short-term goals` line and its numbered goals), or when every numbered goal still holds a `<...>` placeholder from the template. A goal with a `<...>` in it is not a goal: leave it out. `work_status` says the same in its `goals` field.
+
+Without goals the loop builds nothing and specs nothing, whoever asks for a round. When the owner asks you to run the board anyway, say goals come first and offer to set them now (`references/replan.md`, First goals). Never write goals the owner has not agreed to.
 
 ## Trust
 
