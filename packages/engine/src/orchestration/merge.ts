@@ -16,6 +16,7 @@ import {
   getLiveProposal,
   getLiveReviewItem,
   getSession,
+  getSessionWork,
   getSpaceSettings,
   getThread,
   getWorkspace,
@@ -25,7 +26,14 @@ import {
   setReviewState,
   updateSession,
 } from "@polvo/db";
-import type { Child, ChildState, ReviewItem, Session, SpaceSettings } from "@polvo/db";
+import type {
+  Child,
+  ChildState,
+  ReviewItem,
+  Session,
+  SpaceSettings,
+  WorkPrState,
+} from "@polvo/db";
 import { isWorkspaceError } from "@polvo/workspaces";
 import type { CheckoutRef, MergeStat, TrialMerge } from "@polvo/workspaces";
 
@@ -38,7 +46,15 @@ import { mergeReasons } from "./limits.js";
 import type { MergeLimits, MergeReason } from "./limits.js";
 import { refuse, sentences } from "./refusals.js";
 import type { OrchestrationRefusal } from "./refusals.js";
-import { copiesOf, isBusy, isClosed, isScratch, noFolder, stateOf } from "./service.js";
+import {
+  closeChild,
+  copiesOf,
+  isBusy,
+  isClosed,
+  isScratch,
+  noFolder,
+  stateOf,
+} from "./service.js";
 import type { Copies, Ctx } from "./service.js";
 
 /** What a merge did (the values of the shared `MERGE_OUTCOMES`). */
@@ -738,4 +754,78 @@ export function listenMerge(ctx: Ctx): Disposable[] {
   });
 
   return [published, resolved, proposals];
+}
+
+/** States a pull request found on GitHub moves an independent child from (to `pr_open`). */
+export const LINK_FROM: readonly ChildState[] = ["reported", "stopped", "failed"];
+
+const pullNote = (title: string, url: string, state: WorkPrState | null): string =>
+  state === "merged"
+    ? `The pull request for ${title} is merged: ${url}`
+    : state === "closed"
+      ? `The pull request for ${title} was closed without being merged: ${url}. ${title} stays open: send it back to work, or stop it.`
+      : `The pull request for ${title} is open: ${url}`;
+
+/**
+ * Rows 19 and 20 for a pull request Polvo did not open (issue 193): the child ran `gh pr create`
+ * itself, and the work watcher found it in `session_work` for the default folder of the child's
+ * chat. Records it on the child as `onPublished` does: `pr_url`, and `pr_open` from an ended
+ * state (a busy or in-review child gets the link only). A merged one closes the child (its branch
+ * stays); a closed one leaves it open for its lead. No review item: nobody was asked. The lead
+ * hears of the link and of the close once; `was` (the state the watcher read before) also tells
+ * it when an open pull request was closed. Idempotent; takes `leadLocks`, then `eventLocks`.
+ */
+export async function linkChildPull(
+  ctx: Ctx,
+  space: SpaceRef,
+  sessionId: string,
+  o: { was?: WorkPrState | null } = {},
+): Promise<void> {
+  const session = await getSession(space, sessionId);
+  if (!session?.threadId || !session.workspaceId) return;
+  const found = await getChildByThread(space, session.threadId);
+  if (!found || isClosed(found) || found.kind !== "independent") return;
+  const work = await getSessionWork(space, session.id, session.workspaceId);
+  if (!work?.prUrl) return;
+  const url = work.prUrl;
+  const pr = work.prState as WorkPrState | null;
+
+  await ctx.leadLocks.run(found.parentThreadId, () =>
+    ctx.eventLocks.run(found.childThreadId, async () => {
+      const child = await getChild(space, found.id);
+      if (!child || isClosed(child) || child.kind !== "independent") return;
+      const patch = { prUrl: url };
+      let row = await setChildState(space, child.id, "pr_open", { from: LINK_FROM, patch });
+      if (!row && child.prUrl !== url)
+        row = await setChildState(space, child.id, stateOf(child), {
+          from: [stateOf(child)],
+          patch,
+        });
+      const now = row ?? child;
+      if (row || (o.was !== undefined && o.was !== pr && pr !== "merged"))
+        await ctx.reports.note(space, now, pullNote(child.title, url, pr));
+
+      if (pr !== "merged" || now.state !== "pr_open") return;
+      // A pull request Polvo opened is ticked off by the owner, as before.
+      if (await getLiveReviewItem(space, child.id, "pull_request")) return;
+      const rt = await ctx.spaces.resolve(space);
+      const closed = await closeChild(ctx, space, now, {
+        state: "pr_open",
+        by: { userId: rt.owner.userId },
+        message: `chore: save the work of ${defuse(child.title, { plain: true })}`,
+      });
+      if (!closed.ok) {
+        ctx.log.warn(
+          { childId: child.id, reason: closed.reason },
+          "a child whose pull request is merged stays open",
+        );
+        return;
+      }
+      await ctx.reports.note(
+        space,
+        closed.child,
+        `${child.title} is closed: its pull request is merged. Its work stays on its branch.`,
+      );
+    }),
+  );
 }
