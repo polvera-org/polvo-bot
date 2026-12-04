@@ -14,6 +14,13 @@
   request `needs-human` and recorded no landed fix. The branch is now read after such an error:
   when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
   re-review can say Ready to merge.
+- **Only the space's owner can change GitHub.** Like dismissing a review item, every GitHub action
+  that changes something is now the owner's: setting or removing the GitHub token, a repository's
+  settings, pausing a repository or all of GitHub, resetting a repository's automation, answering
+  a bot's question, posting an answer again, and **Try again** on the Review page (running a
+  review again). Any other member is refused with a message that names the action ("Only the
+  space's owner can run a review again.") and nothing changes; before, a member could do each of
+  these.
 - **The `needs-human` label comes off when the review loop says "Ready to merge".** Before, a pull request the loop had stopped on, escalated or asked about kept the `needs-human` label after a later commit was fixed and reported ready. Only `needs-human` comes off: a custom label set on the escalate node stays. A failed removal is logged and does not change the result.
 
 ## 0.2.2 (2026-12-03)
