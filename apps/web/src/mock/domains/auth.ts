@@ -2,6 +2,7 @@ import {
   accountDeleteInput,
   deletePhrase,
   matchesDeletePhrase,
+  passwordChangeInput,
   setupInput,
   signInInput,
   spaceDeleteInput,
@@ -365,6 +366,22 @@ export const routes = [
   route("POST", "/auth/sign-out", (ctx) => {
     install(ctx);
     setInstall(ctx, { signedIn: false });
+    return undefined;
+  }),
+
+  // The signed-in owner's password, as the real API changes it. The sample install has no stored
+  // password, so any current password passes there once, and the new one is kept from then on:
+  // a second change (or a sign-out and back) checks it, so the wrong-password answer can be seen.
+  route("POST", "/account/password", async (ctx) => {
+    mustBeSignedIn(ctx);
+    const v = parse(passwordChangeInput, ctx.body);
+    const row = owner(ctx);
+    if (row && row.passwordHash !== (await hashPassword(v.currentPassword)))
+      throw new HttpError("forbidden", "That password isn't right.", { reason: "password" });
+    const passwordHash = await hashPassword(v.newPassword);
+    const table = ctx.db.table<OwnerRow>(OWNER_TABLE);
+    if (row) table.update("owner", { passwordHash });
+    else table.insert({ ...OWNER, id: "owner", passwordHash });
     return undefined;
   }),
 
