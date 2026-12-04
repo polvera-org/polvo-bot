@@ -368,8 +368,13 @@ function manyChats(ctx: MockContext, row: ThreadRowX) {
     parentThreadId: row.parentThreadId ?? null,
     archived: row.archived === true,
     child: row.origin === "child" ? childOfThread(ctx, row.id) : null,
+    // As the server: a live agent's lead chat cannot go while its children are open.
     canDelete:
-      !isDefault && row.origin !== "child" && !row.parentThreadId && !row.protectedBy,
+      !isDefault &&
+      row.origin !== "child" &&
+      !row.parentThreadId &&
+      !row.protectedBy &&
+      openChildren(ctx, row.id).length === 0,
     otherChats: isDefault
       ? ctx.db
           .table<ThreadRowX>(T.threads)
