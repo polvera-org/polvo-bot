@@ -65,6 +65,8 @@ const APP = "acme/app";
 const DOCS = "acme/docs";
 const OLD = "acme/old";
 const RESOLVE = "acme/resolve";
+// Never given an automation, so no poller runs on it: the dismiss test seeds its pull request by hand (#185).
+const QUEUE = "acme/queue";
 const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
 
 describe.skipIf(!reachable)("github contract (web client against the composed server, real plugin, fake GitHub)", () => {
@@ -83,6 +85,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     gh.repo(APP);
     gh.repo(DOCS, { private: true, push: false });
     gh.repo(OLD, { archived: true });
+    gh.repo(QUEUE);
     m = await startManage({ mode: "fake", env: { POLVO_GITHUB_API_BASE: gh.url, POLVO_GITHUB_GIT_BASE: `${gh.url}/git` } });
     web = await m.web<GithubClient>("api/github.ts");
     automations = await m.web<AutomationsClient>("api/automations.ts");
@@ -132,7 +135,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
 
   it("repos: the token's repos, none running yet", async () => {
     const list = await repos();
-    expect(list.items.map((r) => r.fullName)).toEqual([APP, DOCS, OLD]);
+    expect(list.items.map((r) => r.fullName)).toEqual([APP, DOCS, OLD, QUEUE]);
     expect(list.truncated).toBe(false);
     expect(list.items.find((r) => r.fullName === DOCS)).toMatchObject({ private: true, canPush: false });
     for (const r of list.items) expect(r).toMatchObject({ view: "switches", automation: null, others: [] });
@@ -352,8 +355,8 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
   it("dismiss a stopped run from the Review page: the owner only, audited, once, gone from the queue", async () => {
     const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
     const head = "3".repeat(40);
-    gh.pull(APP, { number: 3, sha: head, title: "Stop here", user: { login: "dev", id: 42 }, head: { ref: "stop", sha: head, repo: { full_name: APP } }, base: { ref: "main" } });
-    await seeGhPr(space, { fullName: APP, number: 3, headSha: head, headRef: "stop", baseRef: "main", fromFork: false, draft: false, title: "Stop here", url: `https://github.com/${APP}/pull/3`, authorLogin: "dev" }, new Date());
+    gh.pull(QUEUE, { number: 3, sha: head, title: "Stop here", user: { login: "dev", id: 42 }, head: { ref: "stop", sha: head, repo: { full_name: QUEUE } }, base: { ref: "main" } });
+    await seeGhPr(space, { fullName: QUEUE, number: 3, headSha: head, headRef: "stop", baseRef: "main", fromFork: false, draft: false, title: "Stop here", url: `https://github.com/${QUEUE}/pull/3`, authorLogin: "dev" }, new Date());
     const failed = await insertGhRun(space, {
       kind: "review",
       state: "failed",
@@ -361,17 +364,17 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
       message: "That agent does not exist.",
       source: "automation",
       harness: "fake",
-      fullName: APP,
+      fullName: QUEUE,
       prNumber: 3,
       prTitle: "Stop here",
-      prUrl: `https://github.com/${APP}/pull/3`,
+      prUrl: `https://github.com/${QUEUE}/pull/3`,
       headSha: head,
       fromFork: false,
     });
     const queue = async () => reviewListSchema.parse((await m.c.call("GET", "/api/review")).json);
     const before = await queue();
     const entry = before.entries.find((e) => e.id === `github:${failed.id}`);
-    expect(entry).toMatchObject({ kind: "github", state: "waiting", actions: ["retry", "dismiss", "open"], retry: { owner: "acme", repo: "app", number: 3 } });
+    expect(entry).toMatchObject({ kind: "github", state: "waiting", actions: ["retry", "dismiss", "open"], retry: { owner: "acme", repo: "queue", number: 3 } });
 
     const path = `/api/plugins/github/runs/${failed.id}/dismiss`;
     const anon = await fetch(new URL(path, m.api), { method: "POST" });
@@ -397,7 +400,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     const after = await queue();
     expect(after.entries.map((e) => e.id)).not.toContain(`github:${failed.id}`);
     // No other entry of the pull request takes its place.
-    expect(after.entries.filter((e) => e.kind === "github" && e.url === `https://github.com/${APP}/pull/3`)).toEqual([]);
+    expect(after.entries.filter((e) => e.kind === "github" && e.url === `https://github.com/${QUEUE}/pull/3`)).toEqual([]);
     expect(after.count).toBe(before.count - 1);
     // The run keeps its history.
     expect(await getGhRun(space, failed.id)).toMatchObject({ state: "failed", reason: "harness_error", dismissedAt: expect.any(Date) });

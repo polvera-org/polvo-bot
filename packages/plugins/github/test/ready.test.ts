@@ -122,6 +122,44 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     expect(body.trimEnd().split("\n").at(-1)).toMatch(/^<!-- polvo:ready run=/);
   });
 
+  it("removes the needs-human label when it says ready", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.repos[REPO]!.labels[1] = ["bug", "needs-human"];
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()).toHaveLength(1);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["bug"]);
+  });
+
+  it("says ready on a pull request without the label, with no error and no extra comment", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()).toHaveLength(1);
+  });
+
+  it("still says ready when taking the needs-human label off fails, and logs it", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.repos[REPO]!.labels[1] = ["needs-human"];
+    const prefix = `/repos/${REPO}/issues/1/labels/needs-human`;
+    w.gh.state.failNext.push({ prefix, status: 403, count: 1 });
+    expect(await sayReady(w.scope, review)).toBe(true);
+    // The removal was tried and refused.
+    expect(w.gh.state.failNext.filter((f) => f.prefix === prefix)).toEqual([expect.objectContaining({ count: 0 })]);
+    expect(comments()).toHaveLength(1);
+    expect(await readySha()).toBe(HEAD);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
+    const entries = (w.scope.ctx.log as unknown as { entries: { level: string; msg: string; data: Record<string, unknown> }[] }).entries;
+    expect(entries.filter((e) => e.level === "warn" && e.msg === "github: could not take the needs-human label off")).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ repo: REPO, pr: 1 }) }),
+    ]);
+  });
+
+  it("keeps the needs-human label when CI is red", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "failure" }]);
+    w.gh.state.repos[REPO]!.labels[1] = ["needs-human"];
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
+  });
+
   // github-loop §4.1: red in Polvo's sandbox while CI is green there is the sandbox's failure.
   it("a check that fails only in the sandbox, with CI green, does not hold it back and is named so", async () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
