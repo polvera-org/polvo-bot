@@ -302,7 +302,8 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
   /**
    * Deletes a chat for good, with its messages, runs and files (`engine.threads.delete`). 409 with
    * `reason`: `default_chat`, `protected` (a plugin keeps it), `child_chat`, `lead_chat`, `busy`,
-   * `not_a_chat` (a routine's thread). Archived chats and a deleted agent's chats may be deleted.
+   * `not_a_chat` (a routine's thread). Archived chats and a deleted agent's chats may be deleted;
+   * a deleted agent's lead chat has its open children stopped and dropped first.
    */
   app.delete("/api/threads/:id", { schema: { params: idParam } }, async (req, reply) => {
     const t = await mustThread(req, req.params.id);

@@ -427,6 +427,7 @@ export const {
   listOrphanChildThreads,
   listChildrenInStates,
   listLeadThreadIds,
+  listLeadsWithOpenChildren,
   childCost,
 } = spaceFns(orchestration);
 export type { ChildGrants, Child, ChildCreate, ChildPatch } from "./repos/orchestration.js";
