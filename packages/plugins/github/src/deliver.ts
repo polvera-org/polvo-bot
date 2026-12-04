@@ -17,6 +17,7 @@ import {
 import type { GhPull } from "./api.js";
 import type { CheckRow } from "./checks.js";
 import { isFork } from "./common.js";
+import { NEEDS_HUMAN_LABEL } from "./labels.js";
 import { storedScopes } from "./connection.js";
 import { buildFixStopped, buildRoundsUsed, roundsMarker, stoppedMarker } from "./markdown.js";
 import { unreadableAs } from "./reads.js";
@@ -143,7 +144,7 @@ export async function ciGated(s: Scope, cfg: { checksMode?: GithubChecksMode | u
 }
 
 /** The label a stop puts on the pull request: the escalate node's default (`githubEscalateNodeConfig`). */
-export const STOP_LABEL = "needs-human";
+export const STOP_LABEL = NEEDS_HUMAN_LABEL;
 
 /**
  * A fix or sync that stopped short (soak1 re-run defect 3): one marked comment with the reason,
