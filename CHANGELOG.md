@@ -10,6 +10,12 @@
 
 ### Fixes
 
+- **The Review page no longer asks for a pull request a child already opened.** An independent
+  child that opens its pull request itself (with `gh` on the agent's computer) now moves to
+  `pr_open` with its link as soon as the work watcher sees it, so "Ask for its pull request" goes
+  away and the lead is told. Once that pull request is merged the child closes by itself (its
+  branch stays); closed without merging, it stays open for its lead. Entries left from before go at
+  the next start.
 - **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
   run only for the space's owner, like dismissing a review item. Any other member is refused with
   "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
