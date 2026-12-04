@@ -19,6 +19,7 @@ import {
   githubRunSchema,
   GITHUB_BUNDLE_KEYS,
   GITHUB_NODE_TYPES,
+  pluginDtoSchema,
   reviewListSchema,
 } from "@polvo/shared";
 import type { AutomationPatch, GithubConnectInput, GithubPauseInput, GithubRepoPatch, PluginPatchInput } from "@polvo/shared";
@@ -520,6 +521,34 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
         }
       });
     }
+
+    // The plugins page's generic save reaches the same token and pause: a member is refused there too.
+    it("PATCH /api/plugins/github: refused for a member, nothing saved; the owner still saves", async () => {
+      const [owner] = (await listMembers(m.spaceId)).filter((x) => x.role === "owner");
+      const before = githubOverviewSchema.parse(await web.getGithubOverview());
+      expect(before).toMatchObject({ connection: { status: "ok", login: BOT.login }, paused: false });
+      const plugin = async () => pluginDtoSchema.parse((await m.c.call("GET", "/api/plugins/github")).json);
+      const { config } = (await plugin()).state;
+      await addMember({ spaceId: m.spaceId, userId: owner!.userId, role: "member" });
+      try {
+        for (const body of [{ secrets: { token: UNKNOWN } }, { secrets: { token: "" } }, { config: { ...config, paused: true } }, { enabled: false }]) {
+          const res = await m.c.call("PATCH", "/api/plugins/github", body);
+          expect(res.status).toBe(403);
+          expect((res.json as { error: { message: string } }).error.message).toBe("Only the space's owner can change the GitHub plugin's settings.");
+        }
+      } finally {
+        await addMember({ spaceId: m.spaceId, userId: owner!.userId, role: "owner" });
+      }
+      const after = githubOverviewSchema.parse(await web.getGithubOverview());
+      expect(after).toMatchObject({ connection: { status: "ok", login: BOT.login }, paused: false });
+      expect((await plugin()).state).toMatchObject({ enabled: true, secretsSet: ["token"] });
+
+      // The owner: the same save goes through, and is undone.
+      expect((await m.c.call("PATCH", "/api/plugins/github", { config: { ...config, paused: true } })).status).toBe(200);
+      expect(githubOverviewSchema.parse(await web.getGithubOverview()).paused).toBe(true);
+      expect((await m.c.call("PATCH", "/api/plugins/github", { config: { ...config, paused: false } })).status).toBe(200);
+      expect(githubOverviewSchema.parse(await web.getGithubOverview()).paused).toBe(false);
+    });
   });
 
   it("disconnect: the repo list refuses again; the automations stay", async () => {
