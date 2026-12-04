@@ -1,10 +1,19 @@
-// Hard delete, from Settings › About: one space (`DELETE /api/spaces/:id`) or the whole account
-// with every space (`DELETE /api/account`). Both need the owner's session (the guard), a same-origin
-// request (the guard's CSRF check), the phrase `sudo delete <space name>` and the owner's password,
-// all checked here whatever the client did. Tries are limited per address, as sign-in is.
+// The signed-in user's own account, from Settings › Your account: change the password
+// (`POST /api/account/password`), and the hard deletes of one space (`DELETE /api/spaces/:id`) or
+// the whole account with every space (`DELETE /api/account`). Each needs a session (the guard), a
+// same-origin request (the guard's CSRF check) and the user's password; a delete also needs the
+// phrase `sudo delete <space name>`. All are checked here whatever the client did. Tries are
+// limited per address, as sign-in is, and wrong passwords per user.
 import { getBootstrap, getMembership, getSpace } from "@polvo/db";
 import type { Space } from "@polvo/db";
-import { accountDeleteInput, deletePhrase, deleteResult, matchesDeletePhrase, spaceDeleteInput } from "@polvo/shared";
+import {
+  accountDeleteInput,
+  deletePhrase,
+  deleteResult,
+  matchesDeletePhrase,
+  passwordChangeInput,
+  spaceDeleteInput,
+} from "@polvo/shared";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -38,8 +47,8 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
     windowMs: ACCOUNT_FAILURE_WINDOW_MS,
   });
 
-  const limitTries = (req: FastifyRequest, reply: FastifyReply): void => {
-    const hit = limiter.hit(`delete ${req.ip}`);
+  const limitTries = (req: FastifyRequest, reply: FastifyReply, bucket: "delete" | "password" = "delete"): void => {
+    const hit = limiter.hit(`${bucket} ${req.ip}`);
     const user = req.authUser ? failures.check(req.authUser.id) : ({ ok: true } as const);
     if (hit.ok && user.ok) return;
     void reply.header("retry-after", String(hit.ok ? (user.ok ? 1 : user.retryAfterS) : hit.retryAfterS));
@@ -70,6 +79,40 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
       throw new ApiError("forbidden", WRONG_PASSWORD, { reason: "password" });
     }
   };
+
+  // BetterAuth's change-password, behind the limits: it checks the current password against the
+  // session's own user, then drops every session of that user and opens a fresh one for this
+  // device. Its own route under /api/auth is closed (instance.routes.ts), so this is the only way.
+  app.post("/api/account/password", { config: none, schema: { body: passwordChangeInput } }, async (req, reply) => {
+    limitTries(req, reply, "password");
+    const user = userOf(req);
+    const { currentPassword, newPassword } = req.body;
+    let res: Response;
+    try {
+      res = await auth.api.changePassword({
+        body: { currentPassword, newPassword, revokeOtherSessions: true },
+        headers: authHeaders(req),
+        asResponse: true,
+      });
+    } catch (err) {
+      req.log.error({ err: errorKind(err) }, "password change failed in BetterAuth");
+      throw new ApiError("internal", "Couldn't change the password. Nothing changed. Try again.");
+    }
+    if (res.status === 400 && (await errorCodeOf(res)) === "INVALID_PASSWORD") {
+      failures.fail(user.id);
+      throw new ApiError("forbidden", WRONG_PASSWORD, { reason: "password" });
+    }
+    if (res.status === 401) throw new ApiError("unauthenticated", "Sign in first.");
+    if (!res.ok) {
+      req.log.warn({ status: res.status }, "password change refused by BetterAuth");
+      throw new ApiError("internal", "Couldn't change the password. Nothing changed. Try again.");
+    }
+    failures.reset(user.id);
+    const cookies = res.headers.getSetCookie();
+    if (cookies.length) void reply.header("set-cookie", cookies);
+    req.log.info("password changed, other sessions signed out");
+    return reply.code(204).send();
+  });
 
   app.delete(
     "/api/spaces/:id",
@@ -111,3 +154,17 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
     },
   );
 }
+
+/** BetterAuth's error code from a refused answer (`{ code }`), or null. Never the request body. */
+async function errorCodeOf(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.json()) as { code?: unknown };
+    return typeof body.code === "string" ? body.code : null;
+  } catch {
+    // ignore: an answer with no JSON body has no code
+    return null;
+  }
+}
+
+/** What went wrong, by name only: BetterAuth's errors may carry the request they failed on. */
+const errorKind = (err: unknown): string => (err instanceof Error ? err.name : typeof err);

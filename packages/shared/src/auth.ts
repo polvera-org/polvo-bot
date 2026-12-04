@@ -11,6 +11,9 @@ import { timeZoneName, userSchema } from "./spaces.js";
  * with email and password. On loopback in development no setup token is asked for.
  */
 
+/** The shortest password setup and a password change take. */
+export const MIN_PASSWORD_LENGTH = 8;
+
 /** A harness CLI found (or not) on the host, for the setup's "what can run here" step. */
 export const harnessCheckSchema = z.object({
   /** Harness plugin id (`claude`, `cursor`). */
@@ -83,7 +86,7 @@ export type SetupLeadInput = z.input<typeof setupLeadInput>;
 export const setupInput = z.object({
   name: z.string().trim().min(1).max(80),
   email: z.email().max(200),
-  password: z.string().min(8).max(200),
+  password: z.string().min(MIN_PASSWORD_LENGTH).max(200),
   spaceName: z.string().trim().min(1).max(80),
   /**
    * Make the main agent (`SetupStatus.lead`) with this name, face and personality. It gets a
@@ -121,6 +124,18 @@ export const signInInput = z.object({
   password: z.string().min(1).max(200),
 });
 export type SignInInput = z.infer<typeof signInInput>;
+
+/**
+ * `POST /api/account/password`: the signed-in user's own password. A wrong `currentPassword` is
+ * 403 `forbidden` with `details.reason: "password"`; a `newPassword` under
+ * {@link MIN_PASSWORD_LENGTH} is 400 `validation_error`. On success (204) every other session of
+ * the user is signed out and this one gets a fresh cookie.
+ */
+export const passwordChangeInput = z.object({
+  currentPassword: z.string().min(1).max(200),
+  newPassword: z.string().min(MIN_PASSWORD_LENGTH).max(200),
+});
+export type PasswordChangeInput = z.infer<typeof passwordChangeInput>;
 
 /** How long a sign-in lasts on a device unless the owner signs out (AUTH-7). */
 export const SESSION_DAYS = 30;

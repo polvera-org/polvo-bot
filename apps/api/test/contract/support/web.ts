@@ -57,6 +57,7 @@ export interface WebClient {
   runSetup(body: SetupInput): Promise<SetupResult>;
   signIn(body: SignInInput): Promise<{ user: User }>;
   signOut(): Promise<void>;
+  changePassword(body: { currentPassword: string; newPassword: string }): Promise<void>;
 
   listSpaces(): Promise<SpaceDto[]>;
   createSpace(name: string): Promise<SpaceDto>;
