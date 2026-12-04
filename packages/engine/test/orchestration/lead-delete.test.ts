@@ -139,4 +139,50 @@ describe.skipIf(!reachable)("deleting a lead's chat with open children", () => {
     expect(gitIn(mirror, "show", `${tipOf(copies.busy.branch)}:busy.txt`)).toBe("half done");
     expect(gitIn(mirror, "show", `${tipOf(copies.ready.branch)}:ready.txt`)).toBe("done");
   });
+
+  it("a deleted agent's chat stays while a child cannot be closed (child_busy); it goes once it can", async () => {
+    const { lead, chat, busy, ready } = await leadWithChildren();
+    // The children are closed oldest first: "busy" is dropped before "ready" refuses.
+    expect((await t.children(chat)).map((c) => c.id)).toEqual([busy.id, ready.id]);
+    const copies = {
+      busy: await copyOf(busy.childThreadId),
+      ready: await copyOf(ready.childThreadId),
+    };
+    // Something holds the "ready" child's copy, as a run does: its work cannot be committed.
+    const release = await t.engine.internals.deps.workspaces.acquireRun(copies.ready.path);
+    try {
+      await deleteTheAgent(lead);
+      await expect(del(chat)).rejects.toMatchObject({ code: "child_busy" });
+      await t.settle();
+
+      // Nothing of the lead chat went, nor the child that could not be closed.
+      expect(await getThread(t.space, chat)).not.toBeNull();
+      expect(await getThread(t.space, ready.childThreadId)).not.toBeNull();
+      const stuck = (await getChild(t.space, ready.id))!;
+      expect(stuck.closedAt).toBeNull();
+      expect(existsSync(copies.ready.path)).toBe(true);
+      // The child before it was already dropped: stopped, closed, its copy removed.
+      const dropped = (await getChild(t.space, busy.id))!;
+      expect(dropped.state).toBe("stopped");
+      expect(dropped.closedAt).not.toBeNull();
+      expect(t.engine.runs.isActive(copies.busy.sessionId)).toBe(false);
+      expect(existsSync(copies.busy.path)).toBe(false);
+    } finally {
+      release();
+    }
+
+    // Once the copy is free, the delete goes through.
+    await del(chat);
+    await t.settle();
+    expect(await getThread(t.space, chat)).toBeNull();
+    expect(await getThread(t.space, busy.childThreadId)).toBeNull();
+    expect(await getThread(t.space, ready.childThreadId)).toBeNull();
+    expect(await getChild(t.space, busy.id)).toBeNull();
+    expect(await getChild(t.space, ready.id)).toBeNull();
+    expect(existsSync(copies.ready.path)).toBe(false);
+    const rt = await t.engine.internals.spaces.resolve(t.space);
+    const mirror = t.engine.internals.spaces.paths(rt).mirror(t.ws.id);
+    const tipOf = (branch: string) => gitIn(mirror, "rev-parse", `refs/heads/${branch}`);
+    expect(gitIn(mirror, "show", `${tipOf(copies.ready.branch)}:ready.txt`)).toBe("done");
+  });
 });
