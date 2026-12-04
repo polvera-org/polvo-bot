@@ -29,7 +29,9 @@
   settings, pausing a repository or all of GitHub, resetting a repository's automation, answering
   a bot's question, posting an answer again, **Try again** on the Review page (running a review
   again), and saving the GitHub plugin's settings on the Plugins page (`PATCH
-  /api/plugins/github`: its token, its pause and its switch). Any other member is refused with a
+  /api/plugins/github`: its token, its pause and its switch), and changing or deleting the GitHub
+  token from Settings › Logins (`PATCH` and `DELETE /api/credentials/:id`: its secret, the hosts
+  it may go to, its name). Any other member is refused with a
   message that names the action ("Only the space's owner can run a review again.") and nothing
   changes; before, a member could do each of these.
 - **The `needs-human` label comes off when the review loop says "Ready to merge".** Before, a pull request the loop had stopped on, escalated or asked about kept the `needs-human` label after a later commit was fixed and reported ready. Only `needs-human` comes off: a custom label set on the escalate node stays. A failed removal is logged and does not change the result.

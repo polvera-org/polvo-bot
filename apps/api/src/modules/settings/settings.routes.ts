@@ -27,6 +27,7 @@ import {
   credentialCreateInput,
   credentialSchema,
   credentialUpdateInput,
+  GITHUB_PLUGIN_ID,
   harnessCheckSchema,
   setupStatusQuery,
   spaceSettingsPatch,
@@ -53,6 +54,9 @@ const idParam = z.object({ id: z.uuid() });
 const WEEKS_PER_MONTH = 52 / 12;
 /** "No limit" has no column value; this cap stands for it and reads back as null. */
 const NO_LIMIT_MICROUSD = 100_000_000_000;
+
+/** A member may not replace, re-scope, rename or delete the GitHub bot token from Settings › Logins. */
+const GITHUB_TOKEN_OWNER_ONLY = "Only the space's owner can change the GitHub token.";
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;
 
@@ -301,6 +305,8 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     const space = spaceOf(req);
     const current = await credentials.get(space, req.params.id);
     if (!current) throw notFound("That login");
+    // The GitHub bot token is the owner's alone, as on the GitHub page (its secret, its hosts, its name).
+    if (current.pluginId === GITHUB_PLUGIN_ID) await requireSpaceOwner(req, GITHUB_TOKEN_OWNER_ONLY);
     try {
       const meta = await credentials.update(space, current.id, {
         ...(req.body.name !== undefined ? { label: req.body.name } : {}),
@@ -316,7 +322,11 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.delete("/api/credentials/:id", { schema: { params: idParam } }, async (req, reply) => {
-    const gone = await credentials.delete(spaceOf(req), req.params.id);
+    const space = spaceOf(req);
+    const current = await credentials.get(space, req.params.id);
+    if (!current) throw notFound("That login");
+    if (current.pluginId === GITHUB_PLUGIN_ID) await requireSpaceOwner(req, GITHUB_TOKEN_OWNER_ONLY);
+    const gone = await credentials.delete(space, current.id);
     if (!gone) throw notFound("That login");
     return reply.code(204).send();
   });

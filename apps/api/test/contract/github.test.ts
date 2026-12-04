@@ -7,6 +7,7 @@ import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
   automationRunSchema,
   automationSchema,
+  credentialSchema,
   githubAnswerResult,
   githubCheckSuggestionsSchema,
   githubConnectionSchema,
@@ -548,6 +549,38 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
       expect(githubOverviewSchema.parse(await web.getGithubOverview()).paused).toBe(true);
       expect((await m.c.call("PATCH", "/api/plugins/github", { config: { ...config, paused: false } })).status).toBe(200);
       expect(githubOverviewSchema.parse(await web.getGithubOverview()).paused).toBe(false);
+    });
+
+    // Settings › Logins lists the same token: a member can neither replace, re-scope, rename nor delete it there.
+    it("PATCH and DELETE /api/credentials/:id on the GitHub token: refused for a member, nothing changed", async () => {
+      const [owner] = (await listMembers(m.spaceId)).filter((x) => x.role === "owner");
+      const token = async () =>
+        z.object({ items: z.array(credentialSchema) }).parse((await m.c.call("GET", "/api/credentials")).json).items.find((c) => c.pluginId === "github");
+      const before = await token();
+      expect(before).toBeDefined();
+      const path = `/api/credentials/${before!.id}`;
+      await addMember({ spaceId: m.spaceId, userId: owner!.userId, role: "member" });
+      try {
+        const writes: Array<[string, unknown]> = [
+          ["PATCH", { secret: UNKNOWN }],
+          ["PATCH", { allowedHosts: ["evil.example.com"] }],
+          ["PATCH", { name: "Renamed" }],
+          ["DELETE", undefined],
+        ];
+        for (const [method, body] of writes) {
+          const res = await m.c.call(method, path, body);
+          expect(res.status).toBe(403);
+          expect((res.json as { error: { message: string } }).error.message).toBe("Only the space's owner can change the GitHub token.");
+        }
+        // An unknown login is still a 404, not a 403.
+        expect((await m.c.call("DELETE", `/api/credentials/${crypto.randomUUID()}`)).status).toBe(404);
+      } finally {
+        await addMember({ spaceId: m.spaceId, userId: owner!.userId, role: "owner" });
+      }
+      const after = await token();
+      expect(after).toMatchObject({ id: before!.id, name: before!.name, allowedHosts: before!.allowedHosts });
+      const checked = githubConnectionSchema.parse(await web.checkGithubConnection());
+      expect(checked).toMatchObject({ status: "ok", login: BOT.login });
     });
   });
 
