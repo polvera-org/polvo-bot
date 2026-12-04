@@ -5,8 +5,8 @@ import { useRef, useState, type FormEvent } from "react";
 import { ApiError, errorMessage, useSignIn } from "../../api";
 import { CopyLine } from "../../components/CopyLine";
 import { Disclosure } from "../../components/Disclosure";
+import { PasswordField } from "../../components/PasswordField";
 import { AuthFrame, Host, type HostCue, type HostLine } from "./AuthFrame";
-import { PasswordField } from "./PasswordField";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
