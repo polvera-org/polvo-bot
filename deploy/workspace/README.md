@@ -1214,7 +1214,8 @@ a warning; one with no pid in it is refused, with the `rm -r` to remove it.
 
 ```sh
 polvo upgrade                                      # the newest published release
-polvo upgrade <version> --digest sha256:<digest>   # a given one; both from the release notes
+polvo upgrade <version>                            # a given one, such as 0.2.0-rc.1
+polvo upgrade <version> --digest sha256:<digest>   # a given one, digest from the release notes
 ```
 
 With no version, on a release install, it reads the newest published release's `install.sh`
@@ -1228,6 +1229,13 @@ pre-releases included, and reads that release's own `install.sh`
 (`<POLVO_RELEASE_BASE_URL>/v<version>/install.sh`) the same way; when nothing newer is published
 it says so and exits 0. `polvo upgrade <the installed version>` without `--digest` does nothing;
 to repair an install, run its install command again.
+
+With a version and no `--digest`, on a release install, it reads that release's own `install.sh`
+(`<POLVO_RELEASE_BASE_URL>/v<version>/install.sh`) the same way: not run, its `DEFAULT_VERSION`
+must be that version and its `DEFAULT_DIGEST` a digest, else nothing changes. The new release's
+files are then checked by `install.sh` against the sums stamped into that same file, as on every
+upgrade. A version not like `1.2.3` or `1.2.3-rc.1` is refused first. `--digest` skips the read;
+so does `--allow-unpinned`, which asks for the tag alone.
 
 In order: a backup (no secrets) into `<install dir>/backups/pre-upgrade-<old>-to-<new>-<time>.tar`
 (on Postgres, when the database is not running it is started for that; when it does not start,

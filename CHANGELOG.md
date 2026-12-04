@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Server install
+
+- **`polvo upgrade <version>` finds the digest by itself.** `sudo polvo upgrade 0.2.0-rc.1` now
+  reads that release's `install.sh`, without running it, and takes the image digest from there,
+  checked the same way as `polvo upgrade` with no version. Moving to a given release, such as a
+  release candidate, is one command; `--digest sha256:...` from the release notes still works.
+
 ### Fixes
 
 - **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
