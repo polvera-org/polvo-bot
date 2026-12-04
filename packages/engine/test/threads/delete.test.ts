@@ -1,7 +1,8 @@
 // Deleting a chat (`EngineThreads.delete`): what is refused (the default chat, a chat a plugin
 // keeps, a child chat, a lead with open children, a busy chat; the first two not once the agent
-// is deleted), and what goes (the rows, child
-// chats, the chat's folders), with an audit row.
+// is deleted, and a deleted agent's open children are closed first where orchestration runs:
+// test/orchestration/lead-delete.test.ts), and what goes (the rows, child chats, the chat's
+// folders), with an audit row.
 import { existsSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -164,5 +165,28 @@ describe.skipIf(!reachable)("deleting a chat", () => {
     await del(lead.threadId);
     expect(await getThread(t.space, lead.threadId)).toBeNull();
     expect(await getThread(t.space, child.threadId)).toBeNull();
+  });
+
+  it("a deleted agent's lead still refuses a child nothing could close (no orchestration)", async () => {
+    // Orchestration closes them (test/orchestration/lead-delete.test.ts); this engine has none.
+    const agent = await t.agent({ name: "Orphan lead" });
+    const lead = await t.engine.threads.create(t.space, agent.id, { title: "Lead" });
+    const child = await t.engine.threads.create(t.space, agent.id, {
+      origin: "child",
+      parentThreadId: lead.threadId,
+    });
+    await createChild(t.space, {
+      parentThreadId: lead.threadId,
+      childThreadId: child.threadId,
+      kind: "scratch",
+      title: "",
+      task: "x",
+      baseSha: null,
+      grants: GRANTS,
+      spawnedByRunId: null,
+    });
+    await deleteAgent(t.space, agent.id);
+    await expect(del(lead.threadId)).rejects.toMatchObject({ code: "lead_chat" });
+    expect(await getThread(t.space, child.threadId)).not.toBeNull();
   });
 });
