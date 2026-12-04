@@ -263,6 +263,13 @@ case $1 in
         case $script in *"stat -c"*) echo "stub: the staging script's owner lookup changed" >&2; exit 99 ;; esac
         umask 022
         sh -c "$script" sh "$S/volume${"${d#/var/lib/polvo}"}"; exit ;;
+      *"--entrypoint sh"*"find /var/lib/polvo -mindepth 1"*)
+        # restore.sh replacing the volume's contents: its own script, run for real over $S/volume.
+        script=""; prev=""
+        for a in "$@"; do [ "$prev" = -c ] && [ -z "$script" ] && script=$a; prev=$a; done
+        mkdir -p "$S/volume"
+        script=$(printf '%s' "$script" | sed -e "s|/var/lib/polvo|$S/volume|g")
+        sh -c "$script"; exit ;;
       *"--entrypoint rm"*)
         for a in "$@"; do d=$a; done
         # stage-rm-fail-once: the first removal of a staged copy fails (cut short, say).
@@ -2059,6 +2066,44 @@ test("M2: a default backup leaves out the agents' sign-in files; --include-secre
       .filter((f) => /partial|\.polvo-backup/.test(f)),
     [],
   );
+});
+
+test("#130: backups leave out the pull-request review caches; a restore works without them", async () => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  const cache = "untrusted-cache/0a1b2c/turbo/entry";
+  const kept = ["repos/s/w.git/HEAD", "untrusted/r1/home/notes.txt", "agent-home/a1/notes.txt"];
+  for (const f of [cache, "untrusted-cache/3d4e5f/pnpm-store/x", ...kept]) {
+    mkdirSync(path.dirname(path.join(vol, f)), { recursive: true });
+    writeFileSync(path.join(vol, f), "x");
+  }
+  const inside = (file) =>
+    spawnSync("/bin/sh", ["-c", `tar -xOf "$1" data.tar.gz | tar -tzf -`, "sh", file], {
+      encoding: "utf8",
+    })
+      .stdout.split("\n")
+      .map((l) => l.replace(/^\.\//, "").replace(/\/$/, ""));
+  const a = path.join(w.base, "a.tar");
+  const b = path.join(w.base, "b.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  assert.equal(polvo(w, ["backup", b, "--include-secrets"]).code, 0);
+  for (const file of [a, b]) {
+    const names = inside(file);
+    assert.deepEqual(
+      names.filter((n) => n.startsWith("untrusted-cache")),
+      [],
+      `${path.basename(file)} holds the review caches`,
+    );
+    for (const f of kept) assert.ok(names.includes(f), `${f} is missing from ${path.basename(file)}`);
+  }
+  // Restored: the rest of the data is back, and the caches are gone (the next review builds its
+  // own: the engine makes untrusted-cache/ again when a batch needs it).
+  rmSync(path.join(vol, "repos"), { recursive: true });
+  const r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /data volume restored/);
+  for (const f of kept) assert.ok(existsSync(path.join(vol, f)), `${f} was not restored`);
+  assert.ok(!existsSync(path.join(vol, "untrusted-cache")), "a review cache outlived the restore");
 });
 
 test("restore: refuses onto an install with an account without --force; with --force backs it up first", async () => {

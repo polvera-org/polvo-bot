@@ -27,8 +27,10 @@
 #                   GNU tar and is always present: test-db runs it), streamed out on stdout, with
 #                   numeric owners, ACLs and xattrs. The harness volume is not in
 #                   it (the CLIs are installed again from the plugin's page), nor runs/ and tmp/,
-#                   nor db/ and db.before-restore-*/ (SQLite's live files: sqlite.tar has the
-#                   database, copied consistently). Without
+#                   nor untrusted-cache/ (pull requests' review caches, up to gigabytes, built
+#                   again by the next review: packages/engine/src/sandbox/slot-cache.ts), nor db/
+#                   and db.before-restore-*/ (SQLite's live files: sqlite.tar has the database,
+#                   copied consistently). Without
 #                   --include-secrets it also leaves out the sign-in files the CLIs and agents
 #                   write in their HOMEs (SIGN_IN_FILES below, under agent-home/*/ and
 #                   untrusted/*/): Cursor's exchanged tokens, Claude's, git, gh, SSH, npm, netrc,
@@ -207,6 +209,7 @@ volume_backup() {
     --numeric-owner --acls --xattrs \
     --exclude=./runs \
     --exclude=./tmp \
+    --exclude=./untrusted-cache \
     --exclude='./db-restore-copy.*' \
     --exclude=./db \
     --exclude='./db.before-restore-*' \

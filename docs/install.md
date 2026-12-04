@@ -597,9 +597,14 @@ sudo rm -rf /var/lib/polvo /opt/polvo-harness
 ```
 
 The settings and secrets stay in `/opt/polvo`, and so do the backups, in `/opt/polvo/backups/`:
-removing the folder deletes them too, so copy what you want to keep first. `CREDENTIALS_MASTER_KEY`
-in `/opt/polvo/polvo.env` is the only key to the saved logins in a backup made without
-`--include-secrets`, so keep a copy of it too. Then:
+removing the folder deletes them too, so copy what you want to keep first. A backup holds the
+database and `/var/lib/polvo`, less, among other things, what can be made again: the tools agents
+installed, and the pull requests' review caches in `untrusted-cache/`, which can reach gigabytes
+and which the next review builds again. Without `--include-secrets` it also leaves out the agents'
+sign-in files, which cannot be made again. The full list is in
+[Backup and restore](../deploy/workspace/README.md#backup-and-restore).
+`CREDENTIALS_MASTER_KEY` in `/opt/polvo/polvo.env` is the only key to the
+saved logins in a backup made without `--include-secrets`, so keep a copy of it too. Then:
 
 ```sh
 sudo rm -rf /opt/polvo
