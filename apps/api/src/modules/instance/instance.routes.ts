@@ -1,5 +1,5 @@
 // Instance and auth: health, about, me, first-run setup, sign-in and sign-out, BetterAuth's own
-// surface (sign-up refused), and the space's harnesses.
+// surface (sign-up and change-password refused), and the space's harnesses.
 import { timingSafeEqual } from "node:crypto";
 
 import {
@@ -406,6 +406,8 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         const path = req.url.split("?")[0] ?? "";
         if (path.startsWith("/api/auth/sign-up"))
           return reply.code(403).send(errorBody("forbidden", "This app has an owner already. Sign in instead."));
+        // A password change goes through `POST /api/account/password`, which limits wrong tries.
+        if (path === "/api/auth/change-password") return reply.code(404).send(errorBody("not_found", "That was not found."));
         const signIn = req.method === "POST" && path.startsWith("/api/auth/sign-in");
         const body = typeof req.body === "string" && req.body.length ? req.body : undefined;
         const email = signIn ? emailOf(body) : null;
