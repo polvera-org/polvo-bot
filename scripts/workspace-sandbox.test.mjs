@@ -261,7 +261,9 @@ function archive(w, version, { badCrabd = false } = {}) {
 /**
  * A release's install.sh as release-assets.sh stamps it (the settings block of issue #73's S1),
  * plus what an upgrade needs from it: `--version <v> --from-upgrade` takes that release's files
- * from $STUB_STATE/releases/<v>/ (install.sh, sandcrab/) and writes its version into .env.
+ * from $STUB_STATE/releases/<v>/ (install.sh, sandcrab/) and writes its version into .env. With
+ * --digest-from-release it refuses, as the real one does after its checks (workspace-install.test.mjs
+ * covers that), a --digest that is not the one that release's install.sh stamps.
  */
 function installSh({ version, digest, sandboxDigest, scVersion, scSha }) {
   return `#!/usr/bin/env bash
@@ -279,13 +281,15 @@ SANDCRAB_ARCHIVE=${scVersion ? `sandcrab-${scVersion}-x86_64-unknown-linux-gnu.t
 SANDCRAB_SHA256=${scSha ?? ""}
 }
 printf 'install.sh %s\\n' "$*" >>"$STUB_STATE/log"
-dir="" v="" d=""
+dir="" v="" d="" fr=0
 while [ $# -gt 0 ]; do
-  case $1 in --dir) dir=$2; shift ;; --version) v=$2; shift ;; --digest) d=$2; shift ;; esac
+  case $1 in --dir) dir=$2; shift ;; --version) v=$2; shift ;; --digest) d=$2; shift ;; --digest-from-release) fr=1 ;; esac
   shift
 done
 rel=$STUB_STATE/releases/$v
 [ -d "$rel" ] || { echo "no release $v" >&2; exit 1; }
+staged=$(sed -n 's/^DEFAULT_DIGEST=//p' "$rel/install.sh" | head -n 1)
+[ "$fr" -eq 0 ] || [ "$staged" = "$d" ] || { echo "the image digest read from release v$v's install.sh before the upgrade ($d) is not the one in its install.sh downloaded and checked now ($staged)" >&2; exit 1; }
 set_kv() { awk -v k="$1" -v v="$2" 'index($0, k "=") == 1 { if (!x) print k "=" v; x = 1; next } { print } END { if (!x) print k "=" v }' "$dir/.env" >"$dir/.env.n" && mv "$dir/.env.n" "$dir/.env"; }
 old=$(sed -n 's/^POLVO_VERSION=//p' "$dir/.env" | tail -n 1)
 set_kv POLVO_PREVIOUS_VERSION "$old"
@@ -1095,7 +1099,7 @@ test("upgrade with no version reads the newest published release's install.sh", 
   latest(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1 });
   r = polvo(w, ["upgrade", "--no-backup"]);
   assert.equal(r.code, 0, r.all);
-  assert.match(log(w), new RegExp(`^install\\.sh --dir \\S+ --version 0\\.3\\.0 --digest ${POLVO_D2} `, "m"));
+  assert.match(log(w), new RegExp(`^install\\.sh --dir \\S+ --version 0\\.3\\.0 --digest ${POLVO_D2} --digest-from-release `, "m"));
   assert.equal(env(w).POLVO_VERSION, "0.3.0");
   // A latest install.sh without a digest is refused.
   latest(w, { version: "0.4.0", digest: "", sandboxDigest: D1 });
@@ -1200,6 +1204,95 @@ test("upgrade to the installed version without --digest does nothing (rc.1 live 
   assert.doesNotMatch(r.all, /upgrade 0\.2\.0 -> 0\.2\.0/);
   assert.doesNotMatch(log(w), /^install\.sh |^docker compose .* stop/m);
   assert.equal(env(w).POLVO_IMAGE_DIGEST, POLVO_D1);
+});
+
+test("upgrade <version> without --digest reads that release's own install.sh for the digest (#129)", () => {
+  const w = world();
+  const extraEnv = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
+  release(w, { version: "0.3.0-rc.1", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  // Not published (or offline): says so and how to give the digest by hand; nothing changes.
+  let r = polvo(w, ["upgrade", "0.3.0-rc.1", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /cannot download https:\/\/example\.test\/rel\/v0\.3\.0-rc\.1\/install\.sh/);
+  assert.match(r.err, /polvo upgrade 0\.3\.0-rc\.1 --digest sha256:/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  // Its install.sh names another version: refused.
+  published(w, { version: "0.2.9", digest: POLVO_D2, sandboxDigest: D1 });
+  mkdirSync(path.join(w.state, "www/rel/v0.3.0-rc.1"), { recursive: true });
+  copyFileSync(path.join(w.state, "www/rel/v0.2.9/install.sh"), path.join(w.state, "www/rel/v0.3.0-rc.1/install.sh"));
+  r = polvo(w, ["upgrade", "0.3.0-rc.1", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /names version 0\.2\.9, not 0\.3\.0-rc\.1/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  // Its install.sh pins no digest: not upgraded to a tag alone.
+  published(w, { version: "0.3.0-rc.1", digest: "", sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "0.3.0-rc.1", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /pins no image digest/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  // Published with its digest: one command, the digest taken from it.
+  published(w, { version: "0.3.0-rc.1", digest: POLVO_D2, sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "0.3.0-rc.1", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /^curl .*example\.test\/rel\/v0\.3\.0-rc\.1\/install\.sh$/m);
+  // install.sh is told the digest was read, so it checks it against the release it verifies.
+  assert.match(log(w), new RegExp(`^install\\.sh --dir \\S+ --version 0\\.3\\.0-rc\\.1 --digest ${POLVO_D2} --digest-from-release `, "m"));
+  assert.equal(env(w).POLVO_VERSION, "0.3.0-rc.1");
+  assert.equal(env(w).POLVO_IMAGE_DIGEST, POLVO_D2);
+});
+
+test("upgrade: a digest read from a release's install.sh that is not the one in the install.sh install.sh verifies is refused; .env unchanged", () => {
+  // Named version: polvo reads one install.sh (POLVO_D2), the release install.sh fetches pins another.
+  const w = world();
+  const extraEnv = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
+  const before = env(w);
+  published(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1 });
+  release(w, { version: "0.3.0", digest: POLVO_D1, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  let r = polvo(w, ["upgrade", "0.3.0", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(log(w), new RegExp(`^install\\.sh --dir \\S+ --version 0\\.3\\.0 --digest ${POLVO_D2} --digest-from-release `, "m"));
+  assert.match(r.err, new RegExp(`${POLVO_D2}.*${POLVO_D1}`));
+  assert.match(r.err, /could not fetch 0\.3\.0; still on 0\.2\.0/);
+  assert.deepEqual(env(w), before);
+  // No version: the newest release's install.sh is read the same way, and checked the same way.
+  const w2 = world();
+  const before2 = env(w2);
+  latest(w2, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1 });
+  release(w2, { version: "0.3.0", digest: POLVO_D1, sandboxDigest: D1, scVersion: "0.1.0", scSha: w2.scSha });
+  r = polvo(w2, ["upgrade", "--no-backup"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(log(w2), /^install\.sh .* --digest-from-release /m);
+  assert.match(r.err, new RegExp(`${POLVO_D2}.*${POLVO_D1}`));
+  assert.deepEqual(env(w2), before2);
+  // A --digest given by hand is the operator's: not marked as read, so a re-pin still works.
+  r = polvo(w2, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w2), new RegExp(`^install\\.sh --dir \\S+ --version 0\\.3\\.0 --digest ${POLVO_D2} --yes `, "m"));
+  assert.equal(env(w2).POLVO_IMAGE_DIGEST, POLVO_D2);
+});
+
+test("upgrade <version> with --digest or --allow-unpinned, or not like 1.2.3, reads no release's install.sh", () => {
+  const w = world();
+  const extraEnv = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
+  // A version that is not one is refused before anything is fetched.
+  let r = polvo(w, ["upgrade", "../x", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /is not a version like 1\.2\.3/);
+  assert.doesNotMatch(log(w), /^curl .*example\.test\/rel/m);
+  // --digest given: the release's install.sh is not needed (none is published here).
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^curl .*example\.test\/rel/m);
+  assert.doesNotMatch(log(w), /--digest-from-release/);
+  assert.equal(env(w).POLVO_VERSION, "0.3.0");
+  // --allow-unpinned: by tag, as asked; nothing is read either.
+  release(w, { version: "0.4.0", digest: POLVO_D1, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  r = polvo(w, ["upgrade", "0.4.0", "--allow-unpinned", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^curl .*example\.test\/rel/m);
+  assert.match(log(w), /^install\.sh --dir \S+ --version 0\.4\.0 --allow-unpinned /m);
 });
 
 test("upgrade on a sandboxed install: a new template digest is pulled and pinned under a raised version, before the start; rollback pins the old one again", () => {

@@ -541,9 +541,14 @@ sudo polvo upgrade
 With no version, it upgrades to the newest published release, pinned by the image digest that
 release's `install.sh` carries. On a release candidate (a version such as `0.1.0-rc.1`) the newest
 release counts release candidates too. When you are on it already, it says so and changes nothing.
-Running the install command again does the same, after asking. To pick a release: `sudo polvo
-upgrade <version> --digest sha256:<digest>`, both from the release notes. `sudo polvo upgrade
-<the version you are on>` changes nothing; to repair an install, run the install command again.
+Running the install command again does the same, after asking. To pick a release, such as a
+release candidate: `sudo polvo upgrade <version>` (for example `sudo polvo upgrade 0.2.0-rc.1`).
+It reads that release's `install.sh` without running it and takes the image digest from there, the
+same way as with no version; a release with no `install.sh`, one that names another version, or
+one that pins no digest is refused and nothing changes. This needs a `polvo` newer than 0.2.2; on
+0.2.2 and older, give the digest from the release notes: `sudo polvo upgrade <version> --digest
+sha256:<digest>`. `sudo polvo upgrade <the version you are on>` changes nothing; to repair an
+install, run the install command again.
 
 An upgrade first makes a backup into `/opt/polvo/backups/`, keeps a copy of the current files, and
 pulls the new image before it stops anything. When the new version does not start or does not pass
@@ -641,6 +646,7 @@ The installer prints its own lines as `FAILED: …` or `WARN: …`, and a flag i
 | `the Sandcrab archive does not match the sha256 this release pins; not installed` | The download is not the file the release names. Polvo stays on `users`. Try again later; if it repeats, report it |
 | `The sandbox could not be re-pinned: <why>. Polvo runs with users isolation. …` | After an upgrade or a rollback. Polvo runs on `users`. Fix the step named, then `sudo polvo sandbox on` |
 | `polvo: ERROR: cannot download https://github.com/polvera-org/polvo-bot/releases/latest/download/install.sh to find the newest release: …` | `polvo upgrade` found no published release, or the server is offline. Nothing was changed. On 0.1.0-rc.1 this is expected: its `polvo` reads only `latest`, which serves no release candidate. Run the newer release's install command instead (`…/releases/download/v<version>/install.sh \| sudo bash`), or `sudo polvo upgrade <version> --digest sha256:<digest>` from its release notes |
+| `polvo: ERROR: cannot download https://github.com/polvera-org/polvo-bot/releases/download/v<version>/install.sh to find the digest of <version>: …` | `polvo upgrade <version>`: no release `v<version>` is published, or the server is offline. Nothing was changed. Check the version on the releases page, or give the digest from its release notes: `sudo polvo upgrade <version> --digest sha256:<digest>` |
 | `the isolation self-test failed on this runtime … so the API refused to run and the stack was stopped` (or `the isolation check failed on this runtime …, so polvo was stopped`) | The walls between agents did not hold (exit 5). `sudo polvo logs workspace` and `sudo polvo doctor` say more |
 | `polvo sandbox on failed its isolation check on users isolation too, so agents would not be walled off; …` | Neither the sandbox nor `users` passed the wall check (exit 5). polvo's line above says whether it stopped the stack; if not, `sudo polvo stop`. `sudo polvo doctor` says more |
 | `polvo sandbox off failed its isolation check; …` | A second run with `--sandbox no`: `users` did not pass the wall check (exit 5). polvo's line above says whether it stopped the stack. `sudo polvo doctor` says more |
