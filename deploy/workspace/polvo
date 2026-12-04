@@ -16,7 +16,8 @@
 #                                  back to the previous version when any of it fails or is
 #                                  interrupted. No backup, no upgrade, unless --no-backup. With
 #                                  no version: the newest published release (on a pre-release,
-#                                  pre-releases included). With the sandbox
+#                                  pre-releases included). With a version and no --digest:
+#                                  the digest from that release's install.sh. With the sandbox
 #                                  on, the release's Sandcrab and template are pinned first
 #   polvo rollback                 back to the version before the last upgrade, then verify;
 #                                  the isolation of now is kept (with the sandbox on, that
@@ -716,7 +717,7 @@ upgrade_interrupted() {
 }
 
 cmd_upgrade() {
-  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 extra=()
+  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 unpinned=0 extra=()
   while [ $# -gt 0 ]; do
     case $1 in
       --digest)
@@ -726,7 +727,10 @@ cmd_upgrade() {
         ;;
       --digest=*) digest=${1#--digest=} ;;
       --no-backup) no_backup=1 ;;
-      --allow-unpinned) extra+=(--allow-unpinned) ;;
+      --allow-unpinned)
+        unpinned=1
+        extra+=(--allow-unpinned)
+        ;;
       -*) die "usage: polvo upgrade [version] [--digest sha256:...] [--no-backup] [--allow-unpinned]" ;;
       *) new=$1 ;;
     esac
@@ -747,12 +751,28 @@ cmd_upgrade() {
         ;;
       *) new=$(clone_version "$SOURCE") || die "cannot read the version of the clone at $SOURCE" ;;
     esac
+  else
+    case $SOURCE in
+      release | "") [[ $new =~ $VERSION_RE ]] || die "\"$new\" is not a version like 1.2.3 or 1.2.3-rc.1" ;;
+    esac
   fi
   # The installed version with no digest given means the installed image: nothing to do. A new
   # digest for it (--digest) still re-pins; a repair is the install command run again.
   if [ "$new" = "$old" ] && { [ -z "$digest" ] || [ "$digest" = "$old_digest" ]; }; then
     say "already on $old; nothing to do. To restart: polvo restart. To repair the install: run its install command again"
     return 0
+  fi
+  # A given release with no --digest: that release's own install.sh pins it, read (never run) and
+  # checked as the newest release's is. --allow-unpinned asked for the tag alone, so nothing is read.
+  if [ -z "$digest" ] && [ "$unpinned" -eq 0 ]; then
+    case $SOURCE in
+      release | "")
+        release_install_sh "$RELEASE_BASE_URL/v$new/install.sh" "$new" \
+          "the release v$new is not published, or this machine is offline" "the digest of $new" \
+          "To give it yourself: polvo upgrade $new --digest sha256:... (from the release notes)"
+        digest=$LATEST_DIGEST
+        ;;
+    esac
   fi
   ensure_runtime
   require_own
@@ -865,23 +885,24 @@ newest_listed_release() {
   fi
   release_install_sh "$RELEASE_BASE_URL/v$newest/install.sh" "$newest" "the release v$newest has no install.sh, or this machine is offline"
 }
-# release_install_sh <url> <expected version or ""> <why a download fails>: reads, never runs.
+# release_install_sh <url> <expected version or ""> <why a download fails> [<what it is read for>
+# <what to do instead>]: LATEST_VERSION and LATEST_DIGEST from that install.sh, read, never run.
 release_install_sh() {
-  local f
+  local f what=${4:-the newest release} instead=${5:-"To upgrade to a given one: polvo upgrade <version> --digest sha256:..."}
   f=$(mktemp "$DIR/.latest.XXXXXX") || die "cannot make a temporary file in $DIR"
   if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$f" "$1"; then
     rm -f -- "$f"
-    die "cannot download $1 to find the newest release: $3. Nothing was changed. To upgrade to a given one: polvo upgrade <version> --digest sha256:..."
+    die "cannot download $1 to find $what: $3. Nothing was changed. $instead"
   fi
   LATEST_VERSION=$(sed -n 's/^DEFAULT_VERSION=//p' "$f" | head -n 1)
   LATEST_DIGEST=$(sed -n 's/^DEFAULT_DIGEST=//p' "$f" | head -n 1)
   rm -f -- "$f"
   [[ $LATEST_VERSION =~ $VERSION_RE ]] ||
-    die "the newest release's install.sh ($1) names no version; nothing was changed"
+    die "the install.sh at $1 names no version; nothing was changed"
   [ -z "$2" ] || [ "$LATEST_VERSION" = "$2" ] ||
     die "the install.sh of release v$2 ($1) names version $LATEST_VERSION, not $2; nothing was changed"
   [[ $LATEST_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] ||
-    die "the newest release's install.sh ($1) pins no image digest; not upgrading to a tag alone"
+    die "the install.sh at $1 pins no image digest; not upgrading to a tag alone. $instead"
 }
 
 cmd_rollback() {

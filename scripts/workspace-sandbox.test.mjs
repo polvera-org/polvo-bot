@@ -1202,6 +1202,63 @@ test("upgrade to the installed version without --digest does nothing (rc.1 live 
   assert.equal(env(w).POLVO_IMAGE_DIGEST, POLVO_D1);
 });
 
+test("upgrade <version> without --digest reads that release's own install.sh for the digest (#129)", () => {
+  const w = world();
+  const extraEnv = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
+  release(w, { version: "0.3.0-rc.1", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  // Not published (or offline): says so and how to give the digest by hand; nothing changes.
+  let r = polvo(w, ["upgrade", "0.3.0-rc.1", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /cannot download https:\/\/example\.test\/rel\/v0\.3\.0-rc\.1\/install\.sh/);
+  assert.match(r.err, /polvo upgrade 0\.3\.0-rc\.1 --digest sha256:/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  // Its install.sh names another version: refused.
+  published(w, { version: "0.2.9", digest: POLVO_D2, sandboxDigest: D1 });
+  mkdirSync(path.join(w.state, "www/rel/v0.3.0-rc.1"), { recursive: true });
+  copyFileSync(path.join(w.state, "www/rel/v0.2.9/install.sh"), path.join(w.state, "www/rel/v0.3.0-rc.1/install.sh"));
+  r = polvo(w, ["upgrade", "0.3.0-rc.1", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /names version 0\.2\.9, not 0\.3\.0-rc\.1/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  // Its install.sh pins no digest: not upgraded to a tag alone.
+  published(w, { version: "0.3.0-rc.1", digest: "", sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "0.3.0-rc.1", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /pins no image digest/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  // Published with its digest: one command, the digest taken from it.
+  published(w, { version: "0.3.0-rc.1", digest: POLVO_D2, sandboxDigest: D1 });
+  r = polvo(w, ["upgrade", "0.3.0-rc.1", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /^curl .*example\.test\/rel\/v0\.3\.0-rc\.1\/install\.sh$/m);
+  assert.match(log(w), new RegExp(`^install\\.sh --dir \\S+ --version 0\\.3\\.0-rc\\.1 --digest ${POLVO_D2} `, "m"));
+  assert.equal(env(w).POLVO_VERSION, "0.3.0-rc.1");
+  assert.equal(env(w).POLVO_IMAGE_DIGEST, POLVO_D2);
+});
+
+test("upgrade <version> with --digest or --allow-unpinned, or not like 1.2.3, reads no release's install.sh", () => {
+  const w = world();
+  const extraEnv = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
+  // A version that is not one is refused before anything is fetched.
+  let r = polvo(w, ["upgrade", "../x", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /is not a version like 1\.2\.3/);
+  assert.doesNotMatch(log(w), /^curl .*example\.test\/rel/m);
+  // --digest given: the release's install.sh is not needed (none is published here).
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^curl .*example\.test\/rel/m);
+  assert.equal(env(w).POLVO_VERSION, "0.3.0");
+  // --allow-unpinned: by tag, as asked; nothing is read either.
+  release(w, { version: "0.4.0", digest: POLVO_D1, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  r = polvo(w, ["upgrade", "0.4.0", "--allow-unpinned", "--no-backup"], { extraEnv });
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^curl .*example\.test\/rel/m);
+  assert.match(log(w), /^install\.sh --dir \S+ --version 0\.4\.0 --allow-unpinned /m);
+});
+
 test("upgrade on a sandboxed install: a new template digest is pulled and pinned under a raised version, before the start; rollback pins the old one again", () => {
   const w = sandboxed();
   release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
