@@ -772,8 +772,10 @@ const pullNote = (title: string, url: string, state: WorkPrState | null): string
  * chat. Records it on the child as `onPublished` does: `pr_url`, and `pr_open` from an ended
  * state (a busy or in-review child gets the link only). A merged one closes the child (its branch
  * stays); a closed one leaves it open for its lead. No review item: nobody was asked. The lead
- * hears of the link and of the close once; `was` (the state the watcher read before) also tells
- * it when an open pull request was closed. Idempotent; takes `leadLocks`, then `eventLocks`.
+ * hears of the link and of the close once; `was` (the state the watcher read before, null on its
+ * first read) also tells it when an open pull request was closed. Of a pull request Polvo opened
+ * (a live pull request item) `onPublished` already said it is open: only a close is told.
+ * Idempotent; takes `leadLocks`, then `eventLocks`.
  */
 export async function linkChildPull(
   ctx: Ctx,
@@ -802,12 +804,17 @@ export async function linkChildPull(
           patch,
         });
       const now = row ?? child;
-      if (row || (o.was !== undefined && o.was !== pr && pr !== "merged"))
+      // A pull request Polvo opened: `onPublished` already told the lead it is open.
+      const polvoOpened = (await getLiveReviewItem(space, child.id, "pull_request")) !== null;
+      // A first sighting (`was` null) is told through `row`; a change only from a known state.
+      const changed = o.was != null && o.was !== pr && pr !== "merged";
+      const opened = pr !== "merged" && pr !== "closed";
+      if ((row || changed) && !(opened && polvoOpened))
         await ctx.reports.note(space, now, pullNote(child.title, url, pr));
 
       if (pr !== "merged" || now.state !== "pr_open") return;
       // A pull request Polvo opened is ticked off by the owner, as before.
-      if (await getLiveReviewItem(space, child.id, "pull_request")) return;
+      if (polvoOpened) return;
       const rt = await ctx.spaces.resolve(space);
       const closed = await closeChild(ctx, space, now, {
         state: "pr_open",

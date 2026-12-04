@@ -176,6 +176,66 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
     expect(await notes(f)).toHaveLength(0);
   });
 
+  /** What `onPublished` leaves for a pull request Polvo opened: pr_open, its link, an item. */
+  async function polvoOpened(f: Family, url: string) {
+    await setChildState(t.space, f.child.id, "pr_open", { patch: { prUrl: url } });
+    await createReviewItem(t.space, {
+      kind: "pull_request",
+      childId: f.child.id,
+      reasons: ["pull_request"],
+      files: 0,
+      lines: 0,
+      childSha: null,
+      leadSha: null,
+    });
+  }
+
+  it("does not tell the lead again that a pull request Polvo opened is open on the watcher's first read", async () => {
+    const f = await independent();
+    const { sessionId, url } = await pullOf(f, "open");
+    await polvoOpened(f, url);
+    // The watcher's first read of it: no state before.
+    await t.orch.linkPull(t.space, sessionId, { was: null });
+    await t.settle();
+    expect(await notes(f)).toHaveLength(0);
+    expect(await childRow(t, f.child.id)).toMatchObject({ state: "pr_open", prUrl: url });
+
+    // Its link as `onPublished` had it differs from the watcher's: the link moves, no note.
+    const g = await independent();
+    const other = await pullOf(g, "open");
+    await polvoOpened(g, `${other.url}/`);
+    await t.orch.linkPull(t.space, other.sessionId, { was: null });
+    await t.settle();
+    expect(await notes(g)).toHaveLength(0);
+    expect(await childRow(t, g.child.id)).toMatchObject({ state: "pr_open", prUrl: other.url });
+  });
+
+  it("tells the lead when a pull request Polvo opened is closed without merging", async () => {
+    const f = await independent();
+    const { sessionId, url } = await pullOf(f, "open");
+    await polvoOpened(f, url);
+    await t.orch.linkPull(t.space, sessionId, { was: null });
+    const s = await ensureCurrentSegment(t.space, f.child.childThreadId);
+    await upsertSessionWork(t.space, s.id, s.workspaceId!, { prState: "closed" });
+    await t.orch.linkPull(t.space, sessionId, { was: "open" });
+    await t.settle();
+    const told = await notes(f);
+    expect(told).toHaveLength(1);
+    expect(told[0]!.text).toContain(`closed without being merged: ${url}`);
+  });
+
+  it("a first read of an open pull request on a child that already has it tells the lead nothing more", async () => {
+    const f = await independent();
+    const { sessionId } = await pullOf(f, "open");
+    await t.orch.linkPull(t.space, sessionId);
+    await t.settle();
+    expect(await notes(f)).toHaveLength(1);
+    // A restarted watcher reads it again with no state before.
+    await t.orch.linkPull(t.space, sessionId, { was: null });
+    await t.settle();
+    expect(await notes(f)).toHaveLength(1);
+  });
+
   it("a pull request closed without merging leaves the child open in pr_open, with no entry", async () => {
     const f = await independent();
     const { sessionId, url } = await pullOf(f, "closed");
