@@ -206,8 +206,12 @@ audit log gets `thread.delete`. Closed child chats under it go with it. A chat i
 chat), `protected` (a plugin keeps it; `details.by` is its id), `child_chat` (it goes with its
 lead's chat), `lead_chat` (stop or merge its children first) or `busy` (a run is active). Once
 the chat's agent is deleted, nothing keeps the chat: its main chat and a chat a plugin kept can
-be deleted too, while `child_chat`, `lead_chat` and `busy` still refuse. A thread's `canDelete`
-says beforehand whether the owner may delete it.
+be deleted too, and so can a lead chat with open children: the delete first stops and drops each
+of them as `POST /api/children/:id/stop` with `discard` does (work committed on its branch, which
+stays; its copy removed), then removes their chats with it. `child_chat` and `busy` still refuse;
+`lead_chat` (or `child_busy` / `unavailable`) only when a child could not be closed. A thread's
+`canDelete` says beforehand whether the owner may delete it: false for a live agent's chat with
+open children.
 
 `GET /api/agent-editor/options` lists each harness with `autonomy` and `autonomyReason` (whether
 "Work without asking" may be on for it, and why not) and `autonomyWarning`: for Codex and

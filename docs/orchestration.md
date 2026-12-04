@@ -367,6 +367,12 @@ Every agent has a **default chat**, and any number of others.
   chat (`default_chat`), a child chat by hand (`child_chat`), a chat with a run in progress
   (`busy`), and a lead chat with open children (`lead_chat`). Deleting an agent archives all its
   chats.
+- A chat can be **deleted** for good (`DELETE /api/threads/:id`), with the child chats under it.
+  A live agent's lead chat cannot be deleted while it has open children (`lead_chat`): its lead
+  stops or merges them first. Once the chat's agent is deleted nobody can, so the delete does it:
+  each open child is stopped and dropped as `stop_child` with `discard: true` does (its work
+  committed on its branch, which stays; its copy removed), then the chats go. The confirm says
+  that work the children did not merge is dropped.
 - `/new` is gone: another conversation is another chat. `/clear` (start the chat over, with the
   unsaved-work question) and `/compact` stay.
 - Two chats of one agent can run at the same time.

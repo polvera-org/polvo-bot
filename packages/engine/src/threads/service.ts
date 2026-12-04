@@ -77,6 +77,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     actions,
     presence,
     audit: t.audit ?? null,
+    extensions: t.extensions ?? (() => []),
     config,
     redactor,
     workspaces,

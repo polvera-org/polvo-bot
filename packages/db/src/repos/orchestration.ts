@@ -279,6 +279,22 @@ export const listLeadThreadIds = async (db: Db): Promise<string[]> => {
   return rows.map((r) => r.id);
 };
 
+/**
+ * Of these chats, the ones that lead a child not closed (`closed_at` null): the delete of a live
+ * agent's chat refuses them (`lead_chat`).
+ */
+export const listLeadsWithOpenChildren = async (
+  db: Db,
+  parentThreadIds: string[],
+): Promise<Set<string>> => {
+  if (parentThreadIds.length === 0) return new Set();
+  const rows = await db.all<{ id: string }>(
+    sql`SELECT DISTINCT parent_thread_id AS id FROM ${T.ref}
+      WHERE parent_thread_id IN ${sql.in(parentThreadIds)} AND closed_at IS NULL`,
+  );
+  return new Set(rows.map((r) => r.id));
+};
+
 /** Sum of `runs.cost_microusd` of the runs whose thread is the child's chat. */
 export const childCost = async (db: Db, childThreadId: string): Promise<number> => {
   const row = await db.one<{ total: unknown }>(

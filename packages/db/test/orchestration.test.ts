@@ -52,6 +52,7 @@ import {
   listChildren,
   listChildrenInStates,
   listLeadThreadIds,
+  listLeadsWithOpenChildren,
   listUndeliveredChildren,
   markChildrenDelivered,
   setChildState,
@@ -515,6 +516,40 @@ describe.skipIf(!reachable)("orchestration: children and the review queue", () =
         (x) => x.id,
       ),
     ).toEqual([a.id, c.id, d.id, e.id]);
+  });
+
+  it("names the lead chats that have a child not closed", async () => {
+    const T = await t.space("leads");
+    const L = T.ctx;
+    const [la, ha] = await withSpaceDb(L, async (db) => [
+      await createAgent(db, { name: "L", slug: "l" }),
+      await createAgent(db, { name: "H", slug: "h" }),
+    ]);
+    const [open, closed, none] = await withSpaceDb(L, async (db) => [
+      await createThread(db, { agentId: la.id, origin: "owner", title: "open" }),
+      await createThread(db, { agentId: la.id, origin: "owner", title: "closed" }),
+      await createThread(db, { agentId: la.id, origin: "owner", title: "none" }),
+    ]);
+    const make = (leadId: string) =>
+      withSpaceDb(L, async (db) => {
+        const th = await createThread(db, { agentId: ha.id, origin: "child", parentThreadId: leadId });
+        return createChild(db, {
+          parentThreadId: leadId,
+          childThreadId: th.id,
+          kind: "scratch",
+          title: "",
+          task: "t",
+          baseSha: null,
+          grants: GRANTS,
+          spawnedByRunId: null,
+        });
+      });
+    await make(open.id);
+    await withSpaceDb(L, async (db) => setChildState(db, (await make(open.id)).id, "merged", { patch: { closedAt: new Date() } }));
+    await withSpaceDb(L, async (db) => setChildState(db, (await make(closed.id)).id, "stopped", { patch: { closedAt: new Date() } }));
+    const ids = [open.id, closed.id, none.id];
+    expect(await withSpaceDb(L, (db) => listLeadsWithOpenChildren(db, ids))).toEqual(new Set([open.id]));
+    expect(await withSpaceDb(L, (db) => listLeadsWithOpenChildren(db, []))).toEqual(new Set());
   });
 
   it("stores reports, appends to an undelivered one, and lists what waits", async () => {

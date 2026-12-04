@@ -61,7 +61,9 @@ export const updateThreadSettings = (id: string, body: ThreadSettingsInput) =>
   request<Thread>(t(id), { method: "PATCH", body });
 /**
  * Deletes a chat for good, with its messages, runs and files. 409 with `reason` when it may not
- * go (`default_chat`, `protected`, `child_chat`, `lead_chat`) or is working (`busy`).
+ * go (`default_chat`, `protected`, `child_chat`, `lead_chat`) or is working (`busy`). A deleted
+ * agent's lead chat drops its open children first; when one of them could not be stopped and
+ * dropped it answers `child_busy` or `unavailable` and the chat stays.
  */
 export const deleteThread = (id: string) => request<void>(t(id), { method: "DELETE" });
 
