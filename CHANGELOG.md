@@ -8,6 +8,10 @@
   reads that release's `install.sh`, without running it, and takes the image digest from there,
   checked the same way as `polvo upgrade` with no version. Moving to a given release, such as a
   release candidate, is one command; `--digest sha256:...` from the release notes still works.
+- **A digest `polvo upgrade` reads must be the one the release it installs carries.** With no
+  `--digest` (a given version, or the newest), the installer now compares the digest read before
+  the upgrade with the one in the release's `install.sh` it downloads and checks (checksums and,
+  with `gh`, the signature), and installs nothing when they differ, naming both.
 
 ### Fixes
 

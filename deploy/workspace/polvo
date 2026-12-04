@@ -717,7 +717,7 @@ upgrade_interrupted() {
 }
 
 cmd_upgrade() {
-  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 unpinned=0 extra=()
+  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 unpinned=0 from_release=0 extra=()
   while [ $# -gt 0 ]; do
     case $1 in
       --digest)
@@ -747,7 +747,10 @@ cmd_upgrade() {
           return 0
         fi
         new=$LATEST_VERSION
-        [ -n "$digest" ] || digest=$LATEST_DIGEST
+        if [ -z "$digest" ]; then
+          digest=$LATEST_DIGEST
+          from_release=1
+        fi
         ;;
       *) new=$(clone_version "$SOURCE") || die "cannot read the version of the clone at $SOURCE" ;;
     esac
@@ -771,9 +774,14 @@ cmd_upgrade() {
           "the release v$new is not published, or this machine is offline" "the digest of $new" \
           "To give it yourself: polvo upgrade $new --digest sha256:... (from the release notes)"
         digest=$LATEST_DIGEST
+        from_release=1
         ;;
     esac
   fi
+  # A digest read here came from a download nothing checked: install.sh compares it with the
+  # install.sh it downloads and verifies (SHA256SUMS, the signature), and installs nothing unless
+  # they are the same. A --digest given by hand is the operator's (a re-pin), not checked so.
+  [ "$from_release" -eq 0 ] || extra+=(--digest-from-release)
   ensure_runtime
   require_own
   take_lock

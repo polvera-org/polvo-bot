@@ -941,6 +941,14 @@ From a release, the script fetches its files from `POLVO_RELEASE_BASE_URL` (defa
    signature was **not** checked. The check with `--bundle` needs no `gh` login (tried with gh
    2.83 in the rc.1 live QA).
 
+`polvo upgrade` without `--digest` reads the image digest from a first download of the release's
+`install.sh`, which none of these checks cover, and passes it with `--digest-from-release`. After
+the checks above, that digest must be the `DEFAULT_DIGEST` of the `install.sh` just fetched and
+checked (it is in `SHA256SUMS`, so the signature covers it); else the install stops with both
+digests named and nothing installed. So a host that serves one `install.sh` to the first request
+and another to the second cannot choose the image. A `--digest` you give yourself is yours (a
+re-pin), and is not compared.
+
 A release install with no image digest (neither built in, nor `--digest`, nor in `.env` for that
 version) is refused: a tag alone can be moved. `--allow-unpinned` installs by tag anyway.
 
@@ -1234,7 +1242,8 @@ With a version and no `--digest`, on a release install, it reads that release's 
 (`<POLVO_RELEASE_BASE_URL>/v<version>/install.sh`) the same way: not run, its `DEFAULT_VERSION`
 must be that version and its `DEFAULT_DIGEST` a digest, else nothing changes. The new release's
 files are then checked by `install.sh` against the sums stamped into that same file, as on every
-upgrade. A version not like `1.2.3` or `1.2.3-rc.1` is refused first. `--digest` skips the read;
+upgrade, and the digest read must be the one in the `install.sh` it fetched and checked
+(`--digest-from-release`; so with no version too). A version not like `1.2.3` or `1.2.3-rc.1` is refused first. `--digest` skips the read;
 so does `--allow-unpinned`, which asks for the tag alone.
 
 In order: a backup (no secrets) into `<install dir>/backups/pre-upgrade-<old>-to-<new>-<time>.tar`
