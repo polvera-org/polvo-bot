@@ -477,6 +477,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     `${base}/repos/:owner/:repo/pulls/:number/run`,
     { schema: { params: prParams, body: githubRerunInput.nullish(), response: { 201: z.array(githubRunSchema) } } },
     async (req, reply) => {
+      await requireSpaceOwner(req, "Only the space's owner can run a review again.");
       const space = spaceOf(req);
       const fullName = fullNameOf(req.params);
       // The automation whose run stopped (a queue entry's `retry`) when it is on and watches the
