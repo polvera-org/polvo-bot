@@ -4,10 +4,12 @@
 
 ### Fixes
 
-- **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
-  run only for the space's owner, like dismissing a review item. Any other member is refused with
-  "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
-  started the review.
+- **A fix that landed is reported as landed even when its push errored afterwards.** When the
+  push of a fix onto a pull request's branch failed after GitHub had taken the commit (a lost
+  response, a timeout), the run said it stopped: it posted a stop comment, labelled the pull
+  request `needs-human` and recorded no landed fix. The branch is now read after such an error:
+  when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
+  re-review can say Ready to merge.
 
 ## 0.2.2 (2026-12-03)
 
@@ -49,7 +51,6 @@ Upgrading from 0.2.1: `sudo polvo upgrade` finds this release by itself. There a
   next free one ("Ori 2"), shown in what the install added.
 - **The Market's main agent installs with Can lead on**, which the Work loop needs. Only a new
   install: updating an installed copy leaves your Can lead setting as it is.
-
 
 ## 0.2.1 (2026-12-03)
 

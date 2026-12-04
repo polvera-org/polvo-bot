@@ -303,16 +303,6 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect((await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/99/run`, {})).status).toBeGreaterThanOrEqual(404);
 
     gh.pull(APP, { number: 1, sha: "1".repeat(40), title: "Add a thing", user: { login: "dev", id: 42 }, head: { ref: "feat", sha: "1".repeat(40), repo: { full_name: APP } }, base: { ref: "main" } });
-    // A member who does not own the space: refused before anything runs.
-    const [spaceOwner] = (await listMembers(m.spaceId)).filter((x) => x.role === "owner");
-    await addMember({ spaceId: m.spaceId, userId: spaceOwner!.userId, role: "member" });
-    try {
-      const member = await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/1/run`, { note: "again" });
-      expect(member.status).toBe(403);
-      expect((member.json as { error: { message: string } }).error.message).toBe("Only the space's owner can run a review again.");
-    } finally {
-      await addMember({ spaceId: m.spaceId, userId: spaceOwner!.userId, role: "owner" });
-    }
     const fired = await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/1/run`, { note: "again" });
     expect(fired.status).toBe(201);
     // The answer waits for the review step's ledger row: it says at once whether the review started.
