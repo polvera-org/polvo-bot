@@ -1,5 +1,5 @@
 import { PasswordIcon } from "@phosphor-icons/react/dist/csr/Password";
-import { MIN_PASSWORD_LENGTH } from "@polvo/shared";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@polvo/shared";
 import { Banner, Button, FormStack, Icon, NavRow, Sheet, useToast } from "@polvo/ui";
 import { useRef, useState, type FormEvent } from "react";
 
@@ -132,7 +132,7 @@ function ChangePasswordSheet({ open, onClose }: { open: boolean; onClose: () => 
           hint={newPasswordHint(next)}
           value={next}
           onChange={(e) => setNext(e.target.value)}
-          maxLength={200}
+          maxLength={MAX_PASSWORD_LENGTH}
           error={problems.next}
         />
         {otherError ? <Banner tone="danger" title={otherError} /> : null}

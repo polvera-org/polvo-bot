@@ -7,6 +7,8 @@
 import { getBootstrap, getMembership, getSpace } from "@polvo/db";
 import type { Space } from "@polvo/db";
 import {
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
   accountDeleteInput,
   deletePhrase,
   deleteResult,
@@ -34,6 +36,7 @@ import { deleteInstall, deleteSpace } from "../../purge.js";
 const idParam = z.object({ id: z.uuid() });
 
 export const WRONG_PASSWORD = "That password isn't right.";
+const NEW_PASSWORD_LENGTH = `Use ${MIN_PASSWORD_LENGTH} to ${MAX_PASSWORD_LENGTH} characters for the new password. Nothing changed.`;
 const TOO_MANY_TRIES = "Too many tries from this address. Wait a minute and try again.";
 
 export function accountRoutes(app: ZApp, ctx: RouteContext): void {
@@ -98,9 +101,14 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
       req.log.error({ err: errorKind(err) }, "password change failed in BetterAuth");
       throw new ApiError("internal", "Couldn't change the password. Nothing changed. Try again.");
     }
-    if (res.status === 400 && (await errorCodeOf(res)) === "INVALID_PASSWORD") {
-      failures.fail(user.id);
-      throw new ApiError("forbidden", WRONG_PASSWORD, { reason: "password" });
+    if (res.status === 400) {
+      const code = await errorCodeOf(res);
+      if (code === "INVALID_PASSWORD") {
+        failures.fail(user.id);
+        throw new ApiError("forbidden", WRONG_PASSWORD, { reason: "password" });
+      }
+      // The schema holds the same limits; this keeps a drift between them a 400, not a 500.
+      if (code === "PASSWORD_TOO_SHORT" || code === "PASSWORD_TOO_LONG") throw new ApiError("validation_error", NEW_PASSWORD_LENGTH);
     }
     if (res.status === 401) throw new ApiError("unauthenticated", "Sign in first.");
     if (!res.ok) {

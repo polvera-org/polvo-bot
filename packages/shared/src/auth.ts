@@ -14,6 +14,12 @@ import { timeZoneName, userSchema } from "./spaces.js";
 /** The shortest password setup and a password change take. */
 export const MIN_PASSWORD_LENGTH = 8;
 
+/**
+ * The longest new password a change takes: BetterAuth's own limit, which the API sets from this
+ * same constant (`emailAndPassword.maxPasswordLength`), so the schema and the server agree.
+ */
+export const MAX_PASSWORD_LENGTH = 128;
+
 /** A harness CLI found (or not) on the host, for the setup's "what can run here" step. */
 export const harnessCheckSchema = z.object({
   /** Harness plugin id (`claude`, `cursor`). */
@@ -128,12 +134,13 @@ export type SignInInput = z.infer<typeof signInInput>;
 /**
  * `POST /api/account/password`: the signed-in user's own password. A wrong `currentPassword` is
  * 403 `forbidden` with `details.reason: "password"`; a `newPassword` under
- * {@link MIN_PASSWORD_LENGTH} is 400 `validation_error`. On success (204) every other session of
- * the user is signed out and this one gets a fresh cookie.
+ * {@link MIN_PASSWORD_LENGTH} or over {@link MAX_PASSWORD_LENGTH} is 400 `validation_error`. On
+ * success (204) every other session of the user is signed out and this one gets a fresh cookie.
+ * `currentPassword` keeps the wider limit so any password in use can still be typed.
  */
 export const passwordChangeInput = z.object({
   currentPassword: z.string().min(1).max(200),
-  newPassword: z.string().min(MIN_PASSWORD_LENGTH).max(200),
+  newPassword: z.string().min(MIN_PASSWORD_LENGTH).max(MAX_PASSWORD_LENGTH),
 });
 export type PasswordChangeInput = z.infer<typeof passwordChangeInput>;
 

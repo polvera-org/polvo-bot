@@ -189,9 +189,13 @@ describe.skipIf(!reachable)("contract: first run and sign-in", () => {
     expect(await signsIn(NEW_PASSWORD)).toBe(false);
   });
 
-  it("changePassword: a new password under 8 characters is refused, and nothing changes", async () => {
+  it("changePassword: a new password under 8 or over 128 characters is refused, and nothing changes", async () => {
     const err = await web.changePassword({ currentPassword: OWNER.password, newPassword: "short12" }).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 400, code: "validation_error" });
+    // Over BetterAuth's limit: the request's fault (400), never a server error to retry.
+    const long = await web.changePassword({ currentPassword: OWNER.password, newPassword: "y".repeat(129) }).catch((e: unknown) => e);
+    expect(long).toMatchObject({ status: 400, code: "validation_error" });
+    // One sign-in for both: each counts against sign-in's 10 tries a minute from this address.
     expect(await signsIn(OWNER.password)).toBe(true);
   });
 

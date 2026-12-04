@@ -45,6 +45,10 @@ describe("change password: the mock speaks the contract", () => {
     const short = await change(server, { currentPassword: "anything", newPassword: "short12" });
     expect(short.status).toBe(400);
     expect(await short.json()).toMatchObject({ error: { code: "validation_error" } });
+    // Over BetterAuth's 128: refused as the request's fault, not as a server error.
+    const long = await change(server, { currentPassword: "anything", newPassword: "x".repeat(129) });
+    expect(long.status).toBe(400);
+    expect(await long.json()).toMatchObject({ error: { code: "validation_error" } });
     await server.fetch("/api/auth/sign-out", { method: "POST" });
     expect((await change(server, { currentPassword: "anything", newPassword: "long enough" })).status).toBe(401);
   });
@@ -107,6 +111,12 @@ describe("change password: the screen", () => {
     expect((await signIn(server, "whatever it is")).status).toBe(200);
     await user.type(next, "er now");
     await waitFor(() => expect(next).not.toHaveAccessibleDescription(/more to go/));
+  });
+
+  it("takes a new password of 128 characters at most; the current one keeps the wider limit", async () => {
+    const { current, next } = await openForm();
+    expect(next).toHaveProperty("maxLength", 128);
+    expect(current).toHaveProperty("maxLength", 200);
   });
 
   it("asks for the current password when it is empty", async () => {
