@@ -491,6 +491,10 @@ conflict it may not resolve, a failure) posts one comment on the pull request an
 
 A comment already saying why (base not merged, rounds used) is not repeated.
 
+The `needs-human` label comes off when the loop posts Ready to merge on a later head. If GitHub
+refuses to take it off, that is only logged: the pull request is still ready, and the label stays
+until you remove it.
+
 **Where it stands.** The **Review** page lists each pull request in the loop ("In the loop: …")
 with what it is waiting on (sync, review, fix, answer, CI, ready, you), the round ("Round 2 of 3"),
 the running try ("Try 1 of 4"), CI's state and the last stop's reason. A conflict it could not
@@ -507,7 +511,9 @@ When a review has findings that need a person, three things happen:
    - **Deny** means "leave it".
    - With no answer in 7 days, it expires and counts as deny.
 2. **A comment and a `needs-human` label** on the pull request, so the question is not lost when
-   the app is closed.
+   the app is closed. The `needs-human` label comes off when the loop posts Ready to merge on a
+   later head; a failed removal is only logged. A custom label set on the escalate node is left in
+   place.
 3. **A notification** on your phone or computer, if you turned on "Something needs your OK" in
    [notifications](notifications.md). If the Slack plugin is on, Slack shows the approval too.
 

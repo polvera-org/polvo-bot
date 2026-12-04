@@ -1,6 +1,6 @@
 // `github.pull_request` (contract §2.1) against the fake GitHub and a real tenant schema: ETags,
 // debounce, one firing per head, loop and fork rules, pauses, catch-up and the rate limit.
-import { getGhIdentity, getGhPr, getGhRepo, insertGhRun, saveGhIdentity, updateGhRun, upsertGhRepo } from "@polvo/db/github";
+import { getGhIdentity, getGhPr, getGhRepo, insertGhRun, listOpenGhPrs, saveGhIdentity, seeGhPr, updateGhRun, upsertGhRepo } from "@polvo/db/github";
 import type { TriggerContext } from "@polvo/kernel";
 import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubPullRequestTriggerConfig } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -91,6 +91,55 @@ describe.skipIf(!available)("github.pull_request", () => {
     await t.poll();
     expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${sha("a")}`, `${REPO}#1@${sha("b")}`]);
     expect(t.fired[1]!.payload).toMatchObject({ event: "new_commit" });
+  });
+
+  it("closes by when the list was read: a PR seen while it was read stays open, one seen before closes (#192)", async () => {
+    w = await world(db);
+    const t0 = w.clock.now;
+    w.gh.pull(REPO, { number: 1, sha: sha("a") });
+    const seen = (n: number) => ({ fullName: REPO, number: n, headSha: sha(String(n)), headRef: `feature-${n}`, baseRef: "main", fromFork: false, draft: false, title: `PR ${n}`, url: `${w.gh.url}/${REPO}/pull/${n}`, authorLogin: "dev" });
+    // #2 was seen before this poll asked GitHub; #3 by a manual run while the list was on its way.
+    await seeGhPr(w.space, seen(2), new Date(t0.getTime() - 1000));
+    await seeGhPr(w.space, seen(3), new Date(t0.getTime() + 1000));
+    // The clock reads t0 until the list request reaches GitHub, t1 after it.
+    const t1 = new Date(t0.getTime() + 2000);
+    const listed = () => w.gh.state.requests.some((r) => r.path === `/repos/${REPO}/pulls`);
+    const scope = { ...w.scope, deps: { ...w.scope.deps, now: () => (listed() ? t1 : t0) } };
+    const t = trigger();
+    await pollOnce(scope, t.tctx, t.armed, { overdueBy: 0 });
+    expect(listed()).toBe(true);
+    expect((await listOpenGhPrs(w.space, REPO)).map((p) => p.number).sort()).toEqual([1, 3]);
+    expect(await getGhPr(w.space, REPO, 2)).toMatchObject({ closedAt: t1 });
+  });
+
+  it("a PR left open because it was seen after the list was read closes on the next poll, even when the list is unchanged (#192)", async () => {
+    w = await world(db);
+    const t0 = w.clock.now;
+    w.gh.pull(REPO, { number: 1, sha: sha("a") });
+    // #3 opened while the list was on its way; a manual run recorded it as open.
+    const seen3 = { fullName: REPO, number: 3, headSha: sha("3"), headRef: "feature-3", baseRef: "main", fromFork: false, draft: false, title: "PR 3", url: `${w.gh.url}/${REPO}/pull/3`, authorLogin: "dev" };
+    await seeGhPr(w.space, seen3, new Date(t0.getTime() + 1000));
+    const lists = () => w.gh.state.requests.filter((r) => r.path === `/repos/${REPO}/pulls`);
+    const t1 = new Date(t0.getTime() + 2000);
+    const scope = { ...w.scope, deps: { ...w.scope.deps, now: () => (lists().length ? t1 : t0) } };
+    const t = trigger();
+    await pollOnce(scope, t.tctx, t.armed, { overdueBy: 0 });
+    expect((await listOpenGhPrs(w.space, REPO)).map((p) => p.number).sort()).toEqual([1, 3]);
+    // The list's ETag is not kept while #3 stays open on an older list.
+    expect((await repoRow())?.etag).toBeNull();
+    // #3 closes on GitHub before the next poll: the open list is the same as the one already read.
+    w.gh.pull(REPO, { number: 3, sha: sha("3"), state: "closed" });
+    later(61_000);
+    await t.poll();
+    expect(lists()[1]!.ifNoneMatch).toBeNull(); // read in full, not answered with a 304
+    expect((await listOpenGhPrs(w.space, REPO)).map((p) => p.number)).toEqual([1]);
+    expect((await getGhPr(w.space, REPO, 3))?.closedAt).not.toBeNull();
+    // Nothing deferred any more: the ETag is kept again, and the next unchanged list is a 304.
+    expect((await repoRow())?.etag).toMatch(/^W\//);
+    later(61_000);
+    await t.poll();
+    expect(lists()[2]!.ifNoneMatch).toMatch(/^W\//);
+    expect((await repoRow())?.lastPollOutcome).toBe("not_modified");
   });
 
   it("skips a head only for the bot's id AND this install's mark, or the fix branch (R-05)", async () => {

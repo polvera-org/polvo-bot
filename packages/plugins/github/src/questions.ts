@@ -34,13 +34,14 @@ import {
 
 import type { GhPrFile, GhThread } from "./api.js";
 import { isInsider } from "./common.js";
+import { NEEDS_HUMAN_LABEL } from "./labels.js";
 import { buildQuestion, diffIndex, questionMarker, toGithubMarkdown } from "./markdown.js";
 import { unreadableAs } from "./reads.js";
 import { botIdOrNull, botUserId, redactorOf, withApi, type Scope } from "./scope.js";
 import { nextMidnight } from "./store.js";
 
 /** The label on a PR while any of the bot's questions on it is open. */
-export const QUESTION_LABEL = "needs-human";
+export const QUESTION_LABEL = NEEDS_HUMAN_LABEL;
 /** The most characters of answer comments kept for one question. */
 export const ANSWER_MAX = 4000;
 

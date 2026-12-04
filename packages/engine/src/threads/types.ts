@@ -14,6 +14,7 @@ import type { Message, SegmentReason as DbSegmentReason, Session } from "@polvo/
 import type { EngineAudit } from "../audit/index.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import type { Tasks } from "../core/util.js";
+import type { EngineExtension } from "../extension/index.js";
 import type { EngineRuns, FinishedRun, InternalStart } from "../runs/index.js";
 import type { SessionActions } from "../sessions/actions.js";
 import type { Presence } from "./presence.js";
@@ -116,7 +117,10 @@ export interface EngineThreads {
    * the budget. Throws `not_found`, `not_a_chat` (a routine's thread), `default_chat`, `refused`
    * with `reason: "protected"` (a plugin keeps it), `child_chat` (it goes with its lead),
    * `lead_chat` (children not closed) and `busy` (a run is queued or running, or a summary is
-   * being written).
+   * being written). Once the chat's agent is deleted, `default_chat` and `protected` no longer
+   * refuse, and its open children are first stopped and closed by the extensions
+   * (`orphanChatDeleting`; their work stays on their branches), so `lead_chat` refuses only a
+   * child that could not be closed (or that error, `child_busy` or `unavailable`, is thrown).
    */
   delete(space: SpaceRef, threadId: string, o: { by: { userId: string } }): Promise<void>;
   /**
@@ -205,6 +209,11 @@ export interface ThreadsDeps {
    * (tests, or a compose that does not pass it yet): a set of its own.
    */
   tasks?: Tasks;
+  /**
+   * The registered extensions, read at each delete (`orphanChatDeleting`). Omitted (tests that
+   * build the service alone): none.
+   */
+  extensions?: () => readonly EngineExtension[];
 }
 
 /** The author row the runner would write for this origin (runner `authorOf`). */

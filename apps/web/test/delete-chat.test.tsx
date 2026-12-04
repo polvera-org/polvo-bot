@@ -65,4 +65,16 @@ describe("deleting a chat", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
     expect(openAgentChat).not.toHaveBeenCalled();
   });
+
+  it("says a deleted agent's chat takes its children's unmerged work with it", async () => {
+    mount({ agentId: "a1", agentDeleted: true });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Work they did not merge is dropped; their branches keep it.");
+  });
+
+  it("does not speak of children for a live agent's chat (it cannot be deleted with open ones)", async () => {
+    mount({ agentId: "a1" });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).not.toHaveTextContent("did not merge");
+  });
 });

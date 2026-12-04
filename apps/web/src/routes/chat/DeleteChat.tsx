@@ -8,7 +8,8 @@ import { useOpenTabs } from "../../layout/tabs";
  * "Delete this chat?": deletes it for good, then goes to the agent's main chat (made if it is
  * missing; home when even that is refused, or when the agent is deleted) and closes the chat's
  * tab. Offered only on a chat whose `canDelete` is true; a chat that is working answers 409
- * `busy`, said in a toast.
+ * `busy`, said in a toast. A deleted agent's chat may still lead open children: the delete stops
+ * and drops them (their work stays on their branches), and the dialog says so.
  */
 export function DeleteChat({
   open,
@@ -50,7 +51,11 @@ export function DeleteChat({
       onClose={onClose}
       onConfirm={confirm}
       title="Delete this chat?"
-      description="Its messages and run history are removed. This cannot be undone."
+      description={
+        agentDeleted
+          ? "Its messages and run history are removed, with the chats of any children it started. Work they did not merge is dropped; their branches keep it. This cannot be undone."
+          : "Its messages and run history are removed. This cannot be undone."
+      }
       confirmLabel="Delete chat"
       irreversible
       loading={remove.isPending}

@@ -2,14 +2,40 @@
 
 ## Unreleased
 
+### Server install
+
+- **`polvo upgrade <version>` finds the digest by itself.** `sudo polvo upgrade 0.2.0-rc.1` now
+  reads that release's `install.sh`, without running it, and takes the image digest from there,
+  checked the same way as `polvo upgrade` with no version. Moving to a given release, such as a
+  release candidate, is one command; `--digest sha256:...` from the release notes still works.
+- **A digest `polvo upgrade` reads must be the one the release it installs carries.** With no
+  `--digest` (a given version, or the newest), the installer now compares the digest read before
+  the upgrade with the one in the release's `install.sh` it downloads and checks (checksums and,
+  with `gh`, the signature), and installs nothing when they differ, naming both.
+- **Backups leave out the pull-request review caches.** `polvo backup` no longer archives
+  `untrusted-cache/` in the data folder: the read-only copies of pull requests that reviews keep
+  between runs, which can reach gigabytes. A restore has none, and the next review builds its own.
+
 ### Fixes
 
+- **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
+  run only for the space's owner, like dismissing a review item. Any other member is refused with
+  "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
+  started the review.
 - **A fix that landed is reported as landed even when its push errored afterwards.** When the
   push of a fix onto a pull request's branch failed after GitHub had taken the commit (a lost
   response, a timeout), the run said it stopped: it posted a stop comment, labelled the pull
   request `needs-human` and recorded no landed fix. The branch is now read after such an error:
   when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
   re-review can say Ready to merge.
+- **Only the space's owner can change GitHub.** Like dismissing a review item, every GitHub action
+  that changes something is now the owner's: setting or removing the GitHub token, a repository's
+  settings, pausing a repository or all of GitHub, resetting a repository's automation, answering
+  a bot's question, posting an answer again, and **Try again** on the Review page (running a
+  review again). Any other member is refused with a message that names the action ("Only the
+  space's owner can run a review again.") and nothing changes; before, a member could do each of
+  these.
+- **The `needs-human` label comes off when the review loop says "Ready to merge".** Before, a pull request the loop had stopped on, escalated or asked about kept the `needs-human` label after a later commit was fixed and reported ready. Only `needs-human` comes off: a custom label set on the escalate node stays. A failed removal is logged and does not change the result.
 
 ## 0.2.2 (2026-12-03)
 

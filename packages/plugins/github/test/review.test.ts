@@ -2,7 +2,8 @@
 // order, the untrusted pinned run, one escaped COMMENT review, and every outcome in the ledger.
 import { randomUUID } from "node:crypto";
 
-import { getGhDaily, setGhPrRerun } from "@polvo/db/github";
+import { recordGhPoll } from "@polvo/db";
+import { getGhDaily, getGhPr, listOpenGhPrs, setGhPrRerun } from "@polvo/db/github";
 import type { NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -222,6 +223,26 @@ describe.skipIf(!available)("github.review", () => {
     const marked = markedMessage(w.space, { ledgerId: "11111111-1111-4111-8111-111111111111", parentSha: sha("e") });
     w.gh.pull(REPO, { number: 6, sha: sha("6") }, { authorId: BOT.id, message: marked, parents: [sha("e")] });
     expect(await review({ prNumber: 6, headSha: sha("6") })).toMatchObject({ state: "skipped", reason: "own_commit" });
+    expect(w.fakes.runs.started).toHaveLength(0);
+  });
+
+  it("leaves a closed PR closed: a review start of it records nothing (#192)", async () => {
+    await setup();
+    const t0 = w.clock.now;
+    // The poll saw #1 open, then a later poll's list no longer had it: closed.
+    const seen = { fullName: REPO, number: 1, headSha: sha("a"), headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "Add login", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev" };
+    await recordGhPoll(w.space, REPO, [seen], t0);
+    const closedAt = new Date(t0.getTime() + 60_000);
+    await recordGhPoll(w.space, REPO, [], closedAt);
+    w.gh.pull(REPO, { number: 1, sha: sha("a"), state: "closed" });
+    w.gh.pull(REPO, { number: 2, sha: sha("b"), state: "closed" });
+    w.clock.now = new Date(t0.getTime() + 120_000);
+    expect(await review()).toMatchObject({ state: "skipped", reason: "stale_head" });
+    expect(await getGhPr(w.space, REPO, 1)).toMatchObject({ closedAt, updatedAt: t0 });
+    // A closed PR never polled gets no row either.
+    expect(await review({ prNumber: 2, headSha: sha("b") })).toMatchObject({ state: "skipped", reason: "stale_head" });
+    expect(await getGhPr(w.space, REPO, 2)).toBeNull();
+    expect(await listOpenGhPrs(w.space, REPO)).toEqual([]);
     expect(w.fakes.runs.started).toHaveLength(0);
   });
 

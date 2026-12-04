@@ -1,5 +1,6 @@
 import type {
   MeResult,
+  PasswordChangeInput,
   SetupInput,
   SetupResult,
   SetupStatus,
@@ -85,6 +86,13 @@ export const runSetup = (body: SetupInput) =>
 export const signIn = (body: SignInInput) =>
   request<MeResult>("/auth/sign-in", { method: "POST", body, space: false });
 /**
+ * The signed-in user's own password. The server checks the current one, then signs every other
+ * device out; this one stays signed in with a fresh cookie. A wrong current password is 403
+ * `forbidden` with `details.reason: "password"`.
+ */
+export const changePassword = (body: PasswordChangeInput) =>
+  request<void>("/account/password", { method: "POST", body, space: false });
+/**
  * Set by a deliberate sign-out, so the guard does not offer to bring the owner back to the screen
  * they signed out from (a sign-in that ran out does). Read once with `wasSignedOutOnPurpose()`.
  */
@@ -131,6 +139,8 @@ function useAuthMutation<A, R>(fn: (a: A) => Promise<R>) {
 
 export const useSignIn = () => useAuthMutation(signIn);
 export const useSignOut = () => useAuthMutation(signOut);
+/** Nothing cached changes with the password: the screen shows the answer and stays. */
+export const useChangePassword = () => useMutation({ mutationFn: changePassword });
 
 export interface CompleteSetupInput {
   setup: SetupInput;

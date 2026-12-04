@@ -1,9 +1,10 @@
-// A lead chat's children over HTTP (orchestration design 11.8): the list, and the owner's stop.
-import { getChild, updateAgent } from "@polvo/db";
+// A lead chat's children over HTTP (orchestration design 11.8): the list, the owner's stop, and
+// deleting a lead chat that has open children.
+import { createChild, getChild, updateAgent } from "@polvo/db";
 import { OrchestrationService } from "@polvo/engine";
 import type { Orchestration } from "@polvo/engine";
 import { fakeScripts } from "@polvo/kernel/testing";
-import { childListSchema, childSchema } from "@polvo/shared";
+import { childListSchema, childSchema, threadSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeDir, startStack, tempDir, throwawayDb } from "./e2e/support/stack.js";
@@ -21,7 +22,7 @@ describe.skipIf(!reachable)("children routes", () => {
   let space: string;
   let orch: Orchestration;
 
-  const call = (method: "GET" | "POST" | "PATCH", url: string, body?: unknown) =>
+  const call = (method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: unknown) =>
     w.call(method, url, { cookie, space, ...(body !== undefined ? { body } : {}) });
 
   beforeAll(async () => {
@@ -101,6 +102,38 @@ describe.skipIf(!reachable)("children routes", () => {
     expect(note!.report).toBe("The owner stopped parser and dropped it. Its work is on its branch.");
     const after = childListSchema.parse((await call("GET", `/api/threads/${ref.threadId}/children`)).json());
     expect(after.items[0]).toMatchObject({ id: child.id, closed: true });
+  });
+
+  it("a lead with an open child cannot be deleted; once its agent is deleted it can, and the child goes", async () => {
+    const a = await call("POST", "/api/agents", { name: "Gone lead", harness: "fake", model: "fake-1" });
+    expect(a.statusCode).toBe(201);
+    const agentId = a.json<{ id: string }>().id;
+    const lead = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, { title: "Lead" })).json());
+    const ref = await w.spaceRef(space);
+    const child = await w.engine.threads.create(ref, agentId, { origin: "child", parentThreadId: lead.id });
+    const row = await createChild(ref, {
+      parentThreadId: lead.id,
+      childThreadId: child.threadId,
+      kind: "scratch",
+      title: "Research",
+      task: "Read the docs.",
+      baseSha: null,
+      grants: { tools: [], credentials: [] },
+      spawnedByRunId: null,
+    });
+    // What the menu offers matches what the route does.
+    expect(threadSchema.parse((await call("GET", `/api/threads/${lead.id}`)).json()).canDelete).toBe(false);
+    const refused = await call("DELETE", `/api/threads/${lead.id}`);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: { details: { reason: "lead_chat" } } });
+
+    expect((await call("DELETE", `/api/agents/${agentId}`)).statusCode).toBe(204);
+    expect(threadSchema.parse((await call("GET", `/api/threads/${lead.id}`)).json())).toMatchObject({ agentDeleted: true, canDelete: true });
+    const dropped = await call("DELETE", `/api/threads/${lead.id}`);
+    expect(dropped.statusCode).toBe(204);
+    expect((await call("GET", `/api/threads/${lead.id}`)).statusCode).toBe(404);
+    expect((await call("GET", `/api/threads/${child.threadId}`)).statusCode).toBe(404);
+    expect(await getChild(ref, row.id)).toBeNull();
   });
 
   it("answers 404 for an unknown chat or child", async () => {

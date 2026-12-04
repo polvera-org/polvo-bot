@@ -3,7 +3,7 @@
 // only be created for the email that `POST /api/setup` has just claimed in the bootstrap
 // singleton, and only while that claim has no owner yet.
 import { AUTH_SCHEMA, authDatabase, isBootstrapClaimOpenFor } from "@polvo/db";
-import { SESSION_DAYS } from "@polvo/shared";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, SESSION_DAYS } from "@polvo/shared";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 
@@ -55,7 +55,8 @@ export function createAuth(
     emailAndPassword: {
       enabled: true,
       autoSignIn: true,
-      minPasswordLength: 8,
+      minPasswordLength: MIN_PASSWORD_LENGTH,
+      maxPasswordLength: MAX_PASSWORD_LENGTH,
       ...(opts.password ? { password: opts.password } : {}),
     },
     advanced: {

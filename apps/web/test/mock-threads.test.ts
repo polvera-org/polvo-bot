@@ -407,6 +407,14 @@ describe("mock threads", () => {
     expect((await list(SPACE.polvera)).some((t) => t.id === other.id)).toBe(false);
   });
 
+  it("a lead chat with open children offers no delete, and the delete answers lead_chat", async () => {
+    start();
+    const lead = (await call<ThreadDto>("GET", `/threads/${CHAT.leadSprint}`, SPACE.polvera)).body;
+    expect(lead.canDelete).toBe(false);
+    const refused = await call("DELETE", `/threads/${lead.id}`, SPACE.polvera);
+    expect(refused).toMatchObject({ status: 409, body: { error: { details: { reason: "lead_chat" } } } });
+  });
+
   it("threads of another space are invisible", async () => {
     start();
     expect((await call("GET", `/threads/${threadOf(AGENT.polZine)}`, SPACE.cobu)).status).toBe(404);

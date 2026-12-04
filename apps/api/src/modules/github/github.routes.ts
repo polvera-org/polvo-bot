@@ -357,6 +357,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
 
   // The body is checked here, not by the schema: a bad token gets the field's words (contract §1.1).
   app.post(`${base}/connection`, { schema: { body: z.unknown(), response: { 200: githubConnectionSchema } } }, async (req) => {
+    await requireSpaceOwner(req, "Only the space's owner can set the GitHub token.");
     const space = spaceOf(req);
     const raw = (req.body as { token?: unknown } | null)?.token;
     const problem = githubTokenProblem(raw);
@@ -378,6 +379,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.delete(`${base}/connection`, { schema: { response: { 200: githubConnectionSchema } } }, async (req) => {
+    await requireSpaceOwner(req, "Only the space's owner can remove the GitHub token.");
     const space = spaceOf(req);
     await deps.credentials.clearSlot(space, PLUGIN, "token");
     await guarded(() => controlOf(deps).forget(space));
@@ -399,6 +401,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.patch(`${base}/repos/:owner/:repo`, { schema: { params: repoParams, body: githubRepoPatch, response: { 200: githubRepoSchema } } }, async (req) => {
+    await requireSpaceOwner(req, "Only the space's owner can change a repository's settings.");
     const space = spaceOf(req);
     const fullName = fullNameOf(req.params);
     const current = await oneRepo(deps, space, fullName);
@@ -444,6 +447,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
   );
 
   app.post(`${base}/repos/:owner/:repo/pause`, { schema: { params: repoParams, body: githubPauseInput, response: { 200: githubRepoSchema } } }, async (req) => {
+    await requireSpaceOwner(req, "Only the space's owner can pause a repository.");
     const space = spaceOf(req);
     const fullName = fullNameOf(req.params);
     await guarded(() => controlOf(deps).setRepoPaused(space, fullName, req.body.paused));
@@ -452,6 +456,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.post(`${base}/pause`, { schema: { body: githubPauseInput, response: { 200: githubOverviewSchema } } }, async (req) => {
+    await requireSpaceOwner(req, "Only the space's owner can pause GitHub.");
     const space = spaceOf(req);
     controlOf(deps);
     await deps.kernel.reconfigure(space.id, PLUGIN, { ...(await pluginConfig(req)), paused: req.body.paused });
@@ -463,6 +468,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     `${base}/repos/:owner/:repo/automation/reset`,
     { schema: { params: repoParams, body: githubAutomationResetInput, response: { 200: githubRepoSchema } } },
     async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can reset a repository's automation.");
       const space = spaceOf(req);
       const fullName = fullNameOf(req.params);
       const rel = relevantOf((await managedByRepo(deps.automations, space)).get(fullName) ?? []);
@@ -477,6 +483,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     `${base}/repos/:owner/:repo/pulls/:number/run`,
     { schema: { params: prParams, body: githubRerunInput.nullish(), response: { 201: z.array(githubRunSchema) } } },
     async (req, reply) => {
+      await requireSpaceOwner(req, "Only the space's owner can run a review again.");
       const space = spaceOf(req);
       const fullName = fullNameOf(req.params);
       // The automation whose run stopped (a queue entry's `retry`) when it is on and watches the
@@ -534,6 +541,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     `${base}/questions/:id/answer`,
     { schema: { params: idParams, body: githubAnswerInput, response: { 200: githubAnswerResult } } },
     async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can answer a question.");
       const out = answered(await guarded(() => controlOf(deps).answerQuestion(spaceOf(req), req.params.id, req.body)));
       await audit(deps, req, "github.question.answer", req.params.id, { choice: req.body.choice ?? null, note: !!req.body.note, posted: out.posted });
       return out;
@@ -545,6 +553,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     `${base}/questions/:id/answer/post`,
     { schema: { params: idParams, response: { 200: githubAnswerResult } } },
     async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can post an answer again.");
       const out = answered(await guarded(() => controlOf(deps).repostAnswer(spaceOf(req), req.params.id)));
       await audit(deps, req, "github.question.answer.post", req.params.id, { posted: out.posted });
       return out;
