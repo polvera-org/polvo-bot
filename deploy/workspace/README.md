@@ -1265,7 +1265,7 @@ polvo restore ~/polvo-backup.tar --force       # onto one in use; a backup of it
 
 The archive is one file, mode 0600, made by `backup.sh --volume`: the database, the
 data volume (GNU tar with numeric owners, ACLs and xattrs, run in a throwaway `pgvector/pgvector`
-container and streamed out, so it works the same on every runtime; `runs/`, `tmp/` and a leftover `db-restore-copy.*/` left out, and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
+container and streamed out, so it works the same on every runtime; `runs/`, `tmp/` and a leftover `db-restore-copy.*/` left out, so are the pull requests' review caches in `untrusted-cache/` (up to gigabytes; a restore has none, and the next review builds its own), and the tool homes under `agent-home/*/`: `.local`, `.cargo/bin`,
 `.cargo/registry`, `.cargo/git`, `go` and `tool-cache`, which are reinstallable), and a manifest
 (`database=sqlite|postgres` among its lines). The harness volume is not in it: the CLIs are
 installed again from the plugin's page.

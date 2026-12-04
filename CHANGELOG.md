@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Server install
+
+- **Backups leave out the pull-request review caches.** `polvo backup` no longer archives
+  `untrusted-cache/` in the data folder: the read-only copies of pull requests that reviews keep
+  between runs, which can reach gigabytes. A restore has none, and the next review builds its own.
+
 ### Fixes
 
 - **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
