@@ -108,6 +108,7 @@ PATCH /api/space/settings private space -
 PATCH /api/spaces/:id private no-space -
 PATCH /api/threads/:id private space -
 PATCH /api/workspaces/:id private space -
+POST /api/account/password private no-space -
 POST /api/agent-editor/draft private space -
 POST /api/agent-editor/revise private space -
 POST /api/agents private space -

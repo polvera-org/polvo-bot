@@ -12,6 +12,9 @@
   `--digest` (a given version, or the newest), the installer now compares the digest read before
   the upgrade with the one in the release's `install.sh` it downloads and checks (checksums and,
   with `gh`, the signature), and installs nothing when they differ, naming both.
+- **Backups leave out the pull-request review caches.** `polvo backup` no longer archives
+  `untrusted-cache/` in the data folder: the read-only copies of pull requests that reviews keep
+  between runs, which can reach gigabytes. A restore has none, and the next review builds its own.
 
 ### Fixes
 

@@ -150,6 +150,8 @@ missing acknowledgement is not an error.
   After that it answers 409. See [docs/onboarding.md](../../docs/onboarding.md).
 - No other sign-up: `/api/auth/sign-up*` answers 403, and a BetterAuth hook refuses any user row
   that is not the current bootstrap claim.
+- BetterAuth's own `/api/auth/change-password` answers 404: a password change goes through
+  `POST /api/account/password`, which limits wrong tries. A new password takes 8 to 128 characters.
 - A setup token (`POLVO_SETUP_TOKEN`) is required unless `POLVO_ISOLATION=none` and the server
   binds a loopback host. If it is required but not set, setup answers 503.
 - Sessions last 30 days. Production cookies use the `__Host-` prefix.
@@ -167,7 +169,7 @@ missing acknowledgement is not an error.
 
 | Domain | Routes |
 | --- | --- |
-| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/capacity` (run slot counts), `GET /api/instance/isolation` (owner only: the boot self-test), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
+| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/capacity` (run slot counts), `GET /api/instance/isolation` (owner only: the boot self-test), `POST /api/account/password` (change the signed-in user's password; signs out other sessions; wrong tries limited per address and per user), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
 | Spaces | `GET/POST /api/spaces`, `PATCH /api/spaces/:id`, `POST /api/spaces/:id/archive`, `DELETE /api/spaces/:id` (hard delete), `GET/PATCH /api/space/settings` |
 | Threads | `GET /api/threads`, `GET/PATCH/DELETE /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read`, `GET /api/threads/:id/children`, `GET/POST /api/threads/:id/proposals` |
 | Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `GET /api/sessions/:id/freshness`, `GET /api/sessions/:id/work/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/sync`, `POST /api/sessions/:id/pr` |
@@ -204,8 +206,12 @@ audit log gets `thread.delete`. Closed child chats under it go with it. A chat i
 chat), `protected` (a plugin keeps it; `details.by` is its id), `child_chat` (it goes with its
 lead's chat), `lead_chat` (stop or merge its children first) or `busy` (a run is active). Once
 the chat's agent is deleted, nothing keeps the chat: its main chat and a chat a plugin kept can
-be deleted too, while `child_chat`, `lead_chat` and `busy` still refuse. A thread's `canDelete`
-says beforehand whether the owner may delete it.
+be deleted too, and so can a lead chat with open children: the delete first stops and drops each
+of them as `POST /api/children/:id/stop` with `discard` does (work committed on its branch, which
+stays; its copy removed), then removes their chats with it. `child_chat` and `busy` still refuse;
+`lead_chat` (or `child_busy` / `unavailable`) only when a child could not be closed. A thread's
+`canDelete` says beforehand whether the owner may delete it: false for a live agent's chat with
+open children.
 
 `GET /api/agent-editor/options` lists each harness with `autonomy` and `autonomyReason` (whether
 "Work without asking" may be on for it, and why not) and `autonomyWarning`: for Codex and

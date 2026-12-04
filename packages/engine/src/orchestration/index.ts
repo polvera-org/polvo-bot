@@ -5,7 +5,7 @@
 // `apps/api/src/compose.ts`; the API finds it with `kernel.services.maybe(OrchestrationService)`.
 import { serviceKey } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
-import { getChild, getChildByThread, listAgentCredentialIds } from "@polvo/db";
+import { getChild, getChildByThread, listAgentCredentialIds, listChildren } from "@polvo/db";
 import { KeyedMutex } from "@polvo/workspaces";
 
 import type { Engine } from "../compose/index.js";
@@ -147,6 +147,16 @@ export function createOrchestration(
     },
     async guide(scope) {
       return (await leadOf(scope)) ? leadGuide({ computer: scope.computer?.box === true }) : null;
+    },
+    // Its lead's agent was deleted, so nobody can stop or merge these children any more: the
+    // owner's delete drops them, as `stop_child` with `discard` does (the work stays on each
+    // child's branch). No note for the lead: its chat is going. A child that cannot be closed
+    // throws (`child_busy`, `unavailable`) and refuses the delete.
+    async orphanChatDeleting(space, threadId, o) {
+      await ctx.leadLocks.run(threadId, async () => {
+        for (const child of await listChildren(space, threadId, { open: true }))
+          orThrow(await stopChild(ctx, space, child, { discard: true, by: o.by }));
+      });
     },
   };
 

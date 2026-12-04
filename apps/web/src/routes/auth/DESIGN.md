@@ -219,8 +219,8 @@ waits for Settings.
 
 ## Built here, for the kit later
 
-- `PasswordField`: `Input` with a show/hide button inside the field (the kit's `Input` has no trailing
-  slot yet).
+- `PasswordField` (`components/`, also on Settings › Your account): `Input` with a show/hide
+  button inside the field (the kit's `Input` has no trailing slot yet).
 - `ChoiceList`: a radio group printed as hairline-ruled rows with a check (the kit has no radio).
   `CheckList`: the same rows over checkboxes, with a rounded-square check. `LookPicker`: a radio
   grid of avatar seeds drawn by the engine. All three keep native inputs underneath, visually
