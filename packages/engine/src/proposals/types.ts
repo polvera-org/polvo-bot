@@ -103,6 +103,16 @@ export const REMOTE_MOVED_NOTE =
   "New commits landed on its branch on GitHub (a fix merged into it). Sync with GitHub so this chat has them, then the next update goes out on top of them.";
 export const BLOCKED_NOTE = "The pull request under it will not land.";
 /**
+ * #224: its first push was refused as not a fast-forward (its branch on GitHub has commits this
+ * chat's branch does not, e.g. a fix a review loop landed there). The same push can never go
+ * through, so the row now names a fresh branch: Retry sends the same commit there.
+ */
+export const DIVERGED_NOTE =
+  "Its branch on GitHub has commits this one does not, so the push was refused. Retry sends the same commit to a new branch instead and opens the pull request from there. Or reject it.";
+/** #224: a refused push whose commit is already in a merged pull request of its branch. */
+export const landedNote = (number: number, remoteBranch: string): string =>
+  `Already landed in #${number}: ${remoteBranch} on GitHub holds this commit, and that pull request is merged. Nothing was pushed.`;
+/**
  * What the chat is told when a proposal the host approved (the folder's "Open pull requests
  * without asking") went out: the pull request's number, else its branch.
  */
