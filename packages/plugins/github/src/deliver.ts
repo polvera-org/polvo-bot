@@ -118,7 +118,7 @@ export async function landing(f: FixScope, pull: GhPull, green: boolean): Promis
     if (pull.head.ref === repo.default_branch || branch.protected)
       return {
         kind: "refuse",
-        message: `polvo adds fixes only to a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch now. Nothing was pushed.`,
+        message: `[auto-fix] adds fixes only to a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch now. Nothing was pushed.`,
       };
     return { kind: "land", defaultBranch: repo.default_branch, anyBranch: mode === "same_repo", opened };
   } catch (err) {

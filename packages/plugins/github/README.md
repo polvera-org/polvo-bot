@@ -48,9 +48,11 @@ Folders, not a setting here
   only where the trigger's `forks` is `review`; the default, `skip`, also holds for a trigger saved
   before the setting existed (the config is parsed with its defaults when it is armed). It skips polvo's own heads: `polvo/fix-*` branches (and the older
   `agent/fix-*`), or a commit
-  written by the bot's account **and** carrying this install's HMAC mark in its `Polvo-Run:`
+  written by the bot's account **and** carrying this install's HMAC mark in its `Auto-Run:`
   trailer (`src/mark.ts`; the key is `POLVO_GITHUB_MARK_KEY`, which the host derives from
-  `CREDENTIALS_MASTER_KEY`). A trailer alone, or the bot's id alone, never skips.
+  `CREDENTIALS_MASTER_KEY`). A trailer alone, or the bot's id alone, never skips. Fix commits
+  made before the trailer was renamed carry `Polvo-Run:`, which is still read; the mark does not
+  cover the trailer's name, so they still count.
 - **Actions:** `github.review` (one COMMENT review from an untrusted, read-only run on the pinned
   head; Claude only; `maxDiffLines` is optional and absent means no size limit, while a head over
   a set limit is skipped as `too_large` with one PR comment per head and the loop waits on the
@@ -74,6 +76,15 @@ Folders, not a setting here
   token sees it: a member whose organisation membership is private reads as `CONTRIBUTOR`. A fork's review counts against `forkReviewsPerDay` (default 3,
   `gh_daily.fork_reviews`), never `reviewsPerDay`. A review's read checkout holds no symbolic
   link (`core.symlinks=false`, `packages/workspaces/src/pinned-checkouts.ts`).
+- **What it writes on GitHub** (`src/markdown.ts`, plus `ci-pause.ts`, `sync.ts`, `questions.ts`)
+  never names the product (#234): reviewing says `[auto-review]`, fixing, base syncs and CI waits
+  say `[auto-fix]`. Headings `### [auto-review]`, `### [auto-fix]`, `### [auto-fix] stopped`,
+  `### [auto-fix] waiting for CI`; the fix PR's title and commit subject
+  `[auto-fix] findings in #<pr>`; the trailer `Auto-Run: <ledger id> <mark>` on fix and base-merge
+  commits; an in-app answer's reply `Answer from the owner: …`. Only the hidden markers
+  (`<!-- polvo:… -->`, matched by `POLVO_MARKER_RE` and the other `*_MARKER_RE`) and branch names
+  keep it, so comments posted under the old headings are still found. Every test world in
+  `test/support.ts` checks this when it closes (`productNamed`).
 - **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.
 - **Bundle:** three automations ("Review new PRs", "Review and fix PRs" and "Review and fix
   issues"), with `{ "$param": … }` slots filled from `githubAutomationParams`. They run Vero

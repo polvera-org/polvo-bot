@@ -122,7 +122,7 @@ describe.skipIf(!available)("github.sync", () => {
       checkout: { sha: HEAD, mode: "edit", branch: syncCheckoutBranch(1, HEAD), baseRef: "main", merge: { sha: BASE } },
     });
     expect(started.prompt).toContain("conflict markers");
-    expect(w.workspaces.commits.at(-1)!.message).toMatch(/^Merge the base into #1\n\nPolvo-Run: /);
+    expect(w.workspaces.commits.at(-1)!.message).toMatch(/^Merge the base into #1\n\nAuto-Run: /);
     // The checks ran on the head (baseline) and on the merge.
     expect(new Set(w.sandbox.calls.map((x) => x.rev))).toContain(HEAD);
     expect(w.workspaces.published).toEqual([

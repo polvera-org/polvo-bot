@@ -204,7 +204,7 @@ describe.skipIf(!available)("github.fix", () => {
     const opened = w.gh.openedPulls(REPO);
     expect(opened).toHaveLength(1);
     const body = opened[0]!.body as { title: string; head: string; base: string; body: string; draft?: boolean };
-    expect(body).toMatchObject({ title: "polvo: fix findings in #1", head: BRANCH, base: "feature-1" });
+    expect(body).toMatchObject({ title: "[auto-fix] findings in #1", head: BRANCH, base: "feature-1" });
     expect(body.draft).toBeUndefined();
     expect(body.body).toContain(`@${ZWSP}maintainer`);
     expect(body.body).toContain(`\\#${ZWSP}12`);
@@ -231,7 +231,7 @@ describe.skipIf(!available)("github.fix", () => {
     expect(row).toMatchObject({ attempts: 1, delivered: "stacked" });
     // A reply on the reviewed PR links the fix PR; the checkout is gone; counters and audit.
     const comments = w.gh.state.repos[REPO]!.comments[1]!;
-    expect(comments.at(-1)!.body).toContain("polvo opened #2 with fixes");
+    expect(comments.at(-1)!.body).toContain("[auto-fix] opened #2 with fixes");
     expect(w.workspaces.discarded).toEqual([expect.objectContaining({ pluginId: "github", sessionId: row.sessionId })]);
     const daily = await getGhDaily(w.space, REPO, dayOf(w.clock.now, "UTC"));
     expect(daily.fixes).toBe(1);
@@ -406,7 +406,7 @@ describe.skipIf(!available)("github.fix", () => {
     // bot's account, with this install's mark on the reviewed head.
     const own = w.gh.state.repos[REPO]!.commits.find((x) => x.sha === fixPr.head.sha)!;
     expect(own).toMatchObject({ authorId: BOT.id, parents: [sha("a")] });
-    expect(own.message).toMatch(/^Polvo-Run: \S+ [0-9a-f]{64}$/m);
+    expect(own.message).toMatch(/^Auto-Run: \S+ [0-9a-f]{64}$/m);
     w.gh.pull(REPO, { number: 1, sha: fixPr.head.sha });
     const fired: string[] = [];
     const tctx = {
