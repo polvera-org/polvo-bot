@@ -18,12 +18,6 @@
 
 ### Fixes
 
-- **The Review page no longer asks for a pull request a child already opened.** An independent
-  child that opens its pull request itself (with `gh` on the agent's computer) now moves to
-  `pr_open` with its link as soon as the work watcher sees it, so "Ask for its pull request" goes
-  away and the lead is told. Once that pull request is merged the child closes by itself (its
-  branch stays); closed without merging, it stays open for its lead. Entries left from before go at
-  the next start.
 - **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
   run only for the space's owner, like dismissing a review item. Any other member is refused with
   "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
@@ -42,6 +36,12 @@
   space's owner can run a review again.") and nothing changes; before, a member could do each of
   these.
 - **The `needs-human` label comes off when the review loop says "Ready to merge".** Before, a pull request the loop had stopped on, escalated or asked about kept the `needs-human` label after a later commit was fixed and reported ready. Only `needs-human` comes off: a custom label set on the escalate node stays. A failed removal is logged and does not change the result.
+- **The Review page no longer asks for a pull request a child already opened.** An independent
+  child that opens its pull request itself (with `gh` on the agent's computer) now moves to
+  `pr_open` with its link as soon as the work watcher sees it, so "Ask for its pull request" goes
+  away and the lead is told. Once that pull request is merged the child closes by itself (its
+  branch stays); closed without merging, it stays open for its lead. Entries left from before go at
+  the next start.
 
 ## 0.2.2 (2026-12-03)
 
