@@ -16,6 +16,17 @@
   `untrusted-cache/` in the data folder: the read-only copies of pull requests that reviews keep
   between runs, which can reach gigabytes. A restore has none, and the next review builds its own.
 
+### Review loop
+
+- **What the review loop writes on GitHub no longer names Polvo.** Reviews are headed
+  `### [auto-review]` and fixes `### [auto-fix]`; a stop reads `### [auto-fix] stopped`, a wait
+  for CI `### [auto-fix] waiting for CI`. The fix pull request's title and commit subject are
+  `[auto-fix] findings in #<pr>`, the commit trailer is `Auto-Run:`, footers say "an automated
+  reviewer" or "an automated fixer", a recommended option says "recommended", and an answer given
+  on the Review page is posted as "Answer from the owner: …". Comments and fix commits made
+  before this are still recognised: the hidden markers did not change, and the old `Polvo-Run:`
+  trailer is still read. Fix branches keep their `polvo/fix-…` names.
+
 ### Fixes
 
 - **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
