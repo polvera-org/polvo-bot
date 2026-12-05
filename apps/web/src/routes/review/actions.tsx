@@ -16,6 +16,7 @@ import {
   approvalAnsweredOf,
   errorMessage,
   useDecideApproval,
+  useDecideProposal,
   useDecideReview,
   useInvalidateSpace,
   useMergeChild,
@@ -31,7 +32,7 @@ import {
   useReviewGithubPullAgain,
 } from "../../api/github";
 import { UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
-import { mergeOutcomeWords, refusalWords } from "../../lib/children";
+import { mergeOutcomeWords, proposalOutcomeWords, refusalWords } from "../../lib/children";
 import { ProposalCard } from "../chat/ProposalStack";
 
 /*
@@ -78,10 +79,54 @@ export function ProposalEntry({
   onDecided?: () => void;
   fallback: ReactNode;
 }) {
-  const proposal = useProposal(entry.sourceId).data;
+  const read = useProposal(entry.sourceId);
+  const proposal = read.data;
   const lower = useProposal(proposal?.parentId ?? null).data;
-  if (!proposal) return <>{fallback}</>;
+  if (!proposal)
+    return (
+      <>
+        {fallback}
+        {/* The card could not be read: the entry still has its way out (#224). */}
+        {read.isError && entry.actions.includes("reject") ? (
+          <RejectUnread entry={entry} onDecided={onDecided} />
+        ) : null}
+      </>
+    );
   return <ProposalCard proposal={proposal} lower={lower ?? null} inQueue onDecided={onDecided} />;
+}
+
+/** Reject, for a proposal whose card could not be read (`POST /api/proposals/:id/decision`). */
+function RejectUnread({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
+  const decide = useDecideProposal();
+  const invalidate = useInvalidateSpace();
+  const { toast } = useToast();
+  return (
+    <div className="review-item__actions">
+      <Button
+        variant="danger"
+        loading={decide.isPending}
+        onClick={() =>
+          decide.mutate(
+            { id: entry.sourceId, decision: "reject" },
+            {
+              onSuccess: (res) => {
+                toast(proposalOutcomeWords(res.outcome));
+                onDecided?.();
+              },
+              onError: (err) =>
+                toast({
+                  title: errorMessage(err, "Couldn't reject it. Try again."),
+                  variant: "danger",
+                }),
+              onSettled: () => invalidate("review"),
+            },
+          )
+        }
+      >
+        Reject
+      </Button>
+    </div>
+  );
 }
 
 /** Allow / Not now, as the approval card in a chat (`POST /api/approvals/:id/decision`). */

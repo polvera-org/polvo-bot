@@ -347,6 +347,25 @@ describe("proposals on the review page", () => {
     expect(screen.getByTestId("review-count")).toHaveTextContent(`${list.length} wait on you`);
   });
 
+  it("one whose card cannot be read can still be rejected from its entry (#224)", async () => {
+    const u = user();
+    const app = renderApp("/review", polvera);
+    const through = app.server.fetch;
+    app.server.fetch = (url, init) =>
+      String(url).endsWith(`/proposals/${PROPOSAL.checks}`) && (init?.method ?? "GET") === "GET"
+        ? Promise.resolve(new Response(JSON.stringify({ error: "boom" }), { status: 500 }))
+        : through(url, init);
+    await screen.findAllByTestId("review-entry");
+    const failed = entryOf("Pull request: Book build: link check")!;
+    // The entry's facts stand in for the card, with the way out it offers.
+    expect(failed).toHaveTextContent("polvo/book-build-checks-2 → main");
+    await u.click(await within(failed).findByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(entryOf("Pull request: Book build: link check")).toBeUndefined());
+    expect(
+      await within(screen.getByRole("status", { name: "Notifications" })).findByText(/Rejected/),
+    ).toBeInTheDocument();
+  });
+
   it("one by one: a decision on a proposal moves on to the next", async () => {
     const u = user();
     const { router } = renderApp(`/review?focus=proposal:${PROPOSAL.citations}`, polvera);
