@@ -14,8 +14,9 @@ import {
 } from "@polvo/db";
 
 import { checkoutRefOf } from "../sessions/workdir.js";
+import { LINK_FROM, linkChildPull } from "./merge.js";
 import { RESTART_BEFORE_TASK, RESTART_REPORT, RESTART_REPORT_SCRATCH } from "./prompts.js";
-import { BUSY, isScratch } from "./service.js";
+import { BUSY, isClosed, isScratch } from "./service.js";
 import type { Ctx } from "./service.js";
 
 export interface OrchestrationRecovery {
@@ -72,8 +73,24 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
   return { failed, orphans };
 }
 
-/** Every lead gets what is waiting for it (reports, a report message left in its queue). */
+/**
+ * Independent children that opened their pull request themselves get it linked (and closed when
+ * it is merged: the watcher never reads a merged row again), then every lead gets what is waiting
+ * for it (reports, a report message left in its queue).
+ */
 export async function spaceOpened(ctx: Ctx, space: SpaceRef): Promise<void> {
+  for (const child of await listChildrenInStates(space, [...LINK_FROM, "pr_open"])) {
+    if (isClosed(child) || child.kind !== "independent") continue;
+    await (async () => {
+      const segment = await getCurrentSegment(space, child.childThreadId);
+      if (segment) await linkChildPull(ctx, space, segment.id);
+    })().catch((err: unknown) =>
+      ctx.log.error(
+        { childId: child.id, err },
+        "could not link a child's pull request at start-up",
+      ),
+    );
+  }
   const leads = await listLeadThreadIds(space);
   for (const leadThreadId of leads) {
     await ctx.reports

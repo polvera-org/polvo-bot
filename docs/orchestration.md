@@ -176,11 +176,23 @@ from Slack. For a direct message's own chat it is posted top-level in the direct
 | `stopped` | The lead or the owner stopped it | only with `discard` |
 | `conflicts` | A merge or a sync found conflicts | no |
 | `in_review` | Waits for the owner: a review item (stacked), or the pull request approval (independent) | no |
-| `pr_open` | Independent: its pull request is open | when the owner ticks the item off |
+| `pr_open` | Independent: its pull request is open, or was closed without being merged | when the owner ticks the item off, or by itself once a pull request it opened itself is merged |
 | `merged` | Its work is in the lead's branch | yes |
 | `rejected` | The owner rejected the merge | yes |
 
 A child is `done` rather than `reported` when its copy holds no change at the moment it reports (research, a review, an answer): there is nothing to merge, so `merge_child` and the owner's merge refuse with `nothing_to_merge`, and closing it (`stop_child` with `discard: true`, or Close in the app) is all that is left. A child that reported before this rule may still read `reported` with no changes: the app shows it as finished, and `children` notes that it changed nothing.
+
+**An independent child that opens its own pull request** (`gh pr create` on the agent's
+computer) is moved by the work watcher, not by an approval. When the watcher records a pull request
+for the child chat's folder (the GitHub plugin's bot opened it, and its head is in the chat's
+history, see [github.md](github.md#the-agents-computer-real-git-and-gh)), the child gets its link
+and goes from `reported`, `stopped` or `failed` to `pr_open`; a child that is running, waiting or
+in review gets the link only. Merged, the child closes by itself (state `pr_open`, its branch
+kept). Closed without merging, it stays open in `pr_open` for its lead. The lead hears of the link
+and of the close once. No review item is made: nobody was asked, so there is nothing to tick off,
+and the Review page stops asking for its pull request. The same check runs at start-up for every
+open independent child. A child that works without asking and opened no pull request still waits
+for one on the Review page.
 
 A closed child never runs again. A `done` child is not closed. Its branch is kept, except after a merge. Writing to a child
 directly (as the owner) wakes it again like any chat; it then reports again.
