@@ -16,6 +16,14 @@
   `untrusted-cache/` in the data folder: the read-only copies of pull requests that reviews keep
   between runs, which can reach gigabytes. A restore has none, and the next review builds its own.
 
+### Voice calls
+
+- **A call from a chat knows that chat.** The agent you call from a chat now starts with the chat's
+  summary, when it has one, and its newest messages, the last one set apart, read once when the
+  call starts (about 6,000 characters at most, masked like its memory). It uses them when you refer
+  to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
+  text goes to OpenRouter with each turn of the call, after redaction.
+
 ### Fixes
 
 - **A fix that landed is reported as landed even when its push errored afterwards.** When the
