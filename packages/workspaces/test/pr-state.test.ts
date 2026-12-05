@@ -229,6 +229,29 @@ describe("landedPr (#224)", () => {
     expect(await none.ws.landedPr(ask)).toEqual({ ok: true, value: null });
   });
 
+  test("with bases: a merged pull request into another branch (a lower one of a stack) does not count", async () => {
+    const lower = merged({ number: 190, html_url: "https://github.com/acme/app/pull/190", base: { ref: "polvo/lower" } });
+    const into = merged({ head: { ref: "agent/x", sha: TIP } });
+    const { ws, calls } = stub({
+      [list]: { status: 200, body: [{ ...lower, head: { ref: "agent/x", sha: TIP } }, into] },
+    });
+    // The one into the base counts; the one into polvo/lower is passed over, nothing compared.
+    expect(await ws.landedPr({ ...ask, bases: ["main"] })).toEqual({
+      ok: true,
+      value: { number: 189, url: "https://github.com/acme/app/pull/189" },
+    });
+    expect(calls).toHaveLength(1);
+    // Only merged into another branch: not landed.
+    const only = stub({ [list]: { status: 200, body: [{ ...lower, head: { ref: "agent/x", sha: TIP } }] } });
+    expect(await only.ws.landedPr({ ...ask, bases: ["main", "polvo/base"] })).toEqual({ ok: true, value: null });
+    // A base GitHub did not name does not count either.
+    const unnamed = stub({ [list]: { status: 200, body: [merged({ base: null, head: { ref: "agent/x", sha: TIP } })] } });
+    expect(await unnamed.ws.landedPr({ ...ask, bases: ["main"] })).toEqual({ ok: true, value: null });
+    // Without bases, any merged pull request of the branch counts, as before.
+    expect(await only.ws.landedPr(ask)).toMatchObject({ ok: true, value: { number: 190 } });
+    await expect(ws.landedPr({ ...ask, bases: ["-x"] })).rejects.toBeTruthy();
+  });
+
   test("a failure is an answer, never a throw; no token or no GitHub asks nothing", async () => {
     const { ws, calls } = stub({ [list]: { status: 401, body: {} } });
     expect(await ws.landedPr(ask)).toMatchObject({ ok: false, reason: "auth" });

@@ -144,6 +144,9 @@ export async function publish(
   // Read again when a push is refused as not a fast-forward (#224).
   let ref: CheckoutRef | null = null;
   let workspace: Workspace | null = null;
+  // Where a pull request of its branch must have merged for its work to count as landed: this
+  // proposal's base and the folder's base (a lower one's branch may never reach the folder's).
+  let landedBases: string[] = [];
   try {
     const pin = await c.ops.pinOf(space, row);
     if (!pin.ref || !pin.session)
@@ -166,6 +169,9 @@ export async function publish(
           : "the pull request under it is not open",
       );
     const base = baseOfRow(row, parent);
+    landedBases = [base.baseBranch];
+    if (workspace.baseBranch && workspace.baseBranch !== base.baseBranch)
+      landedBases.push(workspace.baseBranch);
     // The numbers as the pull request will show them: measured again from its base as it is now
     // (the lower one's commits sent since are no longer this one's). The CI guard runs again too.
     const m = await measure(c, space, pin.ref, base, row.tipSha);
@@ -342,9 +348,9 @@ export async function publish(
           );
         return;
       }
-      const landed = await landedIn(c, space, workspace, remoteBranch, row.tipSha);
+      const landed = await landedIn(c, space, workspace, remoteBranch, row.tipSha, landedBases);
       if (landed) {
-        await settleLanded(c, space, row, { landed, remoteBranch, by, sessionId, threadForInfo });
+        await settleLanded(c, space, row, { landed, remoteBranch, by, sessionId });
         return;
       }
       fresh = await freshBranch(c, row, remoteBranch, ref);
@@ -392,9 +398,9 @@ export async function publish(
 }
 
 /**
- * The merged pull request of `remoteBranch` that holds `sha` already (#224), read with the
- * folder's push credential. Null when there is none or it cannot be read (no token, not GitHub,
- * GitHub did not answer): the refusal then stands as it is.
+ * The merged pull request of `remoteBranch` into one of `bases` that holds `sha` already (#224),
+ * read with the folder's push credential. Null when there is none or it cannot be read (no token,
+ * not GitHub, GitHub did not answer, no base known): the refusal then stands as it is.
  */
 async function landedIn(
   c: ProposalCtx,
@@ -402,11 +408,12 @@ async function landedIn(
   workspace: Workspace | null,
   remoteBranch: string,
   sha: string,
+  bases: string[],
 ): Promise<LandedPr | null> {
   const remoteUrl = workspace?.remoteUrl;
-  if (!workspace || !remoteUrl) return null;
+  if (!workspace || !remoteUrl || bases.length === 0) return null;
   const ask = (token: string | null) =>
-    c.workspaces.landedPr({ remoteUrl, branch: remoteBranch, sha, token });
+    c.workspaces.landedPr({ remoteUrl, branch: remoteBranch, sha, bases, token });
   try {
     const r = workspace.pushCredentialId
       ? await c.d.credentials.withGitAuth(space, workspace.pushCredentialId, (auth) =>
@@ -463,7 +470,6 @@ async function settleLanded(
     remoteBranch: string;
     by: AuditActor;
     sessionId: string | null;
-    threadForInfo: string | null;
   },
 ): Promise<void> {
   const note = landedNote(o.landed.number, o.remoteBranch);
@@ -483,14 +489,8 @@ async function settleLanded(
     }).catch((err: unknown) => {
       c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
     });
-  await c.session.tellPublished(space, {
-    sessionId: o.sessionId ?? "",
-    threadId: o.threadForInfo,
-    kind: "pr",
-    ok: true,
-    prUrl: o.landed.url,
-    error: null,
-  });
+  // No `tellPublished`: its listeners read `ok` as "a pull request was just opened" (an independent
+  // child would go `pr_open` and wait on the owner). This one is merged, as `settle` leaves it.
 }
 
 /**

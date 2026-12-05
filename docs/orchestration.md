@@ -494,8 +494,8 @@ of it.
 | `approved` | The owner said yes. A stacked one waits here until the proposal under it is open |
 | `publishing` | Being pushed and opened |
 | `open` | The pull request exists. New commits on the branch show as unpushed and need an approval to send |
-| `merged`, `closed` | GitHub says so (the watcher reads it) |
-| `failed` | The push or the open failed; the owner may retry |
+| `merged`, `closed` | GitHub says so (the watcher reads it). Also `merged` at once, without the watcher, when a first push is refused as not a fast-forward and its commit is already in a pull request of that branch merged into its base: the note says "Already landed in #N", and nothing waits on the owner |
+| `failed` | The push or the open failed; the owner may retry. A first push refused as not a fast-forward names a fresh `polvo/*` branch, and Retry pushes the same commit there; nothing is forced |
 | `rejected`, `withdrawn` | The owner said no; the proposer took it back (only before it is approved) |
 | `blocked` | Stacked, and the pull request under it was closed or withdrawn without merging |
 

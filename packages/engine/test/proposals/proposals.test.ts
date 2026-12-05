@@ -22,6 +22,7 @@ import type { OpenPrInput } from "@polvo/workspaces";
 import {
   BASE_MOVED_NOTE,
   DIVERGED_NOTE,
+  REMOTE_MOVED_NOTE,
   STALE_NOTE,
   UNSAVED_NOTE,
   cleanBody,
@@ -797,16 +798,17 @@ describe.skipIf(!reachable)("pull request proposals", () => {
   it("a refused push whose commit already landed in a merged pull request says so instead of failing (#224)", async () => {
     const ws = t.engine.internals.deps.workspaces;
     const real = ws.landedPr.bind(ws);
-    const asked: { branch: string; sha: string }[] = [];
+    const asked: { branch: string; sha: string; bases: readonly string[] | undefined }[] = [];
     ws.landedPr = (i) => {
-      asked.push({ branch: i.branch, sha: i.sha });
+      asked.push({ branch: i.branch, sha: i.sha, bases: i.bases });
       return Promise.resolve({ ok: true, value: { number: 189, url: "https://github.com/acme/repo/pull/189" } });
     };
     try {
       const { remote, threadId, made, theirs } = await movedOn("Landed");
       await approve(made.id);
       await p().idle();
-      expect(asked).toEqual([{ branch: made.branch, sha: made.tipSha }]);
+      // Only a pull request merged into its base counts (not one into a lower branch of a stack).
+      expect(asked).toEqual([{ branch: made.branch, sha: made.tipSha, bases: [made.baseBranch] }]);
       const landed = (await p().get(t.space, made.id))!;
       expect(landed).toMatchObject({
         state: "merged",
@@ -827,6 +829,53 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     } finally {
       ws.landedPr = real;
     }
+  });
+
+  it("an update refused as not a fast-forward after the check stays open and says to sync first (#224)", async () => {
+    const remote = await withRemote();
+    const { threadId } = await rootChat();
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Raced", body: "", by: owner() });
+    await approve(made.id);
+    await p().idle();
+    const pushed = (await p().get(t.space, made.id))!;
+    expect(pushed).toMatchObject({ state: "open", remoteBranch: "polvo/raced", error: null });
+    const next = await commit(threadId, "raced.md", "raced\n");
+    expect(await p().propose(t.space, { sourceThreadId: threadId, by: owner() })).toMatchObject({
+      id: made.id,
+      state: "open",
+      unpushed: true,
+      tipSha: next,
+    });
+
+    // A fix lands on the branch on GitHub after the check that it had not moved, just before the
+    // push: the push itself is refused.
+    const ws = t.engine.internals.deps.workspaces;
+    const real = ws.push.bind(ws);
+    let theirs = "";
+    ws.push = (...args) => {
+      theirs = gitIn(remote, "-c", "user.name=Loop", "-c", "user.email=loop@example.com", "commit-tree", `${pushed.tipSha}^{tree}`, "-p", pushed.tipSha, "-m", "fix: review");
+      gitIn(remote, "update-ref", "refs/heads/polvo/raced", theirs);
+      return real(...args);
+    };
+    try {
+      await approve(made.id);
+      await p().idle();
+    } finally {
+      ws.push = real;
+    }
+    expect(theirs).not.toBe("");
+    const row = (await p().get(t.space, made.id))!;
+    expect(row).toMatchObject({ state: "open", note: REMOTE_MOVED_NOTE, error: null, unpushed: true, remoteBranch: "polvo/raced" });
+    expect((await getProposal(t.space, made.id))!.pushedSha).toBe(pushed.tipSha);
+    // Nothing was forced: the remote branch keeps the fix.
+    expect(gitIn(remote, "rev-parse", "refs/heads/polvo/raced")).toBe(theirs);
+    const s = await ensureCurrentSegment(t.space, threadId);
+    const said = (await listSessionMessages(t.space, s.id)).map((m) => m.text);
+    expect(said).toContain(`Nothing was pushed: ${REMOTE_MOVED_NOTE}`);
+    expect(said.some((x) => x.startsWith("The push did not go through"))).toBe(false);
+    expect(await listAudit(t.space, { target: made.id, action: "proposal.remote_moved" })).toHaveLength(1);
+    const publishes = await listAudit(t.space, { target: made.id, action: "proposal.publish" });
+    expect(publishes.some((a) => (a.detail as { ok?: boolean }).ok === false)).toBe(false);
   });
 
   it("a failed proposal whose agent was deleted can still be dismissed from the queue (#224)", async () => {

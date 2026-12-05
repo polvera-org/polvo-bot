@@ -696,6 +696,14 @@ Polvo pushes a proposal's branch with the folder's push credential. If GitHub re
 because of the `workflow` scope, the failed proposal says to Fetch and sync the chat and retry; see
 the token notes in [section 2](#2-connect-a-bot-account).
 
+If GitHub refuses a first push as not a fast-forward (the branch there has commits the chat does
+not, say a review fix landed on it), Polvo asks GitHub whether the commit is already in a merged
+pull request of that branch, merged into the proposal's base or the folder's base. If it is, the
+proposal ends `merged` with the note "Already landed in #N", and nothing waits on you. If not, it
+fails and names a fresh `polvo/*` branch: Retry pushes the same commit there and opens the pull
+request from it. An update of an open pull request refused the same way stays open and says to
+Fetch and sync first. Polvo never forces a push.
+
 Not yet tried against real GitHub end to end: the tests run against a stand-in.
 
 ## The safety rules in plain words
