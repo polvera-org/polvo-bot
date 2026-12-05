@@ -37,7 +37,7 @@ export const CI_UNREADABLE = `The GitHub token cannot read this commit's workflo
  * The same line when nothing proves which permission is missing: a 403 without that header (SSO,
  * an IP allow list), a 401, a 404 (the token may not reach the repository at all).
  */
-export const CI_UNREAD = `polvo could not read this commit's workflow runs. Check the bot token's access to this repository and its ${PERMISSION_NAMES.actions} permission. polvo reads again in ${CI_UNREADABLE_RETRY_MS / 60_000} minutes.`;
+export const CI_UNREAD = `[auto-fix] could not read this commit's workflow runs. Check the bot token's access to this repository and its ${PERMISSION_NAMES.actions} permission. It reads again in ${CI_UNREADABLE_RETRY_MS / 60_000} minutes.`;
 
 /**
  * Whether GitHub itself said the workflow runs need Actions (`CiUnread.needs`), in what a read

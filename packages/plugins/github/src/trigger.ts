@@ -1,7 +1,7 @@
 // `github.pull_request` (contract §2.1): polls a repo's open PRs through the kernel poller
 // (`ctx.jobs`, G4), with the stored ETag, and fires once per head commit per automation
 // (`<repo>#<n>@<sha>`, `overlap: "allow"`, G9). Polvo's own heads are skipped by the fix-branch
-// name, or by the bot's user id AND this install's mark on the `Polvo-Run:` trailer (`mark.ts`),
+// name, or by the bot's user id AND this install's mark on the `Auto-Run:` trailer (`mark.ts`),
 // except a fix commit that landed on the PR's own branch: it fires once, for its verifying review.
 // Every tick (after a sleep too) at most `catchUp` PRs fire, newest head first; the rest fire on
 // later ticks. With `answered` in its events (github-autofix design §2.4), a PR with open questions

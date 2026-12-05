@@ -494,7 +494,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
       const said2 = stoppedComments();
       expect({ name, comments: said2.length }).toEqual({ name, comments: 1 });
       expect(said2[0]!.body).toContain(words);
-      expect(said2[0]!.body).toContain("Nothing was pushed. Re-run from Polvo or push a fix.");
+      expect(said2[0]!.body).toContain("Nothing was pushed. Re-run it, or push a fix.");
       expect((out as { summary: string }).summary).toContain("Nothing was pushed.");
     }
   });
@@ -506,7 +506,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
     expect(out).toMatchObject({ port: "fixed", output: { state: "fixed", fixPrUrl: null } });
     expect(landed()).toHaveLength(1);
-    expect((out as { summary: string }).summary).toContain("only in Polvo's sandbox");
+    expect((out as { summary: string }).summary).toContain("only in the fixer's sandbox");
     const row = (await ledger(fixId(out)))!;
     expect(JSON.stringify(row.checks)).toContain('"verdict":"env"');
   });
@@ -590,7 +590,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(row).toMatchObject({ delivered: "landed", attempts: 1, fixPrUrl: null, state: "fixed" });
     expect((out as { summary: string }).summary).toBe(`Added fix commit ${prHead().slice(0, 12)} to ${OWN}. Its checks passed.`);
     const comment = w.gh.state.repos[REPO]!.comments[1]!.at(-1)!.body;
-    expect(comment).toContain(`polvo added \`${prHead().slice(0, 12)}\` to \`${OWN}\``);
+    expect(comment).toContain(`[auto-fix] added \`${prHead().slice(0, 12)}\` to \`${OWN}\``);
     expect(comment).toContain("**Decisions**\n- Off by one: Chose \\< over \\<= because the loop is 0\\-based\\.");
     expect(comment).toContain(`<!-- polvo:fix run=${fixId(out)} -->`);
     expect(w.fakes.audit.rows.map((x) => x.action)).toContain("github.fix.land");
@@ -697,7 +697,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(await fixAll(ctx({ reviewId: r.id, fixPrsPerPr: 1, landFixes: "never" }))).toMatchObject({ output: { reason: "rounds_used" } });
     const said = w.gh.state.repos[REPO]!.comments[1]!.filter((c) => c.body.includes("### Fix rounds used"));
     expect(said).toHaveLength(1);
-    expect(said[0]!.body).toContain("polvo made its 1 fix round on this pull request and stops here. 1 finding is left for a person:");
+    expect(said[0]!.body).toContain("[auto-fix] made its 1 fix round on this pull request and stops here. 1 finding is left for a person:");
     expect(said[0]!.body).toMatch(/<!-- polvo:rounds run=[0-9a-f-]{36} -->/);
     // The small preset keeps its words.
     expect(await fixAll(ctx({ reviewId: r.id, fixPrsPerPr: 1, findings: "minor" }))).toMatchObject({ output: { reason: "pr_cap" } });
@@ -729,9 +729,9 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(landed()).toEqual([expect.objectContaining({ mode: "land", base: "feature-1", expectHeadSha: sha("a"), anyBranch: true })]);
     expect(w.gh.state.refUpdates.filter((u) => u.forced)).toEqual([]);
     expect((out as { summary: string }).summary).toContain("GitHub CI on the pull request checks it.");
-    const said = comments().find((k) => k.body.includes("### polvo fix"))!;
+    const said = comments().find((k) => k.body.includes("### [auto-fix]"))!;
     expect(said.body).toContain("for GitHub CI to check");
-    expect(said.body).toContain("polvo ran no checks of its own: GitHub CI on the pull request decides.");
+    expect(said.body).toContain("[auto-fix] ran no checks of its own: GitHub CI on the pull request decides.");
     // Defect 5: a person's branch polvo landed on is not "a branch it opened".
     expect(said.body).not.toContain("a branch it opened");
     expect(await ledger(fixId(out))).toMatchObject({ delivered: "landed", attempts: 1 });
@@ -757,7 +757,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     checks();
     expect(await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo", checksMode: "sandbox" }))).toMatchObject({ output: { state: "fixed" } });
     expect(w.sandbox.calls.length).toBeGreaterThan(0);
-    const said = comments().find((k) => k.body.includes("### polvo fix"))!;
+    const said = comments().find((k) => k.body.includes("### [auto-fix]"))!;
     expect(said.body).toContain("after its checks passed");
   });
 
@@ -765,7 +765,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     const r = await setup();
     checks();
     await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
-    expect(comments().find((k) => k.body.includes("### polvo fix"))!.body).toContain(", a branch it opened,");
+    expect(comments().find((k) => k.body.includes("### [auto-fix]"))!.body).toContain(", a branch it opened,");
   });
 
   // ── a stop is never silent (soak1 re-run defect 3) ───────────────────────────────────────
@@ -777,7 +777,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(out).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
     const said = comments().filter((k) => /<!-- polvo:stopped run=/.test(k.body));
     expect(said).toHaveLength(1);
-    expect(said[0]!.body).toContain("polvo stopped working on this pull request: the fix could not be added to this pull request.");
+    expect(said[0]!.body).toContain("[auto-fix] stopped: the fix could not be added to this pull request.");
     expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
     expect((await ledger(fixId(out)))!.needsHuman).toBeGreaterThanOrEqual(1);
   });

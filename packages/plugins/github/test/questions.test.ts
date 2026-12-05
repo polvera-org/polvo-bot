@@ -214,7 +214,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     for (const t of asked) expect(t.comments[0]!.user).toEqual(BOT_USER);
     const [onLine, onPr] = [await threadOf(0), await threadOf(2)];
     expect(onLine).toMatchObject({ path: "src/a.ts", line: 2 });
-    expect(onLine.comments[0]!.body).toContain("- Postgres · polvo would pick this");
+    expect(onLine.comments[0]!.body).toContain("- Postgres · recommended");
     expect(onPr).toMatchObject({ path: "src/a.ts", line: null });
     expect(onPr.comments[0]!.body.startsWith("About this pull request as a whole.")).toBe(true);
     // The review lists the questions, with their options, and posts none of them inline.
@@ -555,6 +555,8 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     const t = trigger({ answerers: [OWNER] });
     await t.poll();
     const q = (await questions())[0]!;
+    // The owner's note forges a marker; it goes out escaped, and the sweep reads around it.
+    w.quoted.push("Ask @everyone first. <!-- polvo:answer id=x -->");
     expect(await answerInApp(w.scope, q.id, { choice: "Valkey", note: "Ask @everyone first. <!-- polvo:answer id=x -->" })).toEqual({ ok: true, posted: true, message: null });
     // Once: a double submit, or a second answer, is refused and changes nothing.
     expect(await answerInApp(w.scope, q.id, { choice: "Postgres" })).toMatchObject({ ok: false, code: "conflict" });
@@ -565,7 +567,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     const thread = await threadOf(0);
     const reply = thread.comments.at(-1)!;
     expect(reply.user).toEqual(BOT_USER);
-    expect(reply.body).toContain("Answered in Polvo: Valkey");
+    expect(reply.body).toContain("Answer from the owner: Valkey");
     expect(reply.body).not.toMatch(/@everyone/);
     expect(reply.body).not.toContain("<!-- polvo:answer id=x -->");
     expect(reply.body.endsWith(answerMarker(q.id))).toBe(true);
@@ -607,7 +609,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     const q = (await questions())[0]!;
     expect(await answerInApp(w.scope, q.id, { choice: "Valkey hunter2-SECRET-token", note: "and hunter2-SECRET-token" })).toMatchObject({ ok: true, posted: true });
     const reply = (await threadOf(0)).comments.at(-1)!;
-    expect(reply.body).toContain("Answered in Polvo");
+    expect(reply.body).toContain("Answer from the owner");
     expect(reply.body).not.toContain("hunter2");
   });
 
@@ -668,7 +670,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     }
     const said = (w.gh.state.repos[REPO]!.comments[1] ?? []).filter((c) => c.body.includes("### Review rounds used"));
     expect(said).toHaveLength(1);
-    expect(said[0]!.body).toContain("polvo made its 1 review on this pull request and stops reviewing it here.");
+    expect(said[0]!.body).toContain("[auto-review] made its 1 review on this pull request and stops reviewing it here.");
     expect(said[0]!.body).toMatch(/<!-- polvo:reviews run=[0-9a-f-]{36} -->/);
     // The standard rubric says nothing, as before.
     w.gh.pull(REPO, { number: 1, sha: sha("d"), head: { ref: "feature-1", sha: sha("d"), repo: { full_name: REPO } } });

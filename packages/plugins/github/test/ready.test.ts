@@ -94,7 +94,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     // With Actions: Read the same head is ready.
     w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
     expect(await sayReady(w.scope, review)).toBe(true);
-    expect(comments()[0]!.body).toContain("CI: green (2 jobs). polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(comments()[0]!.body).toContain("CI: green (2 jobs). [auto-fix] could not read the check runs: the GitHub token has no access to them.");
   });
 
   it("holds back when the workflow runs fail another way (404)", async () => {
@@ -174,7 +174,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
         ],
       });
     expect(await sayReady(w.scope, review)).toBe(true);
-    expect(comments()[0]!.body).toContain("failed only in polvo's sandbox (GitHub CI is green)");
+    expect(comments()[0]!.body).toContain("failed only in the fixer's sandbox (GitHub CI is green)");
   });
 
   it("the same red sandbox check holds it back while CI is not green", async () => {
@@ -229,7 +229,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs"] } };
     expect(await sayReady(w.scope, review)).toBe(true);
     const body = comments()[0]!.body;
-    expect(body).toContain("CI: green (1 job). polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(body).toContain("CI: green (1 job). [auto-fix] could not read the check runs: the GitHub token has no access to them.");
     expect(await getGhPr(w.space, REPO, 1)).toMatchObject({
       ciSha: HEAD,
       ciState: "green",
@@ -243,7 +243,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs"] } };
     expect(await sayReady(w.scope, review)).toBe(true);
     const body = comments()[0]!.body;
-    expect(body).toContain("CI: none found on this head. polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(body).toContain("CI: none found on this head. [auto-fix] could not read the check runs: the GitHub token has no access to them.");
     expect(body).not.toContain("CI: none on this head.");
   });
 
@@ -251,7 +251,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
     w.gh.state.failNext.push({ prefix: `/repos/${REPO}/commits/${HEAD}/check-runs`, status: 404, count: 1 });
     expect(await sayReady(w.scope, review)).toBe(true);
-    expect(comments()[0]!.body).toContain("CI: green (1 job). polvo could not read the check runs.");
+    expect(comments()[0]!.body).toContain("CI: green (1 job). [auto-fix] could not read the check runs.");
     expect((await getGhPr(w.space, REPO, 1))?.ciUnread).toEqual([{ source: "check runs", denied: false }]);
   });
 

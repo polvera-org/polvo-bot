@@ -196,7 +196,7 @@ describe.skipIf(!available)("github.review", () => {
       message: "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request.",
     });
     expect(notes()).toHaveLength(1);
-    expect(notes()[0]!.body).toContain("3,342 changed lines, over the 3,000 limit, so polvo did not review this commit.");
+    expect(notes()[0]!.body).toContain("3,342 changed lines, over the 3,000 limit, so [auto-review] did not review this commit.");
     expect(notes()[0]!.body).toContain(`<!-- polvo:large run=${row.id} -->`);
     // The same head again (a re-poll after a restart, the owner's re-run): skipped again, no second note.
     expect(await review({ prNumber: 3, headSha: sha("d") })).toMatchObject({ reason: "too_large" });
@@ -254,7 +254,7 @@ describe.skipIf(!available)("github.review", () => {
     const ok = findingsMessage([minor()]);
     expect(await review({ prNumber: 7, headSha: sha("7") }, ok)).toMatchObject({ state: "posted" });
     // A bot commit with a bare trailer (no mark): reviewed.
-    w.gh.pull(REPO, { number: 8, sha: sha("8") }, { authorId: BOT.id, message: `x\n\nPolvo-Run: ${ledgerId}`, parents: [sha("e")] });
+    w.gh.pull(REPO, { number: 8, sha: sha("8") }, { authorId: BOT.id, message: `x\n\nAuto-Run: ${ledgerId}`, parents: [sha("e")] });
     expect(await review({ prNumber: 8, headSha: sha("8") }, ok)).toMatchObject({ state: "posted" });
     // A valid mark on someone else's commit: reviewed.
     const marked = markedMessage(w.space, { ledgerId, parentSha: sha("e") });
@@ -274,6 +274,25 @@ describe.skipIf(!available)("github.review", () => {
     expect(prompt).not.toContain("old review");
     expect(prompt).toContain("the owner's own note");
     expect(prompt).toContain("fake ");
+  });
+
+  it("still leaves out a review the bot posted under the old heading, by its marker (#234)", async () => {
+    await setup();
+    const old = [
+      "### polvo review",
+      "",
+      "An earlier reading of this pull request.",
+      "",
+      "Minor: 1 · Needs a person: 0",
+      "",
+      "_Posted by polvo. Its findings are an agent's reading, not a verdict._",
+      "<!-- polvo:review run=33333333-3333-4333-8333-333333333333 -->",
+    ].join("\n");
+    w.gh.state.repos[REPO]!.comments[1] = [{ id: 5, body: old, user: { login: BOT.login, id: BOT.id }, html_url: "https://x.example/c5" }];
+    await review();
+    const prompt = w.fakes.runs.started[0]!.input.prompt;
+    expect(prompt).not.toContain("An earlier reading");
+    expect(prompt).not.toContain("polvo review");
   });
 
   it("gives the reviewer only comments by the PR's author and by people inside the repository (#116)", async () => {

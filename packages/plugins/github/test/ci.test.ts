@@ -189,18 +189,18 @@ describe("ci: one state from what could be read", () => {
     const waits = "CI: unknown. The GitHub token cannot read this commit's workflow runs. The review loop waits until the token has Actions: Read.";
     expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: true, needs: "actions" }] })).toBe(waits);
     expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: true, needs: "actions" }, { source: "check runs", denied: true }] })).toBe(
-      `${waits} polvo could not read the check runs: the GitHub token has no access to them.`,
+      `${waits} [auto-fix] could not read the check runs: the GitHub token has no access to them.`,
     );
     // Anything else names none: a 403 that named nothing (SSO, an IP allow list), a 401 or 404,
     // a row stored before `needs` was kept, nothing recorded.
     const generic =
-      "CI: unknown. polvo could not read this commit's workflow runs. Check the bot token's access to this repository and its Actions permission. polvo reads again in 15 minutes.";
+      "CI: unknown. [auto-fix] could not read this commit's workflow runs. Check the bot token's access to this repository and its Actions permission. It reads again in 15 minutes.";
     expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: true }] })).toBe(generic);
     expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: false }] })).toBe(generic);
     expect(ciReadyLine({ ...unknown, unread: storedUnread([{ source: "workflow runs", denied: true }]) })).toBe(generic);
     expect(ciReadyLine(unknown)).toBe(generic);
     expect(ciReadyLine({ ...unknown, unread: [{ source: "workflow runs", denied: false }, { source: "check runs", denied: true }] })).toBe(
-      `${generic} polvo could not read the check runs: the GitHub token has no access to them.`,
+      `${generic} [auto-fix] could not read the check runs: the GitHub token has no access to them.`,
     );
     expect(generic).toContain(`${CI_UNREADABLE_RETRY_MS / 60_000} minutes`);
   });
@@ -209,9 +209,9 @@ describe("ci: one state from what could be read", () => {
   it("names what could not be read: refused, failed, both; none becomes none found", () => {
     const refused = [{ source: "check runs" as const, denied: true }];
     const green = { state: "green" as const, failed: [], reran: false, total: 2, unread: refused };
-    expect(ciReadyLine(green)).toBe("CI: green (2 jobs). polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(ciReadyLine(green)).toBe("CI: green (2 jobs). [auto-fix] could not read the check runs: the GitHub token has no access to them.");
     expect(ciReadyLine({ ...green, state: "none", total: 0 })).toBe(
-      "CI: none found on this head. polvo could not read the check runs: the GitHub token has no access to them.",
+      "CI: none found on this head. [auto-fix] could not read the check runs: the GitHub token has no access to them.",
     );
     expect(
       unreadWords([
@@ -220,7 +220,7 @@ describe("ci: one state from what could be read", () => {
         { source: "commit statuses", denied: false },
       ]),
     ).toBe(
-      "polvo could not read the workflow runs and the check runs: the GitHub token has no access to them. polvo could not read the commit statuses.",
+      "[auto-fix] could not read the workflow runs and the check runs: the GitHub token has no access to them. [auto-fix] could not read the commit statuses.",
     );
     expect(unreadWords([])).toBe("");
     expect(unreadWords(undefined)).toBe("");
