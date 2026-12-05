@@ -15,8 +15,8 @@
 // A call is followed, ended and told about the screen only by the owner who placed it; anyone else
 // gets the same 404 as for a call that does not exist. The screen report goes to the plugin and
 // stays in the live call's memory: never stored, never logged, gone at the hang-up. So does what a
-// call starts with for the talker's prompt (`call-context.ts`): the agent's memory and its team,
-// never the chat's messages or summary. Listing, reading and deleting a call are open to any member of
+// call starts with for the talker's prompt (`call-context.ts`): the agent's memory, its team, and
+// for a call placed from a chat, that chat's stored summary and newest lines. Listing, reading and deleting a call are open to any member of
 // the space, as for chats (any member reads and deletes any chat). The transcript is written by the plugin's talker as the call
 // runs (it hears both sides), not sent by the page. A call the page lost (a closed tab) is ended
 // by the reaper in `live-calls.ts`, so it does not hold the space's cap of live calls. However a
@@ -258,8 +258,9 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
     if (!agent.directChat)
       throw callRefusal("no_direct_chat", `${agent.name} only takes work from other agents, so it cannot be called.`);
     if (agent.pausedAt) throw callRefusal("paused", `${agent.name} is paused. Resume it on its page, then call again.`);
-    if (req.body.threadId) {
-      const thread = await getThread(space, req.body.threadId);
+    const threadId = req.body.threadId ?? null;
+    if (threadId) {
+      const thread = await getThread(space, threadId);
       if (!thread || thread.agentId !== agent.id) throw notFound("That chat");
     }
 
@@ -273,9 +274,9 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
     let sessionId: string | null = null;
     let conversationId: string | null = null;
     try {
-      // The agent's memory and its team, for the talker's prompt: read only once the start has its
-      // place, so a refused start reads nothing.
-      const context = await callContextOf(deps, space, agent.id);
+      // The agent's memory, its team and the chat the call is placed from, for the talker's prompt:
+      // read only once the start has its place, so a refused start reads nothing.
+      const context = await callContextOf(deps, space, agent.id, threadId);
       let token: { token: string; conversationId: string };
       try {
         token = await control.conversationToken(space, agent.id);
@@ -284,7 +285,7 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
       }
       // The chat goes into the session's origin too: the write-up finds it there after a restart.
       sessionId = (
-        await deps.engine.sessions.createCall(space, { agentId: agent.id, userId: user.id, threadId: req.body.threadId ?? null })
+        await deps.engine.sessions.createCall(space, { agentId: agent.id, userId: user.id, threadId })
       ).sessionId;
       control.registerCall(space, {
         conversationId: token.conversationId,
@@ -300,14 +301,14 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
         conversationId,
         agentId: agent.id,
         userId: user.id,
-        threadId: req.body.threadId ?? null,
+        threadId,
         startedAt: Date.now(),
       });
       await audit(space, {
         actor: { kind: "owner", userId: user.id },
         action: "call.started",
         target: sessionId,
-        detail: { conversationId, agentId: agent.id, fromChat: req.body.threadId ?? null },
+        detail: { conversationId, agentId: agent.id, fromChat: threadId },
       });
       const started: CallStarted = {
         callId: sessionId,

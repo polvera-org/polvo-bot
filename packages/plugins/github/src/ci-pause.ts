@@ -97,13 +97,13 @@ const NOT_RUN: CiPause = { state: "not_run", text: CI_PAUSED_TEXT };
 /** The one comment on a pull request whose fix waits for CI on `sha`. */
 export const buildCiPaused = (sha: string, pause: CiPause = NOT_RUN) =>
   [
-    "### polvo is waiting for CI",
+    "### [auto-fix] waiting for CI",
     "",
     pause.text,
     "",
     pause.state === "unknown"
-      ? "The review stands. Once polvo can read CI on this commit, it goes on with the fix by itself. A new commit is reviewed as usual."
-      : "The review stands. Once CI runs on this commit, polvo goes on with the fix by itself. A new commit is reviewed as usual.",
+      ? "The review stands. Once [auto-fix] can read CI on this commit, it goes on with the fix by itself. A new commit is reviewed as usual."
+      : "The review stands. Once CI runs on this commit, [auto-fix] goes on with the fix by itself. A new commit is reviewed as usual.",
     "",
     ciPausedMarker(sha),
   ].join("\n");

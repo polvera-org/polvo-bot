@@ -13,20 +13,24 @@ import {
   updateSession,
 } from "@polvo/db";
 import type { Proposal, ProposalState, Workspace } from "@polvo/db";
-import type { Release } from "@polvo/workspaces";
+import { isWorkspaceError } from "@polvo/workspaces";
+import type { CheckoutRef, LandedPr, Release } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
 import { shortReason } from "../sessions/errors.js";
-import { publishBranch } from "../sessions/publish.js";
+import { publishBranch, remoteNameCandidates } from "../sessions/publish.js";
+import { branchSlug } from "../sessions/writeup.js";
 import type { ProposalCtx } from "./ctx.js";
 import { measure, move, mustRow } from "./ctx.js";
 import { BLOCKABLE, baseOfRow, lowerUnpushed, lowerWontLand, parentReady } from "./stack.js";
 import {
   BASE_MOVED_NOTE,
   BLOCKED_NOTE,
+  DIVERGED_NOTE,
   MERGED_UNKNOWN_NOTE,
   NEEDS_SYNC_NOTE,
   REMOTE_MOVED_NOTE,
+  landedNote,
   unaskedOpenedNote,
   unaskedPushedNote,
 } from "./types.js";
@@ -137,16 +141,23 @@ export async function publish(
   const update = row.pushedSha !== null;
   let sessionId: string | null = row.sessionId;
   let threadForInfo: string | null = row.sourceThreadId;
+  // Read again when a push is refused as not a fast-forward (#224).
+  let ref: CheckoutRef | null = null;
+  let workspace: Workspace | null = null;
+  // Where a pull request of its branch must have merged for its work to count as landed: this
+  // proposal's base and the folder's base (a lower one's branch may never reach the folder's).
+  let landedBases: string[] = [];
   try {
     const pin = await c.ops.pinOf(space, row);
     if (!pin.ref || !pin.session)
       throw new EngineError("no_checkout", "This chat has no workspace folder.");
     sessionId = pin.session.id;
     threadForInfo = pin.session.threadId;
+    ref = pin.ref;
     const st = await c.workspaces.status(pin.ref);
     if (st.tipSha !== row.tipSha || !st.clean)
       throw new EngineError("conflict", "the branch changed after the approval");
-    const workspace = await getWorkspace(space, row.workspaceId);
+    workspace = await getWorkspace(space, row.workspaceId);
     if (!workspace?.remoteUrl)
       throw new EngineError("refused", "This workspace has no remote to push to.");
     const parent = row.parentId ? await getProposal(space, row.parentId) : null;
@@ -158,6 +169,9 @@ export async function publish(
           : "the pull request under it is not open",
       );
     const base = baseOfRow(row, parent);
+    landedBases = [base.baseBranch];
+    if (workspace.baseBranch && workspace.baseBranch !== base.baseBranch)
+      landedBases.push(workspace.baseBranch);
     // The numbers as the pull request will show them: measured again from its base as it is now
     // (the lower one's commits sent since are no longer this one's). The CI guard runs again too.
     const m = await measure(c, space, pin.ref, base, row.tipSha);
@@ -272,7 +286,8 @@ export async function publish(
       ...(row.note === NEEDS_SYNC_NOTE ||
       row.note === MERGED_UNKNOWN_NOTE ||
       row.note === BASE_MOVED_NOTE ||
-      row.note === REMOTE_MOVED_NOTE
+      row.note === REMOTE_MOVED_NOTE ||
+      row.note === DIVERGED_NOTE
         ? { note: null }
         : {}),
       actor: by,
@@ -308,18 +323,62 @@ export async function publish(
     });
     if (open) await publishAbove(c, space, open);
   } catch (err) {
-    const message = shortReason(c.redactErr(err));
+    const diverged = isWorkspaceError(err, "diverged");
+    // A refusal as not a fast-forward is said in its own plain words, without the error's name.
+    const message = shortReason(diverged ? c.redactor.redact(err.message) : c.redactErr(err));
     c.log.warn({ proposalId: row.id, err }, "push failed");
+    // Refused as not a fast-forward (#224): the same push would be refused forever.
+    let fresh: string | null = null;
+    if (diverged) {
+      const remoteBranch = row.remoteBranch ?? row.branch;
+      if (update) {
+        // Its open pull request's branch moved on GitHub: sync first, as the check above says.
+        await move(c, space, row, "open", {
+          from: ["publishing"],
+          note: REMOTE_MOVED_NOTE,
+          actor: { kind: "system" },
+          action: "proposal.remote_moved",
+          detail: { pushedSha: row.pushedSha },
+        });
+        if (sessionId)
+          await say(space, sessionId, `Nothing was pushed: ${REMOTE_MOVED_NOTE}`).catch(
+            (e: unknown) => {
+              c.log.warn({ err: e, proposalId: row.id }, "could not tell the chat about its proposal");
+            },
+          );
+        return;
+      }
+      const landed = await landedIn(c, space, workspace, {
+        remoteBranch,
+        sha: row.tipSha,
+        bases: landedBases,
+      });
+      if (landed) {
+        await settleLanded(c, space, row, { landed, remoteBranch, by, sessionId });
+        return;
+      }
+      fresh = await freshBranch(c, row, remoteBranch, ref);
+    }
     // An update of an open pull request stays open (the pull request is there); a first push fails.
     await move(c, space, row, update ? "open" : "failed", {
       from: ["publishing"],
-      patch: { error: message },
+      patch: { error: message, ...(fresh ? { remoteBranch: fresh } : {}) },
+      ...(fresh ? { note: DIVERGED_NOTE } : {}),
       actor: by,
       action: "proposal.publish",
-      detail: { ok: false, error: message, update, ...(unasked ? { unasked } : {}) },
+      detail: {
+        ok: false,
+        error: message,
+        update,
+        ...(fresh ? { diverged: true, freshBranch: fresh } : {}),
+        ...(unasked ? { unasked } : {}),
+      },
     });
     if (sessionId) {
-      await say(space, sessionId, `The push did not go through: ${message}`).catch(
+      const next = fresh
+        ? ` Retry sends the same commit to a new branch, ${fresh}, and opens the pull request from there.`
+        : "";
+      await say(space, sessionId, `The push did not go through: ${message}${next}`).catch(
         (err: unknown) => {
           c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
         },
@@ -340,6 +399,101 @@ export async function publish(
       error: message,
     });
   }
+}
+
+/**
+ * The merged pull request of `remoteBranch` into one of `bases` that holds `sha` already (#224),
+ * read with the folder's push credential. Null when there is none or it cannot be read (no token,
+ * not GitHub, GitHub did not answer, no base known): the refusal then stands as it is.
+ */
+async function landedIn(
+  c: ProposalCtx,
+  space: SpaceRef,
+  workspace: Workspace | null,
+  o: { remoteBranch: string; sha: string; bases: string[] },
+): Promise<LandedPr | null> {
+  const { remoteBranch, sha, bases } = o;
+  const remoteUrl = workspace?.remoteUrl;
+  if (!workspace || !remoteUrl || bases.length === 0) return null;
+  const ask = (token: string | null) =>
+    c.workspaces.landedPr({ remoteUrl, branch: remoteBranch, sha, bases, token });
+  try {
+    const r = workspace.pushCredentialId
+      ? await c.d.credentials.withGitAuth(space, workspace.pushCredentialId, (auth) =>
+          ask(auth.kind === "token" ? auth.token : null),
+        )
+      : await ask(null);
+    if (r.ok) return r.value;
+    if (r.reason !== "no_token" && r.reason !== "not_github")
+      c.log.warn(
+        { remoteBranch, reason: r.reason, status: r.status },
+        "could not read whether a refused push already landed",
+      );
+    return null;
+  } catch (err) {
+    c.log.warn(
+      { remoteBranch, err: c.redactErr(err) },
+      "could not read whether a refused push already landed",
+    );
+    return null;
+  }
+}
+
+/**
+ * A `polvo/*` name for a push whose branch moved on GitHub (#224): from the proposal's title, never
+ * the refused name nor the one the chat's branch already pushes to. The push makes it (it never
+ * lands on a branch that exists) and takes the next free name when it is taken.
+ */
+async function freshBranch(
+  c: ProposalCtx,
+  row: Proposal,
+  refused: string,
+  ref: CheckoutRef | null,
+): Promise<string> {
+  const recorded = ref
+    ? await c.workspaces.remoteBranchOf(ref).catch((err: unknown) => {
+        c.log.debug({ err, proposalId: row.id }, "could not read the recorded remote branch");
+        return null;
+      })
+    : null;
+  const names = remoteNameCandidates(`polvo/${branchSlug(row.title) ?? "changes"}`, row.tipSha);
+  return names.find((n) => n !== refused && n !== recorded) ?? names[names.length - 1]!;
+}
+
+/**
+ * A refused push whose commit already landed in a merged pull request (#224): the row is that
+ * pull request's, merged, and says so. Nothing was pushed; the chat hears where it landed.
+ */
+async function settleLanded(
+  c: ProposalCtx,
+  space: SpaceRef,
+  row: Proposal,
+  o: {
+    landed: LandedPr;
+    remoteBranch: string;
+    by: AuditActor;
+    sessionId: string | null;
+  },
+): Promise<void> {
+  const note = landedNote(o.landed.number, o.remoteBranch);
+  await move(c, space, row, "merged", {
+    from: ["publishing"],
+    patch: { prUrl: o.landed.url, prNumber: o.landed.number, error: null, checkedAt: new Date() },
+    note,
+    actor: o.by,
+    action: "proposal.landed",
+    detail: { remoteBranch: o.remoteBranch, prNumber: o.landed.number, prUrl: o.landed.url },
+  });
+  if (o.sessionId)
+    await say(space, o.sessionId, note, {
+      kind: "link",
+      title: `Pull request #${o.landed.number}`,
+      url: o.landed.url,
+    }).catch((err: unknown) => {
+      c.log.warn({ err, proposalId: row.id }, "could not tell the chat about its proposal");
+    });
+  // No `tellPublished`: its listeners read `ok` as "a pull request was just opened" (an independent
+  // child would go `pr_open` and wait on the owner). This one is merged, as `settle` leaves it.
 }
 
 /**

@@ -1,7 +1,7 @@
 // `github.fix` (contract §2.3, §3; design §6.9; github-autofix design §2.1). The gate, in the
 // contract's order, then an untrusted Claude run on a pinned EDIT checkout of the reviewed head, on
 // `agent/fix-<pr>-<sha12>` (pushed as `polvo/fix-<pr>-<sha12>`). The agent can only read and edit files there. After it ends, the host
-// commits its edits as one commit with a `Polvo-Run:` trailer and runs the repo's declared checks
+// commits its edits as one commit with an `Auto-Run:` trailer and runs the repo's declared checks
 // in the sandbox (no network, no secrets) on the reviewed head (the baseline, cached per head) and
 // on the fix commit (`fix-checks.ts`, `checks.ts`). A check the fix broke sends the work back: a
 // new edit run from the reviewed head with the failing output as data, up to `attempts` runs. Then the host re-reads
@@ -277,7 +277,7 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
     return f.end(
       "escalated",
       "fix_refused",
-      `polvo opens fix PRs only into a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === target.repoDefault ? "the default" : "a protected"} branch.`,
+      `[auto-fix] opens fix PRs only into a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === target.repoDefault ? "the default" : "a protected"} branch.`,
     );
 
   // `noChecks: "refuse"`: no fix without checks, except in development mode, where none ever run.
@@ -514,7 +514,7 @@ async function finish(
     ? ` ${names(toFix)} failed the same way twice; stopped after try ${attempt} of ${cfg.attempts}.`
     : "";
   const envText = verdict?.env.length
-    ? ` ${names(verdict.env)} ${verdict.env.length === 1 ? "fails" : "fail"} only in Polvo's sandbox (GitHub's CI is green on this head), so ${verdict.env.length === 1 ? "it was" : "they were"} not held against the fix.`
+    ? ` ${names(verdict.env)} ${verdict.env.length === 1 ? "fails" : "fail"} only in the fixer's sandbox (GitHub's CI is green on this head), so ${verdict.env.length === 1 ? "it was" : "they were"} not held against the fix.`
     : "";
   if (brokenAfterTries && !resolve)
     return settle("escalated", "attempts_used", `${brokenText}; nothing was pushed.${repeatText}`, { attempts: attempt, ...ledger });

@@ -27,8 +27,11 @@ import {
   type FakeServices,
 } from "@polvo/kernel/testing";
 
+import { expect } from "vitest";
+
 import { githubEnv } from "../src/env.js";
 import { markKeyOf, runMark } from "../src/mark.js";
+import { toGithubMarkdown } from "../src/markdown.js";
 import type { Scope } from "../src/scope.js";
 import { startFakeGithub, type FakeGithub } from "../src/testing/index.js";
 import { testDbConfig, testDbConfigured } from "../../../../vitest.shared.js";
@@ -67,11 +70,14 @@ export const sha = (c: string) => c.repeat(40).slice(0, 40);
 /** The install's loop-guard mark key in these tests (the host derives the real one). */
 export const MARK_KEY = "ab".repeat(32);
 
-/** A commit message with a valid polvo trailer for `ledgerId` on `parentSha`, as a fix commit has. */
-export function markedMessage(space: SpaceRef, o: { ledgerId: string; parentSha: string; repo?: string }): string {
+/**
+ * A commit message with a valid trailer for `ledgerId` on `parentSha`, as a fix commit has. `old`:
+ * as a fix commit made before #234 was, with the old title and the `Polvo-Run:` trailer.
+ */
+export function markedMessage(space: SpaceRef, o: { ledgerId: string; parentSha: string; repo?: string; old?: boolean }): string {
   const key = markKeyOf(MARK_KEY)(space.id)!;
   const mark = runMark(key, { repo: o.repo ?? REPO, ledgerId: o.ledgerId, parentSha: o.parentSha });
-  return `polvo: fix findings in #1\n\nPolvo-Run: ${o.ledgerId} ${mark}`;
+  return o.old ? `polvo: fix findings in #1\n\nPolvo-Run: ${o.ledgerId} ${mark}` : `[auto-fix] findings in #1\n\nAuto-Run: ${o.ledgerId} ${mark}`;
 }
 
 export interface World {
@@ -89,7 +95,52 @@ export interface World {
   config: Record<string, unknown>;
   emitted: { key: string; payload: unknown }[];
   jobs: { key: string; fn: (signal: AbortSignal) => Promise<void> }[];
+  /**
+   * Words a test gives the plugin as a person's or an agent's (an owner's note, say) that name the
+   * product on purpose: the sweep takes them out, raw and as posted (`toGithubMarkdown`), and still
+   * reads the plugin's own words around them.
+   */
+  quoted: string[];
+  /** Stops the fake GitHub, then fails when anything the plugin wrote names the product (`productNamed`). */
   close(): Promise<void>;
+}
+
+/**
+ * What a reader on GitHub sees of a text the plugin wrote: the hidden `<!-- polvo:… -->` markers and
+ * branch names under `polvo/` taken out, the only places the product's name may stay (#234).
+ */
+export const visibleText = (text: string): string => text.replace(/<!-- polvo:[^>]*-->/g, "").replace(/\bpolvo\/[\w./-]+/g, "");
+
+/** Request fields that hold a branch name, which may name the product (`polvo/fix-…`, a repo's own). */
+const BRANCH_FIELDS = new Set(["head", "base", "ref"]);
+
+/** Every string value in a request body, however deep (a GraphQL reply's text sits in `variables`). */
+function stringsIn(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(stringsIn);
+  if (value && typeof value === "object")
+    return Object.entries(value).flatMap(([k, v]) => (BRANCH_FIELDS.has(k) ? [] : stringsIn(v)));
+  return [];
+}
+
+/**
+ * The sweep (#234): every text the plugin handed GitHub in this world that still names the product
+ * once `visibleText` took the markers and branch names out. That is every write to the fake GitHub
+ * (comments, reviews, inline comments, thread replies, pull request titles and bodies, labels) and
+ * every commit message and fix pull request the plugin gave the publish step (`commitFix`,
+ * `publishFix`). A GraphQL query's own text is the plugin's request, not something posted.
+ */
+export function productNamed(w: Pick<World, "gh" | "workspaces" | "quoted">): string[] {
+  const posted = w.gh.state.writes.flatMap((x) => {
+    const body = x.body as { query?: unknown; variables?: unknown } | null | undefined;
+    return x.path.endsWith("/graphql") ? stringsIn(body?.variables) : stringsIn(body);
+  });
+  const handed = [
+    ...w.workspaces.commits.map((c) => c.message),
+    ...w.workspaces.published.flatMap((p) => [p.title, p.body]),
+  ];
+  const unquote = (t: string) => w.quoted.reduce((acc, q) => acc.split(q).join("").split(toGithubMarkdown(q)).join(""), t);
+  return [...posted, ...handed].filter((t) => /polvo/i.test(visibleText(unquote(t))));
 }
 
 /** A space with the plugin's scope over fakes, and a fake GitHub holding the bot's token. */
@@ -110,6 +161,7 @@ export async function world(db: TestDb, o: { token?: string | null } = {}): Prom
   const config: Record<string, unknown> = {};
   const emitted: World["emitted"] = [];
   const jobs: World["jobs"] = [];
+  const quoted: string[] = [];
   const env = githubEnv({ POLVO_GITHUB_API_BASE: gh.url, POLVO_GITHUB_GIT_BASE: `${gh.url}/git` });
   const jobRegistrar: JobRegistrar = {
     poller: (): Disposable => ({ dispose: () => undefined }),
@@ -149,7 +201,11 @@ export async function world(db: TestDb, o: { token?: string | null } = {}): Prom
     config,
     emitted,
     jobs,
-    close: () => gh.close(),
+    quoted,
+    close: async () => {
+      await gh.close();
+      expect(productNamed({ gh, workspaces, quoted }), "what the plugin wrote on GitHub names the product").toEqual([]);
+    },
   };
 }
 

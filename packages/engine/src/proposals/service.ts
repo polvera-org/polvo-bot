@@ -55,6 +55,7 @@ import { diff, forThread, get, list, liveOf, viewOf, viewsOf, waiting } from "./
 
 export {
   BASE_MOVED_NOTE,
+  DIVERGED_NOTE,
   MERGED_UNKNOWN_NOTE,
   NEEDS_SYNC_NOTE,
   PROPOSAL_BODY_MAX,
@@ -65,6 +66,7 @@ export {
   REMOTE_MOVED_NOTE,
   STALE_NOTE,
   UNSAVED_NOTE,
+  landedNote,
   unaskedOpenedNote,
   unaskedPushedNote,
 } from "./types.js";

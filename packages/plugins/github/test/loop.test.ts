@@ -116,7 +116,7 @@ describe("loopOf: what the loop waits on, first match wins", () => {
     expect(ci(null)).toBe(CI_UNREAD);
     expect(loopOf(pr({ ciState: "unknown" }), [], []).ci).toBe(CI_UNREAD);
     expect(CI_UNREAD).toBe(
-      "polvo could not read this commit's workflow runs. Check the bot token's access to this repository and its Actions permission. polvo reads again in 15 minutes.",
+      "[auto-fix] could not read this commit's workflow runs. Check the bot token's access to this repository and its Actions permission. It reads again in 15 minutes.",
     );
   });
 

@@ -56,7 +56,7 @@ depth.
 | **Push guard.** `publishFix` pushes only local `agent/*` branches (a stacked fix lands as `polvo/<slug>` on the remote), never forced, and refuses CI configuration (`.github/`, `.gitlab-ci.yml`, `.circleci/` and others), git hook and package-manager files (`.husky/`, `.npmrc`, `.yarnrc*`), `package.json` `scripts` changes, sensitive paths, and a PR head that moved | `packages/engine/src/publish.ts` (`fixRefusal`), `packages/workspaces/src/paths.ts` | A fix that edits workflows or install scripts, or lands on a moved branch |
 | **Forks.** Skipped by the trigger unless its `forks` setting is `review` (the default `skip` holds for a trigger saved before it); then reviewed only, under a daily cap of their own (`forkReviewsPerDay`, default 3, `gh_daily.fork_reviews`) that never takes from the owner's. Refused twice in the fix flow, and their checks never run | `trigger.ts`, `review.ts`, `fix.ts` | Running a stranger's code with the bot's push rights; outsiders using up the owner's reviews |
 | **Outsiders' comments.** The review prompt carries only comments by the pull request's author, the bot's account, the accounts in "Who may answer" (by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`; a comment without it is left out. Branch names are in the same data block. With "Who may answer" empty, a question's answer reads only the resolver's (GitHub's own gate decides who may resolve), the pull request author's (by id) and such comments | `packages/plugins/github/src/review.ts` (`discussionOf`), `questions.ts` (`answerOf`), `common.ts` (`isInsider`) | A stranger's comment steering a finding, or becoming the owner's decision a fix follows |
-| **Loop guard.** A head is Polvo's own only if the bot account wrote it **and** its `Polvo-Run:` trailer carries an HMAC only this install can make (key derived from `CREDENTIALS_MASTER_KEY`, per space). `polvo/fix-*` heads (and `agent/fix-*`, the name before) are skipped. Escalation comments are matched by the bot's id and marker | `packages/plugins/github/src/mark.ts`, `trigger.ts`, `escalate.ts` | Endless self-review; anyone skipping review by typing a trailer; the owner's own commits being silenced (R-05, R-10) |
+| **Loop guard.** A head is Polvo's own only if the bot account wrote it **and** its `Auto-Run:` trailer carries an HMAC only this install can make (key derived from `CREDENTIALS_MASTER_KEY`, per space). The old trailer name, `Polvo-Run:`, is still read: the HMAC does not cover the name, so fix commits made before the rename still count. `polvo/fix-*` heads (and `agent/fix-*`, the name before) are skipped. Escalation comments are matched by the bot's id and marker | `packages/plugins/github/src/mark.ts`, `trigger.ts`, `escalate.ts` | Endless self-review; anyone skipping review by typing a trailer; the owner's own commits being silenced (R-05, R-10) |
 | **The GitHub token stays host-side** for untrusted runs, sandbox slots and standard runs. A computer run can obtain it through the broker ([The agent's computer](#the-github-token-sealed-lent-per-command)). Stored encrypted with `allowedHosts` of GitHub's hosts plus the configured bases; the plugin's client refuses any other host. Used only by the host's API client and by git at command scope. `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` are host env, never settings | `packages/plugins/github/src/env.ts`, `api.ts`, `scope.ts` | The token in a checkout, env, prompt or on a redirected host |
 | **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production` (the image sets `production`) | `packages/workspaces/src/remote.ts` | Clear-text git in production |
 | **Caps and pause.** Per-repo daily caps and per-PR caps, checked and counted in one transaction, with schema ceilings; a per-tick limit on new PRs; global and per-repo pause checked at every tick and every node | `packages/shared/src/github.ts`, `trigger.ts`, `review.ts`, `fix.ts` | Cost and noise from a burst of PRs |
@@ -870,18 +870,35 @@ fence lowers the odds the model obeys them, as for hand-off results.
 
 ### What the talker is told when a call starts
 
-`POST /api/calls` reads two things once (`apps/api/src/modules/calls/call-context.ts`) and hands
-them to the plugin. The chat the call was started from is not read: neither its messages nor its
-summary reach the talker.
+`POST /api/calls` reads up to three things once (`apps/api/src/modules/calls/call-context.ts`) and
+hands them to the plugin. No model is asked to write anything for the start.
 
 - **The head of the agent's own `MEMORY.md`**, through `engine.memory.index`: read as the run user
   with `readMemoryIndex`, as a run's context reads it, and redacted. Only the called agent's
   folder, never another agent's or the space's `_shared/`.
 - **Its team**: the agents `listDelegates` returns for it (the `delegate` tool's list), name and
   description only, never their instructions.
+- **The chat the call was placed from**, only when `POST /api/calls` names one (`threadId`, which
+  must be a chat of the called agent): the current segment's stored summary (`getCurrentSegment`),
+  and the newest `CALL_CHAT_ITEMS` (30) items of `pageThread`, which leaves out what `/clear` hid.
+  Sent messages with text become lines (the owner's, the agent's, or "other"); queued, cancelled
+  and card-only messages are skipped. A run becomes the agent's line through its stored, redacted
+  `report.summary`. Only a succeeded run's summary is its reply. A run that did not succeed stores
+  its last output as its summary, or its error when it had no output, so a cancelled, capped or
+  timed-out run's line says it ended without a reply and gives the summary as its last output, as
+  the chat's record does; a failed run and a run still going are left out. The host neither
+  cuts nor masks this text, so a cut cannot split a secret before it is masked. It is read only
+  after the start has its place in the cap: a refused start reads nothing of the chat.
 
-Kept on the live call only: not stored, not logged, dropped at the hang-up. In the prompt each is
-masked by the redactor before it is capped (memory 6,000 characters, 20 agents) and put in a nonce-fenced data block that calls it data, not instructions; the
+Kept on the live call only: not stored, not logged, not refreshed during the call, dropped at the
+hang-up. If one cannot be read, the call starts without it and the server logs a warning naming
+the part (`memory`, `team` or `chat`). In the prompt each is masked by the redactor before it is
+capped (memory 6,000 characters, 20 agents; the chat's summary 2,000, its last message 1,500, and
+up to 10 earlier lines of 400 within 2,500 in all) and put in a nonce-fenced data block that calls
+it data, not instructions (the chat's summary, earlier lines and last message each in their own).
+Earlier lines are flattened to one line each, so none can start a line with a false speaker; the last
+message keeps its line breaks, so its author is said in its block's intro, outside the text, never
+as a label inside it. The
 agent's name and instructions are masked piece by piece too, so no masking rule
 reaches a fence's tags. Memory is text an agent wrote, perhaps from a page it read:
 the fence lowers the odds the model obeys them, it does not make that impossible. A part that
@@ -1026,7 +1043,8 @@ fixed one-line prompt. The agent's instructions are not sent there. What ElevenL
 for how long, is ElevenLabs' policy and your account's settings.
 
 Sent to **OpenRouter**, on each turn: the talker's prompt (fixed rules, the agent's name, its
-instructions, the head of its `MEMORY.md`, its team's names and descriptions), the conversation so far, tool results
+instructions, the head of its `MEMORY.md`, its team's names and descriptions, and for a call placed
+from a chat, that chat's summary and newest lines, up to about 6,000 characters), the conversation so far, tool results
 (including what the file tools read from the agent's memory and `_shared/` folders),
 and what the app reported of your screen (the call screen's card titles and kinds, and the name and
 area of the page you are on). At the hang-up, the call's transcript (the newest 48,000

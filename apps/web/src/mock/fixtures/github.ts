@@ -996,7 +996,7 @@ export function buildScenario(
         n: 5,
         repo: bot,
         pr: 46,
-        title: "polvo: fix findings in #45",
+        title: "[auto-fix] findings in #45",
         kind: "review",
         state: "skipped",
         reason: "own_commit",

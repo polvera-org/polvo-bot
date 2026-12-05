@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Review loop
+
+- **What the review loop writes on GitHub no longer names Polvo.** Reviews are headed
+  `### [auto-review]` and fixes `### [auto-fix]`; a stop reads `### [auto-fix] stopped`, a wait
+  for CI `### [auto-fix] waiting for CI`. The fix pull request's title and commit subject are
+  `[auto-fix] findings in #<pr>`, the commit trailer is `Auto-Run:`, footers say "an automated
+  reviewer" or "an automated fixer", a recommended option says "recommended", and an answer given
+  on the Review page is posted as "Answer from the owner: …". Comments and fix commits made
+  before this are still recognised: the hidden markers did not change, and the old `Polvo-Run:`
+  trailer is still read. Fix branches keep their `polvo/fix-…` names.
+
 ### Server install
 
 - **`polvo upgrade <version>` finds the digest by itself.** `sudo polvo upgrade 0.2.0-rc.1` now
@@ -16,6 +27,14 @@
   `untrusted-cache/` in the data folder: the read-only copies of pull requests that reviews keep
   between runs, which can reach gigabytes. A restore has none, and the next review builds its own.
 
+### Voice calls
+
+- **A call from a chat knows that chat.** The agent you call from a chat now starts with the chat's
+  summary, when it has one, and its newest messages, the last one set apart, read once when the
+  call starts (about 6,000 characters at most, masked like its memory). It uses them when you refer
+  to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
+  text goes to OpenRouter with each turn of the call, after redaction.
+
 ### Fixes
 
 - **An agent's push to `dev` is refused.** The push guard on an agent's computer now refuses a
@@ -23,24 +42,36 @@
   `main` and `master`, also a plain `git push` from a branch that tracks `origin/dev`.
   `POLVO_PROTECTED_BRANCHES` (names split on spaces, commas or newlines) adds more branches; it
   never removes one.
-- **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
-  run only for the space's owner, like dismissing a review item. Any other member is refused with
-  "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
-  started the review.
 - **A fix that landed is reported as landed even when its push errored afterwards.** When the
   push of a fix onto a pull request's branch failed after GitHub had taken the commit (a lost
   response, a timeout), the run said it stopped: it posted a stop comment, labelled the pull
   request `needs-human` and recorded no landed fix. The branch is now read after such an error:
   when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
   re-review can say Ready to merge.
+- **A pull request proposal whose branch moved on GitHub no longer fails the same way on every
+  Retry.** When GitHub refuses the push because its branch there has commits the chat's branch
+  does not (not a fast-forward), the proposal says so in plain words and names a new branch:
+  **Retry** sends the same commit there and opens the pull request from it, or **Reject** clears
+  it. When that commit is already in a merged pull request of the branch, the proposal reads
+  "Already landed in #N" and nothing waits on you. A proposal whose card cannot be read still has
+  **Reject** on the Review page.
 - **Only the space's owner can change GitHub.** Like dismissing a review item, every GitHub action
   that changes something is now the owner's: setting or removing the GitHub token, a repository's
   settings, pausing a repository or all of GitHub, resetting a repository's automation, answering
-  a bot's question, posting an answer again, and **Try again** on the Review page (running a
-  review again). Any other member is refused with a message that names the action ("Only the
-  space's owner can run a review again.") and nothing changes; before, a member could do each of
-  these.
+  a bot's question, posting an answer again, **Try again** on the Review page (running a review
+  again), and saving the GitHub plugin's settings on the Plugins page (`PATCH
+  /api/plugins/github`: its token, its pause and its switch), and changing or deleting the GitHub
+  token from Settings › Logins (`PATCH` and `DELETE /api/credentials/:id`: its secret, the hosts
+  it may go to, its name). Any other member is refused with a
+  message that names the action ("Only the space's owner can run a review again.") and nothing
+  changes; before, a member could do each of these.
 - **The `needs-human` label comes off when the review loop says "Ready to merge".** Before, a pull request the loop had stopped on, escalated or asked about kept the `needs-human` label after a later commit was fixed and reported ready. Only `needs-human` comes off: a custom label set on the escalate node stays. A failed removal is logged and does not change the result.
+- **The Review page no longer asks for a pull request a child already opened.** An independent
+  child that opens its pull request itself (with `gh` on the agent's computer) now moves to
+  `pr_open` with its link as soon as the work watcher sees it, so "Ask for its pull request" goes
+  away and the lead is told. Once that pull request is merged the child closes by itself (its
+  branch stays); closed without merging, it stays open for its lead. Entries left from before go at
+  the next start.
 
 ## 0.2.2 (2026-12-03)
 

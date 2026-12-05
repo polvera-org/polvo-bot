@@ -9,6 +9,7 @@ import type { EngineApprovals } from "../approvals/index.js";
 import { REASON_WORDS } from "../orchestration/limits.js";
 import type { MergeReason } from "../orchestration/limits.js";
 import { chatTitle } from "../orchestration/service.js";
+import { DIVERGED_NOTE } from "../proposals/service.js";
 import type { ProposalView, Proposals } from "../proposals/service.js";
 import type { QueueAction, QueueEntry, QueueFromKind, QueueSource } from "./types.js";
 
@@ -33,7 +34,11 @@ export function proposalEntry(
       break;
     case "failed":
       actions = ["retry", "reject", "open"];
-      asks = "The push or the pull request failed. Retry tries again with the same commit.";
+      // Refused as not a fast-forward (#224): Retry goes to a fresh branch, never the same push.
+      asks =
+        p.note === DIVERGED_NOTE
+          ? `GitHub refused the push: the branch there has commits this one does not. Retry sends the same commit to a new branch, ${head}, and opens the pull request from there. Or reject it.`
+          : "The push or the pull request failed. Retry tries again with the same commit.";
       problem = p.error ?? "The push failed.";
       break;
     case "blocked":
