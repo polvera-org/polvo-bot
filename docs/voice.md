@@ -283,12 +283,16 @@ turn, each only when there is something:
   work to its own agent with `ask_agent`, which may pass it on, and it may tell you who could do it.
 - **The chat you called from**, when you call from a chat. Its summary, when the chat has one (it
   is written when a chat is compacted or handed over to a fresh segment; no summary is written for
-  the call), and its newest messages: what you sent, the agent's replies (the summary each run
-  reports) and what others posted there. Messages hidden by `/clear`, queued or cancelled
+  the call), and its newest messages: what you sent, the agent's replies (the summary each
+  succeeded run reports) and what others posted there. A run that was stopped, reached a limit or
+  took too long is marked as ending without a reply, with its last output (or its error, when it
+  had none), never as the agent's answer. Messages hidden by `/clear`, queued or cancelled
   messages, cards (such as an earlier call's card), failed runs and runs still going are left
   out. Polvo reads the newest 30 items of the chat; the prompt shows the summary (up to 2,000
-  characters), the last message set apart (up to 1,500), and up to 10 messages before it, each on
-  one line of up to 400 characters and 2,500 in all, the oldest dropped first. No model is asked
+  characters), the last message set apart (up to 1,500) with who wrote it said before it, and up
+  to 10 messages before it, each on one line of up to 400 characters and 2,500 in all, the oldest
+  dropped first. When messages were dropped, or the chat goes on past the 30 items read, the
+  prompt says older messages are not listed. No model is asked
   to summarise the chat when you call. A call from the Calls page or anywhere outside a chat has
   no chat part.
 

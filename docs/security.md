@@ -882,7 +882,10 @@ hands them to the plugin. No model is asked to write anything for the start.
   and the newest `CALL_CHAT_ITEMS` (30) items of `pageThread`, which leaves out what `/clear` hid.
   Sent messages with text become lines (the owner's, the agent's, or "other"); queued, cancelled
   and card-only messages are skipped. A run becomes the agent's line through its stored, redacted
-  `report.summary`, unless it failed (its summary is the error) or is still going. The host neither
+  `report.summary`. Only a succeeded run's summary is its reply. A run that did not succeed stores
+  its last output as its summary, or its error when it had no output, so a cancelled, capped or
+  timed-out run's line says it ended without a reply and gives the summary as its last output, as
+  the chat's record does; a failed run and a run still going are left out. The host neither
   cuts nor masks this text, so a cut cannot split a secret before it is masked. It is read only
   after the start has its place in the cap: a refused start reads nothing of the chat.
 
@@ -891,7 +894,10 @@ hang-up. If one cannot be read, the call starts without it and the server logs a
 the part (`memory`, `team` or `chat`). In the prompt each is masked by the redactor before it is
 capped (memory 6,000 characters, 20 agents; the chat's summary 2,000, its last message 1,500, and
 up to 10 earlier lines of 400 within 2,500 in all) and put in a nonce-fenced data block that calls
-it data, not instructions (the chat's summary, earlier lines and last message each in their own); the
+it data, not instructions (the chat's summary, earlier lines and last message each in their own).
+Earlier lines are flattened to one line each, so none can start a line with a false speaker; the last
+message keeps its line breaks, so its author is said in its block's intro, outside the text, never
+as a label inside it. The
 agent's name and instructions are masked piece by piece too, so no masking rule
 reaches a fence's tags. Memory is text an agent wrote, perhaps from a page it read:
 the fence lowers the odds the model obeys them, it does not make that impossible. A part that

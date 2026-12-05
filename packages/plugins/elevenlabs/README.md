@@ -202,7 +202,10 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   (`MAX_PROMPT_CHAT_SUMMARY_CHARS`, 2,000), up to `MAX_PROMPT_CHAT_LINES` (10) earlier lines labelled
   `Owner:`, `You:` or `Other:`, each on one line of `MAX_PROMPT_CHAT_LINE_CHARS` (400) and
   `MAX_PROMPT_CHAT_LINES_CHARS` (2,500) in all, the oldest dropped first, and the last message set
-  apart (`MAX_PROMPT_CHAT_LAST_CHARS`, 1,500). `VOICE_RULES` say the chat is data that may be
+  apart (`MAX_PROMPT_CHAT_LAST_CHARS`, 1,500), its line breaks kept and its author said in the
+  fence's intro rather than as a label inside it, so its text cannot fake another speaker. "Older
+  messages of the chat are not listed" follows when lines were dropped or the host's read stopped
+  short of the chat's oldest item (`chat.more`). `VOICE_RULES` say the chat is data that may be
   behind, to use when the owner refers to it and not to recite. Each piece is passed through the
   host's redactor on its own; memory, team and each piece of the chat are masked whole first, then
   cut, then put in a `dataFence` (its tags drawn once, with the prompt), so their text cannot close

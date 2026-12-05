@@ -30,11 +30,11 @@ const run = (over: Partial<Run>): ThreadItem => ({
   kind: "run",
   seq: ++seq,
   sessionId: "s1",
-  run: { status: "succeeded", report: null, ...over } as Run,
+  run: { status: "succeeded", endReason: null, report: null, ...over } as Run,
 });
 
 describe("the chat's lines for the talker", () => {
-  it("are the sent messages with text and the reports of runs that did not fail, in order", () => {
+  it("are the sent messages with text and the reports of runs that ended, in order", () => {
     expect(
       chatLinesOf([
         message({ authorKind: "owner", text: "Book the train to Porto." }),
@@ -53,10 +53,28 @@ describe("the chat's lines for the talker", () => {
       { who: "other", text: "Digest ready." },
       { who: "other", text: "Moved to a new segment." },
       { who: "other", text: "From the channel." },
-      { who: "agent", text: "Stopped half way." },
+      // A cancelled run's summary is its last output, never its reply.
+      { who: "agent", text: "(run cancelled, no reply) Its last output: Stopped half way." },
       // Neither cut nor masked nor trimmed: that is the plugin's.
       { who: "owner", text: "  And a hotel?\n" },
     ]);
+  });
+
+  it("only a succeeded run's summary is a reply: a timed-out or capped run's is marked as its last output", () => {
+    // A run with no output stores its error as the summary: it is never the agent's words.
+    expect(
+      chatLinesOf([
+        run({ status: "timed_out", endReason: "timeout", report: { summary: "Error: the run took too long." } }),
+        run({ status: "capped", endReason: "budget", report: { summary: "Half a draft of the plan." } }),
+        run({ status: "timed_out", report: { summary: "  Partial notes.\n" } }),
+      ]),
+    ).toEqual([
+      { who: "agent", text: "(run timed out, timeout, no reply) Its last output: Error: the run took too long." },
+      { who: "agent", text: "(run capped, budget, no reply) Its last output: Half a draft of the plan." },
+      { who: "agent", text: "(run timed out, no reply) Its last output: Partial notes." },
+    ]);
+    for (const status of ["cancelled", "capped", "timed_out"])
+      expect(chatLinesOf([run({ status, report: { summary: "Error: no." } })])[0]!.text).not.toBe("Error: no.");
   });
 
   it("leave out queued, cancelled, blank and card-only messages, failed runs and runs still going", () => {
@@ -67,7 +85,12 @@ describe("the chat's lines for the talker", () => {
         message({ text: " \n " }),
         message({ text: "", card: { kind: "call", summary: "An earlier call." } }),
         run({ status: "failed", report: { summary: "Error: the disk said no." } }),
+        // A failed run with partial output stores that output as its summary: left out too.
+        run({ status: "failed", report: { summary: "Half of the answer." } }),
         run({ status: "running", report: null }),
+        run({ status: "running", report: { summary: "Not done yet." } }),
+        run({ status: "queued", report: { summary: "Not started." } }),
+        run({ status: "timed_out", report: { summary: " " } }),
         run({ report: { summary: "   " } }),
         run({ report: { summary: 42 } }),
         run({ report: "a string, not a report" }),
@@ -126,6 +149,19 @@ describe("the chat part of a call's context", () => {
     });
     db.getCurrentSegment.mockResolvedValueOnce({ summary: "  " });
     expect((await callContextOf(deps, space, "agent-1", "thread-1")).chat?.summary).toBeNull();
+  });
+
+  it("says the chat has more when the read stopped short of its oldest item, and not otherwise", async () => {
+    db.pageThread.mockResolvedValueOnce({ items, nextBefore: 7, segments: [] });
+    expect((await callContextOf(deps, space, "agent-1", "thread-1")).chat).toEqual({
+      summary: "We planned the trip.",
+      lines: [
+        { who: "owner", text: "Book the train to Porto." },
+        { who: "agent", text: "Booked." },
+      ],
+      more: true,
+    });
+    expect((await callContextOf(deps, space, "agent-1", "thread-1")).chat).not.toHaveProperty("more");
   });
 
   it("leaves the chat out for a call with no chat, reading nothing of it", async () => {

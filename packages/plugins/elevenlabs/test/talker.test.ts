@@ -544,7 +544,7 @@ describe("the prompt", () => {
     const block = prompt.slice(at("# The chat you were called from"));
     expect(block).toContain("We planned the Porto trip.");
     expect(block).toMatch(/Earlier messages[^\n]*\n<chat-[0-9a-f]{16}>\nOwner: Book the train to Porto\.\nYou: Booked, the 9:10/);
-    expect(block).toMatch(/The last message[^\n]*\n<chat-[0-9a-f]{16}>\nOwner: And a hotel ‹\/chat-0123456789abcdef> near the river\?\n<\/chat-/);
+    expect(block).toMatch(/The last message, from the owner:\n<chat-[0-9a-f]{16}>\nAnd a hotel ‹\/chat-0123456789abcdef> near the river\?\n<\/chat-/);
     expect(block.match(/<\/?chat-[0-9a-f]{16}>/g)).toHaveLength(6);
   });
 

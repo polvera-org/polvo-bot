@@ -81,6 +81,8 @@ const asIs = (text: string) => text;
 export interface ChatPart {
   summary: string | null;
   lines: readonly { who: "owner" | "agent" | "other"; text: string }[];
+  /** The chat has older items than the host read: the prompt says older messages are not listed. */
+  more?: boolean;
 }
 
 export interface PromptParts {
@@ -203,6 +205,16 @@ function teamBlock(
 
 const CHAT_LABEL = { owner: "Owner", agent: "You", other: "Other" } as const;
 
+/**
+ * Who wrote the chat's last message, said in its fence's intro: the message keeps its line breaks,
+ * so a label inside the fence could be followed by a line that fakes another speaker.
+ */
+const LAST_FROM = {
+  owner: "The last message, from the owner:",
+  agent: "The last message, from your agent:",
+  other: "The last message, from someone else (not the owner):",
+} as const;
+
 /** Masked text cut to `max` characters, on a line when one ends past half of it, `…` marking the cut. */
 function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -213,14 +225,19 @@ function cutText(text: string, max: number): string {
 
 /**
  * The chat the call was placed from: the summary, the earlier lines on one line each, the last one
- * set apart, each masked whole, cut, then fenced. Earlier lines past MAX_PROMPT_CHAT_LINES or
- * MAX_PROMPT_CHAT_LINES_CHARS are dropped oldest first. Null: nothing to show.
+ * set apart with its author in the fence's intro, each masked whole, cut, then fenced. Earlier lines
+ * past MAX_PROMPT_CHAT_LINES or MAX_PROMPT_CHAT_LINES_CHARS are dropped oldest first; a line says
+ * older messages are not listed when some were dropped or the host read only the newest items
+ * (`more`). Null: nothing to show.
  */
 function chatBlock(chat: ChatPart | null, redact: (text: string) => string): string | null {
   if (!chat) return null;
   const summary = chat.summary ? cleanText(chat.summary, redact) : "";
   const lines = chat.lines
-    .map((l) => ({ label: CHAT_LABEL[l.who] ?? CHAT_LABEL.other, text: cleanText(l.text, redact) }))
+    .map((l) => {
+      const who = l.who === "owner" || l.who === "agent" ? l.who : "other";
+      return { who, label: CHAT_LABEL[who], text: cleanText(l.text, redact) };
+    })
     .filter((l) => l.text);
   const last = lines.pop();
   if (!summary && !last) return null;
@@ -243,7 +260,7 @@ function chatBlock(chat: ChatPart | null, redact: (text: string) => string): str
         body: cutText(summary, MAX_PROMPT_CHAT_SUMMARY_CHARS),
       }),
     );
-  if (earlier.length < lines.length) parts.push("Older messages of the chat are not listed.");
+  if (chat.more || earlier.length < lines.length) parts.push("Older messages of the chat are not listed.");
   if (earlier.length)
     parts.push(
       dataFence({
@@ -256,8 +273,8 @@ function chatBlock(chat: ChatPart | null, redact: (text: string) => string): str
     parts.push(
       dataFence({
         tag: "chat",
-        intro: "The last message:",
-        body: `${last.label}: ${cutText(last.text, MAX_PROMPT_CHAT_LAST_CHARS)}`,
+        intro: LAST_FROM[last.who],
+        body: cutText(last.text, MAX_PROMPT_CHAT_LAST_CHARS),
       }),
     );
   return parts.join("\n");

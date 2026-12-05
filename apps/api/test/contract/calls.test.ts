@@ -572,7 +572,7 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
       expect(at("# Your team")).toBeLessThan(at("# The chat you were called from"));
       const block = prompt.slice(at("# The chat you were called from"));
       expect(block).toContain("We are planning a trip to Porto next week.");
-      expect(block).toMatch(/The last message:\n<chat-[0-9a-f]{16}>\nOwner: And a hotel near the river\?\n<\/chat-/);
+      expect(block).toMatch(/The last message, from the owner:\n<chat-[0-9a-f]{16}>\nAnd a hotel near the river\?\n<\/chat-/);
       expect(block).toContain("You: Booked, the 9:10 from Lisbon.");
       expect(block).toContain("Other: Morning digest: two invoices open.");
       for (const hidden of ["Lisbon instead", "the hotel site broke", "Queued for later", "Never mind that", "An earlier call"])

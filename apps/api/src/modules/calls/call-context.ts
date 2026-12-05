@@ -29,8 +29,11 @@ const blank = (text: string) => text.trim() === "";
 
 /**
  * A chat's transcript items as the talker's lines, in their order. A message is a line when it was
- * sent and has text (a card alone is not); a run is the agent's line when it did not fail and its
- * report has a summary (a run still going has none).
+ * sent and has text (a card alone is not). A run is the agent's line when it ended with a summary in
+ * its report: a succeeded run's summary is its reply; a cancelled, capped or timed-out run's summary
+ * is only its last output (or its error, when it had none), so its line says the run ended without a
+ * reply, as the chat's record does (`outcomeText` in the engine's `runs/record.ts`). A failed run and
+ * a run still going are left out.
  */
 export function chatLinesOf(items: readonly ThreadItem[]): ChatLine[] {
   const lines: ChatLine[] = [];
@@ -42,13 +45,19 @@ export function chatLinesOf(items: readonly ThreadItem[]): ChatLine[] {
       lines.push({ who, text: m.text });
     } else {
       const { run } = item;
-      if (run.status === "failed") continue;
+      if (run.status === "failed" || run.status === "queued" || run.status === "running") continue;
       const report = run.report && typeof run.report === "object" ? (run.report as { summary?: unknown }) : null;
       if (typeof report?.summary !== "string" || blank(report.summary)) continue;
-      lines.push({ who: "agent", text: report.summary });
+      lines.push({ who: "agent", text: run.status === "succeeded" ? report.summary : unfinishedText(run, report.summary) });
     }
   }
   return lines;
+}
+
+/** A run that ended without a reply, and its last output: never the agent's reply (`record.ts`). */
+function unfinishedText(run: { status: string; endReason: string | null }, summary: string): string {
+  const how = [run.status.replace(/_/g, " "), run.endReason].filter(Boolean).join(", ");
+  return `(run ${how}, no reply) Its last output: ${summary.trim()}`;
 }
 
 /** The talker's context for a call to `agentId`, placed from the chat `threadId` (null: none). */
@@ -84,10 +93,15 @@ export async function callContextOf(
   };
 }
 
-/** The chat's summary and newest lines; null when it has neither. */
+/**
+ * The chat's summary and newest lines; null when it has neither. `more`: the chat has older items
+ * than the CALL_CHAT_ITEMS read, so the prompt says older messages are not listed.
+ */
 async function chatOf(space: SpaceRef, threadId: string): Promise<NonNullable<CallContext["chat"]> | null> {
   const stored = (await getCurrentSegment(space, threadId))?.summary ?? null;
   const summary = stored && !blank(stored) ? stored : null;
-  const lines = chatLinesOf((await pageThread(space, threadId, { limit: CALL_CHAT_ITEMS })).items);
-  return summary || lines.length ? { summary, lines } : null;
+  const page = await pageThread(space, threadId, { limit: CALL_CHAT_ITEMS });
+  const lines = chatLinesOf(page.items);
+  if (!summary && !lines.length) return null;
+  return { summary, lines, ...(page.nextBefore !== null ? { more: true } : {}) };
 }

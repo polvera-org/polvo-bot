@@ -94,8 +94,15 @@ export interface Scope {
 export interface CallContext {
   memory?: { text: string; cut: boolean } | null;
   team?: { name: string; description: string }[];
-  /** The chat the call was placed from. Absent: no chat, an empty chat, or it could not be read. */
-  chat?: { summary: string | null; lines: { who: "owner" | "agent" | "other"; text: string }[] } | null;
+  /**
+   * The chat the call was placed from. Absent: no chat, an empty chat, or it could not be read.
+   * `more`: the chat has older items than the host read.
+   */
+  chat?: {
+    summary: string | null;
+    lines: { who: "owner" | "agent" | "other"; text: string }[];
+    more?: boolean;
+  } | null;
 }
 
 /** A call the owner started and has not ended: the voice route answers only for these. */
