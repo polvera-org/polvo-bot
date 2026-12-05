@@ -432,10 +432,10 @@ keep a well-meaning agent on its side of the line. **They are not a security con
 can skip them with `git push --no-verify`, by clearing the env, or by calling the real binary.
 
 - **The pre-push hook** (`core.hooksPath` from the env, so a repository's config cannot turn it
-  off) refuses a push to `main`, `master`, `dev`, `develop`, the folder's base branch, the
-  remote's default branch and any branch listed in `POLVO_PROTECTED_BRANCHES` (spaces, commas or
-  newlines; it adds, never removes); a delete or rewrite of a branch not under `polvo/` or `agent/`; changes under
-  `.github/workflows/`; a secret-looking file (`.env*`, `*.pem`, `*.key`, `id_rsa*` and similar,
+  off) refuses a push to `main`, `master`, `dev`, `develop`, `development`, the folder's base
+  branch, the remote's default branch and any branch listed in `POLVO_PROTECTED_BRANCHES` (spaces,
+  commas or newlines; it adds, never removes); a delete or rewrite of a branch not under `polvo/`
+  or `agent/`; changes under `.github/workflows/`; a secret-looking file (`.env*`, `*.pem`, `*.key`, `id_rsa*` and similar,
   `.netrc`); and tags. A repository's own hooks (`.husky/`) do not run.
 - **The gh shim** refuses `pr merge`, `repo create|delete|rename|archive|edit`, `secret`,
   `variable`, `workflow`, `run rerun|cancel`, `cache delete`, `auth login|token|refresh`,

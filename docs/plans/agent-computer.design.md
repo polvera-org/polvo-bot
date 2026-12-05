@@ -339,7 +339,7 @@ they add to the list, never remove one.
 
 | Rule | Message (first line) |
 | --- | --- |
-| The remote ref is `main`, `master`, `dev`, `develop`, the folder's base branch, the default branch or a branch listed in `POLVO_PROTECTED_BRANCHES` | `polvo: you tried to update '<branch>'. Agents do not push to it. Push your own branch and open a pull request: git push -u origin HEAD:polvo/<name>, then gh pr create --base <branch>. The owner merges.` |
+| The remote ref is `main`, `master`, `dev`, `develop`, `development`, the folder's base branch, the default branch or a branch listed in `POLVO_PROTECTED_BRANCHES` | `polvo: you tried to update '<branch>'. Agents do not push to it. Push your own branch and open a pull request: git push -u origin HEAD:polvo/<name>, then gh pr create --base <branch>. The owner merges.` |
 | A delete or a non-fast-forward of a branch that does not start with `polvo/` or `agent/` | `polvo: '<branch>' is not a branch polvo made, so it is not rewritten or deleted. Make a new commit on top, or push to a polvo/ branch.` |
 | The pushed range changes `.github/workflows/` | `polvo: this push changes workflow files (<paths>). GitHub refuses that for this account. Leave the workflow change out and open an issue with the diff you propose: gh issue create --label needs-human.` |
 | The pushed range adds a sensitive path (`isSensitivePath`'s list: `.env*`, keys, `.netrc`) | `polvo: this push adds <path>, which looks like a secret. Remove it from the commit (git rm --cached) and push again.` |

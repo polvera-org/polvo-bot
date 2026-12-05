@@ -298,7 +298,7 @@ function push(dir, ref, extra = {}) {
   });
 }
 
-test("pre-push: refuses main, master, dev, develop, the default, base and configured branches", () => {
+test("pre-push: refuses main, master, dev, develop, development, the default, base and configured branches", () => {
   const dir = repoWithRemote("hook-a", "trunk");
   const listed = { POLVO_PROTECTED_BRANCHES: "release, staging" };
   for (const [ref, branch, extra] of [
@@ -306,6 +306,7 @@ test("pre-push: refuses main, master, dev, develop, the default, base and config
     ["HEAD:master", "master", {}],
     ["HEAD:dev", "dev", {}],
     ["HEAD:develop", "develop", {}],
+    ["HEAD:development", "development", {}],
     ["HEAD:trunk", "trunk", {}],
     ["HEAD:next", "next", { POLVO_BASE_BRANCH: "next" }],
     ["HEAD:release", "release", listed],
