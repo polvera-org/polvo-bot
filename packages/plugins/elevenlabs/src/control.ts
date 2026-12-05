@@ -88,7 +88,7 @@ export interface ElevenLabsControlService extends VoiceControlService {
   status(space: SpaceRef): Promise<VoiceStatus>;
   /**
    * A call is live: the voice route answers for its conversation id. A second register replaces it
-   * (the first ends). `memory` and `team` (`CallContext`) are for the prompt.
+   * (the first ends). `memory`, `team` and `chat` (`CallContext`) are for the prompt.
    * With `sessionId` and `userId` the talker writes each finished line into that call session
    * (`src/talker/transcript.ts`): the owner's as ElevenLabs hands them over, the agent's as spoken.
    */
@@ -260,6 +260,7 @@ export function createControl(state: PluginState, now: () => Date): ElevenLabsCo
         startedAt: call.startedAt ?? now(),
         memory: call.memory ?? null,
         team: call.team ?? [],
+        chat: call.chat ?? null,
         sessionId: call.sessionId && call.userId ? call.sessionId : null,
         userId: call.sessionId && call.userId ? call.userId : null,
         lastTurnAt: null,
