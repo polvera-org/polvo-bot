@@ -235,7 +235,7 @@ function chatBlock(chat: ChatPart | null, redact: (text: string) => string): str
   const summary = chat.summary ? cleanText(chat.summary, redact) : "";
   const lines = chat.lines
     .map((l) => {
-      const who = l.who === "owner" || l.who === "agent" ? l.who : "other";
+      const who: keyof typeof LAST_FROM = l.who === "owner" || l.who === "agent" ? l.who : "other";
       return { who, label: CHAT_LABEL[who], text: cleanText(l.text, redact) };
     })
     .filter((l) => l.text);
