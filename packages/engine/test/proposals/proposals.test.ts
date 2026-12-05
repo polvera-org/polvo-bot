@@ -8,6 +8,7 @@ import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  deleteAgent,
   ensureCurrentSegment,
   getProposal,
   listAudit,
@@ -20,6 +21,8 @@ import type { OpenPrInput } from "@polvo/workspaces";
 
 import {
   BASE_MOVED_NOTE,
+  DIVERGED_NOTE,
+  REMOTE_MOVED_NOTE,
   STALE_NOTE,
   UNSAVED_NOTE,
   cleanBody,
@@ -743,6 +746,155 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     await p().idle();
     expect(await p().get(t.space, made.id)).toMatchObject({ state: "open", error: null });
     expect(heads(remote)).toContain("polvo/crash ");
+  });
+
+  /**
+   * #224: a proposal whose remote branch moved on on GitHub after the chat pushed there (a review
+   * loop's fix landed on it, and maybe its pull request merged). Pushed under the chat's own
+   * branch name, as an earlier pull request of the chat was; then a commit on top lands there.
+   */
+  async function movedOn(title: string) {
+    const remote = await withRemote();
+    const { lead, threadId } = await rootChat();
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title, body: "", by: owner() });
+    const dir = await copyOf(threadId);
+    const mirror = path.dirname(readFileSync(path.join(dir, ".git", "objects", "info", "alternates"), "utf8").trim());
+    execFileSync("git", ["--git-dir", mirror, "-c", "protocol.file.allow=always", "push", "-q", remote, `${made.tipSha}:refs/heads/${made.branch}`]);
+    const theirs = gitIn(remote, "-c", "user.name=Loop", "-c", "user.email=loop@example.com", "commit-tree", `${made.tipSha}^{tree}`, "-p", made.tipSha, "-m", "fix: review");
+    gitIn(remote, "update-ref", `refs/heads/${made.branch}`, theirs);
+    await updateProposal(t.space, made.id, { remoteBranch: made.branch }, { states: ["proposed"] });
+    return { remote, lead, threadId, made, theirs };
+  }
+
+  it("a push refused as not a fast-forward says so, and Retry pushes to a fresh branch (#224)", async () => {
+    const { remote, threadId, made, theirs } = await movedOn("Moved on");
+    await approve(made.id);
+    await p().idle();
+    const failed = (await p().get(t.space, made.id))!;
+    expect(failed).toMatchObject({ state: "failed", note: DIVERGED_NOTE, remoteBranch: "polvo/moved-on" });
+    expect(failed.error).toContain(made.branch);
+    expect(failed.error).toMatch(/^Not a fast-forward/);
+    // Nothing was forced: the remote branch keeps what landed there.
+    expect(gitIn(remote, "rev-parse", `refs/heads/${made.branch}`)).toBe(theirs);
+    const s = await ensureCurrentSegment(t.space, threadId);
+    const said = (await listSessionMessages(t.space, s.id)).map((m) => m.text);
+    expect(said.some((x) => x.includes("Not a fast-forward") && x.includes("polvo/moved-on"))).toBe(true);
+
+    // The review queue says what Retry does now: not the same push again.
+    const entry = (await proposalSource(p()).entries(t.space)).find((e) => e.sourceId === made.id)!;
+    expect(entry.actions).toEqual(["retry", "reject", "open"]);
+    expect(entry.asks).toContain("new branch, polvo/moved-on");
+    expect(entry.problem).toBe(failed.error);
+
+    // Retry: the same commit goes to the fresh branch, and the pull request opens from there.
+    expect((await approve(made.id, "retry")).outcome).toBe("publishing");
+    await p().idle();
+    expect(await p().get(t.space, made.id)).toMatchObject({ state: "open", error: null, note: null, remoteBranch: "polvo/moved-on" });
+    expect(gitIn(remote, "rev-parse", "refs/heads/polvo/moved-on")).toBe(made.tipSha);
+    expect(opened.at(-1)).toMatchObject({ branch: "polvo/moved-on" });
+    expect(gitIn(remote, "rev-parse", `refs/heads/${made.branch}`)).toBe(theirs);
+  });
+
+  it("a refused push whose commit already landed in a merged pull request says so instead of failing (#224)", async () => {
+    const ws = t.engine.internals.deps.workspaces;
+    const real = ws.landedPr.bind(ws);
+    const asked: { branch: string; sha: string; bases: readonly string[] | undefined }[] = [];
+    ws.landedPr = (i) => {
+      asked.push({ branch: i.branch, sha: i.sha, bases: i.bases });
+      return Promise.resolve({ ok: true, value: { number: 189, url: "https://github.com/acme/repo/pull/189" } });
+    };
+    try {
+      const { remote, threadId, made, theirs } = await movedOn("Landed");
+      await approve(made.id);
+      await p().idle();
+      // Only a pull request merged into its base counts (not one into a lower branch of a stack).
+      expect(asked).toEqual([{ branch: made.branch, sha: made.tipSha, bases: [made.baseBranch] }]);
+      const landed = (await p().get(t.space, made.id))!;
+      expect(landed).toMatchObject({
+        state: "merged",
+        prNumber: 189,
+        prUrl: "https://github.com/acme/repo/pull/189",
+        error: null,
+      });
+      expect(landed.note).toContain("Already landed in #189");
+      expect(gitIn(remote, "rev-parse", `refs/heads/${made.branch}`)).toBe(theirs);
+      expect(opened).toEqual([]);
+      const s = await ensureCurrentSegment(t.space, threadId);
+      const said = (await listSessionMessages(t.space, s.id)).map((m) => m.text);
+      expect(said.some((x) => x.startsWith("Already landed in #189"))).toBe(true);
+      expect(said.some((x) => x.startsWith("The push did not go through"))).toBe(false);
+      // Nothing waits on the owner any more.
+      expect((await proposalSource(p()).entries(t.space)).find((e) => e.sourceId === made.id)).toBeUndefined();
+      expect(await listAudit(t.space, { target: made.id, action: "proposal.landed" })).toHaveLength(1);
+    } finally {
+      ws.landedPr = real;
+    }
+  });
+
+  it("an update refused as not a fast-forward after the check stays open and says to sync first (#224)", async () => {
+    const remote = await withRemote();
+    const { threadId } = await rootChat();
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Raced", body: "", by: owner() });
+    await approve(made.id);
+    await p().idle();
+    const pushed = (await p().get(t.space, made.id))!;
+    expect(pushed).toMatchObject({ state: "open", remoteBranch: "polvo/raced", error: null });
+    const next = await commit(threadId, "raced.md", "raced\n");
+    expect(await p().propose(t.space, { sourceThreadId: threadId, by: owner() })).toMatchObject({
+      id: made.id,
+      state: "open",
+      unpushed: true,
+      tipSha: next,
+    });
+
+    // A fix lands on the branch on GitHub after the check that it had not moved, just before the
+    // push: the push itself is refused.
+    const ws = t.engine.internals.deps.workspaces;
+    const real = ws.push.bind(ws);
+    let theirs = "";
+    ws.push = (...args) => {
+      theirs = gitIn(remote, "-c", "user.name=Loop", "-c", "user.email=loop@example.com", "commit-tree", `${pushed.tipSha}^{tree}`, "-p", pushed.tipSha, "-m", "fix: review");
+      gitIn(remote, "update-ref", "refs/heads/polvo/raced", theirs);
+      return real(...args);
+    };
+    try {
+      await approve(made.id);
+      await p().idle();
+    } finally {
+      ws.push = real;
+    }
+    expect(theirs).not.toBe("");
+    const row = (await p().get(t.space, made.id))!;
+    expect(row).toMatchObject({ state: "open", note: REMOTE_MOVED_NOTE, error: null, unpushed: true, remoteBranch: "polvo/raced" });
+    expect((await getProposal(t.space, made.id))!.pushedSha).toBe(pushed.tipSha);
+    // Nothing was forced: the remote branch keeps the fix.
+    expect(gitIn(remote, "rev-parse", "refs/heads/polvo/raced")).toBe(theirs);
+    const s = await ensureCurrentSegment(t.space, threadId);
+    const said = (await listSessionMessages(t.space, s.id)).map((m) => m.text);
+    expect(said).toContain(`Nothing was pushed: ${REMOTE_MOVED_NOTE}`);
+    expect(said.some((x) => x.startsWith("The push did not go through"))).toBe(false);
+    expect(await listAudit(t.space, { target: made.id, action: "proposal.remote_moved" })).toHaveLength(1);
+    const publishes = await listAudit(t.space, { target: made.id, action: "proposal.publish" });
+    expect(publishes.some((a) => (a.detail as { ok?: boolean }).ok === false)).toBe(false);
+  });
+
+  it("a failed proposal whose agent was deleted can still be dismissed from the queue (#224)", async () => {
+    await withRemote();
+    const { lead, threadId } = await rootChat();
+    const agent = { kind: "agent" as const, runId: crypto.randomUUID(), threadId, agentId: lead.id };
+    const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Orphan", body: "", by: agent });
+    await setProposalState(t.space, made.id, "approved", { from: ["proposed"], by: t.ownerId });
+    await setProposalState(t.space, made.id, "publishing", { from: ["approved"] });
+    await p().recover(t.space);
+    await deleteAgent(t.space, lead.id);
+
+    const view = (await p().get(t.space, made.id))!;
+    expect(view).toMatchObject({ state: "failed" });
+    const entry = (await proposalSource(p()).entries(t.space)).find((e) => e.sourceId === made.id)!;
+    expect(entry.actions).toContain("reject");
+    const r = await p().decide(t.space, made.id, { decision: "reject", by: by() });
+    expect(r).toMatchObject({ outcome: "rejected", proposal: { state: "rejected" } });
+    expect((await proposalSource(p()).entries(t.space)).find((e) => e.sourceId === made.id)).toBeUndefined();
   });
 
   /** Runs `fn` with the folder's "Open pull requests without asking" on, then off again. */

@@ -12,6 +12,7 @@ import {
   getLiveReviewItem,
   getReviewItem,
   listSessionMessages,
+  updateProposal,
   updateWorkspace,
 } from "@polvo/db";
 
@@ -452,6 +453,48 @@ describe.skipIf(!reachable)("an independent child", () => {
     expect(report).toContain("Not this one.");
     expect(row.closedAt).toBeNull();
     expect((await proposals().get(t.space, proposal!.id))!.state).toBe("rejected");
+  });
+
+  it("a refused push whose commit already landed opens nothing: no pull request item, nothing says it is open (#224)", async () => {
+    const ws = t.engine.internals.deps.workspaces;
+    const real = ws.landedPr.bind(ws);
+    ws.landedPr = () =>
+      Promise.resolve({ ok: true, value: { number: 189, url: "https://github.com/acme/repo/pull/189" } });
+    try {
+      const { f, remote } = await independent();
+      const proposal = (await proposalOf(f))!;
+      // Its branch on GitHub holds a commit the child does not have: the push is refused.
+      const theirs = gitIn(
+        remote,
+        "-c",
+        "user.name=Loop",
+        "-c",
+        "user.email=loop@example.com",
+        "commit-tree",
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "-m",
+        "elsewhere",
+      );
+      gitIn(remote, "update-ref", `refs/heads/${proposal.branch}`, theirs);
+      await updateProposal(t.space, proposal.id, { remoteBranch: proposal.branch }, { states: ["proposed"] });
+      await proposals().decide(t.space, proposal.id, {
+        decision: "approve",
+        seen: { tipSha: proposal.tipSha, textVersion: proposal.textVersion },
+        by: by(t),
+      });
+      await proposals().idle();
+      await t.settle();
+      expect(await proposals().get(t.space, proposal.id)).toMatchObject({ state: "merged", prNumber: 189 });
+      expect(gitIn(remote, "rev-parse", `refs/heads/${proposal.branch}`)).toBe(theirs);
+      // The pull request is merged already: the child is not pr_open, nothing waits on the owner,
+      // and the lead is not told that a pull request is open.
+      const child = (await childRow(t, f.child.id))!;
+      expect(child.state).not.toBe("pr_open");
+      expect(await getLiveReviewItem(t.space, f.child.id, "pull_request")).toBeNull();
+      expect(child.report ?? "").not.toContain("is open");
+    } finally {
+      ws.landedPr = real;
+    }
   });
 
   it("tells the owner whether a pull request can be opened, and whether the child changed anything", async () => {

@@ -32,6 +32,13 @@
   request `needs-human` and recorded no landed fix. The branch is now read after such an error:
   when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
   re-review can say Ready to merge.
+- **A pull request proposal whose branch moved on GitHub no longer fails the same way on every
+  Retry.** When GitHub refuses the push because its branch there has commits the chat's branch
+  does not (not a fast-forward), the proposal says so in plain words and names a new branch:
+  **Retry** sends the same commit there and opens the pull request from it, or **Reject** clears
+  it. When that commit is already in a merged pull request of the branch, the proposal reads
+  "Already landed in #N" and nothing waits on you. A proposal whose card cannot be read still has
+  **Reject** on the Review page.
 - **Only the space's owner can change GitHub.** Like dismissing a review item, every GitHub action
   that changes something is now the owner's: setting or removing the GitHub token, a repository's
   settings, pausing a repository or all of GitHub, resetting a repository's automation, answering
