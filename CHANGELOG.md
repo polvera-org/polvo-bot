@@ -18,10 +18,6 @@
 
 ### Fixes
 
-- **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
-  run only for the space's owner, like dismissing a review item. Any other member is refused with
-  "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
-  started the review.
 - **A fix that landed is reported as landed even when its push errored afterwards.** When the
   push of a fix onto a pull request's branch failed after GitHub had taken the commit (a lost
   response, a timeout), the run said it stopped: it posted a stop comment, labelled the pull
@@ -31,10 +27,13 @@
 - **Only the space's owner can change GitHub.** Like dismissing a review item, every GitHub action
   that changes something is now the owner's: setting or removing the GitHub token, a repository's
   settings, pausing a repository or all of GitHub, resetting a repository's automation, answering
-  a bot's question, posting an answer again, and **Try again** on the Review page (running a
-  review again). Any other member is refused with a message that names the action ("Only the
-  space's owner can run a review again.") and nothing changes; before, a member could do each of
-  these.
+  a bot's question, posting an answer again, **Try again** on the Review page (running a review
+  again), and saving the GitHub plugin's settings on the Plugins page (`PATCH
+  /api/plugins/github`: its token, its pause and its switch), and changing or deleting the GitHub
+  token from Settings › Logins (`PATCH` and `DELETE /api/credentials/:id`: its secret, the hosts
+  it may go to, its name). Any other member is refused with a
+  message that names the action ("Only the space's owner can run a review again.") and nothing
+  changes; before, a member could do each of these.
 - **The `needs-human` label comes off when the review loop says "Ready to merge".** Before, a pull request the loop had stopped on, escalated or asked about kept the `needs-human` label after a later commit was fixed and reported ready. Only `needs-human` comes off: a custom label set on the escalate node stays. A failed removal is logged and does not change the result.
 
 ## 0.2.2 (2026-12-03)
