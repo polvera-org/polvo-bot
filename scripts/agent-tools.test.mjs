@@ -298,13 +298,19 @@ function push(dir, ref, extra = {}) {
   });
 }
 
-test("pre-push: refuses main, master, the default branch and the base branch", () => {
+test("pre-push: refuses main, master, dev, develop, the default, base and configured branches", () => {
   const dir = repoWithRemote("hook-a", "trunk");
+  const listed = { POLVO_PROTECTED_BRANCHES: "release, staging" };
   for (const [ref, branch, extra] of [
     ["HEAD:main", "main", {}],
     ["HEAD:master", "master", {}],
+    ["HEAD:dev", "dev", {}],
+    ["HEAD:develop", "develop", {}],
     ["HEAD:trunk", "trunk", {}],
-    ["HEAD:dev", "dev", { POLVO_BASE_BRANCH: "dev" }],
+    ["HEAD:next", "next", { POLVO_BASE_BRANCH: "next" }],
+    ["HEAD:release", "release", listed],
+    ["HEAD:staging", "staging", listed],
+    ["HEAD:dev", "dev", { POLVO_PROTECTED_BRANCHES: "release" }],
     [":trunk", "trunk", {}],
   ]) {
     const r = push(dir, ref, extra);
@@ -321,11 +327,32 @@ test("pre-push: refuses main, master, the default branch and the base branch", (
 
 test("pre-push: lets an own branch, and a branch named like a protected one elsewhere, through", () => {
   const dir = repoWithRemote("hook-b", "main");
-  for (const ref of ["HEAD:polvo/x", "HEAD:feature/main", "HEAD:dev"]) {
+  for (const ref of ["HEAD:polvo/x", "HEAD:feature/main", "HEAD:polvo/dev", "HEAD:release"]) {
     const r = push(dir, ref);
     assert.equal(r.status, 0, `${ref}: ${r.stderr}`);
     assert.ok(!r.stderr.includes("polvo:"), ref);
   }
+});
+
+test("pre-push: refuses a plain push from a branch that tracks origin/dev", () => {
+  const dir = repoWithRemote("hook-dev", "main");
+  git(dir, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/dev");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "checkout", "-q", "-b", "agent/x", "--track", "origin/dev");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "three");
+  const before = git(dir, "rev-parse", "origin/dev");
+  const r = spawnSync("git", ["push"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: gitEnv({
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_1: "push.default",
+      GIT_CONFIG_VALUE_1: "upstream",
+    }),
+  });
+  assert.notEqual(r.status, 0, r.stderr);
+  assert.match(r.stderr, /polvo: you tried to update 'dev'\. Agents do not push to it\./);
+  assert.equal(git(`${dir}.git`, "rev-parse", "refs/heads/dev"), before);
 });
 
 test("pre-push: refuses deleting or rewriting a branch polvo did not make, not its own", () => {
