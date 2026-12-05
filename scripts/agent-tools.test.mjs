@@ -310,6 +310,8 @@ test("pre-push: refuses main, master, dev, develop, the default, base and config
     ["HEAD:next", "next", { POLVO_BASE_BRANCH: "next" }],
     ["HEAD:release", "release", listed],
     ["HEAD:staging", "staging", listed],
+    ["HEAD:staging", "staging", { POLVO_PROTECTED_BRANCHES: "release\nstaging" }],
+    ["HEAD:staging", "staging", { POLVO_PROTECTED_BRANCHES: "release,\n  staging\n" }],
     ["HEAD:dev", "dev", { POLVO_PROTECTED_BRANCHES: "release" }],
     [":trunk", "trunk", {}],
   ]) {

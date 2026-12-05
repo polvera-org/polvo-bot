@@ -21,7 +21,7 @@
 - **An agent's push to `dev` is refused.** The push guard on an agent's computer now refuses a
   push to `dev` and `develop` as well as the default branch, the base branch, `main` and `master`,
   also a plain `git push` from a branch that tracks `origin/dev`. `POLVO_PROTECTED_BRANCHES`
-  (names split on spaces or commas) adds more branches; it never removes one.
+  (names split on spaces, commas or newlines) adds more branches; it never removes one.
 - **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
   run only for the space's owner, like dismissing a review item. Any other member is refused with
   "Only the space's owner can run a review again." and nothing runs; before, a member's Try again

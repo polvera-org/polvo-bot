@@ -2,7 +2,7 @@
 # pre-push in a computer run (agent's computer design 6.1): refuses the whole push when one ref
 # updates or deletes a protected branch: main, master, dev, develop, the remote's default branch,
 # the folder's base branch ($POLVO_BASE_BRANCH) and any listed in $POLVO_PROTECTED_BRANCHES (names
-# split on spaces or commas; it adds to the others, never removes one); deletes or rewrites a branch
+# split on spaces, commas or newlines; it adds to the others, never removes one); deletes or rewrites a branch
 # not under polvo/ or agent/; changes files under .github/workflows/; adds a secret-looking file
 # (.env*, *.pem, *.key, id_rsa*, .netrc); or is a tag.
 # Installed root-owned, 0755, as /opt/polvo/agent/hooks/pre-push; the run's env points
@@ -20,7 +20,8 @@ remote=${1:-origin}
 # branch that tracks origin/dev goes there under push.default=upstream).
 protected=" main master dev develop "
 [[ -z ${POLVO_BASE_BRANCH:-} ]] || protected+="$POLVO_BASE_BRANCH "
-IFS=$', \t' read -ra listed <<<"${POLVO_PROTECTED_BRANCHES:-}"
+# The whole value: -d '' reads past newlines (read then returns 1 at the end of input, hence || true).
+IFS=$', \t\n' read -d '' -ra listed <<<"${POLVO_PROTECTED_BRANCHES:-}" || true
 for name in "${listed[@]}"; do protected+="$name "; done
 head=$(git symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null) || head=""
 [[ -z $head ]] || protected+="${head#refs/remotes/"$remote"/} "

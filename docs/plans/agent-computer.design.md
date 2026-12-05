@@ -333,11 +333,13 @@ today's behaviour and the README says so.
 
 It reads the lines git gives it (local ref, local sha, remote ref, remote sha) and refuses the
 whole push when one line breaks a rule. The base branch comes from `POLVO_BASE_BRANCH` in the
-run's env (the folder's base); the default branch from `refs/remotes/origin/HEAD`.
+run's env (the folder's base); the default branch from `refs/remotes/origin/HEAD`. Extra protected
+names come from `POLVO_PROTECTED_BRANCHES` in the run's env, split on spaces, commas or newlines;
+they add to the list, never remove one.
 
 | Rule | Message (first line) |
 | --- | --- |
-| The remote ref is the folder's base branch or the default branch | `polvo: you tried to update '<branch>'. Agents do not push to it. Push your own branch and open a pull request: git push -u origin HEAD:polvo/<name>, then gh pr create --base <branch>. The owner merges.` |
+| The remote ref is `main`, `master`, `dev`, `develop`, the folder's base branch, the default branch or a branch listed in `POLVO_PROTECTED_BRANCHES` | `polvo: you tried to update '<branch>'. Agents do not push to it. Push your own branch and open a pull request: git push -u origin HEAD:polvo/<name>, then gh pr create --base <branch>. The owner merges.` |
 | A delete or a non-fast-forward of a branch that does not start with `polvo/` or `agent/` | `polvo: '<branch>' is not a branch polvo made, so it is not rewritten or deleted. Make a new commit on top, or push to a polvo/ branch.` |
 | The pushed range changes `.github/workflows/` | `polvo: this push changes workflow files (<paths>). GitHub refuses that for this account. Leave the workflow change out and open an issue with the diff you propose: gh issue create --label needs-human.` |
 | The pushed range adds a sensitive path (`isSensitivePath`'s list: `.env*`, keys, `.netrc`) | `polvo: this push adds <path>, which looks like a secret. Remove it from the commit (git rm --cached) and push again.` |

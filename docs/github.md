@@ -614,8 +614,9 @@ branch goes to `polvo/<slug>`. Who gets a computer run, and how to turn it on an
 What the token allows is what you gave it in [section 2](#2-connect-a-bot-account). Inside that,
 two pieces ask the agent to stay on its side; they are guidance, not a wall:
 
-- **A pre-push hook** refuses a push to `main`, `master`, the folder's base branch or the default
-  branch, a delete or rewrite of a branch not under `polvo/` or `agent/`, workflow changes, a
+- **A pre-push hook** refuses a push to `main`, `master`, `dev`, `develop`, the folder's base
+  branch, the remote's default branch and any branch listed in `POLVO_PROTECTED_BRANCHES` (spaces,
+  commas or newlines; it adds, never removes), a delete or rewrite of a branch not under `polvo/` or `agent/`, workflow changes, a
   secret-looking file, and tags.
 - **The `gh` command** refuses `gh pr merge` ("agents do not merge. The owner merges on GitHub"),
   repository changes, secrets and variables, workflows, sign-in, gists, and deleting, closing or
