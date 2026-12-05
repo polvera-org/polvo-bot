@@ -180,3 +180,65 @@ describe("updatePr", () => {
     });
   });
 });
+
+describe("landedPr (#224)", () => {
+  const TIP = "c".repeat(40);
+  const list = `GET /repos/acme/app/pulls?state=closed&head=${encodeURIComponent("acme:agent/x")}&per_page=10`;
+  const ask = { remoteUrl: "git@github.com:acme/app.git", branch: "agent/x", sha: TIP, token: "ghp_secret" };
+  const merged = (o: Record<string, unknown> = {}) =>
+    pr({
+      number: 189,
+      state: "closed",
+      merged_at: "2026-12-04T10:00:00Z",
+      html_url: "https://github.com/acme/app/pull/189",
+      head: { ref: "agent/x", sha: HEAD },
+      ...o,
+    });
+
+  test("a merged pull request of the branch whose head holds the commit", async () => {
+    const { ws, calls } = stub({
+      [list]: { status: 200, body: [merged()] },
+      [`GET /repos/acme/app/compare/${HEAD}...${TIP}`]: { status: 200, body: { status: "behind" } },
+    });
+    expect(await ws.landedPr(ask)).toEqual({
+      ok: true,
+      value: { number: 189, url: "https://github.com/acme/app/pull/189" },
+    });
+    expect(calls.every((c) => c.auth === "Bearer ghp_secret")).toBe(true);
+    // Its head is the commit itself: no comparison needed.
+    const same = stub({ [list]: { status: 200, body: [merged({ head: { ref: "agent/x", sha: TIP } })] } });
+    expect(await same.ws.landedPr(ask)).toMatchObject({ ok: true, value: { number: 189 } });
+    expect(same.calls).toHaveLength(1);
+  });
+
+  test("none when the commit is not in it, the pull request was closed unmerged, or there is none", async () => {
+    for (const status of ["ahead", "diverged"]) {
+      const { ws } = stub({
+        [list]: { status: 200, body: [merged()] },
+        [`GET /repos/acme/app/compare/${HEAD}...${TIP}`]: { status: 200, body: { status } },
+      });
+      expect(await ws.landedPr(ask)).toEqual({ ok: true, value: null });
+    }
+    // GitHub does not know the commit at all.
+    const unknown = stub({ [list]: { status: 200, body: [merged()] } });
+    expect(await unknown.ws.landedPr(ask)).toEqual({ ok: true, value: null });
+    const closed = stub({ [list]: { status: 200, body: [merged({ merged_at: null })] } });
+    expect(await closed.ws.landedPr(ask)).toEqual({ ok: true, value: null });
+    expect(closed.calls).toHaveLength(1);
+    const none = stub({ [list]: { status: 200, body: [] } });
+    expect(await none.ws.landedPr(ask)).toEqual({ ok: true, value: null });
+  });
+
+  test("a failure is an answer, never a throw; no token or no GitHub asks nothing", async () => {
+    const { ws, calls } = stub({ [list]: { status: 401, body: {} } });
+    expect(await ws.landedPr(ask)).toMatchObject({ ok: false, reason: "auth" });
+    expect(await ws.landedPr({ ...ask, token: null })).toMatchObject({ ok: false, reason: "no_token" });
+    expect(await ws.landedPr({ ...ask, remoteUrl: "/srv/repo.git" })).toMatchObject({
+      ok: false,
+      reason: "not_github",
+    });
+    expect(calls).toHaveLength(1);
+    await expect(ws.landedPr({ ...ask, branch: "-x" })).rejects.toBeTruthy();
+    await expect(ws.landedPr({ ...ask, sha: "nope" })).rejects.toMatchObject({ code: "config" });
+  });
+});

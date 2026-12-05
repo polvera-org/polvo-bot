@@ -684,3 +684,86 @@ export async function updatePr(
     return failure("failed");
   }
 }
+
+/** A full commit sha (core.ts has the same; it imports this file, so it is not imported here). */
+const SHA_RE_GH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+export interface LandedPrInput {
+  remoteUrl: string;
+  /** The remote branch the pull request was opened from. */
+  branch: string;
+  /** The commit to look for: a full sha. */
+  sha: string;
+  /** GitHub token with pull-request access. Null: the call is skipped (`no_token`). */
+  token: string | null;
+  /** The repository, when the remote URL is not a github.com one (a GitHub API stand-in). */
+  repo?: { owner: string; repo: string };
+}
+
+/** A merged pull request that holds a commit already. */
+export interface LandedPr {
+  number: number;
+  url: string;
+}
+
+/**
+ * The merged pull request of `branch` whose head holds `sha` (the commit itself, or one after it):
+ * what that commit's push would have sent already landed. Null when there is none: no merged pull
+ * request of the branch, or none that holds the commit (GitHub's compare, `behind` or
+ * `identical`). Never throws for a GitHub or network failure.
+ */
+export async function landedPr(
+  i: LandedPrInput,
+  o: GithubCallOptions,
+): Promise<GithubResult<LandedPr | null>> {
+  assertBranchName(i.branch);
+  if (!SHA_RE_GH.test(i.sha)) throw new WorkspaceError("config", "landedPr needs a full commit sha");
+  const gh = i.repo ?? parseGithubRemote(i.remoteUrl);
+  if (!gh) return failure("not_github");
+  if (!i.token) return failure("no_token");
+  const now = o.now ?? Date.now;
+  const headers = githubHeaders(i.token);
+  const repoPath = repoPathOf(gh);
+  const signal = signalOf(o);
+  const head = encodeURIComponent(`${gh.owner}:${i.branch}`);
+  try {
+    const res = await o.fetch(
+      `${o.apiBase}${repoPath}/pulls?state=closed&head=${head}&per_page=10`,
+      { headers, signal },
+    );
+    if (!res.ok) return failureOf(res, now());
+    const body = await res.json();
+    if (!Array.isArray(body)) return failure("failed", res.status);
+    for (const item of body) {
+      const r = item as {
+        number?: unknown;
+        html_url?: unknown;
+        merged_at?: unknown;
+        head?: { sha?: unknown } | null;
+      } | null;
+      if (typeof r?.number !== "number" || typeof r.html_url !== "string") continue;
+      if (typeof r.merged_at !== "string" || r.merged_at === "") continue;
+      const headSha = r.head?.sha;
+      if (typeof headSha !== "string" || !SHA_RE_GH.test(headSha)) continue;
+      const pr = { number: r.number, url: r.html_url };
+      if (headSha === i.sha) return { ok: true, value: pr };
+      // `base...head`: `behind` means the commit is an ancestor of the pull request's head.
+      const cmp = await o.fetch(`${o.apiBase}${repoPath}/compare/${headSha}...${i.sha}`, {
+        headers,
+        signal,
+      });
+      if (!cmp.ok) continue;
+      const status = ((await cmp.json()) as { status?: unknown } | null)?.status;
+      if (status === "behind" || status === "identical") return { ok: true, value: pr };
+    }
+    return { ok: true, value: null };
+  } catch (err) {
+    if (!o.signal?.aborted)
+      o.log?.warn(
+        { err, repo: `${gh.owner}/${gh.repo}`, call: "landed" },
+        "github pull request call failed",
+      );
+    return failure("failed");
+  }
+}
+
