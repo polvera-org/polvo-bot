@@ -83,6 +83,12 @@ export interface ComputerEnvOptions {
    * the URL and the path of the run's token file, never a GitHub token.
    */
   broker?: { url: string; tokenFile: string } | null;
+  /**
+   * The space's owner turned branch protection off (the GitHub plugin's `branchProtectionOff`):
+   * `POLVO_BRANCH_PROTECTION=off`, and the pre-push hook then refuses no push for the branch it
+   * names. Its other rules stay. Absent or false: no variable, every protected branch protected.
+   */
+  branchProtectionOff?: boolean;
 }
 
 export interface HarnessEnvOptions {
@@ -180,7 +186,10 @@ function proxyVars(
   };
 }
 
-/** A computer run's tool homes, release-age delay and broker variables (design 3.3, 4.2, G6). */
+/**
+ * A computer run's tool homes, release-age delay, broker variables (design 3.3, 4.2, G6) and the
+ * owner's branch-protection switch.
+ */
 function computerVars(
   computer: ComputerEnvOptions,
   homeVars: Record<string, string>,
@@ -195,6 +204,7 @@ function computerVars(
     out.POLVO_BROKER_URL = computer.broker.url;
     out.POLVO_BROKER_TOKEN_FILE = computer.broker.tokenFile;
   }
+  if (computer.branchProtectionOff === true) out.POLVO_BRANCH_PROTECTION = "off";
   return out;
 }
 

@@ -337,6 +337,62 @@ test("pre-push: lets an own branch, and a branch named like a protected one else
   }
 });
 
+test("pre-push: POLVO_BRANCH_PROTECTION=off lets a push to any protected branch through", () => {
+  const dir = repoWithRemote("hook-off", "trunk");
+  const off = {
+    POLVO_BRANCH_PROTECTION: "off",
+    POLVO_BASE_BRANCH: "next",
+    POLVO_PROTECTED_BRANCHES: "release",
+  };
+  for (const branch of ["main", "master", "dev", "develop", "development", "trunk", "next", "release"]) {
+    const r = push(dir, `HEAD:${branch}`, off);
+    assert.equal(r.status, 0, `${branch}: ${r.stderr}`);
+    assert.ok(!r.stderr.includes("polvo:"), branch);
+    assert.equal(git(`${dir}.git`, "rev-parse", `refs/heads/${branch}`), git(dir, "rev-parse", "HEAD"));
+  }
+});
+
+test("pre-push: any other POLVO_BRANCH_PROTECTION value keeps the protection on", () => {
+  const dir = repoWithRemote("hook-on", "trunk");
+  for (const value of ["", "on", "OFF", "Off", "0", "false", " off"]) {
+    const r = push(dir, "HEAD:main", { POLVO_BRANCH_PROTECTION: value });
+    assert.notEqual(r.status, 0, JSON.stringify(value));
+    assert.match(r.stderr, /polvo: you tried to update 'main'\./, JSON.stringify(value));
+  }
+});
+
+test("pre-push: POLVO_BRANCH_PROTECTION=off keeps the other rules", () => {
+  const dir = repoWithRemote("hook-off-rules", "main");
+  const off = { POLVO_BRANCH_PROTECTION: "off" };
+  // A tag, a delete of a branch polvo did not make, a rewrite of the default branch.
+  git(dir, "tag", "v1");
+  let r = push(dir, "refs/tags/v1", off);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /polvo: agents do not push tags\./);
+  r = push(dir, ":main", off);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /polvo: 'main' is not a branch polvo made/);
+  r = push(dir, "HEAD:main", off);
+  assert.equal(r.status, 0, r.stderr);
+  git(dir, "reset", "-q", "--hard", "HEAD~1");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "other");
+  r = push(dir, "+HEAD:main", off);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /polvo: 'main' is not a branch polvo made/);
+  // A secret-looking file and a workflow change.
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "reset", "-q", "--hard", "origin/main");
+  writeFileSync(path.join(dir, ".env"), "X=1\n");
+  mkdirSync(path.join(dir, ".github/workflows"), { recursive: true });
+  writeFileSync(path.join(dir, ".github/workflows/ci.yml"), "on: push\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "secret and workflow");
+  r = push(dir, "HEAD:main", off);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /polvo: this push adds \.env, which looks like a secret/);
+  assert.match(r.stderr, /polvo: this push changes workflow files \(\.github\/workflows\/ci\.yml\)/);
+});
+
 test("pre-push: refuses a plain push from a branch that tracks origin/dev", () => {
   const dir = repoWithRemote("hook-dev", "main");
   git(dir, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/dev");

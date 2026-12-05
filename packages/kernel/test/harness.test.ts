@@ -215,6 +215,27 @@ describe("buildHarnessEnv", () => {
     expect(() => computerEnv({ broker: { url: "http://127.0.0.1:4421", tokenFile: "rel" } })).toThrow(/absolute/);
   });
 
+  it("a computer run with branch protection off: POLVO_BRANCH_PROTECTION=off, nothing else changes", () => {
+    const on = computerEnv();
+    expect(on.POLVO_BRANCH_PROTECTION).toBeUndefined();
+    expect(computerEnv({ branchProtectionOff: false })).toEqual(on);
+    const off = computerEnv({ branchProtectionOff: true });
+    expect(off.POLVO_BRANCH_PROTECTION).toBe("off");
+    const { POLVO_BRANCH_PROTECTION: _, ...rest } = off;
+    expect(rest).toEqual(on);
+    // The builder sets it: a run's extra env cannot.
+    expect(() =>
+      buildHarnessEnv({
+        home: "/h",
+        proxyUrl: PROXY,
+        computer: { branchProtectionOff: true },
+        extra: { POLVO_BRANCH_PROTECTION: "on" },
+      }),
+    ).toThrow(/set by the builder/);
+    // A standard run never gets it.
+    expect(buildHarnessEnv({ home: "/h", proxyUrl: PROXY }).POLVO_BRANCH_PROTECTION).toBeUndefined();
+  });
+
   it("a standard run keeps today's env exactly: no tool homes, no shim folder, no broker", () => {
     const standard = buildHarnessEnv({ home: "/h", proxyUrl: PROXY });
     expect(buildHarnessEnv({ home: "/h", proxyUrl: PROXY, computer: null })).toEqual(standard);

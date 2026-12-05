@@ -3,7 +3,8 @@
 # updates or deletes a protected branch: main, master, dev, develop, development, the remote's
 # default branch, the folder's base branch ($POLVO_BASE_BRANCH) and any listed in
 # $POLVO_PROTECTED_BRANCHES (names split on spaces, commas or newlines; it adds to the others, never
-# removes one); deletes or rewrites a branch
+# removes one), unless $POLVO_BRANCH_PROTECTION is exactly `off` (the owner's GitHub setting
+# "Let agents push to protected branches"; nothing else below changes); deletes or rewrites a branch
 # not under polvo/ or agent/; changes files under .github/workflows/; adds a secret-looking file
 # (.env*, *.pem, *.key, id_rsa*, .netrc); or is a tag.
 # Installed root-owned, 0755, as /opt/polvo/agent/hooks/pre-push; the run's env points
@@ -26,6 +27,9 @@ IFS=$', \t\n' read -d '' -ra listed <<<"${POLVO_PROTECTED_BRANCHES:-}" || true
 for name in "${listed[@]}"; do protected+="$name "; done
 head=$(git symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null) || head=""
 [[ -z $head ]] || protected+="${head#refs/remotes/"$remote"/} "
+# The owner switched branch protection off for the space: no branch is protected. Only the exact
+# value `off` does it; anything else keeps the list above.
+[[ ${POLVO_BRANCH_PROTECTION:-} != off ]] || protected=" "
 
 say() {
   printf "%s\nRules: %s/README.md\n" "$1" "$AGENT" >&2
