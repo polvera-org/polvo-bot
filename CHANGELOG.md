@@ -37,6 +37,11 @@
 
 ### Fixes
 
+- **An agent's push to `dev` is refused.** The push guard on an agent's computer now refuses a
+  push to `dev`, `develop` and `development` as well as the default branch, the base branch,
+  `main` and `master`, also a plain `git push` from a branch that tracks `origin/dev`.
+  `POLVO_PROTECTED_BRANCHES` (names split on spaces, commas or newlines) adds more branches; it
+  never removes one.
 - **A fix that landed is reported as landed even when its push errored afterwards.** When the
   push of a fix onto a pull request's branch failed after GitHub had taken the commit (a lost
   response, a timeout), the run said it stopped: it posted a stop comment, labelled the pull

@@ -8,12 +8,12 @@ Design: `docs/plans/agent-computer.design.md`, sections 3, 4 and 6.
 | `bin/gh` | The `gh` shim, first on PATH. Asks the credential broker for a token, runs the real gh with it. |
 | `libexec/gh` | The real gh, pinned by version and sha256 in `deploy/workspace/Dockerfile`. |
 | `libexec/git-credential-polvo` | git's credential helper. Asks the broker on `get`; `store` and `erase` do nothing. |
-| `hooks/pre-push` | Refuses a push to the default branch, the folder's base branch, `main` or `master`; deleting or rewriting a branch not under `polvo/` or `agent/`; changes to `.github/workflows/`; tags. |
+| `hooks/pre-push` | Refuses a push to a protected branch: the default branch, the folder's base branch, `main`, `master`, `dev`, `develop`, `development` and any listed in `POLVO_PROTECTED_BRANCHES` (spaces, commas or newlines; it adds, never removes); deleting or rewriting a branch not under `polvo/` or `agent/`; changes to `.github/workflows/`; tags. |
 
 ## The rules
 
 - Work on your own branch. `git push` goes to `polvo/<slug>`; another name: `git push -u origin HEAD:polvo/<name>`.
-- Do not push to the default or base branch. Open a pull request: `gh pr create --base <branch>`.
+- Do not push to the branch your pull requests target (the default or base branch, `main`, `master`, `dev`, `develop`, `development`), even when your branch tracks it. Open a pull request: `gh pr create --base <branch>`.
 - Merges are the owner's. Say the pull request is ready and stop.
 - Do not create, rename, archive, edit or delete repositories.
 - Do not delete, close or unlink project boards, or delete their fields. Reading items, adding them and setting their fields work.
