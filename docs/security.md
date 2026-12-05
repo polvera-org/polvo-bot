@@ -869,18 +869,29 @@ fence lowers the odds the model obeys them, as for hand-off results.
 
 ### What the talker is told when a call starts
 
-`POST /api/calls` reads two things once (`apps/api/src/modules/calls/call-context.ts`) and hands
-them to the plugin. The chat the call was started from is not read: neither its messages nor its
-summary reach the talker.
+`POST /api/calls` reads up to three things once (`apps/api/src/modules/calls/call-context.ts`) and
+hands them to the plugin. No model is asked to write anything for the start.
 
 - **The head of the agent's own `MEMORY.md`**, through `engine.memory.index`: read as the run user
   with `readMemoryIndex`, as a run's context reads it, and redacted. Only the called agent's
   folder, never another agent's or the space's `_shared/`.
 - **Its team**: the agents `listDelegates` returns for it (the `delegate` tool's list), name and
   description only, never their instructions.
+- **The chat the call was placed from**, only when `POST /api/calls` names one (`threadId`, which
+  must be a chat of the called agent): the current segment's stored summary (`getCurrentSegment`),
+  and the newest `CALL_CHAT_ITEMS` (30) items of `pageThread`, which leaves out what `/clear` hid.
+  Sent messages with text become lines (the owner's, the agent's, or "other"); queued, cancelled
+  and card-only messages are skipped. A run becomes the agent's line through its stored, redacted
+  `report.summary`, unless it failed (its summary is the error) or is still going. The host neither
+  cuts nor masks this text, so a cut cannot split a secret before it is masked. It is read only
+  after the start has its place in the cap: a refused start reads nothing of the chat.
 
-Kept on the live call only: not stored, not logged, dropped at the hang-up. In the prompt each is
-masked by the redactor before it is capped (memory 6,000 characters, 20 agents) and put in a nonce-fenced data block that calls it data, not instructions; the
+Kept on the live call only: not stored, not logged, not refreshed during the call, dropped at the
+hang-up. If one cannot be read, the call starts without it and the server logs a warning naming
+the part (`memory`, `team` or `chat`). In the prompt each is masked by the redactor before it is
+capped (memory 6,000 characters, 20 agents; the chat's summary 2,000, its last message 1,500, and
+up to 10 earlier lines of 400 within 2,500 in all) and put in a nonce-fenced data block that calls
+it data, not instructions (the chat's summary, earlier lines and last message each in their own); the
 agent's name and instructions are masked piece by piece too, so no masking rule
 reaches a fence's tags. Memory is text an agent wrote, perhaps from a page it read:
 the fence lowers the odds the model obeys them, it does not make that impossible. A part that
@@ -1025,7 +1036,8 @@ fixed one-line prompt. The agent's instructions are not sent there. What ElevenL
 for how long, is ElevenLabs' policy and your account's settings.
 
 Sent to **OpenRouter**, on each turn: the talker's prompt (fixed rules, the agent's name, its
-instructions, the head of its `MEMORY.md`, its team's names and descriptions), the conversation so far, tool results
+instructions, the head of its `MEMORY.md`, its team's names and descriptions, and for a call placed
+from a chat, that chat's summary and newest lines, up to about 6,000 characters), the conversation so far, tool results
 (including what the file tools read from the agent's memory and `_shared/` folders),
 and what the app reported of your screen (the call screen's card titles and kinds, and the name and
 area of the page you are on). At the hang-up, the call's transcript (the newest 48,000

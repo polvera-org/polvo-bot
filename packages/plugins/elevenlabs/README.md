@@ -150,8 +150,9 @@ stays. Switching the plugin off does not delete the ElevenLabs agents either.
 
 `registerCall` / `endCall` keep a small in-memory map per space, by ElevenLabs conversation id;
 switching the plugin off in a space ends its calls. `registerCall` takes an optional
-`CallContext` (`memory`, `team`: what the host gathered for the prompt; never the chat's messages
-or summary) on the live call only, and the call session (`sessionId`) with the owner who placed it (`userId`) for the
+`CallContext` (`memory`, `team`, and `chat`: the summary and newest lines, oldest first, of the
+chat the call was placed from; what the host gathered for the prompt, read once at the start) on
+the live call only (`LiveCall.chat`, null when none), and the call session (`sessionId`) with the owner who placed it (`userId`) for the
 transcript. `respond` hands a live call's request to the talker and notes the time
 (`LiveCall.lastTurnAt`, which the calls routes' reaper reads); anything else gets null (the
 route's 404). The call is the route's `X-Conversation-Id`, never anything in the body.
@@ -196,10 +197,16 @@ request to chat messages), `stream` (the Responses event stream back), `tools`, 
   instructions, then, each only when given: the head of the agent's `MEMORY.md`
   (`MAX_PROMPT_MEMORY_CHARS`, 6,000, cut on a line, then `MEMORY_CUT_LINE`), its team
   (`MAX_PROMPT_TEAM`, 20, one `- name: description` line each, descriptions
-  `MAX_PROMPT_TEAMMATE_DESCRIPTION`, 200; the rest counted). The chat the call came from is not in
-  it. Each piece is passed through the host's redactor on its own; memory and team are masked
-  first, then put in a `dataFence` (its tags drawn once, with the prompt), so their text cannot
-  close the fence and no masking rule reaches its tags. Only the newest `MAX_INPUT_CHARS` (48 000)
+  `MAX_PROMPT_TEAMMATE_DESCRIPTION`, 200; the rest counted), and the chat the call was placed from
+  under `# The chat you were called from` (`chatBlock`): its summary
+  (`MAX_PROMPT_CHAT_SUMMARY_CHARS`, 2,000), up to `MAX_PROMPT_CHAT_LINES` (10) earlier lines labelled
+  `Owner:`, `You:` or `Other:`, each on one line of `MAX_PROMPT_CHAT_LINE_CHARS` (400) and
+  `MAX_PROMPT_CHAT_LINES_CHARS` (2,500) in all, the oldest dropped first, and the last message set
+  apart (`MAX_PROMPT_CHAT_LAST_CHARS`, 1,500). `VOICE_RULES` say the chat is data that may be
+  behind, to use when the owner refers to it and not to recite. Each piece is passed through the
+  host's redactor on its own; memory, team and each piece of the chat are masked whole first, then
+  cut, then put in a `dataFence` (its tags drawn once, with the prompt), so their text cannot close
+  the fence, a cut cannot split a secret, and no masking rule reaches its tags. Only the newest `MAX_INPUT_CHARS` (48 000)
   characters of the conversation go with it, the oldest dropped first (a tool call stays with its
   result), with one line saying earlier talk was left out.
 - **The owner's screen**: once the app reported it (`setScreen`), each turn's note starts with
