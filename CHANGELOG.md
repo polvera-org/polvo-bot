@@ -18,6 +18,13 @@
 
 ### Fixes
 
+- **A pull request proposal whose branch moved on GitHub no longer fails the same way on every
+  Retry.** When GitHub refuses the push because its branch there has commits the chat's branch
+  does not (not a fast-forward), the proposal says so in plain words and names a new branch:
+  **Retry** sends the same commit there and opens the pull request from it, or **Reject** clears
+  it. When that commit is already in a merged pull request of the branch, the proposal reads
+  "Already landed in #N" and nothing waits on you. A proposal whose card cannot be read still has
+  **Reject** on the Review page.
 - **Only the space's owner can run a review again.** **Try again** on the Review page now starts a
   run only for the space's owner, like dismissing a review item. Any other member is refused with
   "Only the space's owner can run a review again." and nothing runs; before, a member's Try again
