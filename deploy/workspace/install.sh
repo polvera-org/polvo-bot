@@ -202,6 +202,7 @@ DIR=${POLVO_HOME:-$HOME/.polvo}
 VERSION=""
 DIGEST=""
 DIGEST_SET=0
+DIGEST_FROM_RELEASE=0
 IMAGE=""
 PROJECT=""
 PORT=""
@@ -239,6 +240,9 @@ install.sh: install, repair, upgrade or remove polvo in a container (deploy/work
   --version <v>             polvo version (default: the clone's, or this release's)
   --digest sha256:<hex>     pin the image to this digest (from the release notes; a release's
                             install.sh has its own version's built in)
+  --digest-from-release     with --digest, on a release: that digest was read from the release's
+                            install.sh (polvo upgrade does this); it must be the one in the
+                            install.sh downloaded and checked here, else nothing is installed
   --image <name>            image name (default ghcr.io/polvera-org/polvo)
   --project <name>          Compose project name (default polvo-ws); volumes are <name>_data,
                             <name>_harness, <name>_pgdata. A project or volume of that name
@@ -328,6 +332,7 @@ while [ $# -gt 0 ]; do
       DIGEST=$val
       DIGEST_SET=1
       ;;
+    --digest-from-release) DIGEST_FROM_RELEASE=1 ;;
     --image) IMAGE=$val ;;
     --project) PROJECT=$val ;;
     --port) PORT=$val ;;
@@ -368,6 +373,7 @@ for p in "$PORT" "$PAGES_PORT"; do
 done
 case $PROJECT in "") ;; *[!a-z0-9_-]* | [!a-z0-9]*) usage_fail "--project: lower-case letters, digits, '-' and '_', starting with a letter or digit" ;; esac
 [ -z "$DIGEST" ] || [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || usage_fail "--digest is sha256:<64 hex>"
+[ "$DIGEST_FROM_RELEASE" -eq 0 ] || [ -n "$DIGEST" ] || usage_fail "--digest-from-release needs --digest sha256:<64 hex>"
 # Every value below ends up in .env (one KEY=value line each) or in a URL: nothing but the
 # characters each one needs.
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
@@ -1183,6 +1189,7 @@ choose_source() {
   fi
   [ -n "$VERSION" ] || fail "could not tell which version to install; give --version"
   [[ $VERSION =~ $VERSION_RE ]] || fail "the version \"$VERSION\" is not like 1.2.3; give --version"
+  [ "$SOURCE" = release ] || [ "$DIGEST_FROM_RELEASE" -eq 0 ] || usage_fail "--digest-from-release is for a release install; the source here is the clone at $SOURCE"
   [ "$SOURCE" = release ] || return 0
   # A release pins the image by digest: the one stamped into this install.sh for its own version,
   # else --digest, else what .env pinned for this same version. A tag alone can be moved.
@@ -1264,6 +1271,7 @@ fetch_files() {
         fail "cannot download $url. Either release v$VERSION does not exist (or is still a draft), or this machine is offline. From a clone, run deploy/workspace/install.sh there; or set POLVO_RELEASE_BASE_URL."
     done
     verify_release "$stage"
+    check_release_digest "$stage"
   else
     for f in $FETCH_FILES; do
       cp "$(src_path "$f")" "$stage/$f" || fail "cannot read $(src_path "$f")"
@@ -1501,6 +1509,19 @@ verify_release() {
       step files warn "NOT verified: the GitHub CLI (gh) is not installed, so the release's signature was not checked. The files match ${out}SHA256SUMS, which catches a broken download, not a changed release. To check the signature: install gh (https://cli.github.com) and run this again"
     fi
   fi
+}
+
+# check_release_digest <stage>: with --digest-from-release, the digest given was read by polvo
+# upgrade from a download of the release's install.sh that nothing checked. The install.sh in the
+# stage is the one verify_release just checked (SHA256SUMS lists it; the signature covers that), so
+# the image pinned must be the one it stamps, or a host that served two different install.sh would
+# choose the image. An explicit --digest from the operator (a re-pin) is not checked.
+check_release_digest() {
+  local staged
+  [ "$DIGEST_FROM_RELEASE" -eq 1 ] || return 0
+  staged=$(sed -n 's/^DEFAULT_DIGEST=//p' "$1/install.sh" | head -n 1)
+  [ "$staged" = "$DIGEST" ] ||
+    fail "the image digest read from release v$VERSION's install.sh before the upgrade ($DIGEST) is not the one in its install.sh downloaded and checked now (${staged:-none}): the release served two different install.sh. Nothing was installed. Report it; to pin a digest yourself, from the release notes: polvo upgrade $VERSION --digest sha256:..."
 }
 
 # ── 5. Ports and network ────────────────────────────────────────────────────────────────────

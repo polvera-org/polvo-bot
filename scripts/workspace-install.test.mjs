@@ -1231,6 +1231,48 @@ test("N5: another version's files (an upgrade) are checked against the sums stam
   );
 });
 
+test("#214: --digest-from-release: a digest polvo upgrade read is refused unless the release's verified install.sh stamps it; a --digest by hand is not checked", () => {
+  const w = world();
+  const v1 = release(w);
+  // Release 0.9.0 as released (its install.sh stamps DIGEST), SHA256SUMS matching.
+  const v2 = path.join(path.dirname(v1), "v0.9.0");
+  mkdirSync(v2);
+  for (const f of readdirSync(v1)) writeFileSync(path.join(v2, f), readFileSync(path.join(v1, f)));
+  writeFileSync(
+    path.join(v2, "install.sh"),
+    readFileSync(path.join(v1, "install.sh"), "utf8").replace(/^DEFAULT_VERSION=.*$/m, "DEFAULT_VERSION=0.9.0"),
+  );
+  rehash(v2);
+  const other = `sha256:${"9".repeat(64)}`;
+  const base = ["--yes", "--no-open", "--no-start", "--source", "release", "--version", "0.9.0"];
+  // The install.sh polvo read pinned another digest than the one fetched and checked here.
+  let r = run(w, [...base, "--digest", other, "--digest-from-release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, new RegExp(`before the upgrade \\(${other}\\) is not the one in its install\\.sh downloaded and checked now \\(${DIGEST}\\)`));
+  assert.match(r.all, /Nothing was installed/);
+  assert.ok(!existsSync(path.join(w.dir, ".env")));
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+  // The same digest: installed, pinned to it.
+  r = run(w, [...base, "--digest", DIGEST, "--digest-from-release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  const env = path.join(w.dir, ".env");
+  assert.equal(envOf(env).POLVO_IMAGE_DIGEST, DIGEST);
+  // On an existing install: refused before anything is written, .env as it was.
+  const before = readFileSync(env, "utf8");
+  r = run(w, [...base, "--digest", other, "--digest-from-release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, new RegExp(`\\(${other}\\).*\\(${DIGEST}\\)`));
+  assert.equal(readFileSync(env, "utf8"), before);
+  // The operator's own --digest (a re-pin) is theirs: not compared with the release's.
+  r = run(w, [...base, "--digest", other], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.equal(envOf(env).POLVO_IMAGE_DIGEST, other);
+  // The flag says where a --digest came from: without one it is bad usage.
+  r = run(w, [...base, "--digest-from-release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 2, r.all);
+  assert.match(r.err, /--digest-from-release needs --digest/);
+});
+
 // ── #73 S1: the release's stamps and pins ───────────────────────────────────────────────────
 
 /** The Sandcrab files a release ships, by asset name, and where each is in a clone. */
