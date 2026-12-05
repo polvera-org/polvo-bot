@@ -688,6 +688,21 @@ export async function updatePr(
 /** A full commit sha (core.ts has the same; it imports this file, so it is not imported here). */
 const SHA_RE_GH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
+/** A merged pull request of a `pulls` list: its number, page and head commit; else null. */
+function mergedPrOf(item: unknown): { number: number; url: string; headSha: string } | null {
+  const r = item as {
+    number?: unknown;
+    html_url?: unknown;
+    merged_at?: unknown;
+    head?: { sha?: unknown } | null;
+  } | null;
+  if (typeof r?.number !== "number" || typeof r.html_url !== "string") return null;
+  if (typeof r.merged_at !== "string" || r.merged_at === "") return null;
+  const headSha = r.head?.sha;
+  if (typeof headSha !== "string" || !SHA_RE_GH.test(headSha)) return null;
+  return { number: r.number, url: r.html_url, headSha };
+}
+
 export interface LandedPrInput {
   remoteUrl: string;
   /** The remote branch the pull request was opened from. */
@@ -735,20 +750,12 @@ export async function landedPr(
     const body = await res.json();
     if (!Array.isArray(body)) return failure("failed", res.status);
     for (const item of body) {
-      const r = item as {
-        number?: unknown;
-        html_url?: unknown;
-        merged_at?: unknown;
-        head?: { sha?: unknown } | null;
-      } | null;
-      if (typeof r?.number !== "number" || typeof r.html_url !== "string") continue;
-      if (typeof r.merged_at !== "string" || r.merged_at === "") continue;
-      const headSha = r.head?.sha;
-      if (typeof headSha !== "string" || !SHA_RE_GH.test(headSha)) continue;
-      const pr = { number: r.number, url: r.html_url };
-      if (headSha === i.sha) return { ok: true, value: pr };
+      const merged = mergedPrOf(item);
+      if (!merged) continue;
+      const pr = { number: merged.number, url: merged.url };
+      if (merged.headSha === i.sha) return { ok: true, value: pr };
       // `base...head`: `behind` means the commit is an ancestor of the pull request's head.
-      const cmp = await o.fetch(`${o.apiBase}${repoPath}/compare/${headSha}...${i.sha}`, {
+      const cmp = await o.fetch(`${o.apiBase}${repoPath}/compare/${merged.headSha}...${i.sha}`, {
         headers,
         signal,
       });
