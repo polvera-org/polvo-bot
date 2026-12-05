@@ -192,7 +192,7 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
             if (/\[rejected\] \((non-fast-forward|fetch first)\)/.test(pushed.stdout))
               throw new WorkspaceError(
                 "diverged",
-                `${remoteBranch} on the remote has commits this branch does not, so the push was refused (not a fast-forward)`,
+                `Not a fast-forward: ${remoteBranch} on the remote has commits this branch does not`,
                 { details: { remoteBranch } },
               );
             const detail = pushFailureDetail(pushed.stdout, pushed.stderr);
