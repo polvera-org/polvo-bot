@@ -725,6 +725,26 @@ export interface LandedPrInput {
   repo?: { owner: string; repo: string };
 }
 
+/** Whether a pull request merged into `base` counts for `bases` (absent: any base does). */
+function mergedInto(base: string | null, bases: readonly string[] | undefined): boolean {
+  if (!bases) return true;
+  return base !== null && bases.includes(base);
+}
+
+/**
+ * Whether GitHub's compare at `url` (`head...sha`) says the commit is in the pull request's head:
+ * `behind` (an ancestor of it) or `identical`. False when the compare cannot be read.
+ */
+async function headHolds(
+  url: string,
+  o: { fetch: FetchLike; headers: Record<string, string>; signal: AbortSignal },
+): Promise<boolean> {
+  const cmp = await o.fetch(url, { headers: o.headers, signal: o.signal });
+  if (!cmp.ok) return false;
+  const status = ((await cmp.json()) as { status?: unknown } | null)?.status;
+  return status === "behind" || status === "identical";
+}
+
 /** A merged pull request that holds a commit already. */
 export interface LandedPr {
   number: number;
@@ -762,19 +782,13 @@ export async function landedPr(
     if (!Array.isArray(body)) return failure("failed", res.status);
     for (const item of body) {
       const merged = mergedPrOf(item);
-      if (!merged) continue;
       // Merged into another branch (a lower one of a stack): it may never reach these bases.
-      if (i.bases && (merged.base === null || !i.bases.includes(merged.base))) continue;
+      if (!merged || !mergedInto(merged.base, i.bases)) continue;
       const pr = { number: merged.number, url: merged.url };
       if (merged.headSha === i.sha) return { ok: true, value: pr };
-      // `base...head`: `behind` means the commit is an ancestor of the pull request's head.
-      const cmp = await o.fetch(`${o.apiBase}${repoPath}/compare/${merged.headSha}...${i.sha}`, {
-        headers,
-        signal,
-      });
-      if (!cmp.ok) continue;
-      const status = ((await cmp.json()) as { status?: unknown } | null)?.status;
-      if (status === "behind" || status === "identical") return { ok: true, value: pr };
+      const compare = `${o.apiBase}${repoPath}/compare/${merged.headSha}...${i.sha}`;
+      if (await headHolds(compare, { fetch: o.fetch, headers, signal }))
+        return { ok: true, value: pr };
     }
     return { ok: true, value: null };
   } catch (err) {

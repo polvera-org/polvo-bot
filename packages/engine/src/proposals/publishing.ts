@@ -348,7 +348,11 @@ export async function publish(
           );
         return;
       }
-      const landed = await landedIn(c, space, workspace, remoteBranch, row.tipSha, landedBases);
+      const landed = await landedIn(c, space, workspace, {
+        remoteBranch,
+        sha: row.tipSha,
+        bases: landedBases,
+      });
       if (landed) {
         await settleLanded(c, space, row, { landed, remoteBranch, by, sessionId });
         return;
@@ -406,10 +410,9 @@ async function landedIn(
   c: ProposalCtx,
   space: SpaceRef,
   workspace: Workspace | null,
-  remoteBranch: string,
-  sha: string,
-  bases: string[],
+  o: { remoteBranch: string; sha: string; bases: string[] },
 ): Promise<LandedPr | null> {
+  const { remoteBranch, sha, bases } = o;
   const remoteUrl = workspace?.remoteUrl;
   if (!workspace || !remoteUrl || bases.length === 0) return null;
   const ask = (token: string | null) =>

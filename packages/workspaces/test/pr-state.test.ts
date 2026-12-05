@@ -211,6 +211,25 @@ describe("landedPr (#224)", () => {
     expect(same.calls).toHaveLength(1);
   });
 
+  test("a compare that cannot be read passes to the next pull request; identical holds the commit", async () => {
+    const NEXT = "d".repeat(40);
+    const next = merged({
+      number: 191,
+      html_url: "https://github.com/acme/app/pull/191",
+      head: { ref: "agent/x", sha: NEXT },
+    });
+    const { ws, calls } = stub({
+      [list]: { status: 200, body: [merged(), next] },
+      [`GET /repos/acme/app/compare/${NEXT}...${TIP}`]: { status: 200, body: { status: "identical" } },
+    });
+    expect(await ws.landedPr(ask)).toEqual({
+      ok: true,
+      value: { number: 191, url: "https://github.com/acme/app/pull/191" },
+    });
+    // The list, the unreadable compare of #189, then the compare of #191.
+    expect(calls).toHaveLength(3);
+  });
+
   test("none when the commit is not in it, the pull request was closed unmerged, or there is none", async () => {
     for (const status of ["ahead", "diverged"]) {
       const { ws } = stub({
