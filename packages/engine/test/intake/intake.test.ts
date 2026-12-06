@@ -4,12 +4,14 @@ import type { Channel, InboundMessage, OutboundMessage } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import {
+  deleteAgent,
   getChannelBinding,
   getDefaultThread,
   getSession,
   getThread,
   getThreadByOriginKey,
   listAgentThreads,
+  listAgents,
   listAudit,
   listThreadSegments,
   updateSpaceSettings,
@@ -500,6 +502,18 @@ describe.skipIf(!reachable)("channel intake: who answers", () => {
     expect(await send(dm({ place: { id: "D5", kind: "dm" } }))).toBe(polvo.id);
     configured = "00000000-0000-4000-8000-000000000000";
     expect(await send(dm({ place: { id: "D6", kind: "dm" } }))).toBe(polvo.id);
+  });
+
+  it("with no answering agent set, goes to the main agent, also when an older agent can lead", async () => {
+    configured = null;
+    // Polvo (made above) is older and can lead; the stored main agent still wins.
+    const main = await t.agent({ name: "Zed" });
+    await updateSpaceSettings(t.space, { defaultAgentId: main.id });
+    expect(await send(dm({ place: { id: "D7", kind: "dm" } }))).toBe(main.id);
+    // A main agent that is gone falls back to the oldest agent that can lead.
+    await deleteAgent(t.space, main.id);
+    const polvo = (await listAgents(t.space)).find((a) => a.name === "Polvo")!;
+    expect(await send(dm({ place: { id: "D8", kind: "dm" } }))).toBe(polvo.id);
   });
 });
 
