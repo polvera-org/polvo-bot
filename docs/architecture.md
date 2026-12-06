@@ -414,7 +414,14 @@ proposals come with it: `createOrchestration` builds them and registers them thr
 request" card reads. The API reads them as `orchestration.proposals`.
 
 - **Who leads.** An agent with `can_lead`, in its own chat (depth 0, not a child chat). Only the
-  owner sets `can_lead`; setup sets it for the main agent.
+  owner sets `can_lead`; setup sets it for the main agent, and so does "Make main agent".
+- **The main agent.** One per space, found by `getMainAgent` (`@polvo/db`) and nowhere else: the
+  agent `space_settings.default_agent_id` names while it is live and has direct chat, else the
+  oldest live agent with `can_lead` and direct chat, else none. Setup stores the lead it installs;
+  `POST /api/agents/:id/main` stores another (it turns `can_lead` on and adds the catalog lead's
+  skills). Channel intake, the lines drawn to a plugin's agents, the agent a routine added from
+  the catalog asks (`core/lead` resolves to it; the lead is installed only when there is none) and
+  the web app (`mainAgentId` on `GET /api/space/settings`) all read it.
 - **A child** is a chat of its own (`threads.parent_thread_id`) with a row in `children`, its own
   copy on its own `agent/*` branch and a background-class run. **Stacked** children are cut from
   the lead's branch and merged back into it; **independent** ones start from the base branch and

@@ -45,6 +45,20 @@
   to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
   text goes to OpenRouter with each turn of the call, after redaction.
 
+### Agents
+
+- **Any agent can be the main agent.** In an agent's editor, under Advanced, the main agent is
+  marked, and any other saved agent you chat with has **Make main agent**: after a confirmation it
+  becomes the agent routines and channels ask, Can lead turns on and it gets the main agent's
+  skills. The agent that was main before keeps its skills and settings. A space set up before this
+  keeps its main agent with no change: the oldest agent that can lead and that you chat with.
+  Messages from Slack with no answering agent set, the lines drawn to a plugin's agents (GitHub's
+  Ayan and Vero), the agent a routine you add asks (no second Ori is added beside your main agent)
+  and the main agent's face in the app now all follow this one setting, also for a main agent you
+  made by hand. Routines already added keep the agent they were added with. An agent with direct
+  chat off is never the main agent: turning it off on the main agent hands the role to the oldest
+  agent that can lead and that you chat with.
+
 ### Work loop
 
 - **You choose how many issues the loop readies a day.** The `work-loop.md` settings note takes a

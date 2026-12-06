@@ -262,13 +262,17 @@ describe("hard delete", () => {
 
 describe("orchestration", () => {
   it("space settings fill the four limits; a patch never resets them", () => {
-    expect(spaceSettingsSchema.parse({ timezone: "UTC" })).toEqual({
+    expect(spaceSettingsSchema.parse({ timezone: "UTC", mainAgentId: null })).toEqual({
       timezone: "UTC",
+      mainAgentId: null,
       mergeMaxLines: 1000,
       mergeMaxFiles: 25,
       mergeMaxConflictFiles: 5,
       maxChildren: 5,
     });
+    // The main agent is read only: answered, never taken by a patch.
+    expect(() => spaceSettingsSchema.parse({ timezone: "UTC" })).toThrow();
+    expect(spaceSettingsPatch.parse({ mainAgentId: "00000000-0000-4000-8000-000000000000" })).toEqual({});
     expect(spaceSettingsPatch.parse({ maxChildren: 0 })).toEqual({ maxChildren: 0 });
     expect(() => spaceSettingsPatch.parse({ maxChildren: 21 })).toThrow();
     expect(() => spaceSettingsPatch.parse({ mergeMaxLines: -1 })).toThrow();
@@ -460,8 +464,9 @@ describe("orchestration defaults, written once (settings-simplify §7.6)", () =>
       mergeMaxFiles: 25,
       mergeMaxConflictFiles: 5,
     });
-    expect(spaceSettingsSchema.parse({ timezone: "UTC" })).toEqual({
+    expect(spaceSettingsSchema.parse({ timezone: "UTC", mainAgentId: null })).toEqual({
       timezone: "UTC",
+      mainAgentId: null,
       ...ORCHESTRATION_DEFAULTS,
     });
   });

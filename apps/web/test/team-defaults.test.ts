@@ -5,7 +5,7 @@
 import { GITHUB_NODE_TYPES, type StarterAgent } from "@polvo/shared";
 import { describe, expect, it } from "vitest";
 
-import { SPACE } from "../src/mock/fixtures/ids";
+import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { githubNote } from "../src/routes/auth/lead";
 import { startMockServer } from "./helpers";
 
@@ -113,6 +113,8 @@ describe("Vero and Ayan added by the GitHub plugin", () => {
 
   it("draws no line in a space with no main agent", async () => {
     const s = startMockServer();
+    // The demo's only agent with Can lead would be the main agent: switch it off.
+    await call(s, SPACE.polvera, "PATCH", `/agents/${AGENT.polLesson}`, { canLead: false });
     const before = await edgesOf(s, SPACE.polvera);
     await githubOn(s, SPACE.polvera);
     const names = (await agentsOf(s, SPACE.polvera)).map((a) => a.name);
