@@ -113,7 +113,7 @@ export function leadAgent(ctx: RouteContext): StarterAgent | null {
 
 /**
  * Names the main agent and gives it the face and personality chosen in setup (the traits live in
- * its instructions' style block, as the editor keeps them).
+ * its instructions' style block, as the editor keeps them), and stores it as the main agent.
  */
 async function shapeLead(
   space: SpaceRef,
@@ -129,6 +129,8 @@ async function shapeLead(
     // here too, so a lead installed before that keeps leading.
     await tx.updateAgent(leadId, { name: lead.name, avatarSeed: lead.avatarSeed, instructions, canLead: true });
     await rehashAgent(tx, leadId);
+    // The lead setup installs is the space's main agent: routines and channels ask it.
+    await tx.setMainAgent(leadId);
   });
 }
 

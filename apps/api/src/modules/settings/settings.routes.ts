@@ -3,6 +3,7 @@
 import {
   archiveWorkspace,
   createWorkspace,
+  getMainAgent,
   getSpaceSettings,
   getWorkspace,
   isUniqueViolation,
@@ -131,13 +132,19 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
   return checkOk;
 }
 
+/** The space's settings as the wire has them, with the main agent resolved. */
+async function settingsOf(space: SpaceRef, timezone: string) {
+  const settings = await getSpaceSettings(space);
+  return spaceSettingsDto(timezone, settings, (await getMainAgent(space))?.id ?? null);
+}
+
 export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   const { engine, credentials, log } = ctx.deps;
 
   // ── The space's own settings: the time zone schedules read in ─────────────
 
   app.get("/api/space/settings", { schema: { response: { 200: spaceSettingsSchema } } }, async (req) =>
-    spaceSettingsDto(spaceOf(req).timezone, await getSpaceSettings(spaceOf(req))),
+    settingsOf(spaceOf(req), spaceOf(req).timezone),
   );
 
   app.patch("/api/space/settings", { schema: { body: spaceSettingsPatch, response: { 200: spaceSettingsSchema } } }, async (req) => {
@@ -149,13 +156,13 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     // Refuse a bad zone before saving anything, so a refused PATCH changes nothing.
     if (newTz !== null) await checkTimezone(spaceOf(req), newTz);
     if (Object.values(limits).some((v) => v !== undefined)) await updateSpaceSettings(spaceOf(req), limits);
-    if (newTz === null) return spaceSettingsDto(space.timezone, await getSpaceSettings(spaceOf(req)));
+    if (newTz === null) return settingsOf(spaceOf(req), space.timezone);
     const row = await updateSpace(space.id, { timezone: newTz });
     if (!row) throw notFound("That space");
     // Schedules are armed with the zone they were opened in: arm them again in the new one.
     await ctx.deps.automations.closeSpace(space.id);
     await ctx.deps.automations.openSpace(spaceRefOf(row));
-    return spaceSettingsDto(row.timezone, await getSpaceSettings(spaceOf(req)));
+    return settingsOf(spaceOf(req), row.timezone);
   });
 
   // ── Programs on this machine (Settings › About), for a signed-in owner ────

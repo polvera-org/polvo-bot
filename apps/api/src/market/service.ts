@@ -28,7 +28,7 @@ import {
   yoursOf,
 } from "./entries.js";
 import type { MarketCtx } from "./entries.js";
-import { agentSlugOf, liveEdges, versionNewer } from "./hashes.js";
+import { agentSlugOf, liveEdges, rehashAgent, versionNewer } from "./hashes.js";
 import { drawLeadLines, installAgent, installSkill, removeRecord } from "./install.js";
 import { MARKET_PLUGIN, coreSource, pluginListings, pluginSource } from "./sources.js";
 import type { Source } from "./sources.js";
@@ -71,6 +71,13 @@ export interface Market {
     req: { pluginId: string; key: string; agents: string[]; skills: string[] },
     o?: { forPlugin?: boolean },
   ): Promise<{ agents: Record<string, string> }>;
+  /**
+   * Makes the agent the space's main agent (`POST /api/agents/:id/main`): stores it, turns Can
+   * lead on and attaches the catalog lead's skills it lacks (installing them when missing). The
+   * agent that was main before keeps its skills and switches. 409 for a deleted agent or one with
+   * direct chat off. A second call for the same agent changes nothing.
+   */
+  makeMain(space: SpaceRef, agentId: string): Promise<void>;
   /** Whether a bundled record has a newer version in the catalog (or its plugin's bundle). */
   updateAvailable(kind: "agent" | "skill", row: { sourcePlugin: string | null; sourceKey: string | null; sourceVersion: string | null }): boolean;
 }
@@ -332,10 +339,32 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             if (row) result[k] = row.id;
           }
         }
-        if (catalog.lead && created.length && (req.pluginId !== MARKET_PLUGIN || o.forPlugin))
-          await drawLeadLines(tx, catalog.lead.agent, created);
+        if (created.length && (req.pluginId !== MARKET_PLUGIN || o.forPlugin))
+          await drawLeadLines(tx, created);
       });
       return { agents: result };
+    },
+
+    async makeMain(space, agentId) {
+      await inAgentsTx(space, async (tx) => {
+        const a = await tx.getAgent(agentId);
+        if (!a) throw notFound("That agent");
+        if (a.deletedAt) throw conflict("That agent was deleted, so it cannot be the main agent.");
+        if (!a.directChat)
+          throw conflict("Turn on direct chat for this agent first: the main agent is one you chat with.");
+        await tx.setMainAgent(a.id);
+        if (!a.canLead) await tx.updateAgent(a.id, { canLead: true });
+        const lead = catalog.lead ? core.agents.get(catalog.lead.agent) : undefined;
+        const have = (await tx.listAgentSkills(a.id)).map((s) => s.id);
+        const skills = [...have];
+        for (const k of lead?.skills ?? []) {
+          if (!core.skills.has(k)) continue;
+          const { skill } = await installSkill(tx, core, k);
+          if (!skills.includes(skill.id)) skills.push(skill.id);
+        }
+        if (skills.length !== have.length) await tx.setAgentSkills(a.id, skills);
+        await rehashAgent(tx, a.id);
+      });
     },
 
     updateAvailable(kind, row) {
