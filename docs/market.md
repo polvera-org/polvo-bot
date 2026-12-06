@@ -16,7 +16,8 @@ Market says so on their page:
   not push to your phone.
   The main agent follows the "Run the work loop" skill: it reads the GitHub project board with
   `gh`, tends stuck children, moves the next Ready issues to In progress and starts one child per
-  issue, readies three Backlog issues a day, and keeps a daily ledger in shared memory. Issues
+  issue, readies Backlog issues (`Specs per day` in its `work-loop.md` settings note, 0 to 6,
+  default 3), and keeps a daily ledger in shared memory. Issues
   that fit your goals go first, then by Priority. Children open pull requests; you merge.
 - **Morning brief** (`core/morning-brief`): every day at 08:00 it wakes the main agent in its own
   chat, even with work in flight, and the main agent briefs you from the board and the ledger. It

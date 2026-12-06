@@ -35,6 +35,13 @@
   to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
   text goes to OpenRouter with each turn of the call, after redaction.
 
+### Work loop
+
+- **You choose how many issues the loop readies a day.** The `work-loop.md` settings note takes a
+  `Specs per day: <n>` line, 0 to 6, beside `Builds per round`; with no line it stays 3. Specs
+  still count toward the routine's daily child limit. The note's template and the first-goals
+  chat now write both lines. "Run the work loop" is now version 9: update it from the Market.
+
 ### Fixes
 
 - **An agent's push to `dev` is refused.** The push guard on an agent's computer now refuses a
