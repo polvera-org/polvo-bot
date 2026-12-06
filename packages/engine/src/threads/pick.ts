@@ -88,7 +88,7 @@ async function modelOf(
  * The picked folders, each checked: it exists and is not archived, and a target branch is a git
  * folder's, never an agent's, and a plain ref name (I3, `effectiveBase` checks the name).
  */
-async function foldersOf(space: SpaceRef, folders: FolderPick[]): Promise<Workspace[]> {
+async function foldersOf(c: ThreadsCtx, space: SpaceRef, folders: FolderPick[]): Promise<Workspace[]> {
   const out: Workspace[] = [];
   for (const f of folders) {
     const workspace = await getWorkspace(space, f.workspaceId);
@@ -100,9 +100,27 @@ async function foldersOf(space: SpaceRef, folders: FolderPick[]): Promise<Worksp
         `The folder "${workspace.name}" is not a git repository: it has no branches.`,
       );
     if (f.baseBranch !== null) effectiveBase({ baseBranch: null }, f.baseBranch);
+    if (f.baseBranch !== null && workspace.baseBranch && workspace.status === "ready")
+      await mustHaveBranch(c, space, workspace, f.baseBranch);
     out.push(workspace);
   }
   return out;
+}
+
+/**
+ * A target must be one of the folder's own branches, by its exact name: a cut from anything else
+ * ("HEAD", "origin/main", a typo) would fail on every run. Fetched once before refusing, so a
+ * branch made since the last fetch is found.
+ */
+async function mustHaveBranch(c: ThreadsCtx, space: SpaceRef, workspace: Workspace, branch: string) {
+  const has = async (refresh: boolean) =>
+    (
+      await c.actions.workspaceBranches(space, workspace.id, { q: branch, limit: 1000, refresh })
+    ).items.some((b) => b.name === branch);
+  if ((await has(false)) || (await has(true))) return;
+  throw new EngineError("invalid", `The folder "${workspace.name}" has no branch "${branch}".`, {
+    reason: "branch_not_found",
+  });
 }
 
 /**
@@ -140,7 +158,7 @@ export async function applyPick(
   // Everything that can refuse without the lock is checked first, before anything changes (I4).
   const model = await modelOf(space, threadId, pick);
   if (model) await checkModel(c, space, model);
-  const workspaces = pick.folders ? await foldersOf(space, pick.folders) : null;
+  const workspaces = pick.folders ? await foldersOf(c, space, pick.folders) : null;
   // Outside the lock, as for a harness switch: asking the old agent can take a while. Only when
   // the pick may open a segment; made again under the lock when it is stale.
   const before = await ensureCurrentSegment(space, threadId);
@@ -292,7 +310,17 @@ async function questionOf(
     for (const row of plan.recutExtras) {
       const ref = extraCheckoutRefOf(c.spaces, rt, row);
       const ask = ref ? await unsavedOf(c, ref, ["discard"]) : null;
-      if (ask) return ask;
+      if (!ask) continue;
+      // Asking again with only "discard" would throw away the start folder's work too.
+      if (decision === "commit") {
+        const name = (await getWorkspace(rt.space, row.workspaceId))?.name;
+        throw new EngineError(
+          "invalid",
+          `The folder "${name ?? "an extra folder"}" has unsaved work a new target would throw away. Commit or discard it there first, then change its target.`,
+          { reason: "extra_unsaved_work" },
+        );
+      }
+      return ask;
     }
   if (decision || !mainRef) return null;
   if (plan.baseChange) return unsavedOf(c, mainRef, ["commit", "discard"]);
