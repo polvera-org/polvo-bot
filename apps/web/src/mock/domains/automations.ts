@@ -1,4 +1,5 @@
 import {
+  MAIN_AGENT_REF,
   applyUpdateInput,
   automationInput,
   automationPatch,
@@ -39,6 +40,7 @@ import {
 import { cancelRun, decide, settleOrphans, startRun } from "./automations-run";
 import { isRunnable, validateGraph } from "./automations-validate";
 import { enabledPlugins } from "./plugins";
+import { mainAgentIdOf, storeMainAgent } from "./settings";
 import { byNewest, getInSpace, inSpace } from "./util";
 
 // ---------- the catalog this space sees ----------
@@ -404,9 +406,20 @@ function agentForKey(ctx: MockContext, key: string): string {
 function install(ctx: MockContext, key: string): AutomationRow {
   const entry = bundledList(ctx).find((b) => b.key === key);
   if (!entry) throw notFound("Ready-made automation");
+  // A step that asks the main agent keeps the reference; a space with none gets the lead, made
+  // the main agent (as the API's `bundleDeps`).
+  if (
+    entry.nodes.some(
+      (n) => n.type === "core.prompt_agent" && n.config.agentId === MAIN_AGENT_REF,
+    ) &&
+    !mainAgentIdOf(ctx)
+  )
+    storeMainAgent(ctx, agentForKey(ctx, "core/lead"));
   const map = (nodes: AutomationNode[]) =>
     nodes.map((n) =>
-      n.type === "core.prompt_agent" && typeof n.config.agentId === "string"
+      n.type === "core.prompt_agent" &&
+      typeof n.config.agentId === "string" &&
+      n.config.agentId !== MAIN_AGENT_REF
         ? { ...n, config: { ...n.config, agentId: agentForKey(ctx, n.config.agentId) } }
         : n,
     );

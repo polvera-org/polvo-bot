@@ -593,7 +593,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/morning-summary",
     kind: "automation",
-    version: "3",
+    version: "4",
     name: "Morning summary",
     summary: "Every weekday morning your main agent posts what to focus on today.",
     pitch:
@@ -602,7 +602,7 @@ export const CORE_SOURCE: CoreSource[] = [
     needsPlugins: [],
     whenOn:
       "Every weekday at 08:00 (your space's time zone), your main agent looks at what it knows of your priorities and the workspace and posts a short plan for the day to this routine's thread. It sends nothing outside the app.",
-    agents: ["core/lead"],
+    agents: [],
     skills: ["core/break-down-a-request"],
     graph: {
       nodes: [
@@ -618,7 +618,7 @@ export const CORE_SOURCE: CoreSource[] = [
           type: "core.prompt_agent",
           label: "Ask your main agent",
           config: {
-            agentId: "core/lead",
+            agentId: "main",
             prompt:
               "It is {{now}}. Write my morning summary in at most 8 lines: the 3 things that matter most today, anything waiting on me, and one thing you suggest I skip. Use your memory and the workspace. If you have nothing to go on, say so in one line and ask me what my priorities are this week.",
           },
@@ -641,7 +641,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/plan-my-day",
     kind: "automation",
-    version: "2",
+    version: "3",
     name: "Plan my day now",
     summary: "A button that asks your main agent to plan the rest of your day.",
     pitch:
@@ -650,7 +650,7 @@ export const CORE_SOURCE: CoreSource[] = [
     needsPlugins: [],
     whenOn:
       "Nothing runs by itself. When you press Run now, your main agent reads what it knows of your priorities and the workspace and posts a short plan for the rest of your day to this routine's thread.",
-    agents: ["core/lead"],
+    agents: [],
     skills: ["core/break-down-a-request"],
     graph: {
       nodes: [
@@ -660,7 +660,7 @@ export const CORE_SOURCE: CoreSource[] = [
           type: "core.prompt_agent",
           label: "Ask your main agent",
           config: {
-            agentId: "core/lead",
+            agentId: "main",
             prompt:
               "It is {{now}}. I pressed the button because I want to know what to do next. Give me a plan for the rest of today in at most 6 lines, starting with the one thing to do first. Use your memory and the workspace; if you lack context, ask me one question instead.",
           },
@@ -683,7 +683,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/weekly-memory-tidy",
     kind: "automation",
-    version: "2",
+    version: "3",
     name: "Weekly memory tidy-up",
     summary: "Once a week your main agent merges and trims its memory notes.",
     pitch:
@@ -692,7 +692,7 @@ export const CORE_SOURCE: CoreSource[] = [
     needsPlugins: [],
     whenOn:
       "Every Sunday at 18:00, your main agent goes through its own memory folder, merges duplicates, archives notes that are no longer true and rebuilds the index. It never deletes a note, and posts a short report to this routine's thread. Duplicate this routine and change the agent to tidy a teammate's memory.",
-    agents: ["core/lead"],
+    agents: [],
     skills: ["core/keep-memory-tidy"],
     graph: {
       nodes: [
@@ -708,7 +708,7 @@ export const CORE_SOURCE: CoreSource[] = [
           type: "core.prompt_agent",
           label: "Tidy memory",
           config: {
-            agentId: "core/lead",
+            agentId: "main",
             prompt:
               'It is {{now}}. Do your weekly memory tidy-up with the "Keep memory tidy" skill. Report in 5 lines or fewer. If your memory folder is empty, say so and stop.',
           },
@@ -731,7 +731,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/hourly-work-loop",
     kind: "automation",
-    version: "4",
+    version: "5",
     name: "Work loop",
     summary:
       "Every hour your main agent starts the next issues on your GitHub board, when nothing else is running.",
@@ -741,7 +741,7 @@ export const CORE_SOURCE: CoreSource[] = [
     needsPlugins: ["github"],
     whenOn:
       "Every hour from 06:00 to 22:00 (your space's time zone) it checks the work status first: nothing running, no child working, fewer than 8 children started today and fewer than 6 things waiting on you. Only then it wakes your main agent in your own chat with it. Your main agent reads your board with gh, tends stuck work, moves the next 3 to 5 Ready issues to In progress and starts one child each, readies Backlog issues, 3 a day unless your settings note says otherwise, and keeps a ledger in shared memory. Children open pull requests; you merge. It needs the GitHub plugin, your main agent with Can lead on and on its computer, a token with access to the board, and your goals: until your main agent can lead and you set goals with it, it checks quietly each hour and wakes no one. If you change the limits in its work status step, change the same numbers in the prompt: your main agent re-checks with them before it claims.",
-    agents: ["core/lead"],
+    agents: [],
     skills: ["core/work-loop"],
     graph: {
       nodes: [
@@ -781,7 +781,7 @@ export const CORE_SOURCE: CoreSource[] = [
           type: "core.prompt_agent",
           label: "Ask your main agent",
           config: {
-            agentId: "core/lead",
+            agentId: "main",
             thread: "agent",
             notify: false,
             prompt:
@@ -801,7 +801,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/morning-brief",
     kind: "automation",
-    version: "2",
+    version: "3",
     name: "Morning brief",
     summary:
       "Every morning at 8 your main agent briefs you on your GitHub board in your chat with it.",
@@ -811,7 +811,7 @@ export const CORE_SOURCE: CoreSource[] = [
     needsPlugins: ["github"],
     whenOn:
       "Every day at 08:00 (your space's time zone) it reads the work status and wakes your main agent in your own chat with it, even when work is in flight; if you are typing to it then, it waits its turn. Your main agent reads the ledger, your board and its children and briefs you in one screen: 3 to 5 priorities for today, what started, the goals that look done, the issues readied, what waits on you, what is blocked, and one question. With no goals set yet, it opens by offering to set them with you. It starts and moves nothing. It needs the GitHub plugin and your main agent on its computer, with a token that can read the board. For a plain morning note without GitHub, use Morning summary.",
-    agents: ["core/lead"],
+    agents: [],
     skills: ["core/work-loop"],
     graph: {
       nodes: [
@@ -834,7 +834,7 @@ export const CORE_SOURCE: CoreSource[] = [
           type: "core.prompt_agent",
           label: "Ask your main agent",
           config: {
-            agentId: "core/lead",
+            agentId: "main",
             thread: "agent",
             notify: true,
             prompt:

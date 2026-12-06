@@ -1,4 +1,4 @@
-import type { AutomationDto } from "@polvo/shared";
+import { MAIN_AGENT_REF, type AutomationDto } from "@polvo/shared";
 import { configure, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -229,6 +229,63 @@ describe("automation editor: settings from the schema", () => {
       ).toEqual({
         text: "The zine is live: {{nodes.publish.output.liveUrl}} {{nodes.build.output.text}}",
       }),
+    );
+  });
+});
+
+describe("automation editor: a step that asks the main agent", () => {
+  it("shows the main agent on the step, and the picker offers Main agent (its name) first", async () => {
+    const user = userEvent.setup();
+    const { server, router } = renderApp("/automations", { ...polvera, viewport: "phone" });
+    const res = await server.fetch("/api/automations", {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Daily plan",
+        enabled: false,
+        nodes: [
+          {
+            id: "start",
+            type: "core.manual",
+            kind: "trigger",
+            label: "By hand",
+            config: {},
+            position: { x: 0, y: 0 },
+          },
+          {
+            id: "ask",
+            type: "core.prompt_agent",
+            kind: "action",
+            label: "Plan the day",
+            config: { agentId: MAIN_AGENT_REF, prompt: "Plan my day from what you know." },
+            position: { x: 240, y: 0 },
+          },
+        ],
+        edges: [{ id: "e1", source: "start", target: "ask" }],
+      }),
+    });
+    expect(res.status).toBe(201);
+    const made = (await res.json()) as AutomationDto;
+    await router.navigate(`/automations/${made.id}/edit`);
+    // Lesson Writer is Polvera's main agent: the step names it, not "Pick who to ask".
+    const step = await screen.findByRole("button", { name: /^Plan the day\./ });
+    expect(step).not.toHaveAccessibleName(/Pick who to ask/);
+    await user.click(step);
+    const who = await screen.findByRole("combobox", { name: /^Who to ask/ });
+    expect(who).toHaveTextContent("Main agent (Lesson Writer)");
+    await user.click(who);
+    const names = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(names[0]).toBe("Main agent (Lesson Writer)");
+    expect(names).toContain("Lesson Writer");
+    // Picking the agent itself writes its id; picking Main agent again writes the reference.
+    await user.click(screen.getByRole("option", { name: "Lesson Writer" }));
+    await pick(user, /^Who to ask/, "Main agent (Lesson Writer)");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(async () =>
+      expect(
+        (await fetchAutomation(server, made.id)).nodes.find((n) => n.id === "ask")!.config.agentId,
+      ).toBe(MAIN_AGENT_REF),
     );
   });
 });

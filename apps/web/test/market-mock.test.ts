@@ -4,7 +4,9 @@ import { resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SPACE } from "../src/mock/fixtures/ids";
+import { MAIN_AGENT_REF } from "@polvo/shared";
+
+import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { marketLead, marketStarters, marketTeam } from "../src/mock/fixtures/market";
 import { startMockServer } from "./helpers";
 
@@ -239,9 +241,9 @@ describe("market mock: adding, undoing, removing", () => {
     expect((await names(s, "skills")).filter((n) => n === "keep-memory-tidy")).toHaveLength(1);
   });
 
-  it("adds a routine switched off, with its agent wired in", async () => {
+  it("adds a routine switched off, asking the main agent by reference: no agent added beside it", async () => {
     const s = server();
-    const res = await call<{ id: string }>(
+    const res = await call<{ id: string; added: { kind: string }[] }>(
       s,
       "POST",
       `/market/${enc("core/morning-summary")}/install`,
@@ -255,12 +257,43 @@ describe("market mock: adding, undoing, removing", () => {
     ).body;
     expect(auto.enabled).toBe(false);
     expect(auto.marketEntryId).toBe("core/morning-summary");
-    // the routine runs as the main agent, which holds the owner's priorities
-    const lead = (
-      await call<{ items: { id: string; name: string }[] }>(s, "GET", "/agents")
-    ).body.items.find((a) => a.name === "Ori");
-    expect(lead).toBeTruthy();
-    expect(auto.nodes.find((n) => n.config.agentId)?.config.agentId).toBe(lead?.id);
+    // the routine runs as the main agent (Lesson Writer in Polvera), whoever it is when it runs
+    expect(auto.nodes.find((n) => n.config.agentId)?.config.agentId).toBe(MAIN_AGENT_REF);
+    expect(res.body.added.some((c) => c.kind === "agent")).toBe(false);
+    const agents = (
+      await call<{ items: { id: string; name: string; skills: string[] }[] }>(s, "GET", "/agents")
+    ).body.items;
+    expect(agents.find((a) => a.name === "Ori")).toBeUndefined();
+    // the main agent has the routine's skill
+    const skills = (await call<{ items: { id: string; name: string }[] }>(s, "GET", "/skills")).body
+      .items;
+    const skill = skills.find((x) => x.name === "break-down-a-request")!;
+    expect(agents.find((a) => a.id === AGENT.polLesson)!.skills).toContain(skill.id);
+  });
+
+  it("a routine in a space with no main agent adds the lead once and makes it the main agent", async () => {
+    const s = server();
+    const first = await call<{
+      added: { kind: string; entryId: string; id: string; alreadyHad: boolean }[];
+    }>(s, "POST", `/market/${enc("core/morning-summary")}/install`, undefined, SPACE.mavu);
+    const lead = first.body.added.find((c) => c.kind === "agent" && c.entryId === "core/lead")!;
+    expect(lead).toMatchObject({ alreadyHad: false });
+    const settings = await call<{ mainAgentId: string | null }>(
+      s,
+      "GET",
+      "/space/settings",
+      undefined,
+      SPACE.mavu,
+    );
+    expect(settings.body.mainAgentId).toBe(lead.id);
+    const second = await call<{ added: { kind: string }[] }>(
+      s,
+      "POST",
+      `/market/${enc("core/plan-my-day")}/install`,
+      undefined,
+      SPACE.mavu,
+    );
+    expect(second.body.added.some((c) => c.kind === "agent")).toBe(false);
   });
 
   it("takes back exactly what an add created", async () => {

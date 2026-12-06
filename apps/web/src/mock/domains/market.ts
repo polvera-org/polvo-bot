@@ -1,4 +1,5 @@
 import {
+  MAIN_AGENT_REF,
   marketTeamInput,
   marketUndoInput,
   marketUpdateInput,
@@ -38,7 +39,7 @@ import {
   type SessionRow,
   type SkillRow,
 } from "../types";
-import { mainAgentIdOf } from "./settings";
+import { mainAgentIdOf, storeMainAgent } from "./settings";
 import { inSpace, slugify } from "./util";
 
 /* ---- tables only this domain knows ---- */
@@ -325,10 +326,53 @@ export function installEntry(ctx: MockContext, entryId: string): MarketInstallRe
       alreadyHad: !!had,
     });
   }
+  if (entry.template.kind === "automation" && asksMain(entry.template.automation.nodes))
+    added.push(...mainAgentFor(ctx, entry));
   // The entry first, like the listing says.
   added.sort((a, b) => (a.entryId === entryId ? -1 : b.entryId === entryId ? 1 : 0));
   const first = added.find((c) => c.entryId === entryId) as MarketChange;
   return { entry: toDto(ctx, entry), kind: entry.kind, id: first.id, added };
+}
+
+/** A prompt step of the routine asks the space's main agent (`MAIN_AGENT_REF`). */
+const asksMain = (nodes: AutomationNode[]): boolean =>
+  nodes.some((n) => n.type === "core.prompt_agent" && n.config.agentId === MAIN_AGENT_REF);
+
+/**
+ * As the API's `bundleDeps` for a routine that asks the main agent: a space with none gets the
+ * catalog lead, made the main agent; the main agent gets the routine's skills. The lead it added,
+ * as a change of the add (none when the space had a main agent).
+ */
+function mainAgentFor(ctx: MockContext, routine: MarketCatalogEntry): MarketChange[] {
+  const out: MarketChange[] = [];
+  let mainId = mainAgentIdOf(ctx);
+  if (!mainId) {
+    const lead = catalogEntry(marketLead.entryId);
+    const had = lead ? installOf(ctx, lead) : undefined;
+    mainId = had?.installedId ?? (lead ? installEntry(ctx, lead.id)?.id : undefined) ?? null;
+    if (!mainId || !lead) return out;
+    storeMainAgent(ctx, mainId);
+    const row = ctx.db.table<AgentRow>(T.agents).get(mainId);
+    if (row && !row.canLead) ctx.db.table<AgentRow>(T.agents).update(mainId, { canLead: true });
+    if (!had)
+      out.push({
+        kind: "agent",
+        entryId: lead.id,
+        id: mainId,
+        name: row?.name ?? lead.name,
+        alreadyHad: false,
+      });
+  }
+  const main = ctx.db.table<AgentRow>(T.agents).get(mainId);
+  if (!main) return out;
+  const skills = routine.skillIds.flatMap((k) => {
+    const s = catalogEntry(k);
+    const id = s?.kind === "skill" ? installOf(ctx, s)?.installedId : undefined;
+    return id && !main.skills.includes(id) ? [id] : [];
+  });
+  if (skills.length)
+    ctx.db.table<AgentRow>(T.agents).update(mainId, { skills: [...main.skills, ...skills] });
+  return out;
 }
 
 /**

@@ -5,6 +5,7 @@
 // real runner); an agent step is `waiting` for its agent while it works. A failed step stops the
 // run unless its policy says `continue`.
 import {
+  MAIN_AGENT_REF,
   findTemplates,
   type AutomationRunDto,
   type EditorCatalog,
@@ -13,6 +14,11 @@ import {
 
 import type { MockContext } from "../http";
 import { T, type AgentRow, type AutomationRow, type AutomationRunRow } from "../types";
+import { mainAgentIdOf } from "./settings";
+
+/** As `NO_MAIN_AGENT` of `@polvo/automations`. */
+const NO_MAIN_AGENT =
+  "This space has no main agent, so nothing was asked. Open an agent in Agents and choose Make main agent.";
 
 /** How long each kind of step takes, in ms (scaled by the server's pace; 0 in tests). */
 const TAKES: Record<string, number> = {
@@ -365,7 +371,13 @@ function perform(
   const c = node.config;
   switch (node.type) {
     case "core.prompt_agent": {
-      const agent = ctx.db.table<AgentRow>(T.agents).get(String(c.agentId));
+      // As the API: the main agent is read when the step runs.
+      const agentId = c.agentId === MAIN_AGENT_REF ? mainAgentIdOf(ctx) : String(c.agentId);
+      if (agentId === null) {
+        done({ error: NO_MAIN_AGENT }, 300);
+        return;
+      }
+      const agent = ctx.db.table<AgentRow>(T.agents).get(agentId);
       patchNode(ctx, runId, node.id, {
         status: "waiting",
         waitingFor: "agent",

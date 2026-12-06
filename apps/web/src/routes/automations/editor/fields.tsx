@@ -1,6 +1,7 @@
 // The pieces a step's settings are made of: text that can hold earlier results (as readable
 // chips), the schedule builder, pickers for agents, workspaces and tools, and an optional limit.
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { MAIN_AGENT_REF } from "@polvo/shared";
 import {
   AgentAvatar,
   Badge,
@@ -19,6 +20,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   ApiError,
   useAgentChatChoices,
+  useSpaceSettings,
   useThread,
   useThreads,
   type Agent,
@@ -391,24 +393,47 @@ export function AgentPicker({
   error?: ReactNode;
   hint?: ReactNode;
 }) {
+  const mainAgentId = useSpaceSettings().data?.mainAgentId ?? null;
+  const main = agents.find((a) => a.id === mainAgentId);
   const options: SelectOption[] = useMemo(
-    () =>
-      agents.map((a) => ({
+    () => [
+      // First: whoever is the main agent when the step runs, named as it is now.
+      ...(main
+        ? [
+            {
+              value: MAIN_AGENT_REF,
+              label: `Main agent (${main.name})`,
+              icon: <AgentAvatar seed={agentSeed(main)} name={main.name} size="xs" />,
+            },
+          ]
+        : []),
+      ...agents.map((a) => ({
         value: a.id,
         label: a.name,
         icon: <AgentAvatar seed={agentSeed(a)} name={a.name} size="xs" />,
       })),
-    [agents],
+    ],
+    [agents, main],
   );
-  const missing = value !== "" && !agents.some((a) => a.id === value);
+  const missing =
+    value !== "" && !options.some((o) => o.value === value) && value !== MAIN_AGENT_REF;
+  // The reference with no main agent in the space: nothing to show it as, and nothing it asks.
+  const noMain = value === MAIN_AGENT_REF && !main;
   return (
     <Select
       label={label}
-      value={missing ? "" : value}
+      value={missing || noMain ? "" : value}
       onChange={onChange}
       options={options}
       placeholder={agents.length ? "Pick an agent" : "No agents yet"}
-      error={error ?? (missing ? "That agent is gone. Pick another." : undefined)}
+      error={
+        error ??
+        (missing
+          ? "That agent is gone. Pick another."
+          : noMain
+            ? "This space has no main agent. Make one in Agents, or pick an agent."
+            : undefined)
+      }
       hint={hint}
       disabled={agents.length === 0}
     />
@@ -420,15 +445,15 @@ const isChatChoice = (t: Thread, agentId: string) =>
   t.kind === "agent" && t.agentId === agentId && !t.archived && !t.parentThreadId;
 
 /**
- * One of the agent's own chats, for a step that posts there: its open chats, without child chats
- * or a routine's thread. The main chat leads, then the others, newest first. A chat picked earlier
+ * One of the agent's own chats (the main agent's, for a step that asks it by reference), for a
+ * step that posts there: its open chats, without child chats or a routine's thread. The main chat leads, then the others, newest first. A chat picked earlier
  * that is older than the newest page is read by id: it is called gone only when that read finds
  * it missing, archived, a child chat or another agent's.
  */
 export function ChatPicker({
   label,
   hint,
-  agentId,
+  agentId: asked,
   value,
   onChange,
   error,
@@ -440,6 +465,9 @@ export function ChatPicker({
   onChange: (id: string) => void;
   error?: ReactNode;
 }) {
+  // A step that asks the main agent posts in a chat of the main agent's now.
+  const mainAgentId = useSpaceSettings().data?.mainAgentId ?? "";
+  const agentId = asked === MAIN_AGENT_REF ? mainAgentId : asked;
   const chats = useAgentChatChoices(agentId);
   // The page holds the newest chats only. The main chat may be older: the chat list carries every
   // agent's main chat, so it is taken from there when the page lacks it.
