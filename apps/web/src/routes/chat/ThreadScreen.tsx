@@ -55,7 +55,6 @@ import {
   useSendThreadMessage,
   useSkills,
   useThread,
-  useWorkspaces,
   type Approval,
   type Thread,
   type UnsavedWorkDetails,
