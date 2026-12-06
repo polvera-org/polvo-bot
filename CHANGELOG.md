@@ -83,7 +83,7 @@
   agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
   turn costs fewer tokens. Update the agents from the Market to get the new versions.
 - **The main agent's guide to leading children is about a third shorter, with the same rules.**
-  Lines its own instructions or the tools already say are gone; it applies with no update.
+  Lines the tools already say are gone; it applies with no update.
 
 ### Fixes
 
