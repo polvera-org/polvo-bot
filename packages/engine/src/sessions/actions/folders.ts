@@ -20,6 +20,7 @@ import type { Workspaces } from "@polvo/workspaces";
 import type { SpaceRuntime } from "../../core/context.js";
 import { EngineError } from "../../core/errors.js";
 import { asEngineError, shortReason } from "../errors.js";
+import { effectiveBase } from "../folders-of.js";
 import type { SessionActionsCtx } from "./ctx.js";
 import { changed, load, need } from "./ctx.js";
 import { GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT, cloneProblem, isGithubUrl } from "./github.js";
@@ -124,16 +125,28 @@ export async function fetchBase(
 /** The chat's folders that are git checkouts, the default first. */
 export async function foldersOf(space: SpaceRef, session: Session) {
   const rows = await listSessionWorkspaces(space, session.id);
-  const out: { workspaceId: string; baseSha: string; branch: string | null }[] = [];
+  const out: {
+    workspaceId: string;
+    baseSha: string;
+    branch: string | null;
+    /** The target recorded for the checkout; null: the folder's own base. */
+    baseBranch: string | null;
+  }[] = [];
   if (session.workspaceId && session.checkoutPath && session.baseSha)
     out.push({
       workspaceId: session.workspaceId,
       baseSha: session.baseSha,
       branch: session.branch,
+      baseBranch: session.baseBranch,
     });
   for (const r of rows)
     if (r.checkoutPath)
-      out.push({ workspaceId: r.workspaceId, baseSha: r.baseSha, branch: r.branch });
+      out.push({
+        workspaceId: r.workspaceId,
+        baseSha: r.baseSha,
+        branch: r.branch,
+        baseBranch: r.baseBranch,
+      });
   return out;
 }
 
@@ -148,13 +161,16 @@ export async function freshness(
   const items: FolderFreshness[] = [];
   for (const f of await foldersOf(space, session)) {
     const workspace = await getWorkspace(space, f.workspaceId);
-    if (!workspace || workspace.archivedAt || !workspace.baseBranch) continue;
+    if (!workspace || workspace.archivedAt) continue;
+    // Measured against the branch this checkout was cut from (I7), named as such.
+    const baseBranch = effectiveBase(workspace, f.baseBranch);
+    if (!baseBranch) continue;
     await fetchBase(c, space, rt, workspace);
     const mirrorPath = c.spaces.paths(rt).mirror(workspace.id);
     const behind = await c.workspaces
       .behind({
         mirrorPath,
-        baseBranch: workspace.baseBranch,
+        baseBranch,
         baseSha: f.baseSha,
       })
       .catch((err: unknown) => {
@@ -168,7 +184,7 @@ export async function freshness(
     // changes, and a merge commit a sync made). Null when the mirror cannot say.
     const ahead = f.branch
       ? await c.workspaces
-          .divergence({ mirrorPath, from: f.branch, into: workspace.baseBranch })
+          .divergence({ mirrorPath, from: f.branch, into: baseBranch })
           .then((d) => d.ahead)
           .catch((err: unknown) => {
             c.d.log.debug(
@@ -181,7 +197,7 @@ export async function freshness(
     items.push({
       workspaceId: workspace.id,
       name: workspace.name,
-      baseBranch: workspace.baseBranch,
+      baseBranch,
       behind,
       ahead,
     });
@@ -204,7 +220,11 @@ export async function sync(
   const ref = need(maybe);
   const workspaceId = folder ? folder.workspaceId : session.workspaceId!;
   const workspace = await getWorkspace(space, workspaceId);
-  if (!workspace?.baseBranch)
+  // The base this checkout was cut from (I7): the chat's target for it, else the folder's own.
+  const baseBranch = workspace
+    ? effectiveBase(workspace, folder ? folder.baseBranch : session.baseBranch)
+    : null;
+  if (!workspace || !baseBranch)
     throw new EngineError("no_checkout", "That folder has no base branch.");
   if (c.workspaces.isRunning(ref.checkoutPath))
     throw new EngineError(
@@ -216,7 +236,7 @@ export async function sync(
   const fetched = fetchError ? { fetchError } : {};
   let res: Awaited<ReturnType<Workspaces["syncToBase"]>>;
   try {
-    res = await c.workspaces.syncToBase(ref, workspace.baseBranch, {
+    res = await c.workspaces.syncToBase(ref, baseBranch, {
       author: { name: rt.owner.name, email: rt.owner.email },
     });
   } catch (err) {
@@ -227,7 +247,7 @@ export async function sync(
     const behind = await c.workspaces
       .behind({
         mirrorPath,
-        baseBranch: workspace.baseBranch,
+        baseBranch,
         baseSha: ref.baseSha,
       })
       .catch((err: unknown) => {

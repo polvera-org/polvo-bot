@@ -116,8 +116,9 @@ describe("a thread on the mock", () => {
     expect(screen.getByTestId("divider")).toHaveTextContent(
       /does not remember what is above this line/,
     );
-    // The quiet line about what it thinks with names a model, not our internals.
-    expect(screen.getAllByTestId("pick-line")[0]).toHaveTextContent(/^Using Claude /);
+    // What it thinks with is said once, on the line under the box, in the owner's words.
+    expect(screen.getByTestId("status-setup")).toHaveTextContent(/^Claude /);
+    expect(screen.queryByTestId("pick-line")).toBeNull();
   });
 
   // `/new` is gone (orchestration): another conversation is another chat, from New chat.

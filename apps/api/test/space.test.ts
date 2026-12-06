@@ -164,7 +164,7 @@ describe.skipIf(!reachable)("space resources", () => {
     expect(r.kind).toBe("agent");
     expect(r.added.map((a) => a.entryId)).toEqual(expect.arrayContaining(["core/bram", "core/make-a-code-change", "core/keep-memory-tidy"]));
     const row = (await getAgent(await w.spaceRef(space), r.id))!;
-    expect(row).toMatchObject({ sourcePlugin: "bundles", sourceKey: "core/bram", sourceVersion: "4" });
+    expect(row).toMatchObject({ sourcePlugin: "bundles", sourceKey: "core/bram", sourceVersion: "5" });
     expect(row.sourceHash).toBe(row.contentHash);
     expect((await call("POST", `/api/market/${encodeURIComponent("core/bram")}/install`)).statusCode).toBe(409);
 
@@ -188,7 +188,7 @@ describe.skipIf(!reachable)("space resources", () => {
     expect(upd.statusCode).toBe(200);
     const u = marketUpdateResult.parse(upd.json());
     expect(u.copyId).not.toBeNull();
-    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: "4" });
+    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: "5" });
     const copy = agentSchema.parse((await call("GET", `/api/agents/${u.copyId}`)).json());
     expect(copy).toMatchObject({ instructions: "My own words.", isBundled: false });
     expect((await call("POST", `/api/market/${encodeURIComponent("core/bram")}/update`, { keepCopy: false })).statusCode).toBe(409);
@@ -314,7 +314,7 @@ describe.skipIf(!reachable)("space resources", () => {
     const entries = (await parseItems("/api/market", marketEntrySchema)) as MarketEntryDto[];
     for (const e of entries) marketEntryDetail.parse((await call("GET", `/api/market/${encodeURIComponent(e.id)}`)).json());
     const h = (await call("GET", "/api/harnesses")).json<{ items: unknown[] }>().items;
-    expect(h).toEqual([{ id: "fake", name: expect.any(String) as unknown, models: expect.any(Array) as unknown, reportsCost: true, untrusted: expect.any(Boolean) as unknown, pluginId: "testkit" }]);
+    expect(h).toEqual([{ id: "fake", name: expect.any(String) as unknown, models: expect.any(Array) as unknown, reportsCost: true, untrusted: expect.any(Boolean) as unknown, extraDirs: false, pluginId: "testkit" }]);
     budgetSchema.parse((await call("GET", "/api/budget")).json());
   });
 });

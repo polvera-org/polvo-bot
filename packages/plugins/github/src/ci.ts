@@ -351,8 +351,8 @@ export function ciFailuresPrompt(failures: CiFailure[], nonce = randomBytes(9).t
 const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 /**
- * What could not be read, in words: "polvo could not read the check runs: the GitHub token has no
- * access to them." for a refusal, "polvo could not read the check runs." for another failure.
+ * What could not be read, in words: "[auto-fix] could not read the check runs: the GitHub token has
+ * no access to them." for a refusal, "[auto-fix] could not read the check runs." for another failure.
  * Empty when everything was read.
  */
 export function unreadWords(unread: readonly CiUnread[] | undefined): string {
@@ -360,8 +360,8 @@ export function unreadWords(unread: readonly CiUnread[] | undefined): string {
   const denied = names(true);
   const failed = names(false);
   return [
-    ...(denied.length ? [`polvo could not read ${andList(denied)}: the GitHub token has no access to them.`] : []),
-    ...(failed.length ? [`polvo could not read ${andList(failed)}.`] : []),
+    ...(denied.length ? [`[auto-fix] could not read ${andList(denied)}: the GitHub token has no access to them.`] : []),
+    ...(failed.length ? [`[auto-fix] could not read ${andList(failed)}.`] : []),
   ].join(" ");
 }
 

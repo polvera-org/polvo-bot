@@ -1,4 +1,5 @@
 import {
+  MAIN_AGENT_REF,
   applyUpdateInput,
   automationInput,
   automationPatch,
@@ -39,6 +40,7 @@ import {
 import { cancelRun, decide, settleOrphans, startRun } from "./automations-run";
 import { isRunnable, validateGraph } from "./automations-validate";
 import { enabledPlugins } from "./plugins";
+import { mainAgentForRoutine } from "./market";
 import { byNewest, getInSpace, inSpace } from "./util";
 
 // ---------- the catalog this space sees ----------
@@ -404,9 +406,18 @@ function agentForKey(ctx: MockContext, key: string): string {
 function install(ctx: MockContext, key: string): AutomationRow {
   const entry = bundledList(ctx).find((b) => b.key === key);
   if (!entry) throw notFound("Ready-made automation");
+  // A step that asks the main agent keeps the reference. As the API's `bundleDeps`, the same
+  // steps as an add from the Market: a space with none gets the lead, made the main agent (Can
+  // lead on), and the main agent gets the routine's skills.
+  if (
+    entry.nodes.some((n) => n.type === "core.prompt_agent" && n.config.agentId === MAIN_AGENT_REF)
+  )
+    mainAgentForRoutine(ctx, entry.key);
   const map = (nodes: AutomationNode[]) =>
     nodes.map((n) =>
-      n.type === "core.prompt_agent" && typeof n.config.agentId === "string"
+      n.type === "core.prompt_agent" &&
+      typeof n.config.agentId === "string" &&
+      n.config.agentId !== MAIN_AGENT_REF
         ? { ...n, config: { ...n.config, agentId: agentForKey(ctx, n.config.agentId) } }
         : n,
     );

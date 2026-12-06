@@ -72,12 +72,20 @@ Run the install command of this release again (it upgrades in place, and takes a
 curl -fsSL https://github.com/polvera-org/polvo-bot/releases/download/v<version>/install.sh | sudo bash
 ```
 
-or name the version and digest:
+or name the version (a `polvo` newer than 0.2.2 reads the digest from this release's `install.sh`):
+
+```
+sudo polvo upgrade <version>
+```
+
+or, on 0.2.2 and older, name the version and digest:
 
 ```
 sudo polvo upgrade <version> --digest sha256:<the image digest above>
 ```
 ````
 
-The first was tested from 0.1.0-rc.1 to 0.1.0-rc.2 on a clean Ubuntu 24.04 server; the second is
-the command `install.sh` hands the upgrade to, not run on its own in that test.
+The first was tested from 0.1.0-rc.1 to 0.1.0-rc.2 on a clean Ubuntu 24.04 server; the last is
+the command `install.sh` hands the upgrade to, not run on its own in that test. `sudo polvo
+upgrade <version>` without `--digest` is covered by `scripts/workspace-sandbox.test.mjs` against
+stubbed downloads, not yet run against a published release.

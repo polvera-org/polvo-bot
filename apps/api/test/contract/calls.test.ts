@@ -13,9 +13,24 @@
 // again when its voice (or the default voice) changed. The last tests prove that path.
 import { Writable } from "node:stream";
 
-import { addDelegationEdge, addMember, getRun, getSession, getSpace, listAudit, listSessionMessages, updateSession } from "@polvo/db";
+import {
+  addDelegationEdge,
+  addMember,
+  appendMessage,
+  clearThread,
+  createRun,
+  finishRun,
+  getRun,
+  getSession,
+  getSpace,
+  listAudit,
+  listSessionMessages,
+  updateSession,
+  type AuthorKind,
+  type MessageStatus,
+} from "@polvo/db";
 import { createTestUser } from "@polvo/db/testing";
-import { Audit, FastModel, type Author, type SpaceRef } from "@polvo/kernel";
+import { Audit, FastModel, type SpaceRef } from "@polvo/kernel";
 import { createFakeFastModel, fakeScripts, type FakeFastModel } from "@polvo/kernel/testing";
 import { DEFAULT_MODEL, createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
 import {
@@ -472,39 +487,99 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     expect((await follow(m.api, m.spaceId, call.callId, m.c.cookie)).status).toBe(404);
   });
 
-  it("starts with the agent's memory and its team for the talker, never the chat's messages or summary; a failed memory read is left out", async () => {
+  it("starts with the agent's memory and its team for the talker; a call with no chat or an empty chat has no chat part; a failed memory read is left out", async () => {
     const scout = agentSchema.parse(await agents.createAgent({ name: "Scout", job: "Finds things on the web" }));
     await addDelegationEdge(space, agentId, scout.id);
-    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Porto" });
-    const userId = (await getSpace(m.spaceId))!.ownerUserId;
-    const post = (author: Author, text: string) =>
-      m.composed.engine.sessions.post(space, chat.sessionId, { author, text });
-    await post({ kind: "owner", userId }, "Book the train to Porto.");
-    await post({ kind: "agent", agentId }, "Booked, the 9:10.");
+    const empty = await m.composed.engine.threads.create(space, agentId, { title: "Nothing yet" });
     const memory = vi.spyOn(m.composed.engine.memory, "index");
     try {
       memory.mockResolvedValueOnce({ text: "# Memory\n- the owner drinks tea\n", truncated: false });
-      const call = started(await web.startCall({ agentId, threadId: chat.threadId }));
+      const call = started(await web.startCall({ agentId, threadId: empty.threadId }));
       expect(memory).toHaveBeenLastCalledWith(expect.objectContaining({ id: space.id }), agentId, expect.any(Object));
       const live = control().liveCall(space, call.conversationId)!;
       expect(live.memory).toEqual({ text: "# Memory\n- the owner drinks tea\n", cut: false });
       expect(live.team).toContainEqual({ name: "Scout", description: "Finds things on the web" });
-      // Nothing of the chat it was placed from reaches the talker.
       expect(Object.keys(live).sort()).toEqual(
-        ["agentId", "conversationId", "lastTurnAt", "memory", "sessionId", "startedAt", "team", "userId"].sort(),
+        ["agentId", "chat", "conversationId", "lastTurnAt", "memory", "sessionId", "startedAt", "team", "userId"].sort(),
       );
-      expect(JSON.stringify(live)).not.toContain("Porto");
+      // An empty chat gives no chat part.
+      expect(live.chat).toBeNull();
       await web.endCall(call.callId);
 
-      // A memory read that fails does not stop the call.
+      // A memory read that fails does not stop the call; with no chat there is no chat part.
       memory.mockRejectedValueOnce(new Error("EIO: the disk said no"));
       const bare = started(await web.startCall({ agentId }));
       const bareLive = control().liveCall(space, bare.conversationId)!;
-      expect(bareLive).toMatchObject({ memory: null });
+      expect(bareLive).toMatchObject({ memory: null, chat: null });
       expect(bareLive.team).toContainEqual({ name: "Scout", description: "Finds things on the web" });
       await web.endCall(bare.callId);
     } finally {
       memory.mockRestore();
+    }
+  });
+
+  it("a call from a chat starts with that chat's summary and newest lines, shown to the talker after the team, with no model asked at the start", async () => {
+    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Porto" });
+    const userId = (await getSpace(m.spaceId))!.ownerUserId;
+    await m.composed.engine.sessions.post(space, chat.sessionId, { author: { kind: "owner", userId }, text: "Before the clear: Lisbon instead." });
+    // `/clear` hides the line above; the new segment carries a summary, as a compaction leaves one.
+    const segment = (await clearThread(space, chat.threadId))!;
+    await updateSession(space, segment.id, { summary: "We are planning a trip to Porto next week." });
+    const say = (author: { kind: AuthorKind; ref?: string }, text: string, more: { status?: MessageStatus; card?: unknown } = {}) =>
+      appendMessage(space, { sessionId: segment.id, author, text, ...more });
+    const owner = { kind: "owner" as const, ref: userId };
+    const runOf = async (end: Parameters<typeof finishRun>[2] | null) => {
+      const r = await createRun(space, { sessionId: segment.id, agentId, harness: "claude-code" });
+      if (!r.ok) throw new Error(`run not created: ${r.reason}`);
+      if (end) await finishRun(space, r.run.id, end);
+      return r.run.id;
+    };
+    await say(owner, "Book the train to Porto.");
+    await runOf({ status: "succeeded", report: { summary: "Booked, the 9:10 from Lisbon." } });
+    await say(owner, "Try the hotel too.");
+    await runOf({ status: "failed", errorMessage: "boom", report: { summary: "Error: the hotel site broke." } });
+    await say(owner, "Queued for later.", { status: "queued" });
+    await say(owner, "Never mind that.", { status: "cancelled" });
+    await say({ kind: "agent", ref: agentId }, "", { card: { kind: "call", title: "An earlier call" } });
+    await say({ kind: "automation", ref: "digest" }, "Morning digest: two invoices open.");
+    await say(owner, "And a hotel near the river?");
+    const going = await runOf(null);
+
+    const asked = fastModel.calls.length;
+    try {
+      const call = started(await web.startCall({ agentId, threadId: chat.threadId }));
+      const live = control().liveCall(space, call.conversationId)!;
+      expect(live.chat).toEqual({
+        summary: "We are planning a trip to Porto next week.",
+        lines: [
+          { who: "owner", text: "Book the train to Porto." },
+          { who: "agent", text: "Booked, the 9:10 from Lisbon." },
+          { who: "owner", text: "Try the hotel too." },
+          { who: "other", text: "Morning digest: two invoices open." },
+          { who: "owner", text: "And a hotel near the river?" },
+        ],
+      });
+      // No request reached the fast model between the start and the first turn.
+      expect(fastModel.calls.length).toBe(asked);
+
+      fastModel.push({ text: "Sure." }, { text: "Still here." });
+      const talk = createFakeConversation({ send: overHttp({ url: m.voice!, key: voiceKey, conversationId: call.conversationId }) });
+      await talk.say("Where were we?");
+      await talk.say("Go on.");
+      const prompt = String(fastModel.calls[asked]!.messages[0]!.content);
+      expect(fastModel.calls[asked + 1]!.messages[0]!.content).toBe(prompt);
+      const at = (s: string) => prompt.indexOf(s);
+      expect(at("# Your team")).toBeLessThan(at("# The chat you were called from"));
+      const block = prompt.slice(at("# The chat you were called from"));
+      expect(block).toContain("We are planning a trip to Porto next week.");
+      expect(block).toMatch(/The last message, from the owner:\n<chat-[0-9a-f]{16}>\nAnd a hotel near the river\?\n<\/chat-/);
+      expect(block).toContain("You: Booked, the 9:10 from Lisbon.");
+      expect(block).toContain("Other: Morning digest: two invoices open.");
+      for (const hidden of ["Lisbon instead", "the hotel site broke", "Queued for later", "Never mind that", "An earlier call"])
+        expect(prompt).not.toContain(hidden);
+      await web.endCall(call.callId);
+    } finally {
+      await finishRun(space, going, { status: "cancelled" });
     }
   });
 
@@ -539,10 +614,11 @@ describe.skipIf(!reachable)("calls contract: start, follow and end a call (fake 
     const calls = [];
     for (let i = 0; i < MAX_LIVE_CALLS; i++) calls.push(started(await web.startCall({ agentId })));
     const tokens = fake.tokens.length;
-    // A refused start reads none of the talker's context.
+    // A refused start reads none of the talker's context, the chat's included.
+    const chat = await m.composed.engine.threads.create(space, agentId, { title: "Over the cap" });
     const memory = vi.spyOn(m.composed.engine.memory, "index");
     try {
-      expect((await refusedFor(web.startCall({ agentId }), "too_many_calls")).message).toMatch(/Hang up/);
+      expect((await refusedFor(web.startCall({ agentId, threadId: chat.threadId }), "too_many_calls")).message).toMatch(/Hang up/);
       expect(memory).not.toHaveBeenCalled();
     } finally {
       memory.mockRestore();

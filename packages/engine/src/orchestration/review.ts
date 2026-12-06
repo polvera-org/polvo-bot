@@ -61,7 +61,8 @@ export type ReviewDecision = "approve" | "reject" | "send_back" | "done";
  * Why a child waits on the owner without a review item (design 2.9, the queue's `ready_child` and
  * `child_pr`). `merge`: stacked, ended with changes. `failed`: stacked, its run failed, but it
  * changed something (a merge still takes it). `pr`: independent, ended with changes, its folder
- * has a remote and no pull request was asked for yet. `unreadable`: ended, but its copy's status
+ * has a remote and the child has no pull request (none asked for, and none it opened itself that
+ * the work watcher linked, see `linkChildPull`). `unreadable`: ended, but its copy's status
  * could not be read, so nobody knows whether it changed anything.
  */
 export type ChildWait = "merge" | "failed" | "pr" | "unreadable";

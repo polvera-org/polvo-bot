@@ -538,7 +538,10 @@ Direction 2 as built. `engine.threads` is what the API calls; the kernel's `Sess
   best-effort, an audit row `thread.delete`); it refuses a routine's thread (`not_a_chat`), a
   default thread (`default_chat`), one a plugin keeps (`refused`, `reason: "protected"`), a child's
   (`child_chat`, it goes with its lead), a lead's with open children (`lead_chat`) and a busy one
-  (`busy`); closed child chats under it go with it. Two threads of one agent may run at once. A segment is one
+  (`busy`); closed child chats under it go with it. Once the chat's agent is deleted, a default
+  thread and one a plugin keeps may go, and the extensions' `orphanChatDeleting` closes the open
+  children first (orchestration: `stopChild` with `discard`, so each child's work stays on its
+  branch); `lead_chat` then refuses only a child that could not be closed. Two threads of one agent may run at once. A segment is one
   session: one harness conversation, one folder, one pinned harness and model.
 - **A message** (`send`) starts a run in the current segment, resuming the segment's conversation
   when it has one. While a run is active the message is stored as `queued` and starts when the
@@ -783,7 +786,10 @@ nothing. Otherwise `threads.send` into the thread `threadFor` picks:
    `<channelId>:<conversationKey>` (a Slack thread, in a channel or under a direct message).
 2. The thread with that `origin_key`, unarchived first if it was archived. It keeps its agent: a
    later change of the answering agent applies to new chats only.
-3. Else a new thread of the default agent with that `origin_key` (origin `channel`), titled
+3. Else a new thread of the default agent with that `origin_key` (origin `channel`). The default
+   agent, each only while it names an agent with direct chat: the channel's answering agent
+   (`Channel.answeringAgent`), then the space's main agent (`getMainAgent` in `@polvo/db`), then
+   the first agent with direct chat. The new thread is titled
    `<channel name> DM` (for example "Slack DM") for a direct message, or with the first 60
    characters of the message otherwise. Two first messages racing on `threads_origin_key_uq` end in the
    same thread. A message with `keepChat` (Slack sets it on a direct message's top level) marks the
@@ -858,6 +864,9 @@ parentRunId } }, { parent: scope, grants?, parentRemainingMicrousd?, shareParent
   untrusted run.
 - `spaceOpened(space)` (optional): called at the end of `engine.openSpace`, after the engine's own
   recovery.
+- `orphanChatDeleting(space, threadId, { by })` (optional): awaited by `threads.delete` before it
+  deletes a chat whose agent was deleted, outside the chat's lock. Orchestration stops and drops
+  the chat's open children there. A throw refuses the delete.
 - `pullRequests` (optional, one extension at most; a second one throws at `extend`): pull request
   proposals behind the owner's cards, `{ refuse, propose, approveFromCard }`. The session actions
   read it at each call, so the order of construction does not matter. The `proposals` extension
@@ -1144,7 +1153,8 @@ engine.extend(orchestration.extension);
 kernel.services.provide(OrchestrationService, orchestration);
 ```
 
-The extension is `{ name: "orchestration", hostTools, recoverSpace, spaceOpened, planRun, guide }`.
+The extension is `{ name: "orchestration", hostTools, recoverSpace, spaceOpened, planRun, guide,
+orphanChatDeleting }`.
 `Orchestration` adds `proposals` (the pull request proposals it registers as the `proposals`
 extension), `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`, `count`,
 `decide`), `idle()` and `dispose()`. `decide` and `merge` are called only from the
@@ -1152,7 +1162,7 @@ owner's routes (`requireSpaceOwner`); no tool, hook or listener calls them.
 
 | File | Holds |
 | --- | --- |
-| `index.ts` | `createOrchestration`, `OrchestrationService`, `planRun` and `guide` |
+| `index.ts` | `createOrchestration`, `OrchestrationService`, `planRun`, `guide` and `orphanChatDeleting` |
 | `service.ts` | The shared context (`leadLocks`, `eventLocks`, the event listeners), child lookup, `leadOf`, `stopChild` |
 | `tools.ts` | `spawn`, `children`, `message_child`, `stop_child` |
 | `merge-tools.ts` | `merge_child`, `sync_child`, `run_checks` |

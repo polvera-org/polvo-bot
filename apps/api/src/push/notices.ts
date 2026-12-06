@@ -93,8 +93,9 @@ export interface RunFacts {
   /** A helper's run reports to its caller, not to the owner. */
   delegated: boolean;
   /**
-   * A routine's turn in the owner's chat with an agent (a `core.prompt_agent` step with
-   * `thread: "agent"`): it ending well pushes unless the step says `notify: false`.
+   * A routine's turn in one of the owner's chats with an agent (a `core.prompt_agent` step with
+   * `thread: "agent"`, the main chat, or `thread: "chat"`, a chat the owner picked): it ending well
+   * pushes unless the step says `notify: false`.
    */
   fromRoutine: boolean;
   /**
@@ -263,6 +264,8 @@ export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?:
         // A child chat's run is quiet like a helper's: the owner hears about children through
         // the lead and the review queue (orchestration design 12.6).
         const delegated = run.parentRunId !== null || thread.parentThreadId !== null;
+        // Kind `agent` is any chat with an agent, the main one or a picked one. A child chat is
+        // also kind `agent`, but counts as delegated above and stays quiet.
         const fromRoutine = run.origin === "automation" && thread.kind === "agent";
         // Read only for a turn that ended well: a failure pushes whatever the step says, so nothing
         // here can lose it.

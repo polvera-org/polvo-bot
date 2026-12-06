@@ -5,7 +5,8 @@
 // `apps/api/src/compose.ts`; the API finds it with `kernel.services.maybe(OrchestrationService)`.
 import { serviceKey } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
-import { getChild, getChildByThread, listAgentCredentialIds } from "@polvo/db";
+import { getChild, getChildByThread, listAgentCredentialIds, listChildren } from "@polvo/db";
+import type { WorkPrState } from "@polvo/db";
 import { KeyedMutex } from "@polvo/workspaces";
 
 import type { Engine } from "../compose/index.js";
@@ -17,7 +18,7 @@ import { createProposalExtension } from "../proposals/extension.js";
 import type { Proposals } from "../proposals/service.js";
 import { createProposalWatcher } from "../proposals/watch.js";
 import { leadGuide } from "./guide.js";
-import { listenMerge, mergeApproved, ownerMerge } from "./merge.js";
+import { linkChildPull, listenMerge, mergeApproved, ownerMerge } from "./merge.js";
 import type { MergeOutcome } from "./merge.js";
 import { mergeTools } from "./merge-tools.js";
 import { recoverSpace, spaceOpened } from "./recovery.js";
@@ -67,6 +68,12 @@ export interface Orchestration {
   ): Promise<{ child: ChildView; outcome: MergeOutcome }>;
   /** The owner's review queue. `decide` is called only from the owner's route. */
   review: ReviewService;
+  /**
+   * Records on an independent child the pull request the work watcher found for its chat's
+   * default folder (issue 193): its link, `pr_open`, closed once merged. `was`: the pull request's
+   * state the watcher had before this read. Idempotent; does nothing for other chats.
+   */
+  linkPull(space: SpaceRef, sessionId: string, o?: { was?: WorkPrState | null }): Promise<void>;
   /** For tests: resolves when no batch timer is pending and no delivery is in flight. */
   idle(): Promise<void>;
   dispose(): void;
@@ -148,6 +155,16 @@ export function createOrchestration(
     async guide(scope) {
       return (await leadOf(scope)) ? leadGuide({ computer: scope.computer?.box === true }) : null;
     },
+    // Its lead's agent was deleted, so nobody can stop or merge these children any more: the
+    // owner's delete drops them, as `stop_child` with `discard` does (the work stays on each
+    // child's branch). No note for the lead: its chat is going. A child that cannot be closed
+    // throws (`child_busy`, `unavailable`) and refuses the delete.
+    async orphanChatDeleting(space, threadId, o) {
+      await ctx.leadLocks.run(threadId, async () => {
+        for (const child of await listChildren(space, threadId, { open: true }))
+          orThrow(await stopChild(ctx, space, child, { discard: true, by: o.by }));
+      });
+    },
   };
 
   async function mustChild(space: SpaceRef, childId: string) {
@@ -191,6 +208,7 @@ export function createOrchestration(
       };
     },
     review: createReviewService(ctx),
+    linkPull: (space, sessionId, o) => linkChildPull(ctx, space, sessionId, o),
     async idle() {
       await ctx.reports.idle();
     },

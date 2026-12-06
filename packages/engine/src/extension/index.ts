@@ -13,6 +13,8 @@
 //   - `EngineExtension.pullRequests`: pull request proposals behind the owner's push and pull
 //     request (`sessions/actions/`). One extension may provide it (`proposals`, registered by
 //     orchestration); the session actions read it at each call. Absent: every card is a plain card.
+//   - `EngineExtension.orphanChatDeleting`: a deleted agent's chat is being deleted, so its open
+//     children (which only that agent could stop or merge) are closed first (`threads/chats.ts`).
 //
 // Register with `engine.extend(extension)` (see `createEngine` in ../compose). Starting a child
 // run is `engine.runs.start(space, input, { parent: scope, ... })`; see `InternalStart` in
@@ -142,6 +144,16 @@ export interface EngineExtension {
   guide?(scope: RunScope): Promise<string | null> | string | null;
   /** Called at the end of `engine.openSpace`, after the engine's own recovery of that space. */
   spaceOpened?(space: SpaceRef): Promise<void>;
+  /**
+   * The owner deletes a chat whose agent was deleted (`threads.delete`): close what hangs on it
+   * that its agent can no longer close (orchestration stops and drops its open children). Awaited
+   * before the delete, outside the chat's lock. A throw refuses the delete.
+   */
+  orphanChatDeleting?(
+    space: SpaceRef,
+    threadId: string,
+    o: { by: { userId: string } },
+  ): Promise<void>;
 }
 
 /** The extensions registered with one engine. */

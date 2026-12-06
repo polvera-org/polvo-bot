@@ -27,7 +27,7 @@ At most one screen, in this order, in the owner's language:
 1. **Goals**: the goal check above.
 2. **Today's priorities**: 3 to 5 issues, each with one line on why, measured against the owner's goals.
 3. **Started**: what the loop started since the last brief, and where each one is now.
-4. **Specs**: the issues readied or proposed (at most three a day), and what changed in them.
+4. **Specs**: the issues readied or proposed (at most the day's spec limit), and what changed in them.
 5. **Waiting on you**: pull requests to merge, review items, approvals, questions only the owner can answer.
 6. **Blocked**: issues sent back to Backlog after two attempts, failed children waiting for your word on stopping them, children in conflict after one nudge, stopped children and their items (left alone), claims returned to Ready because no child had them, issues skipped because their author is not trusted, refusals, anything the loop could not do, each with its cause.
    When the loop claimed nothing because every child place is held, say "no free slot: N children wait on you", with N from `children`.

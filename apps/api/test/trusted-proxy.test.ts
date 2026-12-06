@@ -214,6 +214,33 @@ describe.skipIf(!reachable)("the limiters key on the address derived from POLVO_
     expect((await del("192.0.2.60")).statusCode).toBe(429);
     expect((await del("192.0.2.61")).statusCode).toBe(400);
   });
+
+  it("password change: per forwarded client, and wrong passwords per user whatever the address", async () => {
+    const signedIn = await inject(proxied, "POST", "/api/auth/sign-in", {
+      from: gateway,
+      xff: "192.0.2.70",
+      body: { email: "owner@test.invalid", password: "correct horse battery" },
+    });
+    expect(signedIn.statusCode, signedIn.body).toBe(200);
+    const cookie = cookieOf(signedIn);
+    const change = (xff: string, currentPassword = "not the password") =>
+      inject(proxied, "POST", "/api/account/password", {
+        from: gateway,
+        xff,
+        cookie,
+        body: { currentPassword, newPassword: "a new password" },
+      });
+    for (let i = 0; i < 2; i++) expect((await change("192.0.2.71")).statusCode).toBe(403);
+    expect((await change("192.0.2.71")).statusCode).toBe(429);
+    // A guesser rotating addresses meets the user's own limit (20 wrong passwords).
+    let res = await change("198.51.100.0");
+    for (let i = 1; i < 30 && res.statusCode !== 429; i++) res = await change(`198.51.100.${i}`);
+    expect(res.statusCode).toBe(429);
+    expect(res.json()).toMatchObject({ error: { code: "rate_limited" } });
+    expect(Number(res.headers["retry-after"])).toBeGreaterThan(60);
+    // Locked for the window: the right password from a fresh address is turned away too.
+    expect((await change("198.51.100.200", "correct horse battery")).statusCode).toBe(429);
+  });
 });
 
 describe.skipIf(!reachable)("the limiters with POLVO_TRUSTED_PROXY unset", () => {

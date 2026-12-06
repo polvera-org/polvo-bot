@@ -684,3 +684,120 @@ export async function updatePr(
     return failure("failed");
   }
 }
+
+/** A full commit sha (core.ts has the same; it imports this file, so it is not imported here). */
+const SHA_RE_GH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/** A merged pull request of a `pulls` list: its number, page, base and head commit; else null. */
+function mergedPrOf(
+  item: unknown,
+): { number: number; url: string; base: string | null; headSha: string } | null {
+  const r = item as {
+    number?: unknown;
+    html_url?: unknown;
+    merged_at?: unknown;
+    base?: { ref?: unknown } | null;
+    head?: { sha?: unknown } | null;
+  } | null;
+  if (typeof r?.number !== "number" || typeof r.html_url !== "string") return null;
+  if (typeof r.merged_at !== "string" || r.merged_at === "") return null;
+  const base = typeof r.base?.ref === "string" && r.base.ref !== "" ? r.base.ref : null;
+  const headSha = r.head?.sha;
+  if (typeof headSha !== "string" || !SHA_RE_GH.test(headSha)) return null;
+  return { number: r.number, url: r.html_url, base, headSha };
+}
+
+export interface LandedPrInput {
+  remoteUrl: string;
+  /** The remote branch the pull request was opened from. */
+  branch: string;
+  /** The commit to look for: a full sha. */
+  sha: string;
+  /**
+   * The bases a merged pull request must have merged into to count (the proposal's base, the
+   * folder's base). One merged into another branch (a lower `polvo/*` one) may never have reached
+   * them. Absent: any base.
+   */
+  bases?: readonly string[];
+  /** GitHub token with pull-request access. Null: the call is skipped (`no_token`). */
+  token: string | null;
+  /** The repository, when the remote URL is not a github.com one (a GitHub API stand-in). */
+  repo?: { owner: string; repo: string };
+}
+
+/** Whether a pull request merged into `base` counts for `bases` (absent: any base does). */
+function mergedInto(base: string | null, bases: readonly string[] | undefined): boolean {
+  if (!bases) return true;
+  return base !== null && bases.includes(base);
+}
+
+/**
+ * Whether GitHub's compare at `url` (`head...sha`) says the commit is in the pull request's head:
+ * `behind` (an ancestor of it) or `identical`. False when the compare cannot be read.
+ */
+async function headHolds(
+  url: string,
+  o: { fetch: FetchLike; headers: Record<string, string>; signal: AbortSignal },
+): Promise<boolean> {
+  const cmp = await o.fetch(url, { headers: o.headers, signal: o.signal });
+  if (!cmp.ok) return false;
+  const status = ((await cmp.json()) as { status?: unknown } | null)?.status;
+  return status === "behind" || status === "identical";
+}
+
+/** A merged pull request that holds a commit already. */
+export interface LandedPr {
+  number: number;
+  url: string;
+}
+
+/**
+ * The merged pull request of `branch` (into one of `bases`, when given) whose head holds `sha` (the
+ * commit itself, or one after it): what that commit's push would have sent already landed. Null
+ * when there is none: no merged pull request of the branch into those bases, or none that holds the
+ * commit (GitHub's compare, `behind` or `identical`). Never throws for a GitHub or network failure.
+ */
+export async function landedPr(
+  i: LandedPrInput,
+  o: GithubCallOptions,
+): Promise<GithubResult<LandedPr | null>> {
+  assertBranchName(i.branch);
+  for (const b of i.bases ?? []) assertBranchName(b);
+  if (!SHA_RE_GH.test(i.sha)) throw new WorkspaceError("config", "landedPr needs a full commit sha");
+  const gh = i.repo ?? parseGithubRemote(i.remoteUrl);
+  if (!gh) return failure("not_github");
+  if (!i.token) return failure("no_token");
+  const now = o.now ?? Date.now;
+  const headers = githubHeaders(i.token);
+  const repoPath = repoPathOf(gh);
+  const signal = signalOf(o);
+  const head = encodeURIComponent(`${gh.owner}:${i.branch}`);
+  try {
+    const res = await o.fetch(
+      `${o.apiBase}${repoPath}/pulls?state=closed&head=${head}&per_page=10`,
+      { headers, signal },
+    );
+    if (!res.ok) return failureOf(res, now());
+    const body = await res.json();
+    if (!Array.isArray(body)) return failure("failed", res.status);
+    for (const item of body) {
+      const merged = mergedPrOf(item);
+      // Merged into another branch (a lower one of a stack): it may never reach these bases.
+      if (!merged || !mergedInto(merged.base, i.bases)) continue;
+      const pr = { number: merged.number, url: merged.url };
+      if (merged.headSha === i.sha) return { ok: true, value: pr };
+      const compare = `${o.apiBase}${repoPath}/compare/${merged.headSha}...${i.sha}`;
+      if (await headHolds(compare, { fetch: o.fetch, headers, signal }))
+        return { ok: true, value: pr };
+    }
+    return { ok: true, value: null };
+  } catch (err) {
+    if (!o.signal?.aborted)
+      o.log?.warn(
+        { err, repo: `${gh.owner}/${gh.repo}`, call: "landed" },
+        "github pull request call failed",
+      );
+    return failure("failed");
+  }
+}
+

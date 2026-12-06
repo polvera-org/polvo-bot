@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { isoDate } from "../common.js";
 import { githubFullName } from "./names.js";
-import { GITHUB_DEFAULT_CAPS, GITHUB_MAX_CAPS, githubCheckCommand, githubHarness } from "./params.js";
+import { GITHUB_DEFAULT_CAPS, GITHUB_MAX_CAPS, githubCheckCommand, githubHarness, githubOnlyLabel } from "./params.js";
 import { answerersField, GITHUB_MAX_ANSWERERS, githubLogin } from "./answerers.js";
 import { githubChecksMode, githubLandFixes } from "./nodes.js";
 import { GITHUB_BUNDLE_KEYS, type GithubAutomationParams, type GithubPreset } from "./bundled.js";
@@ -50,6 +50,8 @@ export const githubRepoSettingsSchema = z.object({
   landFixes: githubLandFixes,
   /** "Everything it can": what gates a fix before it lands (`GITHUB_CHECKS_MODES`). */
   checksMode: githubChecksMode,
+  /** Auto review acts only on pull requests with this label (any letter case). `""`: on every one. */
+  onlyLabel: githubOnlyLabel,
 });
 export type GithubRepoSettings = z.infer<typeof githubRepoSettingsSchema>;
 
@@ -65,6 +67,7 @@ export const githubRepoSettingsDefaults: GithubRepoSettings = {
   answerers: [],
   landFixes: "never",
   checksMode: "ci",
+  onlyLabel: "",
 };
 
 export const presetOf = (s: Pick<GithubRepoSettings, "autoReview" | "fixMode">): GithubPreset =>
@@ -220,4 +223,5 @@ export const paramsOf = (repo: string, s: GithubRepoSettings): GithubAutomationP
   // choice there, anything else the preset's `own_prs`.
   landFixes: s.fixMode !== "all" ? "never" : s.landFixes === "same_repo" ? "same_repo" : "own_prs",
   checksMode: s.checksMode,
+  onlyLabel: s.onlyLabel,
 });

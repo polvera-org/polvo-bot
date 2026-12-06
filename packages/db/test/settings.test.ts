@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
   addDelegationEdge,
@@ -20,7 +20,9 @@ import {
   createCredential,
   createSkill,
   createWorkspace,
+  deleteAgent,
   exportSettings,
+  getMainAgent,
   getOrCreateDefaultThread,
   getUserByEmail,
   hasAnyUser,
@@ -33,6 +35,7 @@ import {
   setAgentSkills,
   setAgentWorkspaces,
   setPushPrefs,
+  updateAgent,
   updateSpaceSettings,
 } from "../src/index.js";
 import type { SettingsBundle, Space } from "../src/index.js";
@@ -43,6 +46,7 @@ import { closeDatabase, openDatabase } from "../src/lifecycle.js";
 import { migrateLandlord } from "../src/pg/migrate.js";
 import { closePool } from "../src/pg/pool.js";
 import { onLandlord, onSpace } from "../src/scope.js";
+import { ts } from "../src/codec.js";
 import { sql } from "../src/sql.js";
 import { useSpaceTemplate } from "../src/sqlite/adapter.js";
 import { createTestUser, insertRow, prepareSqliteDir } from "../src/testing.js";
@@ -137,7 +141,11 @@ async function seed(tag: string): Promise<{ space: Space; email: string }> {
     updated_at: at,
   });
   await setPushPrefs(userId, { approvals: false });
-  const space = await provisionSpace({ name: `Home ${tag}`, slug: `home-${tag}`, ownerUserId: userId });
+  const space = await provisionSpace({
+    name: `Home ${tag}`,
+    slug: `home-${tag}`,
+    ownerUserId: userId,
+  });
   const cred = await createCredential(space, {
     label: `GitHub ${tag}`,
     type: "token",
@@ -162,7 +170,11 @@ async function seed(tag: string): Promise<{ space: Space; email: string }> {
     defaultWorkspaceId: ws.id,
   });
   const helper = await createAgent(space, { name: "Helper", slug: `helper-${tag}` });
-  const skill = await createSkill(space, { name: `skill-${tag}`, description: "d", body: "# body" });
+  const skill = await createSkill(space, {
+    name: `skill-${tag}`,
+    description: "d",
+    body: "# body",
+  });
   await setAgentSkills(space, lead.id, [skill.id]);
   await setAgentCredentials(space, lead.id, [cred.id]);
   await setAgentWorkspaces(space, helper.id, [ws.id], null);
@@ -224,7 +236,11 @@ function comparable(b: SettingsBundle): unknown {
 const viaJson = (b: SettingsBundle): unknown => JSON.parse(JSON.stringify(b)) as unknown;
 
 /** Imports `bundle` into a fresh `kind` instance, checks it, and exports it again. */
-async function importInto(kind: Kind, bundle: SettingsBundle, email: string): Promise<SettingsBundle> {
+async function importInto(
+  kind: Kind,
+  bundle: SettingsBundle,
+  email: string,
+): Promise<SettingsBundle> {
   await freshInstance(kind);
   const summary = await importSettings(viaJson(bundle));
   expect(summary.spaces).toBe(bundle.spaces.length);
@@ -245,6 +261,73 @@ async function importInto(kind: Kind, bundle: SettingsBundle, email: string): Pr
   }
   return exportSettings();
 }
+
+describe.skipIf(!reachable)(`main agent (${LEG})`, () => {
+  let space: Space;
+  let n = 0;
+  beforeAll(async () => {
+    await freshInstance(LEG);
+  });
+  beforeEach(async () => {
+    n += 1;
+    const owner = await createTestUser({ email: `main-${n}@test.invalid`, name: `Main ${n}` });
+    space = await provisionSpace({ name: `Main ${n}`, slug: `main-${n}`, ownerUserId: owner });
+  });
+
+  /** An agent created `minutesAgo` minutes ago, so "oldest" does not hang on clock resolution. */
+  async function agentAged(
+    slug: string,
+    minutesAgo: number,
+    flags: { canLead?: boolean; directChat?: boolean } = {},
+  ) {
+    const a = await createAgent(space, { name: slug, slug, ...flags });
+    const created = new Date(Date.now() - minutesAgo * 60_000);
+    await onSpace(space, (db) =>
+      db.run(sql`UPDATE agents SET created_at = ${ts.enc(created, db.kind)} WHERE id = ${a.id}`),
+    );
+    return a;
+  }
+
+  it("is the stored agent when it is live, even when an older agent can lead", async () => {
+    await agentAged("old-lead", 10, { canLead: true, directChat: true });
+    const stored = await agentAged("stored", 1, { directChat: true });
+    await updateSpaceSettings(space, { defaultAgentId: stored.id });
+    expect((await getMainAgent(space))?.id).toBe(stored.id);
+  });
+
+  it("falls back to the oldest lead when the stored agent is deleted", async () => {
+    const old = await agentAged("old-lead", 10, { canLead: true, directChat: true });
+    const stored = await agentAged("stored", 20, { canLead: true, directChat: true });
+    await updateSpaceSettings(space, { defaultAgentId: stored.id });
+    await deleteAgent(space, stored.id);
+    expect((await getMainAgent(space))?.id).toBe(old.id);
+  });
+
+  it("falls back to the oldest lead when the stored agent's direct chat is turned off", async () => {
+    const old = await agentAged("old-lead", 10, { canLead: true, directChat: true });
+    const stored = await agentAged("stored", 20, { canLead: true, directChat: true });
+    await updateSpaceSettings(space, { defaultAgentId: stored.id });
+    expect((await getMainAgent(space))?.id).toBe(stored.id);
+    await updateAgent(space, stored.id, { directChat: false });
+    expect((await getMainAgent(space))?.id).toBe(old.id);
+  });
+
+  it("with none stored, is the oldest live agent with Can lead and direct chat", async () => {
+    await agentAged("no-chat", 30, { canLead: true, directChat: false });
+    await agentAged("no-lead", 20, { canLead: false, directChat: true });
+    const gone = await agentAged("gone", 15, { canLead: true, directChat: true });
+    await deleteAgent(space, gone.id);
+    const older = await agentAged("older", 10, { canLead: true, directChat: true });
+    await agentAged("newer", 5, { canLead: true, directChat: true });
+    expect((await getMainAgent(space))?.id).toBe(older.id);
+  });
+
+  it("is null when no agent qualifies", async () => {
+    expect(await getMainAgent(space)).toBeNull();
+    await agentAged("helper", 1, { directChat: true });
+    expect(await getMainAgent(space)).toBeNull();
+  });
+});
 
 describe.skipIf(!reachable)(`settings tables (${LEG})`, () => {
   let space: Space;
@@ -300,7 +383,9 @@ describe.skipIf(!reachable)(`settings export and import (${LEG})`, () => {
   it("exports the settings tables, and none of the history", () => {
     expect(bundle.format).toBe("polvo-settings");
     expect(bundle.version).toBe(1);
-    expect(Object.keys(bundle.landlord).sort()).toEqual([...SETTINGS_TABLES.landlord.exported].sort());
+    expect(Object.keys(bundle.landlord).sort()).toEqual(
+      [...SETTINGS_TABLES.landlord.exported].sort(),
+    );
     expect(bundle.landlord.user).toHaveLength(2);
     expect(bundle.landlord.spaces).toHaveLength(2);
     expect(bundle.spaces).toHaveLength(2);

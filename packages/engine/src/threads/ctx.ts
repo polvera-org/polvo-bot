@@ -10,6 +10,7 @@ import type { EngineAudit } from "../audit/index.js";
 import type { EngineConfig, EngineDeps, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import type { Deferred, Tasks } from "../core/util.js";
+import type { EngineExtension } from "../extension/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { EngineRuns, FinishedRun } from "../runs/index.js";
 import type { SessionActions } from "../sessions/actions.js";
@@ -43,6 +44,8 @@ export interface ThreadsCtx {
   presence: Presence;
   /** Absent (tests that build the service alone): a deleted chat is not audited. */
   audit: EngineAudit | null;
+  /** The registered extensions, read at each call. */
+  extensions: () => readonly EngineExtension[];
   config: EngineConfig;
   redactor: SecretRedactor;
   workspaces: Workspaces;

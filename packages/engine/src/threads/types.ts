@@ -14,9 +14,11 @@ import type { Message, SegmentReason as DbSegmentReason, Session } from "@polvo/
 import type { EngineAudit } from "../audit/index.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import type { Tasks } from "../core/util.js";
+import type { EngineExtension } from "../extension/index.js";
 import type { EngineRuns, FinishedRun, InternalStart } from "../runs/index.js";
 import type { SessionActions } from "../sessions/actions.js";
 import type { Presence } from "./presence.js";
+import type { ThreadWorkspace } from "./view.js";
 
 export type SendResult =
   | {
@@ -59,6 +61,22 @@ export type CommandResult =
       options: WorkDecision[];
     }
   | { ok: false; reason: "busy"; runId: string | null };
+
+/** One folder of a pick: `baseBranch` null is the folder's own base branch. */
+export interface FolderPick {
+  workspaceId: string;
+  baseBranch: string | null;
+}
+
+/**
+ * What the composer picks. `folders[0]` is the start folder (the cwd); `[]` is no folder. A
+ * `harness` without `model` is Auto (the model is cleared); a `model` alone keeps the harness.
+ */
+export interface ThreadPick {
+  harness?: string;
+  model?: string | null;
+  folders?: FolderPick[];
+}
 
 export interface ThreadCommand {
   /**
@@ -116,7 +134,10 @@ export interface EngineThreads {
    * the budget. Throws `not_found`, `not_a_chat` (a routine's thread), `default_chat`, `refused`
    * with `reason: "protected"` (a plugin keeps it), `child_chat` (it goes with its lead),
    * `lead_chat` (children not closed) and `busy` (a run is queued or running, or a summary is
-   * being written).
+   * being written). Once the chat's agent is deleted, `default_chat` and `protected` no longer
+   * refuse, and its open children are first stopped and closed by the extensions
+   * (`orphanChatDeleting`; their work stays on their branches), so `lead_chat` refuses only a
+   * child that could not be closed (or that error, `child_busy` or `unavailable`, is thrown).
    */
   delete(space: SpaceRef, threadId: string, o: { by: { userId: string } }): Promise<void>;
   /**
@@ -165,6 +186,30 @@ export interface EngineThreads {
     pick: { harness: string; model: string | null },
     o: { decision?: WorkDecision; commitMessage?: string; by: { userId: string } },
   ): Promise<CommandResult>;
+  /**
+   * The composer's pick (workspace-composer plan S4): folders first, then harness and model, under
+   * one hold of the thread's lock, so a pick that needs a new segment opens one, not two. Absent
+   * fields stay as they are; the same pick again changes nothing (I6). A harness with no model is
+   * Auto. Everything is checked before anything changes: a refusal (throw, `busy`,
+   * `unsaved_work`) leaves the chat as it was (I4, I5). Throws `invalid` for a branch name that
+   * cannot be used (I3), `workspace_unavailable` (with `reason: "not_ready"` for a folder still
+   * being copied), `harness_unavailable`, `child_chat` for a child chat's folders.
+   */
+  applyPick(
+    space: SpaceRef,
+    threadId: string,
+    pick: ThreadPick,
+    o: { decision?: WorkDecision; commitMessage?: string; by: { userId: string } },
+  ): Promise<CommandResult>;
+  /** What the composer's strip shows: the segment's harness and model, and its folders measured. */
+  workspace(space: SpaceRef, threadId: string): Promise<ThreadWorkspace>;
+  /** `applyPick` with folders only. */
+  setFolders(
+    space: SpaceRef,
+    threadId: string,
+    folders: FolderPick[],
+    o: { decision?: WorkDecision; commitMessage?: string; by: { userId: string } },
+  ): Promise<CommandResult>;
   /** The kernel's `Sessions.startSegment`. Throws `busy` or `unsaved_work` instead of returning them. */
   startSegment(space: SpaceRef, threadId: string, input: StartSegmentInput): Promise<ThreadRef>;
   /** For the kernel's `Runs.start` with a `threadId`. */
@@ -205,6 +250,11 @@ export interface ThreadsDeps {
    * (tests, or a compose that does not pass it yet): a set of its own.
    */
   tasks?: Tasks;
+  /**
+   * The registered extensions, read at each delete (`orphanChatDeleting`). Omitted (tests that
+   * build the service alone): none.
+   */
+  extensions?: () => readonly EngineExtension[];
 }
 
 /** The author row the runner would write for this origin (runner `authorOf`). */
@@ -248,4 +298,9 @@ export interface NextSegment {
   };
   /** Compaction: carry the folder whatever its state. Nothing is ever lost to a compaction. */
   keepWork?: boolean;
+  /**
+   * Do not carry the main checkout, even in the same folder: the old segment keeps it and its
+   * branch, and the new one is cut afresh (a new target branch after the owner kept the work).
+   */
+  fresh?: boolean;
 }

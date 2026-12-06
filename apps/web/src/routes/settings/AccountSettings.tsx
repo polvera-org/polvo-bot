@@ -3,12 +3,13 @@ import { Avatar, Icon, NavRow, RowGroup, useToast } from "@polvo/ui";
 
 import { useMe, useSignOut } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
+import { ChangePasswordRow } from "./ChangePassword";
 import { DeleteRow } from "./DangerZone";
 import "./settings.css";
 
 /**
- * Route `/settings/account`: who is signed in, the way out, and at the end the hard delete of the
- * account. The page each person will have of their own when a server takes more than one.
+ * Route `/settings/account`: who is signed in, the password, the way out, and at the end the hard
+ * delete of the account. The page each person will have of their own when a server takes more than one.
  */
 export function AccountSettings() {
   const me = useMe().data;
@@ -22,6 +23,7 @@ export function AccountSettings() {
           label={me?.name ?? "Owner"}
           description={me?.email ? `${me.email} · signed in on this device` : "The owner of this polvo"}
         />
+        <ChangePasswordRow />
         <NavRow
           icon={<Icon icon={SignOutIcon} />}
           label="Sign out"

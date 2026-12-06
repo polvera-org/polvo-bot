@@ -294,7 +294,10 @@ wrong parents; never force. `fix.test.ts`: `ci` scope gate, CI block in prompt, 
   `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`).
 - Route `apps/api/src/routes/github.ts`: `POST /api/plugins/github/questions/:id/answer`. Auth:
   the app session and origin guard every mutating route already has (`createGuard`); audit
-  `github.question.answer`, actor `owner`.
+  `github.question.answer`, actor `owner`. Only the space's owner may call it: any other member
+  gets `403` with "Only the space's owner can answer a question." and nothing is recorded. The
+  same holds for `POST /api/plugins/github/questions/:id/answer/post` (posting an answer on GitHub
+  again), whose `403` says "Only the space's owner can post an answer again."
 - `GitHubControl.answerQuestion(space, id, input, userId)` → `questions.ts` `answerInApp`:
   1. load the question; must be `asked`, PR open, not fork; `choice` must be in its options.
   2. `updateGhQuestion(... { state: "answered", answer: JSON [{ author: "owner (in Polvo)",

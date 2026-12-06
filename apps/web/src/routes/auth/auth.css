@@ -390,33 +390,10 @@
   overflow-wrap: anywhere;
 }
 
-/* ---- password with a "show" button inside the field ---- */
+/* ---- password with a "show" button: the frame's taller field (components/password-field.css) ---- */
 
-.auth-password {
-  position: relative;
-  --auth-label-line: 1.5rem;
-}
-.auth-password .polvo-field__label {
-  line-height: var(--auth-label-line);
-}
-.auth-password .polvo-input {
-  padding-right: 52px;
-}
-.auth-password__toggle {
-  position: absolute;
-  right: var(--polvo-space-2);
-  /* centred on the input, which sits under a one-line label */
-  top: calc(var(--auth-label-line) + var(--polvo-space-1) + (var(--polvo-control-h-lg) - 32px) / 2);
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
-}
-/* 44px to the finger, 32px to the eye */
-.auth-password__toggle::after {
-  content: "";
-  position: absolute;
-  inset: -6px;
+.auth-frame .password-field {
+  --password-field-h: var(--polvo-control-h-lg);
 }
 
 /* ---- lists: rows ruled by hairlines, bleeding to the gutter (the kit's RowGroup too) ---- */

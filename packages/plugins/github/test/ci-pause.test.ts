@@ -71,7 +71,7 @@ describe.skipIf(!available)("fixes wait for GitHub CI that did not run", () => {
     await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
     await seeGhPr(
       w.space,
-      { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev" },
+      { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev", labels: [] },
       w.clock.now,
     );
     w.fakes.runs.respond(() => null);
@@ -84,7 +84,7 @@ describe.skipIf(!available)("fixes wait for GitHub CI that did not run", () => {
   async function repoHasCi() {
     await seeGhPr(
       w.space,
-      { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev" },
+      { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev", labels: [] },
       w.clock.now,
     );
     await setGhPrCi(w.space, REPO, 9, sha("9"), { ciSha: sha("9"), ciState: "green" });
@@ -217,7 +217,7 @@ describe.skipIf(!available)("fixes wait for GitHub CI that did not run", () => {
     await nothingTaken();
     // One comment, with the CI sentence; no label.
     expect(waitComments()).toHaveLength(1);
-    expect(waitComments()[0]!.body).toContain("### polvo is waiting for CI");
+    expect(waitComments()[0]!.body).toContain("### [auto-fix] waiting for CI");
     expect(waitComments()[0]!.body).toContain(CI_PAUSED_TEXT);
     expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
     // Another fix of the same head waits too, and says nothing more.
@@ -421,7 +421,7 @@ describe.skipIf(!available)("fixes wait for GitHub CI that did not run", () => {
     // One comment with the sentence, nothing of CI that did not run; no label.
     expect(waitComments()).toHaveLength(1);
     expect(waitComments()[0]!.body).toContain(NEEDS_ACTIONS);
-    expect(waitComments()[0]!.body).toContain("Once polvo can read CI on this commit, it goes on with the fix by itself.");
+    expect(waitComments()[0]!.body).toContain("Once [auto-fix] can read CI on this commit, it goes on with the fix by itself.");
     expect(waitComments()[0]!.body).not.toContain(CI_NOT_RUN);
     expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
     // A second fix of the head (now from the stored state) waits too and says nothing more.
@@ -465,7 +465,7 @@ describe.skipIf(!available)("fixes wait for GitHub CI that did not run", () => {
     expect(out).toMatchObject({ output: { state: "skipped", reason: "ci_not_run" } });
     expect(summary(out)).toBe(NOT_READ);
     expect(NOT_READ).toBe(
-      "Fixes are paused until CI on this commit can be read. polvo could not read this commit's workflow runs. Check the bot token's access to this repository and its Actions permission. polvo reads again in 15 minutes.",
+      "Fixes are paused until CI on this commit can be read. [auto-fix] could not read this commit's workflow runs. Check the bot token's access to this repository and its Actions permission. It reads again in 15 minutes.",
     );
     expect((await pr())!.ciUnread).toEqual([{ source: "workflow runs", denied: true }]);
     expect(waitComments()[0]!.body).toContain(NOT_READ);

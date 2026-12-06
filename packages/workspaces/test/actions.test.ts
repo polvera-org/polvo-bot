@@ -270,7 +270,7 @@ describe("push", () => {
     write(c.checkoutPath, "d.txt", "2\n");
     await f.ws.commit(c, { message: "2", author: OWNER });
     const err = await f.ws.push(c, { remoteUrl: f.remote }).catch((e: unknown) => e);
-    expect(isWorkspaceError(err, "git")).toBe(true);
+    expect(isWorkspaceError(err, "diverged")).toBe(true);
     expect(sh(f.remote, "rev-parse", c.branch)).toBe(theirs);
   });
 

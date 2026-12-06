@@ -7,6 +7,7 @@
 // Schema checker for the subset zod writes) and the retry-policy check. The real side does both
 // with zod; the shared rules turn either side's problems into the same sentences.
 import {
+  MAIN_AGENT_REF,
   SCHEDULE_HELP,
   hasTemplate,
   isSchedule,
@@ -220,6 +221,7 @@ function extraChecks(node: RuleNode, env: ValidationEnv): FieldProblem[] {
       if (
         typeof agentId === "string" &&
         agentId !== "" &&
+        agentId !== MAIN_AGENT_REF &&
         !hasTemplate(agentId) &&
         env.agentExists &&
         !env.agentExists(agentId)
@@ -239,6 +241,8 @@ function extraChecks(node: RuleNode, env: ValidationEnv): FieldProblem[] {
           field: "workspaceId",
           message: "The workspace it should work in no longer exists. Pick another one.",
         });
+      if (c.thread === "chat" && (typeof c.threadId !== "string" || c.threadId === ""))
+        problems.push({ field: "threadId", message: "Pick the chat this step posts in." });
       return problems;
     }
     case "core.call_tool": {

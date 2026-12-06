@@ -25,6 +25,7 @@ import { githubFindingsSchema } from "@polvo/shared";
 import { z } from "zod";
 
 import { ciLetsReady, ciOfHead, ciReadyLine, unreadToStore, type CiState } from "./ci.js";
+import { NEEDS_HUMAN_LABEL } from "./labels.js";
 import { buildReady, READY_MARKER_RE } from "./markdown.js";
 import { botIdOrNull, withApi, type Scope } from "./scope.js";
 
@@ -175,5 +176,12 @@ export async function sayReady(s: Scope, review: GhRun, o: { ci?: CiState } = {}
       ciNextAt: null,
       ciUnread: unreadToStore(ci),
     });
-  return setGhPrReady(s.space, fullName, prNumber, headSha);
+  const ready = await setGhPrReady(s.space, fullName, prNumber, headSha);
+  // A stop, an escalation or a question put the label on; a head that is ready no longer needs a
+  // person. `removeLabel` answers `[]` when it was not there. A failure is only logged.
+  if (ready)
+    await withApi(s, (api) => api.removeLabel(fullName, prNumber, NEEDS_HUMAN_LABEL)).catch((err: unknown) =>
+      s.ctx.log.warn({ err, repo: fullName, pr: prNumber }, "github: could not take the needs-human label off"),
+    );
+  return ready;
 }

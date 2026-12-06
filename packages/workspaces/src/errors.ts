@@ -28,6 +28,11 @@ export type WorkspaceErrorCode =
   | "conflict"
   /** A pinned ref no longer points at the expected commit. */
   | "stale"
+  /**
+   * The remote branch has commits this branch does not (a push refused as not a fast-forward):
+   * pushing the same commit again can never succeed.
+   */
+  | "diverged"
   /** Not a supported image. */
   | "unsupported";
 

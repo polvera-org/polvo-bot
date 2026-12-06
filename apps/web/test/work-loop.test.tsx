@@ -3,7 +3,7 @@
 // switched on without goals; and a routine's prompt shown as one line in the owner's chat. Before
 // the goals, a banner when the loop's agent can't lead (Can lead off) or is gone, and the toast to
 // match.
-import type { AutomationDto } from "@polvo/shared";
+import { MAIN_AGENT_REF, type AutomationDto } from "@polvo/shared";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -349,6 +349,59 @@ describe("the work loop's agent can't lead", () => {
     await screen.findByRole("heading", { level: 1, name: "Morning brief" });
     await screen.findByText("No goals yet");
     expect(screen.queryByText(/can't lead yet/)).toBeNull();
+  });
+});
+
+describe("a work loop that asks the main agent by reference (MAIN_AGENT_REF)", () => {
+  it("reads the main agent: its name on the step, its goals chat, and Can lead from it", async () => {
+    const user = userEvent.setup();
+    // Lesson Writer is Polvera's main agent (the only one that can lead).
+    const { router } = await openWorkLoop(SPACE.polvera, MAIN_AGENT_REF);
+    const group = await screen.findByRole("region", { name: /Goals/ });
+    expect(screen.queryByText(/can't lead yet/)).toBeNull();
+    expect(screen.queryByText("The agent this routine asks is gone")).toBeNull();
+    // The step says what it asks, not "Pick who to ask".
+    const steps = screen.getByRole("region", { name: "What it does" });
+    expect(within(steps).queryByText("Pick who to ask")).toBeNull();
+    expect(within(steps).getByText("Work loop round. Follow the skill.")).toBeInTheDocument();
+    await user.click(within(group).getByRole("button", { name: /Re-plan with Lesson Writer/ }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polLesson)}`),
+    );
+  });
+
+  it("follows a change of main agent with no edit: the new one's Can lead is read", async () => {
+    const app = renderApp("/automations", { spaceId: SPACE.mavu });
+    const made = await makeWorkLoop(app.server, SPACE.mavu, MAIN_AGENT_REF);
+    // Making Builder the main agent turns its Can lead on; then the owner turns it off.
+    const res = await app.server.fetch(`/api/agents/${AGENT.mavuBuilder}/main`, {
+      method: "POST",
+      headers: { "x-space-id": SPACE.mavu },
+    });
+    expect(res.ok).toBe(true);
+    app.server.db
+      .table<{ id: string; canLead: boolean }>(T.agents)
+      .update(AGENT.mavuBuilder, { canLead: false });
+    await act(() => app.router.navigate(`/automations/${made.id}`));
+    expect(await screen.findByText("Builder can't lead yet")).toBeInTheDocument();
+    expect(screen.getByText("Runs post here once Builder can lead.")).toBeInTheDocument();
+  });
+
+  it("with no main agent in the space, says so, and the button opens the agents list", async () => {
+    const user = userEvent.setup();
+    // Mavu has no agent with Can lead and none stored as main.
+    const { router } = await openWorkLoop(SPACE.mavu, MAIN_AGENT_REF);
+    const title = await screen.findByText("This space has no main agent");
+    const banner = title.closest(".polvo-banner") as HTMLElement;
+    expect(
+      within(banner).getByText(
+        "So the work loop starts nothing. Open an agent and choose Make main agent.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("The agent this routine asks is gone")).toBeNull();
+    expect(screen.getByText("Runs post here once the space has a main agent.")).toBeInTheDocument();
+    await user.click(within(banner).getByRole("button", { name: "Open agents" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/agents"));
   });
 });
 

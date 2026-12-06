@@ -10,6 +10,7 @@ import {
   withSpaceTx,
 } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
+import { recordGhPoll } from "../src/usecases/github.js";
 import {
   dismissGhRun,
   findGhRunForHead,
@@ -39,6 +40,7 @@ const pr = (o: Partial<GhPrSeen> = {}): GhPrSeen => ({
   title: "Add a thing",
   url: "https://github.com/acme/app/pull/7",
   authorLogin: "dev",
+  labels: [],
   ...o,
 });
 const run = (o: Record<string, unknown> = {}) => ({
@@ -79,6 +81,24 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
       const moved = await seeGhPr(db, pr({ headSha: SHA_B }), t1);
       expect(moved).toMatchObject({ event: "new_commit", headOwn: null });
       expect(moved.firstSeenHeadAt.toISOString()).toBe(t1.toISOString());
+    });
+  });
+
+  it("tenant 0035 / space 0011: stores a PR's labels; a label change on the same head is not a new head (#235)", async () => {
+    const t0 = new Date("2026-11-10T09:00:00Z");
+    const t1 = new Date("2026-11-10T09:05:00Z");
+    const t2 = new Date("2026-11-10T09:10:00Z");
+    await withSpaceDb(ctx, async (db) => {
+      const n = { number: 8, url: "https://github.com/acme/app/pull/8" };
+      const first = await seeGhPr(db, pr({ ...n, labels: [] }), t0);
+      expect(first).toMatchObject({ labels: [], event: "opened" });
+      const labelled = await seeGhPr(db, pr({ ...n, labels: ["Auto-Review", "bug"] }), t1);
+      expect(labelled).toMatchObject({ labels: ["Auto-Review", "bug"], event: "opened", headOwn: null });
+      expect(labelled.firstSeenHeadAt.toISOString()).toBe(t0.toISOString());
+      expect((await getGhPr(db, "acme/app", 8))?.labels).toEqual(["Auto-Review", "bug"]);
+      const unlabelled = await seeGhPr(db, pr({ ...n, labels: [] }), t2);
+      expect(unlabelled).toMatchObject({ labels: [], event: "opened" });
+      expect(unlabelled.firstSeenHeadAt.toISOString()).toBe(t0.toISOString());
     });
   });
 
@@ -161,6 +181,32 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
       expect((await getGhRun(db, row.id))?.dismissedAt?.toISOString()).toBe(t0.toISOString());
       // A terminal row can still be dismissed; a row that is not there cannot.
       expect(await dismissGhRun(db, "99999999-9999-4999-8999-999999999999", t0)).toBeNull();
+    });
+  });
+
+  it("a poll does not close a PR that was seen after its list was read (#185)", async () => {
+    const fetched = new Date("2026-11-11T09:00:00Z");
+    const later = new Date("2026-11-11T09:00:02Z");
+    const space = { id: ctx.spaceId, schemaName: ctx.schemaName };
+    const late = pr({ fullName: "acme/poll", number: 31 });
+    const gone = pr({ fullName: "acme/poll", number: 32 });
+    await withSpaceDb(ctx, async (db) => {
+      await seeGhPr(db, gone, new Date("2026-11-11T08:00:00Z"));
+      await seeGhPr(db, late, later); // a manual run saw it after the poll read GitHub's list
+    });
+    // The list (read at `fetched`) has neither; it commits after the manual run.
+    const first = await recordGhPoll(space, "acme/poll", [], new Date("2026-11-11T09:00:05Z"), fetched);
+    // #31 is left open only because the list is older than it: said, so the caller re-reads the list.
+    expect(first).toEqual({ closed: [32], deferred: [31] });
+    await withSpaceDb(ctx, async (db) => {
+      expect((await getGhPr(db, "acme/poll", 31))?.closedAt).toBeNull();
+      expect((await getGhPr(db, "acme/poll", 32))?.closedAt).not.toBeNull();
+    });
+    // A list read after #31 was seen, still without it: it closes, and nothing is deferred.
+    const second = await recordGhPoll(space, "acme/poll", [], new Date("2026-11-11T09:01:05Z"), new Date("2026-11-11T09:01:00Z"));
+    expect(second).toEqual({ closed: [31], deferred: [] });
+    await withSpaceDb(ctx, async (db) => {
+      expect((await getGhPr(db, "acme/poll", 31))?.closedAt).not.toBeNull();
     });
   });
 

@@ -43,6 +43,7 @@ export const SETTINGS_TABLES = {
       sessions: "conversation",
       messages: "conversation",
       session_workspaces: "conversation (sandbox state)",
+      session_folders: "conversation (a chat's folder pick)",
       session_work: "conversation (work in progress)",
       channel_bindings: "conversation routing; a channel binds again on its next message",
       channel_inbound: "inbound message de-duplication",

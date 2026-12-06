@@ -301,7 +301,9 @@ export async function startReview(s: Scope, services: Services, req: ReviewReque
   if (!("number" in read)) return read;
   const pull = read;
   c.pull = pull;
-  await seeGhPr(s.space, seenOf(req.repo, pull), s.deps.now());
+  // Only an open PR is recorded as seen: a closed one would be reopened in `gh_prs`, and a poll
+  // whose list was read before this (`closeGhPrsExcept`'s `fetchedAt`) would leave it open.
+  if (pull.state === "open") await seeGhPr(s.space, seenOf(req.repo, pull), s.deps.now());
   if (pull.state !== "open" || (req.headSha && pull.head.sha.toLowerCase() !== req.headSha.toLowerCase()))
     return end(c, "skipped", "stale_head", message("stale_head"));
   if (pull.draft && !req.allowDraft && automationOf(req.origin)) return end(c, "skipped", "draft", message("draft"));
@@ -332,6 +334,7 @@ export function seenOf(repo: string, p: GhPull) {
     title: p.title,
     url: p.html_url,
     authorLogin: p.user?.login ?? "",
+    labels: p.labels.map((l) => l.name),
   };
 }
 

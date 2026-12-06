@@ -36,6 +36,7 @@ import { cannotPush, ciGated, isOwnBranch, openedByPolvo, sayStop } from "./deli
 import { cloneUrlOf } from "./env.js";
 import { names, runChecks } from "./fix-checks.js";
 import { claimHead } from "./head-claim.js";
+import { runTrailer } from "./mark.js";
 import { FIX_ESTIMATE_MICROUSD } from "./fix.js";
 import { syncPrompt } from "./prompt.js";
 import { UNTRUSTED_HARNESSES } from "./review.js";
@@ -155,9 +156,9 @@ async function sayStuck(y: Sync, ledgerId: string, why: string): Promise<void> {
   const body = [
     "### Base not merged",
     "",
-    `polvo could not bring this pull request up to date with its base: ${why}`,
+    `[auto-fix] could not bring this pull request up to date with its base: ${why}`,
     "",
-    "Update the branch on GitHub, or merge the base and resolve the conflicts yourself. polvo never rebases or force-pushes.",
+    "Update the branch on GitHub, or merge the base and resolve the conflicts yourself. [auto-fix] never rebases or force-pushes.",
     "",
     syncMarker(ledgerId),
   ].join("\n");
@@ -178,7 +179,7 @@ async function mayChange(y: Sync, pull: GhPull): Promise<string | null> {
   if (cfg.landFixes === "own_prs") {
     const bot = await botIdOrNull(s);
     const own = bot !== null && pull.user?.id === bot && isOwnBranch(pull.head.ref) && (await openedByPolvo(s, cfg.repo, pull));
-    if (!own) return `polvo changes only the pull requests it opened. ${ask}`;
+    if (!own) return `[auto-fix] changes only the pull requests it opened. ${ask}`;
   }
   return null;
 }
@@ -388,7 +389,7 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
     const committed = await managed.commitFix(s.space, {
       pluginId: PLUGIN_ID,
       sessionId,
-      message: `Merge the base into #${cfg.prNumber}\n\nPolvo-Run: ${row.id}${mark ? ` ${mark}` : ""}`,
+      message: `Merge the base into #${cfg.prNumber}\n\n${runTrailer(row.id, mark)}`,
       ...(identity?.userId && identity.login ? { author: { name: identity.login, email: `${identity.userId}+${identity.login}@users.noreply.github.com` } } : {}),
     });
     if (!committed.sha) return settle("escalated", "base_conflict", "The merge could not be committed.");

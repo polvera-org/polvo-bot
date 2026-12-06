@@ -118,6 +118,7 @@ describe("github repo switches", () => {
       answerers: [],
       landFixes: "never",
       checksMode: "ci",
+      onlyLabel: "",
     });
   });
 
@@ -182,6 +183,25 @@ describe("github repo switches", () => {
     expect(paramsOf("a/b", all).checksMode).toBe("sandbox");
     expect(githubRepoPatch.safeParse({ checksMode: "local" }).success).toBe(false);
     expect(githubFixNodeConfig.parse({ reviewId: ID, agentId: "x" }).checksMode).toBe("ci");
+  });
+
+  it("onlyLabel: empty by default everywhere, saved and passed to the managed automation (#235)", () => {
+    const old = { repo: "a/b", harness: "claude", reviewsPerDay: 20, fixesPerDay: 5, checks: [] };
+    expect(githubAutomationParams.parse(old).onlyLabel).toBe("");
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b" }).onlyLabel).toBe("");
+    expect(githubRepoSettingsDefaults.onlyLabel).toBe("");
+    const next = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, onlyLabel: "auto-review" });
+    expect(next.onlyLabel).toBe("auto-review");
+    expect(paramsOf("a/b", next).onlyLabel).toBe("auto-review");
+    expect(githubRepoPatch.parse({ onlyLabel: "  needs review " }).onlyLabel).toBe("needs review");
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b", onlyLabel: "Auto-Review" }).onlyLabel).toBe("Auto-Review");
+    const long = "x".repeat(51);
+    expect(githubRepoPatch.safeParse({ onlyLabel: "x".repeat(50) }).success).toBe(true);
+    expect(githubRepoPatch.safeParse({ onlyLabel: long }).success).toBe(false);
+    expect(githubAutomationParams.safeParse({ ...old, onlyLabel: long }).success).toBe(false);
+    expect(githubPullRequestTriggerConfig.safeParse({ repo: "a/b", onlyLabel: long }).success).toBe(false);
+    expect(githubRepoPatch.safeParse({ onlyLabel: "two\nlines" }).success).toBe(false);
+    expect(githubRepoSettingsSchema.safeParse({ ...githubRepoSettingsDefaults, onlyLabel: long }).success).toBe(false);
   });
 
   it("connect refuses junk", () => {

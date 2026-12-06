@@ -70,6 +70,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
    */
   async function setup(o: { own?: boolean; recorded?: boolean; ref?: string; fork?: boolean; rubric?: "standard" | "autonomous"; findings?: string } = {}): Promise<GhRun> {
     w = await world(db);
+    errorAfterPush = null;
     const ref = o.ref ?? OWN;
     w.gh.pull(REPO, {
       number: 1,
@@ -109,6 +110,13 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     return (await finishReview(w.scope, w.fakes.services, started.row.id, o.rubric ?? "standard")).row;
   }
 
+  /**
+   * Set: the landing push throws `error`. By default after the remote took the commit `sha`;
+   * `reached: false`, before. `lag`: the pull request still reports the head it had (GitHub updates
+   * it some time after a push). `readFails`: the next read of a branch fails.
+   */
+  let errorAfterPush: { error: Error; sha?: string; reached?: boolean; lag?: boolean; readFails?: boolean } | null = null;
+
   /** The engine's publishFix in small: a moved head is refused; the push goes through `receive`. */
   function wirePublish() {
     const ws = w.workspaces;
@@ -121,8 +129,16 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
         throw Object.assign(new Error("The pull request moved after the fix was made."), { code: "refused", detail: { reason: "head_moved" } });
       const out = await record(space, q);
       const message = ws.commits.filter((c) => c.sessionId === q.sessionId).at(-1)!.message;
-      const commit = { sha: out.pushedSha, message, parents: [q.expectHeadSha], authorId: BOT.id, committerId: BOT.id };
+      const commit = { sha: errorAfterPush?.sha ?? out.pushedSha, message, parents: [q.expectHeadSha], authorId: BOT.id, committerId: BOT.id };
       if (q.mode === "land") {
+        if (errorAfterPush) {
+          if (errorAfterPush.reached !== false) {
+            w.gh.receive(REPO, q.base, commit);
+            if (errorAfterPush.lag) pr.head = { ...pr.head, sha: q.expectHeadSha };
+          }
+          if (errorAfterPush.readFails) w.gh.state.failNext.push({ prefix: `/repos/${REPO}/branches/`, status: 403, count: 1 });
+          throw errorAfterPush.error;
+        }
         w.gh.receive(REPO, q.base, commit);
         return { prUrl: null, prNumber: null, pushedSha: out.pushedSha };
       }
@@ -395,6 +411,69 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
   const stoppedComments = () =>
     (w.gh.state.repos[REPO]!.comments[1] ?? []).filter((k) => /<!-- polvo:stopped run=/.test(k.body ?? ""));
 
+  it("a landed fix whose push errors afterwards is still landed: no stop comment, no needs-human, Ready to merge after the clean re-review", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    // The commit the Fixer made is the one the remote takes; the push then fails on the way back.
+    w.workspaces.commitNext({ sha: sha("c"), files: 1 });
+    errorAfterPush = {
+      sha: sha("c"),
+      error: Object.assign(new Error("The push response was lost."), { code: "refused", detail: { reason: "network" } }),
+    };
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(prHead()).not.toBe(sha("a"));
+    expect(await ledger(fixId(out))).toMatchObject({ state: "fixed", delivered: "landed" });
+    expect(await review(prHead(), { rubric: "autonomous" }, v2([]))).toMatchObject({ state: "posted", headSha: prHead() });
+    expect(stoppedComments()).toHaveLength(0);
+    expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
+    expect((w.gh.state.repos[REPO]!.comments[1] ?? []).filter((k) => /<!-- polvo:ready run=/.test(k.body ?? ""))).toHaveLength(1);
+  });
+
+  it("a landed fix whose push errors is landed even while the pull request still reports the old head: the branch decides", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    w.workspaces.commitNext({ sha: sha("c"), files: 1 });
+    errorAfterPush = { sha: sha("c"), lag: true, error: new Error("The push timed out.") };
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    // GitHub has not caught up: the pull request still says `a`, its branch already says `c`.
+    expect(prHead()).toBe(sha("a"));
+    expect(w.gh.state.repos[REPO]!.branches?.[OWN]?.sha).toBe(sha("c"));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(await ledger(fixId(out))).toMatchObject({ state: "fixed", delivered: "landed" });
+    expect(stoppedComments()).toHaveLength(0);
+    expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
+  });
+
+  it("a landed fix whose push fails with a plain error after the remote took it is still landed", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    w.workspaces.commitNext({ sha: sha("c"), files: 1 });
+    errorAfterPush = { sha: sha("c"), error: new Error("socket hang up") };
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(prHead()).toBe(sha("c"));
+    expect(await ledger(fixId(out))).toMatchObject({ state: "fixed", delivered: "landed" });
+    expect(stoppedComments()).toHaveLength(0);
+    expect(w.gh.state.repos[REPO]!.labels[1] ?? []).toEqual([]);
+  });
+
+  it("a landing push that fails before the remote took it, when the branch cannot be read either, stops once and asks a person", async () => {
+    const r = await setup({ rubric: "autonomous", findings: v2([minor()]) });
+    checks();
+    w.workspaces.commitNext({ sha: sha("c"), files: 1 });
+    errorAfterPush = { reached: false, readFails: true, error: new Error("socket hang up") };
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ output: { state: "failed", reason: "push_failed" } });
+    // The branch was read after the push failed, and that read failed.
+    expect(w.gh.state.failNext.filter((f) => f.prefix === `/repos/${REPO}/branches/`)).toEqual([expect.objectContaining({ count: 0 })]);
+    expect(prHead()).toBe(sha("a"));
+    expect(ownUpdates()).toEqual([]);
+    expect(await ledger(fixId(out))).toMatchObject({ state: "failed", reason: "push_failed" });
+    expect(stoppedComments()).toHaveLength(1);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
+  });
+
   it("same_repo still needs green checks, and opens no side PR without them: one comment says why (github-loop §2.6)", async () => {
     const cases: [string, Record<string, unknown>, Parameters<typeof checks>[0] | null, string, string][] = [
       ["no checks declared", { checks: [] }, null, "checks_failed", "No checks were declared"],
@@ -415,7 +494,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
       const said2 = stoppedComments();
       expect({ name, comments: said2.length }).toEqual({ name, comments: 1 });
       expect(said2[0]!.body).toContain(words);
-      expect(said2[0]!.body).toContain("Nothing was pushed. Re-run from Polvo or push a fix.");
+      expect(said2[0]!.body).toContain("Nothing was pushed. Re-run it, or push a fix.");
       expect((out as { summary: string }).summary).toContain("Nothing was pushed.");
     }
   });
@@ -427,7 +506,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
     expect(out).toMatchObject({ port: "fixed", output: { state: "fixed", fixPrUrl: null } });
     expect(landed()).toHaveLength(1);
-    expect((out as { summary: string }).summary).toContain("only in Polvo's sandbox");
+    expect((out as { summary: string }).summary).toContain("only in the fixer's sandbox");
     const row = (await ledger(fixId(out)))!;
     expect(JSON.stringify(row.checks)).toContain('"verdict":"env"');
   });
@@ -511,11 +590,37 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(row).toMatchObject({ delivered: "landed", attempts: 1, fixPrUrl: null, state: "fixed" });
     expect((out as { summary: string }).summary).toBe(`Added fix commit ${prHead().slice(0, 12)} to ${OWN}. Its checks passed.`);
     const comment = w.gh.state.repos[REPO]!.comments[1]!.at(-1)!.body;
-    expect(comment).toContain(`polvo added \`${prHead().slice(0, 12)}\` to \`${OWN}\``);
+    expect(comment).toContain(`[auto-fix] added \`${prHead().slice(0, 12)}\` to \`${OWN}\``);
     expect(comment).toContain("**Decisions**\n- Off by one: Chose \\< over \\<= because the loop is 0\\-based\\.");
     expect(comment).toContain(`<!-- polvo:fix run=${fixId(out)} -->`);
     expect(w.fakes.audit.rows.map((x) => x.action)).toContain("github.fix.land");
     expect(w.workspaces.discarded).toHaveLength(1);
+  });
+
+  it("a fix that removes a test lands nowhere, under own_prs and same_repo (#256)", async () => {
+    const removesTest = [
+      "diff --git a/test/a.test.ts b/test/a.test.ts",
+      "index 1111111..2222222 100644",
+      "--- a/test/a.test.ts",
+      "+++ b/test/a.test.ts",
+      "@@ -1 +0,0 @@",
+      '-it("works", () => {});',
+      "",
+    ].join("\n");
+    for (const [i, landFixes] of (["own_prs", "same_repo"] as const).entries()) {
+      if (i) await w.close();
+      const r = await setup();
+      checks();
+      // Every try removes it: the last one stops.
+      w.workspaces.patchNext({ patch: removesTest }, { patch: removesTest });
+      const out = await fixAll(ctx({ reviewId: r.id, landFixes }));
+      expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "fix_refused" } });
+      expect(w.workspaces.published).toHaveLength(0);
+      expect(w.gh.state.refUpdates).toEqual([]);
+      expect(w.gh.openedPulls()).toHaveLength(0);
+      expect(prHead()).toBe(sha("a"));
+      expect(await ledger(fixId(out))).toMatchObject({ attempts: 2, delivered: null });
+    }
   });
 
   it("an agent/* branch lands too, and a check the fix repaired is named", async () => {
@@ -618,7 +723,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(await fixAll(ctx({ reviewId: r.id, fixPrsPerPr: 1, landFixes: "never" }))).toMatchObject({ output: { reason: "rounds_used" } });
     const said = w.gh.state.repos[REPO]!.comments[1]!.filter((c) => c.body.includes("### Fix rounds used"));
     expect(said).toHaveLength(1);
-    expect(said[0]!.body).toContain("polvo made its 1 fix round on this pull request and stops here. 1 finding is left for a person:");
+    expect(said[0]!.body).toContain("[auto-fix] made its 1 fix round on this pull request and stops here. 1 finding is left for a person:");
     expect(said[0]!.body).toMatch(/<!-- polvo:rounds run=[0-9a-f-]{36} -->/);
     // The small preset keeps its words.
     expect(await fixAll(ctx({ reviewId: r.id, fixPrsPerPr: 1, findings: "minor" }))).toMatchObject({ output: { reason: "pr_cap" } });
@@ -632,7 +737,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     await (async () => {
       await seeGhPr(
         w.space,
-        { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev" },
+        { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev", labels: [] },
         new Date(),
       );
       await setGhPrCi(w.space, REPO, 9, sha("9"), { ciSha: sha("9"), ciState: "red" });
@@ -650,9 +755,9 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(landed()).toEqual([expect.objectContaining({ mode: "land", base: "feature-1", expectHeadSha: sha("a"), anyBranch: true })]);
     expect(w.gh.state.refUpdates.filter((u) => u.forced)).toEqual([]);
     expect((out as { summary: string }).summary).toContain("GitHub CI on the pull request checks it.");
-    const said = comments().find((k) => k.body.includes("### polvo fix"))!;
+    const said = comments().find((k) => k.body.includes("### [auto-fix]"))!;
     expect(said.body).toContain("for GitHub CI to check");
-    expect(said.body).toContain("polvo ran no checks of its own: GitHub CI on the pull request decides.");
+    expect(said.body).toContain("[auto-fix] ran no checks of its own: GitHub CI on the pull request decides.");
     // Defect 5: a person's branch polvo landed on is not "a branch it opened".
     expect(said.body).not.toContain("a branch it opened");
     expect(await ledger(fixId(out))).toMatchObject({ delivered: "landed", attempts: 1 });
@@ -678,7 +783,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     checks();
     expect(await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo", checksMode: "sandbox" }))).toMatchObject({ output: { state: "fixed" } });
     expect(w.sandbox.calls.length).toBeGreaterThan(0);
-    const said = comments().find((k) => k.body.includes("### polvo fix"))!;
+    const said = comments().find((k) => k.body.includes("### [auto-fix]"))!;
     expect(said.body).toContain("after its checks passed");
   });
 
@@ -686,7 +791,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     const r = await setup();
     checks();
     await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
-    expect(comments().find((k) => k.body.includes("### polvo fix"))!.body).toContain(", a branch it opened,");
+    expect(comments().find((k) => k.body.includes("### [auto-fix]"))!.body).toContain(", a branch it opened,");
   });
 
   // ── a stop is never silent (soak1 re-run defect 3) ───────────────────────────────────────
@@ -698,7 +803,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(out).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
     const said = comments().filter((k) => /<!-- polvo:stopped run=/.test(k.body));
     expect(said).toHaveLength(1);
-    expect(said[0]!.body).toContain("polvo stopped working on this pull request: the fix could not be added to this pull request.");
+    expect(said[0]!.body).toContain("[auto-fix] stopped: the fix could not be added to this pull request.");
     expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
     expect((await ledger(fixId(out)))!.needsHuman).toBeGreaterThanOrEqual(1);
   });

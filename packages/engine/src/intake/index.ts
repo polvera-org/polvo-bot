@@ -11,7 +11,7 @@ import {
   getActiveRun,
   getChannelBinding,
   getCurrentSegment,
-  getSpaceSettings,
+  getMainAgent,
   getThread,
   getThreadByOriginKey,
   latestChannelBindingOfThread,
@@ -174,8 +174,7 @@ export function createIntake(d: {
   /**
    * The agent that answers a channel, in this order (each one only while it names an agent with
    * direct chat): the channel plugin's answering agent (`Channel.answeringAgent`, Slack's "Who
-   * answers in Slack"), the space's `default_agent_id`, the main agent (`can_lead`, set by setup),
-   * the first agent with direct chat.
+   * answers in Slack"), the space's main agent (`getMainAgent`), the first agent with direct chat.
    */
   async function defaultAgent(space: SpaceRef, channelId: string): Promise<string | null> {
     let configured: string | null = null;
@@ -192,9 +191,9 @@ export function createIntake(d: {
     const agents = await listAgents(space, { directChatOnly: true });
     const ok = (id: string | null | undefined) => !!id && agents.some((a) => a.id === id);
     if (ok(configured)) return configured;
-    const settings = await getSpaceSettings(space);
-    if (ok(settings.defaultAgentId)) return settings.defaultAgentId;
-    return (agents.find((a) => a.canLead) ?? agents[0])?.id ?? null;
+    const main = await getMainAgent(space);
+    if (main && ok(main.id)) return main.id;
+    return agents[0]?.id ?? null;
   }
 
   /** Binds the conversation key to the segment (an upsert): replies find their place by it. */

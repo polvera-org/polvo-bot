@@ -160,6 +160,27 @@ When Auto review is on, two more things appear:
 
 A repository can also be **paused** on its own with its **Pause** button.
 
+### Only pull requests with a label
+
+Under the repository's **Advanced**, while Auto review is on, **Only pull requests labelled**
+takes one label, for example `auto-review`. Polvo then acts only on the pull requests that carry
+it: reviews, fixes, the CI watch and answers to its questions. The others get nothing, not even a
+read of their CI. Letter case does not matter, and the label does not have to exist on GitHub yet.
+Leave the field empty to review every pull request, as before. While a label is set, the row says
+so with Advanced closed.
+
+- **Labelling a pull request later** starts its review: the next poll reviews the commit it is on.
+- **Taking the label off** stops new work from the next poll: a new commit is not reviewed, and
+  a run that already started finishes. Putting the label back on a commit that was already
+  reviewed starts nothing; the next commit is reviewed as usual.
+- **A review you ask for yourself** ignores the label: **Try again** on the Review page, or an
+  agent's `github_review_pr` tool.
+
+The label is a setting of the managed automation's trigger (`onlyLabel`; see
+[It is all automations](#it-is-all-automations)). An automation installed before this setting
+existed takes it the first time you save something on the repository's row; until then it
+reviews every pull request.
+
 ### Choosing the program
 
 **Runs on** lists the programs switched on in this space that can work on code Polvo does not
@@ -237,6 +258,29 @@ Polvo **never**:
 
 Everything it posts is written to the audit log.
 
+**What the posts say.** Nothing Polvo writes on GitHub names Polvo. A review is headed
+`### [auto-review]` and signed "_Posted by an automated reviewer. Its findings are an agent's
+reading, not a verdict._"; a fix is headed `### [auto-fix]` and signed "_Made by an automated
+fixer._". A sentence about reviewing (rounds used, too large, ready to merge, needs a person)
+starts with `[auto-review]`; one about fixing, bringing a pull request up to date with its base or
+waiting on CI starts with `[auto-fix]`. A question's recommended option ends in "· recommended".
+
+| What | Its words on GitHub |
+| --- | --- |
+| A review | `### [auto-review]` |
+| A fix pull request, or a fix added to a pull request | `### [auto-fix]` |
+| A fix that stopped | `### [auto-fix] stopped`, then `[auto-fix] stopped: <why>` |
+| A fix that waits for CI | `### [auto-fix] waiting for CI` |
+| The fix pull request's title, and its commit's first line | `[auto-fix] findings in #<pr>` |
+| The last line of a fix commit, and of a base merge | `Auto-Run: <run id> <mark>` |
+| An answer given on the Review page | `Answer from the owner: <answer>` |
+
+The name stays in two places only: the hidden HTML markers (`<!-- polvo:review run=… -->` and the
+like), which are how Polvo finds its own comments again, and the fix branches' names
+(`polvo/fix-…`). Comments posted before this wording, under headings like `### polvo review`,
+carry the same markers and are still recognised. Fix commits made before it end in `Polvo-Run:`
+instead of `Auto-Run:`, and still count as Polvo's own ([the loop guard](#the-safety-rules-in-plain-words)).
+
 ### Review rounds on one pull request
 
 Under "Review and fix issues" (the autonomous rubric), the rounds on one pull request are meant to
@@ -281,6 +325,19 @@ remote, no other branch, no credential). `POLVO_CHECK_BASE` holds that point's c
 `origin/<base branch>` points at it, so a check can ask what the pull request changed:
 `pnpm check:changed` uses it. A check that fails exactly the same way before and after a try at
 the fix is not given to Ayan again; the fix's entry says it may not be able to run there.
+
+**What a fix may not do.** A fix may not delete, skip or loosen a test or an assertion, or remove
+a permission, owner, role or login check, even one the pull request itself added. Before the
+checks run, Polvo reads the fix commit's own diff. When it deletes a test file, removes or skips a
+test, removes assertions, or removes a call such as `requireSpaceOwner(...)` (a call moved to
+another file does not count), the fix gets another try that is told what it removed, along with
+the failing checks the refused try was given. Commenting a test, an assertion or a check out
+counts as removing it, moving a test file out of the test folders counts as deleting it, and a new
+skip includes a changed `skipIf` condition. When the
+last try still removes one, or the diff is too large to read whole, nothing is pushed, landed or
+opened, in any mode: the fix's entry says `fix_refused` with the files and what was removed, and
+one comment on the pull request names the files and counts only. This reading is a heuristic: it
+reads lines, not code, so it can miss a check written in an unusual way.
 
 **On your own computer (development mode),** checks cannot run safely: there is no separate user,
 so a repository's code would run as you. So Polvo does not run them, and opens the fix pull
@@ -392,7 +449,7 @@ needs you. Each step is a run you can see on the GitHub screen.
    So the review still runs and posts, but Ayan's fix and the base sync wait: they are skipped
    with the reason `ci_not_run` before anything is spent (no fix round, no try, none of the day's
    fix runs) and nothing is pushed. The fix says so once per commit on the pull request, in a
-   comment "polvo is waiting for CI" that starts "Fixes are paused until CI runs." and goes on
+   comment "[auto-fix] waiting for CI" that starts "Fixes are paused until CI runs." and goes on
    with the sentence above; no label is added. The Review page's loop entry keeps waiting on you
    with that CI sentence, and its details add **Fixes**: "Fixes are paused until CI runs." Answers
    whose fix waited show as "Answered, not started", with the same words. If the fix starts
@@ -483,13 +540,17 @@ the head it leaves is looked at again."
 conflict it may not resolve, a failure) posts one comment on the pull request and adds the
 `needs-human` label:
 
-> ### polvo stopped
+> ### [auto-fix] stopped
 >
-> polvo stopped working on this pull request: \<the reason\>
+> [auto-fix] stopped: \<the reason\>
 >
-> It is labelled `needs-human`. Re-run from Polvo, or push a fix.
+> It is labelled `needs-human`. Re-run it, or push a fix.
 
 A comment already saying why (base not merged, rounds used) is not repeated.
+
+The `needs-human` label comes off when the loop posts Ready to merge on a later head. If GitHub
+refuses to take it off, that is only logged: the pull request is still ready, and the label stays
+until you remove it.
 
 **Where it stands.** The **Review** page lists each pull request in the loop ("In the loop: …")
 with what it is waiting on (sync, review, fix, answer, CI, ready, you), the round ("Round 2 of 3"),
@@ -507,7 +568,9 @@ When a review has findings that need a person, three things happen:
    - **Deny** means "leave it".
    - With no answer in 7 days, it expires and counts as deny.
 2. **A comment and a `needs-human` label** on the pull request, so the question is not lost when
-   the app is closed.
+   the app is closed. The `needs-human` label comes off when the loop posts Ready to merge on a
+   later head; a failed removal is only logged. A custom label set on the escalate node is left in
+   place.
 3. **A notification** on your phone or computer, if you turned on "Something needs your OK" in
    [notifications](notifications.md). If the Slack plugin is on, Slack shows the approval too.
 
@@ -517,7 +580,7 @@ Replying on the pull request is a link out to GitHub, not a decision in Polvo.
 product in a thread on the pull request. Answer there and resolve the thread, or answer on the
 **Review** page: pick one of the options (the one Polvo would pick comes chosen), add a note if
 you like, and send. The answer is kept at once and the fix runs; Polvo then replies in the thread
-("Answered in Polvo: …", with secrets masked) and resolves it. If GitHub cannot be reached, your
+("Answer from the owner: …", with secrets masked) and resolves it. If GitHub cannot be reached, your
 answer still stands. A second answer to the same question is refused.
 
 ## Recent activity
@@ -608,9 +671,11 @@ branch goes to `polvo/<slug>`. Who gets a computer run, and how to turn it on an
 What the token allows is what you gave it in [section 2](#2-connect-a-bot-account). Inside that,
 two pieces ask the agent to stay on its side; they are guidance, not a wall:
 
-- **A pre-push hook** refuses a push to `main`, `master`, the folder's base branch or the default
-  branch, a delete or rewrite of a branch not under `polvo/` or `agent/`, workflow changes, a
-  secret-looking file, and tags.
+- **A pre-push hook** refuses a push to `main`, `master`, `dev`, `develop`, `development`, the
+  folder's base branch, the remote's default branch and any branch listed in
+  `POLVO_PROTECTED_BRANCHES` (spaces, commas or newlines; it adds, never removes), a delete or
+  rewrite of a branch not under `polvo/` or `agent/`, workflow changes, a secret-looking file, and
+  tags.
 - **The `gh` command** refuses `gh pr merge` ("agents do not merge. The owner merges on GitHub"),
   repository changes, secrets and variables, workflows, sign-in, gists, and deleting, closing or
   unlinking a project board or deleting its fields.
@@ -690,6 +755,14 @@ Polvo pushes a proposal's branch with the folder's push credential. If GitHub re
 because of the `workflow` scope, the failed proposal says to Fetch and sync the chat and retry; see
 the token notes in [section 2](#2-connect-a-bot-account).
 
+If GitHub refuses a first push as not a fast-forward (the branch there has commits the chat does
+not, say a review fix landed on it), Polvo asks GitHub whether the commit is already in a merged
+pull request of that branch, merged into the proposal's base or the folder's base. If it is, the
+proposal ends `merged` with the note "Already landed in #N", and nothing waits on you. If not, it
+fails and names a fresh `polvo/*` branch: Retry pushes the same commit there and opens the pull
+request from it. An update of an open pull request refused the same way stays open and says to
+Fetch and sync first. Polvo never forces a push.
+
 Not yet tried against real GitHub end to end: the tests run against a stand-in.
 
 ## The safety rules in plain words
@@ -723,7 +796,8 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
 - **People outside the repository** cannot steer a review or answer a question (below).
 - **The loop guard.** Polvo skips its own work, so it never reviews its own fix. A commit counts
   as Polvo's only when it was written by the bot account *and* carries a mark that only your
-  install can make. A `Polvo-Run:` line typed by someone else does not skip a review, and
+  install can make, on its last line `Auto-Run:` (`Polvo-Run:` on fix commits made before the
+  rename, still read). A line like that typed by someone else does not skip a review, and
   neither does a commit faked to look like the bot's. Pull requests from `polvo/fix-…` branches
   (and `agent/fix-…`, the name fix branches had before) are skipped too.
 - **Limits** per repository and per day, per pull request, and your space's budget all apply.

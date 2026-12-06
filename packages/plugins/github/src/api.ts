@@ -88,6 +88,7 @@ const repo = z.object({
   permissions: z.object({ push: z.boolean().optional() }).partial().optional(),
 });
 const branchRef = z.object({ ref: z.string(), sha: z.string(), repo: z.object({ full_name: z.string() }).nullable().optional() });
+const label = z.object({ name: z.string() });
 const pull = z.object({
   number: z.number(),
   title: z.string(),
@@ -107,6 +108,8 @@ const pull = z.object({
   additions: z.number().optional(),
   deletions: z.number().optional(),
   updated_at: z.string(),
+  /** The trigger's `onlyLabel` filter reads them (#235). */
+  labels: z.array(label).default([]),
 });
 const prFile = z.object({ filename: z.string(), patch: z.string().optional(), status: z.string() });
 const commit = z.object({
@@ -128,7 +131,6 @@ const review = z.object({ id: z.number(), html_url: z.string() });
 const reviewComment = z.object({ id: z.number(), html_url: z.string() });
 const branch = z.object({ name: z.string(), protected: z.boolean().default(false) });
 const fileContent = z.object({ type: z.string(), encoding: z.string().optional(), content: z.string().optional() });
-const label = z.object({ name: z.string() });
 const branchTip = z.object({ commit: z.object({ sha: z.string() }).optional() });
 const checkRun = z.object({
   name: z.string().optional(),

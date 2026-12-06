@@ -46,6 +46,12 @@ export interface BundledAutomation extends BundledBase {
   skills?: string[];
   /** Install when the plugin is enabled. Installed switched off (AUTO-19, N-4). */
   installOnEnable?: boolean;
+  /**
+   * Values for `$param` slots an instance's params may lack: a slot added in a later version,
+   * which copies installed before it have no stored value for. Applied under the instance's own
+   * params whenever the graph is rendered (install, update, its preview and reset).
+   */
+  paramDefaults?: Record<string, unknown>;
 }
 
 export interface Bundle {
@@ -85,6 +91,7 @@ export const bundledAutomationSchema = z.strictObject({
   agents: z.array(key).optional(),
   skills: z.array(key).optional(),
   installOnEnable: z.boolean().optional(),
+  paramDefaults: z.record(z.string(), z.unknown()).optional(),
 });
 export const bundleSchema = z.strictObject({
   agents: z.array(bundledAgentSchema).optional(),

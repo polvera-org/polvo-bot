@@ -20,7 +20,7 @@ import type { SpaceRef } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 
 import { createWorkWatcher } from "../../src/index.js";
-import type { SpaceRuntime, WorkGithub, WorkPull } from "../../src/index.js";
+import type { SpaceRuntime, WorkGithub, WorkPull, WorkWatcherDeps } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 
@@ -75,7 +75,9 @@ describe.skipIf(!reachable)("work watcher", () => {
     gid: null,
     owner: { userId: "u", name: "o", email: "o@x" },
   });
-  const make = (o: { github?: WorkGithub | null; now?: () => number } = {}) =>
+  const make = (
+    o: { github?: WorkGithub | null; now?: () => number; onPull?: WorkWatcherDeps["onPull"] } = {},
+  ) =>
     createWorkWatcher({
       github: () => (o.github === undefined ? github : o.github),
       workspaces,
@@ -83,6 +85,7 @@ describe.skipIf(!reachable)("work watcher", () => {
       redactor: { redactError: (e: unknown) => String(e) },
       log: createMemoryLogger(),
       ...(o.now ? { now: o.now } : {}),
+      ...(o.onPull ? { onPull: o.onPull } : {}),
     });
   const pull = (o: Partial<WorkPull> & { number: number; branch: string }): WorkPull => ({
     url: `https://github.com/${REPO}/pull/${o.number}#${o.branch}`,
@@ -225,5 +228,42 @@ describe.skipIf(!reachable)("work watcher", () => {
     expect((await listRunEgress(space, runId)).map((e) => e.host)).toEqual(["new.example"]);
     expect((await row(id))?.remoteSha).toBe(sha("e"));
     expect((await row(id))?.seenAt).not.toBeNull();
+  });
+
+  it("tells `onPull` when a read first records a pull request and when its state changes, and survives its errors", async () => {
+    const id = await chat("told", sha("b"));
+    heads.set("polvo/told", sha("b"));
+    history = new Set([sha("b")]);
+    ahead = 0;
+    pulls = [];
+    const told: { sessionId: string; was: unknown }[] = [];
+    let fail = false;
+    const w = make({
+      onPull: (_space, sessionId, change) => {
+        told.push({ sessionId, was: change.was });
+        return fail ? Promise.reject(new Error("orchestration is down")) : Promise.resolve();
+      },
+    });
+    // No pull request yet: nothing to tell.
+    await w.observe(space, id);
+    expect(told).toEqual([]);
+    // First seen.
+    pulls = [pull({ number: 21, branch: "polvo/told" })];
+    await w.observe(space, id);
+    expect(told).toEqual([{ sessionId: id, was: null }]);
+    // Read again, same number and state (a new title is not news).
+    pulls = [pull({ number: 21, branch: "polvo/told", title: "renamed" })];
+    await w.observe(space, id);
+    expect(told).toHaveLength(1);
+    // Merged: told, and a throwing callback does not fail the read.
+    fail = true;
+    pulls = [pull({ number: 21, branch: "polvo/told", state: "merged" })];
+    const report = await w.observe(space, id);
+    expect(report).toMatchObject({ read: 1, failed: 0 });
+    expect(told).toEqual([
+      { sessionId: id, was: null },
+      { sessionId: id, was: "open" },
+    ]);
+    expect(await row(id)).toMatchObject({ prNumber: 21, prState: "merged" });
   });
 });

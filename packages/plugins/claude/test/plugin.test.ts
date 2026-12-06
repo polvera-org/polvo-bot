@@ -22,6 +22,7 @@ import {
   tempRunRequest,
 } from "@polvo/kernel/testing";
 
+import { readableSkillsDirOf } from "../src/args.js";
 import { fixedAuth, OAUTH_BETA } from "../src/auth.js";
 import { API_KEY_NOT_SUBSCRIPTION, createClaudeHarness } from "../src/harness.js";
 import { createClaudePlugin } from "../src/plugin.js";
@@ -115,6 +116,7 @@ describe("claude plugin", () => {
           "USER",
           "LOGNAME",
           "MCP_TOOL_TIMEOUT",
+          "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "DISABLE_AUTOUPDATER",
           "DISABLE_UPDATES",
@@ -288,7 +290,8 @@ describe("claude plugin", () => {
     const under = (list: string[], dir: string) => list.filter((x) => x === dir || x.startsWith(dir + sep));
     try {
       const { req, settings } = await prepared({ env, req: { ...dirs, skills } });
-      const plugin = join(dirs.stateDir, "claude", "run-skills", req.runId);
+      const plugin = readableSkillsDirOf(req)!;
+      expect(plugin).toMatch(new RegExp(`^${join(dirs.stateDir, "claude", "skills")}/[0-9a-f]{32}$`));
       const fs = settings.sandbox!.filesystem;
       expect(fs.denyRead).toEqual([home, dirs.runDir]);
       expect(under(fs.allowRead!, dirs.stateDir)).toEqual([plugin]);

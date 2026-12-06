@@ -89,6 +89,29 @@ describe("push with a remote branch name", () => {
     expect(sh(f.remote, "rev-parse", "refs/heads/polvo/race-2")).toBe(mine.sha);
   });
 
+  test("a remote branch that moved past ours is `diverged`, never forced (#224)", async () => {
+    const c = await newCheckout(f);
+    writeFileSync(path.join(c.checkoutPath, "d.md"), "one\n");
+    const { sha: one } = await f.ws.commit(c, { message: "docs: d", author: OWNER });
+    await f.ws.push(c, { remoteUrl: f.remote, baseBranch: "main" });
+    // Commits land on the branch on the remote (a review loop's fix) that ours never had.
+    const theirs = sh(f.remote, "commit-tree", `${one!}^{tree}`, "-p", one!, "-m", "fix: theirs");
+    sh(f.remote, "update-ref", `refs/heads/${c.branch}`, theirs);
+
+    // Ours is behind it: pushing the same commit again is refused as not a fast-forward.
+    await expect(f.ws.push(c, { remoteUrl: f.remote, baseBranch: "main" })).rejects.toMatchObject({
+      code: "diverged",
+      message: expect.stringContaining(c.branch),
+    });
+    // Ours gained a commit of its own: refused the same way.
+    writeFileSync(path.join(c.checkoutPath, "d.md"), "two\n");
+    await f.ws.commit(c, { message: "docs: d again", author: OWNER });
+    await expect(f.ws.push(c, { remoteUrl: f.remote, baseBranch: "main" })).rejects.toMatchObject({
+      code: "diverged",
+    });
+    expect(sh(f.remote, "rev-parse", `refs/heads/${c.branch}`)).toBe(theirs);
+  });
+
   test("refuses a remote name outside agent/* and polvo/*, and the base branch", async () => {
     const c = await newCheckout(f);
     writeFileSync(path.join(c.checkoutPath, "c.md"), "c\n");

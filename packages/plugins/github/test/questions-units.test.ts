@@ -298,7 +298,7 @@ describe("what a question says on GitHub", () => {
     const body = buildQuestion({ finding: question, questionId: Q, redact: (s) => s });
     expect(body).toContain("**Question for you · design:** Where sessions live (src/a\\.ts, line 2)");
     expect(body).toContain("**Should sessions live in Postgres?**");
-    expect(body).toContain("- Postgres · polvo would pick this\n- Valkey");
+    expect(body).toContain("- Postgres · recommended\n- Valkey");
     expect(body).toContain("reply in the thread with what you decided, then resolve it");
     expect(body).toContain("Resolving it with no reply drops the question");
     expect(body.endsWith(questionMarker(Q))).toBe(true);
@@ -325,9 +325,9 @@ describe("what a question says on GitHub", () => {
     });
     expect(built.comments).toEqual([]);
     expect(built.body).toContain("Each question has its own thread on this pull request.");
-    expect(built.body).toContain("  - Postgres · polvo would pick this");
+    expect(built.body).toContain("  - Postgres · recommended");
     // Not apart (a fork): inline, with the options too.
     const inline = buildReview({ findings: { version: 2, summary: "S", findings: [question] }, diff: new Map([["src/a.ts", new Set([2])]]), ledgerId: Q, redact: (s) => s });
-    expect(inline.comments[0]!.body).toContain("- Postgres · polvo would pick this");
+    expect(inline.comments[0]!.body).toContain("- Postgres · recommended");
   });
 });

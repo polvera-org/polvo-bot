@@ -100,6 +100,14 @@
 .agent-editor__aside {
   padding: var(--polvo-space-1) var(--polvo-space-3);
 }
+/* the main agent's mark, beside Can lead */
+.agent-editor__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  padding: var(--polvo-space-2) var(--polvo-space-4);
+}
 .agent-editor__origin {
   display: flex;
   flex-wrap: wrap;

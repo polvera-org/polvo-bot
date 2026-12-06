@@ -43,12 +43,27 @@ export async function switchNote(
 ): Promise<{ sessionId: string; runs: number; note: string | null } | null> {
   const session = await getCurrentSegment(space, threadId);
   if (!session) return null;
+  if (session.harness === pick.harness && session.model === pick.model) return null;
+  return segmentNote(c, space, threadId);
+}
+
+/**
+ * The hand-over note of the thread's current segment, for any change that opens the next one (a
+ * harness or model switch, another start folder), made without the thread's lock. Null when
+ * nothing ran in it or a run is going. `runs`: how many runs the note has seen.
+ */
+export async function segmentNote(
+  c: ThreadsCtx,
+  space: SpaceRef,
+  threadId: string,
+): Promise<{ sessionId: string; runs: number; note: string | null } | null> {
+  const session = await getCurrentSegment(space, threadId);
+  if (!session) return null;
   const seen = {
     runs: (await listSessionRuns(space, session.id)).length,
     busy: (await getActiveRun(space, session.id)) !== null,
   };
   if (seen.runs === 0 || seen.busy || c.runs.isActive(session.id)) return null;
-  if (session.harness === pick.harness && session.model === pick.model) return null;
   const kept = c.state.handOverNotes.get(session.id);
   if (kept?.runs === seen.runs) return { sessionId: session.id, runs: seen.runs, note: kept.note };
   const asking = c.state.handOverAsks.get(session.id);

@@ -18,6 +18,7 @@ import type { CheckoutRef, CheckoutStatus, Workspaces } from "@polvo/workspaces"
 import type { ApprovalView } from "../../approvals/index.js";
 import { EngineError } from "../../core/errors.js";
 import { asEngineError } from "../errors.js";
+import { effectiveBase } from "../folders-of.js";
 import { publishBranch, remoteNameCandidates } from "../publish.js";
 import { branchSlug, composePrBody, folderLeftRefusal } from "../writeup.js";
 import type { Writeup } from "../writeup.js";
@@ -109,7 +110,9 @@ export async function requestPr(
   const workspace = await getWorkspace(space, workspaceId);
   if (!workspace?.remoteUrl)
     throw new EngineError("refused", "This workspace has no remote to push to.");
-  if (!workspace.baseBranch) throw new EngineError("refused", "This workspace has no base branch.");
+  // Into the branch this checkout was cut from (I7): the chat's target for it, else the folder's own.
+  const baseBranch = effectiveBase(workspace, folder ? folder.baseBranch : session.baseBranch);
+  if (!baseBranch) throw new EngineError("refused", "This workspace has no base branch.");
   let st: CheckoutStatus;
   try {
     st = await c.workspaces.status(ref);
@@ -207,7 +210,7 @@ export async function requestPr(
     written = await writeupOf(c, space, session, ref, {
       kind: "pr",
       files,
-      baseBranch: workspace.baseBranch,
+      baseBranch,
     });
     // The ask changed files polvo could not put back: no card on this attempt.
     if (written.writeup.folderLeft) throw folderLeftRefusal(written.writeup.folderLeft, "pr");
@@ -236,7 +239,7 @@ export async function requestPr(
     remoteBranch,
     tipSha: st.tipSha,
     remoteUrl: workspace.remoteUrl,
-    base: workspace.baseBranch,
+    base: baseBranch,
     title:
       title ||
       written?.writeup.prTitle ||
@@ -251,7 +254,7 @@ export async function requestPr(
     action: o.pushOnly ? "Push branch" : "Open pull request",
     summary: o.pushOnly
       ? `Push ${remoteBranch} to ${remote}.`
-      : `Push ${remoteBranch} to ${remote} and open a pull request into ${workspace.baseBranch}.`,
+      : `Push ${remoteBranch} to ${remote} and open a pull request into ${baseBranch}.`,
     details: [
       { label: "Branch", value: remoteBranch },
       { label: "Remote", value: remote },

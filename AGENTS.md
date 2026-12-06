@@ -26,6 +26,9 @@ for background; do not treat them as current instructions, and do not edit them.
 - Work on a feature branch, never on `main` or `dev`. Make small commits, one logical change each,
   in Conventional Commit style (`feat(web): ...`, `fix(api): ...`, `docs: ...`). Do not push unless
   the person you work for asks you to.
+- Cut branches from `origin/dev`, and open every pull request into `dev` (`gh pr create --base
+  dev`), never `main`: the default branch is `main`, so a bare `gh pr create` targets it. The owner
+  merges `dev` into `main` once they have tested and validated it.
 - Check visual and interactive work in a real browser with `agent-browser` (not Playwright):
   open the page, use it, and look at it in light and dark. A person still has the final look:
   hand over the URL and say what you checked and what you did not. Never describe something as

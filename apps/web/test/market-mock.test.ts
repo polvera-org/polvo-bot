@@ -4,7 +4,9 @@ import { resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SPACE } from "../src/mock/fixtures/ids";
+import { MAIN_AGENT_REF } from "@polvo/shared";
+
+import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { marketLead, marketStarters, marketTeam } from "../src/mock/fixtures/market";
 import { startMockServer } from "./helpers";
 
@@ -212,7 +214,7 @@ describe("market mock: adding, undoing, removing", () => {
       }>(s, "GET", `/agents/${res.body.id}`)
     ).body;
     expect(agent.isBundled).toBe(true);
-    expect(agent.bundledVersion).toBe("5");
+    expect(agent.bundledVersion).toBe("6");
     expect(agent.skills).toHaveLength(3);
     expect(agent.traits).toEqual(["plain", "quick", "asks-first"]);
     const again = await call(s, "POST", `/market/${enc("core/juno")}/install`);
@@ -239,9 +241,9 @@ describe("market mock: adding, undoing, removing", () => {
     expect((await names(s, "skills")).filter((n) => n === "keep-memory-tidy")).toHaveLength(1);
   });
 
-  it("adds a routine switched off, with its agent wired in", async () => {
+  it("adds a routine switched off, asking the main agent by reference: no agent added beside it", async () => {
     const s = server();
-    const res = await call<{ id: string }>(
+    const res = await call<{ id: string; added: { kind: string }[] }>(
       s,
       "POST",
       `/market/${enc("core/morning-summary")}/install`,
@@ -255,12 +257,149 @@ describe("market mock: adding, undoing, removing", () => {
     ).body;
     expect(auto.enabled).toBe(false);
     expect(auto.marketEntryId).toBe("core/morning-summary");
-    // the routine runs as the main agent, which holds the owner's priorities
-    const lead = (
-      await call<{ items: { id: string; name: string }[] }>(s, "GET", "/agents")
-    ).body.items.find((a) => a.name === "Ori");
-    expect(lead).toBeTruthy();
-    expect(auto.nodes.find((n) => n.config.agentId)?.config.agentId).toBe(lead?.id);
+    // the routine runs as the main agent (Lesson Writer in Polvera), whoever it is when it runs
+    expect(auto.nodes.find((n) => n.config.agentId)?.config.agentId).toBe(MAIN_AGENT_REF);
+    expect(res.body.added.some((c) => c.kind === "agent")).toBe(false);
+    const agents = (
+      await call<{ items: { id: string; name: string; skills: string[] }[] }>(s, "GET", "/agents")
+    ).body.items;
+    expect(agents.find((a) => a.name === "Ori")).toBeUndefined();
+    // the main agent has the routine's skill
+    const skills = (await call<{ items: { id: string; name: string }[] }>(s, "GET", "/skills")).body
+      .items;
+    const skill = skills.find((x) => x.name === "break-down-a-request")!;
+    expect(agents.find((a) => a.id === AGENT.polLesson)!.skills).toContain(skill.id);
+  });
+
+  it("a routine in a space with no main agent adds the lead once and makes it the main agent", async () => {
+    const s = server();
+    const first = await call<{
+      added: { kind: string; entryId: string; id: string; alreadyHad: boolean }[];
+    }>(s, "POST", `/market/${enc("core/morning-summary")}/install`, undefined, SPACE.mavu);
+    const lead = first.body.added.find((c) => c.kind === "agent" && c.entryId === "core/lead")!;
+    expect(lead).toMatchObject({ alreadyHad: false });
+    const settings = await call<{ mainAgentId: string | null }>(
+      s,
+      "GET",
+      "/space/settings",
+      undefined,
+      SPACE.mavu,
+    );
+    expect(settings.body.mainAgentId).toBe(lead.id);
+    const second = await call<{ added: { kind: string }[] }>(
+      s,
+      "POST",
+      `/market/${enc("core/plan-my-day")}/install`,
+      undefined,
+      SPACE.mavu,
+    );
+    expect(second.body.added.some((c) => c.kind === "agent")).toBe(false);
+  });
+
+  it("with no main agent, the listing names the lead it adds, and undo takes back the lead and its skills", async () => {
+    const s = server();
+    const listed = (
+      await call<{ items: Entry[] }>(s, "GET", "/market", undefined, SPACE.mavu)
+    ).body.items.find((e) => e.id === "core/morning-summary")!;
+    expect(listed.adds).toContainEqual(
+      expect.objectContaining({ entryId: "core/lead", inSpace: false }),
+    );
+    expect(listed.addsText).toMatch(/no main agent, so it also adds Ori as your main agent\./);
+    const leadSkills = listed.adds
+      .filter((a) => a.entryId !== "core/lead" && a.entryId !== "core/morning-summary")
+      .map((a) => a.entryId)
+      .filter((k) => k !== "core/break-down-a-request");
+    expect(leadSkills.length).toBeGreaterThan(0);
+
+    const added = await call<{
+      added: { kind: string; entryId: string; id: string; alreadyHad: boolean }[];
+    }>(s, "POST", `/market/${enc("core/morning-summary")}/install`, undefined, SPACE.mavu);
+    for (const k of leadSkills)
+      expect(added.body.added).toContainEqual(
+        expect.objectContaining({ kind: "skill", entryId: k, alreadyHad: false }),
+      );
+    const ids = added.body.added.filter((a) => !a.alreadyHad).map((a) => a.id);
+    expect(
+      (
+        await call(
+          s,
+          "POST",
+          `/market/${enc("core/morning-summary")}/undo`,
+          { ids },
+          SPACE.mavu,
+        )
+      ).status,
+    ).toBe(204);
+    const after = (await call<{ items: Entry[] }>(s, "GET", "/market", undefined, SPACE.mavu))
+      .body.items;
+    for (const k of ["core/lead", ...leadSkills])
+      expect(after.find((e) => e.id === k), k).toMatchObject({ installed: false });
+
+    // With a main agent (Polvera's), the same listing adds no agent.
+    const polvera = await find(s, "core/morning-summary");
+    expect(polvera.adds.some((a) => a.entryId === "core/lead")).toBe(false);
+    expect(polvera.addsText).not.toMatch(/no main agent/);
+  });
+
+  it("a routine added outside the Market makes the lead the main agent, with Can lead and the routine's skill", async () => {
+    const s = server();
+    const made = await call<{ id: string; nodes: { config: Record<string, unknown> }[] }>(
+      s,
+      "POST",
+      "/automations/bundled/install",
+      { key: "core/morning-summary" },
+      SPACE.mavu,
+    );
+    expect(made.status).toBe(201);
+    const mainId = (
+      await call<{ mainAgentId: string | null }>(s, "GET", "/space/settings", undefined, SPACE.mavu)
+    ).body.mainAgentId;
+    expect(mainId).toBeTruthy();
+    const agents = (
+      await call<{ items: { id: string; canLead: boolean; skills: string[] }[] }>(
+        s,
+        "GET",
+        "/agents",
+        undefined,
+        SPACE.mavu,
+      )
+    ).body.items;
+    const main = agents.find((a) => a.id === mainId)!;
+    expect(main.canLead).toBe(true);
+    const skill = (
+      await call<{ items: { id: string; name: string }[] }>(s, "GET", "/skills", undefined, SPACE.mavu)
+    ).body.items.find((x) => x.name === "break-down-a-request")!;
+    expect(main.skills).toContain(skill.id);
+  });
+
+  it("a lead the owner turned Can lead off is not made the main agent by adding a routine", async () => {
+    const s = server();
+    const lead = await call<{ id: string }>(
+      s,
+      "POST",
+      `/market/${enc("core/lead")}/install`,
+      undefined,
+      SPACE.mavu,
+    );
+    await call(s, "PATCH", `/agents/${lead.body.id}`, { canLead: false }, SPACE.mavu);
+    const settings = async () =>
+      (await call<{ mainAgentId: string | null }>(s, "GET", "/space/settings", undefined, SPACE.mavu))
+        .body.mainAgentId;
+    expect(await settings()).toBeNull();
+    const added = await call<{ added: { kind: string }[] }>(
+      s,
+      "POST",
+      `/market/${enc("core/plan-my-day")}/install`,
+      undefined,
+      SPACE.mavu,
+    );
+    expect(added.status).toBe(201);
+    expect(added.body.added.some((c) => c.kind === "agent")).toBe(false);
+    expect(await settings()).toBeNull();
+    const row = (
+      await call<{ canLead: boolean }>(s, "GET", `/agents/${lead.body.id}`, undefined, SPACE.mavu)
+    ).body;
+    expect(row.canLead).toBe(false);
   });
 
   it("takes back exactly what an add created", async () => {
@@ -347,7 +486,7 @@ describe("market mock: updates", () => {
       installed: true,
       edited: false,
       updateAvailable: true,
-      version: "4",
+      version: "5",
     });
     expect(before.whatChanged).toMatch(/how sure/);
     const res = await call<{ copyId: string | null; entry: Entry }>(
@@ -357,7 +496,7 @@ describe("market mock: updates", () => {
       { keepCopy: true },
     );
     expect(res.body.copyId).toBeNull(); // nothing of the owner's to keep
-    expect(res.body.entry).toMatchObject({ updateAvailable: false, installedVersion: "4" });
+    expect(res.body.entry).toMatchObject({ updateAvailable: false, installedVersion: "5" });
     const agent = (
       await call<{ instructions: string; bundledVersion: string }>(
         s,
@@ -365,7 +504,7 @@ describe("market mock: updates", () => {
         `/agents/${before.installedId}`,
       )
     ).body;
-    expect(agent.bundledVersion).toBe("4");
+    expect(agent.bundledVersion).toBe("5");
     expect(agent.instructions).toMatch(/sure, probably, or unsure/);
     expect((await call(s, "POST", `/market/${enc("core/scout")}/update`, {})).status).toBe(409);
   });

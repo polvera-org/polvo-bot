@@ -3,6 +3,7 @@
 // `source_plugin`, `source_key`, `source_version` and `source_hash` say where the copy came
 // from. "Edited" is `content_hash <> source_hash`; "update available" is a higher bundled
 // version. This file holds the pure parts; `automations.ts` does the database work.
+import { MAIN_AGENT_REF } from "@polvo/base";
 import type { Automation } from "@polvo/db";
 import {
   canonicalJson,
@@ -68,6 +69,13 @@ export function withAgentIds(
     })),
     edges: graph.edges.map((e) => ({ ...e })),
   };
+}
+
+/** Whether a prompt step of the graph asks the space's main agent (`MAIN_AGENT_REF`). */
+export function asksMainAgent(graph: AutomationGraph): boolean {
+  return graph.nodes.some(
+    (n) => n.type === "core.prompt_agent" && n.config.agentId === MAIN_AGENT_REF,
+  );
 }
 
 /** A config value that is exactly `{ "$param": "<name>" }`: filled from an instance's params (G10). */

@@ -29,6 +29,8 @@ export const harnessContribution = z.object({
   reportsCost: z.boolean(),
   /** Whether it can do untrusted runs (GitHub reviews and fixes). Absent: it cannot. */
   untrusted: z.boolean().optional(),
+  /** Whether it takes extra folders beside its working folder. Absent: it does not. */
+  extraDirs: z.boolean().optional(),
 });
 export type HarnessContribution = z.infer<typeof harnessContribution>;
 

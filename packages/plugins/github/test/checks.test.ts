@@ -423,7 +423,7 @@ describe("failure text that compares and teaches (github-loop §2.2)", () => {
     expect(isGreen(env)).toBe(true);
     expect(checksOutcome(env, true).toFix).toEqual([]);
     expect(checksOutcome(env, true).env).toHaveLength(1);
-    expect(buildChecksTable({ rows: env, tries: 1, brokenAfterTries: false }).join("\n")).toContain("Failing only in Polvo's sandbox");
+    expect(buildChecksTable({ rows: env, tries: 1, brokenAfterTries: false }).join("\n")).toContain("Failing only in the fixer's sandbox");
   });
 
   it("passes the pull request's cache key to the sandbox", async () => {

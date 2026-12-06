@@ -250,6 +250,14 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     return dto;
   });
 
+  // The space's main agent: routines and channels ask it, and team lines start from it.
+  app.post("/api/agents/:id/main", { schema: { params: idParam, response: { 200: agentSchema } } }, async (req) => {
+    await market.makeMain(spaceOf(req), req.params.id);
+    const dto = await loadAgentDto(spaceOf(req), req.params.id, market);
+    if (!dto) throw notFound("That agent");
+    return dto;
+  });
+
   app.delete("/api/agents/:id", { schema: { params: idParam } }, async (req, reply) => {
     await inAgentsTx(spaceOf(req), async (tx) => {
       const g = await tx.getAgentWithGrants(req.params.id);

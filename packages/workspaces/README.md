@@ -15,7 +15,7 @@ const ws = createWorkspaces({ dataDir: "/var/lib/polvo", knownHostsFile: "/var/l
 
 `createWorkspaces(options)` returns the object below. Every path must sit inside `dataDir` when it is
 set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy`, `refused`, `ci`,
-`config`, `conflict`, `base`, `empty`, `toolarge`, `sensitive`, `unsupported`, `git`). A
+`config`, `conflict`, `base`, `empty`, `toolarge`, `sensitive`, `diverged`, `unsupported`, `git`). A
 `WorkspaceError` thrown for a caught failure carries it as `cause`.
 
 Two options are worth knowing (the full list is `WorkspacesOptions` in `src/types.ts`):
@@ -67,7 +67,7 @@ Two options are worth knowing (the full list is `WorkspacesOptions` in `src/type
 | `adoptAgentCommits(ref, { lease? })` | Computer runs, in place of the fold (agent-computer design 8.2): the agent's commits go into the mirror and `agent/<slug>` moves to the checkout's HEAD. `{ adopted, commits, rewritten, tipSha }`. A HEAD that does not descend from the old tip keeps the old tip as `refs/polvo/prev/<slug>/<n>` (`rewritten: true`). HEAD left on another branch is pointed back at `agent/<slug>`. Throws `refused` when HEAD does not descend from `baseSha`, `toolarge` over `maxAdoptBytes` (default 64 MB packed), `confinement` for a planted alternates file. With `lease` it runs as a leased action during the run; without, call it at run end while holding the lease. |
 | `configureRemote(ref, { remoteUrl })` | Computer runs (design 3.4), as the harness user, idempotent: `origin` becomes `remoteUrl` (https, no credential; ssh is refused) with the normal fetch refspec, an agent-set `pushurl`, `uploadpack` or `receivepack` is removed, and `branch.agent/<slug>.merge` is `refs/heads/polvo/<slug>`. Skip it for a folder with no remote. |
 | `discard(ref, { force? })` | Without `force`, `{ needsConfirm: true }` when there is unsaved work. Otherwise removes the checkout, the mirror branch and a pending merge. |
-| `push(ref, { remoteUrl, auth?, baseBranch?, remoteBranch?, createOnly? })` | Push `agent/<slug>` from the mirror: no `+`, never the base, nothing when there are no app commits, never CI configuration. `remoteBranch` (an `agent/*` or `polvo/<slug>` name, at most 60 characters, checked by `assertRemoteBranch`) is where it lands; a name other than the branch's own is remembered (`remoteBranchOf(ref)`) so a later push updates the same pull request. `createOnly` pushes with `--force-with-lease=refs/heads/<name>:` (the ref must not exist); a taken name throws `stale`. Answers `{ sha, remoteBranch }`. |
+| `push(ref, { remoteUrl, auth?, baseBranch?, remoteBranch?, createOnly? })` | Push `agent/<slug>` from the mirror: no `+`, never the base, nothing when there are no app commits, never CI configuration. `remoteBranch` (an `agent/*` or `polvo/<slug>` name, at most 60 characters, checked by `assertRemoteBranch`) is where it lands; a name other than the branch's own is remembered (`remoteBranchOf(ref)`) so a later push updates the same pull request. `createOnly` pushes with `--force-with-lease=refs/heads/<name>:` (the ref must not exist); a taken name throws `stale`. A push the remote refuses as not a fast-forward (its branch has commits this one does not) throws `diverged`, naming the branch; the same push can never go through, and nothing is forced. Answers `{ sha, remoteBranch }`. |
 | `openPr({ remoteUrl, base, branch, title, body, token })` | GitHub REST PR, or the existing one on 422, or the compare URL. `compareUrl` is null for non-GitHub remotes. |
 
 ### Concurrency (6.6)
