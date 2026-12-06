@@ -6,6 +6,7 @@ import {
   draftOf,
   isDirty,
   markStart,
+  maxFoldersOf,
   pickBody,
   setBase,
   setHarness,
@@ -199,6 +200,21 @@ describe("what Apply sends and asks", () => {
     expect(continueWords({ program: "Codex · Auto", start: null })).toBe("on Codex · Auto");
     expect(continueWords({ program: null, start: "docs-site" })).toBe("in docs-site");
     expect(continueWords({ program: "Codex · Auto", start: "docs-site" })).toBe("on Codex · Auto, in docs-site");
+  });
+});
+
+describe("how many folders the picked program takes", () => {
+  it("follows the program being picked, not only the chat's current one", () => {
+    const ws = workspace({ maxFolders: 1 });
+    const h = [
+      { ...HARNESSES[0]!, extraDirs: true },
+      { ...HARNESSES[1]!, extraDirs: false },
+    ] as HarnessDto[];
+    expect(maxFoldersOf(ws, h, "claude")).toBe(5);
+    expect(maxFoldersOf(ws, h, "codex")).toBe(1);
+    // A program that does not say: what the server said for the chat.
+    expect(maxFoldersOf(ws, HARNESSES, "claude")).toBe(1);
+    expect(maxFoldersOf(ws, h, null)).toBe(1);
   });
 });
 

@@ -1,4 +1,5 @@
 import {
+  MAX_PICKED_FOLDERS,
   type HarnessDto,
   type ThreadSettingsInput,
   type ThreadWorkspaceDto,
@@ -36,7 +37,7 @@ export interface SetupLine {
   behind: number;
 }
 
-type Harnesses = readonly Pick<HarnessDto, "id" | "name" | "models">[] | undefined;
+type Harnesses = readonly Pick<HarnessDto, "id" | "name" | "models" | "extraDirs">[] | undefined;
 
 const programOf = (harnesses: Harnesses, id: string | null) =>
   id ? harnesses?.find((h) => h.id === id) : undefined;
@@ -57,6 +58,20 @@ export function modelWords(
   // "Claude Sonnet" already names its program.
   const named = !programName || name.toLowerCase().includes(programName.toLowerCase());
   return { short: name, full: named ? name : `${programName} · ${name}` };
+}
+
+/**
+ * How many folders the pick may hold: what the program being picked takes (one, or a start folder
+ * and four more), else what the server said for the chat.
+ */
+export function maxFoldersOf(
+  ws: Pick<ThreadWorkspaceDto, "maxFolders">,
+  harnesses: Harnesses,
+  harness: string | null,
+): number {
+  const extraDirs = programOf(harnesses, harness)?.extraDirs;
+  if (extraDirs === undefined) return ws.maxFolders;
+  return extraDirs ? MAX_PICKED_FOLDERS : 1;
 }
 
 /** The start folder first, then the rest as listed. */

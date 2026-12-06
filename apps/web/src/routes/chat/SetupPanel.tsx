@@ -23,6 +23,7 @@ import {
   draftOf,
   isDirty,
   markStart,
+  maxFoldersOf,
   modelWords,
   pickBody,
   setBase,
@@ -301,7 +302,8 @@ export function SetupPanel({
     program: sw.program ? program : null,
     start: sw.start ? startName : null,
   });
-  const full = draft.folders.length >= ws.maxFolders;
+  const max = maxFoldersOf(ws, harnesses.data, draft.harness);
+  const full = draft.folders.length >= max;
 
   const apply = () => {
     const done = sw.program || sw.start ? `${agentName} continues ${where}` : "Applies from your next message";
@@ -427,7 +429,7 @@ export function SetupPanel({
                     syncing={sync.isPending && sync.variables?.id === w.id}
                     canSync={!busy && !sync.isPending && sessionId !== null}
                     busy={busy}
-                    onToggle={() => setDraft((d) => toggleFolder(d, w.id, order, ws.maxFolders))}
+                    onToggle={() => setDraft((d) => toggleFolder(d, w.id, order, max))}
                     onStart={() => setDraft((d) => markStart(d, w.id))}
                     onBase={(b) => setDraft((d) => setBase(d, w.id, b, defaultBase))}
                     onSync={() => sync.mutate({ id: w.id, name: w.name })}
@@ -436,11 +438,11 @@ export function SetupPanel({
               })}
             </ul>
           )}
-          {full && ws.maxFolders < list.length ? (
+          {full && max < list.length ? (
             <p className="setup-panel__empty">
-              {ws.maxFolders === 1
+              {max === 1
                 ? "This program works in one folder at a time."
-                : `Up to ${ws.maxFolders} folders at a time.`}
+                : `Up to ${max} folders at a time.`}
             </p>
           ) : null}
           <Link className="polvo-link setup-panel__add" to="/settings/workspaces" onClick={onClose}>
