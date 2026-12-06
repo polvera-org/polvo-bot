@@ -6,7 +6,7 @@
 // commit by the batch's `rev`.
 import { randomUUID } from "node:crypto";
 
-import { getGhChecks, getGhDaily, getGhRun, insertGhRun, saveGhChecks, saveGhIdentity, type GhRun } from "@polvo/db/github";
+import { getGhChecks, getGhDaily, getGhRun, insertGhRun, listGhRuns, saveGhChecks, saveGhIdentity, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { githubFixBranch, githubFixCheckoutBranch, githubPullRequestTriggerConfig, type GithubFixNodeOutput } from "@polvo/shared";
@@ -875,5 +875,114 @@ describe.skipIf(!available)("github.fix", () => {
       expect(prompts).not.toContain(SECRET);
     }
     expect(w.gh.openedPulls(REPO)).toHaveLength(1); // the last case's draft
+  });
+
+  // ── the guard on the fix's own patch (#256) ───────────────────────────────────────────────
+
+  /** A title and an identifier only the fix's patch holds: neither may reach GitHub. */
+  const GUARD_TITLE = "refuses a member 7c1e";
+  /** The #218 case: an owner check removed, and its test with it. */
+  const REMOVES_CHECK = [
+    "diff --git a/src/routes.ts b/src/routes.ts",
+    "index 1111111..2222222 100644",
+    "--- a/src/routes.ts",
+    "+++ b/src/routes.ts",
+    "@@ -3 +2,0 @@",
+    "-  await requireSpaceOwner(req, space);",
+    "diff --git a/test/routes.test.ts b/test/routes.test.ts",
+    "index 1111111..2222222 100644",
+    "--- a/test/routes.test.ts",
+    "+++ b/test/routes.test.ts",
+    "@@ -5,3 +4,0 @@",
+    `-  it("${GUARD_TITLE}", async () => {`,
+    "-    expect(res.status).toBe(403);",
+    "-  });",
+    "",
+  ].join("\n");
+  const prComments = () => w.gh.state.repos[REPO]!.comments[1] ?? [];
+
+  it("a fix that removes a test or a permission check on its last try is not delivered", async () => {
+    const review = await setup();
+    checksSay(() => true);
+    w.workspaces.patchNext({ patch: REMOVES_CHECK });
+    const said = prComments().length;
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], attempts: 1 }));
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "fix_refused", fixPrUrl: null } });
+    // Read right after the commit, for this fix's own session; before the checks, so none ran.
+    const row = (await ledger(fixId(out)))!;
+    expect(w.workspaces.patchReads).toEqual([expect.objectContaining({ pluginId: "github", sessionId: row.sessionId })]);
+    expect(w.sandbox.calls).toHaveLength(0);
+    expect(w.workspaces.published).toHaveLength(0);
+    expect(w.gh.openedPulls()).toHaveLength(0);
+    expect(w.workspaces.discarded).toHaveLength(1);
+    // The ledger names the paths and what was removed.
+    expect(row.message).toContain("src/routes.ts");
+    expect(row.message).toContain("requireSpaceOwner");
+    expect(row.message).toContain(GUARD_TITLE);
+    expect(row.message).toContain("Nothing was pushed.");
+    expect(row.attempts).toBe(1);
+    // One comment on the pull request: host words, paths and counts, nothing else read from the diff.
+    const added = prComments().slice(said);
+    expect(added).toHaveLength(1);
+    // Escaped for GitHub like every host text there (`toGithubMarkdown`).
+    expect(added[0]!.body).toContain("src/routes\\.ts: 1 permission check removed");
+    expect(added[0]!.body).toContain("test/routes\\.test\\.ts: 1 test removed, fewer assertions");
+    const sent = JSON.stringify([w.gh.state.writes, w.gh.state.requests]);
+    expect(sent).not.toContain(GUARD_TITLE);
+    expect(sent).not.toContain("requireSpaceOwner");
+  });
+
+  it("a fix that removes a test gets another try told what it removed; a clean try is delivered", async () => {
+    const review = await setup();
+    checksSay(() => true);
+    w.workspaces.patchNext({ patch: REMOVES_CHECK }, { patch: "" });
+    const node = nodes.get("github.fix")!;
+    const c = ctx({ reviewId: review.id, checks: ["pnpm test"], attempts: 2 });
+    const first = (await node.run!(c)) as Out;
+    if (first.status !== "waiting") throw new Error("not waiting");
+    w.fakes.runs.finish(first.wait.ref, { summary: "Done.", costMicrousd: 100_000 });
+    const second = (await node.resume!(c, first.wait)) as Out;
+    expect(second.status).toBe("waiting");
+    const fixRow = (await listGhRuns(w.space, { fullName: REPO, prNumber: 1, limit: 10 })).find((r) => r.kind === "fix")!;
+    expect(fixRow).toMatchObject({ state: "running", attempts: 2, message: "Try 2 of 2: the last try removed tests or permission checks." });
+    // No checks for the refused try.
+    expect(w.sandbox.calls).toHaveLength(0);
+    expect(editRuns()).toHaveLength(2);
+    const [one, two] = editRuns().map((r) => r.input.prompt);
+    expect(one).not.toContain("GUARD");
+    expect(two).toMatch(/<<<GUARD [0-9a-f]+>>>/);
+    expect(two).toContain("requireSpaceOwner");
+    expect(two).toContain(GUARD_TITLE);
+    expect(two).toContain("A fix may not remove");
+    if (second.status !== "waiting") throw new Error("not waiting");
+    w.fakes.runs.finish(second.wait.ref, { summary: "Done.", costMicrousd: 100_000 });
+    const out = (await node.resume!(c, second.wait)) as Out;
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(w.workspaces.patchReads).toHaveLength(2);
+    expect(w.gh.openedPulls(REPO)).toHaveLength(1);
+    expect(await ledger(fixId(out))).toMatchObject({ attempts: 2, delivered: "stacked" });
+  });
+
+  it("a fix too large to read whole is not delivered and gets no other try", async () => {
+    const review = await setup();
+    checksSay(() => true);
+    w.workspaces.patchNext({ patch: "", truncated: true });
+    const said = prComments().length;
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], attempts: 3 }));
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "fix_refused" } });
+    expect(editRuns()).toHaveLength(1);
+    expect(w.sandbox.calls).toHaveLength(0);
+    expect(w.workspaces.published).toHaveLength(0);
+    expect(prComments().slice(said)).toHaveLength(1);
+    expect(prComments().at(-1)!.body).toContain("too large to check");
+  });
+
+  it("a fix whose patch cannot be read is not delivered", async () => {
+    const review = await setup();
+    w.workspaces.fixPatch = () => Promise.reject(new Error("git diff failed"));
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"] }));
+    expect(out).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
+    expect(w.sandbox.calls).toHaveLength(0);
+    expect(w.workspaces.published).toHaveLength(0);
   });
 });

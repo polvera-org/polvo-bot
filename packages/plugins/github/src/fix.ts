@@ -77,6 +77,8 @@ import {
   isGreen,
   landedText,
   landing,
+  NOT_LANDED_DEPENDENCIES,
+  NOT_LANDED_SAME_REPO,
   resolves,
   roundsText,
   sayLanded,
@@ -95,6 +97,7 @@ import { claimHead } from "./head-claim.js";
 import { brokenWords, failedAsBefore, headCiGreen, names, priorRows, retryIndices, runChecks, stuckChecks, type Checks } from "./fix-checks.js";
 export { modelForTry } from "./fix-checks.js";
 import { modelForTry } from "./fix-checks.js";
+import { guardFix } from "./fix-patch.js";
 import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
@@ -292,7 +295,7 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
 }
 
 /** The edit run of try `attempt` (1-based), on a fresh pinned checkout of the reviewed head. */
-async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; failures: CheckFailure[] }) {
+async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; failures: CheckFailure[]; guard?: string }) {
   const { s, ctx, review } = f;
   const cfg = ctx.config;
   const branch = githubFixCheckoutBranch(review.prNumber, review.headSha);
@@ -308,6 +311,7 @@ async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; f
     scope: cfg.findings,
     checks: checkFailuresPrompt(o.failures),
     ci: await ciBlockFor(f),
+    guard: o.guard,
     ...(f.answered.length ? { answers: f.answered.map((a) => ({ askedOn: a.askedOn, comments: a.comments })) } : {}),
   });
   const model = modelForTry(cfg, o.attempt, o.failures);
@@ -478,6 +482,11 @@ async function finish(
     return settle("escalated", "fix_refused", `The fix could not be committed: ${shortError(err)}`);
   }
   if (!committed.sha) return settle("escalated", "fix_refused", "The Fixer changed nothing, so there is nothing to publish.");
+
+  // 1b. The guard (`fix-patch.ts`): before the checks, what the fix commit removed that it may not.
+  const guard = await guardFix(f, { ledgerId: row.id, sessionId, attempt, retry: (block) => nextAttempt(f, { row, attempt: attempt + 1, failures: [], guard: block, costUsd, ledger: {}, discard }) });
+  if (guard.kind === "retried") return guard.result;
+  if (guard.kind === "stop") return settle("escalated", "fix_refused", guard.message, { attempts: attempt });
 
   // 2. Checks, in the sandbox: the baseline, then the fix commit; none in development mode. A
   // later try runs what the last one left failing first (design §2.4). With `checksMode: "ci"`
@@ -670,13 +679,6 @@ async function finish(
 /** A base sync of the head is queued or running: the fix does not start beside it. */
 export const SYNC_ON_HEAD = "A base sync of this head is running; the fix waits for the head it leaves.";
 
-/** Why a fix that could have landed went out as a PR instead (review M3). */
-export const NOT_LANDED_DEPENDENCIES =
-  "It changes dependencies or a lockfile, so it was not added to the branch: an install could run code nobody checked. Merge the fix PR yourself if it is right.";
-/** The same under `landFixes: "same_repo"`, where no fix PR opens (design §2.6). */
-export const NOT_LANDED_SAME_REPO =
-  "The fix changes dependencies or a lockfile, so it was not added to the branch: an install could run code nobody checked.";
-
 /** The fix gate at `fixPrsPerPr` for "Review and fix issues": the loop stops, and says so once. */
 async function roundsUsed(f: Fix): Promise<Result> {
   const out = await f.end("skipped", "rounds_used", roundsText(f));
@@ -693,7 +695,8 @@ const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
  */
 async function nextAttempt(
   f: Fix,
-  o: { row: GhRun; attempt: number; failures: CheckFailure[]; costUsd: number; ledger: Patch; discard: () => Promise<void> },
+  // `guard`: `guardPrompt`'s block, what the last try removed that a fix may not (`fix-patch.ts`).
+  o: { row: GhRun; attempt: number; failures: CheckFailure[]; guard?: string; costUsd: number; ledger: Patch; discard: () => Promise<void> },
 ): Promise<Result | null> {
   const { s, ctx, review } = f;
   if (await pauseOf(s, review.fullName)) return null;
@@ -710,12 +713,12 @@ async function nextAttempt(
   };
   try {
     const { workspaceId } = await workspaceOf(f);
-    const started = await startAttempt(f, { workspaceId, attempt: o.attempt, failures: o.failures });
+    const started = await startAttempt(f, { workspaceId, attempt: o.attempt, failures: o.failures, guard: o.guard });
     return await save({
       runId: started.runId,
       sessionId: started.sessionId,
       attempts: o.attempt,
-      message: `Try ${o.attempt} of ${ctx.config.attempts}: ${o.failures.map((x) => `\`${x.command.slice(0, 120)}\``).join(", ")} failed with the last try.`,
+      message: `Try ${o.attempt} of ${ctx.config.attempts}: ${o.guard ? "the last try removed tests or permission checks" : `${o.failures.map((x) => `\`${x.command.slice(0, 120)}\``).join(", ")} failed with the last try`}.`,
     });
   } catch (err) {
     const e = startError(err);

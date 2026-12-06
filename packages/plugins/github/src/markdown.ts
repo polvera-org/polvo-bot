@@ -274,6 +274,8 @@ export const fixCommitMessage = (prNumber: number, ledgerId: string, mark: strin
 export const DEV_MODE_CHECKS =
   "Checks were not run: this install runs in development mode, where repository code would run as your own user.";
 export const NO_CHECKS = "No checks were declared for this repo, so no checks ran on this fix.";
+/** The host's guard stopped the fix before its checks (`fix-guard.ts`). */
+export const GUARD_STOPPED_CHECKS = "No checks ran: the fix was stopped before them.";
 /** `checksMode: "ci"`: Polvo ran no checks of its own; GitHub CI on the pull request is the gate. */
 export const CI_CHECKS = "[auto-fix] ran no checks of its own: GitHub CI on the pull request decides.";
 /** Under the checks table: what the sandbox cannot run, said plainly (spike §3.4). */
@@ -364,7 +366,8 @@ export type FixPrChecks =
   | { kind: "ran"; rows: CheckRow[]; tries: number; brokenAfterTries: boolean }
   | { kind: "none" }
   | { kind: "dev_mode" }
-  | { kind: "ci" };
+  | { kind: "ci" }
+  | { kind: "stopped" };
 
 /**
  * The stacked fix PR's body, or (`landed`) the comment on the PR a fix commit was added to: which
@@ -395,7 +398,9 @@ export function buildFixPr(o: {
         ? [`**${NO_CHECKS}**`]
         : o.checks.kind === "ci"
           ? [CI_CHECKS]
-          : buildChecksTable(o.checks);
+          : o.checks.kind === "stopped"
+            ? [GUARD_STOPPED_CHECKS]
+            : buildChecksTable(o.checks);
   const from = `${n} finding${n === 1 ? "" : "s"} from the ${review ? `[review](${review})` : "review"} of #${o.prNumber}`;
   const decisions = o.findings.flatMap((f) => {
     const d = decisionOf(f);
