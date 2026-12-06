@@ -249,17 +249,34 @@ export function runPath(buildPath: string[], runPathValue: string | undefined): 
 }
 
 /**
- * A message that starts with one of the run's skills ("/review-pr look at #12", as the composer
- * offers them) names it as the CLI loads it: from the skills plugin, `/polvo:review-pr`. Only a
- * skill the run has, and only when the plugin is written for it; anything else starting with "/"
- * is left as typed.
+ * The voice calls the engine carries in front of the owner's typed text (engine `runs/carried.ts`,
+ * `carriedCallsBlock`): its intro, the data block, then "The owner's message:". The block's body
+ * cannot close it early (`dataBlock` defuses every tag in it), so the first closing tag is its own.
+ */
+const CARRIED_CALLS_HEAD =
+  /^Since your last turn the owner spoke with you on [\s\S]*?\n<\/voice-call-[0-9a-f]+>\n\nThe owner's message:\n\n/;
+
+/** A skill's name at the start of the owner's typed text: "/review-pr", then a space or the end. */
+const SKILL_AT_START = /^\/([a-z0-9-]+)(?=\s|$)/;
+
+/**
+ * Owner text that starts with one of the run's skills ("/review-pr look at #12", as the composer
+ * offers them) gets the name the skills plugin lists it under, `/polvo:review-pr`. It is a hint for
+ * the model's `Skill` tool, not a CLI slash command: the CLI runs a command only at the very start
+ * of its input, and the prompt opens with the run's context frame (`withRunContext`), with this
+ * text inside the owner-message frame. The frame stays first, because it is what keeps owner text
+ * apart from context (kernel `harness/context.ts`). The skill is matched at the start of the
+ * owner's typed text, after any carried voice calls. Only a skill the run has, and only when the
+ * plugin is written for it; anything else starting with "/" is left as typed.
  */
 export function withSkillNamespace(req: Pick<RunRequest, "prompt" | "skills" | "purpose" | "profile">): string {
-  const m = /^\/([a-z0-9-]+)(?=\s|$)/.exec(req.prompt);
-  if (!m || !hasSkillsPlugin(req)) return req.prompt;
-  const skill = req.skills.find((s) => s.name === m[1]);
-  if (!skill) return req.prompt;
-  return `/${SKILLS_PLUGIN_NAME}:${skillDirName(skill.name)}${req.prompt.slice(m[0].length)}`;
+  if (!hasSkillsPlugin(req)) return req.prompt;
+  const head = CARRIED_CALLS_HEAD.exec(req.prompt)?.[0] ?? "";
+  const typed = req.prompt.slice(head.length);
+  const m = SKILL_AT_START.exec(typed);
+  const skill = m ? req.skills.find((s) => s.name === m[1]) : undefined;
+  if (!m || !skill) return req.prompt;
+  return `${head}/${SKILLS_PLUGIN_NAME}:${skillDirName(skill.name)}${typed.slice(m[0].length)}`;
 }
 
 /** The line above the attachment list: the Read tool opens them (images included). */

@@ -1,5 +1,5 @@
 import { ToastProvider } from "@polvo/ui";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { Composer } from "../src/routes/chat/Composer";
@@ -55,6 +55,21 @@ describe("the agent's skills after / in the box", () => {
     expect(names()).toEqual(["/review-pr"]);
     await u.type(input, "x");
     expect(names()).toEqual([]);
+  });
+
+  it("tells a screen reader the skills are the agent's: a group named by its heading", async () => {
+    const u = user();
+    const { input } = setup("thread-skills-group");
+    await u.type(input, "/");
+    const group = screen.getByRole("group", { name: "Ada's skills" });
+    const inGroup = within(group)
+      .getAllByRole("option")
+      .map((o) => o.querySelector(".slash__name")?.textContent);
+    expect(inGroup).toEqual(["/review-pr", "/plan-week"]);
+    // The app's commands stay outside it.
+    const all = screen.getAllByRole("option");
+    expect(all.length).toBeGreaterThan(inGroup.length);
+    for (const o of all.slice(0, all.length - inGroup.length)) expect(group).not.toContainElement(o);
   });
 
   it("puts the picked skill in the box (keyboard), marks it, and sends it to the agent as typed", async () => {

@@ -236,6 +236,7 @@ export function Composer({
   const field = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const skillsHeadingId = useId();
   const { toast } = useToast();
   /** When the last message was sent (see STOP_GUARD_MS). */
   const sentAt = useRef(Number.NEGATIVE_INFINITY);
@@ -672,53 +673,66 @@ export function Composer({
       <div ref={field} className={`composer__field${menuOpen ? " has-commands" : ""}`}>
         {menuOpen ? (
           <ul className="slash polvo-scroll" id={listId} role="listbox" aria-label="Commands">
-            {matches.map((item, i) => {
-              const id = itemId(item);
-              const shared = {
-                id,
-                role: "option",
-                "aria-selected": i === activeIndex,
-                // Keep the caret in the box: the tap picks, it does not move focus.
-                onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
-                onClick: () => pick(item),
-                onMouseEnter: () => setActive(i),
-              } as const;
-              if (item.kind === "skill") {
+            {(() => {
+              const shared = (item: SlashItem, i: number) =>
+                ({
+                  id: itemId(item),
+                  role: "option",
+                  "aria-selected": i === activeIndex,
+                  // Keep the caret in the box: the tap picks, it does not move focus.
+                  onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
+                  onClick: () => pick(item),
+                  onMouseEnter: () => setActive(i),
+                }) as const;
+              const commandRows = matches.flatMap((item, i) => {
+                if (item.kind !== "command") return [];
+                const c = item.command;
+                const state = commandState(c.id, commands);
+                return [
+                  <li
+                    key={itemId(item)}
+                    {...shared(item, i)}
+                    aria-disabled={!state.enabled}
+                    className={`slash__item${i === activeIndex ? " is-active" : ""}${state.enabled ? "" : " is-off"}`}
+                  >
+                    <span className="slash__name">{c.name}</span>
+                    <span className="slash__text">
+                      <span className="slash__label">{c.label}</span>
+                      <span className="slash__desc">{state.why ?? c.description}</span>
+                    </span>
+                  </li>,
+                ];
+              });
+              // The skills, after the commands, in a group named by its heading: a screen reader
+              // says they are the agent's, not more of the app's commands.
+              const skillRows = matches.flatMap((item, i) => {
+                if (item.kind !== "skill") return [];
                 const s = item.skill;
-                return (
-                  <li key={id} className="slash__entry" role="presentation">
-                    {i === firstSkill ? (
-                      <span className="slash__group" aria-hidden="true">
+                return [
+                  <div
+                    key={itemId(item)}
+                    {...shared(item, i)}
+                    className={`slash__item slash__item--skill${i === activeIndex ? " is-active" : ""}`}
+                  >
+                    <span className="slash__name">/{s.name}</span>
+                    <span className="slash__desc">{s.description}</span>
+                  </div>,
+                ];
+              });
+              return (
+                <>
+                  {commandRows}
+                  {firstSkill >= 0 ? (
+                    <li className="slash__entry" role="group" aria-labelledby={skillsHeadingId}>
+                      <span className="slash__group" id={skillsHeadingId}>
                         {agentName}'s skills
                       </span>
-                    ) : null}
-                    <div
-                      {...shared}
-                      className={`slash__item slash__item--skill${i === activeIndex ? " is-active" : ""}`}
-                    >
-                      <span className="slash__name">/{s.name}</span>
-                      <span className="slash__desc">{s.description}</span>
-                    </div>
-                  </li>
-                );
-              }
-              const c = item.command;
-              const state = commandState(c.id, commands);
-              return (
-                <li
-                  key={id}
-                  {...shared}
-                  aria-disabled={!state.enabled}
-                  className={`slash__item${i === activeIndex ? " is-active" : ""}${state.enabled ? "" : " is-off"}`}
-                >
-                  <span className="slash__name">{c.name}</span>
-                  <span className="slash__text">
-                    <span className="slash__label">{c.label}</span>
-                    <span className="slash__desc">{state.why ?? c.description}</span>
-                  </span>
-                </li>
+                      {skillRows}
+                    </li>
+                  ) : null}
+                </>
               );
-            })}
+            })()}
           </ul>
         ) : null}
         {pictures.length > 0 ? (

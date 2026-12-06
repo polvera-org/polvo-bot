@@ -5,7 +5,8 @@
  * at the start of the box.
  *
  * An app command wins over a skill of the same name (`parseCommand` runs first on send), so such
- * a skill is never offered or marked.
+ * a skill is never offered or marked. So does the retired `/new`: typed alone it shows the hint
+ * (`isRetiredNew`) and is never sent.
  */
 import { COMMANDS } from "./commands";
 
@@ -14,7 +15,10 @@ export interface SkillCommand {
   description: string;
 }
 
-const APP_NAMES = new Set(COMMANDS.flatMap((c) => [c.name, ...(c.aliases ?? [])]).map((n) => n.slice(1)));
+const APP_NAMES = new Set([
+  ...COMMANDS.flatMap((c) => [c.name, ...(c.aliases ?? [])]).map((n) => n.slice(1)),
+  "new",
+]);
 
 const offered = (s: SkillCommand) => !APP_NAMES.has(s.name);
 

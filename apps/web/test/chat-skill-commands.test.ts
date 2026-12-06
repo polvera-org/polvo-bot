@@ -8,12 +8,16 @@ const SKILLS = [
   { name: "weekly-report", description: "Write the weekly report" },
   // Same name as an app command: the app command runs, so the skill is never offered or marked.
   { name: "diff", description: "A skill named like an app command" },
+  // Named like the retired /new: typed alone it shows the hint and is never sent, so likewise.
+  { name: "new", description: "A skill named like the retired command" },
 ];
 const names = (input: string) => matchSkills(input, SKILLS).map((s) => s.name);
 
 describe("matchSkills", () => {
   it("offers every skill for a bare slash, minus those an app command shadows", () => {
     expect(names("/")).toEqual(["review-pr", "plan-week", "weekly-report"]);
+    expect(names("/ne")).toEqual([]);
+    expect(names("/new")).toEqual([]);
   });
 
   it("filters by the start of the name, then (from two letters) by a word of the name or description", () => {
@@ -51,6 +55,8 @@ describe("skillToken", () => {
     expect(skillToken("/review", SKILLS)).toBeNull();
     expect(skillToken("/review-prx", SKILLS)).toBeNull();
     expect(skillToken("/diff", SKILLS)).toBeNull();
+    expect(skillToken("/new", SKILLS)).toBeNull();
+    expect(skillToken("/new chat", SKILLS)).toBeNull();
     expect(skillToken("please /review-pr", SKILLS)).toBeNull();
     expect(skillToken("", SKILLS)).toBeNull();
   });
