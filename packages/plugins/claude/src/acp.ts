@@ -66,8 +66,9 @@ export const CLAUDEAI_MCP_ENV = { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } as cons
 export const THINKING_DISPLAY = "summarized";
 
 /**
- * Where `acp-harness.ts` writes a run's skills plugin, as on `cli` (`skillsPluginDirOf`), or null.
- * Untrusted runs are on `cli`; checked again anyway.
+ * Where `acp-harness.ts` places a run's skills plugin, as on `cli` (`skillsPluginDirOf`): the
+ * state folder's hashed folder, else the runDir; null without skills. Untrusted runs are on
+ * `cli`; checked again anyway.
  */
 export const acpSkillsDir = (req: RunRequest): string | null => skillsPluginDirOf(req);
 
