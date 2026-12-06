@@ -28,8 +28,8 @@
     "hash": "5cada052ec938064a056129ac22dd7563a8ff8af7925c17d61cd5ae70735d4a5"
   },
   "core/hourly-work-loop": {
-    "version": 4,
-    "hash": "eb00d8abb3bc9d46576de2a2b6ea60b67edb73f406abb31088baa003cc5de4ee"
+    "version": 5,
+    "hash": "ca792ddd24ef71f0b29d3535b3f92521c4a4eeb5ebdeabe6a1310706cc7db63c"
   },
   "core/house-voice": {
     "version": 3,
@@ -56,12 +56,12 @@
     "hash": "9ee0db33b9b34c68053307ebb188f771f0452004634d66d76f62e8fb71a865b2"
   },
   "core/morning-brief": {
-    "version": 2,
-    "hash": "9c08c344678232637115b060549b3fadd0e7f4b0d46e3e6628a5f6d2ee697e01"
+    "version": 3,
+    "hash": "9501dced4f2419c3a30fffc8bb4678d3aa3f942ae8445fa5fbfa3c5d4276c9a1"
   },
   "core/morning-summary": {
-    "version": 3,
-    "hash": "54c1d7e4dc697677a885fccfdd847c86734293c603f5acc810bafcf5de52c568"
+    "version": 4,
+    "hash": "e311509723dd8f9b6ab94779c24506240c08341e16a16f7d35a069b1c3dc39f1"
   },
   "core/noor": {
     "version": 5,
@@ -72,8 +72,8 @@
     "hash": "d1cc3a6e86cfc3afefe26a81eadec4a37f5d26060892f95ef6c4a1c2a41d6f08"
   },
   "core/plan-my-day": {
-    "version": 2,
-    "hash": "930f58da6afaf4c5cbcb1621f2c1ee331dca8ce502d38ce5930ea090d78615af"
+    "version": 3,
+    "hash": "fe11a4ee38fad128b24adefc465be8750bd1e9fe4a545f54b1b327069681e048"
   },
   "core/quill": {
     "version": 5,
@@ -112,8 +112,8 @@
     "hash": "f52b887048e6033a53b2a1c11566b244a181af89b521084b46a28d96b2231605"
   },
   "core/weekly-memory-tidy": {
-    "version": 2,
-    "hash": "5164d54a471c246354d3508bbf55f834b4e7a6aef07998001585a96c167b5db2"
+    "version": 3,
+    "hash": "cc68d98714b2f05bd4d6de401c0ada31bceef14f135dd87a3a92a73256a18721"
   },
   "core/work-loop": {
     "version": 9,

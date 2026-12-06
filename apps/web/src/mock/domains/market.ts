@@ -1,4 +1,5 @@
 import {
+  MAIN_AGENT_REF,
   marketTeamInput,
   marketUndoInput,
   marketUpdateInput,
@@ -38,7 +39,7 @@ import {
   type SessionRow,
   type SkillRow,
 } from "../types";
-import { mainAgentIdOf } from "./settings";
+import { mainAgentIdOf, storeMainAgent } from "./settings";
 import { inSpace, slugify } from "./util";
 
 /* ---- tables only this domain knows ---- */
@@ -135,12 +136,40 @@ function triggerOf(e: MarketCatalogEntry): MarketEntryDto["trigger"] {
   return { kind, label: node.label };
 }
 
+/**
+ * As the API's listing: what adding a routine that asks the main agent adds besides itself in a
+ * space with no main agent and no lead (the lead, made the main agent, and its skills the space
+ * lacks). Null when it adds no agent.
+ */
+function leadAddsOf(ctx: MockContext, e: MarketCatalogEntry): MarketAddItem[] | null {
+  if (e.template.kind !== "automation" || !asksMain(e.template.automation.nodes)) return null;
+  if (installOf(ctx, e) || mainAgentIdOf(ctx)) return null;
+  const lead = catalogEntry(marketLead.entryId);
+  if (!lead || installOf(ctx, lead)) return null;
+  const skills = lead.skillIds.flatMap((k): MarketAddItem[] => {
+    const s = catalogEntry(k);
+    return s && s.kind === "skill" && !installOf(ctx, s)
+      ? [{ kind: "skill", entryId: s.id, name: s.name, inSpace: false }]
+      : [];
+  });
+  return [{ kind: "agent", entryId: lead.id, name: lead.name, inSpace: false }, ...skills];
+}
+
 function toDto(ctx: MockContext, e: MarketCatalogEntry): MarketEntryDto {
   const row = installOf(ctx, e);
   const version = versionOf(ctx, e);
   const installedVersion = row ? (row.version ?? e.version) : null;
   const updateAvailable = !!installedVersion && compareVersions(installedVersion, version) < 0;
   const on = enabledPluginIds(ctx);
+  const adds = installSet(e.id).map((id): MarketAddItem => {
+    const x = catalogEntry(id) as MarketCatalogEntry;
+    return { kind: x.kind, entryId: x.id, name: x.name, inSpace: !!installOf(ctx, x) };
+  });
+  const withLead = leadAddsOf(ctx, e);
+  if (withLead)
+    for (const a of withLead)
+      if (!adds.some((x) => x.kind === a.kind && x.entryId === a.entryId)) adds.push(a);
+  const leadName = withLead?.[0]?.name;
   return {
     id: e.id,
     kind: e.kind,
@@ -153,11 +182,10 @@ function toDto(ctx: MockContext, e: MarketCatalogEntry): MarketEntryDto {
     needsPlugins: e.needsPlugins,
     tags: e.tags,
     avatarSeed: e.avatarSeed,
-    adds: installSet(e.id).map((id): MarketAddItem => {
-      const x = catalogEntry(id) as MarketCatalogEntry;
-      return { kind: x.kind, entryId: x.id, name: x.name, inSpace: !!installOf(ctx, x) };
-    }),
-    addsText: addsText(e.id),
+    adds,
+    addsText: leadName
+      ? `${addsText(e.id)} Your space has no main agent, so it also adds ${leadName} as your main agent.`
+      : addsText(e.id),
     needs: e.needsPlugins.map((pid) => {
       const m = pluginManifests.find((p) => p.id === pid);
       return {
@@ -325,10 +353,69 @@ export function installEntry(ctx: MockContext, entryId: string): MarketInstallRe
       alreadyHad: !!had,
     });
   }
+  if (entry.template.kind === "automation" && asksMain(entry.template.automation.nodes))
+    added.push(...mainAgentFor(ctx, entry));
   // The entry first, like the listing says.
   added.sort((a, b) => (a.entryId === entryId ? -1 : b.entryId === entryId ? 1 : 0));
   const first = added.find((c) => c.entryId === entryId) as MarketChange;
   return { entry: toDto(ctx, entry), kind: entry.kind, id: first.id, added };
+}
+
+/** A prompt step of the routine asks the space's main agent (`MAIN_AGENT_REF`). */
+const asksMain = (nodes: AutomationNode[]): boolean =>
+  nodes.some((n) => n.type === "core.prompt_agent" && n.config.agentId === MAIN_AGENT_REF);
+
+/**
+ * As the API's `bundleDeps` for a routine that asks the main agent: a space with none, and no
+ * bundled lead, gets the catalog lead, made the main agent (Can lead on, the lead's skills); the
+ * main agent gets the routine's skills (`giveMainAgentSkills`). A lead the owner already has is
+ * left as it is. What it created (the lead and the lead's skills), as changes of the add, so undo
+ * takes them back; none when the space had a main agent or a lead.
+ */
+function mainAgentFor(ctx: MockContext, routine: MarketCatalogEntry): MarketChange[] {
+  const out: MarketChange[] = [];
+  if (!mainAgentIdOf(ctx)) {
+    const lead = catalogEntry(marketLead.entryId);
+    if (!lead || installOf(ctx, lead)) return out;
+    const made = installEntry(ctx, lead.id);
+    if (!made) return out;
+    storeMainAgent(ctx, made.id);
+    const row = ctx.db.table<AgentRow>(T.agents).get(made.id);
+    if (row && !row.canLead) ctx.db.table<AgentRow>(T.agents).update(made.id, { canLead: true });
+    out.push(...made.added.filter((c) => !c.alreadyHad));
+  }
+  giveMainAgentSkills(ctx, routine);
+  return out;
+}
+
+/**
+ * For a ready-made routine added outside the Market (`POST /automations/bundled/.../install`) that
+ * asks the main agent: the same steps as an add from the Market (the API's `bundleDeps` serves
+ * both). Its skills are added to the space when missing, a space with no main agent and no lead
+ * gets the lead made the main agent, and the main agent gets the routine's skills.
+ */
+export function mainAgentForRoutine(ctx: MockContext, routineKey: string): void {
+  const routine = catalogEntry(routineKey);
+  if (!routine || routine.kind !== "automation") return;
+  for (const k of routine.skillIds) {
+    const s = catalogEntry(k);
+    if (s?.kind === "skill" && !installOf(ctx, s)) installEntry(ctx, k);
+  }
+  mainAgentFor(ctx, routine);
+}
+
+/** The routine's skills, attached to the space's main agent when it lacks them (none: nothing). */
+export function giveMainAgentSkills(ctx: MockContext, routine: { skillIds: string[] }): void {
+  const mainId = mainAgentIdOf(ctx);
+  const main = mainId ? ctx.db.table<AgentRow>(T.agents).get(mainId) : undefined;
+  if (!main) return;
+  const skills = routine.skillIds.flatMap((k) => {
+    const s = catalogEntry(k);
+    const id = s?.kind === "skill" ? installOf(ctx, s)?.installedId : undefined;
+    return id && !main.skills.includes(id) ? [id] : [];
+  });
+  if (skills.length)
+    ctx.db.table<AgentRow>(T.agents).update(main.id, { skills: [...main.skills, ...skills] });
 }
 
 /**

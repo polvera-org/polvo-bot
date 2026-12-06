@@ -309,6 +309,11 @@ export interface SessionService {
   /** A thread of this space, or null when there is none (deleted, or never made). */
   thread(space: SpaceRef, threadId: string): Promise<ThreadFacts | null>;
   /**
+   * The space's main agent now (the one a step holding `MAIN_AGENT_REF` asks), or null when the
+   * space has none. Read on every call: making another agent the main agent shows at once.
+   */
+  mainAgent(space: SpaceRef): Promise<{ id: string } | null>;
+  /**
    * Ends the thread's current segment and opens the next one (`/new`, `/clear`, engine
    * compaction, a workspace change). Rejects while the current segment has a run in progress.
    */

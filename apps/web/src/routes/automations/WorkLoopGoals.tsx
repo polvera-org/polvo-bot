@@ -8,7 +8,7 @@ import { useNavigate } from "react-router";
 import type { WorkLoopGoals as Goals } from "../../api";
 import { useMessageAgent } from "../../lib/messageAgent";
 import { writeDraft } from "../chat/drafts";
-import { useAutomationContext } from "./parts";
+import { asksMainAgent, useAutomationContext } from "./parts";
 
 /** What the button leaves in the chat's composer. Never sent: the owner presses send. */
 export const FIRST_GOALS_DRAFT = "Let's set the work loop's first goals.";
@@ -67,11 +67,16 @@ export const editStepPath = (automationId: string, stepId: string): string =>
 /**
  * Why the Work loop's agent won't lead, as the engine's `readWorkLead` reads it. `cannot_lead`: the
  * agent is here with Can lead off. `missing`: its ask step names no live agent (deleted, unknown,
- * or a key such as `core/lead` that was never swapped for an id); `stepId` is that step.
+ * or a key such as `core/lead` that was never swapped for an id); `stepId` is that step. `no_main`:
+ * its ask step asks the main agent by reference, and the space has none.
  */
 export type LeadGap =
   | { state: "cannot_lead"; agentId: string; name: string }
-  | { state: "missing"; stepId: string };
+  | { state: "missing"; stepId: string }
+  | { state: "no_main" };
+
+/** Where the main agent is chosen: an agent's editor, from the agents list. */
+export const AGENTS_PATH = "/agents";
 
 /**
  * The Work loop's lead gap, else null. Without Can lead the agent has no `work_status`, children or
@@ -84,7 +89,8 @@ export function useLeadGap(a: Graph): LeadGap | null {
   const ask = a.nodes.find((n) => n.type === "core.prompt_agent");
   if (!ask) return null;
   const agent = cx.agentOf(ask);
-  if (!agent) return { state: "missing", stepId: ask.id };
+  if (!agent)
+    return asksMainAgent(ask) ? { state: "no_main" } : { state: "missing", stepId: ask.id };
   // Absent reads as off, as the agent's own settings show it.
   return agent.canLead !== true ? { state: "cannot_lead", agentId: agent.id, name: agent.name } : null;
 }
@@ -98,6 +104,20 @@ export function WorkLoopLead({ a }: { a: AutomationDto }) {
   const gap = useLeadGap(a);
   const navigate = useNavigate();
   if (!gap) return null;
+  if (gap.state === "no_main")
+    return (
+      <Banner
+        tone="warning"
+        title="This space has no main agent"
+        action={
+          <Button size="sm" onClick={() => void navigate(AGENTS_PATH)}>
+            Open agents
+          </Button>
+        }
+      >
+        So the work loop starts nothing. Open an agent and choose Make main agent.
+      </Banner>
+    );
   if (gap.state === "missing")
     return (
       <Banner
@@ -134,8 +154,9 @@ export function WorkLoopLead({ a }: { a: AutomationDto }) {
 export function useGoalsChat(a: Graph) {
   const cx = useAutomationContext();
   const chat = useMessageAgent();
-  const agentId = askedAgentId(a);
   const ask = a.nodes.find((n) => n.type === "core.prompt_agent");
+  // A step that asks the main agent opens the chat with whoever it is now.
+  const agentId = ask && asksMainAgent(ask) ? (cx.mainAgent?.id ?? null) : askedAgentId(a);
   const name = (ask ? cx.agentOf(ask)?.name : undefined) ?? "your main agent";
   const open = (draft: string) => {
     if (agentId) chat.message(agentId, { before: (id) => writeDraft(id, draft) });

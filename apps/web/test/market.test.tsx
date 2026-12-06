@@ -321,15 +321,18 @@ describe("a listing", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Every weekday at 08:00/)).toBeInTheDocument();
     const steps = screen.getByRole("list", { name: "Steps in order" });
-    expect(
-      within(steps)
-        .getAllByRole("listitem")
-        .map((li) => li.textContent),
-    ).toEqual([
-      "Weekdays at 8Starts on a schedule",
-      "Ask your main agentAsks Ori",
-      "Post the summaryPosts it in this routine's thread",
-    ]);
+    // The routine asks the space's main agent (Lesson Writer in Polvera), named once it is known.
+    await waitFor(() =>
+      expect(
+        within(steps)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual([
+        "Weekdays at 8Starts on a schedule",
+        "Ask your main agentAsks Lesson Writer, your main agent",
+        "Post the summaryPosts it in this routine's thread",
+      ]),
+    );
     const promise = screen.getByRole("region", { name: "What adding it does" });
     expect(promise).toHaveTextContent("Routine, switched off until you turn it on");
     await user.click(screen.getByRole("button", { name: "Add this routine to polvera" }));

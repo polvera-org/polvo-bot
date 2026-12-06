@@ -5,17 +5,12 @@ import { AgentAvatar, Button, Icon, RowGroup, StatusPill, Switch, useToast } fro
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
-import {
-  refusedIssues,
-  useAgents,
-  useAutomations,
-  useUpdateAutomation,
-  type Agent,
-} from "../../api";
+import { refusedIssues, useAutomations, useUpdateAutomation, type Agent } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
+import { useAutomationContext } from "./parts";
 import {
   STATUS_TONE,
   inSentence,
@@ -27,11 +22,17 @@ import {
 
 import "./automations.css";
 
-/** The agent that does the work: the first one the automation asks. */
-function workerOf(a: AutomationDto, agents: Agent[]): Agent | undefined {
+/**
+ * The agent that does the work: the first one the automation asks. `agentOf` reads a step that
+ * asks the main agent by reference as the space's main agent now.
+ */
+function workerOf(
+  a: AutomationDto,
+  agentOf: (node: AutomationDto["nodes"][number]) => Agent | undefined,
+): Agent | undefined {
   for (const node of a.nodes) {
     if (node.type !== "core.prompt_agent" || typeof node.config.agentId !== "string") continue;
-    const agent = agents.find((x) => x.id === node.config.agentId);
+    const agent = agentOf(node);
     if (agent) return agent;
   }
   return undefined;
@@ -98,7 +99,7 @@ function AutomationRow({
         <Link className="auto-row__link" to={`/automations/${a.id}`}>
           <span className="auto-row__who" data-state={state} aria-hidden>
             {worker ? (
-              <AgentAvatar seed={agentSeed(worker)} size={44} state={state} />
+              <AgentAvatar seed={agentSeed(worker)} name={worker.name} size={44} state={state} />
             ) : (
               <Icon icon={LightningIcon} size={24} />
             )}
@@ -149,7 +150,7 @@ function AutomationRow({
 /** Route `/automations`: what runs by itself, whether it is on, how the last run went. */
 export function AutomationsPage() {
   const automations = useAutomations();
-  const agents = useAgents().data ?? [];
+  const { agentOf } = useAutomationContext();
   const update = useUpdateAutomation();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -213,7 +214,7 @@ export function AutomationsPage() {
             <AutomationRow
               key={a.id}
               a={a}
-              worker={workerOf(a, agents)}
+              worker={workerOf(a, agentOf)}
               checked={isOn(a)}
               onToggle={(v) => toggle(a, v)}
             />

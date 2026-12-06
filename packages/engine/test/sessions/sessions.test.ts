@@ -18,10 +18,13 @@ import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import {
   createAutomation,
+  getMainAgent,
   getSession,
+  getSpaceSettings,
   getUser,
   listAudit,
   listSessionMessages,
+  updateSpaceSettings,
   updateWorkspace,
 } from "@polvo/db";
 
@@ -356,6 +359,24 @@ describe.skipIf(!reachable)("sessions", () => {
     await t.engine.threads.delete(t.space, other.threadId, { by: by() });
     expect(await sessions.thread(t.space, other.threadId)).toBeNull();
     expect(await sessions.thread(t.space, "not-a-thread")).toBeNull();
+  });
+
+  it("answers the space's main agent as getMainAgent reads it, on every call", async () => {
+    const sessions = t.kernel.services.get(Sessions);
+    const before = (await getSpaceSettings(t.space)).defaultAgentId;
+    try {
+      const chief = await t.agent({ name: "Chief", directChat: true });
+      await updateSpaceSettings(t.space, { defaultAgentId: chief.id });
+      expect(await sessions.mainAgent(t.space)).toEqual({ id: chief.id });
+      const next = await t.agent({ name: "Next", directChat: true });
+      await updateSpaceSettings(t.space, { defaultAgentId: next.id });
+      expect(await sessions.mainAgent(t.space)).toEqual({ id: next.id });
+      await updateSpaceSettings(t.space, { defaultAgentId: null });
+      const fallback = await getMainAgent(t.space);
+      expect(await sessions.mainAgent(t.space)).toEqual(fallback ? { id: fallback.id } : null);
+    } finally {
+      await updateSpaceSettings(t.space, { defaultAgentId: before });
+    }
   });
 
   it("gives a chat without a workspace a scratch folder, and stores an image for the run to read", async () => {

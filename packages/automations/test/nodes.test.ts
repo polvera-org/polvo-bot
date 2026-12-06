@@ -1,7 +1,7 @@
 // The core node types: the kernel's node conformance suite for each, then what each one does.
 import { randomUUID } from "node:crypto";
 
-import { CodedError } from "@polvo/base";
+import { CodedError, MAIN_AGENT_REF } from "@polvo/base";
 import type { NodeType, WaitRef } from "@polvo/kernel";
 import {
   createFakeServices,
@@ -608,6 +608,72 @@ describe("core.prompt_agent", () => {
     });
   });
 
+  describe("asking the main agent by reference (MAIN_AGENT_REF)", () => {
+    const asksMain = { ...config, agentId: MAIN_AGENT_REF };
+    const FORMER =
+      "The chat this step posts in belongs to your former main agent. Pick a chat of your main agent's in the step.";
+
+    it("asks the agent Sessions names as the main agent, read on every try", async () => {
+      const f = createFakeServices();
+      const space = testSpace();
+      const first = randomUUID();
+      f.sessions.setMainAgent(space, first);
+      const ctx = createNodeRunContext({ ...asksMain, thread: "agent" as const }, {
+        services: f.services,
+        space,
+      });
+      await agent.run!(ctx);
+      expect(f.runs.started[0]!.input).toMatchObject({
+        agentId: first,
+        threadId: (await f.sessions.agentThread(space, first)).threadId,
+      });
+      expect(f.budget.checks.at(-1)).toMatchObject({ agentId: first });
+
+      const next = randomUUID();
+      f.sessions.setMainAgent(space, next);
+      const again = createNodeRunContext({ ...asksMain, thread: "agent" as const }, {
+        services: f.services,
+        space,
+        idempotencyKey: "another-try",
+      });
+      await agent.run!(again);
+      expect(f.runs.started[1]!.input.agentId).toBe(next);
+    });
+
+    it("with no main agent it fails, says where to make one, checks no budget and starts nothing", async () => {
+      const f = createFakeServices();
+      const ctx = createNodeRunContext(asksMain, { services: f.services });
+      expect(await agent.run!(ctx)).toEqual({
+        status: "failed",
+        error:
+          "This space has no main agent, so nothing was asked. Open an agent in Agents and choose Make main agent.",
+        reason: "error",
+      });
+      expect(f.budget.checks).toEqual([]);
+      expect(f.runs.started).toHaveLength(0);
+    });
+
+    it("a picked chat of the former main agent fails saying so, and never falls back", async () => {
+      const f = createFakeServices();
+      const space = testSpace();
+      const former = randomUUID();
+      const picked = f.sessions.addChat(space, { agentId: former });
+      f.sessions.setMainAgent(space, randomUUID());
+      const ctx = createNodeRunContext(
+        { ...asksMain, thread: "chat" as const, threadId: picked.threadId },
+        { services: f.services, space },
+      );
+      expect(await agent.run!(ctx)).toEqual({ status: "failed", error: FORMER, reason: "error" });
+      // Archived, it is gone, whoever it belonged to.
+      f.sessions.threadFacts.get(picked.threadId)!.archived = true;
+      expect(await agent.run!(ctx)).toMatchObject({
+        status: "failed",
+        error: "The chat this step posts in is gone. Pick another chat in the step.",
+      });
+      expect(f.runs.started).toHaveLength(0);
+    });
+  });
+
   it.each([
     [
       { state: "failed", endReason: "error", summary: "No repo access." },
@@ -652,6 +718,8 @@ describe("core.prompt_agent", () => {
       field: "workspaceId",
     });
     expect(check({ ...config, agentId: "{{trigger.agent}}" }, env)).toEqual([]);
+    // The main agent is read when the step runs: the reference is never "no longer exists".
+    expect(check({ ...config, agentId: MAIN_AGENT_REF }, env)).toEqual([]);
   });
 });
 

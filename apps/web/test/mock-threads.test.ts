@@ -1,4 +1,5 @@
 import {
+  MAIN_AGENT_REF,
   unsavedWorkDetails,
   type MessageCreateResult,
   type SetupStatus,
@@ -65,6 +66,37 @@ describe("mock threads", () => {
     expect(times).toEqual([...times].sort().reverse());
     // COBU's only automation is switched off, so it has no thread.
     expect((await list(SPACE.cobu)).every((t) => t.kind === "agent")).toBe(true);
+  });
+
+  it("a routine that asks the main agent by reference names the main agent on its thread", async () => {
+    start();
+    const made = await call<{ id: string }>("POST", "/automations", SPACE.polvera, {
+      name: "Daily plan",
+      enabled: true,
+      nodes: [
+        {
+          id: "start",
+          type: "core.manual",
+          kind: "trigger",
+          label: "By hand",
+          config: {},
+          position: { x: 0, y: 0 },
+        },
+        {
+          id: "ask",
+          type: "core.prompt_agent",
+          kind: "action",
+          label: "Plan the day",
+          config: { agentId: MAIN_AGENT_REF, prompt: "Plan my day from what you know." },
+          position: { x: 240, y: 0 },
+        },
+      ],
+      edges: [{ id: "e1", source: "start", target: "ask" }],
+    });
+    expect(made.status).toBe(201);
+    const routine = (await list(SPACE.polvera)).find((t) => t.automationId === made.body.id);
+    // Lesson Writer is Polvera's main agent; "main" is no agent.
+    expect(routine).toMatchObject({ kind: "routine", agentId: AGENT.polLesson });
   });
 
   it("shows the fixture states: mid-run, waiting for approval, unread, never used", async () => {

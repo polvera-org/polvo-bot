@@ -1,6 +1,6 @@
 {
   "key": "core/morning-brief",
-  "version": 2,
+  "version": 3,
   "name": "Morning brief",
   "summary": "Every morning at 8 your main agent briefs you on your GitHub board in your chat with it.",
   "pitch": "The board-driven morning note: today's priorities, what the work loop started, what waits on you and what is blocked, in your chat with your main agent.",
@@ -12,9 +12,7 @@
   "needs": [
     "github"
   ],
-  "agents": [
-    "core/lead"
-  ],
+  "agents": [],
   "skills": [
     "core/work-loop"
   ],
@@ -50,7 +48,7 @@
         "type": "core.prompt_agent",
         "label": "Ask your main agent",
         "config": {
-          "agentId": "core/lead",
+          "agentId": "main",
           "thread": "agent",
           "notify": true,
           "prompt": "Morning brief, {{now}} (today is {{nodes.status.output.localDate}}). Follow the \"Run the work loop\" skill's brief (references/brief.md). Work status: {{nodes.status.output.why}} Working: {{nodes.status.output.childrenWorking}}, stuck: {{nodes.status.output.childrenStuck}}, waiting on me: {{nodes.status.output.awaitingOwner}}. Goals: {{nodes.status.output.goals}}. Read today's and yesterday's ledger and the board. Start nothing in this turn."
