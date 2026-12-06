@@ -239,6 +239,8 @@ function extraChecks(node: RuleNode, env: ValidationEnv): FieldProblem[] {
           field: "workspaceId",
           message: "The workspace it should work in no longer exists. Pick another one.",
         });
+      if (c.thread === "chat" && (typeof c.threadId !== "string" || c.threadId === ""))
+        problems.push({ field: "threadId", message: "Pick the chat this step posts in." });
       return problems;
     }
     case "core.call_tool": {

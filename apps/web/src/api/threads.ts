@@ -177,6 +177,18 @@ export function useAgentThreads(agentId: string, archived: boolean) {
   });
 }
 
+/** At most this many chats in a step's chat picker. */
+export const AGENT_CHAT_CHOICES = 100;
+
+/** The agent's open, ordinary chats for a step's chat picker, newest first. Off without one. */
+export const useAgentChatChoices = (agentId: string) =>
+  useSpaceQuery(
+    ["threads", "agent", agentId, "choices"],
+    () =>
+      listAgentThreads(agentId, { archived: false, children: false, limit: AGENT_CHAT_CHOICES }),
+    agentId !== "",
+  );
+
 export function useCreateThread() {
   const invalidate = useInvalidateSpace();
   return useMutation({

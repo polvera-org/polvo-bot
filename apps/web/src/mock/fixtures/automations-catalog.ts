@@ -480,10 +480,18 @@ export const fullEditorCatalog: EditorCatalog = {
           thread: {
             title: "Where the conversation goes",
             description:
-              "separate: its own conversation, opened from the run. agent: your chat with this agent, where you can follow up.",
+              "separate: its own conversation, opened from the run. agent: your main chat with this agent, where you can follow up. chat: another chat of yours with this agent, picked below.",
             advanced: true,
             type: "string",
-            enum: ["separate", "agent"],
+            enum: ["separate", "agent", "chat"],
+          },
+          threadId: {
+            title: "Chat",
+            description: "With thread chat: the chat with this agent the step posts in.",
+            widget: "chat",
+            advanced: true,
+            type: "string",
+            minLength: 1,
           },
           harness: {
             title: "Harness",
@@ -502,7 +510,7 @@ export const fullEditorCatalog: EditorCatalog = {
           notify: {
             title: "Notify me when it is done",
             description:
-              "For a step in your chat with the agent: push to your phone when its turn ends well. On unless you turn it off; a turn that fails or stops at a limit always pushes.",
+              "For a step in a chat of yours with the agent: push to your phone when its turn ends well. On unless you turn it off; a turn that fails or stops at a limit always pushes.",
             advanced: true,
             default: true,
             type: "boolean",

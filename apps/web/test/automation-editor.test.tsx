@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AGENT, K, SPACE } from "../src/mock/fixtures/ids";
+import { CHAT } from "../src/mock/fixtures/orchestration";
 import { fid } from "../src/mock/ids";
 import type { MockServer } from "../src/mock";
 import { renderApp } from "./helpers";
@@ -228,6 +229,63 @@ describe("automation editor: settings from the schema", () => {
       ).toEqual({
         text: "The zine is live: {{nodes.publish.output.liveUrl}} {{nodes.build.output.text}}",
       }),
+    );
+  });
+});
+
+describe("automation editor: an agent step that posts in a chat I picked", () => {
+  const RECAP = fid(K.automation, 204);
+
+  it("shows the chat picker only for another chat, with only that agent's open chats", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp(`/automations/${RECAP}/edit`, { ...polvera, viewport: "phone" });
+    await user.click(await screen.findByRole("button", { name: /^Ask Zine Editor\./ }));
+    await user.click(screen.getByText("Advanced"));
+    const where = screen.getByRole("combobox", { name: /^Where the conversation goes/ });
+    expect(where).toHaveTextContent("Another chat of mine with this agent");
+    const chat = await screen.findByRole("combobox", { name: /^Chat/ });
+    await waitFor(() => expect(chat).toHaveTextContent("Issue 2 retrospective"));
+
+    await user.click(chat);
+    const names = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(names[0]).toBe("Main chat");
+    expect(names).toContain("Print shop quotes");
+    expect(names).toContain("Issue 2 retrospective");
+    // Not an archived chat, and not another agent's.
+    expect(names).not.toContain("Old tagline brainstorm");
+    expect(names).not.toContain("Book build checks");
+    await user.click(screen.getByRole("option", { name: "Print shop quotes" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(async () =>
+      expect(
+        (await fetchAutomation(server, RECAP)).nodes.find((n) => n.id === "recap")!.config,
+      ).toMatchObject({ thread: "chat", threadId: CHAT.zinePrint }),
+    );
+  });
+
+  it("another place drops the picked chat; another chat without one names the field", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp(`/automations/${RECAP}/edit`, { ...polvera, viewport: "phone" });
+    await user.click(await screen.findByRole("button", { name: /^Ask Zine Editor\./ }));
+    await user.click(screen.getByText("Advanced"));
+    await pick(user, /^Where the conversation goes/, "My main chat with this agent");
+    expect(screen.queryByRole("combobox", { name: /^Chat/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(async () => {
+      const config = (await fetchAutomation(server, RECAP)).nodes.find((n) => n.id === "recap")!
+        .config;
+      expect(config.thread).toBe("agent");
+      expect(config).not.toHaveProperty("threadId");
+    });
+
+    await user.click(screen.getByRole("button", { name: /^Ask Zine Editor\./ }));
+    await user.click(screen.getByText("Advanced"));
+    await pick(user, /^Where the conversation goes/, "Another chat of mine with this agent");
+    const chat = await screen.findByRole("combobox", { name: /^Chat/ });
+    await waitFor(() =>
+      expect(chat).toHaveAccessibleDescription(/Pick the chat this step posts in\./),
     );
   });
 });

@@ -3,6 +3,7 @@ import type { AutomationEdge, AutomationNode, NodeRunDto } from "@polvo/shared";
 import type { AutomationRow, AutomationRunRow } from "../types";
 import { fid } from "../ids";
 import { AGENT, ago, AUTOMATION, K, SPACE } from "./ids";
+import { CHAT } from "./orchestration";
 
 /**
  * Automations in the graph shape of @polvo/automations (one trigger, then steps; references as
@@ -221,6 +222,9 @@ export const automations = (): AutomationRow[] => [
           agentId: AGENT.polZine,
           prompt:
             "Write a three-line recap of what we published this week, for the team channel. Friendly, no hype.",
+          // Posts in one of the owner's chats with Zine Editor, not the main one.
+          thread: "chat",
+          threadId: CHAT.zineRetro,
         },
         140,
       ),

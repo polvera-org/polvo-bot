@@ -16,7 +16,7 @@ import {
 } from "@polvo/ui";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Agent } from "../../../api";
+import { useAgentChatChoices, type Agent } from "../../../api";
 import { Disclosure } from "../../../components/Disclosure";
 import { agentSeed } from "../../../lib/agents";
 import { insertToken, segments, toDisplay, toStored, tokenAt } from "./model/refs";
@@ -404,6 +404,61 @@ export function AgentPicker({
       error={error ?? (missing ? "That agent is gone. Pick another." : undefined)}
       hint={hint}
       disabled={agents.length === 0}
+    />
+  );
+}
+
+/**
+ * One of the agent's own chats, for a step that posts there: its open chats, without child chats
+ * or a routine's thread. The main chat leads, then the others, newest first.
+ */
+export function ChatPicker({
+  label,
+  hint,
+  agentId,
+  value,
+  onChange,
+  error,
+}: {
+  label: string;
+  hint?: ReactNode;
+  agentId: string;
+  value: string;
+  onChange: (id: string) => void;
+  error?: ReactNode;
+}) {
+  const chats = useAgentChatChoices(agentId);
+  const options: SelectOption[] = useMemo(() => {
+    const open = (chats.data?.items ?? []).filter(
+      (t) => t.kind === "agent" && t.agentId === agentId && !t.archived && !t.parentThreadId,
+    );
+    const main = open.filter((t) => t.isDefault !== false);
+    const others = open.filter((t) => t.isDefault === false);
+    return [
+      ...main.map((t) => ({ value: t.id, label: "Main chat" })),
+      ...others.map((t) => ({ value: t.id, label: t.title || "Untitled chat" })),
+    ];
+  }, [chats.data, agentId]);
+  const loaded = chats.isSuccess;
+  const missing = loaded && value !== "" && !options.some((o) => o.value === value);
+  return (
+    <Select
+      label={label}
+      hint={hint}
+      value={missing ? "" : value}
+      onChange={onChange}
+      options={options}
+      placeholder={
+        agentId === ""
+          ? "Pick an agent first"
+          : !loaded
+            ? "Loading chats…"
+            : options.length
+              ? "Pick a chat"
+              : "No chats with this agent yet"
+      }
+      error={error ?? (missing ? "That chat is gone. Pick another." : undefined)}
+      disabled={!loaded || options.length === 0}
     />
   );
 }
