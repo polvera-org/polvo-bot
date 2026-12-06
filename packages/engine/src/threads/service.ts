@@ -170,8 +170,13 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         }
         const ran = (await listSessionRuns(space, current.id)).length;
         const fresh = early && early.sessionId === current.id && early.runs === ran;
+        // Nothing said here yet: the note this segment began with is still the one to hand on.
         const summary =
-          ran === 0 ? null : fresh ? early.note : await handOverNote(c, space, current.id, {});
+          ran === 0
+            ? current.summary
+            : fresh
+              ? early.note
+              : await handOverNote(c, space, current.id, {});
         const result = await nextSegment(
           c,
           space,

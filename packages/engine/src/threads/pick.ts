@@ -171,8 +171,9 @@ export async function applyPick(
     if (ask) return ask;
 
     const fresh = early && early.sessionId === current.id && early.runs === ran;
+    // Nothing said in this segment yet: the note it began with (if any) is still the one to hand on.
     const noteNow = async () =>
-      ran === 0 ? null : fresh ? early.note : await handOverNote(c, space, current.id, {});
+      ran === 0 ? current.summary : fresh ? early.note : await handOverNote(c, space, current.id, {});
     const pin = model
       ? { ...model, pickedBy: "owner" as const, pickReason: "Picked by hand." }
       : undefined;

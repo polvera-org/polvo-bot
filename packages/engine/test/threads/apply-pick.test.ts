@@ -292,6 +292,24 @@ describe.skipIf(!reachable)("the composer's pick", () => {
     });
   });
 
+  it("a note not yet read goes on to the next segment: a switch, then a new start folder at once", async () => {
+    const api = await t.workspace();
+    const web = await t.workspace();
+    const agent = await t.agent({ name: "Twice", harness: claude.id, defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(claude, ref.threadId, "work", writes("a.md", "a\n"));
+    claude.script(fakeScripts.reply("NOTE: a.md is written."));
+    const one = await pick(ref.threadId, { harness: codex.id }, { decision: "commit" });
+    if (!one.ok) throw new Error(`refused: ${one.reason}`);
+    const two = await pick(ref.threadId, { folders: [{ workspaceId: web.id, baseBranch: null }] });
+    if (!two.ok) throw new Error(`refused: ${two.reason}`);
+    expect(await getSession(t.space, two.ref.sessionId)).toMatchObject({
+      workspaceId: web.id,
+      harness: codex.id,
+      summary: "NOTE: a.md is written.",
+    });
+  });
+
   it("a harness switch carries the folder pick and targets into the next segment", async () => {
     const api = await t.workspace();
     const web = await t.workspace();
