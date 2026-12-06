@@ -1,12 +1,10 @@
 import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
-import { BrainIcon } from "@phosphor-icons/react/dist/csr/Brain";
 import { CaretLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { EraserIcon } from "@phosphor-icons/react/dist/csr/Eraser";
 import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
-import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
@@ -45,7 +43,6 @@ import {
   useCommitSession,
   useDictationStatus,
   useEdges,
-  useHarnesses,
   useInvalidateSpace,
   useMarkThreadRead,
   useRefreshThread,
@@ -79,7 +76,7 @@ import { ChildrenStrip } from "./ChildrenStrip";
 import { DeleteChat } from "./DeleteChat";
 import { FolderSync } from "./FolderSync";
 import { ProposalStack } from "./ProposalStack";
-import { StatusLine, type LineFolder } from "./StatusLine";
+import { BranchState, StatusLine } from "./StatusLine";
 import { WorkRows } from "./WorkRows";
 import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
@@ -93,9 +90,7 @@ import { activityOf, isRunning, pendingApproval, type RunView } from "./run";
 import {
   ApprovalSheet,
   ChangesSheet,
-  ModelSheet,
   ResetDialog,
-  WorkspaceSheet,
   type ResetAnswer,
   type ResetMode,
 } from "./sheets";
@@ -104,7 +99,6 @@ import { barStatus, ParentLink, PhoneSubLine, ThreadStatus } from "./ThreadBar";
 import { useLiveRun } from "./useLiveRun";
 import { useThreadHistory } from "./useThreadHistory";
 import { useThreadScroll } from "./useThreadScroll";
-import { thinksWith } from "./words";
 
 import "./chat.css";
 
@@ -224,7 +218,6 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   const { tail, history, hasOlder, loadingOlder, olderFailed, loadOlder } =
     useThreadHistory(threadId);
   const agents = useAgents().data ?? [];
-  const harnesses = useHarnesses().data;
   const skills = useSkills().data;
   const edges = useEdges().data;
   const agentLook = useAgentLook();
@@ -328,8 +321,8 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
     );
   }, [pointedToChanges, setParams]);
   const [discarding, setDiscarding] = useState(false);
-  const [modelOpen, setModelOpen] = useState(false);
-  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  // The setup panel under the message box: "/model" opens it too.
+  const [setupOpen, setSetupOpen] = useState(false);
   const [prApproval, setPrApproval] = useState<Approval | null>(null);
   const [seed, setSeed] = useState<{ text: string; nonce: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -371,15 +364,6 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
     () => (leadThreadId ? { threadId: leadThreadId, title: leadTitle } : null),
     [leadThreadId, leadTitle],
   );
-  // The folders this agent may work in, by name: the status line's branch is the way to another.
-  const workspaces = useWorkspaces().data;
-  const folders = useMemo<LineFolder[]>(() => {
-    const ids = new Set([
-      ...(agent?.workspaceIds ?? []),
-      ...(agent?.defaultWorkspaceId ? [agent.defaultWorkspaceId] : []),
-    ]);
-    return (workspaces ?? []).filter((w) => ids.has(w.id)).map((w) => ({ id: w.id, name: w.name }));
-  }, [agent, workspaces]);
   const waitingApprovals = data?.approvals;
 
   // A thread is read when its end has been seen: it is open, the window is in front, and the
@@ -491,8 +475,6 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
       workspaceName,
       readOnly: thread?.agentDeleted === true,
       paused: pausedNow,
-      thinksWith: (h, m) => thinksWith(harnesses, h, m),
-      openModel: () => setModelOpen(true),
       say: (text) => void sendMessage(text).catch(() => undefined),
       mergedInto,
       approvalKind: (id) => waitingApprovals?.find((a) => a.id === id)?.kind,
@@ -504,7 +486,6 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
       asker,
       session,
       workspaceName,
-      harnesses,
       sendMessage,
       mergedInto,
       agents,
@@ -660,7 +641,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
         stop();
         return;
       case "model":
-        setModelOpen(true);
+        setSetupOpen(true);
         return;
     }
   };
@@ -856,17 +837,6 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
           </MenuItem>
         )}
         {archived ? null : <MenuSeparator />}
-        {archived ? null : (
-          <MenuItem icon={<Icon icon={BrainIcon} />} onSelect={() => setModelOpen(true)}>
-            Thinks with…
-          </MenuItem>
-        )}
-        {archived ? null : (
-          <MenuItem icon={<Icon icon={FolderIcon} />} onSelect={() => setWorkspaceOpen(true)}>
-            Works in…
-          </MenuItem>
-        )}
-        {archived ? null : <MenuSeparator />}
         <MenuItem icon={<Icon icon={UserIcon} />} onSelect={() => void navigate(profile)}>
           View profile
         </MenuItem>
@@ -1024,18 +994,20 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
               />
             </>
           )}
-          {/* The folder's working state, said once and quietly: the branch is the way to another
-              folder, the rest opens the Changes sheet. */}
+          {/* The setup and what the last message left, said once and quietly: the setup opens
+              its panel, the rest the Changes sheet. */}
           {routine ? null : (
             <StatusLine
               threadId={threadId}
+              segment={thread.segment}
               session={session}
-              workspaceName={workspaceName}
               rows={rows}
               mergedInto={mergedInto}
               onOpen={gone || archived ? null : openChanges}
-              folders={folders}
-              started={thread.segment.sessionId !== null}
+              agentName={look.name}
+              busy={running || compactingNow}
+              open={setupOpen}
+              onOpenChange={setSetupOpen}
             />
           )}
         </div>
@@ -1148,6 +1120,13 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
         // What stood above the message box: syncing a folder that is behind, then, quietly, the
         // chat's pull requests (a child's show on its lead) and its work as GitHub has it.
         sync={
+          <>
+          <BranchState
+            threadId={threadId}
+            session={session}
+            workspaceName={workspaceName}
+            mergedInto={mergedInto}
+          />
           <FolderSync
             sessionId={thread.segment.sessionId}
             busy={running || compactingNow}
@@ -1159,6 +1138,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
               void sendMessage(text).catch(() => undefined);
             }}
           />
+          </>
         }
         more={
           <>
@@ -1174,7 +1154,6 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
         onDiscarded={() => setChangesOpen(false)}
       />
       <ApprovalSheet approval={prApproval} onClose={() => setPrApproval(null)} />
-      <ModelSheet open={modelOpen} onClose={() => setModelOpen(false)} thread={thread} />
       {isMain ? null : (
         <RenameChat
           open={renaming}
@@ -1195,11 +1174,6 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
           }
         />
       )}
-      <WorkspaceSheet
-        open={workspaceOpen}
-        onClose={() => setWorkspaceOpen(false)}
-        thread={thread}
-      />
       {thread.canDelete === true ? (
         <DeleteChat
           open={deleting}

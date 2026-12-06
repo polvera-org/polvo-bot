@@ -12,6 +12,7 @@ import {
   setupLineOf,
   switchesOf,
   toggleFolder,
+  workspaceFromSegment,
   type SetupDraft,
 } from "../src/routes/chat/setup";
 
@@ -195,5 +196,37 @@ describe("what Apply sends and asks", () => {
     expect(continueWords({ program: "Codex · Auto", start: null })).toBe("on Codex · Auto");
     expect(continueWords({ program: null, start: "docs-site" })).toBe("in docs-site");
     expect(continueWords({ program: "Codex · Auto", start: "docs-site" })).toBe("on Codex · Auto, in docs-site");
+  });
+});
+
+describe("before the server says the chat's workspace", () => {
+  it("reads it from the thread's segment: its folder first, then the agent's other folders", () => {
+    const ws = workspaceFromSegment(
+      {
+        index: 0,
+        sessionId: null,
+        harness: "claude",
+        model: null,
+        pickedBy: null,
+        workspaceId: BOT,
+        workspaceName: "polvo-bot",
+        branch: "agent/x",
+        extraFolders: [{ workspaceId: DOCS, name: "docs-site" }],
+      },
+      [
+        { id: BOT, defaultBranch: "dev" },
+        { id: DOCS, defaultBranch: "main" },
+      ],
+    );
+    expect(ws.folders.map((f) => [f.name, f.primary, f.baseBranch, f.branch, f.behind])).toEqual([
+      ["polvo-bot", true, "dev", "agent/x", null],
+      ["docs-site", false, "main", null, null],
+    ]);
+    expect(setupLineOf(ws, HARNESSES)).toMatchObject({ model: "Claude Code · Auto", folders: "polvo-bot +1" });
+    const bare = workspaceFromSegment(
+      { index: 0, sessionId: null, harness: null, model: null, pickedBy: null, workspaceId: null, workspaceName: null, branch: null },
+      undefined,
+    );
+    expect(bare.folders).toEqual([]);
   });
 });

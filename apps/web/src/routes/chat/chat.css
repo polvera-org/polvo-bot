@@ -1204,9 +1204,9 @@
   font-family: var(--polvo-font-mono);
   font-variant-numeric: tabular-nums;
 }
-/* under the composer: the folder's branch, uncommitted files and pull request, in one quiet line.
-   Muted words at rest; only files nobody kept yet are printed in ink. No lime (it asks nothing)
-   and no flame (nothing failed). */
+/* under the composer: the setup (model, folders, how many are behind) and what the last message
+   left (uncommitted files, the pull request), in one quiet line. Muted words at rest; only files
+   nobody kept yet are printed in ink. No lime (it asks nothing) and no flame (nothing failed). */
 .status-line {
   display: flex;
   flex-wrap: wrap;
@@ -1222,7 +1222,7 @@
   color: var(--polvo-text-muted);
   text-align: left;
 }
-/* its two buttons (the branch, the state) are the kit's ghost Button, quiet as the words */
+/* its two buttons (the setup, the changes) are the kit's ghost Button, quiet as the words */
 .status-line > .polvo-button {
   --_fg: var(--polvo-text-muted);
   flex: 0 1 auto;
@@ -1243,15 +1243,14 @@
 .status-line .polvo-glyph {
   flex: none;
 }
-/* hover vs open: the open menu's button is a fill and ink, hover an overlay laid on top */
-.status-line__branch[aria-expanded="true"] {
+/* hover vs open: the open panel's button is a fill and ink, hover an overlay laid on top */
+.status-line__setup[aria-expanded="true"] {
   --_bg: var(--polvo-surface-2);
   --_fg: var(--polvo-text);
 }
 .status-line > .polvo-button:hover {
   background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
 }
-.status-line__head,
 .status-line__still,
 .status-line__pr {
   display: inline-flex;
@@ -1261,34 +1260,34 @@
   max-width: 100%;
   padding: var(--polvo-space-1) var(--polvo-space-2);
 }
-/* a long branch name gives way first: one line, cut with an ellipsis, never a sideways scroll */
+/* a long model or folder name gives way first: one line, cut with an ellipsis, never a sideways
+   scroll */
 .status-line__name {
   min-width: 0;
+  max-width: 22ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.status-line__name--branch {
-  font-family: var(--polvo-font-mono);
-}
 .status-line__parts {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0 var(--polvo-space-2);
   min-width: 0;
 }
 .status-line__part {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .status-line__part + .status-line__part::before {
   content: "·";
-  margin-right: var(--polvo-space-2);
+  margin-right: var(--polvo-space-1);
   color: var(--polvo-text-subtle);
   font-weight: var(--polvo-weight-regular);
-}
-.status-line__part--target {
-  font-family: var(--polvo-font-mono);
 }
 .status-line__part.is-waiting {
   color: var(--polvo-text);
@@ -1305,6 +1304,32 @@
 .status-line__pr {
   font-weight: var(--polvo-weight-regular);
   overflow-wrap: anywhere;
+}
+/* a phone: the same parts on one line. The folders part gives way (ellipsis); the rest keeps its
+   words whole. */
+@media (max-width: 767px) {
+  .status-line {
+    flex-wrap: nowrap;
+    padding: 0;
+  }
+  .status-line > .polvo-button {
+    padding: var(--polvo-space-1) 6px;
+  }
+  .status-line__parts {
+    flex-wrap: nowrap;
+  }
+  .status-line__part {
+    flex: none;
+    white-space: nowrap;
+  }
+  .status-line__part--folders {
+    flex: 0 1 auto;
+  }
+  .status-line > .status-line__open,
+  .status-line > .status-line__pr {
+    flex: none;
+    white-space: nowrap;
+  }
 }
 /* the kit's picker is opened from the "+" menu; its own button is not shown */
 .composer__file {
@@ -1664,4 +1689,265 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+}
+
+/* the setup panel: above the line in the kit's popover on a wide screen, the kit's sheet from the
+   bottom on a phone. Two sections (Thinks with, Works in) and a footer that stays in view. */
+.setup-panel.polvo-popover {
+  display: flex;
+  flex-direction: column;
+  width: 440px;
+  padding: 0;
+  overflow: hidden;
+}
+.setup-panel__body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--polvo-space-2) var(--polvo-space-2) var(--polvo-space-1);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+/* the calm step: the choices above stay in view but cannot be touched */
+.setup-panel__body[inert] {
+  opacity: 0.45;
+}
+.setup-panel__section {
+  padding: var(--polvo-space-2) var(--polvo-space-2) var(--polvo-space-3);
+}
+.setup-panel__section + .setup-panel__section {
+  border-top: 1px solid var(--polvo-border);
+}
+.setup-panel__heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--polvo-space-3);
+  margin: 0 0 var(--polvo-space-2);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+.setup-panel__count {
+  font-family: var(--polvo-font-sans);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.setup-panel__programs {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.setup-panel__models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.setup-panel__empty,
+.setup-base__note {
+  margin: var(--polvo-space-2) 0 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.setup-panel__add {
+  display: inline-block;
+  margin-top: var(--polvo-space-1);
+  padding: 6px 0;
+  font-size: var(--polvo-text-sm);
+}
+.setup-panel__folders {
+  margin: 0 calc(-1 * var(--polvo-space-2));
+  padding: 0;
+  list-style: none;
+}
+.setup-folder {
+  padding: 0 var(--polvo-space-2);
+  border-radius: var(--polvo-radius-md);
+}
+.setup-folder__head {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-height: 44px;
+}
+.setup-folder__pick {
+  flex: 1;
+  min-width: 0;
+}
+/* checked folders stand in bold, the rest muted */
+.setup-folder__pick .polvo-checkbox__label {
+  min-width: 0;
+  font-size: var(--polvo-text-md);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-text);
+}
+.setup-folder[data-on="false"] .setup-folder__pick .polvo-checkbox__label {
+  font-weight: var(--polvo-weight-regular);
+  color: var(--polvo-text-muted);
+}
+.setup-folder__name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setup-folder__aside {
+  margin-left: auto;
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  color: var(--polvo-text-muted);
+}
+.setup-folder__here {
+  flex: none;
+  padding: 0 10px;
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-text);
+  white-space: nowrap;
+}
+.setup-folder__mark.polvo-button {
+  --_fg: var(--polvo-text-muted);
+  flex: none;
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+}
+.setup-folder__git {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-height: var(--polvo-control-h-sm);
+  margin: -4px 0 0 30px;
+  padding-bottom: var(--polvo-space-2);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+}
+.setup-folder__branch {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  font-family: var(--polvo-font-mono);
+  white-space: nowrap;
+}
+.setup-folder__branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.setup-folder__target.polvo-button {
+  flex: none;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 6px 0 10px;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+}
+/* open: a fill, and hover an overlay on top, so a hovered open pill still reads open */
+.setup-folder__target[aria-expanded="true"] {
+  --_bg: var(--polvo-surface-2);
+  --_bg-hover: var(--polvo-surface-2);
+  --_fg: var(--polvo-text);
+  --_border: var(--polvo-text);
+}
+.setup-folder__target[aria-expanded="true"]:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.setup-folder__state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  margin-left: auto;
+  white-space: nowrap;
+}
+.setup-base {
+  display: flex;
+  flex-direction: column;
+  max-height: 200px;
+  margin: 0 0 var(--polvo-space-2) 30px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: var(--polvo-radius-md);
+}
+.setup-base__item.polvo-button {
+  justify-content: flex-start;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+}
+/* the base in use is a sky tint, as the kit's menus mark theirs. Its hover restates the tint and
+   lays the overlay on top, so a hovered pick still reads picked. */
+.setup-base__item[aria-checked="true"] {
+  --_bg: var(--polvo-sky-tint);
+  --_bg-hover: var(--polvo-sky-tint);
+  --_fg: var(--polvo-text);
+}
+.setup-base__item[aria-checked="true"]:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.setup-base__aside {
+  margin-left: auto;
+  padding-left: var(--polvo-space-4);
+  font-family: var(--polvo-font-sans);
+  color: var(--polvo-text-muted);
+}
+.setup-panel__foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--polvo-space-2) var(--polvo-space-3);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-top: 1px solid var(--polvo-border);
+}
+.setup-panel--sheet .setup-panel__foot {
+  width: 100%;
+  padding: 0;
+  border-top: 0;
+}
+.setup-panel__note {
+  flex: 1 1 180px;
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  line-height: 1.4;
+  color: var(--polvo-text-muted);
+}
+.setup-panel__note b {
+  display: block;
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-text);
+}
+@media (max-width: 767px) {
+  .setup-panel__programs {
+    display: flex;
+  }
+  .setup-panel__programs .polvo-segmented__option {
+    flex: 1;
+    justify-content: center;
+  }
+  .setup-panel__model.polvo-button {
+    min-height: 40px;
+  }
+  .setup-panel__foot .polvo-button {
+    flex: 1;
+    min-height: 44px;
+  }
+  .setup-panel__note {
+    flex-basis: 100%;
+  }
+}
+/* the Changes sheet's line about the branch, now that the line under the box names none */
+.branch-state__branch {
+  font-family: var(--polvo-font-mono);
+  color: var(--polvo-text);
 }

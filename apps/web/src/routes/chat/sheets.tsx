@@ -1,39 +1,30 @@
 import type { DiffFile, ThreadSettingsInput } from "@polvo/shared";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
-import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import {
   Banner,
   Button,
   Dialog,
   Icon,
-  ListGroup,
-  ListRow,
   Sheet,
   SkeletonList,
   useToast,
 } from "@polvo/ui";
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router";
 
 import {
   ApiError,
   errorMessage,
   unsavedWorkOf,
-  useHarnesses,
   useProposalDiff,
   useSessionActionPending,
   useSessionDiff,
   useUpdateThreadSettings,
   useWorkDiff,
-  useWorkspaces,
   type Approval,
   type Proposal,
   type Session,
   type SessionWork,
-  type Thread,
   type UnsavedWorkDetails,
   type WorkDecision,
 } from "../../api";
@@ -475,7 +466,7 @@ export function ApprovalSheet({
   );
 }
 
-/* ---- what the conversation thinks with ---- */
+/* ---- a change of setup ---- */
 
 /**
  * Applies a settings change. A change that ends the conversation while changes are waiting comes
@@ -523,144 +514,6 @@ export function useSettings(threadId: string, onDone: () => void) {
     />
   );
   return { apply, busy: update.isPending, question };
-}
-
-/**
- * "Thinks with…": the program and model behind this conversation. Tucked away on purpose: the
- * agent (or the router) picks well on its own, and nobody has to know these names to chat.
- */
-export function ModelSheet({
-  open,
-  onClose,
-  thread,
-}: {
-  open: boolean;
-  onClose: () => void;
-  thread: Thread;
-}) {
-  const harnesses = useHarnesses();
-  const { apply, busy, question } = useSettings(thread.id, onClose);
-  const { harness, model } = thread.segment;
-  return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      size="sm"
-      title="Thinks with"
-      description={`The program and model ${thread.title} uses in this conversation. Left alone, it picks for each task.`}
-    >
-      {harnesses.isPending ? (
-        <SkeletonList label="Loading" rows={3} />
-      ) : (harnesses.data ?? []).length === 0 ? (
-        <p className="sheet-note">
-          No program is switched on in this space.{" "}
-          <Link to="/settings/ai" onClick={onClose}>
-            Connect one in Settings, AI connection
-          </Link>
-          .
-        </p>
-      ) : (
-        (harnesses.data ?? []).map((h) => (
-          <ListGroup
-            key={h.id}
-            title={h.name}
-            headingLevel={3}
-            sticky={false}
-            aside={harness !== null && harness !== h.id ? "Starts a new conversation" : undefined}
-          >
-            {h.models.map((m) => {
-              const current = harness === h.id && model === m.id;
-              return (
-                <ListRow
-                  key={m.id}
-                  title={m.name}
-                  selected={current}
-                  trailing={current ? <Icon icon={CheckIcon} label="In use" /> : undefined}
-                  actionLabel={`${m.name}${current ? ", in use" : ""}`}
-                  onClick={
-                    busy || current
-                      ? undefined
-                      : () =>
-                          apply(
-                            { harness: h.id, model: m.id },
-                            harness !== null && harness !== h.id
-                              ? `New conversation with ${m.name}`
-                              : `Now thinking with ${m.name}`,
-                          )
-                  }
-                />
-              );
-            })}
-          </ListGroup>
-        ))
-      )}
-      <p className="sheet-note">
-        Another model of the same program applies from your next message. Another program starts a
-        new conversation, because it cannot read what the first one remembers.
-      </p>
-      {question}
-    </Sheet>
-  );
-}
-
-/** "Works in…": the folder or code project this conversation may work in. */
-export function WorkspaceSheet({
-  open,
-  onClose,
-  thread,
-}: {
-  open: boolean;
-  onClose: () => void;
-  thread: Thread;
-}) {
-  const workspaces = useWorkspaces();
-  const { apply, busy, question } = useSettings(thread.id, onClose);
-  const current = thread.segment.workspaceId;
-  const started = thread.segment.sessionId !== null;
-  const pick = (id: string | null, name: string) =>
-    apply({ workspaceId: id }, id ? `Now working in ${name}` : "Now just chatting, in no folder");
-  return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      size="sm"
-      title="Works in"
-      description={`The folder or code project ${thread.title} may read and change in this conversation.`}
-    >
-      {workspaces.isPending ? (
-        <SkeletonList label="Loading" rows={3} />
-      ) : (
-        <ListGroup aria-label="Folders" sticky={false}>
-          {(workspaces.data ?? []).map((w) => (
-            <ListRow
-              key={w.id}
-              leading={<Icon icon={FolderIcon} />}
-              title={w.name}
-              selected={current === w.id}
-              trailing={current === w.id ? <Icon icon={CheckIcon} label="In use" /> : undefined}
-              actionLabel={`${w.name}${current === w.id ? ", in use" : ""}`}
-              onClick={busy || current === w.id ? undefined : () => pick(w.id, w.name)}
-            />
-          ))}
-          <ListRow
-            leading={<Icon icon={ChatCircleIcon} />}
-            title="No folder"
-            subtitle="Just chat. Nothing to keep or discard."
-            selected={current === null}
-            trailing={current === null ? <Icon icon={CheckIcon} label="In use" /> : undefined}
-            actionLabel={`No folder${current === null ? ", in use" : ""}`}
-            onClick={busy || current === null ? undefined : () => pick(null, "")}
-          />
-        </ListGroup>
-      )}
-      <p className="sheet-note">
-        {started
-          ? "Changing the folder starts a new conversation. Earlier messages stay above a line."
-          : "Add folders under Settings › Folders."}
-      </p>
-      {question}
-    </Sheet>
-  );
 }
 
 /* ---- unsaved work: asked before a conversation ends ---- */
@@ -742,8 +595,8 @@ function UnsavedNote({ unsaved }: { unsaved: UnsavedWorkDetails }) {
 }
 
 /**
- * Changing what the conversation thinks with or where it works ends the conversation; with
- * unsaved changes the server asks first (409), and this is the question.
+ * A change of setup that hands the conversation over, or moves a folder's branch to another base,
+ * meets changes nobody kept or discarded: the server asks first (409), and this is the question.
  */
 export function UnsavedWorkDialog({
   unsaved,
@@ -762,7 +615,7 @@ export function UnsavedWorkDialog({
       onClose={onClose}
       size="sm"
       title="First, the changes"
-      description="This starts a new conversation, and the changes from this one are not kept yet."
+      description="The changes from this conversation are not kept yet. Decide what happens to them, then the change applies."
       footer={
         unsaved ? (
           <UnsavedButtons

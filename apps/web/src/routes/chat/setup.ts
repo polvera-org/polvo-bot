@@ -1,4 +1,12 @@
-import type { HarnessDto, ThreadSettingsInput, ThreadWorkspaceDto, WorkspaceFolderPick } from "@polvo/shared";
+import {
+  MAX_PICKED_FOLDERS,
+  type HarnessDto,
+  type ThreadSegment,
+  type ThreadSettingsInput,
+  type ThreadWorkspaceDto,
+  type WorkspaceDto,
+  type WorkspaceFolderPick,
+} from "@polvo/shared";
 
 /**
  * The composer's setup: what the next message thinks with and where it works. The line under the
@@ -183,4 +191,42 @@ export function continueWords(to: { program: string | null; start: string | null
   return [to.program ? `on ${to.program}` : null, to.start ? `in ${to.start}` : null]
     .filter(Boolean)
     .join(", ");
+}
+
+/**
+ * The chat's workspace as the thread's segment says it, for a server that does not answer
+ * `GET /threads/:id/workspace` (or until it has): its folder first, then the agent's others, each
+ * going to its default base, with nothing measured.
+ */
+export function workspaceFromSegment(
+  seg: ThreadSegment,
+  workspaces: readonly Pick<WorkspaceDto, "id" | "defaultBranch">[] | undefined,
+): ThreadWorkspaceDto {
+  const base = (id: string) => workspaces?.find((w) => w.id === id)?.defaultBranch ?? null;
+  const folder = (id: string, name: string, primary: boolean): ThreadWorkspaceDto["folders"][number] => ({
+    workspaceId: id,
+    name,
+    kind: "git",
+    primary,
+    baseBranch: base(id),
+    defaultBaseBranch: base(id),
+    branch: primary ? seg.branch : null,
+    remoteBranch: null,
+    behind: null,
+    ahead: null,
+    changes: "none",
+    status: "ready",
+  });
+  return {
+    harness: seg.harness,
+    model: seg.model,
+    folders: seg.workspaceId
+      ? [
+          folder(seg.workspaceId, seg.workspaceName ?? "", true),
+          ...(seg.extraFolders ?? []).map((f) => folder(f.workspaceId, f.name, false)),
+        ]
+      : [],
+    agentDefaults: [],
+    maxFolders: MAX_PICKED_FOLDERS,
+  };
 }

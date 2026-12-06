@@ -75,8 +75,6 @@ const env: ChatEnv = {
   session: null,
   workspaceName: null,
   readOnly: false,
-  thinksWith: (h, m) => `${h} ${m}`,
-  openModel: null,
   say: null,
 };
 
