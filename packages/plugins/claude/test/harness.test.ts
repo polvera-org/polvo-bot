@@ -11,6 +11,8 @@ import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo
 
 import {
   CLAUDE_ADAPTER_ENV,
+  CLAUDE_CAPABILITIES,
+  CLAUDE_MCP_IDLE_TIMEOUT_MS,
   createClaudeHarness,
   deepCheck,
   parseLoggedIn,
@@ -72,7 +74,20 @@ describe("what a run gets", () => {
       ...r.env,
       CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test",
     });
-    expect(echo.env.MCP_TOOL_TIMEOUT).toBe("660000");
+    expect(echo.env.MCP_TOOL_TIMEOUT).toBe("300000");
+    expect(echo.env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT).toBe("300000");
+  });
+
+  // Issue 244: the CLI aborts an HTTP MCP call that sends no response and no progress for its idle
+  // timeout (5 minutes by default), whatever MCP_TOOL_TIMEOUT says. A hold past it lost the
+  // pending handle of a long `delegate`, so the hold ends a minute before either limit.
+  it("answers a held call with a handle a minute before the CLI would give up on it", () => {
+    expect(CLAUDE_MCP_IDLE_TIMEOUT_MS).toBe(300_000);
+    expect(CLAUDE_CAPABILITIES.toolCallHoldMs).toBe(240_000);
+    expect(CLAUDE_ADAPTER_ENV.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT).toBe(
+      String(CLAUDE_MCP_IDLE_TIMEOUT_MS),
+    );
+    expect(Number(CLAUDE_ADAPTER_ENV.MCP_TOOL_TIMEOUT)).toBe(CLAUDE_MCP_IDLE_TIMEOUT_MS);
   });
 
   it("the run's context opens stdin in a nonce frame; the system prompt file is the instructions alone", async () => {

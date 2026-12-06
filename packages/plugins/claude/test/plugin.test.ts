@@ -115,6 +115,7 @@ describe("claude plugin", () => {
           "USER",
           "LOGNAME",
           "MCP_TOOL_TIMEOUT",
+          "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "DISABLE_AUTOUPDATER",
           "DISABLE_UPDATES",
