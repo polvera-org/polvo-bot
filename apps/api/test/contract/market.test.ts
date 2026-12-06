@@ -6,6 +6,7 @@
 import { schemaNameForSpace } from "@polvo/db";
 import { updateRows } from "@polvo/db/testing";
 import {
+  MAIN_AGENT_REF,
   agentSchema,
   marketEntryDetail,
   marketEntrySchema,
@@ -202,6 +203,7 @@ describe.skipIf(!reachable)("market contract: the main agent", () => {
   let web: MarketClient;
   let agents: AgentsClient;
   const space = () => ({ id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) });
+  const list = async () => z.array(marketEntrySchema).parse(await web.listMarket());
   const allAgents = async () => z.array(agentSchema).parse(await agents.listAgents());
 
   beforeAll(async () => {
@@ -213,35 +215,71 @@ describe.skipIf(!reachable)("market contract: the main agent", () => {
     await m?.stop();
   });
 
-  it("a routine's main agent beside the owner's own of that name: added as \"Ori 2\", the owner's untouched", async () => {
+  const promptAgentOf = async (automationId: string) =>
+    (await m.c.get<{ nodes: { type: string; config: Record<string, unknown> }[] }>(`/api/automations/${automationId}`)).json.nodes.find(
+      (n) => n.type === "core.prompt_agent",
+    )!.config.agentId;
+  const mainAgentId = async () => (await m.c.get<{ mainAgentId: string | null }>("/api/space/settings")).json.mainAgentId;
+
+  it("a routine in a space with no main agent installs the lead once, beside the owner's own Ori, and makes it the main agent", async () => {
+    // The owner's own "Ori" cannot lead: the space has no main agent.
     const mine = agentSchema.parse(await agents.createAgent({ name: "Ori", job: "My own main agent" }));
-    const r = marketInstallResult.parse(await web.installMarketEntry("core/morning-summary"));
+    expect(await mainAgentId()).toBeNull();
+    const r = marketInstallResult.parse(await web.installMarketEntry("core/hourly-work-loop"));
     const lead = r.added.find((a) => a.kind === "agent" && a.entryId === "core/lead")!;
-    // The install result names it as added.
+    // The install result names it as added, under a free name.
     expect(lead).toMatchObject({ name: "Ori 2", alreadyHad: false });
     expect(lead.id).not.toBe(mine.id);
+    expect(await mainAgentId()).toBe(lead.id);
     const names = (await allAgents()).map((a) => a.name.toLowerCase());
     expect(names.filter((n) => n === "ori")).toHaveLength(1);
     expect(agentSchema.parse(await agents.getAgent(mine.id))).toMatchObject({ name: "Ori", canLead: false, isBundled: false });
-    // The new one reads as unedited, leads, and is who the routine asks.
-    expect(agentSchema.parse(await agents.getAgent(lead.id))).toMatchObject({ editedSinceInstall: false, canLead: true });
+    // The new one reads as unedited, leads, and has the routine's skill.
+    const made = agentSchema.parse(await agents.getAgent(lead.id));
+    expect(made).toMatchObject({ editedSinceInstall: false, canLead: true });
+    const workLoop = (await m.c.get<{ items: { id: string; name: string }[] }>("/api/skills")).json.items.find((s) => s.name === "work-loop")!;
+    expect(made.skills).toContain(workLoop.id);
+    // The routine holds the reference, not the lead's id.
     const auto = r.added.find((a) => a.kind === "automation")!;
-    const graph = (await m.c.get<{ nodes: { type: string; config: Record<string, unknown> }[] }>(`/api/automations/${auto.id}`)).json;
-    expect(graph.nodes.find((n) => n.type === "core.prompt_agent")!.config.agentId).toBe(lead.id);
-    await web.undoMarketInstall("core/morning-summary", r.added.map((a) => a.id));
+    expect(await promptAgentOf(auto.id)).toBe(MAIN_AGENT_REF);
+
+    // A second routine installs no further agent: the lead is the main agent now.
+    const second = marketInstallResult.parse(await web.installMarketEntry("core/morning-summary"));
+    expect(second.added.some((a) => a.kind === "agent")).toBe(false);
+    expect((await allAgents()).filter((a) => /^ori 2$/i.test(a.name))).toHaveLength(1);
+    expect(await promptAgentOf(second.added.find((a) => a.kind === "automation")!.id)).toBe(MAIN_AGENT_REF);
+
+    // Undo takes back what each add created, the lead too.
+    await web.undoMarketInstall("core/morning-summary", second.added.map((a) => a.id));
+    await web.undoMarketInstall("core/hourly-work-loop", r.added.map((a) => a.id));
+    expect((await refusal(agents.getAgent(lead.id))).status).toBe(404);
     await agents.deleteAgent(mine.id);
   });
 
-  it("a routine in a space whose main agent was made by hand asks that agent, and adds no Ori", async () => {
+  it("routines in a space whose main agent was made by hand ask it by reference, add no agent and give it their skills", async () => {
     const chief = agentSchema.parse(await agents.createAgent({ name: "Chief", job: "Runs the team" }));
     await agents.makeMainAgent(chief.id);
-    const r = marketInstallResult.parse(await web.installMarketEntry("core/morning-summary"));
-    expect(r.added.some((a) => a.kind === "agent")).toBe(false);
+    const before = (await allAgents()).length;
+    const loop = marketInstallResult.parse(await web.installMarketEntry("core/hourly-work-loop"));
+    const brief = marketInstallResult.parse(await web.installMarketEntry("core/morning-brief"));
+    for (const r of [loop, brief]) {
+      expect(r.added.some((a) => a.kind === "agent")).toBe(false);
+      expect(await promptAgentOf(r.added.find((a) => a.kind === "automation")!.id)).toBe(MAIN_AGENT_REF);
+    }
+    expect((await allAgents()).length).toBe(before);
     expect((await allAgents()).filter((a) => /^ori\b/i.test(a.name))).toEqual([]);
-    const auto = r.added.find((a) => a.kind === "automation")!;
-    const graph = (await m.c.get<{ nodes: { type: string; config: Record<string, unknown> }[] }>(`/api/automations/${auto.id}`)).json;
-    expect(graph.nodes.find((n) => n.type === "core.prompt_agent")!.config.agentId).toBe(chief.id);
-    await web.undoMarketInstall("core/morning-summary", r.added.map((a) => a.id));
+    const skills = (await m.c.get<{ items: { id: string; name: string }[] }>("/api/skills")).json.items;
+    const workLoop = skills.find((s) => s.name === "work-loop")!;
+    expect(agentSchema.parse(await agents.getAgent(chief.id)).skills).toContain(workLoop.id);
+
+    // A fresh copy is not edited and has no update; one at the older version shows the update.
+    const entry = async () => (await list()).find((x) => x.id === "core/hourly-work-loop")!;
+    expect(await entry()).toMatchObject({ installed: true, edited: false, updateAvailable: false });
+    await updateRows(space(), "automations", { id: loop.id }, { source_version: "4" });
+    expect(await entry()).toMatchObject({ updateAvailable: true });
+
+    await web.undoMarketInstall("core/morning-brief", brief.added.map((a) => a.id));
+    await web.undoMarketInstall("core/hourly-work-loop", loop.added.map((a) => a.id));
     await agents.deleteAgent(chief.id);
   });
 

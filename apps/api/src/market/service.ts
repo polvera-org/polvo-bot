@@ -7,6 +7,7 @@
 // the composition's plugin installer for the agents and skills.
 import { randomUUID } from "node:crypto";
 
+import { asksMainAgent } from "@polvo/automations";
 import { sourceHash } from "@polvo/bundles";
 import type { Listing } from "@polvo/bundles";
 import { inAgentsTx } from "@polvo/db";
@@ -67,10 +68,12 @@ export interface Market {
    * agents it adds for a plugin (`req.pluginId` a plugin's, or `forPlugin`: GitHub's Ayan and
    * Vero) get a line from the main agent, when the delegation rule allows one. `core/lead` is
    * the space's main agent (`getMainAgent`); it is installed only when the space has none.
+   * `mainAgent` (a routine that asks the main agent by reference): a space with no main agent gets
+   * the catalog lead, made the main agent as setup does; the main agent gets `skills`.
    */
   bundleDeps(
     space: SpaceRef,
-    req: { pluginId: string; key: string; agents: string[]; skills: string[] },
+    req: { pluginId: string; key: string; agents: string[]; skills: string[]; mainAgent?: boolean },
     o?: { forPlugin?: boolean },
   ): Promise<{ agents: Record<string, string> }>;
   /**
@@ -122,6 +125,45 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
   }
 
   const c: MarketCtx = { deps, sourcesOf, find };
+
+  /**
+   * The catalog lead's key when `key` is a core routine that asks the main agent by reference: its
+   * add installs the lead in a space with no main agent (`bundleDeps`), so the add reports it and
+   * its undo may take it back. Null otherwise.
+   */
+  function mainAgentKeyOf(src: Source, key: string): string | null {
+    if (src.plugin !== MARKET_PLUGIN || !catalog.lead) return null;
+    const automation = src.automations.get(key);
+    return automation && asksMainAgent(automation.graph) ? catalog.lead.agent : null;
+  }
+
+  /**
+   * Makes the agent the space's main agent: stores it, turns Can lead on and attaches the catalog
+   * lead's skills it lacks (installing them when missing). The one rule for `makeMain` and for the
+   * lead a routine installs.
+   */
+  async function makeMainIn(tx: AgentOps, a: Agent): Promise<void> {
+    if (a.deletedAt) throw conflict("That agent was deleted, so it cannot be the main agent.");
+    if (!a.directChat)
+      throw conflict("Turn on direct chat for this agent first: the main agent is one you chat with.");
+    await tx.setMainAgent(a.id);
+    if (!a.canLead) await tx.updateAgent(a.id, { canLead: true });
+    const lead = catalog.lead ? core.agents.get(catalog.lead.agent) : undefined;
+    await addSkills(tx, a.id, lead?.skills ?? []);
+  }
+
+  /** Attaches the core skills `keys` the agent lacks (installing them when missing), then rehashes it. */
+  async function addSkills(tx: AgentOps, agentId: string, keys: string[]): Promise<void> {
+    const have = (await tx.listAgentSkills(agentId)).map((s) => s.id);
+    const skills = [...have];
+    for (const k of keys) {
+      if (!core.skills.has(k)) continue;
+      const { skill } = await installSkill(tx, core, k);
+      if (!skills.includes(skill.id)) skills.push(skill.id);
+    }
+    if (skills.length !== have.length) await tx.setAgentSkills(agentId, skills);
+    await rehashAgent(tx, agentId);
+  }
 
   /**
    * The space's main agent when `key` is the catalog lead (`core/lead`) needed by something else
@@ -185,6 +227,9 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       };
       push(l.kind, key);
       for (const k of set.agents) if (k !== key) push("agent", k);
+      // The lead a routine that asks the main agent installed, in a space that had none.
+      const lead = mainAgentKeyOf(src, key);
+      if (lead && !set.agents.includes(lead) && !recordOf(before, "agent", lead)) push("agent", lead);
       for (const k of set.skills) if (k !== key) push("skill", k);
       for (const k of set.automations) if (k !== key) push("automation", k);
       const self = recordOf(after, l.kind, key);
@@ -196,6 +241,9 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       const { src } = find(space, key);
       const have = await installed(c, space);
       const allowed = installSetIds(src, have, key);
+      const lead = mainAgentKeyOf(src, key);
+      const leadRow = lead ? have.agents.get(lead) : undefined;
+      if (leadRow) allowed.set(leadRow.id, "agent");
       // Automations first (they point at agents), then agents, then skills.
       const order = { automation: 0, agent: 1, skill: 2 } as const;
       const picked = ids
@@ -361,6 +409,16 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         }
         if (created.length && (req.pluginId !== MARKET_PLUGIN || o.forPlugin))
           await drawLeadLines(tx, created);
+        if (req.mainAgent) {
+          // The routine asks the main agent when it runs: nothing to swap, but the space needs
+          // one, and it needs the routine's skills.
+          let main = await tx.getMainAgent();
+          if (!main && catalog.lead && core.agents.has(catalog.lead.agent)) {
+            main = (await installAgent(tx, core, catalog.lead.agent)).agent;
+            await makeMainIn(tx, main);
+          }
+          if (main) await addSkills(tx, main.id, req.skills);
+        }
       });
       return { agents: result };
     },
@@ -369,21 +427,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       await inAgentsTx(space, async (tx) => {
         const a = await tx.getAgent(agentId);
         if (!a) throw notFound("That agent");
-        if (a.deletedAt) throw conflict("That agent was deleted, so it cannot be the main agent.");
-        if (!a.directChat)
-          throw conflict("Turn on direct chat for this agent first: the main agent is one you chat with.");
-        await tx.setMainAgent(a.id);
-        if (!a.canLead) await tx.updateAgent(a.id, { canLead: true });
-        const lead = catalog.lead ? core.agents.get(catalog.lead.agent) : undefined;
-        const have = (await tx.listAgentSkills(a.id)).map((s) => s.id);
-        const skills = [...have];
-        for (const k of lead?.skills ?? []) {
-          if (!core.skills.has(k)) continue;
-          const { skill } = await installSkill(tx, core, k);
-          if (!skills.includes(skill.id)) skills.push(skill.id);
-        }
-        if (skills.length !== have.length) await tx.setAgentSkills(a.id, skills);
-        await rehashAgent(tx, a.id);
+        await makeMainIn(tx, a);
       });
     },
 
