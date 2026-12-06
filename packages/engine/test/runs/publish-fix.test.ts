@@ -262,6 +262,27 @@ describe.skipIf(!reachable)("publishFix", () => {
   const remoteHas = (ref: string) =>
     spawnSync("git", ["--git-dir", remote, "rev-parse", "--verify", "-q", ref]).status === 0;
 
+  it("fixPatch is the fix commit's own patch against the pinned head", async () => {
+    const svc = t.kernel.services.get(ManagedWorkspaces);
+    const session = await fixSession("agent/fix-1-patch");
+    // Not this plugin's workspace: refused, as commitFix is.
+    await expect(
+      svc.fixPatch(t.space, { pluginId: "other", sessionId: session.id }),
+    ).rejects.toMatchObject({ code: "refused", detail: { reason: "not_managed" } });
+    writeFileSync(path.join(session.checkoutPath!, "package.json"), '{"name":"y","scripts":{"test":"echo ok"}}\n');
+    writeFileSync(path.join(session.checkoutPath!, "fixed.txt"), "fixed\n");
+    await svc.commitFix(t.space, { pluginId: "github", sessionId: session.id, message: "[auto-fix] findings in #1" });
+
+    const out = await svc.fixPatch(t.space, { pluginId: "github", sessionId: session.id });
+    expect(out.truncated).toBe(false);
+    expect(out.patch).toContain('-{"name":"x","scripts":{"test":"echo ok"}}');
+    expect(out.patch).toContain('+{"name":"y","scripts":{"test":"echo ok"}}');
+    expect(out.patch).toContain("+fixed");
+    // Against the pinned head, not the default branch: the pull request's own file is not new.
+    expect(out.patch).not.toContain("+++ b/package.json\n@@ -0,0");
+    expect(out.patch.match(/^diff --git /gm)).toHaveLength(2);
+  });
+
   it("land: refuses a person's branch, the default branch, a moved head, CI files and two commits", async () => {
     const svc = t.kernel.services.get(ManagedWorkspaces);
     git(remote, "update-ref", "refs/heads/polvo/refused-work", prSha);

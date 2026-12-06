@@ -443,6 +443,16 @@ export interface ManagedWorkspaceService {
     },
   ): Promise<{ sha: string | null; files: number }>;
   /**
+   * What the session's agent/* branch changes against the commit its checkout was pinned to, as
+   * one patch with no context lines and moves shown as renames (`git diff -U0 -M`): the plugin's
+   * guard on a fix commit reads it before anything is delivered. Cut at the host's diff cap;
+   * `truncated` then says the patch is incomplete. The workspace must be managed by `pluginId`.
+   */
+  fixPatch(
+    space: SpaceRef,
+    q: { pluginId: string; sessionId: string },
+  ): Promise<{ patch: string; truncated: boolean }>;
+  /**
    * Removes the pinned edit checkout of the session, its pin ref and its local agent/* branch:
    * after `publishFix`, or to throw a fix away. Idempotent. The workspace must be managed by
    * `pluginId`.
