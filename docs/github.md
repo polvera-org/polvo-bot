@@ -305,6 +305,16 @@ remote, no other branch, no credential). `POLVO_CHECK_BASE` holds that point's c
 `pnpm check:changed` uses it. A check that fails exactly the same way before and after a try at
 the fix is not given to Ayan again; the fix's entry says it may not be able to run there.
 
+**What a fix may not do.** A fix may not delete, skip or loosen a test or an assertion, or remove
+a permission, owner, role or login check, even one the pull request itself added. Before the
+checks run, Polvo reads the fix commit's own diff. When it deletes a test file, removes or skips a
+test, removes assertions, or removes a call such as `requireSpaceOwner(...)` (a call moved to
+another file does not count), the fix gets another try that is told what it removed. When the
+last try still removes one, or the diff is too large to read whole, nothing is pushed, landed or
+opened, in any mode: the fix's entry says `fix_refused` with the files and what was removed, and
+one comment on the pull request names the files and counts only. This reading is a heuristic: it
+reads lines, not code, so it can miss a check written in an unusual way.
+
 **On your own computer (development mode),** checks cannot run safely: there is no separate user,
 so a repository's code would run as you. So Polvo does not run them, and opens the fix pull
 request as a **draft** that says: "Checks were not run: this install runs in development mode,

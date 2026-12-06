@@ -66,6 +66,14 @@ Folders, not a setting here
   without checks in development mode; never for forks), `github.sync` (updates a branch that is
   behind its base, or resolves merge conflicts in a checked merge commit; ports `synced`,
   `not_synced`), `github.comment`, `github.label`, `github.list_prs`.
+- **The fix guard** (#256): right after `commitFix`, `guardFix` (`src/fix-patch.ts`) reads the
+  fix commit's own patch through `ManagedWorkspaces.fixPatch` (`git diff -U0 -M` against the
+  pinned head, capped) and `fixGuard` (`src/fix-guard.ts`, pure, line-based) lists a deleted test
+  file, a removed test declaration, an added skip, fewer assertions, or a removed permission
+  identifier (`PERMISSION_PATTERNS`; a move within the patch passes). Before the checks: another
+  try with `guardPrompt`'s marked block, or on the last try (or a cut patch) `escalated` /
+  `fix_refused`, nothing delivered in any mode, and one `sayStopped` comment with paths and
+  counts only.
 - **Input from outside the repository** (#116): the review prompt carries only comments by the
   pull request's author, the token's own account, the review step's `answerers` (the trigger's
   "Who may answer", by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or
