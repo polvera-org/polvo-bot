@@ -11,7 +11,6 @@ import {
   replaceSessionFolders,
   setAgentWorkspaces,
   updateSession,
-  updateSessionWorkspace,
 } from "@polvo/db";
 import type { Workspace } from "@polvo/db";
 
@@ -158,7 +157,8 @@ describe.skipIf(!reachable)("picked folders", () => {
 
     // What a base change on an untouched folder does (S4): new target, checkout dropped.
     await replaceSessionFolders(t.space, ref.sessionId, [{ workspaceId: web.id, baseBranch: "next" }]);
-    await updateSessionWorkspace(t.space, ref.sessionId, web.id, { checkoutPath: null });
+    const by = { userId: t.ownerId };
+    await t.engine.sessions.discard(t.space, ref.sessionId, { confirm: true, by, workspaceId: web.id });
     const second = await say(ref.threadId, "two", fakeScripts.reply("ok"));
     expect(existsSync(path.join(second.extraDirs![0]!, "NEXT.md"))).toBe(true);
     expect(await getSessionWorkspace(t.space, ref.sessionId, web.id)).toMatchObject({

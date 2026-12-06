@@ -9,7 +9,7 @@ import {
   listSessionWorkspaces,
 } from "@polvo/db";
 import type { Agent, Session, Workspace } from "@polvo/db";
-import { assertBranchName } from "@polvo/workspaces";
+import { isBranchName } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
 
@@ -34,11 +34,9 @@ export function effectiveBase(
   override: string | null,
 ): string | null {
   if (override === null) return workspace.baseBranch;
-  try {
-    assertBranchName(override);
-  } catch {
+  // `isBranchName` is `assertBranchName` without the throw (the package exports that form).
+  if (!isBranchName(override))
     throw new EngineError("invalid", "That branch name cannot be used.");
-  }
   if (override.startsWith("agent/"))
     throw new EngineError("invalid", "Pick a branch of the repository, not an agent's branch.");
   return override;
