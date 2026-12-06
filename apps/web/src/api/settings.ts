@@ -12,6 +12,7 @@ import type {
   IsolationReportDto,
   SpaceSettingsDto,
   SpaceSettingsPatch,
+  WorkspaceBranchesDto,
   WorkspaceCheckDto,
   WorkspaceCreateInput,
   WorkspaceDto,
@@ -159,6 +160,21 @@ export const deleteWorkspace = (id: string) => request<void>(ws(id), { method: "
 export const checkWorkspace = (id: string) =>
   request<WorkspaceCheckDto>(`${ws(id)}/check`, { method: "POST" });
 export const useCheckWorkspace = () => useMutation({ mutationFn: checkWorkspace });
+/** A folder's branches, newest commit first; never an agent's own. 409 `not_git` for a plain folder. */
+export const listWorkspaceBranches = (
+  id: string,
+  opts: { q?: string; limit?: number; refresh?: boolean } = {},
+) =>
+  request<WorkspaceBranchesDto>(`${ws(id)}/branches`, {
+    query: {
+      q: opts.q || undefined,
+      limit: opts.limit,
+      refresh: opts.refresh ? "true" : undefined,
+    },
+  });
+/** The branches a folder can go to, read when its menu opens. */
+export const useWorkspaceBranches = (id: string, enabled = true) =>
+  useSpaceQuery(["workspaces", id, "branches"], () => listWorkspaceBranches(id), enabled && id !== "");
 
 /** How often the folder list asks again while a folder is still being copied. */
 export const COPYING_POLL_MS = 3_000;
