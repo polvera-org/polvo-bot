@@ -41,6 +41,7 @@ import {
   type StartRunInput,
   type StartSegmentInput,
   type StartedRun,
+  type ThreadFacts,
   type ThreadRef,
   type ToolCall,
   type ToolInvoker,
@@ -323,21 +324,60 @@ export interface FakeSessions extends SessionService {
   segments: FakeSegment[];
   /** The current segment of a thread. */
   current(threadId: string): FakeSegment | undefined;
+  /**
+   * What `thread` answers, by thread id: filled for the threads `agentThread` and
+   * `routineThread` open, and by `addChat`. Change an entry to archive a chat or hand it to
+   * another agent; delete it to stand for a deleted chat.
+   */
+  threadFacts: Map<string, ThreadFacts & { spaceId: string }>;
+  /** Another chat with an agent, besides its main one (or a child chat, with `child`). */
+  addChat(
+    space: SpaceRef,
+    chat: { agentId: string; archived?: boolean; child?: boolean },
+  ): ThreadRef;
 }
 
 function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessions {
   const messages: FakeSessions["messages"] = [];
   const calls: FakeSessions["calls"] = [];
   const byKey = new Map<string, string>();
-  const threadOf = (space: SpaceRef, owner: string): ThreadRef => {
+  const threadFacts: FakeSessions["threadFacts"] = new Map();
+  const threadOf = (
+    space: SpaceRef,
+    owner: string,
+    facts: Omit<ThreadFacts, "threadId">,
+  ): ThreadRef => {
     const k = `${space.id}:${owner}`;
     let threadId = threads.byOwner.get(k);
-    if (!threadId) threads.byOwner.set(k, (threadId = randomUUID()));
+    if (!threadId) {
+      threads.byOwner.set(k, (threadId = randomUUID()));
+      threadFacts.set(threadId, { spaceId: space.id, threadId, ...facts });
+    }
     return refOf(threads.open(space.id, threadId));
   };
+  const plain = { archived: false, child: false };
   return {
     messages,
     calls,
+    threadFacts,
+    addChat(space, chat) {
+      const threadId = randomUUID();
+      threadFacts.set(threadId, {
+        spaceId: space.id,
+        threadId,
+        kind: "agent",
+        agentId: chat.agentId,
+        archived: chat.archived ?? false,
+        child: chat.child ?? false,
+      });
+      return refOf(threads.open(space.id, threadId));
+    },
+    thread(space, threadId) {
+      const facts = threadFacts.get(threadId);
+      if (!facts || facts.spaceId !== space.id) return Promise.resolve(null);
+      const { kind, agentId, archived, child } = facts;
+      return Promise.resolve({ threadId, kind, agentId, archived, child });
+    },
     segments: threads.segments,
     current: (threadId) => threads.current(threadId),
     post(space, sessionId, msg) {
@@ -366,8 +406,11 @@ function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessio
       return Promise.resolve();
     },
     routineThread: (space, automationId) =>
-      Promise.resolve(threadOf(space, `automation:${automationId}`)),
-    agentThread: (space, agentId) => Promise.resolve(threadOf(space, `agent:${agentId}`)),
+      Promise.resolve(
+        threadOf(space, `automation:${automationId}`, { kind: "routine", agentId: null, ...plain }),
+      ),
+    agentThread: (space, agentId) =>
+      Promise.resolve(threadOf(space, `agent:${agentId}`, { kind: "agent", agentId, ...plain })),
     startSegment(space, threadId, input: StartSegmentInput) {
       const previous = threads.current(threadId);
       if (!previous) return Promise.reject(new Error(`fake sessions: unknown thread ${threadId}`));

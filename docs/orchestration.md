@@ -30,8 +30,8 @@ for every agent, including the main one: turn it on by hand.
 The lead's tools are offered only in a lead's own chat: a run at depth 0, in an agent chat that is
 not a child, of an agent with Can lead on. A child, a `delegate` helper and a routine run in its
 own conversation never see them, and every call checks this again (refusal `not_lead`). A routine
-step `core.prompt_agent` with `thread: "agent"` is different: its run lands in the agent's own
-chat, so a lead woken that way leads exactly as when the owner writes there (the Work loop and
+step `core.prompt_agent` with `thread: "agent"` (or `thread: "chat"`, a chat with the agent the
+owner picked) is different: its run lands in the agent's own chat, so a lead woken that way leads exactly as when the owner writes there (the Work loop and
 Morning brief routines rely on it; [packages/bundles](../packages/bundles/README.md)). A lead's run
 also gets a guide to leading children appended to its instructions
 (`packages/engine/src/orchestration/guide.ts`). One of its lines: when a routine wakes the lead to

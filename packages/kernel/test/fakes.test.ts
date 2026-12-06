@@ -466,6 +466,25 @@ describe("fake services", () => {
     expect(await sessions.agentThread(space, "agent-1")).toEqual(thread); // one thread per agent
     expect((await sessions.agentThread(space, "agent-2")).threadId).not.toBe(thread.threadId);
     expect((await sessions.routineThread(space, "auto-1")).threadId).not.toBe(thread.threadId);
+    expect(await sessions.thread(space, thread.threadId)).toEqual({
+      threadId: thread.threadId,
+      kind: "agent",
+      agentId: "agent-1",
+      archived: false,
+      child: false,
+    });
+    const routine = await sessions.routineThread(space, "auto-1");
+    expect(await sessions.thread(space, routine.threadId)).toMatchObject({
+      kind: "routine",
+      agentId: null,
+    });
+    const extra = fakes.sessions.addChat(space, { agentId: "agent-1", archived: true });
+    expect(await sessions.thread(space, extra.threadId)).toMatchObject({
+      archived: true,
+      child: false,
+    });
+    expect(await sessions.thread(testSpace(), extra.threadId)).toBeNull(); // another space
+    expect(await sessions.thread(space, "gone")).toBeNull();
 
     const first = await runs.start(space, {
       agentId: "agent-1",

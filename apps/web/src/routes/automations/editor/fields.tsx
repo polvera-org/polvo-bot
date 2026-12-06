@@ -16,7 +16,14 @@ import {
 } from "@polvo/ui";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Agent } from "../../../api";
+import {
+  ApiError,
+  useAgentChatChoices,
+  useThread,
+  useThreads,
+  type Agent,
+  type Thread,
+} from "../../../api";
 import { Disclosure } from "../../../components/Disclosure";
 import { agentSeed } from "../../../lib/agents";
 import { insertToken, segments, toDisplay, toStored, tokenAt } from "./model/refs";
@@ -404,6 +411,90 @@ export function AgentPicker({
       error={error ?? (missing ? "That agent is gone. Pick another." : undefined)}
       hint={hint}
       disabled={agents.length === 0}
+    />
+  );
+}
+
+/** A chat a step may post in: an open chat of this agent, not a child chat. */
+const isChatChoice = (t: Thread, agentId: string) =>
+  t.kind === "agent" && t.agentId === agentId && !t.archived && !t.parentThreadId;
+
+/**
+ * One of the agent's own chats, for a step that posts there: its open chats, without child chats
+ * or a routine's thread. The main chat leads, then the others, newest first. A chat picked earlier
+ * that is older than the newest page is read by id: it is called gone only when that read finds
+ * it missing, archived, a child chat or another agent's.
+ */
+export function ChatPicker({
+  label,
+  hint,
+  agentId,
+  value,
+  onChange,
+  error,
+}: {
+  label: string;
+  hint?: ReactNode;
+  agentId: string;
+  value: string;
+  onChange: (id: string) => void;
+  error?: ReactNode;
+}) {
+  const chats = useAgentChatChoices(agentId);
+  // The page holds the newest chats only. The main chat may be older: the chat list carries every
+  // agent's main chat, so it is taken from there when the page lacks it.
+  const sidebar = useThreads();
+  const known = useMemo(() => {
+    const open = (chats.data?.items ?? []).filter((t) => isChatChoice(t, agentId));
+    const main = (sidebar.data ?? []).find(
+      (t) => isChatChoice(t, agentId) && t.isDefault !== false,
+    );
+    return main && !open.some((t) => t.id === main.id) ? [main, ...open] : open;
+  }, [chats.data, sidebar.data, agentId]);
+  // A picked chat outside the page may still be there: only reading it by id says it is gone.
+  const outside = chats.isSuccess && value !== "" && !known.some((t) => t.id === value);
+  const picked = useThread(outside ? value : "");
+  const pickedOpen = outside && picked.data && isChatChoice(picked.data, agentId);
+  const options: SelectOption[] = useMemo(() => {
+    const open = pickedOpen && picked.data ? [...known, picked.data] : known;
+    const main = open.filter((t) => t.isDefault !== false);
+    const others = open.filter((t) => t.isDefault === false);
+    return [
+      ...main.map((t) => ({ value: t.id, label: "Main chat" })),
+      ...others.map((t) => ({ value: t.id, label: t.title || "Untitled chat" })),
+    ];
+  }, [known, pickedOpen, picked.data]);
+  const gone =
+    outside &&
+    ((picked.isSuccess && !pickedOpen) ||
+      (picked.error instanceof ApiError && picked.error.status === 404));
+  const failed = chats.isError || (outside && picked.isError && !gone);
+  const loading = agentId !== "" && !failed && (chats.isPending || (outside && picked.isPending));
+  return (
+    <Select
+      label={label}
+      hint={hint}
+      value={options.some((o) => o.value === value) ? value : ""}
+      onChange={onChange}
+      options={options}
+      placeholder={
+        agentId === ""
+          ? "Pick an agent first"
+          : loading
+            ? "Loading chats…"
+            : options.length || failed
+              ? "Pick a chat"
+              : "No chats with this agent yet"
+      }
+      error={
+        error ??
+        (gone
+          ? "That chat is gone. Pick another."
+          : failed
+            ? "Could not load the chats. Try again."
+            : undefined)
+      }
+      disabled={loading || options.length === 0}
     />
   );
 }

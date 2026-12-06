@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Routines
+
+- **An agent step can post in a chat you pick, not only the main chat.** "Where the conversation
+  goes" has a third choice, _Another chat of mine with this agent_, with a picker of that agent's
+  open chats. Each run posts its turn there, in that chat's workspace and branch, waits while the
+  chat is busy, and pushes as a step in the main chat does. Make a chat called "Work loop" and
+  pick it in the Work loop and Morning brief steps to keep the main chat for talking. A chat that
+  was deleted or archived fails the step with a message, and the step never falls back to the
+  main chat. Steps that post in the main chat or in their own conversation are unchanged.
+
 ### Review loop
 
 - **What the review loop writes on GitHub no longer names Polvo.** Reviews are headed
@@ -46,8 +56,21 @@
   the main agent's face in the app now all follow this one setting, also for a main agent you made
   by hand.
 
+### Work loop
+
+- **You choose how many issues the loop readies a day.** The `work-loop.md` settings note takes a
+  `Specs per day: <n>` line, 0 to 6, beside `Builds per round`; with no line it stays 3. Specs
+  still count toward the routine's daily child limit. The note's template and the first-goals
+  chat now write both lines. "Run the work loop" is now version 9: update it from the Market.
+
 ### Fixes
 
+- **A long hand-off on Claude Code no longer loses its helper.** A `delegate` call is now answered
+  with a handle to wait on after 4 minutes instead of 10: Claude Code gave up on a call that was
+  silent for 5 minutes, so the lead got no handle, ended its turn, and the helper was stopped half
+  done. A card asking the owner to allow one of Claude Code's own tools (a shell command, a file
+  edit) now lasts at most 4 minutes too. When a helper is stopped because its lead's run ended,
+  the chat says why.
 - **An agent's push to `dev` is refused.** The push guard on an agent's computer now refuses a
   push to `dev`, `develop` and `development` as well as the default branch, the base branch,
   `main` and `master`, also a plain `git push` from a branch that tracks `origin/dev`.

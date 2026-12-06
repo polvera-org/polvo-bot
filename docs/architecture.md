@@ -373,7 +373,9 @@ Agents reach Polvo's tools through one small MCP server inside the engine
   always needs the owner's approval. The approval stores a *binding*: exactly what will be done.
   After the yes, the tool acts on the binding, not on whatever the model sends the second time.
 - A call that takes longer than the harness allows is *held*: the model gets a handle and calls
-  `wait`.
+  `wait`. The proxy sends no progress while it holds a call, so each harness's hold
+  (`toolCallHoldMs`) is set under its client's idle timeout: Claude Code gives up on a silent call
+  after 5 minutes, so its hold is 4.
 - Output from a tool marked `untrusted` (web results) reaches the model wrapped in a delimited
   block, so it reads as data and not as instructions.
 
@@ -396,7 +398,8 @@ caller has no other helper at work, and there is budget left.
 The helper runs as a child run in the caller's folder. It gets the intersection of its own grants
 and the caller's, and a budget no larger than what the caller has left. Its cost rolls up to every
 ancestor. The caller gets back the helper's last message as a colleague's report, never its raw
-tool output. If the caller's run ends first, the helper is stopped.
+tool output. If the caller's run ends first, the helper is stopped, and the caller's chat says
+why (the owner stopped it, a limit, or the caller ended its turn without waiting).
 
 Detail: [engine README, "Delegation"](../packages/engine/README.md#delegation).
 
