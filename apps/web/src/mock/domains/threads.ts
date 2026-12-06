@@ -4,6 +4,7 @@ import {
   type AgentThreadsPage,
   attachmentCreateInput,
   isTerminalRunState,
+  MAIN_AGENT_REF,
   MAX_ATTACHMENT_BYTES,
   threadPageQuery,
   threadResetInput,
@@ -51,7 +52,7 @@ import {
 } from "./chat";
 import { childOfThread, notesOf, openChildren } from "./orchestration";
 import { enabledPlugins } from "./plugins";
-import { behindOf, isPlainFolder } from "./settings";
+import { behindOf, isPlainFolder, mainAgentIdOf } from "./settings";
 import { getInSpace, inSpace } from "./util";
 
 /**
@@ -208,8 +209,10 @@ function routineDto(ctx: MockContext, row: ThreadRowX, automation: AutomationRow
   const last = runs[runs.length - 1];
   const at = (r: AutomationRunRow) => r.finishedAt ?? r.startedAt;
   const busy = runs.some((r) => r.status === "running" || r.status === "queued");
+  // A step that asks the main agent by reference names the space's main agent now (none: no one).
   const agentIds = automation.nodes
     .map((n) => n.config.agentId)
+    .map((v) => (v === MAIN_AGENT_REF ? mainAgentIdOf(ctx) : v))
     .filter((v): v is string => typeof v === "string");
   const lastMessage: ThreadPreview | null = last
     ? {

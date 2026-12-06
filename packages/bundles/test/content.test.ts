@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { MAIN_AGENT_REF } from "@polvo/base";
 import { DEFAULT_NODE_POLICY, checkBundle, type AutomationGraph, type GraphNode } from "@polvo/kernel";
 
 import { bundles, catalog, contentOf } from "../src/index.js";
@@ -262,9 +263,11 @@ describe("automations", () => {
       it("has valid schedules, existing agents and complete node configs", () => {
         for (const n of g.nodes) {
           if (n.type === "core.schedule") expect(n.config.at, n.id).toMatch(SCHEDULE);
-          if (n.type === "core.prompt_agent") {
+          if (n.type === "core.prompt_agent" && n.config.agentId !== MAIN_AGENT_REF) {
             expect(a.agents, n.id).toContain(n.config.agentId);
             expect(agentKeys.has(n.config.agentId as string)).toBe(true);
+          }
+          if (n.type === "core.prompt_agent") {
             expect(String(n.config.prompt).length).toBeGreaterThan(20);
           }
           if (n.type === "core.send_message") expect(String(n.config.text).length).toBeGreaterThan(0);
@@ -513,8 +516,20 @@ describe("architect, researcher, clarifier and writer", () => {
   });
 
   it("the daily routines and the memory tidy run as the main agent, which holds the priorities", () => {
-    for (const k of ["core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy"])
-      expect(bundle.automations.find((a) => a.key === k)!.agents, k).toEqual(["core/lead"]);
+    for (const k of ["core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy"]) {
+      const a = bundle.automations.find((x) => x.key === k)!;
+      // Asked by reference when the step runs: no agent is installed with the routine.
+      expect(a.agents, k).toEqual([]);
+      const asks = a.graph.nodes.filter((n) => n.type === "core.prompt_agent");
+      expect(asks.map((n) => n.config.agentId), k).toEqual([MAIN_AGENT_REF]);
+    }
+  });
+
+  it("no bundled routine names the bundled lead: the main agent is a reference", () => {
+    for (const a of bundle.automations) {
+      expect(a.agents, a.key).not.toContain("core/lead");
+      expect(JSON.stringify(a.graph), a.key).not.toContain('"core/lead"');
+    }
   });
 });
 
@@ -584,8 +599,10 @@ describe("listings", () => {
     expect(catalog.listing("core/pixel")!.adds.map((i) => i.key)).toEqual([
       "core/pixel", "core/build-a-page", "core/house-voice", "core/keep-memory-tidy",
     ]);
+    // The routine asks the main agent: the add brings its skill, no agent (the API gives the
+    // skill to the main agent, and installs the lead only when the space has no main agent).
     expect(catalog.installSet("core/morning-summary")).toEqual({
-      agents: ["core/lead"], skills: ["core/break-down-a-request", "core/catch-me-up", "core/keep-memory-tidy", "core/work-loop"], automations: ["core/morning-summary"],
+      agents: [], skills: ["core/break-down-a-request"], automations: ["core/morning-summary"],
     });
     expect(catalog.listing("core/morning-summary")!.addsText).toContain("switched off");
     expect(catalog.installSet("core/build-a-page")).toEqual({ agents: [], skills: ["core/build-a-page"], automations: [] });
@@ -609,7 +626,8 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
 
   it("ships both routines, each with the main agent, the skill and the GitHub plugin", () => {
     for (const k of WORK_LOOP_ROUTINES) {
-      expect(auto(k).agents, k).toEqual(["core/lead"]);
+      expect(auto(k).agents, k).toEqual([]);
+      expect(node(k, "core.prompt_agent").config.agentId, k).toBe(MAIN_AGENT_REF);
       expect(auto(k).skills, k).toEqual(["core/work-loop"]);
       expect(catalog.listing(k)!.needsPlugins, k).toEqual(["github"]);
       expect(catalog.installSet(k).skills, k).toContain("core/work-loop");
@@ -624,7 +642,7 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
       expect(status.config.tool, k).toBe("work_status");
       for (const f of Object.keys(status.config.input as object)) expect(STATUS_INPUT, `${k}: ${f}`).toContain(f);
       const ask = node(k, "core.prompt_agent");
-      expect(ask.config).toMatchObject({ agentId: "core/lead", thread: "agent" });
+      expect(ask.config).toMatchObject({ agentId: MAIN_AGENT_REF, thread: "agent" });
       expect(String(ask.config.prompt), k).toMatch(/"Run the work loop" skill/);
       for (const m of String(ask.config.prompt).matchAll(/\{\{\s*nodes\.status\.output\.([a-zA-Z]+)\s*\}\}/g))
         expect(STATUS_OUTPUT, `${k}: ${m[1]}`).toContain(m[1]);

@@ -485,6 +485,13 @@ describe("fake services", () => {
     });
     expect(await sessions.thread(testSpace(), extra.threadId)).toBeNull(); // another space
     expect(await sessions.thread(space, "gone")).toBeNull();
+    // The main agent: none until the test sets one, per space, and cleared again with null.
+    expect(await sessions.mainAgent(space)).toBeNull();
+    fakes.sessions.setMainAgent(space, "agent-1");
+    expect(await sessions.mainAgent(space)).toEqual({ id: "agent-1" });
+    expect(await sessions.mainAgent(testSpace())).toBeNull();
+    fakes.sessions.setMainAgent(space, null);
+    expect(await sessions.mainAgent(space)).toBeNull();
 
     const first = await runs.start(space, {
       agentId: "agent-1",

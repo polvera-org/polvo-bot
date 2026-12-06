@@ -13,6 +13,7 @@ import {
 import type { Bundle, Registered, SpaceRef } from "@polvo/kernel";
 
 import {
+  asksMainAgent,
   automationHash,
   bundledAutomations,
   graphDiff,
@@ -92,7 +93,8 @@ export function bundlesOf(c: AutomationsCtx, space: SpaceRef): Registered<Bundle
 
 /**
  * A bundled automation as it would be installed: `$param` slots filled (an instance's params
- * over the entry's `paramDefaults`, or none for the single copy), then agent keys swapped for ids (G10). `install: false` (a look,
+ * over the entry's `paramDefaults`, or none for the single copy), then agent keys swapped for ids (G10). A step that asks
+ * the main agent keeps `MAIN_AGENT_REF`: the copy is the same in every space. `install: false` (a look,
  * not a write) only finds agents already in the space: a key with none stays a key, and an agent
  * the owner deleted is not added back.
  */
@@ -129,6 +131,7 @@ export async function sourceOf(
     key,
     agents: found.entry.agents ?? [],
     skills: found.entry.skills ?? [],
+    mainAgent: asksMainAgent(rendered.graph),
   });
   const graph = withAgentIds(rendered.graph, agents);
   const name = inst ? instanceName(found.entry.name, inst.instance) : found.entry.name;

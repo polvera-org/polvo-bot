@@ -32,7 +32,11 @@ export interface Listing {
   title: string;
   /** One line: why you would want it. */
   pitch: string;
-  /** Exactly what adding it puts in the space, the entry itself first. */
+  /**
+   * Exactly what adding it puts in the space, the entry itself first. A routine that asks the main
+   * agent (`"main"`) lists no agent here; the API's listing adds the lead and its skills for a
+   * space that has no main agent, where adding it installs them.
+   */
   adds: AddedItem[];
   /** The same, as one plain sentence. */
   addsText: string;

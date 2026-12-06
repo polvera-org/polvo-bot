@@ -3,6 +3,9 @@ import { z } from "zod";
 import { isoDate } from "./common.js";
 import { automationNodeKind } from "./plugins.js";
 
+/** A prompt step's `agentId` that asks the space's main agent when it runs (`@polvo/base`). */
+export { MAIN_AGENT_REF } from "@polvo/base";
+
 /**
  * The automations contract (frozen at `integrate-automations`). Both sides parse with these
  * schemas: the API answers them from `@polvo/automations`, the mock answers the same shapes.

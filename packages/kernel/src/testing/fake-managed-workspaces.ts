@@ -2,6 +2,7 @@
 // idempotent per (space, pluginId, key), like the unique index it stands in for. `publishFix`
 // records the call and answers with a made-up PR, or throws what `refuseNext` was given.
 // `commitFix` and `discardFix` record the call; `commitNext` sets what the next commit answers.
+// `fixPatch` answers what `patchNext` queued, one per call, then an empty patch.
 import { randomUUID } from "node:crypto";
 
 import type { BundledAgentService, ManagedWorkspaceService } from "../services.js";
@@ -27,10 +28,15 @@ export interface FakeManagedWorkspaces extends ManagedWorkspaceService {
   discarded: ({ spaceId: string } & DiscardQuery)[];
   /** What the next `commitFix` answers. Default: a made-up sha and one file. */
   commitNext(result: { sha: string | null; files: number }): void;
+  /** Queues what the next `fixPatch` calls answer, in order. Default: an empty patch. */
+  patchNext(...results: { patch: string; truncated?: boolean }[]): void;
+  /** Every `fixPatch`, in order. */
+  patchReads: ({ spaceId: string } & PatchQuery)[];
 }
 
 type CommitQuery = Parameters<ManagedWorkspaceService["commitFix"]>[1];
 type DiscardQuery = Parameters<ManagedWorkspaceService["discardFix"]>[1];
+type PatchQuery = Parameters<ManagedWorkspaceService["fixPatch"]>[1];
 
 const fakeSha = () => randomUUID().replaceAll("-", "").padEnd(40, "0").slice(0, 40);
 
@@ -41,6 +47,8 @@ export function createFakeManagedWorkspaces(): FakeManagedWorkspaces {
   const discarded: FakeManagedWorkspaces["discarded"] = [];
   let refusal: Error | null = null;
   let nextCommit: { sha: string | null; files: number } | null = null;
+  const patches: { patch: string; truncated: boolean }[] = [];
+  const patchReads: FakeManagedWorkspaces["patchReads"] = [];
   const find = (spaceId: string, pluginId: string, key: string) =>
     workspaces.findIndex((w) => w.spaceId === spaceId && w.pluginId === pluginId && w.key === key);
   return {
@@ -85,6 +93,14 @@ export function createFakeManagedWorkspaces(): FakeManagedWorkspaces {
       const out = nextCommit ?? { sha: fakeSha(), files: 1 };
       nextCommit = null;
       return Promise.resolve(out);
+    },
+    patchReads,
+    patchNext(...results) {
+      for (const r of results) patches.push({ patch: r.patch, truncated: r.truncated ?? false });
+    },
+    fixPatch(space, q) {
+      patchReads.push({ spaceId: space.id, ...q });
+      return Promise.resolve(patches.shift() ?? { patch: "", truncated: false });
     },
     discardFix(space, q) {
       discarded.push({ spaceId: space.id, ...q });

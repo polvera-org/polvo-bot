@@ -12,7 +12,21 @@
   was deleted or archived fails the step with a message, and the step never falls back to the
   main chat. Steps that post in the main chat or in their own conversation are unchanged.
 
+- **Ready-made routines ask your main agent, whoever it is.** Work loop, Morning brief, Morning
+  summary, Plan my day and Weekly memory tidy ask "the main agent" by reference: making another
+  agent the main agent moves them with no edit, and the agent picker offers "Main agent (its name)"
+  first. Adding one installs no second Ori when your space has a main agent; it gives the main
+  agent the routine's skills. A space with none gets the bundled main agent once. A copy added
+  before shows an update; taking it moves the copy to the reference.
+
 ### Review loop
+
+- **A fix that removes a test or a permission check is not delivered.** Before its checks run,
+  the fixer's commit is read: a deleted test file, a removed or skipped test, fewer assertions, or
+  a removed permission, owner, role or login check (such as `requireSpaceOwner(...)`) sends the
+  fix back for another try, told what it removed. On the last try nothing is pushed, landed or
+  opened; the entry says why, and one comment on the pull request names the files. The fix
+  prompt now forbids both for every scope.
 
 - **Auto review can act only on pull requests with a label.** Under a repository's Advanced on
   the GitHub screen, **Only pull requests labelled** takes one label, such as `auto-review`. The
@@ -82,6 +96,8 @@
 - **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
   agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
   turn costs fewer tokens. Update the agents from the Market to get the new versions.
+- **The main agent's guide to leading children is about a third shorter, with the same rules.**
+  Lines the tools already say are gone; it applies with no update.
 
 ### Fixes
 

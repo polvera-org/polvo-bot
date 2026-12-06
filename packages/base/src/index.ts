@@ -4,3 +4,10 @@ export { CodedError, isCodedError } from "./errors.js";
 export type { CodedErrorOptions } from "./errors.js";
 export { clip, errorMessage, isRecord, slugify } from "./text.js";
 export { sleep } from "./time.js";
+
+/**
+ * What a routine's `core.prompt_agent` step holds as its `agentId` to ask the space's main agent,
+ * whoever it is when the step runs (`getMainAgent` in `@polvo/db`). Bundled routines use it, so an
+ * installed copy is the same graph in every space and follows a change of main agent.
+ */
+export const MAIN_AGENT_REF = "main";

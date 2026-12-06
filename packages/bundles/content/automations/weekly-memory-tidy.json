@@ -1,6 +1,6 @@
 {
   "key": "core/weekly-memory-tidy",
-  "version": 2,
+  "version": 3,
   "name": "Weekly memory tidy-up",
   "summary": "Once a week your main agent merges and trims its memory notes.",
   "pitch": "Keeps one agent's memory short and true: duplicates merged, old notes archived, a short report to you.",
@@ -9,9 +9,7 @@
     "routine"
   ],
   "needs": [],
-  "agents": [
-    "core/lead"
-  ],
+  "agents": [],
   "skills": [
     "core/keep-memory-tidy"
   ],
@@ -34,7 +32,7 @@
         "type": "core.prompt_agent",
         "label": "Tidy memory",
         "config": {
-          "agentId": "core/lead",
+          "agentId": "main",
           "prompt": "It is {{now}}. Do your weekly memory tidy-up with the \"Keep memory tidy\" skill. Report in 5 lines or fewer. If your memory folder is empty, say so and stop."
         },
         "position": {

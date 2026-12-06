@@ -452,7 +452,8 @@ export const fullEditorCatalog: EditorCatalog = {
             type: "string",
             minLength: 1,
             title: "Agent",
-            description: "Who does the work.",
+            description:
+              'Who does the work. "main" asks the space\'s main agent, whoever it is when the step runs.',
             widget: "agent",
           },
           prompt: {
