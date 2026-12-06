@@ -75,8 +75,8 @@ describe("the agent's skills after / in the box", () => {
   it("moves with the arrows, picks with Tab or a click, and Escape closes the list", async () => {
     const u = user();
     const { input, names } = setup("thread-skills-nav");
-    await u.type(input, "/re");
-    // "/re": no app command starts with it, so the skill is the only row.
+    await u.type(input, "/rev");
+    // "/rev": no app command matches it ("/re" would find "/pr" by "request").
     expect(names()).toEqual(["/review-pr"]);
     await u.keyboard("{Tab}");
     expect(input).toHaveValue("/review-pr ");
