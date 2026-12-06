@@ -42,6 +42,7 @@ interface AgentsClient {
   listAgents(): Promise<unknown[]>;
   createAgent(body: AgentCreateInput): Promise<unknown>;
   deleteAgent(id: string): Promise<void>;
+  makeMainAgent(id: string): Promise<unknown>;
 }
 
 describe.skipIf(!reachable)("market contract (web client against the composed server)", () => {
@@ -229,6 +230,19 @@ describe.skipIf(!reachable)("market contract: the main agent", () => {
     expect(graph.nodes.find((n) => n.type === "core.prompt_agent")!.config.agentId).toBe(lead.id);
     await web.undoMarketInstall("core/morning-summary", r.added.map((a) => a.id));
     await agents.deleteAgent(mine.id);
+  });
+
+  it("a routine in a space whose main agent was made by hand asks that agent, and adds no Ori", async () => {
+    const chief = agentSchema.parse(await agents.createAgent({ name: "Chief", job: "Runs the team" }));
+    await agents.makeMainAgent(chief.id);
+    const r = marketInstallResult.parse(await web.installMarketEntry("core/morning-summary"));
+    expect(r.added.some((a) => a.kind === "agent")).toBe(false);
+    expect((await allAgents()).filter((a) => /^ori\b/i.test(a.name))).toEqual([]);
+    const auto = r.added.find((a) => a.kind === "automation")!;
+    const graph = (await m.c.get<{ nodes: { type: string; config: Record<string, unknown> }[] }>(`/api/automations/${auto.id}`)).json;
+    expect(graph.nodes.find((n) => n.type === "core.prompt_agent")!.config.agentId).toBe(chief.id);
+    await web.undoMarketInstall("core/morning-summary", r.added.map((a) => a.id));
+    await agents.deleteAgent(chief.id);
   });
 
   it("installs the core lead with Can lead on; an update leaves the owner's choice alone", async () => {

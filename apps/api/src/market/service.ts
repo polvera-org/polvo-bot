@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { sourceHash } from "@polvo/bundles";
 import type { Listing } from "@polvo/bundles";
 import { inAgentsTx } from "@polvo/db";
+import type { Agent, AgentOps } from "@polvo/db";
 import type { Bundle, SpaceRef } from "@polvo/kernel";
 import type { MarketChange, MarketEntryDetail, MarketEntryDto, MarketExtras, MarketRemoval } from "@polvo/shared";
 import { checkDelegationLine } from "@polvo/shared";
@@ -64,7 +65,8 @@ export interface Market {
   /**
    * For `createAutomations({ bundleDeps })`: installs an automation's agents and skills. Core
    * agents it adds for a plugin (`req.pluginId` a plugin's, or `forPlugin`: GitHub's Ayan and
-   * Vero) get a line from the main agent, when the delegation rule allows one.
+   * Vero) get a line from the main agent, when the delegation rule allows one. `core/lead` is
+   * the space's main agent (`getMainAgent`); it is installed only when the space has none.
    */
   bundleDeps(
     space: SpaceRef,
@@ -74,7 +76,7 @@ export interface Market {
   /**
    * Makes the agent the space's main agent (`POST /api/agents/:id/main`): stores it, turns Can
    * lead on and attaches the catalog lead's skills it lacks (installing them when missing). The
-   * agent that was main before keeps its skills and switches. 409 for a deleted agent or one with
+   * agent that was main before keeps its skills and Can lead. 409 for a deleted agent or one with
    * direct chat off. A second call for the same agent changes nothing.
    */
   makeMain(space: SpaceRef, agentId: string): Promise<void>;
@@ -121,6 +123,16 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
 
   const c: MarketCtx = { deps, sourcesOf, find };
 
+  /**
+   * The space's main agent when `key` is the catalog lead (`core/lead`) needed by something else
+   * (a routine, a plugin): that key stands for the main agent, whatever it is (packages/bundles
+   * README). Null otherwise, and when the space has no main agent: then the lead is installed.
+   */
+  async function leadStandIn(tx: AgentOps, src: Source, key: string): Promise<Agent | null> {
+    if (src.plugin !== MARKET_PLUGIN || !catalog.lead || key !== catalog.lead.agent) return null;
+    return tx.getMainAgent();
+  }
+
   const market: Market = {
     async list(space) {
       const have = await installed(c, space);
@@ -155,7 +167,11 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       // Agents and skills first, in one transaction; then the automations, which find them.
       await inAgentsTx(space, async (tx) => {
         for (const k of set.skills) await installSkill(tx, src, k);
-        for (const k of set.agents) await installAgent(tx, src, k);
+        for (const k of set.agents) {
+          // A routine's main agent is the space's own: no second one is added beside it.
+          if (k !== key && (await leadStandIn(tx, src, k))) continue;
+          await installAgent(tx, src, k);
+        }
       });
       for (const k of set.automations) await deps.automations.install(space, src.plugin, k);
       const after = await installed(c, space);
@@ -330,7 +346,11 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         /** Core agents this call created: a plugin's join the team under the main agent. */
         const created: string[] = [];
         for (const k of req.agents) {
-          if (core.agents.has(k)) {
+          const main = await leadStandIn(tx, core, k);
+          if (main) {
+            // `core/lead` is the space's main agent: the routine asks it, and none is installed.
+            result[k] = main.id;
+          } else if (core.agents.has(k)) {
             const r = await installAgent(tx, core, k);
             result[k] = r.agent.id;
             if (r.created) created.push(r.agent.id);

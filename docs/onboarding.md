@@ -80,7 +80,7 @@ would make a loop or too long a chain is left out.
 The space's main agent is found by `getMainAgent` (`@polvo/db`): the agent setup stored, else the
 oldest agent with Can lead and direct chat. Any saved agent with direct chat can be made the main
 agent in its editor (Advanced, **Make main agent**): it turns Can lead on and adds the catalog main
-agent's skills; the agent that was main before keeps its skills and switches.
+agent's skills; the agent that was main before keeps its skills and Can lead.
 
 The main agent is also a ready-made agent in the Market, first on the shelf. Add it there, rename it
 and set its traits in its editor, and draw its lines to the team on the team screen. The team

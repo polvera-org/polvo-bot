@@ -91,7 +91,8 @@ export async function updateSpaceSettings(
 
 /**
  * The space's main agent: the one routines, channels and the team lines start from.
- * 1. the agent `default_agent_id` names, when it is live;
+ * 1. the agent `default_agent_id` names, when it is live and has direct chat (the main agent is
+ *    one you chat with, as `makeMain` requires);
  * 2. otherwise the oldest live agent with Can lead and direct chat (a space set up before the
  *    setting was written resolves with no write);
  * 3. otherwise null.
@@ -99,13 +100,14 @@ export async function updateSpaceSettings(
  */
 export async function getMainAgent(db: Db): Promise<Agent | null> {
   const { defaultAgentId } = await getSpaceSettings(db);
+  const yes = bool.enc(true, db.kind);
   if (defaultAgentId) {
     const row = await db.one(
-      sql`SELECT * FROM agents WHERE id = ${defaultAgentId} AND deleted_at IS NULL`,
+      sql`SELECT * FROM agents
+          WHERE id = ${defaultAgentId} AND deleted_at IS NULL AND direct_chat = ${yes}`,
     );
     if (row) return toAgent(row, db.kind);
   }
-  const yes = bool.enc(true, db.kind);
   const row = await db.one(
     sql`SELECT * FROM agents
         WHERE deleted_at IS NULL AND can_lead = ${yes} AND direct_chat = ${yes}

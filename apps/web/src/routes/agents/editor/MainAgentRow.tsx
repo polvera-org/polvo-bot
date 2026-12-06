@@ -41,8 +41,11 @@ export function MainAgentRow({
   const confirm = async () => {
     try {
       const made = await make.mutateAsync(agent.id);
-      // The draft takes what the server changed, so a later save does not undo it.
-      const added = made.skills.filter((id) => !form.skills.includes(id));
+      // The draft takes what the server changed, so a later save does not undo it: only the
+      // skills the server added, so a saved skill removed in the draft stays removed.
+      const added = made.skills.filter(
+        (id) => !agent.skills.includes(id) && !form.skills.includes(id),
+      );
       onChange({ canLead: true, skills: [...form.skills, ...added] });
       setAsking(false);
       toast({ title: `${agent.name} is the main agent`, variant: "success" });

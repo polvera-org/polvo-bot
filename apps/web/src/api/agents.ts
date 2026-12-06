@@ -33,7 +33,10 @@ export const useAgents = () => useSpaceQuery(["agents"], listAgents);
 export const useAgent = (id: string) =>
   useSpaceQuery(["agents", id], () => getAgent(id), id !== "");
 
-/** An agent's thread changes with it (made with a chat agent, renamed, archived on delete). */
+/**
+ * An agent's thread changes with it (made with a chat agent, renamed, archived on delete), and so
+ * may the main agent (`mainAgentId` in the space settings): it is worked out from the agents.
+ */
 const agentsAndChats = (invalidate: ReturnType<typeof useInvalidateSpace>) =>
   Promise.all([
     invalidate("agents"),
@@ -41,6 +44,7 @@ const agentsAndChats = (invalidate: ReturnType<typeof useInvalidateSpace>) =>
     invalidate("team"),
     // The profile joins what an edit changes (skills, tools, program, limits, helpers).
     invalidate("agent-profile"),
+    invalidate("space-settings"),
   ]).then(() => undefined);
 
 export function useCreateAgent() {
@@ -61,17 +65,13 @@ export function useDeleteAgent() {
   return useMutation({ mutationFn: deleteAgent, onSuccess: () => agentsAndChats(invalidate) });
 }
 
-/** The main agent is a space setting, so the settings are read again too. */
+/** The main agent's skills may be added to the space too, so the skills are read again. */
 export function useMakeMainAgent() {
   const invalidate = useInvalidateSpace();
   return useMutation({
     mutationFn: makeMainAgent,
     onSuccess: () =>
-      Promise.all([
-        agentsAndChats(invalidate),
-        invalidate("space-settings"),
-        invalidate("skills"),
-      ]).then(() => undefined),
+      Promise.all([agentsAndChats(invalidate), invalidate("skills")]).then(() => undefined),
   });
 }
 

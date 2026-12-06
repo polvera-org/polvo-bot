@@ -35,6 +35,7 @@ import {
   setAgentSkills,
   setAgentWorkspaces,
   setPushPrefs,
+  updateAgent,
   updateSpaceSettings,
 } from "../src/index.js";
 import type { SettingsBundle, Space } from "../src/index.js";
@@ -299,6 +300,15 @@ describe.skipIf(!reachable)(`main agent (${LEG})`, () => {
     const stored = await agentAged("stored", 20, { canLead: true, directChat: true });
     await updateSpaceSettings(space, { defaultAgentId: stored.id });
     await deleteAgent(space, stored.id);
+    expect((await getMainAgent(space))?.id).toBe(old.id);
+  });
+
+  it("falls back to the oldest lead when the stored agent's direct chat is turned off", async () => {
+    const old = await agentAged("old-lead", 10, { canLead: true, directChat: true });
+    const stored = await agentAged("stored", 20, { canLead: true, directChat: true });
+    await updateSpaceSettings(space, { defaultAgentId: stored.id });
+    expect((await getMainAgent(space))?.id).toBe(stored.id);
+    await updateAgent(space, stored.id, { directChat: false });
     expect((await getMainAgent(space))?.id).toBe(old.id);
   });
 

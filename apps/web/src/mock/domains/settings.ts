@@ -98,13 +98,13 @@ export function orchestrationLimits(ctx: MockContext): Limits {
 }
 
 /**
- * As the API's `getMainAgent`: the stored agent while the space has it, else the oldest agent
- * with Can lead and direct chat, else null.
+ * As the API's `getMainAgent`: the stored agent while the space has it with direct chat on, else
+ * the oldest agent with Can lead and direct chat, else null.
  */
 export function mainAgentIdOf(ctx: MockContext): string | null {
   const stored = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS).get(ctx.space())?.mainAgentId;
   const agents = inSpace<AgentRow>(ctx, T.agents);
-  if (stored && agents.some((a) => a.id === stored)) return stored;
+  if (stored && agents.some((a) => a.id === stored && a.directChat)) return stored;
   const leads = agents
     .filter((a) => a.canLead && a.directChat)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
