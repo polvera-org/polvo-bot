@@ -1340,6 +1340,20 @@ test("image.yml publishes (not drafts) a version with a pre-release part (0.2.0-
   }
 });
 
+test("releasing.md requires every environment image.yml names to exist, limited to tags v*, before a tag", () => {
+  // GitHub creates an environment a job names on first use, with no rules: the docs must say to
+  // create each one, with its v* rule, before the tag that first uses it.
+  const yml = readFileSync(path.join(ROOT, ".github/workflows/image.yml"), "utf8");
+  const envs = [...new Set([...yml.matchAll(/^ {4}environment: ([\w-]+)$/gm)].map((m) => m[1]))];
+  assert.ok(envs.length > 0, "image.yml names no environment");
+  const doc = readFileSync(path.join(ROOT, "docs/releasing.md"), "utf8");
+  const rule = doc.match(/^- \*\*Both environments exist before a tag is pushed\.\*\*[\s\S]*?(?=\n- |\n\n)/m);
+  assert.ok(rule, "docs/releasing.md has no rule that the environments exist before a tag");
+  for (const env of envs) {
+    assert.match(rule[0], new RegExp("`" + env + "`\\s+with deployments limited\\s+to tags `v\\*`"), env);
+  }
+});
+
 test("S1: the Sandcrab pin is 0.1.0's x86_64 Linux archive, with a sha256", () => {
   const pin = keyValues(path.join(ROOT, "deploy/sandcrab/sandcrab.pin"));
   assert.deepEqual(Object.keys(pin).sort(), [

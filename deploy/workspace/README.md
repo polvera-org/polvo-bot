@@ -129,6 +129,12 @@ workflow's own tag check is not a gate, since a tag runs its own commit's copy o
 required reviewers), so a run waits for one approval, after every build and test and before any
 version tag. The environments' protection is set in the repository's settings, not by the
 workflow, alongside a tag ruleset that lets only maintainers create, move or delete `v*` tags.
+Both environments must exist with their `v*` rule before a tag is pushed: GitHub creates an
+environment a job names on first use, with no rules, and then anyone who can push a tag can push
+digests and publish a release. `release` (with its reviewers and `v*` rule) and the tag ruleset
+are in place; `release-push` is new with the single-approval flow and is not yet confirmed to
+exist, so create it before the next tag. This flow (one approval, the release published
+directly) has not run on a tag yet.
 
 Whether the packages (`polvo`, `polvo-isolation`) are public is the owner's decision (design D1),
 set in each package's settings on GitHub, not by the workflow. Both are public, so an install

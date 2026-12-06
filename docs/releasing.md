@@ -8,6 +8,14 @@ Tagging and publishing are the maintainers' to do.
 
 ## The rules
 
+- **Both environments exist before a tag is pushed.** In Settings, Environments: `release-push`
+  with deployments limited to tags `v*` and no reviewers, and `release` with deployments limited
+  to tags `v*` and required reviewers. A job that names an environment that does not exist makes
+  GitHub create it on first use with no rules at all: `build`, `template` and `release` would then
+  push digests and publish a signed, public release behind nothing but the workflow's own tag
+  check, which is no gate. `release` and the tag ruleset are in place; `release-push` is new with
+  the single-approval flow and not yet confirmed to exist: create it, with its `v*` rule, before
+  the next tag.
 - **One version, one tag, never moved.** The workflow refuses a version whose image or sandbox
   image is already tagged, and the tag ruleset refuses moving or deleting a `v*` tag.
 - **A version with a pre-release part** (`0.2.0-rc.1`) is published as a pre-release.
@@ -35,7 +43,9 @@ Tagging and publishing are the maintainers' to do.
    `release` run in the `release-push` environment (tags `v*` only, no reviewers); `publish` runs in
    `release`, which needs a reviewer's approval. It waits until both architectures and the template
    are built and tested, and nothing is tagged before it. (For 0.1.0-rc.2, when every job was in
-   `release`, the run took about 7 minutes and three approvals.)
+   `release`, the run took about 7 minutes and three approvals. The single approval with a release
+   published directly has not run on a tag yet; only the stub test in
+   `scripts/workspace-install.test.mjs` runs the `gh release create` step.)
 4. **Check the release.** `release` attaches the stamped `install.sh`, the other release files,
    `SHA256SUMS` and the signature bundle `SHA256SUMS.sigstore.json` to a release it publishes
    directly (not a draft), with both image digests in its notes. Check the notes name the version
