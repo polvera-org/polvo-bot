@@ -43,7 +43,9 @@ schedule, long text); **Advanced** holds the workspace, where the conversation g
 with, the model, how long to wait for an OK, and another conversation to post in: a newcomer can ignore
 all of them. Where an agent step's conversation goes is _Its own conversation_, _My main chat with this
 agent_ or _Another chat of mine with this agent_; only the last shows a _Chat_ picker, which lists that
-agent's open chats (the main one first, no archived or child chats). Changing the agent, or picking
+agent's open chats (the main one first, no archived or child chats). A chat picked earlier that is older
+than the newest hundred still shows; it reads _That chat is gone_ only once it is deleted, archived or
+another agent's. Changing the agent, or picking
 another place, drops the chosen chat. Text fields hold earlier results as readable chips (`⟨Mila's answer⟩`) via _Insert_; they
 are stored as real references. A step that reaches outside polvo says _Asks you first_; any other step
 offers _Wait for my OK before this_. Dragging a step onto a connection moves it there, but nothing needs

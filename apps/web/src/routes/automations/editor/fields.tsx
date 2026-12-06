@@ -16,7 +16,14 @@ import {
 } from "@polvo/ui";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { useAgentChatChoices, type Agent } from "../../../api";
+import {
+  ApiError,
+  useAgentChatChoices,
+  useThread,
+  useThreads,
+  type Agent,
+  type Thread,
+} from "../../../api";
 import { Disclosure } from "../../../components/Disclosure";
 import { agentSeed } from "../../../lib/agents";
 import { insertToken, segments, toDisplay, toStored, tokenAt } from "./model/refs";
@@ -408,9 +415,15 @@ export function AgentPicker({
   );
 }
 
+/** A chat a step may post in: an open chat of this agent, not a child chat. */
+const isChatChoice = (t: Thread, agentId: string) =>
+  t.kind === "agent" && t.agentId === agentId && !t.archived && !t.parentThreadId;
+
 /**
  * One of the agent's own chats, for a step that posts there: its open chats, without child chats
- * or a routine's thread. The main chat leads, then the others, newest first.
+ * or a routine's thread. The main chat leads, then the others, newest first. A chat picked earlier
+ * that is older than the newest page is read by id: it is called gone only when that read finds
+ * it missing, archived, a child chat or another agent's.
  */
 export function ChatPicker({
   label,
@@ -428,37 +441,60 @@ export function ChatPicker({
   error?: ReactNode;
 }) {
   const chats = useAgentChatChoices(agentId);
-  const options: SelectOption[] = useMemo(() => {
-    const open = (chats.data?.items ?? []).filter(
-      (t) => t.kind === "agent" && t.agentId === agentId && !t.archived && !t.parentThreadId,
+  // The page holds the newest chats only. The main chat may be older: the chat list carries every
+  // agent's main chat, so it is taken from there when the page lacks it.
+  const sidebar = useThreads();
+  const known = useMemo(() => {
+    const open = (chats.data?.items ?? []).filter((t) => isChatChoice(t, agentId));
+    const main = (sidebar.data ?? []).find(
+      (t) => isChatChoice(t, agentId) && t.isDefault !== false,
     );
+    return main && !open.some((t) => t.id === main.id) ? [main, ...open] : open;
+  }, [chats.data, sidebar.data, agentId]);
+  // A picked chat outside the page may still be there: only reading it by id says it is gone.
+  const outside = chats.isSuccess && value !== "" && !known.some((t) => t.id === value);
+  const picked = useThread(outside ? value : "");
+  const pickedOpen = outside && picked.data && isChatChoice(picked.data, agentId);
+  const options: SelectOption[] = useMemo(() => {
+    const open = pickedOpen && picked.data ? [...known, picked.data] : known;
     const main = open.filter((t) => t.isDefault !== false);
     const others = open.filter((t) => t.isDefault === false);
     return [
       ...main.map((t) => ({ value: t.id, label: "Main chat" })),
       ...others.map((t) => ({ value: t.id, label: t.title || "Untitled chat" })),
     ];
-  }, [chats.data, agentId]);
-  const loaded = chats.isSuccess;
-  const missing = loaded && value !== "" && !options.some((o) => o.value === value);
+  }, [known, pickedOpen, picked.data]);
+  const gone =
+    outside &&
+    ((picked.isSuccess && !pickedOpen) ||
+      (picked.error instanceof ApiError && picked.error.status === 404));
+  const failed = chats.isError || (outside && picked.isError && !gone);
+  const loading = agentId !== "" && !failed && (chats.isPending || (outside && picked.isPending));
   return (
     <Select
       label={label}
       hint={hint}
-      value={missing ? "" : value}
+      value={options.some((o) => o.value === value) ? value : ""}
       onChange={onChange}
       options={options}
       placeholder={
         agentId === ""
           ? "Pick an agent first"
-          : !loaded
+          : loading
             ? "Loading chats…"
-            : options.length
+            : options.length || failed
               ? "Pick a chat"
               : "No chats with this agent yet"
       }
-      error={error ?? (missing ? "That chat is gone. Pick another." : undefined)}
-      disabled={!loaded || options.length === 0}
+      error={
+        error ??
+        (gone
+          ? "That chat is gone. Pick another."
+          : failed
+            ? "Could not load the chats. Try again."
+            : undefined)
+      }
+      disabled={loading || options.length === 0}
     />
   );
 }

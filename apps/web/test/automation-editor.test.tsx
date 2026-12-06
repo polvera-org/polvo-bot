@@ -288,6 +288,94 @@ describe("automation editor: an agent step that posts in a chat I picked", () =>
       expect(chat).toHaveAccessibleDescription(/Pick the chat this step posts in\./),
     );
   });
+
+  const zineApi = (server: MockServer, path: string, init: RequestInit = {}) =>
+    server.fetch(`/api${path}`, {
+      ...init,
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+    });
+
+  const openRecapChat = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole("button", { name: /^Ask Zine Editor\./ }));
+    await user.click(screen.getByText("Advanced"));
+    return screen.findByRole("combobox", { name: /^Chat/ });
+  };
+
+  it("a picked chat older than the newest hundred still shows, with the main chat first", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp(`/automations/${RECAP}/edit`, { ...polvera, viewport: "phone" });
+    // A hundred newer chats push the picked one, and the main chat, out of the newest page.
+    for (let i = 1; i <= 100; i++)
+      await zineApi(server, `/agents/${AGENT.polZine}/threads`, {
+        method: "POST",
+        body: JSON.stringify({ title: `Slack thread ${i}` }),
+      });
+    const page = (await (
+      await zineApi(server, `/agents/${AGENT.polZine}/threads?children=false&limit=100`)
+    ).json()) as { items: { id: string; isDefault: boolean }[] };
+    expect(page.items.map((t) => t.id)).not.toContain(CHAT.zineRetro);
+    expect(page.items.some((t) => t.isDefault)).toBe(false);
+
+    const chat = await openRecapChat(user);
+    await waitFor(() => expect(chat).toHaveTextContent("Issue 2 retrospective"));
+    expect(chat).not.toHaveAccessibleDescription(/That chat is gone/);
+
+    await user.click(chat);
+    const names = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(names[0]).toBe("Main chat");
+    expect(names).toContain("Slack thread 100");
+    expect(names).toContain("Issue 2 retrospective");
+  });
+
+  it("calls the picked chat gone once it is archived", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp(`/automations/${RECAP}/edit`, { ...polvera, viewport: "phone" });
+    const archived = await zineApi(server, `/threads/${CHAT.zineRetro}`, {
+      method: "PATCH",
+      body: JSON.stringify({ archived: true }),
+    });
+    expect(archived.ok).toBe(true);
+    const chat = await openRecapChat(user);
+    await waitFor(() =>
+      expect(chat).toHaveAccessibleDescription(/That chat is gone\. Pick another\./),
+    );
+    expect(chat).not.toHaveTextContent("Issue 2 retrospective");
+    expect(chat).toBeEnabled();
+  });
+
+  it("calls the picked chat gone once it is deleted", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp(`/automations/${RECAP}/edit`, { ...polvera, viewport: "phone" });
+    expect(
+      (await zineApi(server, `/threads/${CHAT.zineRetro}`, { method: "DELETE" })).ok,
+    ).toBe(true);
+    const chat = await openRecapChat(user);
+    await waitFor(() =>
+      expect(chat).toHaveAccessibleDescription(/That chat is gone\. Pick another\./),
+    );
+  });
+
+  it("says so when the chats cannot be read, instead of loading for ever", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp(`/automations/${RECAP}/edit`, { ...polvera, viewport: "phone" });
+    const real = server.fetch;
+    vi.spyOn(server, "fetch").mockImplementation((url, init) =>
+      String(url).includes(`/agents/${AGENT.polZine}/threads`)
+        ? Promise.resolve(
+            new Response(JSON.stringify({ error: { code: "internal", message: "down" } }), {
+              status: 500,
+              headers: { "content-type": "application/json" },
+            }),
+          )
+        : real(url, init),
+    );
+    const chat = await openRecapChat(user);
+    await waitFor(() =>
+      expect(chat).toHaveAccessibleDescription(/Could not load the chats\. Try again\./),
+    );
+    expect(chat).not.toHaveTextContent("Loading chats…");
+    expect(chat).not.toHaveAccessibleDescription(/That chat is gone/);
+  });
 });
 
 describe("automation editor: problems, saving and switching on", () => {

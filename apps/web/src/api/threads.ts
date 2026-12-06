@@ -180,7 +180,11 @@ export function useAgentThreads(agentId: string, archived: boolean) {
 /** At most this many chats in a step's chat picker. */
 export const AGENT_CHAT_CHOICES = 100;
 
-/** The agent's open, ordinary chats for a step's chat picker, newest first. Off without one. */
+/**
+ * The agent's newest open, ordinary chats for a step's chat picker, newest first. Off without one.
+ * One page only: a chat missing from it is not gone (read it with `useThread`), and the main chat
+ * may be older than the page (`useThreads` carries every agent's main chat).
+ */
 export const useAgentChatChoices = (agentId: string) =>
   useSpaceQuery(
     ["threads", "agent", agentId, "choices"],
