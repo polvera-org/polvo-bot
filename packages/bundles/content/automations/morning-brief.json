@@ -4,7 +4,7 @@
   "name": "Morning brief",
   "summary": "Every morning at 8 your main agent briefs you on your GitHub board in your chat with it.",
   "pitch": "The board-driven morning note: today's priorities, what the work loop started, what waits on you and what is blocked, in your chat with your main agent.",
-  "whenOn": "Every day at 08:00 (your space's time zone) it reads the work status and wakes your main agent in your own chat with it, even when work is in flight; if you are typing to it then, it waits its turn. Your main agent reads the ledger, your board and its children and briefs you in one screen: 3 to 5 priorities for today, what started, the goals that look done, the 3 issues readied, what waits on you, what is blocked, and one question. With no goals set yet, it opens by offering to set them with you. It starts and moves nothing. It needs the GitHub plugin and your main agent on its computer, with a token that can read the board. For a plain morning note without GitHub, use Morning summary.",
+  "whenOn": "Every day at 08:00 (your space's time zone) it reads the work status and wakes your main agent in your own chat with it, even when work is in flight; if you are typing to it then, it waits its turn. Your main agent reads the ledger, your board and its children and briefs you in one screen: 3 to 5 priorities for today, what started, the goals that look done, the issues readied, what waits on you, what is blocked, and one question. With no goals set yet, it opens by offering to set them with you. It starts and moves nothing. It needs the GitHub plugin and your main agent on its computer, with a token that can read the board. For a plain morning note without GitHub, use Morning summary.",
   "tags": [
     "routine",
     "github"

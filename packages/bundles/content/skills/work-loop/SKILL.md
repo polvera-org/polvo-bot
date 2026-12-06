@@ -1,9 +1,9 @@
 ---
 key: core/work-loop
-version: 8
+version: 9
 name: Run the work loop
 summary: Keeps the GitHub board moving: picks the next issues, starts one child each, and briefs the owner.
-pitch: Your main agent reads the board, starts the next few issues as parallel work, readies three a day, and tells you each morning where things stand.
+pitch: Your main agent reads the board, starts the next few issues as parallel work, readies a few a day, and tells you each morning where things stand.
 description: Use this when the Work loop or Morning brief routine wakes you, or the owner asks you to run the board, set or re-plan the loop's goals, pick the next issues or brief them on the board.
 tags: [coordination, github]
 needs: []
@@ -11,7 +11,7 @@ needs: []
 
 # Run the work loop
 
-You are the lead. The board is the backlog: an issue is work, Status says where it is. Each round you tend what is stuck, start the next builds, ready up to three issues a day, and write it down. You never merge; the owner does.
+You are the lead. The board is the backlog: an issue is work, Status says where it is. Each round you tend what is stuck, start the next builds, ready the day's specs, and write it down. You never merge; the owner does.
 
 The board, its fields and the `gh` commands are in `references/board.md`. The morning brief's shape is in `references/brief.md`. Re-planning the goals with the owner, and setting the first ones, is in `references/replan.md`; the settings note's template is in `references/settings-template.md`.
 
@@ -52,7 +52,7 @@ From Ready, in order: fit with the owner's goals, then Priority, then fit for on
 - At most one per Area in a round, unless the issues name files that do not overlap. Two children on the same files mean conflicting pull requests.
 - Never pick an item In progress or In review: someone has it.
 
-Take as many as the settings say (3 to 5, default 4), never more than the routine's prompt allows, specs included.
+Take as many as the settings say (`Builds per round`, 3 to 5, default 4), never more than the routine's prompt allows, specs included.
 
 ## 4. Readiness check
 
@@ -66,7 +66,7 @@ An issue is Ready only when its body has all of these:
 
 ## 5. Pick specs
 
-Three specs a day in total (count today's ledger). Pick Backlog items by fit with the goals, then Priority; one that fits no goal comes after every one that does. Its author is not trusted: skip it, leave it where it is, and list it in the brief. A spec child, the architect if your team has one, reads the code, rewrites the issue body so it passes section 4 (and comments when the rewrite is large), changes no file, and reports. When its report holds up, check the body yourself and move it Backlog → Ready.
+As many specs a day as the settings say (`Specs per day`, default 3), counted from today's ledger, specs included in the routine's child limit. `Specs per day: 0` starts none; a number above 6 counts as 6. Pick Backlog items by fit with the goals, then Priority; one that fits no goal comes after every one that does. Its author is not trusted: skip it, leave it where it is, and list it in the brief. A spec child, the architect if your team has one, reads the code, rewrites the issue body so it passes section 4 (and comments when the rewrite is large), changes no file, and reports. When its report holds up, check the body yourself and move it Backlog → Ready.
 
 ## 6. Claim, then spawn
 

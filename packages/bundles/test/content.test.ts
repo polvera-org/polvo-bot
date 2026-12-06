@@ -747,16 +747,23 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(s5).toMatch(/fits no goal comes after every one that does/);
   });
 
-  it("readies three specs a day, and every copy of that number says three", () => {
-    expect(section(5)).toMatch(/^## 5\. Pick specs\n\nThree specs a day in total/);
-    expect(file("references/settings-template.md")).toMatch(/specs per day 3;/);
-    expect(file("references/brief.md")).toMatch(/at most three a day/);
-    expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/readies 3 Backlog issues a day/);
-    expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/the 3 issues readied/);
-    expect(catalog.listing("core/hourly-work-loop")!.pitch).toMatch(/readies three a day\./);
-    expect(skill.body).toMatch(/ready up to three issues a day/);
+  it("readies as many specs a day as the settings note says, 3 by default, and no copy fixes the number", () => {
+    expect(section(5)).toMatch(
+      /^## 5\. Pick specs\n\nAs many specs a day as the settings say \(`Specs per day`, default 3\), counted from today's ledger, specs included in the routine's child limit\./,
+    );
+    expect(section(3)).toMatch(/specs included/);
+    const tpl = file("references/settings-template.md");
+    expect(tpl).toMatch(/^- Builds per round: 4\n- Specs per day: 3$/m);
+    expect(tpl).toMatch(/\*\*Specs per day\*\*: .*0 to 6.*default 3/);
+    expect(file("references/replan.md")).toMatch(/Specs per day 3/);
+    expect(file("references/brief.md")).toMatch(/at most the day's spec limit/);
+    expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/readies Backlog issues, 3 a day unless your settings note says otherwise/);
+    expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/the issues readied/);
+    expect(catalog.listing("core/hourly-work-loop")!.pitch).toMatch(/readies a few a day\./);
+    expect(skill.body).toMatch(/ready the day's specs/);
     const texts = [skill.body, ...(skill.files ?? []).map((f) => f.content), ...WORK_LOOP_ROUTINES.flatMap((k) => [catalog.listing(k)!.whenOn, catalog.listing(k)!.pitch])];
-    for (const t of texts) expect(t).not.toMatch(/two specs|specs per day 2|readies (2|two)\b|ready two|the (2|two) issues readied/i);
+    for (const t of texts)
+      expect(t).not.toMatch(/(two|three|2|3) specs a day|specs per day [23];|readies (2|3|two|three)\b|ready (up to )?(two|three)|the (2|3|two|three) issues readied|at most (two|three) a day/i);
   });
 
   it("gives each goal a done-when GitHub can answer, and says how to read it", () => {
