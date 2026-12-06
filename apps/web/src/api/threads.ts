@@ -321,8 +321,7 @@ export function useRemoveQueuedMessage(id: string) {
 
 /**
  * The chat's setup for the composer's strip. Under the thread's key, so every change to the
- * thread (a pick applied, a run that made a branch) reads it again. Not retried: a server without
- * it answers 404, and the strip falls back to what the thread says.
+ * thread (a pick applied, a run that made a branch) reads it again.
  */
 export function useThreadWorkspace(id: string) {
   const spaceId = useActiveSpaceId();
@@ -330,7 +329,6 @@ export function useThreadWorkspace(id: string) {
     queryKey: spaceKey(spaceId, "threads", id, "workspace"),
     queryFn: () => getThreadWorkspace(id),
     enabled: spaceId !== null && id !== "",
-    retry: false,
   });
 }
 

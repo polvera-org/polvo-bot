@@ -51,8 +51,18 @@ export function compactionNumbers(c: CompactionNumbers | undefined): string | nu
 }
 
 /** The line a divider draws, and the one sentence behind it. */
-export function dividerWords(kind: DividerKind, agent: string): { label: string; why: string } {
+export function dividerWords(
+  kind: DividerKind,
+  agent: string,
+  /** `handover`: where it continues, "on Codex · Auto, in docs-site" (`continueWords`). */
+  where?: string,
+): { label: string; why: string } {
   switch (kind) {
+    case "handover":
+      return {
+        label: where ? `${agent} continues ${where}, from a summary` : `${agent} continues from a summary`,
+        why: `The chat moved to another program, model or start folder. ${agent} carries on from a summary of the conversation above, so some detail may not have made it.`,
+      };
     case "new":
       return {
         label: "New conversation",

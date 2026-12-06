@@ -12,9 +12,9 @@ import {
   setupLineOf,
   switchesOf,
   toggleFolder,
-  workspaceFromSegment,
   type SetupDraft,
 } from "../src/routes/chat/setup";
+import { dividerWords } from "../src/routes/chat/words";
 
 /*
  * The composer's setup: what the next message thinks with and where it works, staged in the
@@ -202,34 +202,15 @@ describe("what Apply sends and asks", () => {
   });
 });
 
-describe("before the server says the chat's workspace", () => {
-  it("reads it from the thread's segment: its folder first, then the agent's other folders", () => {
-    const ws = workspaceFromSegment(
-      {
-        index: 0,
-        sessionId: null,
-        harness: "claude",
-        model: null,
-        pickedBy: null,
-        workspaceId: BOT,
-        workspaceName: "polvo-bot",
-        branch: "agent/x",
-        extraFolders: [{ workspaceId: DOCS, name: "docs-site" }],
-      },
-      [
-        { id: BOT, defaultBranch: "dev" },
-        { id: DOCS, defaultBranch: "main" },
-      ],
+describe("the hand-over divider", () => {
+  it("says what the chat continues on, from a summary", () => {
+    expect(dividerWords("handover", "Ori", "on Codex · Auto").label).toBe(
+      "Ori continues on Codex · Auto, from a summary",
     );
-    expect(ws.folders.map((f) => [f.name, f.primary, f.baseBranch, f.branch, f.behind])).toEqual([
-      ["polvo-bot", true, "dev", "agent/x", null],
-      ["docs-site", false, "main", null, null],
-    ]);
-    expect(setupLineOf(ws, HARNESSES)).toMatchObject({ model: "Claude Code · Auto", folders: "polvo-bot +1" });
-    const bare = workspaceFromSegment(
-      { index: 0, sessionId: null, harness: null, model: null, pickedBy: null, workspaceId: null, workspaceName: null, branch: null },
-      undefined,
+    expect(dividerWords("handover", "Ori", "on Claude Code · Opus, in docs-site").label).toBe(
+      "Ori continues on Claude Code · Opus, in docs-site, from a summary",
     );
-    expect(bare.folders).toEqual([]);
+    expect(dividerWords("handover", "Ori").label).toBe("Ori continues from a summary");
+    expect(dividerWords("handover", "Ori").why).toMatch(/summary/);
   });
 });

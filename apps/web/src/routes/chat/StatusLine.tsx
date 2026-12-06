@@ -1,7 +1,7 @@
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
-import type { SessionDto, ThreadSegment } from "@polvo/shared";
+import type { SessionDto, ThreadSegment, ThreadWorkspaceDto } from "@polvo/shared";
 import { Button, Icon, Popover, Sheet } from "@polvo/ui";
 import { useMemo, useState, type ReactNode } from "react";
 
@@ -12,7 +12,7 @@ import { useThreadWork } from "../../api/work";
 import { useIsPhone } from "../../lib/viewport";
 import type { Row } from "./history";
 import { SETUP_TITLE, SetupPanel } from "./SetupPanel";
-import { setupLineOf, workspaceFromSegment, type SetupLine } from "./setup";
+import { setupLineOf, type SetupLine } from "./setup";
 import { useSettings } from "./sheets";
 import {
   branchFactsOf,
@@ -170,7 +170,7 @@ export function StatusLine({
   onOpenChange,
 }: {
   threadId: string;
-  /** The segment the next message goes to: the setup while the server's own view is not read. */
+  /** The segment the next message goes to: whether it started, and its folder's name. */
   segment: ThreadSegment;
   session: SessionDto | null;
   rows: readonly Row[];
@@ -193,12 +193,8 @@ export function StatusLine({
     onOpenChange?.(v);
   };
   const harnesses = useHarnesses().data;
-  const workspaces = useWorkspaces().data;
-  const read = useThreadWorkspace(threadId).data;
-  const ws = useMemo(
-    () => read ?? workspaceFromSegment(segment, workspaces),
-    [read, segment, workspaces],
-  );
+  // The setup half waits for the server's word on it; the changes half does not.
+  const ws = useThreadWorkspace(threadId).data;
   // Outside the panel: the panel closes on Apply, and the server may still ask about changes.
   const { apply, question } = useSettings(threadId, () => undefined);
   const input = useLineInput({
@@ -208,7 +204,7 @@ export function StatusLine({
     rows,
     mergedInto,
   });
-  const setup = setupLineOf(ws, harnesses);
+  const setup = ws ? setupLineOf(ws, harnesses) : null;
   const changes = statusLineOf(input);
   const waiting = changes.parts.some((p) => p.tone === "waiting");
   const editable = onOpen !== null && mergedInto === null;
@@ -219,7 +215,7 @@ export function StatusLine({
     (session?.changes === "committed" || session?.changes === "pr_open");
   const canOpen = editable && (changes.parts.length > 0 || kept);
 
-  const panel = (frame: (body: ReactNode, foot: ReactNode) => ReactNode) => (
+  const panel = (ws: ThreadWorkspaceDto, frame: (body: ReactNode, foot: ReactNode) => ReactNode) => (
     <SetupPanel
       ws={ws}
       agentName={agentName}
@@ -231,7 +227,7 @@ export function StatusLine({
       frame={frame}
     />
   );
-  const trigger = (props: object) => (
+  const trigger = (setup: SetupLine) => (props: object) => (
     <Button
       {...props}
       variant="ghost"
@@ -253,19 +249,19 @@ export function StatusLine({
       role="group"
       aria-label="Setup and changes"
     >
-      {!editable ? (
+      {!ws || !setup ? null : !editable ? (
         <span className="status-line__still" data-testid="status-setup">
           <SetupParts line={setup} phone={phone} />
         </span>
       ) : phone ? (
         <>
-          {trigger({
+          {trigger(setup)({
             "aria-haspopup": "dialog",
             "aria-expanded": open,
             onClick: () => setOpen((v) => !v),
           })}
           {open
-            ? panel((body, foot) => (
+            ? panel(ws, (body, foot) => (
                 <Sheet
                   open
                   onClose={() => setOpen(false)}
@@ -287,10 +283,10 @@ export function StatusLine({
           placement="top-start"
           aria-label={SETUP_TITLE}
           className="setup-panel"
-          trigger={trigger}
+          trigger={trigger(setup)}
         >
           {open
-            ? panel((body, foot) => (
+            ? panel(ws, (body, foot) => (
                 <>
                   {body}
                   {foot}

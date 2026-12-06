@@ -592,6 +592,8 @@ function endSegment(
   row: ThreadRowX,
   reason: SegmentReason,
   next: NonNullable<ThreadRowX["next"]> = {},
+  /** Another program or start folder after something was said: the chat goes on from a summary. */
+  handover?: ThreadRowX["marks"][number]["handover"],
 ): ThreadRowX {
   const current = currentSession(ctx, row);
   const now = ctx.now();
@@ -610,8 +612,12 @@ function endSegment(
             id: ctx.uuid(),
             at: now,
             segmentIndex: index,
-            reason:
-              reason === "workspace-changed" || reason === "compact" ? reason : "new",
+            ...(handover
+              ? { reason: "handover" as const, handover }
+              : {
+                  reason:
+                    reason === "workspace-changed" || reason === "compact" ? reason : ("new" as const),
+                }),
           },
         ]
       : row.marks,
@@ -978,11 +984,23 @@ export const routes = [
       requireRest(ctx, current, v.decision);
       return dtoOf(
         ctx,
-        endSegment(ctx, row, moved ? "workspace-changed" : "new", {
-          harness: v.harness ?? current.harness,
-          model: v.model ?? (switched ? undefined : current.model),
-          workspaceId: v.workspaceId === undefined ? current.workspaceId : v.workspaceId,
-        }),
+        endSegment(
+          ctx,
+          row,
+          moved ? "workspace-changed" : "new",
+          {
+            harness: v.harness ?? current.harness,
+            model: v.model ?? (switched ? undefined : current.model),
+            workspaceId: v.workspaceId === undefined ? current.workspaceId : v.workspaceId,
+          },
+          {
+            harness: v.harness ?? current.harness,
+            model: v.model ?? (switched ? null : current.model),
+            workspaceName: moved && v.workspaceId
+              ? (ctx.db.table<WorkspaceRow>(T.workspaces).get(v.workspaceId)?.name ?? null)
+              : null,
+          },
+        ),
       );
     }
     if (v.model !== undefined && v.model !== current.model) {

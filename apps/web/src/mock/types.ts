@@ -56,7 +56,14 @@ export type ThreadRow = {
   /** When the owner last opened the thread. Anything that finished later is unread. */
   readAt: string;
   /** Dividers: a new conversation, a compacted context, a changed workspace. */
-  marks: { id: string; at: string; segmentIndex: number; reason: ThreadDividerReason }[];
+  marks: {
+    id: string;
+    at: string;
+    segmentIndex: number;
+    reason: ThreadDividerReason;
+    /** `handover`: what the chat continues on, as the real API says it. */
+    handover?: { harness: string | null; model: string | null; workspaceName: string | null };
+  }[];
   createdAt: string;
   // Many chats per agent (orchestration). Absent on rows saved before them: the agent's one
   // chat, which is its default.

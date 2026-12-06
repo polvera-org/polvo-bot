@@ -494,9 +494,10 @@ describe("the line on screen", () => {
     expect(screen.getByTestId("status-setup")).toHaveTextContent(/^Claude Code · AutoNo folder$/);
   });
 
-  it("says the same from the thread before the server tells the chat's workspace", () => {
-    show({ ws: null, segment: { extraFolders: [{ workspaceId: DOCS, name: "docs" }] } });
-    expect(screen.getByTestId("status-setup")).toHaveTextContent(/^Opus 4\.5polvo-bot \+1$/);
+  it("says no setup until the server tells the chat's workspace; the changes still show", () => {
+    show({ ws: null, session: session({ changes: "uncommitted" }), rows: [turn(SESSION, report(3, 12, 4), "00000000-0000-4000-8000-0000000000d2")] });
+    expect(screen.queryByTestId("status-setup")).toBeNull();
+    expect(screen.getByTestId("status-open")).toHaveTextContent(/^3 uncommitted files \+12 −4$/);
   });
 
   it("is shorter on a phone, still one line", () => {

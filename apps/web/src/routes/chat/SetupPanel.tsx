@@ -135,7 +135,8 @@ function FolderRow({
   const branch = chat?.branch ?? null;
   const applied = chat?.baseBranch ?? null;
   // The count is against the base the chat has now: another base is measured after Apply.
-  const behind = base === applied ? (chat?.behind ?? 0) : null;
+  // Null: the server could not measure it, so nothing is said.
+  const behind = base === applied ? (chat?.behind ?? null) : null;
   let state: ReactNode = null;
   if (!branch) state = <span className="setup-folder__state">Starts from the latest {base}</span>;
   else if (behind !== null && behind > 0)

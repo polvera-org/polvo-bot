@@ -311,7 +311,12 @@ describe("mock threads", () => {
     });
     const items = (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.mavu)).body
       .items;
-    expect(items.at(-1)).toMatchObject({ kind: "divider", reason: "new" });
+    // Another program carries the conversation over as a summary, and the divider says on what.
+    expect(items.at(-1)).toMatchObject({
+      kind: "divider",
+      reason: "handover",
+      handover: { harness: "cursor", model: "auto", workspaceName: null },
+    });
     // A program that is not switched on in this space is refused.
     expect(
       (await call("PATCH", `/threads/${threadOf(AGENT.cobuCopy)}`, SPACE.cobu, { harness: "cursor" }))
