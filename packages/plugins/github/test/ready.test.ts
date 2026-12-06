@@ -36,7 +36,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     return (async () => {
       await seeGhPr(
         w.space,
-        { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev" },
+        { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev", labels: [] },
         w.clock.now,
       );
       return insertGhRun(w.space, {
@@ -197,7 +197,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     await (async () => {
       await seeGhPr(
         w.space,
-        { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev" },
+        { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev", labels: [] },
         w.clock.now,
       );
       await setGhPrCi(w.space, REPO, 2, sha("c"), { ciSha: sha("c"), ciState: "green" });
@@ -214,7 +214,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     const review = await setup([]);
     await seeGhPr(
       w.space,
-      { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev" },
+      { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev", labels: [] },
       w.clock.now,
     );
     await setGhPrCi(w.space, REPO, 2, sha("c"), { ciSha: sha("c"), ciState: "not_run" });

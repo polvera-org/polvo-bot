@@ -40,6 +40,7 @@ const pr = (o: Partial<GhPrSeen> = {}): GhPrSeen => ({
   title: "Add a thing",
   url: "https://github.com/acme/app/pull/7",
   authorLogin: "dev",
+  labels: [],
   ...o,
 });
 const run = (o: Record<string, unknown> = {}) => ({
@@ -80,6 +81,24 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
       const moved = await seeGhPr(db, pr({ headSha: SHA_B }), t1);
       expect(moved).toMatchObject({ event: "new_commit", headOwn: null });
       expect(moved.firstSeenHeadAt.toISOString()).toBe(t1.toISOString());
+    });
+  });
+
+  it("tenant 0035 / space 0011: stores a PR's labels; a label change on the same head is not a new head (#235)", async () => {
+    const t0 = new Date("2026-11-10T09:00:00Z");
+    const t1 = new Date("2026-11-10T09:05:00Z");
+    const t2 = new Date("2026-11-10T09:10:00Z");
+    await withSpaceDb(ctx, async (db) => {
+      const n = { number: 8, url: "https://github.com/acme/app/pull/8" };
+      const first = await seeGhPr(db, pr({ ...n, labels: [] }), t0);
+      expect(first).toMatchObject({ labels: [], event: "opened" });
+      const labelled = await seeGhPr(db, pr({ ...n, labels: ["Auto-Review", "bug"] }), t1);
+      expect(labelled).toMatchObject({ labels: ["Auto-Review", "bug"], event: "opened", headOwn: null });
+      expect(labelled.firstSeenHeadAt.toISOString()).toBe(t0.toISOString());
+      expect((await getGhPr(db, "acme/app", 8))?.labels).toEqual(["Auto-Review", "bug"]);
+      const unlabelled = await seeGhPr(db, pr({ ...n, labels: [] }), t2);
+      expect(unlabelled).toMatchObject({ labels: [], event: "opened" });
+      expect(unlabelled.firstSeenHeadAt.toISOString()).toBe(t0.toISOString());
     });
   });
 

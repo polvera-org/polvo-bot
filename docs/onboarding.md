@@ -68,13 +68,19 @@ are ready (`?recheck=1` looks again), the main agent's template (`lead`) and the
 | `timeZone` | The browser's time zone, stored on the space |
 
 It creates the owner, the space, each team member with its own chat, and the main agent with the
-chosen name, look and personality (written into the style block of its instructions). It adds a
+chosen name, look and personality (written into the style block of its instructions), stored as the
+space's main agent (`space_settings.default_agent_id`). It adds a
 delegation line from the main agent to each team member and signs you in. The main agent's chat is
 opened last, so it heads the chat list. Once the owner and space exist, every later step is tried on
 its own: a failure is logged and setup still answers 201 with what it made. A delegation line that
 would make a loop or too long a chain is left out.
 
 ## Installs set up before the main agent existed
+
+The space's main agent is found by `getMainAgent` (`@polvo/db`): the agent setup stored, else the
+oldest agent with Can lead and direct chat. Any saved agent with direct chat can be made the main
+agent in its editor (Advanced, **Make main agent**): it turns Can lead on and adds the catalog main
+agent's skills; the agent that was main before keeps its skills and Can lead.
 
 The main agent is also a ready-made agent in the Market, first on the shelf. Add it there, rename it
 and set its traits in its editor, and draw its lines to the team on the team screen. The team

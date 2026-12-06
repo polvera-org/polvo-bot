@@ -117,7 +117,7 @@ describe.skipIf(!reachable)("check command and orchestration settings", () => {
       maxChildren: 0,
     });
     expect(patched.statusCode).toBe(200);
-    const want = { timezone: before.timezone, mergeMaxLines: 2500, mergeMaxFiles: 40, mergeMaxConflictFiles: 0, maxChildren: 0 };
+    const want = { timezone: before.timezone, mainAgentId: before.mainAgentId, mergeMaxLines: 2500, mergeMaxFiles: 40, mergeMaxConflictFiles: 0, maxChildren: 0 };
     expect(spaceSettingsSchema.parse(patched.json())).toEqual(want);
     expect(spaceSettingsSchema.parse((await call("GET", "/api/space/settings")).json())).toEqual(want);
 

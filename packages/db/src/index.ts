@@ -128,7 +128,7 @@ export type { PushSubscriptionRow, PushPrefs } from "./repos/push.js";
 
 export const { isBootstrapClaimOpenFor } = landlordFns(auth);
 
-export const { getSpaceSettings, updateSpaceSettings } = spaceFns(settings);
+export const { getSpaceSettings, updateSpaceSettings, getMainAgent } = spaceFns(settings);
 export type { SpaceSettings, SpaceSettingsPatch } from "./repos/settings.js";
 
 export const {

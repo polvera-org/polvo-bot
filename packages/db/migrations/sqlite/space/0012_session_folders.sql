@@ -1,4 +1,4 @@
--- Workspace composer: a chat segment's own folder pick (Postgres: tenant 0035_session_folders).
+-- Workspace composer: a chat segment's own folder pick (Postgres: tenant 0036_session_folders).
 -- Every new column is nullable: NULL keeps the behaviour from before (the repository's base
 -- branch, and the agent's folders as the extras).
 

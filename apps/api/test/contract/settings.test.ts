@@ -107,6 +107,16 @@ describe.skipIf(!reachable)("settings contract (web client against the composed 
     expect(spaceSettingsSchema.parse(await web.getSpaceSettings()).timezone).toBe("America/Sao_Paulo");
   });
 
+  it("getSpaceSettings: mainAgentId is the resolved main agent, and a PATCH cannot set it", async () => {
+    expect(spaceSettingsSchema.parse(await web.getSpaceSettings()).mainAgentId).toBeNull();
+    // None stored: the oldest agent with Can lead and direct chat.
+    const lead = agentSchema.parse(await agents.createAgent({ name: "Lead", job: "Leads", canLead: true }));
+    expect(spaceSettingsSchema.parse(await web.getSpaceSettings()).mainAgentId).toBe(lead.id);
+    const other = agentSchema.parse(await agents.createAgent({ name: "Other", job: "Helps" }));
+    await m.c.patch("/api/space/settings", { mainAgentId: other.id });
+    expect(spaceSettingsSchema.parse(await web.getSpaceSettings()).mainAgentId).toBe(lead.id);
+  });
+
   it("archiveSpace: a second space goes; the last one cannot", async () => {
     const second = spaceSchema.parse(await spaces.createSpace("Spare"));
     await web.archiveSpace(second.id);

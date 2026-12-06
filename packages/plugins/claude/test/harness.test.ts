@@ -257,7 +257,7 @@ describe("per-run files", () => {
     const p = await harness().prepare(r);
     const plugin = p.argv[p.argv.indexOf("--plugin-dir") + 1]!;
     try {
-      expect(plugin).toBe(join(resolve(r.stateDir!), "claude", "run-skills", r.runId));
+      expect(plugin).toMatch(new RegExp(`^${join(resolve(r.stateDir!), "claude", "skills")}/[0-9a-f]{32}$`));
       expect(readFileSync(join(plugin, "skills", "work-loop", "references", "board.md"), "utf8")).toBe("B");
       // Nothing of the plugin in the run folder, which stays denied whole.
       expect(readdirSync(r.runDir)).not.toContain("claude-plugin");
@@ -269,7 +269,8 @@ describe("per-run files", () => {
     } finally {
       await p.cleanup();
     }
-    expect(existsSync(plugin)).toBe(false);
+    // Kept for the next run with the same skills; the run's own files are gone.
+    expect(existsSync(join(plugin, "skills", "work-loop", "SKILL.md"))).toBe(true);
     expect(readdirSync(r.runDir)).toEqual([]);
   });
 
@@ -280,22 +281,38 @@ describe("per-run files", () => {
     expect(readdirSync(r.runDir)).toEqual([]);
   });
 
-  it("the skills folder is removed when the run ends, and when it fails", async () => {
+  it("the skills folder outlives the run, however it ends, and is shared by the next run", async () => {
+    /** What is under `<stateDir>/claude/`: `skills/<hash>` only, nothing named for a run. */
+    const tree = (r: RunRequest) => {
+      const claude = join(r.stateDir!, "claude");
+      expect(readdirSync(claude)).toEqual(["skills"]);
+      const hashes = readdirSync(join(claude, "skills"));
+      for (const h of hashes) expect(h).toMatch(/^[0-9a-f]{32}$/);
+      expect(hashes.join(" ")).not.toContain(r.runId);
+      return hashes;
+    };
     const ok = withState();
     await echoRun(harness(), ok);
-    expect(readdirSync(join(ok.stateDir!, "claude", "run-skills"))).toEqual([]);
+    const [hash] = tree(ok);
+    expect(existsSync(join(ok.stateDir!, "claude", "skills", hash!, "skills", "work-loop", "SKILL.md"))).toBe(true);
+    // A second run of the space with the same skills finds the same folder.
+    const again = { ...withState(), stateDir: ok.stateDir! };
+    const p = await harness().prepare(again);
+    expect(p.argv[p.argv.indexOf("--plugin-dir") + 1]).toBe(join(resolve(ok.stateDir!), "claude", "skills", hash!));
+    await p.cleanup();
+    expect(tree(ok)).toEqual([hash]);
     const crashed = withState();
     Object.assign(crashed.env, { FAKE_CLI_FIXTURE: fixture("reply.jsonl"), FAKE_CLI_SCENARIO: "crash" });
     const { events } = await collectRun(await harness().start(crashed));
     expect(events.at(-1)).toMatchObject({ kind: "error", fatal: true });
-    expect(readdirSync(join(crashed.stateDir!, "claude", "run-skills"))).toEqual([]);
-    // A bad skill file fails the run before any process, and leaves no folder behind.
+    expect(tree(crashed)).toHaveLength(1);
+    // A bad skill file fails the run before any process, and leaves nothing in the state folder.
     const bad = withState({
       skills: [{ name: "bad", description: "d", body: "b", files: [{ path: "../../escape.md", content: "x" }] }],
     });
     const failed = await collectRun(await harness().start(bad));
     expect(failed.events.at(-1)).toMatchObject({ kind: "error", fatal: true });
-    expect(readdirSync(join(bad.stateDir!, "claude", "run-skills"))).toEqual([]);
+    expect(readdirSync(bad.stateDir!)).toEqual([]);
   });
 
   it("a skill file that escapes its directory fails the run before any process", async () => {

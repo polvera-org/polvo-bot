@@ -29,6 +29,7 @@ import { archiveAgentThreads } from "../repos/threads.js";
 import { sessionRow } from "../repos/conversation-rows.js";
 import type { Session } from "../repos/conversation-rows.js";
 import { getMembership, getSpace } from "../repos/landlord.js";
+import { getMainAgent, getSpaceSettings, updateSpaceSettings } from "../repos/settings.js";
 import type { Space } from "../repos/landlord.js";
 import { deletePushSubscriptionByEndpoint, upsertPushSubscription } from "../repos/push.js";
 import type { PushSubscriptionRow } from "../repos/push.js";
@@ -94,6 +95,10 @@ export interface AgentOps {
   linesInUse(): Promise<Set<string>>;
   /** Live agents' names by id. */
   agentNames(): Promise<Map<string, string>>;
+  /** The space's main agent (`getMainAgent`). */
+  getMainAgent(): Promise<Agent | null>;
+  /** Stores `agentId` as the space's main agent (`default_agent_id`); no write when it is already. */
+  setMainAgent(agentId: string): Promise<void>;
   addDelegationEdge(fromAgentId: string, toAgentId: string): Promise<void>;
   removeDelegationEdge(fromAgentId: string, toAgentId: string): Promise<void>;
   /**
@@ -188,6 +193,11 @@ function agentOps(db: Db): AgentOps {
         sql`SELECT id, name FROM agents WHERE deleted_at IS NULL`,
       );
       return new Map(rows.map((x) => [x.id, x.name]));
+    },
+    getMainAgent: () => getMainAgent(db),
+    async setMainAgent(agentId) {
+      if ((await getSpaceSettings(db)).defaultAgentId === agentId) return;
+      await updateSpaceSettings(db, { defaultAgentId: agentId });
     },
     async addDelegationEdge(fromAgentId, toAgentId) {
       await addDelegationEdge(db, fromAgentId, toAgentId);

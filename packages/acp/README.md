@@ -32,7 +32,7 @@ const harness = createAcpHarness(codexProfile, {
 | `src/bridge.ts` | `session/request_permission` → the answer. |
 | `src/probe.ts` | the health check's conversation. |
 | `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
-| `src/skills.ts` | the agent's skills as SKILL.md folders (the layout Claude's plugin uses, `skillDirName`, `skillMarkdown`, shared with it) and the run's skills folder. Pure. |
+| `src/skills.ts` | the agent's skills as SKILL.md folders (`skillFiles`, `skillDirName`, `skillMarkdown`; Claude's plugin uses the same layout under `skills/`) and the hashed skills folder (`skillsRootOf`, `acpSkillsRoot`). Pure. |
 | `src/computer.ts` | a computer run's checks: pinned artifacts under the harness root, the engine's env unchanged. Pure. |
 | `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan, `readSignIn` (what the sign-in is, for billing before the first run). |
 | `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin, |
@@ -207,7 +207,9 @@ left out on the next resume took its skill with it.
   used (mtime) and removes the folders beside it unused for `SKILLS_KEEP_MS` (7 days), leftovers
   of an unfinished write included. A session idle longer gets its folder written again.
 - **None** for a summary or untrusted run, a run with no skills, or no `req.stateDir`.
-- Profiles without `skills` get nothing from the base (Claude writes its own plugin).
+- Profiles without `skills` get nothing from the base. Claude does not write its own folder: its
+  harness calls `placeSkillFiles` (exported, with `skillsRootOf`) with its own plugin layout, so
+  its plugin lives at `<stateDir>/claude/skills/<hash>`, its `skills/` 2710 (`parentMode`).
 
 ## Computer runs
 

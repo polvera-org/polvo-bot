@@ -91,8 +91,8 @@ export function bundlesOf(c: AutomationsCtx, space: SpaceRef): Registered<Bundle
 }
 
 /**
- * A bundled automation as it would be installed: `$param` slots filled (an instance's params,
- * or none for the single copy), then agent keys swapped for ids (G10). `install: false` (a look,
+ * A bundled automation as it would be installed: `$param` slots filled (an instance's params
+ * over the entry's `paramDefaults`, or none for the single copy), then agent keys swapped for ids (G10). `install: false` (a look,
  * not a write) only finds agents already in the space: a key with none stays a key, and an agent
  * the owner deleted is not added back.
  */
@@ -112,7 +112,10 @@ export async function sourceOf(
       "not_found",
       `The plugin "${pluginId}" offers no automation "${key}" in this space. Is the plugin switched on?`,
     );
-  const rendered = renderParams(found.entry.graph, inst?.params ?? {});
+  // An instance's params under the entry's defaults: a copy installed before a slot existed has
+  // no value for it, and still updates and resets (G10).
+  const params = inst ? { ...found.entry.paramDefaults, ...inst.params } : {};
+  const rendered = renderParams(found.entry.graph, params);
   if (rendered.missing.length > 0)
     throw new AutomationError(
       "invalid_input",

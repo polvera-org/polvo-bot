@@ -334,6 +334,7 @@ export function seenOf(repo: string, p: GhPull) {
     title: p.title,
     url: p.html_url,
     authorLogin: p.user?.login ?? "",
+    labels: p.labels.map((l) => l.name),
   };
 }
 

@@ -32,6 +32,8 @@ export interface GhPr {
   title: string;
   url: string;
   authorLogin: string;
+  /** The names of the PR's labels as GitHub listed them (#235); `[]` when it has none. */
+  labels: string[];
   event: string;
   firstSeenHeadAt: Date;
   headOwn: boolean | null;
@@ -196,6 +198,7 @@ export const PR = table<GhPr>("gh_prs", {
   title: "title",
   url: "url",
   authorLogin: "author_login",
+  labels: ["labels", json<string[]>()],
   event: "event",
   firstSeenHeadAt: ["first_seen_head_at", ts],
   headOwn: ["head_own", nullable(bool)],

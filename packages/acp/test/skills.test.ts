@@ -3,21 +3,44 @@
 // readable by the run's group, one folder per set of skills (a change is a new folder, the same
 // skills the same path), old folders swept, none for a summary or untrusted run, and the folder
 // handed to the agent as a session folder on new and resume.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { isCodedError } from "@polvo/base";
+import { isErrno } from "@polvo/base/node";
 import type { RunAs, RunRequest, RunSkill } from "@polvo/kernel";
 import { collectRun, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { prepareAcpRun } from "../src/local.js";
-import { SKILLS_KEEP_MS, acpSkillsRoot, createAcpHarness, skillFiles, type AcpProfile } from "../src/index.js";
+import {
+  SKILLS_KEEP_MS,
+  acpSkillsRoot,
+  createAcpHarness,
+  placeSkillFiles,
+  skillFiles,
+  skillsRootOf,
+  type AcpProfile,
+} from "../src/index.js";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest } from "../src/testing.js";
 import { TEST_PROFILE, testOptions } from "./support.js";
+
+/** The next `randomUUID` (the temporary folder's name), when a test sets it; used once. */
+const uuid = vi.hoisted(() => ({ next: null as string | null }));
+vi.mock("node:crypto", async (importOriginal) => {
+  const crypto = await importOriginal<typeof import("node:crypto")>();
+  return {
+    ...crypto,
+    randomUUID: () => {
+      const fixed = uuid.next;
+      uuid.next = null;
+      return (fixed ?? crypto.randomUUID()) as ReturnType<typeof crypto.randomUUID>;
+    },
+  };
+});
 
 const PROFILE: AcpProfile = { ...TEST_PROFILE, skills: "extraRoot" };
 const made: RunRequest[] = [];
@@ -80,6 +103,27 @@ describe("skillFiles", () => {
   it("refuses a bundled file that escapes its skill folder", () => {
     for (const path of ["../x", "/etc/passwd", "a/../../x", "."])
       expect(() => skillFiles([{ ...TIDY, files: [{ path, content: "x" }] }])).toThrow(/escapes its skill directory/);
+  });
+
+  it("puts the skill folders where it is told inside the root; the default is `.agents/skills`", () => {
+    const files = skillFiles([RESEARCH, TIDY], "skills");
+    expect(files.map((f) => f.path)).toEqual([
+      "skills/research-brief/SKILL.md",
+      "skills/research-brief/templates/brief.md",
+      "skills/keep-memory-tidy/SKILL.md",
+    ]);
+    expect(files.map((f) => f.content)).toEqual(skillFiles([RESEARCH, TIDY]).map((f) => f.content));
+  });
+});
+
+describe("skillsRootOf", () => {
+  it("is `<stateDir>/<harness id>/skills/<hash of the files>`, as the base's own folder", () => {
+    const a = req();
+    const files = skillFiles(a.skills);
+    expect(skillsRootOf(a.stateDir!, PROFILE.id, files)).toBe(acpSkillsRoot(a, PROFILE));
+    const other = skillsRootOf("/state", "claude", files);
+    expect(other).toMatch(/^\/state\/claude\/skills\/[0-9a-f]{32}$/);
+    expect(skillsRootOf("/state", "claude", skillFiles([RESEARCH]))).not.toBe(other);
   });
 });
 
@@ -179,6 +223,84 @@ describe("writing the skills", () => {
     const r = req();
     const homes: AcpProfile = { ...PROFILE, homes: (q) => ({ env: {}, args: [], make: [join(q.stateDir!, "test-acp")], perRun: [] }) };
     await expect(prepare(r, homes)).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
+  });
+});
+
+describe("placeSkillFiles", () => {
+  const FILES = [
+    { path: "a/one.md", content: "one" },
+    { path: "a/b/two.md", content: "two" },
+  ];
+  const log = testOptions().log;
+  const place = (root: string, o: { parentMode?: number; runAs?: RunAs } = {}) =>
+    placeSkillFiles({
+      root,
+      files: FILES,
+      req: { runAs: o.runAs ?? null, runId: "r1" },
+      log,
+      ...(o.parentMode !== undefined ? { parentMode: o.parentMode } : {}),
+      ops: { chown: () => Promise.resolve() },
+    });
+
+  it("writes the files under the root; the root's parent gets `parentMode`, the folders above it 2750", async () => {
+    const state = stateDir();
+    const root = skillsRootOf(state, "claude", FILES);
+    await place(root, { parentMode: 0o2710, runAs: fakeRunAs() });
+    expect(readFileSync(join(root, "a", "b", "two.md"), "utf8")).toBe("two");
+    expect(mode(join(state, "claude"))).toBe(0o2750);
+    expect(mode(join(state, "claude", "skills"))).toBe(0o2710);
+    for (const d of [root, join(root, "a"), join(root, "a", "b")]) expect(mode(d)).toBe(0o2750);
+    expect(mode(join(root, "a", "one.md"))).toBe(0o640);
+  });
+
+  it("the root's parent is 2750 by default", async () => {
+    const state = stateDir();
+    const root = skillsRootOf(state, "claude", FILES);
+    await place(root);
+    expect(mode(join(state, "claude", "skills"))).toBe(0o2750);
+  });
+
+  it("a root already there is marked used and not written again", async () => {
+    const state = stateDir();
+    const root = skillsRootOf(state, "claude", FILES);
+    await place(root);
+    const file = join(root, "a", "one.md");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(root, old, old);
+    const written = statSync(file).mtimeMs;
+    await place(root);
+    expect(statSync(root).mtimeMs).toBeGreaterThan(old.getTime());
+    expect(statSync(file).mtimeMs).toBe(written);
+  });
+
+  it("sweeps the root's old siblings, never the root", async () => {
+    const state = stateDir();
+    const root = skillsRootOf(state, "claude", FILES);
+    const stale = join(dirname(root), "0".repeat(32));
+    mkdirSync(stale, { recursive: true });
+    const long = new Date(Date.now() - SKILLS_KEEP_MS - 60_000);
+    utimesSync(stale, long, long);
+    await place(root);
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(join(root, "a", "one.md"))).toBe(true);
+  });
+
+  it("never writes through a link planted at a file's place in the temporary folder", async () => {
+    const state = stateDir();
+    const root = skillsRootOf(state, "claude", FILES);
+    const fixed = "00000000-0000-4000-8000-000000000000";
+    const tmp = join(dirname(root), `.new-${fixed}`);
+    mkdirSync(join(tmp, "a"), { recursive: true });
+    const outside = join(state, "outside.md");
+    writeFileSync(outside, "mine");
+    symlinkSync(outside, join(tmp, "a", "one.md"));
+    uuid.next = fixed;
+    // O_EXCL refuses any entry at the place (EEXIST); O_NOFOLLOW alone would refuse the link (ELOOP).
+    await expect(place(root)).rejects.toSatisfy((e: unknown) => isErrno(e, "EEXIST", "ELOOP"));
+    expect(uuid.next).toBeNull();
+    expect(readFileSync(outside, "utf8")).toBe("mine");
+    expect(existsSync(root)).toBe(false);
+    expect(existsSync(tmp)).toBe(false);
   });
 });
 
