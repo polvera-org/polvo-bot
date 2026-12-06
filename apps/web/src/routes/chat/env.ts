@@ -24,10 +24,6 @@ export interface ChatEnv {
   readOnly: boolean;
   /** The owner paused this agent: what is sent waits until it is resumed. */
   paused?: boolean;
-  /** "Claude Sonnet" for a program and model id. */
-  thinksWith: (harness: string, model: string) => string;
-  /** Open "Thinks with…". */
-  openModel: (() => void) | null;
   /** Send a message from a card ("Try again", "Continue"). */
   say: ((text: string) => void) | null;
   /**

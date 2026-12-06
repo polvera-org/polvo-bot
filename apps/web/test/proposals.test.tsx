@@ -283,8 +283,6 @@ describe("a child whose work is proposed on its lead", () => {
       } as SessionDto,
       workspaceName: "book",
       readOnly: false,
-      thinksWith: (h, m) => `${h} ${m}`,
-      openModel: null,
       say: null,
     };
     const run: RunView = {

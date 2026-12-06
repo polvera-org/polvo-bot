@@ -11,7 +11,7 @@ import {
 } from "../src/routes/chat/commands";
 import { clearDraft, readDraft, writeDraft } from "../src/routes/chat/drafts";
 import { startersFor } from "../src/routes/chat/starters";
-import { changesHeadline, dividerWords, thinksWith } from "../src/routes/chat/words";
+import { changesHeadline, dividerWords } from "../src/routes/chat/words";
 
 const quiet: CommandContext = {
   running: false,
@@ -138,28 +138,6 @@ describe("first messages", () => {
 });
 
 describe("words", () => {
-  it("names what a conversation thinks with the way the owner knows it", () => {
-    const harnesses = [
-      {
-        id: "claude",
-        pluginId: "claude",
-        name: "Claude",
-        reportsCost: true,
-        models: [{ id: "sonnet", name: "Claude Sonnet" }],
-      },
-      {
-        id: "cursor",
-        pluginId: "cursor",
-        name: "Cursor",
-        reportsCost: false,
-        models: [{ id: "auto", name: "Auto" }],
-      },
-    ];
-    expect(thinksWith(harnesses, "claude", "sonnet")).toBe("Claude Sonnet");
-    expect(thinksWith(harnesses, "cursor", "auto")).toBe("Cursor · Auto");
-    expect(thinksWith(undefined, "x", "y")).toBe("x · y");
-  });
-
   it("explains every divider in one sentence, without our own words", () => {
     for (const kind of ["new", "compact", "compact-self", "workspace-changed", "hidden"] as const) {
       const w = dividerWords(kind, "Zine Editor");

@@ -294,10 +294,6 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
   const stopped = stoppedLine(run);
   const blocks = useMemo(() => turnBlocks(run), [run]);
   const openRows = useOpenRows();
-  const pick = run.pick ? env.thinksWith(run.pick.harness, run.pick.model) : null;
-  const pickLine = pick
-    ? `Using ${pick}${env.workspaceName ? ` · in ${env.workspaceName}` : ""}`
-    : null;
   return (
     <article
       className={`turn${running ? " turn--live" : ""}`}
@@ -309,25 +305,6 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
         <AgentAvatar seed={env.agent.seed} size={40} state={avatarState(run)} animated={running} />
       </div>
       <div className="turn__body">
-        {pickLine ? (
-          env.openModel && newest ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="chat-quiet chat-quiet--button chat-plain"
-              title={run.pick?.reason}
-              onClick={env.openModel}
-              data-testid="pick-line"
-            >
-              {pickLine}
-              <span className="chat-sr">. Change what it thinks with</span>
-            </Button>
-          ) : (
-            <p className="chat-quiet" data-testid="pick-line">
-              {pickLine}
-            </p>
-          )
-        ) : null}
         {blocks.map((b) =>
           b.kind === "rows" ? (
             <ToolCallRows key={`rows:${b.id}`} rows={b.rows} open={openRows} />

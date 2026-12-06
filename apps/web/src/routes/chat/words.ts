@@ -1,7 +1,5 @@
 import type { CompactionNumbers, ReportFile, ThreadDividerReason } from "@polvo/shared";
 
-import type { Harness } from "../../api";
-
 /** Words and small formatters the chat screens share. No jargon: see docs/design/ux.md, "Words". */
 
 /** "14:05" in the owner's own clock. */
@@ -39,23 +37,6 @@ export const plural = (n: number, one: string, many = `${one}s`): string =>
 export function changesHeadline(files: readonly ReportFile[]): string {
   const shown = files.filter((f) => !f.hidden).length;
   return shown === 0 ? "Changed a private file" : `Changed ${plural(shown, "file")}`;
-}
-
-/**
- * What a conversation thinks with, in the names the owner knows: "Claude Sonnet",
- * "Cursor · GPT-5". Falls back to the raw ids when the program is not switched on any more.
- */
-export function thinksWith(
-  harnesses: readonly Harness[] | undefined,
-  harness: string,
-  model: string,
-): string {
-  const program = harnesses?.find((h) => h.id === harness);
-  const modelName = program?.models.find((m) => m.id === model)?.name ?? model;
-  const programName = program?.name ?? harness;
-  return modelName.toLowerCase().includes(programName.toLowerCase())
-    ? modelName
-    : `${programName} · ${modelName}`;
 }
 
 export type DividerKind = ThreadDividerReason | "compact-self" | "compacting" | "hidden";
