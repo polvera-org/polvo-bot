@@ -56,6 +56,7 @@ import {
   type Recording,
 } from "./dictation";
 import { readDraft, writeDraft } from "./drafts";
+import { matchSkills, skillToken, type SkillCommand } from "./skillCommands";
 
 /** At most this many pictures per message (the contract's limit). */
 export const MAX_PICTURES = 4;
@@ -77,6 +78,9 @@ export const VOICE_UNAVAILABLE: Record<
 
 /** What the composer says when a recording held no words. */
 export const NOTHING_HEARD = "Nothing was heard. Try again, a little closer to the microphone.";
+
+/** A row of the "/" list: one of the app's commands, or one of the agent's skills. */
+type SlashItem = { kind: "command"; command: Command } | { kind: "skill"; skill: SkillCommand };
 
 /** The microphone's states: asking for it, recording, writing the recording out. */
 type Mic = "idle" | "starting" | "recording" | "writing";
@@ -150,6 +154,11 @@ export interface ComposerProps {
    */
   locked?: ComposerLock | null;
   commands: CommandContext;
+  /**
+   * The agent's skills, offered after "/" below the app's commands. A picked skill goes in the
+   * box as "/<name> " and is sent to the agent as typed; one at the start of the box is marked.
+   */
+  skills?: readonly SkillCommand[];
   /** Send a message. Rejects when it could not be sent (the text stays in the box). */
   onSend: (text: string, attachmentIds: string[]) => Promise<void>;
   /** Run a command. `note` is what was typed after it. */
@@ -204,6 +213,7 @@ export function Composer({
   running,
   locked = null,
   commands,
+  skills = [],
   onSend,
   onCommand,
   onStop,
@@ -226,6 +236,7 @@ export function Composer({
   const field = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const skillsHeadingId = useId();
   const { toast } = useToast();
   /** When the last message was sent (see STOP_GUARD_MS). */
   const sentAt = useRef(Number.NEGATIVE_INFINITY);
@@ -424,7 +435,21 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed?.nonce]);
 
-  const matches = dismissed ? [] : matchCommands(text);
+  const matches: SlashItem[] = dismissed
+    ? []
+    : [
+        ...matchCommands(text).map((command): SlashItem => ({ kind: "command", command })),
+        ...matchSkills(text, skills).map((skill): SlashItem => ({ kind: "skill", skill })),
+      ];
+  const firstSkill = matches.findIndex((m) => m.kind === "skill");
+  const token = skillToken(text, skills);
+  const mirror = useRef<HTMLDivElement>(null);
+  // The mark follows the box's text when the box has scrolled (a long message, then a skill).
+  const tokenLength = token?.length ?? 0;
+  useLayoutEffect(() => {
+    if (mirror.current && box.current)
+      mirror.current.style.transform = `translateY(${-box.current.scrollTop}px)`;
+  }, [tokenLength, text]);
   const menuOpen = matches.length > 0;
   const activeIndex = Math.min(active, Math.max(0, matches.length - 1));
   const uploading = pictures.some((p) => p.state === "uploading");
@@ -501,6 +526,19 @@ export function Composer({
     change("");
     onCommand(command.id, note);
     box.current?.focus();
+  };
+
+  /** A skill goes in the box, then a space for what to ask of it. Nothing is sent. */
+  const pickSkill = (skill: SkillCommand) => {
+    const next = `/${skill.name} `;
+    caretAfter.current = next.length;
+    change(next);
+    box.current?.focus();
+  };
+
+  const pick = (item: SlashItem) => {
+    if (item.kind === "command") run(item.command);
+    else pickSkill(item.skill);
   };
 
   const submit = async () => {
@@ -584,7 +622,7 @@ export function Composer({
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
         const picked = matches[activeIndex];
-        if (picked) run(picked);
+        if (picked) pick(picked);
         return;
       }
       if (e.key === "Escape") {
@@ -608,7 +646,10 @@ export function Composer({
     attach(files);
   };
 
-  const activeId = menuOpen ? `${listId}-${matches[activeIndex]?.id}` : undefined;
+  const itemId = (item: SlashItem) =>
+    item.kind === "command" ? `${listId}-${item.command.id}` : `${listId}-skill-${item.skill.name}`;
+  const activeItem = matches[activeIndex];
+  const activeId = menuOpen && activeItem ? itemId(activeItem) : undefined;
 
   const state: ComposerState = {
     agentName,
@@ -632,29 +673,66 @@ export function Composer({
       <div ref={field} className={`composer__field${menuOpen ? " has-commands" : ""}`}>
         {menuOpen ? (
           <ul className="slash polvo-scroll" id={listId} role="listbox" aria-label="Commands">
-            {matches.map((c, i) => {
-              const state = commandState(c.id, commands);
-              return (
-                <li
-                  key={c.id}
-                  id={`${listId}-${c.id}`}
-                  role="option"
-                  aria-selected={i === activeIndex}
-                  aria-disabled={!state.enabled}
-                  className={`slash__item${i === activeIndex ? " is-active" : ""}${state.enabled ? "" : " is-off"}`}
+            {(() => {
+              const shared = (item: SlashItem, i: number) =>
+                ({
+                  id: itemId(item),
+                  role: "option",
+                  "aria-selected": i === activeIndex,
                   // Keep the caret in the box: the tap picks, it does not move focus.
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => run(c)}
-                  onMouseEnter={() => setActive(i)}
-                >
-                  <span className="slash__name">{c.name}</span>
-                  <span className="slash__text">
-                    <span className="slash__label">{c.label}</span>
-                    <span className="slash__desc">{state.why ?? c.description}</span>
-                  </span>
-                </li>
+                  onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
+                  onClick: () => pick(item),
+                  onMouseEnter: () => setActive(i),
+                }) as const;
+              const commandRows = matches.flatMap((item, i) => {
+                if (item.kind !== "command") return [];
+                const c = item.command;
+                const state = commandState(c.id, commands);
+                return [
+                  <li
+                    key={itemId(item)}
+                    {...shared(item, i)}
+                    aria-disabled={!state.enabled}
+                    className={`slash__item${i === activeIndex ? " is-active" : ""}${state.enabled ? "" : " is-off"}`}
+                  >
+                    <span className="slash__name">{c.name}</span>
+                    <span className="slash__text">
+                      <span className="slash__label">{c.label}</span>
+                      <span className="slash__desc">{state.why ?? c.description}</span>
+                    </span>
+                  </li>,
+                ];
+              });
+              // The skills, after the commands, in a group named by its heading: a screen reader
+              // says they are the agent's, not more of the app's commands.
+              const skillRows = matches.flatMap((item, i) => {
+                if (item.kind !== "skill") return [];
+                const s = item.skill;
+                return [
+                  <div
+                    key={itemId(item)}
+                    {...shared(item, i)}
+                    className={`slash__item slash__item--skill${i === activeIndex ? " is-active" : ""}`}
+                  >
+                    <span className="slash__name">/{s.name}</span>
+                    <span className="slash__desc">{s.description}</span>
+                  </div>,
+                ];
+              });
+              return (
+                <>
+                  {commandRows}
+                  {firstSkill >= 0 ? (
+                    <li className="slash__entry" role="group" aria-labelledby={skillsHeadingId}>
+                      <span className="slash__group" id={skillsHeadingId}>
+                        {agentName}'s skills
+                      </span>
+                      {skillRows}
+                    </li>
+                  ) : null}
+                </>
               );
-            })}
+            })()}
           </ul>
         ) : null}
         {pictures.length > 0 ? (
@@ -711,6 +789,16 @@ export function Composer({
             );
           })}
         </Menu>
+        <div className="composer__box-wrap">
+        {/* The skill typed at the start, marked: a fill drawn behind the box's own text, at the
+            same place, so the words stay the textarea's (caret, selection, spelling). */}
+        {token ? (
+          <div ref={mirror} className="composer__mirror" aria-hidden="true">
+            <mark className="composer__token" data-testid="skill-token">
+              {text.slice(0, token.length)}
+            </mark>
+          </div>
+        ) : null}
         <Textarea
           ref={box}
           className="composer__box"
@@ -727,7 +815,12 @@ export function Composer({
           onChange={(e) => change(e.target.value)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
+          onScroll={(e) => {
+            if (mirror.current)
+              mirror.current.style.transform = `translateY(${-e.currentTarget.scrollTop}px)`;
+          }}
         />
+        </div>
         <div className="composer__actions">
           {/* Sky while it records: work in motion, as Send is. Not flame (nothing failed, and
               Cancel takes it back) and not lime (it is not waiting on the owner to decide). */}

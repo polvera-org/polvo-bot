@@ -180,7 +180,7 @@ missing acknowledgement is not an error.
 | Review | `GET /api/review` (the owner's unified review queue), `POST /api/review/:id/decision` |
 | Proposals | `GET /api/proposals`, `GET/PATCH /api/proposals/:id`, `GET /api/proposals/:id/diff`, `POST /api/proposals/:id/decision`, `POST /api/proposals/:id/approve-stack`, `POST /api/proposals/:id/sync`, `POST /api/proposals/:id/withdraw` |
 | Approvals | `GET /api/approvals`, `GET /api/approvals/:id`, `POST /api/approvals/:id/decision`, alias `POST /api/runs/:id/approvals/:approvalId` |
-| Agents | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET /api/agents/:id/profile`, `GET /api/agents/:id/memory` (its memory folder, read-only), `POST /api/agents/:id/pause`, `POST /api/agents/:id/chat`, `GET/POST /api/agents/:id/threads`, `GET /api/agent-status`, `GET /api/agent-editor/options`, `POST /api/agent-editor/draft`, `POST /api/agent-editor/revise` |
+| Agents | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET /api/agents/:id/profile`, `GET /api/agents/:id/memory` (its memory folder, read-only), `GET /api/agents/:id/skills` (its skills' names and descriptions, for "/" in the composer), `POST /api/agents/:id/pause`, `POST /api/agents/:id/chat`, `GET/POST /api/agents/:id/threads`, `GET /api/agent-status`, `GET /api/agent-editor/options`, `POST /api/agent-editor/draft`, `POST /api/agent-editor/revise` |
 | Skills | `GET/POST /api/skills`, `GET/PATCH/DELETE /api/skills/:id`, `POST /api/skill-editor/draft` |
 | Team | `GET/POST/PUT /api/team/edges`, `DELETE /api/team/edges/:id`, `GET /api/team/suggested` |
 | Workspaces | `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id`, `POST /api/workspaces/:id/check` |
