@@ -54,7 +54,7 @@
 
 ### Agents
 
-- **The bundled agents' instructions are about a quarter shorter, with the same rules.** Each
+- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
   agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
   turn costs fewer tokens. Update the agents from the Market to get the new versions.
 
