@@ -312,7 +312,6 @@ export function ChildrenStrip({ threadId }: { threadId: string }) {
   // Closed children are left out: only closed ones, and there is no strip.
   const list = openChildren(children.data ?? []);
   const proposals = useThreadProposals(threadId, list.length > 0);
-  const [open, setOpen] = useState(false);
   // Each child's live pull request proposal on this chat, if it has one; else its last one.
   const proposalOf = (c: Child): Proposal | null => {
     const mine = (proposals.data ?? []).filter(
@@ -320,7 +319,23 @@ export function ChildrenStrip({ threadId }: { threadId: string }) {
     );
     return mine.find(isLiveProposal) ?? mine[0] ?? null;
   };
+  // The strip goes with the last open child, and whether it was expanded goes with it: the next
+  // helper brings it back as one line.
   if (list.length === 0) return null;
+  return <StripBody threadId={threadId} list={list} proposalOf={proposalOf} />;
+}
+
+/** The strip itself, mounted only while a child is open, so it always comes back collapsed. */
+function StripBody({
+  threadId,
+  list,
+  proposalOf,
+}: {
+  threadId: string;
+  list: Child[];
+  proposalOf: (c: Child) => Proposal | null;
+}) {
+  const [open, setOpen] = useState(false);
   const id = `children-${threadId}`;
   return (
     <section className="children-strip" aria-label="Helpers of this chat" data-testid="children-strip">

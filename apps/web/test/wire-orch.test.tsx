@@ -24,6 +24,7 @@ import {
   updateAgent,
   updateSpaceSettings,
   updateWorkspace,
+  useChildren,
   useReview,
   type RunDto,
 } from "../src/api";
@@ -417,17 +418,68 @@ describe("the children strip on the real API", () => {
     expect(within(stack).queryByTestId("children-strip-more")).toBeNull();
   });
 
+  /**
+   * Reads the strip's own children query beside it: how many children landed in the cache, and a
+   * way to read the list again (a new helper while none is open, when the list no longer polls).
+   */
+  function ChildrenProbe() {
+    const q = useChildren(LEAD_CHAT);
+    return (
+      <>
+        <output data-testid="children-landed">{q.data ? String(q.data.length) : "none"}</output>
+        <button type="button" onClick={() => void q.refetch()}>
+          Read the helpers again
+        </button>
+      </>
+    );
+  }
+
   it("only closed children: no strip at all", async () => {
     const api = stripApi();
     api.set([
       kid(1, { state: "merged", closed: true, mergedSha: "abc1234" }),
       kid(2, { state: "stopped", closed: true }),
     ]);
-    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
-    await waitFor(() => expect(api.calls.some((c) => c.path.endsWith("/children"))).toBe(true));
-    // Let the answer land and render before looking.
-    await act(async () => {});
+    mount(
+      <>
+        <ChildrenStrip threadId={LEAD_CHAT} />
+        <ChildrenProbe />
+      </>,
+    );
+    // Both children are in the strip's cache and rendered: its absence is a choice, not a wait.
+    await waitFor(() => expect(screen.getByTestId("children-landed")).toHaveTextContent(/^2$/));
     expect(screen.queryByTestId("children-strip")).toBeNull();
+  });
+
+  it("closing the last open helper hides the strip; the next helper brings it back collapsed", async () => {
+    const api = stripApi((c) =>
+      c.path.endsWith("/stop") ? { body: kid(2, { state: "stopped", closed: true }) } : undefined,
+    );
+    api.set([kid(2), kid(4, { state: "merged", closed: true, mergedSha: "abc1234" })]);
+    mount(
+      <>
+        <ChildrenStrip threadId={LEAD_CHAT} />
+        <ChildrenProbe />
+      </>,
+    );
+    const { u, row } = await openStrip("1 helper finished");
+    await u.click(within(row("Task 2")).getByRole("button", { name: "Close" }));
+    const dialog = await screen.findByRole("dialog", { name: "Close Task 2?" });
+    await u.click(within(dialog).getByRole("button", { name: "Close it" }));
+    await waitFor(() => expect(screen.queryByTestId("children-strip")).toBeNull());
+    // A new helper starts in this chat: the strip is one line again, not the rows it last showed.
+    api.set([
+      kid(2, { state: "stopped", closed: true }),
+      kid(4, { state: "merged", closed: true, mergedSha: "abc1234" }),
+      kid(5, { state: "running", reportedAt: null }),
+    ]);
+    await u.click(screen.getByRole("button", { name: "Read the helpers again" }));
+    const strip = await screen.findByTestId("children-strip");
+    expect(within(strip).getByRole("button", { name: says("1 helper working") })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(within(strip).queryAllByTestId("child-row")).toHaveLength(0);
   });
 
   it("shows a done child with no folder quietly: Done, no merge, no stop, no branch or checks", async () => {

@@ -280,9 +280,16 @@ limits. Within them it merges (or waits for the lead to be idle: `queued`); past
 review item with the reason `owner` added and answers `in_review`, so the owner sees why before
 approving.
 
-**The helpers strip**, above the message box of a lead's chat, sums its children up in one line
-("1 helper finished", "2 helpers: 1 working, 1 finished") and opens to a row per child that says
-what happens next, in the owner's words:
+**The helpers strip**, above the message box of a lead's chat, sums its open children up in one
+line ("1 helper finished", "2 helpers: 1 working, 1 finished") and opens to a row per open child
+that says what happens next, in the owner's words. Closed children (merged, rejected, closed by
+the owner) are neither counted nor listed: they live on as the `child_note` cards in the lead's
+chat and in their own archived chats. With no child open there is no strip; when the next one
+starts, the strip comes back as one line, not expanded. Each count shows its agents' faces,
+overlapping (one face per agent, three at most, then "+N"); at 480px and below it shows two faces
+and the number alone, without "+N" or the words. The summary button's accessible name keeps the
+whole sentence and who is in each count ("2 helpers: 1 working, 1 finished. Working: Bram.
+Finished: Ada.").
 
 | Child | Row says | Buttons |
 | --- | --- | --- |
