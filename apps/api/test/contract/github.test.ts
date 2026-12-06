@@ -358,7 +358,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
     const head = "3".repeat(40);
     gh.pull(QUEUE, { number: 3, sha: head, title: "Stop here", user: { login: "dev", id: 42 }, head: { ref: "stop", sha: head, repo: { full_name: QUEUE } }, base: { ref: "main" } });
-    await seeGhPr(space, { fullName: QUEUE, number: 3, headSha: head, headRef: "stop", baseRef: "main", fromFork: false, draft: false, title: "Stop here", url: `https://github.com/${QUEUE}/pull/3`, authorLogin: "dev" }, new Date());
+    await seeGhPr(space, { fullName: QUEUE, number: 3, headSha: head, headRef: "stop", baseRef: "main", fromFork: false, draft: false, title: "Stop here", url: `https://github.com/${QUEUE}/pull/3`, authorLogin: "dev", labels: [] }, new Date());
     const failed = await insertGhRun(space, {
       kind: "review",
       state: "failed",

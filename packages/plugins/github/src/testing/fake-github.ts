@@ -81,6 +81,8 @@ function pullJson(repo: FakeRepo, p: FakePull, url: string) {
     additions: p.additions ?? 10,
     deletions: p.deletions ?? 2,
     updated_at: p.updated_at ?? now(),
+    // GitHub lists a pull's labels with it, so the list's ETag changes when one does.
+    labels: (repo.labels[p.number] ?? []).map((name) => ({ name })),
     ...(p.mergeable !== undefined ? { mergeable: p.mergeable } : {}),
     ...(p.mergeable_state !== undefined ? { mergeable_state: p.mergeable_state } : {}),
   };

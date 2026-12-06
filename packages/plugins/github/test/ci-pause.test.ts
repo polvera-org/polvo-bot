@@ -71,7 +71,7 @@ describe.skipIf(!available)("fixes wait for GitHub CI that did not run", () => {
     await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
     await seeGhPr(
       w.space,
-      { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev" },
+      { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev", labels: [] },
       w.clock.now,
     );
     w.fakes.runs.respond(() => null);
@@ -84,7 +84,7 @@ describe.skipIf(!available)("fixes wait for GitHub CI that did not run", () => {
   async function repoHasCi() {
     await seeGhPr(
       w.space,
-      { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev" },
+      { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev", labels: [] },
       w.clock.now,
     );
     await setGhPrCi(w.space, REPO, 9, sha("9"), { ciSha: sha("9"), ciState: "green" });
