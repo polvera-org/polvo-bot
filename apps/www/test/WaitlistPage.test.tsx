@@ -54,7 +54,11 @@ describe("waitlist page", () => {
     expect(screen.getByRole("img", { name: WAITLIST.polvo })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: WAITLIST.team })).toBeInTheDocument();
     for (const line of WAITLIST.pitch) expect(screen.getByText(line)).toBeInTheDocument();
-    expect(screen.getByLabelText(label("email"))).toHaveAttribute("type", "email");
+    const email = screen.getByLabelText(label("email"));
+    expect(email).toHaveAttribute("type", "email");
+    expect(email).toHaveAttribute("autocomplete", "email");
+    expect(email).toHaveAttribute("inputmode", "email");
+    expect(email).toHaveAttribute("placeholder", "you@example.com");
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
     expect(screen.queryByRole("button", { name: WAITLIST.back })).toBeNull();
     expect(screen.queryByRole("button", { name: WAITLIST.skip })).toBeNull();
@@ -110,6 +114,10 @@ describe("waitlist page", () => {
       ai_spend: null,
     });
 
+    expect(screen.getByLabelText(new RegExp(escape(label("task_this_week"))))).toHaveAttribute(
+      "placeholder",
+      "e.g. triage new issues and open a fix PR",
+    );
     fireEvent.click(screen.getByRole("button", { name: WAITLIST.skip }));
     await atStep(5);
     expect(calls[3]!.payload).toMatchObject({
@@ -148,6 +156,7 @@ describe("waitlist page", () => {
     const handle = await screen.findByLabelText(new RegExp(escape(label("handle"))));
     /* a yes reveals a question, so the step waits for Next */
     expect(screen.getByRole("heading", { level: 2, name: stepHeading(5) })).toBeInTheDocument();
+    expect(handle).toHaveAttribute("placeholder", "github.com/you or your site");
     fireEvent.change(handle, { target: { value: "octocat" } });
     fireEvent.click(screen.getByRole("button", { name: WAITLIST.next }));
     await atStep(6);

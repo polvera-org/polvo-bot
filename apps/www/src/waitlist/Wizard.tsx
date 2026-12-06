@@ -277,6 +277,7 @@ function Field({
           inputMode="email"
           required
           autoFocus={autoFocus}
+          placeholder={field.placeholder}
           label={field.label}
           hint={field.help}
           error={invalid ? WAITLIST.emailInvalid : undefined}

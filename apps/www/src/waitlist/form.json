@@ -28,13 +28,21 @@
       "title": "Almost done"
     }
   ],
-  "hidden": ["utm_source", "utm_campaign", "referrer", "cta_section", "locale", "last_step"],
+  "hidden": [
+    "utm_source",
+    "utm_campaign",
+    "referrer",
+    "cta_section",
+    "locale",
+    "last_step"
+  ],
   "fields": [
     {
       "name": "email",
       "type": "email",
       "label": "Where should we send your invite?",
       "help": "One email when your spot opens. Nothing else unless you ask for it.",
+      "placeholder": "you@example.com",
       "required": true,
       "step": 1
     },
@@ -109,8 +117,12 @@
       "type": "multi",
       "label": "Which coding agents do you use now?",
       "shuffle": true,
-      "pinLast": ["none"],
-      "exclusive": ["none"],
+      "pinLast": [
+        "none"
+      ],
+      "exclusive": [
+        "none"
+      ],
       "options": [
         {
           "value": "claude_code",
@@ -188,8 +200,12 @@
       "help": "Pick up to 2.",
       "max": 2,
       "shuffle": true,
-      "pinLast": ["unsure"],
-      "exclusive": ["unsure"],
+      "pinLast": [
+        "unsure"
+      ],
+      "exclusive": [
+        "unsure"
+      ],
       "options": [
         {
           "value": "issues_to_prs",
@@ -236,7 +252,9 @@
       "type": "select",
       "label": "What gets in the way most today?",
       "shuffle": true,
-      "pinLast": ["curious"],
+      "pinLast": [
+        "curious"
+      ],
       "options": [
         {
           "value": "babysitting",
@@ -274,7 +292,7 @@
       "name": "task_this_week",
       "type": "text",
       "label": "One task you wish you could hand off this week?",
-      "placeholder": "e.g. the flaky test nobody wants to touch",
+      "placeholder": "e.g. triage new issues and open a fix PR",
       "maxLength": 200,
       "required": false,
       "step": 4
@@ -370,6 +388,7 @@
       "name": "handle",
       "type": "text",
       "label": "GitHub handle or site, so we come prepared",
+      "placeholder": "github.com/you or your site",
       "maxLength": 120,
       "required": false,
       "showIf": {
@@ -402,5 +421,7 @@
   },
   "honeypot": "_gotcha",
   "successMessage": "You're on the list. We'll be in touch.",
-  "allowedOrigins": ["https://polvo.work"]
+  "allowedOrigins": [
+    "https://polvo.work"
+  ]
 }
