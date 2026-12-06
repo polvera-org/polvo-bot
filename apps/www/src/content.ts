@@ -1204,8 +1204,8 @@ export const WAITLIST = {
   doneSays: "You're on the list.",
   doneHeading: "Thanks. We'll write when your spot opens.",
   doneText: (email: string) => `One email to ${email}, nothing else unless you asked for it.`,
-  home: "Back to polvo.work",
+  home: "Back to the home page",
   terms: "Terms",
   privacyLink: "Privacy",
-  privacy: "What you type here goes to polvo.work's forms server, and only there.",
+  privacy: "What you type here goes to the polvo forms server, and only there.",
 } as const;

@@ -1,5 +1,5 @@
 // The waitlist page: the steps a visitor walks, what each one saves, and the thanks at the end.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { WAITLIST } from "../src/content";
@@ -10,10 +10,10 @@ import { FORM } from "../src/waitlist/form";
 /** The forms server, mocked: hands out one token and remembers every step it was sent. */
 function server(fail: number[] = []) {
   const calls: { payload: StepPayload; token: string | null }[] = [];
-  const save = vi.fn<SaveStep>(async (payload, token) => {
+  const save = vi.fn<SaveStep>((payload, token) => {
     calls.push({ payload, token });
-    if (fail.includes(calls.length)) throw new Error("offline");
-    return "tok-1";
+    if (fail.includes(calls.length)) return Promise.reject(new Error("offline"));
+    return Promise.resolve("tok-1");
   });
   return { save, calls };
 }
@@ -37,7 +37,7 @@ function escape(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-async function joinWith(email: string) {
+function joinWith(email: string) {
   fireEvent.change(screen.getByLabelText(label("email")), { target: { value: email } });
   fireEvent.click(screen.getByRole("button", { name: WAITLIST.continue }));
 }
@@ -64,7 +64,7 @@ describe("waitlist page", () => {
   it("holds step 1 until the email is real, and saves nothing before that", async () => {
     const { save } = server();
     render(<WaitlistPage save={save} />);
-    await joinWith("nope");
+    joinWith("nope");
     expect(screen.getByText(WAITLIST.emailInvalid)).toBeInTheDocument();
     expect(save).not.toHaveBeenCalled();
     await atStep(1);
@@ -75,7 +75,7 @@ describe("waitlist page", () => {
     const { save, calls } = server();
     render(<WaitlistPage save={save} random={() => 0.5} />);
 
-    await joinWith(" you@example.com ");
+    joinWith(" you@example.com ");
     await atStep(2);
     expect(calls[0]).toMatchObject({
       token: null,
@@ -133,7 +133,7 @@ describe("waitlist page", () => {
   it("asks for the handle only after a yes to the call", async () => {
     const { save, calls } = server();
     render(<WaitlistPage save={save} />);
-    await joinWith("you@example.com");
+    joinWith("you@example.com");
     for (const step of [2, 3, 4]) {
       await atStep(step);
       fireEvent.click(screen.getByRole("button", { name: WAITLIST.skip }));
@@ -153,7 +153,7 @@ describe("waitlist page", () => {
   it("will not finish without the Terms, and keeps the newsletter unticked", async () => {
     const { save, calls } = server();
     render(<WaitlistPage save={save} />);
-    await joinWith("you@example.com");
+    joinWith("you@example.com");
     for (const step of [2, 3, 4, 5]) {
       await atStep(step);
       fireEvent.click(screen.getByRole("button", { name: WAITLIST.skip }));
@@ -171,7 +171,7 @@ describe("waitlist page", () => {
   it("goes back without losing answers, and stays put when a save fails", async () => {
     const { save, calls } = server([2]);
     render(<WaitlistPage save={save} />);
-    await joinWith("you@example.com");
+    joinWith("you@example.com");
     await atStep(2);
     pick("role", "agency");
     fireEvent.click(screen.getByRole("button", { name: WAITLIST.next }));

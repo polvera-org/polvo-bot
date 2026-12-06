@@ -13,7 +13,7 @@ const payload: StepPayload = {
 };
 
 function reply(status: number, body: unknown) {
-  return vi.fn<typeof fetch>(async () => new Response(JSON.stringify(body), { status }));
+  return vi.fn<typeof fetch>(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
 }
 
 describe("forms client", () => {
@@ -24,14 +24,14 @@ describe("forms client", () => {
     const [url, init] = fetcher.mock.calls[0]!;
     expect(url).toBe("https://forms.example/f/waitlist");
     expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual(payload);
+    expect(JSON.parse(init?.body as string)).toEqual(payload);
   });
 
   it("updates the same submission with the token", async () => {
     const fetcher = reply(200, {});
     const save = createClient("https://forms.example", fetcher);
     await expect(save({ ...payload, step: 2 }, "t-1")).resolves.toBe("t-1");
-    expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body))).toMatchObject({
+    expect(JSON.parse(fetcher.mock.calls[0]![1]?.body as string)).toMatchObject({
       step: 2,
       token: "t-1",
     });
@@ -41,9 +41,7 @@ describe("forms client", () => {
     await expect(createClient("x", reply(429, {}))(payload, null)).rejects.toBeInstanceOf(
       FormsError,
     );
-    const offline = vi.fn<typeof fetch>(async () => {
-      throw new TypeError("offline");
-    });
+    const offline = vi.fn<typeof fetch>(() => Promise.reject(new TypeError("offline")));
     await expect(createClient("x", offline)(payload, null)).rejects.toThrow("network");
     await expect(createClient("x", reply(200, {}))(payload, null)).rejects.toThrow("no token");
   });
