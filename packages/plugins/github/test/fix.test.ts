@@ -963,6 +963,29 @@ describe.skipIf(!available)("github.fix", () => {
     expect(await ledger(fixId(out))).toMatchObject({ attempts: 2, delivered: "stacked" });
   });
 
+  it("a try the guard sends back passes on the failing checks it was given", async () => {
+    const review = await setup();
+    // Green before; the first try breaks `pnpm test` (and its fresh re-run); the third passes.
+    checksSay((c, before, nth) => before || c !== "pnpm test" || nth > 2);
+    // Try 1 is clean but breaks the check; try 2 removes the failing test to get past it.
+    w.workspaces.patchNext({ patch: "" }, { patch: REMOVES_CHECK }, { patch: "" });
+    const out = await fixAll(ctx({ reviewId: review.id, checks: ["pnpm test"], ...PRESETS.small, attempts: 3 }));
+    expect(editRuns()).toHaveLength(3);
+    const [one, two, three] = editRuns().map((r) => r.input.prompt);
+    expect(one).not.toContain("CHECK-OUTPUT");
+    expect(two).toMatch(/<<<CHECK-OUTPUT [0-9a-f]+>>>/);
+    expect(two).not.toContain("GUARD");
+    // The third try knows both what try 2 removed and which check is still to fix.
+    expect(three).toMatch(/<<<GUARD [0-9a-f]+>>>/);
+    expect(three).toContain(GUARD_TITLE);
+    expect(three).toMatch(/<<<CHECK-OUTPUT [0-9a-f]+>>>/);
+    expect(three).toContain(OUTPUT);
+    expect(three).toContain('"withLastTry": "failed"');
+    expect(three).not.toContain(SECRET);
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(await ledger(fixId(out))).toMatchObject({ attempts: 3, delivered: "stacked" });
+  });
+
   it("a fix too large to read whole is not delivered and gets no other try", async () => {
     const review = await setup();
     checksSay(() => true);

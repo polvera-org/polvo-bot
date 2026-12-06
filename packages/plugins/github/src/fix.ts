@@ -62,6 +62,7 @@ import {
   cachedBaseline,
   checkFailuresPrompt,
   checksOutcome,
+  failsTheSame,
   failuresOf,
   ledgerChecks,
   markEnv,
@@ -403,14 +404,8 @@ async function launch(f: Fix): Promise<Result> {
   } catch (err) {
     return settle("failed", "checkout_failed", `The repository could not be prepared: ${shortError(err)}`);
   }
-  // "Review and fix issues" with a red baseline already known for this head: the first try gets it.
-  let failures: CheckFailure[] = [];
-  if (resolves(cfg) && cfg.checks.length) {
-    const baseline = await cachedBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands: cfg.checks });
-    if (baseline) failures = baselineFailures(baseline);
-  }
   try {
-    const started = await startAttempt(f, { workspaceId, attempt: 1, failures });
+    const started = await startAttempt(f, { workspaceId, attempt: 1, failures: await firstFailures(f) });
     const running = (await updateGhRun(s.space, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now(), attempts: 1 })) ?? row;
     emitRun(s, running);
     return answer(running);
@@ -418,6 +413,27 @@ async function launch(f: Fix): Promise<Result> {
     const e = startError(err);
     return settle(e.state, e.reason, e.message);
   }
+}
+
+/** "Review and fix issues" with a red baseline already known for this head: what the first try gets. */
+async function firstFailures(f: Fix): Promise<CheckFailure[]> {
+  const { s, ctx, review } = f;
+  const cfg = ctx.config;
+  if (!resolves(cfg) || !cfg.checks.length) return [];
+  const baseline = await cachedBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands: cfg.checks });
+  return baseline ? baselineFailures(baseline) : [];
+}
+
+/**
+ * The failing checks the try that just ended was given: what the last checked try left to fix (the
+ * rows `nextAttempt` saved, less those that failed the same way before and after it, as `finish`
+ * hands on), else what the first try gets. A try the guard sends back passes them on with its block.
+ */
+async function failuresGiven(f: Fix, row: GhRun): Promise<CheckFailure[]> {
+  const prior = priorRows(row.checks);
+  if (!prior.length) return firstFailures(f);
+  const left = checksOutcome(prior.map((r) => ({ ...r, secondRun: null })), resolves(f.ctx.config)).toFix.filter((r) => !failsTheSame(r));
+  return failuresOf(left);
 }
 
 /** After the run: commit, checks, re-pin, publish. `waiting` while the run is still going. */
@@ -484,7 +500,14 @@ async function finish(
   if (!committed.sha) return settle("escalated", "fix_refused", "The Fixer changed nothing, so there is nothing to publish.");
 
   // 1b. The guard (`fix-patch.ts`): before the checks, what the fix commit removed that it may not.
-  const guard = await guardFix(f, { ledgerId: row.id, sessionId, attempt, retry: (block) => nextAttempt(f, { row, attempt: attempt + 1, failures: [], guard: block, costUsd, ledger: {}, discard }) });
+  // The next try gets the guard's block and the failing checks this try was given: it must still
+  // fix them, without removing them.
+  const guard = await guardFix(f, {
+    ledgerId: row.id,
+    sessionId,
+    attempt,
+    retry: async (block) => nextAttempt(f, { row, attempt: attempt + 1, failures: await failuresGiven(f, row), guard: block, costUsd, ledger: {}, discard }),
+  });
   if (guard.kind === "retried") return guard.result;
   if (guard.kind === "stop") return settle("escalated", "fix_refused", guard.message, { attempts: attempt });
 

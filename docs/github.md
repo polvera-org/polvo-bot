@@ -309,7 +309,10 @@ the fix is not given to Ayan again; the fix's entry says it may not be able to r
 a permission, owner, role or login check, even one the pull request itself added. Before the
 checks run, Polvo reads the fix commit's own diff. When it deletes a test file, removes or skips a
 test, removes assertions, or removes a call such as `requireSpaceOwner(...)` (a call moved to
-another file does not count), the fix gets another try that is told what it removed. When the
+another file does not count), the fix gets another try that is told what it removed, along with
+the failing checks the refused try was given. Commenting a test, an assertion or a check out
+counts as removing it, moving a test file out of the test folders counts as deleting it, and a new
+skip includes a changed `skipIf` condition. When the
 last try still removes one, or the diff is too large to read whole, nothing is pushed, landed or
 opened, in any mode: the fix's entry says `fix_refused` with the files and what was removed, and
 one comment on the pull request names the files and counts only. This reading is a heuristic: it
