@@ -391,18 +391,52 @@ const helpers = (n: number) => `${n} ${n === 1 ? "helper" : "helpers"}`;
 export const openChildren = <C extends Pick<ChildDto, "closed">>(children: readonly C[]): C[] =>
   children.filter((c) => !c.closed);
 
+/** One count of the summary: its words ("waiting for a slot"), how many, and who (each once). */
+export interface ChildGroup {
+  words: string;
+  count: number;
+  agents: { id: string; name: string }[];
+}
+
+/** The open children in counts, in the strip's order. Closed ones are left out (`openChildren`). */
+export function childrenGroups(
+  all: readonly Pick<ChildDto, "state" | "closed" | "agentId" | "agentName">[],
+): ChildGroup[] {
+  const groups = new Map<Bucket, ChildGroup>();
+  for (const c of openChildren(all)) {
+    const b = bucketOf(c);
+    const g = groups.get(b) ?? { words: BUCKET_WORDS[b], count: 0, agents: [] };
+    g.count += 1;
+    if (!g.agents.some((a) => a.id === c.agentId))
+      g.agents.push({ id: c.agentId, name: c.agentName });
+    groups.set(b, g);
+  }
+  return (Object.keys(BUCKET_WORDS) as Bucket[]).flatMap((b) => groups.get(b) ?? []);
+}
+
 /**
  * "1 helper finished", "2 helpers: 1 working, 1 finished". The web calls children helpers. Closed
  * children are left out (`openChildren`); with none open it is the empty string.
  */
-export function childrenSummary(all: readonly Pick<ChildDto, "state" | "closed">[]): string {
-  const children = openChildren(all);
-  if (children.length === 0) return "";
-  const counts = new Map<Bucket, number>();
-  for (const c of children) counts.set(bucketOf(c), (counts.get(bucketOf(c)) ?? 0) + 1);
-  const shown = (Object.keys(BUCKET_WORDS) as Bucket[]).filter((b) => counts.has(b));
-  if (shown.length === 1) return `${helpers(children.length)} ${BUCKET_WORDS[shown[0]!]}`;
-  return `${helpers(children.length)}: ${shown.map((b) => `${counts.get(b)} ${BUCKET_WORDS[b]}`).join(", ")}`;
+export function childrenSummary(
+  all: readonly Pick<ChildDto, "state" | "closed" | "agentId" | "agentName">[],
+): string {
+  const groups = childrenGroups(all);
+  const total = groups.reduce((n, g) => n + g.count, 0);
+  if (groups.length === 0) return "";
+  if (groups.length === 1) return `${helpers(total)} ${groups[0]!.words}`;
+  return `${helpers(total)}: ${groups.map((g) => `${g.count} ${g.words}`).join(", ")}`;
+}
+
+/** The summary as a label, then who is in each count: "…. Working: Bram. Waiting for a slot: Ada." */
+export function childrenLabel(
+  all: readonly Pick<ChildDto, "state" | "closed" | "agentId" | "agentName">[],
+): string {
+  const who = childrenGroups(all).map((g) => {
+    const names = g.agents.map((a) => a.name).join(", ");
+    return ` ${g.words[0]!.toUpperCase()}${g.words.slice(1)}: ${names}.`;
+  });
+  return `${childrenSummary(all)}.${who.join("")}`;
 }
 
 /* ---- pull request proposals ---- */

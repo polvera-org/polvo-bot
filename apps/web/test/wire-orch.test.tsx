@@ -326,10 +326,16 @@ describe("the children strip on the real API", () => {
     return { calls, set: (next: ChildDto[]) => (list = next) };
   }
 
+  /** The summary's accessible name starts with this sentence; who is in each count follows it. */
+  const says = (sentence: string) =>
+    new RegExp(`^${sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.`);
+
   async function openStrip(summary = "3 helpers: 1 working, 1 waiting for you, 1 finished") {
     const u = user();
     const strip = await screen.findByTestId("children-strip");
-    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(summary);
+    expect(within(strip).getByRole("button", { expanded: false })).toHaveAccessibleName(
+      says(summary),
+    );
     await u.click(within(strip).getByRole("button", { expanded: false }));
     const row = (title: string) =>
       within(strip)
@@ -355,6 +361,41 @@ describe("the children strip on the real API", () => {
     // Open goes to the child's own chat.
     await u.click(within(row("Task 2")).getByRole("button", { name: "Open" }));
     expect(await screen.findByText("a chat")).toBeInTheDocument();
+  });
+
+  it("the summary shows who: faces per count, three at most then +N, names in the label", async () => {
+    const api = stripApi();
+    const more = ["Ada", "Bo", "Cy", "Di"].map((name, i) => ({
+      agentId: id(900 + i),
+      agentName: name,
+    }));
+    api.set([
+      // Bram has two helpers at work: one face for both.
+      kid(1, { state: "running", reportedAt: null }),
+      kid(2, { state: "running", reportedAt: null }),
+      // Four agents wait for a slot: three faces, then +1.
+      ...more.map((a, i) => kid(10 + i, { state: "queued", reportedAt: null, ...a })),
+      kid(20, { state: "merged", closed: true }),
+    ]);
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const strip = await screen.findByTestId("children-strip");
+    const summary = within(strip).getByRole("button", { expanded: false });
+    expect(summary).toHaveAccessibleName(
+      "6 helpers: 2 working, 4 waiting for a slot. " +
+        "Working: Bram. Waiting for a slot: Ada, Bo, Cy, Di.",
+    );
+    expect(within(strip).getAllByTestId("children-strip-count").map((c) => c.textContent)).toEqual([
+      "2 working",
+      "4 waiting for a slot",
+    ]);
+    const stacks = within(strip).getAllByTestId("children-strip-faces");
+    expect(stacks).toHaveLength(2);
+    expect(stacks[0]!.children).toHaveLength(1);
+    expect(stacks[0]).toHaveAttribute("title", "Bram");
+    // Three faces and the +1.
+    expect(stacks[1]!.children).toHaveLength(4);
+    expect(stacks[1]!.lastElementChild).toHaveTextContent("+1");
+    expect(stacks[1]).toHaveAttribute("title", "Ada, Bo, Cy, Di");
   });
 
   it("only closed children: no strip at all", async () => {
@@ -391,8 +432,8 @@ describe("the children strip on the real API", () => {
     mount(<ChildrenStrip threadId={LEAD_CHAT} />);
     const u = user();
     const strip = await screen.findByTestId("children-strip");
-    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
-      "3 helpers: 1 working, 1 waiting for you, 1 finished",
+    expect(within(strip).getByRole("button", { expanded: false })).toHaveAccessibleName(
+      says("3 helpers: 1 working, 1 waiting for you, 1 finished"),
     );
     await u.click(within(strip).getByRole("button", { expanded: false }));
     const done = within(strip)
@@ -513,8 +554,8 @@ describe("the children strip on the real API", () => {
     mount(<ChildrenStrip threadId={LEAD_CHAT} />);
     const u = user();
     const strip = await screen.findByTestId("children-strip");
-    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
-      /^6 helpers finished$/,
+    expect(within(strip).getByRole("button", { expanded: false })).toHaveAccessibleName(
+      says("6 helpers finished"),
     );
     await u.click(within(strip).getByRole("button", { expanded: false }));
     const row = (title: string) =>
@@ -581,8 +622,8 @@ describe("the children strip on the real API", () => {
     mount(<ChildrenStrip threadId={LEAD_CHAT} />);
     const u = user();
     const strip = await screen.findByTestId("children-strip");
-    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
-      "1 helper finished",
+    expect(within(strip).getByRole("button", { expanded: false })).toHaveAccessibleName(
+      says("1 helper finished"),
     );
     await u.click(within(strip).getByRole("button", { expanded: false }));
     await u.click(within(strip).getByRole("button", { name: "Open pull request" }));

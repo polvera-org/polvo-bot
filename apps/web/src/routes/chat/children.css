@@ -98,6 +98,8 @@
   justify-content: flex-start;
   gap: var(--polvo-space-2);
   width: 100%;
+  /* a grid item: without this the one-line counts widen the strip past a phone's edge */
+  min-width: 0;
   min-height: 44px;
   height: auto;
   padding: var(--polvo-space-2) var(--polvo-page-gutter);
@@ -106,9 +108,66 @@
   text-align: left;
   border-radius: 0;
 }
+/* one line, also on a phone: the counts never wrap, what does not fit is cut at the edge */
 .children-strip__words {
+  display: flex;
   flex: 1 1 auto;
+  align-items: center;
+  gap: var(--polvo-space-2);
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  /* what does not fit fades out before the caret instead of being cut mid-word */
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+.children-strip__group {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--polvo-space-1);
+}
+.children-strip__group + .children-strip__group::before {
+  content: "·";
+  margin-right: var(--polvo-space-1);
+  color: var(--polvo-text-subtle);
+}
+/* the agents of a count, overlapping; each face ringed in the strip's colour so they read apart */
+.children-strip__faces {
+  display: inline-flex;
+  align-items: center;
+}
+.children-strip__face {
+  border-radius: 50%;
+  background: var(--polvo-surface);
+  box-shadow: 0 0 0 1.5px var(--polvo-surface);
+}
+.children-strip__face + .children-strip__face,
+.children-strip__faces > .children-strip__more {
+  margin-left: -6px;
+}
+.children-strip__more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-text-muted);
+  background: var(--polvo-surface-2);
+  border-radius: 999px;
+  box-shadow: 0 0 0 1.5px var(--polvo-surface);
+}
+@media (max-width: 480px) {
+  .children-strip__words {
+    gap: var(--polvo-space-1);
+    font-size: var(--polvo-text-sm);
+  }
+  .children-strip__face + .children-strip__face,
+  .children-strip__faces > .children-strip__more {
+    margin-left: -8px;
+  }
 }
 .children-strip__caret {
   flex: none;
@@ -135,9 +194,6 @@
 }
 .child-row:first-child {
   border-top: none;
-}
-.child-row--closed {
-  opacity: 0.6;
 }
 .child-row__main {
   display: grid;
