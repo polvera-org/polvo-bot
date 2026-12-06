@@ -348,7 +348,7 @@
     {
       "name": "call",
       "type": "select",
-      "label": "Open to a 20-minute call about how you work with agents?",
+      "label": "Open to a quick 10-minute voice chat about how you work? It's with Polvo's AI interviewer, at a time you pick.",
       "options": [
         {
           "value": "yes",
