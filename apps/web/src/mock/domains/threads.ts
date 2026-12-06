@@ -17,8 +17,11 @@ import {
   type ThreadPreview,
   type ThreadState,
   type ThreadTranscript,
+  type ThreadWorkspaceDto,
   type UnsavedWorkDetails,
   type WorkDecision,
+  type WorkspaceFolderPick,
+  MAX_PICKED_FOLDERS,
 } from "@polvo/shared";
 
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
@@ -49,7 +52,7 @@ import {
 } from "./chat";
 import { childOfThread, notesOf, openChildren } from "./orchestration";
 import { enabledPlugins } from "./plugins";
-import { mainAgentIdOf } from "./settings";
+import { behindOf, isPlainFolder, mainAgentIdOf } from "./settings";
 import { getInSpace, inSpace } from "./util";
 
 /**
@@ -73,6 +76,11 @@ export type ThreadRowX = ThreadRow & {
     /** `undefined`: the agent's default. */
     workspaceId?: string | null;
   } | null;
+  /**
+   * The composer's pick (`PATCH` with `folders`, or a program with no model: Auto). What the real
+   * API keeps on the segment (`session_folders`, `sessions.base_branch`); the mock keeps it here.
+   */
+  pick?: { folders?: WorkspaceFolderPick[]; auto?: boolean };
 };
 
 /**
@@ -587,6 +595,8 @@ function endSegment(
   row: ThreadRowX,
   reason: SegmentReason,
   next: NonNullable<ThreadRowX["next"]> = {},
+  /** Another program or start folder after something was said: the chat goes on from a summary. */
+  handover?: ThreadRowX["marks"][number]["handover"],
 ): ThreadRowX {
   const current = currentSession(ctx, row);
   const now = ctx.now();
@@ -605,8 +615,12 @@ function endSegment(
             id: ctx.uuid(),
             at: now,
             segmentIndex: index,
-            reason:
-              reason === "workspace-changed" || reason === "compact" ? reason : "new",
+            ...(handover
+              ? { reason: "handover" as const, handover }
+              : {
+                  reason:
+                    reason === "workspace-changed" || reason === "compact" ? reason : ("new" as const),
+                }),
           },
         ]
       : row.marks,
@@ -915,7 +929,9 @@ export const routes = [
     if (row.kind !== "agent") throw conflict("A routine thread has no settings here");
     const agent = ctx.db.table<AgentRow>(T.agents).get(row.agentId ?? "");
     if (!agent) throw notFound("Agent");
-    const { title, archived, ...v } = parse(threadSettingsInput, ctx.body);
+    const { title, archived, folders, ...v } = parse(threadSettingsInput, ctx.body);
+    // The whole folder set: its first folder is where the agent works, as `workspaceId` says.
+    if (folders !== undefined) v.workspaceId = folders[0]?.workspaceId ?? null;
     const table = ctx.db.table<ThreadRowX>(T.threads);
     if (title !== undefined || archived !== undefined) {
       // A chat's own name and whether it is archived, in the real API's order: unarchive first,
@@ -952,6 +968,12 @@ export const routes = [
       throw invalid("That program is not switched on in this space");
     if (v.workspaceId && !ctx.db.table<WorkspaceRow>(T.workspaces).get(v.workspaceId))
       throw notFound("Workspace");
+    for (const f of folders ?? [])
+      if (!ctx.db.table<WorkspaceRow>(T.workspaces).get(f.workspaceId)) throw notFound("Workspace");
+    if (folders !== undefined) table.update(row.id, { pick: { ...row.pick, folders } });
+    // A program with no model: Auto, the agent picks per task.
+    if (v.harness !== undefined)
+      table.update(row.id, { pick: { ...table.get(row.id)?.pick, auto: v.model === undefined } });
     const current = currentSession(ctx, row);
     if (!current) {
       // Nothing said yet in this segment: remember the choice for its first prompt.
@@ -965,11 +987,23 @@ export const routes = [
       requireRest(ctx, current, v.decision);
       return dtoOf(
         ctx,
-        endSegment(ctx, row, moved ? "workspace-changed" : "new", {
-          harness: v.harness ?? current.harness,
-          model: v.model ?? (switched ? undefined : current.model),
-          workspaceId: v.workspaceId === undefined ? current.workspaceId : v.workspaceId,
-        }),
+        endSegment(
+          ctx,
+          row,
+          moved ? "workspace-changed" : "new",
+          {
+            harness: v.harness ?? current.harness,
+            model: v.model ?? (switched ? undefined : current.model),
+            workspaceId: v.workspaceId === undefined ? current.workspaceId : v.workspaceId,
+          },
+          {
+            harness: v.harness ?? current.harness,
+            model: v.model ?? (switched ? null : current.model),
+            workspaceName: moved && v.workspaceId
+              ? (ctx.db.table<WorkspaceRow>(T.workspaces).get(v.workspaceId)?.name ?? null)
+              : null,
+          },
+        ),
       );
     }
     if (v.model !== undefined && v.model !== current.model) {
@@ -980,6 +1014,61 @@ export const routes = [
         .update(current.id, { model: v.model, pickedBy: "owner", updatedAt: ctx.now() });
     }
     return dtoOf(ctx, row);
+  }),
+
+  /**
+   * What the composer's strip shows: the program and model, and each folder of the chat with its
+   * branch and how far it is from its base. The demo's folders are level with their default base;
+   * another base is a few commits ahead of them (`behindOf`).
+   */
+  route("GET", "/threads/:id/workspace", (ctx): ThreadWorkspaceDto => {
+    const row = threadOf(ctx);
+    if (row.kind !== "agent") throw conflict("A routine thread has no workspace");
+    const agent = ctx.db.table<AgentRow>(T.agents).get(row.agentId ?? "");
+    if (!agent) throw notFound("Agent");
+    const { segment } = dtoOf(ctx, row);
+    const current = currentSession(ctx, row);
+    const picked: WorkspaceFolderPick[] =
+      row.pick?.folders ??
+      (segment.workspaceId
+        ? [
+            { workspaceId: segment.workspaceId },
+            ...(segment.extraFolders ?? []).map((f) => ({ workspaceId: f.workspaceId })),
+          ]
+        : []);
+    const folders = picked.flatMap((p, i): ThreadWorkspaceDto["folders"] => {
+      const ws = ctx.db.table<WorkspaceRow>(T.workspaces).get(p.workspaceId);
+      if (!ws) return [];
+      const plain = isPlainFolder(ws);
+      const base = plain ? null : (p.baseBranch ?? ws.defaultBranch);
+      const branch = plain ? null : i === 0 ? (current?.branch ?? null) : (segment.branch ?? null);
+      return [
+        {
+          workspaceId: ws.id,
+          name: ws.name,
+          kind: plain ? "plain" : "git",
+          primary: i === 0,
+          baseBranch: base,
+          defaultBaseBranch: plain ? null : ws.defaultBranch,
+          branch,
+          remoteBranch: null,
+          behind: plain || !branch ? null : behindOf(ws, base),
+          ahead: plain || !branch ? null : 0,
+          changes: i === 0 ? (current?.changes ?? "none") : "none",
+          status: ws.status === "cloning" ? "cloning" : ws.status === "ready" ? "ready" : "failed",
+        },
+      ];
+    });
+    return {
+      harness: segment.harness,
+      model: row.pick?.auto ? null : segment.model,
+      folders,
+      agentDefaults: [
+        ...(agent.defaultWorkspaceId ? [agent.defaultWorkspaceId] : []),
+        ...(agent.workspaceIds ?? []).filter((id) => id !== agent.defaultWorkspaceId),
+      ],
+      maxFolders: MAX_PICKED_FOLDERS,
+    };
   }),
 
   /** The owner opened the thread: nothing in it is unread any more. */

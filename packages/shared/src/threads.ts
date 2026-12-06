@@ -5,7 +5,16 @@ import { isoDate } from "./common.js";
 import { CHILD_KINDS, CHILD_STATES, THREAD_ORIGINS } from "./orchestration.js";
 import type { ChildNoteCard } from "./orchestration.js";
 import type { CallCard, RunEvent } from "./run-events.js";
-import type { ApprovalDto, MessageDto, RunDto, SessionDto } from "./sessions.js";
+import {
+  pickedFolders,
+  sessionChanges,
+  workAnswer,
+  workDecision,
+  type ApprovalDto,
+  type MessageDto,
+  type RunDto,
+  type SessionDto,
+} from "./sessions.js";
 
 /**
  * The product's unit of conversation (frozen at `contract-freeze`, settled by `integrate-chat`).
@@ -138,9 +147,10 @@ export type ThreadDtoOutput = z.infer<typeof threadSchema>;
 
 /**
  * Why a divider sits in the scroll: a segment boundary the owner can see. (`clear` draws no
- * divider: what was above it is hidden, see `ThreadDto.clearedAt`.)
+ * divider: what was above it is hidden, see `ThreadDto.clearedAt`.) `handover`: the chat moved to
+ * another harness, model or start folder and carries on from a summary (`ThreadItem.handover`).
  */
-export const THREAD_DIVIDER_REASONS = ["new", "compact", "workspace-changed"] as const;
+export const THREAD_DIVIDER_REASONS = ["new", "compact", "workspace-changed", "handover"] as const;
 export type ThreadDividerReason = (typeof THREAD_DIVIDER_REASONS)[number];
 
 /** Tokens around a compaction. Null where the harness never said (before) or nothing was kept. */
@@ -167,6 +177,8 @@ export type ThreadItem =
       reason: ThreadDividerReason;
       /** `compact` only: how much the conversation held before, and about how much the summary is. */
       compaction?: CompactionNumbers;
+      /** `handover` only: what the chat continues on, and the start folder's name when it moved. */
+      handover?: { harness: string | null; model: string | null; workspaceName: string | null };
     })
   | (ThreadItemBase & { kind: "routine_run"; run: AutomationRunDto; summary: string | null })
   /** A host message in a lead's chat about its children (a report, a review decision, a pull request). */
@@ -218,22 +230,6 @@ export interface ThreadTranscript {
 }
 
 /**
- * What happens to work nobody kept or discarded when a conversation ends (`/new`, `/clear`, or a
- * program or workspace change): keep it in the project's history, throw it away, or take it along
- * into the next conversation. The engine's `WorkDecision`.
- */
-export const WORK_DECISIONS = ["commit", "discard", "carry"] as const;
-export const workDecision = z.enum(WORK_DECISIONS);
-export type WorkDecision = z.infer<typeof workDecision>;
-
-/** The owner's answer to "unsaved work", sent again with the call that was refused. */
-const workAnswer = {
-  decision: workDecision.optional(),
-  /** With `decision: "commit"`. Omitted: a message the app writes. */
-  commitMessage: z.string().trim().min(1).max(2000).optional(),
-};
-
-/**
  * `POST /threads/:id/reset`: `/clear` hides the earlier messages, `compact` sums them up. (`new`
  * is gone: the owner starts another chat instead.) With unsaved work and no `decision` it answers
  * 409 `conflict` with `UnsavedWorkDetails`; the screen asks, then sends the same call again with
@@ -269,8 +265,10 @@ export const threadSettingsInput = z
   .object({
     harness: z.string().min(1).max(64),
     model: z.string().min(1).max(200),
-    /** Null = no folder, just chat. */
+    /** Null = no folder, just chat. Shorthand for `folders: [{ workspaceId }]`. */
     workspaceId: z.uuid().nullable(),
+    /** The whole folder set, as the composer's pick sends it (`workspacePick.folders`). */
+    folders: pickedFolders,
     /** A chat's own title. Not for a default chat (its title is the agent's name). */
     title: z.string().trim().min(1).max(120),
     /** Archive or unarchive. Not for a default chat. */
@@ -279,6 +277,37 @@ export const threadSettingsInput = z
   .partial()
   .extend(workAnswer);
 export type ThreadSettingsInput = z.infer<typeof threadSettingsInput>;
+
+/** `GET /api/threads/:id/workspace`: what the composer's strip shows, in one call. */
+export const threadWorkspaceSchema = z.object({
+  harness: z.string().nullable(),
+  model: z.string().nullable(),
+  folders: z.array(
+    z.object({
+      workspaceId: z.uuid(),
+      name: z.string(),
+      /** `plain`: not a git folder, so no base branch. */
+      kind: z.enum(["git", "plain"]),
+      primary: z.boolean(),
+      /** The effective target: the chat's pick, else the folder's default. */
+      baseBranch: z.string().nullable(),
+      defaultBaseBranch: z.string().nullable(),
+      /** Local `agent/<slug>`; null before the first run. */
+      branch: z.string().nullable(),
+      /** `polvo/<slug>` once pushed. */
+      remoteBranch: z.string().nullable(),
+      behind: z.number().int().nonnegative().nullable(),
+      ahead: z.number().int().nonnegative().nullable(),
+      changes: sessionChanges,
+      status: z.enum(["ready", "cloning", "failed", "archived"]),
+    }),
+  ),
+  /** The agent's own folder set, to pre-fill a fresh chat. */
+  agentDefaults: z.array(z.uuid()),
+  /** `MAX_PICKED_FOLDERS`, or 1 when the harness takes no extra folders. */
+  maxFolders: z.number().int(),
+});
+export type ThreadWorkspaceDto = z.infer<typeof threadWorkspaceSchema>;
 
 /**
  * `POST /api/agents/:id/chat` (no body) answers the agent's main chat as a `ThreadDto`, made on

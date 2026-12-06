@@ -276,13 +276,16 @@ export const {
   upsertSessionWorkspace,
   updateSessionWorkspace,
   moveSessionWorkspaces,
+  listSessionFolders,
 } = spaceFns(sessions);
+export const { replaceSessionFolders } = spaceTxFns(sessions);
 export type {
   CallSessionRow,
   SessionCreate,
   SessionPatch,
   SessionWorkspacePatch,
   Session,
+  SessionFolder,
   SessionWorkspace,
 } from "./repos/sessions.js";
 

@@ -13,6 +13,7 @@ import {
   setWorkspaceStatus,
   updateAgent,
   updateSession,
+  updateSessionWorkspace,
   updateWorkspace,
 } from "@polvo/db";
 
@@ -372,6 +373,71 @@ describe.skipIf(!reachable)("extra folders", () => {
     });
   });
 
+  it("measures, syncs and opens pull requests against the base each checkout was cut from (I7)", async () => {
+    const api = await t.workspace("api-target");
+    const web = await t.workspace("web-target");
+    const agent = await t.agent({ name: "Targeter", defaultWorkspaceId: api.id });
+    await setAgentWorkspaces(t.space, agent.id, [api.id, web.id], api.id);
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const { req } = await say(fake, ref.threadId, "look", fakeScripts.reply("looked"));
+    const webDir = req.extraDirs![0]!;
+
+    // Each folder has a release branch level with the default one, and the chat targets it.
+    for (const ws of [api, web]) {
+      const git = (...a: string[]) => gitOut(ws.sourcePath!, "-c", "user.name=t", "-c", "user.email=t@t", ...a);
+      git("branch", "release/1.2");
+      git("checkout", "-q", "release/1.2");
+      writeFileSync(path.join(ws.sourcePath!, "RELEASE.md"), "release\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "release only");
+      git("checkout", "-q", "-");
+    }
+    await updateSession(t.space, ref.sessionId, { baseBranch: "release/1.2" });
+    await updateSessionWorkspace(t.space, ref.sessionId, web.id, { baseBranch: "release/1.2" });
+
+    // A sync forces the fetch; then both folders read as one behind the release branch, by name.
+    const by = { userId: t.ownerId };
+    expect(await t.engine.sessions.sync(t.space, ref.sessionId, { by })).toEqual({
+      status: "synced",
+      behind: 0,
+    });
+    expect(existsSync(path.join(req.workdir, "RELEASE.md"))).toBe(true);
+    const fresh = await t.engine.sessions.freshness(t.space, ref.sessionId);
+    expect(fresh.map((f) => [f.name, f.baseBranch, f.behind])).toEqual([
+      ["api-target", "release/1.2", 0],
+      ["web-target", "release/1.2", 1],
+    ]);
+    expect(
+      await t.engine.sessions.sync(t.space, ref.sessionId, { workspaceId: web.id, by }),
+    ).toEqual({ status: "synced", behind: 0 });
+    expect(existsSync(path.join(webDir, "RELEASE.md"))).toBe(true);
+
+    // The pull request of the extra folder goes into its target, not the folder's default.
+    await updateWorkspace(t.space, web.id, { remoteUrl: "https://example.com/acme/web.git" });
+    writeFileSync(path.join(webDir, "fix.md"), "fix\n");
+    await t.engine.sessions.commit(t.space, ref.sessionId, {
+      workspaceId: web.id,
+      message: "fix",
+      by,
+    });
+    const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, {
+      workspaceId: web.id,
+      title: "Fix",
+      body: "",
+      by,
+    });
+    const card = await t.engine.approvals.get(t.space, asked.approvalId);
+    expect(card.binding).toMatchObject({ kind: "pr", base: "release/1.2" });
+    expect(card.summary).toContain("into release/1.2");
+
+    // No target recorded: the folder's default, as before.
+    await updateSessionWorkspace(t.space, ref.sessionId, web.id, { baseBranch: null });
+    expect(
+      (await t.engine.sessions.freshness(t.space, ref.sessionId)).find((f) => f.name === "web-target")
+        ?.baseBranch,
+    ).toBe(web.baseBranch);
+  });
+
   it("gives a harness without extraDirs the default folder only", async () => {
     const api = await t.workspace();
     const web = await t.workspace();
@@ -381,6 +447,42 @@ describe.skipIf(!reachable)("extra folders", () => {
     const { req } = await say(plain, ref.threadId, "look", fakeScripts.reply("ok"));
     expect(req.extraDirs).toBeUndefined();
     expect(req.instructions).not.toContain("Folders you can use");
+    expect(await listSessionWorkspaces(t.space, ref.sessionId)).toEqual([]);
+  });
+
+  it("says in the run's notice which picked folders a one-folder program does not get (plan 3.2)", async () => {
+    const api = await t.workspace("solo-api");
+    const web = await t.workspace("solo-web");
+    const docs = await t.workspace("solo-docs");
+    const agent = await t.agent({ name: "SoloPick", harness: "plain", defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const picked = await t.engine.threads.applyPick(
+      t.space,
+      ref.threadId,
+      {
+        folders: [
+          { workspaceId: api.id, baseBranch: null },
+          { workspaceId: web.id, baseBranch: null },
+          { workspaceId: docs.id, baseBranch: null },
+        ],
+      },
+      { by: by() },
+    );
+    expect(picked).toMatchObject({ ok: true });
+    const { req, runId } = await say(plain, ref.threadId, "look", fakeScripts.reply("ok"));
+    expect(req.extraDirs).toBeUndefined();
+    const notices = (await t.events(runId))
+      .filter((e) => e.type === "notice" && (e as { code?: string }).code === "workspace")
+      .map((n) => (n as { message: string }).message);
+    // The skipped folders are said as the run is prepared; the first run's "Working in" notice
+    // follows, and reaches no extra folder.
+    const session = (await getSession(t.space, ref.sessionId))!;
+    expect(notices).toEqual([
+      'The folder "solo-web" is not available to this program, so it is not in this run.',
+      'The folder "solo-docs" is not available to this program, so it is not in this run.',
+      `Working in solo-api on branch ${session.branch}.`,
+    ]);
+    // The pick stays: nothing is cut for the folders the program cannot take.
     expect(await listSessionWorkspaces(t.space, ref.sessionId)).toEqual([]);
   });
 

@@ -253,6 +253,13 @@
       "when": 1795484247246,
       "tag": "0035_github_pr_labels",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795484307246,
+      "tag": "0036_session_folders",
+      "breakpoints": true
     }
   ]
 }

@@ -74,6 +74,7 @@ export type EngineSessions = SessionService &
     | "saveAttachment"
     | "prepareWorkspace"
     | "freshness"
+    | "workspaceBranches"
     | "sync"
     | "gitCredentialFor"
   >;
@@ -194,6 +195,7 @@ export function createSessions(d: {
     saveAttachment: actions.saveAttachment,
     prepareWorkspace: actions.prepareWorkspace,
     freshness: actions.freshness,
+    workspaceBranches: actions.workspaceBranches,
     sync: actions.sync,
     gitCredentialFor: actions.gitCredentialFor,
   };

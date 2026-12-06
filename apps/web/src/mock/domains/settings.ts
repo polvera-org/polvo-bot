@@ -11,10 +11,13 @@ import {
   type BudgetDto,
   type HarnessCheck,
   type SpaceSettingsDto,
+  type WorkspaceBranchesDto,
 } from "@polvo/shared";
 
+import { K } from "../fixtures/ids";
 import { monthlySpendUsd, spaceTimezones } from "../fixtures/settings";
-import { conflict, invalid, notFound, parse, route, type MockContext } from "../http";
+import { fid } from "../ids";
+import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import {
   strip,
   T,
@@ -26,6 +29,22 @@ import {
   type WorkspaceRow,
 } from "../types";
 import { byNewest, getInSpace, inSpace, items } from "./util";
+
+/** The demo's one folder that is not a git repository: it has no branches. */
+const PLAIN_FOLDERS = new Set([fid(K.workspace, 202)]);
+export const isPlainFolder = (ws: Pick<WorkspaceRow, "id">) => PLAIN_FOLDERS.has(ws.id);
+
+/** The branches every demo repository has, besides its default. */
+const DEMO_BRANCHES = ["main", "dev", "staging", "release/0.3"];
+
+/**
+ * How far a demo folder is from a base: level with its default, and a fixed few commits behind
+ * any other (so picking another base shows a count).
+ */
+export function behindOf(ws: Pick<WorkspaceRow, "defaultBranch">, base: string | null): number {
+  if (!base || base === ws.defaultBranch) return 0;
+  return [...base].reduce((n, c) => n + c.charCodeAt(0), 0) % 40 + 1;
+}
 
 function isTimeZone(tz: string): boolean {
   try {
@@ -257,6 +276,25 @@ export const routes = [
     },
     201,
   ),
+
+  /** A folder's branches, its default first. Never an agent's own (`agent/*`). */
+  route("GET", "/workspaces/:id/branches", (ctx): WorkspaceBranchesDto => {
+    const ws = getInSpace<WorkspaceRow>(ctx, T.workspaces, ctx.params.id ?? "", "Workspace");
+    if (isPlainFolder(ws)) throw new HttpError("conflict", "This folder is not a git repository", { reason: "not_git" });
+    if (ws.status === "cloning") throw new HttpError("conflict", "This folder is still being copied", { reason: "not_ready" });
+    const q = ctx.query.get("q") ?? "";
+    const limit = Number(ctx.query.get("limit") ?? 50) || 50;
+    const names = [...new Set([ws.defaultBranch, ...DEMO_BRANCHES])].filter((b) => b.startsWith(q));
+    return {
+      defaultBranch: ws.defaultBranch,
+      items: names.slice(0, limit).map((name, i) => ({
+        name,
+        sha: `${ws.id}:${name}`.replace(/[^0-9a-f]/g, "").padEnd(40, "0").slice(0, 40),
+        committedAt: new Date(Date.parse(ws.updatedAt) - i * 86_400_000).toISOString(),
+      })),
+      fetchedAt: ctx.now(),
+    };
+  }),
 
   route("PATCH", "/workspaces/:id", (ctx) => {
     const ws = getInSpace<WorkspaceRow>(ctx, T.workspaces, ctx.params.id ?? "", "Workspace");

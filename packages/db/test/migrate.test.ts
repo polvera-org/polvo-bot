@@ -147,6 +147,7 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
         "run_egress",
         "run_events",
         "runs",
+        "session_folders",
         "session_work",
         "session_workspaces",
         "sessions",

@@ -1,7 +1,5 @@
 import type { CompactionNumbers, ReportFile, ThreadDividerReason } from "@polvo/shared";
 
-import type { Harness } from "../../api";
-
 /** Words and small formatters the chat screens share. No jargon: see docs/design/ux.md, "Words". */
 
 /** "14:05" in the owner's own clock. */
@@ -41,23 +39,6 @@ export function changesHeadline(files: readonly ReportFile[]): string {
   return shown === 0 ? "Changed a private file" : `Changed ${plural(shown, "file")}`;
 }
 
-/**
- * What a conversation thinks with, in the names the owner knows: "Claude Sonnet",
- * "Cursor · GPT-5". Falls back to the raw ids when the program is not switched on any more.
- */
-export function thinksWith(
-  harnesses: readonly Harness[] | undefined,
-  harness: string,
-  model: string,
-): string {
-  const program = harnesses?.find((h) => h.id === harness);
-  const modelName = program?.models.find((m) => m.id === model)?.name ?? model;
-  const programName = program?.name ?? harness;
-  return modelName.toLowerCase().includes(programName.toLowerCase())
-    ? modelName
-    : `${programName} · ${modelName}`;
-}
-
 export type DividerKind = ThreadDividerReason | "compact-self" | "compacting" | "hidden";
 
 /** "16,006 tokens → about 601", or null when neither side is known. */
@@ -70,8 +51,18 @@ export function compactionNumbers(c: CompactionNumbers | undefined): string | nu
 }
 
 /** The line a divider draws, and the one sentence behind it. */
-export function dividerWords(kind: DividerKind, agent: string): { label: string; why: string } {
+export function dividerWords(
+  kind: DividerKind,
+  agent: string,
+  /** `handover`: where it continues, "on Codex · Auto, in docs-site" (`continueWords`). */
+  where?: string,
+): { label: string; why: string } {
   switch (kind) {
+    case "handover":
+      return {
+        label: where ? `${agent} continues ${where}, from a summary` : `${agent} continues from a summary`,
+        why: `The chat moved to another program, model or start folder. ${agent} carries on from a summary of the conversation above, so some detail may not have made it.`,
+      };
     case "new":
       return {
         label: "New conversation",
