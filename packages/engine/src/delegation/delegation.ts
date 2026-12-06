@@ -14,7 +14,7 @@
 import { randomUUID } from "node:crypto";
 
 import { clip, sleep } from "@polvo/base";
-import type { RunEvent, RunOutcome, RunState, SpaceRef } from "@polvo/kernel";
+import type { EndReason, RunEvent, RunOutcome, RunState, SpaceRef } from "@polvo/kernel";
 import {
   getAgent,
   getAgentBySlug,
@@ -53,6 +53,7 @@ import {
   delegateInput,
   describeDelegate,
   helperPrompt,
+  helperStopped,
   reportFor,
 } from "./tool.js";
 import type { DelegateInput } from "./tool.js";
@@ -513,9 +514,13 @@ export function createDelegation(
     await flight.result.catch(() => undefined);
   }
 
-  async function onRunEnding(scope: RunScope): Promise<void> {
+  async function onRunEnding(
+    scope: RunScope,
+    end: { state: RunState; endReason: EndReason | null },
+  ): Promise<void> {
     const flight = flights.get(scope.runId);
     if (!flight) return;
+    const stopped = helperStopped(flight.target.name, scope.agentName, end);
     // The engine waits `shutdownWaitMs` for this hook and then writes the run's report whatever
     // happened here. The delegation's end has to be in the log before that.
     await raceTimeout(stop(flight), Math.max(250, deps.config.shutdownWaitMs - 500), null);
@@ -527,7 +532,7 @@ export function createDelegation(
       );
       finish(flight, {
         state: "cancelled",
-        summary: `${flight.target.name} was stopped because ${scope.agentName}'s run ended.`,
+        summary: stopped,
         costMicrousd: flight.costMicrousd,
       });
     }
@@ -535,7 +540,7 @@ export function createDelegation(
       scope.log.append({
         type: "notice",
         code: "delegation_stopped",
-        message: `${flight.target.name} was stopped because ${scope.agentName}'s run ended.`,
+        message: stopped,
       });
   }
 
