@@ -38,7 +38,7 @@
   line-height: 1.45;
   color: var(--polvo-text-muted);
 }
-.wl-intro__pitch:first-of-type {
+.wl-intro__pitch--lead {
   color: var(--polvo-text);
   font-weight: 500;
 }
@@ -221,7 +221,7 @@
   .wl-intro .eyebrow {
     display: none;
   }
-  .wl-intro__pitch:not(:first-of-type) {
+  .wl-intro__pitch:not(.wl-intro__pitch--lead) {
     display: none;
   }
   .wl-panel {

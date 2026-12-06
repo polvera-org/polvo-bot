@@ -67,8 +67,11 @@ export function WaitlistPage({ save, random }: { save: SaveStep; random?: () => 
                 <h1 id="wl-heading" className="wl-intro__heading">
                   {WAITLIST.heading}
                 </h1>
-                {WAITLIST.pitch.map((line) => (
-                  <p key={line} className="wl-intro__pitch">
+                {WAITLIST.pitch.map((line, i) => (
+                  <p
+                    key={line}
+                    className={i === 0 ? "wl-intro__pitch wl-intro__pitch--lead" : "wl-intro__pitch"}
+                  >
                     {line}
                   </p>
                 ))}
