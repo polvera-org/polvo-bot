@@ -474,9 +474,13 @@ describe.skipIf(!reachable)("extra folders", () => {
     const notices = (await t.events(runId))
       .filter((e) => e.type === "notice" && (e as { code?: string }).code === "workspace")
       .map((n) => (n as { message: string }).message);
+    // The skipped folders are said as the run is prepared; the first run's "Working in" notice
+    // follows, and reaches no extra folder.
+    const session = (await getSession(t.space, ref.sessionId))!;
     expect(notices).toEqual([
       'The folder "solo-web" is not available to this program, so it is not in this run.',
       'The folder "solo-docs" is not available to this program, so it is not in this run.',
+      `Working in solo-api on branch ${session.branch}.`,
     ]);
     // The pick stays: nothing is cut for the folders the program cannot take.
     expect(await listSessionWorkspaces(t.space, ref.sessionId)).toEqual([]);
