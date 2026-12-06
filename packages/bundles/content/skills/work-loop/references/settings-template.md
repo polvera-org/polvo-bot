@@ -25,7 +25,7 @@ title: Work loop settings
   Each goal ends in "Done when:" and one fact anyone can read off GitHub: `milestone v0.3.0 has no open issues`, `#152 closed`, `every issue labelled <label> closed`. The morning brief checks it and says when a goal looks done. "Feels faster" is not a done-when: GitHub cannot answer it.
   When every goal looks done, the brief asks to re-plan, and the loop builds by Priority alone until you do. Re-planning is a chat with the lead: new goals, then the board re-ranked, then the note written.
 - **Builds per round**: how many builds a round may start, 3 to 5 (default 4), never more than the routine's prompt allows.
-- **Specs per day**: how many Backlog issues the loop may send to a spec child each day, 0 to 6 (default 3; 0 readies none). Leave the line out and it is 3. Specs count toward the routine's daily child limit.
+- **Specs per day**: how many Backlog issues the loop may send to a spec child each day, 0 to 6 (default 3; 0 readies none). Leave the line out and it is 3. A number above 6 counts as 6; any other value that is not a whole number from 0 to 6 counts as 3. A `specs per day N` inside an older Preferences line counts the same as this line. Specs count toward the routine's daily child limit.
 - **Preferences**: anything else about pace.
 
 Beside it, `standing-orders.md` holds the rules every agent follows on the board. When it is missing, the lead sends `references/standing-orders.md` with each task; the owner may copy that file into the shared memory folder and change it there.

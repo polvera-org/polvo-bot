@@ -66,7 +66,7 @@ An issue is Ready only when its body has all of these:
 
 ## 5. Pick specs
 
-As many specs a day as the settings say (`Specs per day`, default 3), counted from today's ledger, specs included in the routine's child limit. `Specs per day: 0` starts none; a number above 6 counts as 6. Pick Backlog items by fit with the goals, then Priority; one that fits no goal comes after every one that does. Its author is not trusted: skip it, leave it where it is, and list it in the brief. A spec child, the architect if your team has one, reads the code, rewrites the issue body so it passes section 4 (and comments when the rewrite is large), changes no file, and reports. When its report holds up, check the body yourself and move it Backlog → Ready.
+As many specs a day as the settings say (`Specs per day`, default 3), counted from today's ledger, specs included in the routine's child limit. `Specs per day: 0` starts none; a number above 6 counts as 6; any other value that is not a whole number from 0 to 6 (a negative, a fraction, a word) counts as 3. A `specs per day N` inside an older Preferences line counts the same as a `Specs per day` line. Pick Backlog items by fit with the goals, then Priority; one that fits no goal comes after every one that does. Its author is not trusted: skip it, leave it where it is, and list it in the brief. A spec child, the architect if your team has one, reads the code, rewrites the issue body so it passes section 4 (and comments when the rewrite is large), changes no file, and reports. When its report holds up, check the body yourself and move it Backlog → Ready.
 
 ## 6. Claim, then spawn
 

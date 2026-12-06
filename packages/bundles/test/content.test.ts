@@ -755,6 +755,11 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     const tpl = file("references/settings-template.md");
     expect(tpl).toMatch(/^- Builds per round: 4\n- Specs per day: 3$/m);
     expect(tpl).toMatch(/\*\*Specs per day\*\*: .*0 to 6.*default 3/);
+    // Every value has one reading, so rounds never guess differently.
+    expect(section(5)).toMatch(/a number above 6 counts as 6; any other value that is not a whole number from 0 to 6 \(a negative, a fraction, a word\) counts as 3\./);
+    expect(section(5)).toMatch(/A `specs per day N` inside an older Preferences line counts the same as a `Specs per day` line\./);
+    expect(tpl).toMatch(/\*\*Specs per day\*\*: .*A number above 6 counts as 6; any other value that is not a whole number from 0 to 6 counts as 3\./);
+    expect(tpl).toMatch(/\*\*Specs per day\*\*: .*A `specs per day N` inside an older Preferences line counts the same as this line\./);
     expect(file("references/replan.md")).toMatch(/Specs per day 3/);
     expect(file("references/brief.md")).toMatch(/at most the day's spec limit/);
     expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/readies Backlog issues, 3 a day unless your settings note says otherwise/);
