@@ -194,7 +194,9 @@ function FolderRow({
           <div className="setup-folder__git">
             <span className="setup-folder__branch">
               <Icon icon={GitBranchIcon} size={14} />
-              <span className="setup-folder__branch-name">{branch ?? "new branch"}</span> →
+              <span className="setup-folder__branch-name" title={branch ?? undefined}>
+                {branch ?? "new branch"}
+              </span> →
             </span>
             <Button
               size="sm"

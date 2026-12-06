@@ -1819,6 +1819,8 @@
 }
 .setup-folder__git {
   display: flex;
+  /* A long state ("Starts from the latest release/1.2") goes under, never cuts the branch. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--polvo-space-2);
   min-height: var(--polvo-control-h-sm);
@@ -1830,6 +1832,7 @@
 .setup-folder__branch {
   display: inline-flex;
   flex: 0 1 auto;
+  max-width: 100%;
   align-items: center;
   gap: var(--polvo-space-1);
   min-width: 0;
