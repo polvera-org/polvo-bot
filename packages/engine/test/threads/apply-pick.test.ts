@@ -274,6 +274,24 @@ describe.skipIf(!reachable)("the composer's pick", () => {
     expect(next.context).toContain("<handover-note-");
   });
 
+  it("a new start folder alone keeps what the chat thinks with", async () => {
+    const api = await t.workspace();
+    const web = await t.workspace();
+    const agent = await t.agent({ name: "Keeps", harness: claude.id, defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await pick(ref.threadId, { harness: codex.id, model: "fake-deep" });
+    await say(codex, ref.threadId, "work", fakeScripts.reply("ok"));
+    codex.script(fakeScripts.reply("NOTE"));
+    const done = await pick(ref.threadId, { folders: [{ workspaceId: web.id, baseBranch: null }] });
+    if (!done.ok) throw new Error(`refused: ${done.reason}`);
+    expect(await getSession(t.space, done.ref.sessionId)).toMatchObject({
+      startedReason: "workspace_changed",
+      workspaceId: web.id,
+      harness: codex.id,
+      model: "fake-deep",
+    });
+  });
+
   it("a harness switch carries the folder pick and targets into the next segment", async () => {
     const api = await t.workspace();
     const web = await t.workspace();

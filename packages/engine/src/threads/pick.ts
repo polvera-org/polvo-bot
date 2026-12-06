@@ -214,8 +214,20 @@ export async function applyPick(
         by: o.by,
         ...(o.decision ? { decision: o.decision } : {}),
         ...(o.commitMessage !== undefined ? { commitMessage: o.commitMessage } : {}),
-        ...(plan.modelChange && pin ? { pin } : {}),
+        ...(plan.modelChange && pin ? { pin } : keepPin()),
       });
+    // A segment the folders open keeps what the chat thinks with, as a compaction does.
+    const keepPin = () =>
+      current.harness
+        ? {
+            pin: {
+              harness: current.harness,
+              model: current.model,
+              pickedBy: current.pickedBy,
+              pickReason: current.pickReason,
+            },
+          }
+        : {};
 
     // 1. The start folder and its target.
     if (plan.primaryChange) {
