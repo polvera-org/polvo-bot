@@ -39,6 +39,27 @@ export interface WizardProps {
 /** How long a tapped choice shows as picked before the step moves on. */
 const ADVANCE_MS = 180;
 
+type Failure = "joined" | "held" | "expired" | "email" | "tooMany" | "refused" | "failed";
+
+/** What a failed save means for the visitor. */
+function failureOf(error: unknown, hasToken: boolean, step: number): Failure {
+  const status = error instanceof FormsError ? error.status : undefined;
+  /* the email is on the list already: say so calmly, nothing to retry */
+  if (error instanceof FormsError && error.code === "already_joined") return "joined";
+  /* steps go out in order, so the server already holds this one (after Back, or a lost
+     reply): carry on as if it had just saved, and on the last step the form is done */
+  if (status === 409 && hasToken) return "held";
+  /* the submission expired: start a new one from the email, answers kept */
+  if (status === 410) return "expired";
+  /* the server would not take the email the page let through */
+  if (status === 422 && step === 1) return "email";
+  if (status === 429) return "tooMany";
+  /* the server said no (403 origin, 422 answers, 409 with no submission): retrying won't help */
+  if (status !== undefined && status < 500) return "refused";
+  /* no answer at all (lost connection, timeout), or the server broke: worth another try */
+  return "failed";
+}
+
 export function Wizard({ save, hidden, random, onDone }: WizardProps) {
   const order = useMemo(() => orderAll(FORM, random), [random]);
   const [step, setStep] = useState(1);
@@ -105,30 +126,16 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
       setToken(next);
       moveOn();
     } catch (error) {
-      const status = error instanceof FormsError ? error.status : undefined;
-      if (error instanceof FormsError && error.code === "already_joined") {
-        setNotice(WAITLIST.alreadyJoined);
-      } else if (status === 409 && token) {
-        /* steps go out in order, so the server already holds this one (after Back, or a lost
-           reply): carry on as if it had just saved, and on the last step the form is done */
-        moveOn();
-      } else if (status === 410) {
-        /* the submission expired: start a new one from the email, answers kept */
+      const outcome = failureOf(error, token !== null, step);
+      if (outcome === "joined") setNotice(WAITLIST.alreadyJoined);
+      else if (outcome === "held") moveOn();
+      else if (outcome === "expired") {
         setToken(null);
         setStep(1);
         setFailed(WAITLIST.expired);
-      } else if (status === 422 && step === 1) {
-        /* the server would not take the email the page let through */
+      } else if (outcome === "email") {
         setInvalid(new Set(fields.filter((f) => f.type === "email").map((f) => f.name)));
-      } else if (status === 429) {
-        setFailed(WAITLIST.tooMany);
-      } else if (status !== undefined && status < 500) {
-        /* the server said no (403 origin, 422 answers, 409 with no submission): retrying won't help */
-        setFailed(WAITLIST.refused);
-      } else {
-        /* no answer at all (lost connection, timeout), or the server broke: worth another try */
-        setFailed(WAITLIST.failed);
-      }
+      } else setFailed(WAITLIST[outcome]);
     } finally {
       setBusy(false);
     }
