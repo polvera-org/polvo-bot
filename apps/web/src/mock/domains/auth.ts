@@ -31,6 +31,7 @@ import type { PluginScenario } from "../fixtures/plugins";
 import { installEntry } from "./market";
 import { ORCH } from "./orchestration";
 import { pretendProgram } from "./plugins";
+import { storeMainAgent } from "./settings";
 import { slugify } from "./util";
 
 /**
@@ -234,6 +235,7 @@ function shapeLead(
     // Setup makes the main agent a lead, as the API's `shapeLead` does; a bundle never does.
     canLead: true,
   });
+  storeMainAgent(ctx, leadId);
   const edges = ctx.db.table<EdgeRow>(T.edges);
   for (const to of teamIds)
     edges.insert({

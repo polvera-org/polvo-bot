@@ -26,6 +26,8 @@ export const createAgent = (body: AgentCreateInput) =>
 export const updateAgent = (id: string, body: AgentPatch) =>
   request<Agent>(path(id), { method: "PATCH", body });
 export const deleteAgent = (id: string) => request<void>(path(id), { method: "DELETE" });
+/** Makes the agent the space's main agent: Can lead on, the main agent's skills added. */
+export const makeMainAgent = (id: string) => request<Agent>(`${path(id)}/main`, { method: "POST" });
 
 export const useAgents = () => useSpaceQuery(["agents"], listAgents);
 export const useAgent = (id: string) =>
@@ -57,6 +59,20 @@ export function useUpdateAgent() {
 export function useDeleteAgent() {
   const invalidate = useInvalidateSpace();
   return useMutation({ mutationFn: deleteAgent, onSuccess: () => agentsAndChats(invalidate) });
+}
+
+/** The main agent is a space setting, so the settings are read again too. */
+export function useMakeMainAgent() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: makeMainAgent,
+    onSuccess: () =>
+      Promise.all([
+        agentsAndChats(invalidate),
+        invalidate("space-settings"),
+        invalidate("skills"),
+      ]).then(() => undefined),
+  });
 }
 
 /** Writing help for the editor. Answers 503 `not_configured` when no key is set. */
