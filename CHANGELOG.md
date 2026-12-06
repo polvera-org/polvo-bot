@@ -77,6 +77,12 @@
   still count toward the routine's daily child limit. The note's template and the first-goals
   chat now write both lines. "Run the work loop" is now version 9: update it from the Market.
 
+### Agents
+
+- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
+  agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
+  turn costs fewer tokens. Update the agents from the Market to get the new versions.
+
 ### Fixes
 
 - **A long hand-off on Claude Code no longer loses its helper.** A `delegate` call is now answered
