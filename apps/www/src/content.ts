@@ -635,7 +635,7 @@ export const PHONE = {
   heading: "Your polvo, in your pocket.",
   body: [
     "polvo is a web app you can add to your phone's home screen. It opens your own polvo: the phone reaches the computer it runs on, over your home network or your own private tunnel.",
-    "There is no app store and no hosted service in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
+    "There is no app store in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
   ],
   mock: {
     title: "Pena",
@@ -1052,7 +1052,7 @@ export const MOCK = {
 export const YOURS = {
   eyebrow: "Yours",
   heading: "It runs on your computer, with the AI you already use.",
-  lede: "polvo is an app you run yourself. There is no hosted version, and no account on someone else's server.",
+  lede: "polvo is an app you run yourself. No account on someone else's server. Self-host today; managed hosting is coming.",
   points: [
     {
       title: "Your computer",

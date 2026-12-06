@@ -30,7 +30,8 @@ describe("what the page says about itself", () => {
     expect(content.MOCK.approval.summary).toContain("visible only to you");
     expect(content.DEMO.approval.summary).toContain("visible only to you");
     expect(words).not.toMatch(/app store listing|sign up|our servers|our cloud/i);
-    expect(content.YOURS.lede).toContain("no hosted version");
+    expect(content.YOURS.lede).toContain("Self-host today; managed hosting is coming.");
+    expect(words).not.toMatch(/no hosted (version|service)/i);
   });
 
   it("keeps Polvo the app's mascot and Ori the main agent", () => {
