@@ -21,7 +21,7 @@ import { execCapture, failedHandle, runHarnessProcess, withRunContext } from "@p
 
 import { ClaudeError } from "./errors.js";
 
-import { buildClaudeArgs, computerRun } from "./args.js";
+import { buildClaudeArgs, computerRun, hasSkillsPlugin } from "./args.js";
 import {
   API_KEY_ENV,
   authEnv,
@@ -34,7 +34,7 @@ import {
   type AuthLender,
   type ClaudeAuth,
 } from "./auth.js";
-import { removeRunFiles, writeRunFiles } from "./files.js";
+import { removeRunFiles, skillDirName, SKILLS_PLUGIN_NAME, writeRunFiles } from "./files.js";
 import { claudeSettings, sandboxCacheDirs, sandboxCacheEnv, type DevSandbox } from "./settings.js";
 import { CLAUDE_MODELS } from "./models.js";
 import { closeOpenTools, createStreamState, mapClaudeMessage } from "./stream.js";
@@ -235,6 +235,20 @@ export function runPath(buildPath: string[], runPathValue: string | undefined): 
   return [...new Set(dirs.filter(Boolean))].join(delimiter);
 }
 
+/**
+ * A message that starts with one of the run's skills ("/review-pr look at #12", as the composer
+ * offers them) names it as the CLI loads it: from the skills plugin, `/polvo:review-pr`. Only a
+ * skill the run has, and only when the plugin is written for it; anything else starting with "/"
+ * is left as typed.
+ */
+export function withSkillNamespace(req: Pick<RunRequest, "prompt" | "skills" | "purpose" | "profile">): string {
+  const m = /^\/([a-z0-9-]+)(?=\s|$)/.exec(req.prompt);
+  if (!m || !hasSkillsPlugin(req)) return req.prompt;
+  const skill = req.skills.find((s) => s.name === m[1]);
+  if (!skill) return req.prompt;
+  return `/${SKILLS_PLUGIN_NAME}:${skillDirName(skill.name)}${req.prompt.slice(m[0].length)}`;
+}
+
 /** The line above the attachment list: the Read tool opens them (images included). */
 export const CLAUDE_ATTACHMENTS_LINE =
   "Attached files, relative to the working directory. Open them with the Read tool:";
@@ -245,7 +259,7 @@ export const CLAUDE_ATTACHMENTS_LINE =
  * The instructions stay in the system prompt file, the same bytes every run. `nonce`: for tests.
  */
 export function promptWithAttachments(req: RunRequest, nonce?: string): string {
-  let message = req.prompt;
+  let message = withSkillNamespace(req);
   if (req.attachments.length > 0) {
     const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
     message = `${message}\n\n${CLAUDE_ATTACHMENTS_LINE}\n${list}`;
