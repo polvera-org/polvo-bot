@@ -211,6 +211,9 @@ describe("work_status: the lead gate", () => {
   const SET = { state: "set" as const, count: 2 };
   const OFF_WHY = "Ori can't lead: Can lead is off in its settings, so nothing starts.";
   const GONE_WHY = "The agent this routine asks is gone, so nothing starts.";
+  const NO_MAIN: WorkLead = { state: "missing", name: null, noMain: true };
+  const NO_MAIN_WHY =
+    "This space has no main agent, so nothing starts. Open an agent in Agents and choose Make main agent.";
 
   it("with requireLead, an agent that can't lead stops the hour and says so first, before goals and busy", () => {
     const quiet = decide({}, { requireLead: true }, NOON, SET, OFF);
@@ -223,6 +226,12 @@ describe("work_status: the lead gate", () => {
 
   it("with requireLead, an agent that is gone stops the hour", () => {
     expect(decide({}, { requireLead: true }, NOON, SET, GONE)).toMatchObject({ go: false, why: GONE_WHY, lead: "missing" });
+  });
+
+  it("with requireLead, a space with no main agent stops the hour and says that, not that an agent is gone", () => {
+    const quiet = decide({}, { requireLead: true }, NOON, SET, NO_MAIN);
+    expect(quiet).toMatchObject({ go: false, why: NO_MAIN_WHY, lead: "missing" });
+    expect(workStatusOutput.parse(quiet)).toEqual(quiet);
   });
 
   it("with requireLead and an agent that can lead, the goals gate and the old truth table hold", () => {
@@ -433,7 +442,11 @@ describe.skipIf(!reachable)("work_status: in a space", () => {
     try {
       for (const a of leads) await updateAgent(t.space, a.id, { canLead: false });
       expect(await getMainAgent(t.space)).toBeNull();
-      expect(await statusFrom(asksMain, open)).toMatchObject({ go: false, lead: "missing" });
+      expect(await statusFrom(asksMain, open)).toMatchObject({
+        go: false,
+        lead: "missing",
+        why: "This space has no main agent, so nothing starts. Open an agent in Agents and choose Make main agent.",
+      });
     } finally {
       for (const a of leads) await updateAgent(t.space, a.id, { canLead: true });
     }

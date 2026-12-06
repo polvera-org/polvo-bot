@@ -1,6 +1,7 @@
 // The marketplace's entries as the API shows them: what the space has, each entry's DTO, its content.
+import { asksMainAgent } from "@polvo/automations";
 import type { Listing } from "@polvo/bundles";
-import { listAgentIdsUsingSkill, listAgentSkills, listAgents, listSkills } from "@polvo/db";
+import { getMainAgent, listAgentIdsUsingSkill, listAgentSkills, listAgents, listSkills } from "@polvo/db";
 import type { Agent, Skill } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import type { MarketContent, MarketEntryDto, MarketRemoval } from "@polvo/shared";
@@ -8,6 +9,7 @@ import type { MarketContent, MarketEntryDto, MarketRemoval } from "@polvo/shared
 import type { ApiDeps } from "../deps.js";
 import { graphToDto, readGraphLoose } from "../dto/automation.js";
 import { skillNameOf, versionNewer } from "./hashes.js";
+import { MARKET_PLUGIN } from "./sources.js";
 import type { Source } from "./sources.js";
 
 /** What the split market modules share: the deps, and the sources of a space. */
@@ -24,13 +26,17 @@ export interface Installed {
   agents: Map<string, Agent>;
   skills: Map<string, Skill>;
   automations: Map<string, { id: string; name: string; sourceVersion: string | null; edited: boolean; graph: unknown }>;
+  /** The space's main agent (`getMainAgent`), or null when it has none. */
+  mainAgent: Agent | null;
 }
 
 export async function installed(c: MarketCtx, space: SpaceRef): Promise<Installed> {
   const agentRows = await listAgents(space);
   const skillRows = await listSkills(space);
   const views = await c.deps.automations.list(space);
+  const mainAgent = await getMainAgent(space);
   return {
+    mainAgent,
     agents: new Map(agentRows.filter((a) => a.sourcePlugin !== null && a.sourceKey).map((a) => [a.sourceKey!, a])),
     skills: new Map(skillRows.filter((s) => s.sourcePlugin !== null && s.sourceKey).map((s) => [s.sourceKey!, s])),
     automations: new Map(
@@ -87,12 +93,58 @@ export function triggerOf(src: Source, key: string): MarketEntryDto["trigger"] {
   return { kind, label: t?.label ?? (kind === "manual" ? "Run by hand" : kind === "schedule" ? "On a schedule" : "When something happens") };
 }
 
-export function entryDto(src: Source, l: Listing, have: Installed, plugins: Map<string, { name: string; enabled: boolean }>): MarketEntryDto {
+/**
+ * The catalog lead's key when `key` is a core routine that asks the main agent by reference: in a
+ * space with no main agent its add installs the lead (`bundleDeps`), so the listing and the add
+ * report it and its undo may take it back. Null otherwise.
+ */
+export function mainAgentKeyOf(c: Pick<MarketCtx, "deps">, src: Source, key: string): string | null {
+  const lead = c.deps.catalog.lead;
+  if (src.plugin !== MARKET_PLUGIN || !lead) return null;
+  const automation = src.automations.get(key);
+  return automation && asksMainAgent(automation.graph) ? lead.agent : null;
+}
+
+/**
+ * What adding a routine that asks the main agent (`leadKey`, from `mainAgentKeyOf`) adds besides
+ * itself: in a space with no main agent and no live bundled lead, the lead (made the main agent)
+ * and its skills the space lacks. Nothing otherwise: a space with a main agent gets no agent, and
+ * a lead the owner already has is never changed by an add.
+ */
+export function leadAdds(src: Source, have: Installed, leadKey: string | null): { agent: { key: string; name: string }; skills: { key: string; name: string }[] } | null {
+  if (!leadKey || have.mainAgent || have.agents.has(leadKey)) return null;
+  const e = src.agents.get(leadKey);
+  if (!e) return null;
+  return {
+    agent: { key: leadKey, name: e.name },
+    skills: e.skills
+      .filter((k) => src.skills.has(k) && !have.skills.has(k))
+      .map((k) => ({ key: k, name: src.skills.get(k)!.name })),
+  };
+}
+
+export function entryDto(
+  src: Source,
+  l: Listing,
+  have: Installed,
+  plugins: Map<string, { name: string; enabled: boolean }>,
+  leadKey: string | null = null,
+): MarketEntryDto {
   const rec = recordOf(have, l.kind, l.key);
   const agent = l.kind === "agent" ? src.agents.get(l.key) : undefined;
   const skill = l.kind === "skill" ? src.skills.get(l.key) : undefined;
   const auto = l.kind === "automation" ? src.automations.get(l.key) : undefined;
   const summary = agent?.summary ?? skill?.summary ?? auto?.summary ?? l.pitch;
+  const adds = l.adds.map((a) => ({ kind: a.kind, entryId: a.key, name: a.name, inSpace: recordOf(have, a.kind, a.key) !== null }));
+  let addsText = l.addsText;
+  // An entry already in the space adds nothing more when added again: only a first add brings the lead.
+  const withLead = rec === null ? leadAdds(src, have, leadKey) : null;
+  if (withLead) {
+    adds.push({ kind: "agent", entryId: withLead.agent.key, name: withLead.agent.name, inSpace: false });
+    for (const s of withLead.skills)
+      if (!adds.some((a) => a.kind === "skill" && a.entryId === s.key)) adds.push({ kind: "skill", entryId: s.key, name: s.name, inSpace: false });
+    addsText = `${addsText} Your space has no main agent, so it also adds ${withLead.agent.name} as your main agent.`;
+  }
   return {
     id: l.key,
     kind: l.kind,
@@ -105,8 +157,8 @@ export function entryDto(src: Source, l: Listing, have: Installed, plugins: Map<
     needsPlugins: l.needsPlugins,
     tags: l.tags,
     avatarSeed: agent?.avatarSeed ?? null,
-    adds: l.adds.map((a) => ({ kind: a.kind, entryId: a.key, name: a.name, inSpace: recordOf(have, a.kind, a.key) !== null })),
-    addsText: l.addsText,
+    adds,
+    addsText,
     needs: l.needsPlugins.map((id) => ({
       pluginId: id,
       name: plugins.get(id)?.name ?? id,
@@ -129,7 +181,7 @@ export function entryDto(src: Source, l: Listing, have: Installed, plugins: Map<
 
 export async function entryNow(c: MarketCtx, space: SpaceRef, key: string): Promise<MarketEntryDto> {
   const { src, listing } = c.find(space, key);
-  return entryDto(src, listing, await installed(c, space), pluginFacts(c, space));
+  return entryDto(src, listing, await installed(c, space), pluginFacts(c, space), mainAgentKeyOf(c, src, key));
 }
 
 export const kindOf = (c: MarketCtx, space: SpaceRef) => {

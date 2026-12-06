@@ -501,6 +501,17 @@ export function ChatPicker({
     outside &&
     ((picked.isSuccess && !pickedOpen) ||
       (picked.error instanceof ApiError && picked.error.status === 404));
+  // A step that asks the main agent, holding a live chat of another agent: the main agent when
+  // it was picked. The run fails saying so (`PICKED_CHAT_OF_FORMER_MAIN`); so does the picker.
+  const formerMain =
+    asked === MAIN_AGENT_REF &&
+    outside &&
+    picked.data !== undefined &&
+    picked.data.kind === "agent" &&
+    !picked.data.archived &&
+    !picked.data.parentThreadId &&
+    picked.data.agentId !== null &&
+    picked.data.agentId !== agentId;
   const failed = chats.isError || (outside && picked.isError && !gone);
   const loading = agentId !== "" && !failed && (chats.isPending || (outside && picked.isPending));
   return (
@@ -521,11 +532,13 @@ export function ChatPicker({
       }
       error={
         error ??
-        (gone
-          ? "That chat is gone. Pick another."
-          : failed
-            ? "Could not load the chats. Try again."
-            : undefined)
+        (formerMain
+          ? "That chat belongs to your former main agent. Pick a chat of your main agent's."
+          : gone
+            ? "That chat is gone. Pick another."
+            : failed
+              ? "Could not load the chats. Try again."
+              : undefined)
       }
       disabled={loading || options.length === 0}
     />

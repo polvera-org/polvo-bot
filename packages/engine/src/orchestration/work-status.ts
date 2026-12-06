@@ -85,10 +85,15 @@ export type WorkStatusInput = z.output<typeof workStatusInput>;
  */
 export const WORK_LEAD_STATES = ["unchecked", "can_lead", "cannot_lead", "missing"] as const;
 export type WorkLeadState = (typeof WORK_LEAD_STATES)[number];
-/** The agent to wake: its state, and its name for `why` (null when it is not known). */
+/**
+ * The agent to wake: its state, and its name for `why` (null when it is not known). `noMain`: it is
+ * `missing` because the step asks the main agent by reference and the space has none (no agent is
+ * gone).
+ */
 export interface WorkLead {
   state: WorkLeadState;
   name: string | null;
+  noMain?: boolean;
 }
 const UNCHECKED: WorkLead = { state: "unchecked", name: null };
 
@@ -155,6 +160,8 @@ const NO_LEAD = {
   cannot_lead: (name: string | null) =>
     `${name ?? "Your main agent"} can't lead: Can lead is off in its settings, so nothing starts.`,
   missing: () => "The agent this routine asks is gone, so nothing starts.",
+  noMain: () =>
+    "This space has no main agent, so nothing starts. Open an agent in Agents and choose Make main agent.",
 };
 
 /**
@@ -178,7 +185,12 @@ export function decideWorkStatus(
   const ownerFree = counts.awaitingOwner < input.awaitingOwnerCap;
   let why: string;
   if (!leadOk) {
-    why = lead.state === "cannot_lead" ? NO_LEAD.cannot_lead(lead.name) : NO_LEAD.missing();
+    why =
+      lead.state === "cannot_lead"
+        ? NO_LEAD.cannot_lead(lead.name)
+        : lead.noMain
+          ? NO_LEAD.noMain()
+          : NO_LEAD.missing();
   } else if (goals.state !== "set" && input.requireGoals) {
     why = NO_GOALS[goals.state];
   } else if (!idle) {
@@ -234,7 +246,8 @@ const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
  * The agent to wake and whether it can lead. The automation's run is read, not the automation: the
  * run's graph is the copy that runs, and its prompt step holds the agent's id, or `MAIN_AGENT_REF`
  * for the space's main agent now (bundled routines). A key left unswapped (`core/lead` in a copy
- * installed before the reference), a deleted agent, no main agent or no prompt step is `missing`.
+ * installed before the reference), a deleted agent, no main agent or no prompt step is `missing`;
+ * no main agent also carries `noMain`, so `why` says the space has none rather than that one is gone.
  */
 export async function readWorkLead(space: SpaceRef, asker: WorkAsker): Promise<WorkLead> {
   let agentId = asker.agentId ?? null;
@@ -243,7 +256,7 @@ export async function readWorkLead(space: SpaceRef, asker: WorkAsker): Promise<W
     agentId = askedAgentId(run?.graph);
     if (agentId === MAIN_AGENT_REF) {
       const main = await getMainAgent(space);
-      if (!main) return { state: "missing", name: null };
+      if (!main) return { state: "missing", name: null, noMain: true };
       return { state: main.canLead ? "can_lead" : "cannot_lead", name: main.name };
     }
   }

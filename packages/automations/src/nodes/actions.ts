@@ -1,8 +1,6 @@
 // The five core actions (architecture 9.2): prompt an agent, call a tool, branch, wait for
-// approval, send a message in the app. Each reaches the engine only through kernel service keys;
-// a prompt step that asks the main agent reads which agent that is from `@polvo/db`.
+// approval, send a message in the app. Each reaches the engine only through kernel service keys.
 import { MAIN_AGENT_REF, isCodedError } from "@polvo/base";
-import { getMainAgent } from "@polvo/db";
 import {
   AUTOMATION_APPROVAL_TTL_MS,
   Approvals,
@@ -157,6 +155,14 @@ export const NO_CHAT_PICKED = "Pick the chat this step posts in.";
 export const PICKED_CHAT_GONE =
   "The chat this step posts in is gone. Pick another chat in the step.";
 
+/**
+ * `thread: "chat"` in a step that asks the main agent (`MAIN_AGENT_REF`): the picked chat is
+ * still there, but it is another agent's (the main agent's when it was picked). Never swapped for
+ * the new main agent's main chat.
+ */
+export const PICKED_CHAT_OF_FORMER_MAIN =
+  "The chat this step posts in belongs to your former main agent. Pick a chat of your main agent's in the step.";
+
 /** A step that asks the main agent (`MAIN_AGENT_REF`) in a space that has none. */
 export const NO_MAIN_AGENT =
   "This space has no main agent, so nothing was asked. Open an agent in Agents and choose Make main agent.";
@@ -210,14 +216,20 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
     if (thread !== "chat") return {};
     if (!threadId) return { failed: { status: "failed", error: NO_CHAT_PICKED, reason: "error" } };
     const facts = await sessions.thread(ctx.space, threadId);
-    if (
-      !facts ||
-      facts.kind !== "agent" ||
-      facts.agentId !== agentId ||
-      facts.archived ||
-      facts.child
-    )
+    if (!facts || facts.kind !== "agent" || facts.archived || facts.child)
       return { failed: { status: "failed", error: PICKED_CHAT_GONE, reason: "error" } };
+    if (facts.agentId !== agentId) {
+      // The chat is still there: it belongs to the agent that was the main agent when it was
+      // picked. Say so, rather than call it gone.
+      const formerMain = ctx.config.agentId === MAIN_AGENT_REF && facts.agentId !== null;
+      return {
+        failed: {
+          status: "failed",
+          error: formerMain ? PICKED_CHAT_OF_FORMER_MAIN : PICKED_CHAT_GONE,
+          reason: "error",
+        },
+      };
+    }
     return { threadId };
   }
 
@@ -230,7 +242,7 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
     const { prompt } = ctx.config;
     let agentId = ctx.config.agentId;
     if (agentId === MAIN_AGENT_REF) {
-      const main = await getMainAgent(ctx.space);
+      const main = await ctx.services.get(Sessions).mainAgent(ctx.space);
       if (!main) return { status: "failed", error: NO_MAIN_AGENT, reason: "error" };
       agentId = main.id;
     }

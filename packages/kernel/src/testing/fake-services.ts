@@ -335,6 +335,8 @@ export interface FakeSessions extends SessionService {
     space: SpaceRef,
     chat: { agentId: string; archived?: boolean; child?: boolean },
   ): ThreadRef;
+  /** What `mainAgent` answers for the space from now on; null (the start) for a space with none. */
+  setMainAgent(space: SpaceRef, agentId: string | null): void;
 }
 
 function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessions {
@@ -356,10 +358,19 @@ function createFakeSessions(threads: ThreadStore, events?: EventBus): FakeSessio
     return refOf(threads.open(space.id, threadId));
   };
   const plain = { archived: false, child: false };
+  const mainBySpace = new Map<string, string>();
   return {
     messages,
     calls,
     threadFacts,
+    setMainAgent(space, agentId) {
+      if (agentId === null) mainBySpace.delete(space.id);
+      else mainBySpace.set(space.id, agentId);
+    },
+    mainAgent(space) {
+      const id = mainBySpace.get(space.id);
+      return Promise.resolve(id ? { id } : null);
+    },
     addChat(space, chat) {
       const threadId = randomUUID();
       threadFacts.set(threadId, {

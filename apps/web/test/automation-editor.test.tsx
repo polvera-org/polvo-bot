@@ -435,6 +435,81 @@ describe("automation editor: an agent step that posts in a chat I picked", () =>
   });
 });
 
+describe("automation editor: a main-agent step that holds a chat of another agent", () => {
+  const FORMER =
+    "The chat this step posts in belongs to your former main agent. Pick a chat of your main agent's in the step.";
+
+  it("the picker says the chat is the former main agent's, and a run fails saying so", async () => {
+    const user = userEvent.setup();
+    const { server, router } = renderApp("/automations", { ...polvera, viewport: "phone" });
+    const api = (path: string, init: RequestInit = {}) =>
+      server.fetch(`/api${path}`, {
+        ...init,
+        headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      });
+    // Issue 2 retrospective is Zine Editor's chat; Lesson Writer is Polvera's main agent now.
+    const res = await api("/automations", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Recap in a chat",
+        enabled: false,
+        nodes: [
+          {
+            id: "start",
+            type: "core.manual",
+            kind: "trigger",
+            label: "By hand",
+            config: {},
+            position: { x: 0, y: 0 },
+          },
+          {
+            id: "ask",
+            type: "core.prompt_agent",
+            kind: "action",
+            label: "Recap the week",
+            config: {
+              agentId: MAIN_AGENT_REF,
+              prompt: "Recap the week.",
+              thread: "chat",
+              threadId: CHAT.zineRetro,
+            },
+            position: { x: 240, y: 0 },
+          },
+        ],
+        edges: [{ id: "e1", source: "start", target: "ask" }],
+      }),
+    });
+    expect(res.status).toBe(201);
+    const made = (await res.json()) as AutomationDto;
+
+    await router.navigate(`/automations/${made.id}/edit`);
+    await user.click(await screen.findByRole("button", { name: /^Recap the week\./ }));
+    await user.click(screen.getByText("Advanced"));
+    const chat = await screen.findByRole("combobox", { name: /^Chat/ });
+    await waitFor(() =>
+      expect(chat).toHaveAccessibleDescription(
+        /That chat belongs to your former main agent\. Pick a chat of your main agent's\./,
+      ),
+    );
+    expect(chat).not.toHaveAccessibleDescription(/That chat is gone/);
+
+    const started = (await (
+      await api(`/automations/${made.id}/run`, { method: "POST", body: "{}" })
+    ).json()) as { id: string };
+    await waitFor(
+      async () => {
+        const run = (await (await api(`/automation-runs/${started.id}`)).json()) as {
+          status: string;
+          nodes: { nodeId: string; error: string | null }[];
+        };
+        expect(run.status).toBe("failed");
+        expect(run.nodes.find((n) => n.nodeId === "ask")!.error).toBe(FORMER);
+      },
+      { timeout: 8000 },
+    );
+  }, 20_000);
+});
+
 describe("automation editor: problems, saving and switching on", () => {
   it("puts the problem on its step, saves while off, and refuses to switch on", async () => {
     const user = userEvent.setup();

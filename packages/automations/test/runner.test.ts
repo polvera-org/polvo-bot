@@ -1,11 +1,18 @@
 // The runner against a real database, the kernel's fake services and an injected clock.
 import { MAIN_AGENT_REF } from "@polvo/base";
-import { createAgent, updateSpaceSettings } from "@polvo/db";
+import { createAgent } from "@polvo/db";
 import { defineNode, defineTool } from "@polvo/kernel";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { AutomationError, NO_MAIN_AGENT, OUTPUT_LIMIT_BYTES, stepOfKey } from "../src/index.js";
+import {
+  AutomationError,
+  NO_MAIN_AGENT,
+  OUTPUT_LIMIT_BYTES,
+  PICKED_CHAT_OF_FORMER_MAIN,
+  stepOfKey,
+} from "../src/index.js";
+import { PICKED_CHAT_GONE } from "../src/nodes/actions.js";
 import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
 import { busyChat } from "./support/busy.js";
 import { lookupTool, publishTool } from "./support/env.js";
@@ -610,7 +617,8 @@ describe.skipIf(!available)("runner", () => {
     it("asks the main agent when it runs, in its own chat; a new main agent is asked next, with no edit", async () => {
       await world();
       w.fakes.runs.respond(() => ({ summary: "Started.", costMicrousd: 0 }));
-      await updateSpaceSettings(w.space, { defaultAgentId: w.agentId });
+      // The engine answers `Sessions.mainAgent` from the space's settings; the fake from this.
+      w.fakes.sessions.setMainAgent(w.space, w.agentId);
       const created = await w.automations.create(w.space, { name: "Loop", graph: asksMain() });
       expect(created.issues).toEqual([]);
       const id = created.automation.id;
@@ -622,7 +630,7 @@ describe.skipIf(!available)("runner", () => {
       expect(asked.threadId).toBe((await w.fakes.sessions.agentThread(w.space, w.agentId)).threadId);
 
       const next = await createAgent(w.space, { name: "Ori", slug: "ori", harness: "fake" });
-      await updateSpaceSettings(w.space, { defaultAgentId: next.id });
+      w.fakes.sessions.setMainAgent(w.space, next.id);
       const second = await runNow(w.automations, w.space, id);
       expect(second.run.status).toBe("succeeded");
       expect(w.fakes.runs.started[1]!.input.agentId).toBe(next.id);
@@ -638,7 +646,7 @@ describe.skipIf(!available)("runner", () => {
 
     it("with no main agent the step fails, says where to choose one, and spends nothing", async () => {
       await world();
-      // The world's agent has no Can lead and is not stored as main: the space has none.
+      // No main agent was set: the space has none.
       const id = await create("Loop", asksMain());
       const d = await runNow(w.automations, w.space, id);
       expect(d.run.status).toBe("failed");
@@ -647,6 +655,39 @@ describe.skipIf(!available)("runner", () => {
       expect(NO_MAIN_AGENT).toMatch(/no main agent.*Agents.*Make main agent/);
       expect(w.fakes.runs.started).toHaveLength(0);
       expect(w.fakes.budget.checks.filter((c) => c.agentId !== undefined)).toEqual([]);
+    });
+
+    it("a picked chat of the former main agent fails the step saying so, not that the chat is gone", async () => {
+      await world();
+      w.fakes.runs.respond(() => ({ summary: "Done.", costMicrousd: 0 }));
+      w.fakes.sessions.setMainAgent(w.space, w.agentId);
+      const picked = w.fakes.sessions.addChat(w.space, { agentId: w.agentId });
+      const id = await create(
+        "Loop",
+        chain([
+          manual(),
+          node("ask", "core.prompt_agent", {
+            agentId: MAIN_AGENT_REF,
+            prompt: "Start the next issue.",
+            thread: "chat",
+            threadId: picked.threadId,
+          }),
+        ]),
+      );
+      const first = await runNow(w.automations, w.space, id);
+      expect(first.run.status).toBe("succeeded");
+      expect(w.fakes.runs.started[0]!.input.threadId).toBe(picked.threadId);
+
+      // Another agent becomes the main agent: the picked chat still exists, but is not its.
+      const next = await createAgent(w.space, { name: "Ori", slug: "ori", harness: "fake" });
+      w.fakes.sessions.setMainAgent(w.space, next.id);
+      const second = await runNow(w.automations, w.space, id);
+      expect(second.run.status).toBe("failed");
+      expect(nodeOf(second, "ask")).toMatchObject({ status: "failed", errorReason: "error" });
+      expect(nodeOf(second, "ask").error).toBe(PICKED_CHAT_OF_FORMER_MAIN);
+      expect(PICKED_CHAT_OF_FORMER_MAIN).not.toBe(PICKED_CHAT_GONE);
+      // Never swapped for the new main agent's chat: nothing more was asked.
+      expect(w.fakes.runs.started).toHaveLength(1);
     });
   });
 

@@ -8,6 +8,7 @@ import {
   endOpenCallSessions,
   endSession,
   getAgent,
+  getMainAgent,
   getSession,
   getThread,
   listCallSessions,
@@ -176,6 +177,10 @@ export function createSessions(d: {
         archived: t.archivedAt !== null,
         child: t.parentThreadId !== null || t.origin === "child",
       };
+    },
+    async mainAgent(space) {
+      const main = await getMainAgent(space);
+      return main ? { id: main.id } : null;
     },
     startSegment: (space, threadId, input) => threads.startSegment(space, threadId, input),
     status: actions.status,

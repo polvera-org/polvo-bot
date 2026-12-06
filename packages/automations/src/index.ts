@@ -56,6 +56,7 @@ export {
   CORE_NODE_TYPES,
   budgetMessage,
   NO_MAIN_AGENT,
+  PICKED_CHAT_OF_FORMER_MAIN,
   createCoreNodes,
   evaluateBranch,
   extrasOf,
