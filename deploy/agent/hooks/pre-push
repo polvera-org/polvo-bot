@@ -22,8 +22,10 @@ remote=${1:-origin}
 protected=" main master dev develop development "
 [[ -z ${POLVO_BASE_BRANCH:-} ]] || protected+="$POLVO_BASE_BRANCH "
 # The whole value: -d '' reads past newlines (read then returns 1 at the end of input, hence || true).
+# An empty list leaves the array empty, which bash 3.2 (the Mac's) under set -u calls unbound, hence
+# the ${listed[@]+...} form.
 IFS=$', \t\n' read -d '' -ra listed <<<"${POLVO_PROTECTED_BRANCHES:-}" || true
-for name in "${listed[@]}"; do protected+="$name "; done
+for name in ${listed[@]+"${listed[@]}"}; do protected+="$name "; done
 head=$(git symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null) || head=""
 [[ -z $head ]] || protected+="${head#refs/remotes/"$remote"/} "
 
