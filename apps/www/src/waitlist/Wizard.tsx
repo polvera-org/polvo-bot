@@ -66,13 +66,11 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
   const [answers, setAnswers] = useState<Answers>({});
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /* why the last save failed, in words for the visitor; null when it did not */
+  /* why the last save failed (failed), or a calm word that is not a failure (notice); else null */
   const [failed, setFailed] = useState<string | null>(null);
-  /* a calm word that is not a failure: the email is already on the list */
   const [notice, setNotice] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
-  /* the honeypot: people never see it, so anything in it came from a bot */
-  const [trap, setTrap] = useState("");
+  const [trap, setTrap] = useState(""); // the honeypot: anything in it came from a bot
   const heading = useRef<HTMLHeadingElement>(null);
   /* true once the visitor has moved between steps: only then does a step take the focus */
   const [moved, setMoved] = useState(false);
