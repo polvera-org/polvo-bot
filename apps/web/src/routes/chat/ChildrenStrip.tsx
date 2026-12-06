@@ -34,6 +34,7 @@ import {
   diffWords,
   filesWords,
   mergeOutcomeWords,
+  openChildren,
   proposalStatus,
   refusalWords,
 } from "../../lib/children";
@@ -264,13 +265,14 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
 /**
  * Above the message box of a lead's chat: its children (the web calls them helpers). Closed, one
  * line says how they are doing; open, a row per child with what it changed, what happens next and
- * the owner's actions. Nothing when the chat has no children.
+ * the owner's actions. Closed children are left out; nothing when none is open.
  */
 export function ChildrenStrip({ threadId }: { threadId: string }) {
   const children = useChildren(threadId);
-  const proposals = useThreadProposals(threadId, (children.data ?? []).length > 0);
+  // Closed children are left out: only closed ones, and there is no strip.
+  const list = openChildren(children.data ?? []);
+  const proposals = useThreadProposals(threadId, list.length > 0);
   const [open, setOpen] = useState(false);
-  const list = children.data ?? [];
   // Each child's live pull request proposal on this chat, if it has one; else its last one.
   const proposalOf = (c: Child): Proposal | null => {
     const mine = (proposals.data ?? []).filter(

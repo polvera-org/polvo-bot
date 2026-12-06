@@ -384,8 +384,20 @@ function bucketOf(c: Pick<ChildDto, "state" | "closed">): Bucket {
 
 const helpers = (n: number) => `${n} ${n === 1 ? "helper" : "helpers"}`;
 
-/** "1 helper finished", "2 helpers: 1 working, 1 finished". The web calls children helpers. */
-export function childrenSummary(children: readonly Pick<ChildDto, "state" | "closed">[]): string {
+/**
+ * The children the strip shows: every one not closed yet. Closed ones (merged, rejected, closed
+ * by the owner) are done with and would otherwise pile up in the count for good.
+ */
+export const openChildren = <C extends Pick<ChildDto, "closed">>(children: readonly C[]): C[] =>
+  children.filter((c) => !c.closed);
+
+/**
+ * "1 helper finished", "2 helpers: 1 working, 1 finished". The web calls children helpers. Closed
+ * children are left out (`openChildren`); with none open it is the empty string.
+ */
+export function childrenSummary(all: readonly Pick<ChildDto, "state" | "closed">[]): string {
+  const children = openChildren(all);
+  if (children.length === 0) return "";
   const counts = new Map<Bucket, number>();
   for (const c of children) counts.set(bucketOf(c), (counts.get(bucketOf(c)) ?? 0) + 1);
   const shown = (Object.keys(BUCKET_WORDS) as Bucket[]).filter((b) => counts.has(b));

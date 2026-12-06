@@ -326,12 +326,10 @@ describe("the children strip on the real API", () => {
     return { calls, set: (next: ChildDto[]) => (list = next) };
   }
 
-  async function openStrip() {
+  async function openStrip(summary = "3 helpers: 1 working, 1 waiting for you, 1 finished") {
     const u = user();
     const strip = await screen.findByTestId("children-strip");
-    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
-      "4 helpers: 1 working, 1 waiting for you, 1 finished, 1 closed",
-    );
+    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(summary);
     await u.click(within(strip).getByRole("button", { expanded: false }));
     const row = (title: string) =>
       within(strip)
@@ -340,7 +338,7 @@ describe("the children strip on the real API", () => {
     return { u, strip, row };
   }
 
-  it("draws a row per child: stop while working, merge once reported, a link to the review, none on closed", async () => {
+  it("draws a row per open child: stop while working, merge once reported, a link to the review; closed ones left out", async () => {
     stripApi();
     mount(<ChildrenStrip threadId={LEAD_CHAT} />);
     const { u, row } = await openStrip();
@@ -352,12 +350,24 @@ describe("the children strip on the real API", () => {
       "href",
       "/review",
     );
-    const closed = row("Task 4");
-    expect(closed).toHaveClass("child-row--closed");
-    expect(within(closed).queryByRole("button", { name: /Stop|Merge/ })).toBeNull();
+    // A closed child is neither counted nor listed: closed ones would pile up forever.
+    expect(row("Task 4")).toBeUndefined();
     // Open goes to the child's own chat.
     await u.click(within(row("Task 2")).getByRole("button", { name: "Open" }));
     expect(await screen.findByText("a chat")).toBeInTheDocument();
+  });
+
+  it("only closed children: no strip at all", async () => {
+    const api = stripApi();
+    api.set([
+      kid(1, { state: "merged", closed: true, mergedSha: "abc1234" }),
+      kid(2, { state: "stopped", closed: true }),
+    ]);
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    await waitFor(() => expect(api.calls.some((c) => c.path.endsWith("/children"))).toBe(true));
+    // Let the answer land and render before looking.
+    await act(async () => {});
+    expect(screen.queryByTestId("children-strip")).toBeNull();
   });
 
   it("shows a done child with no folder quietly: Done, no merge, no stop, no branch or checks", async () => {
@@ -382,7 +392,7 @@ describe("the children strip on the real API", () => {
     const u = user();
     const strip = await screen.findByTestId("children-strip");
     expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
-      "4 helpers: 1 working, 1 waiting for you, 1 finished, 1 closed",
+      "3 helpers: 1 working, 1 waiting for you, 1 finished",
     );
     await u.click(within(strip).getByRole("button", { expanded: false }));
     const done = within(strip)
@@ -401,10 +411,12 @@ describe("the children strip on the real API", () => {
       kid(1, { state: "running", reportedAt: null, files: 0, additions: 0, deletions: 0 }),
       kid(2, { prUrl: "javascript:alert(1)" }),
       kid(3, { state: "in_review", reviewItemId: id(203), files: 30, additions: 1400 }),
-      kid(4, { state: "merged", closed: true, prUrl: "https://github.com/o/r/pull/4" }),
+      kid(4, { state: "pr_open", prUrl: "https://github.com/o/r/pull/4" }),
     ]);
     mount(<ChildrenStrip threadId={LEAD_CHAT} />);
-    const { row } = await openStrip();
+    const { row } = await openStrip(
+      "4 helpers: 1 working, 1 waiting for you, 1 finished, 1 with a pull request open",
+    );
     expect(within(row("Task 2")).queryByRole("link", { name: "Pull request" })).toBeNull();
     expect(within(row("Task 4")).getByRole("link", { name: "Pull request" })).toHaveAttribute(
       "href",
