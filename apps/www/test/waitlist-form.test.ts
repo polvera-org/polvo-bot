@@ -126,14 +126,18 @@ describe("what a step sends", () => {
 describe("hidden capture", () => {
   it("keeps the tags, the ref, the referrer, the section and the language", () => {
     const hidden = captureHidden(
-      "?utm_source=hn&utm_campaign=launch&ref=friend&from=hero&other=x",
+      "?utm_source=hn&utm_medium=social&utm_campaign=launch&utm_content=post-1&ref=friend&from=hero&other=x",
       "https://news.example/item",
       "pt-BR",
     );
     /* what the canonical definition keeps; last_step is the server's own */
     expect(hidden).toEqual({
+      ref: "friend",
       utm_source: "hn",
+      utm_medium: "social",
       utm_campaign: "launch",
+      utm_term: null,
+      utm_content: "post-1",
       referrer: "https://news.example/item",
       cta_section: "hero",
       locale: "pt-BR",

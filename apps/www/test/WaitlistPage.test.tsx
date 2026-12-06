@@ -79,7 +79,7 @@ describe("waitlist page", () => {
   });
 
   it("walks all six steps, saving each to the same submission", async () => {
-    window.history.replaceState(null, "", "/waitlist?utm_source=hn&from=hero");
+    window.history.replaceState(null, "", "/waitlist?utm_source=hn&utm_medium=social&ref=friend&from=hero");
     const { save, calls } = server();
     render(<WaitlistPage save={save} random={() => 0.5} />);
 
@@ -91,7 +91,7 @@ describe("waitlist page", () => {
         slug: "waitlist",
         step: 1,
         answers: { email: "you@example.com" },
-        hidden: { utm_source: "hn", cta_section: "hero" },
+        hidden: { utm_source: "hn", utm_medium: "social", ref: "friend", cta_section: "hero" },
         honeypot: { name: "_gotcha", value: "" },
       },
     });
