@@ -214,6 +214,12 @@ applyPick(space, threadId, pick: WorkspacePick, o): Promise<CommandOutcome>; // 
 Why removing does not delete: deletion is the owner's explicit `discard`; a pick must never lose
 work (invariant I2).
 
+As built (S4 review): a message's pick is applied first and stays applied even when the send
+itself is then refused (busy chat, closed chat): the next message goes out with it. A target must
+be one of the folder's own branches by exact name (`branch_not_found`, fetched once first), and
+`commit` over an extra folder's unsaved work under a new target is refused (`extra_unsaved_work`)
+rather than re-asked with only `discard`, which would drop the start folder's work too.
+
 ### 3.2 Model / harness changes mid-thread
 
 Unchanged semantics of `setModel`: same harness → next run uses the model, same segment and
