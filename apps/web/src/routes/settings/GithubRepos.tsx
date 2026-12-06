@@ -35,15 +35,18 @@ import { AdvancedDisclosure } from "../../components/Disclosure";
 import { QueryView } from "../../components/QueryView";
 import { ChecksMode, FixMode, FixSettings, ForRepo, LandFixes } from "./GithubFixSettings";
 import {
+  ONLY_LABEL_HINT,
   SAME_REPO_LINE,
   SEARCH_FROM,
   checkLimit,
+  checkOnlyLabel,
   fixModesBlocked,
   landsOnAnyPr,
   repoAdvancedChanged,
   showsFixSettings,
   filterRepos,
   lastActivity,
+  onlyLabelLine,
   runFace,
   usageText,
 } from "./githubWords";
@@ -164,6 +167,7 @@ function RepoRow({
   const blocked = fixModesBlocked(repo, connection);
   const busy = update.isPending;
   const issues = pluginIssues(update.error);
+  const labelLine = custom ? null : onlyLabelLine(s);
 
   return (
     <div className="gh-repo" role="group" aria-label={repo.fullName}>
@@ -191,6 +195,7 @@ function RepoRow({
               {usage.text}
             </span>
           ) : null}
+          {labelLine ? <span className="set-row__line">{labelLine}</span> : null}
           {!custom && landsOnAnyPr(s) ? (
             // Set under Advanced, but never on and out of sight: it commits onto the owner's PRs.
             <span className="set-row__line set-row__line--risk">
@@ -255,12 +260,22 @@ function RepoRow({
               </div>
             ) : null}
             {s.fixMode === "all" || s.autoReview ? (
-              // One per repo: where fixes land, the checks, who may answer, the daily limits, with
+              // One per repo: the label filter, where fixes land, the checks, who may answer, the daily limits, with
               // what differs from the defaults counted (`repoAdvancedChanged`). Never
               // re-keyed: the forms inside keep what the owner typed when the server refuses it
               // (which only follows a Save from inside, so it is open already).
               <AdvancedDisclosure changed={repoAdvancedChanged(s)}>
                 <div className="gh-repo__advanced">
+                  {s.autoReview ? (
+                    <OnlyLabel
+                      // A saved label starts the field again from what is stored.
+                      key={s.onlyLabel}
+                      repo={repo}
+                      busy={busy}
+                      error={issues.onlyLabel}
+                      onSave={(onlyLabel) => change({ onlyLabel }, "Saved")}
+                    />
+                  ) : null}
                   {s.fixMode === "all" ? (
                     <>
                       <LandFixes repo={repo} busy={busy} onChange={(landFixes) => change({ landFixes })} />
@@ -300,6 +315,53 @@ function RepoRow({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * Auto review only on pull requests with this label (#235), any fix mode. Not checked against
+ * GitHub: the label may be created later. Empty reviews every pull request.
+ */
+function OnlyLabel({
+  repo,
+  busy,
+  error,
+  onSave,
+}: {
+  repo: GithubRepo;
+  busy: boolean;
+  error: string | undefined;
+  onSave: (onlyLabel: string) => void;
+}) {
+  const saved = repo.settings.onlyLabel;
+  const [label, setLabel] = useState(saved);
+  const [tried, setTried] = useState(false);
+  const checked = checkOnlyLabel(label);
+  const changed = ("value" in checked ? checked.value : label) !== saved;
+
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    setTried(true);
+    if ("error" in checked) return;
+    onSave(checked.value);
+  };
+
+  return (
+    <form className="gh-fixset" onSubmit={submit} noValidate>
+      <Input
+        label={<ForRepo name="Only pull requests labelled" repo={repo.fullName} />}
+        hint={ONLY_LABEL_HINT}
+        placeholder="auto-review"
+        value={label}
+        error={tried && "error" in checked ? checked.error : error}
+        onChange={(e) => setLabel(e.target.value)}
+      />
+      <div className="set-actions">
+        <Button type="submit" size="sm" variant="primary" disabled={!changed} loading={busy}>
+          Save label
+        </Button>
+      </div>
+    </form>
   );
 }
 
