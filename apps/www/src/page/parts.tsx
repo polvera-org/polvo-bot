@@ -5,8 +5,9 @@
 import { PolvoCharacter, type PolvoExpression } from "@polvo/ui";
 import { Fragment, type ReactNode } from "react";
 
-import { APP_URL, OPEN_APP } from "../content";
+import { APP_URL, JOIN, OPEN_APP } from "../content";
 import { useSeen } from "../lib/hooks";
+import { waitlistHref } from "../waitlist/capture";
 
 /** A link that looks like the kit's Button: the same classes, on an anchor. */
 export function LinkButton({
@@ -20,7 +21,8 @@ export function LinkButton({
   size?: "sm" | "md" | "lg";
   children: ReactNode;
 }) {
-  const outbound = !href.startsWith("#");
+  /* a page of this site ("/waitlist") is not outbound */
+  const outbound = !href.startsWith("#") && !href.startsWith("/");
   return (
     <a
       className={`polvo-button polvo-button--${look} polvo-button--${size}`}
@@ -36,6 +38,15 @@ export function OpenApp({ size = "lg" }: { size?: "sm" | "lg" }) {
   return (
     <LinkButton href={APP_URL} look="sky" size={size}>
       {OPEN_APP.label}
+    </LinkButton>
+  );
+}
+
+/** The way to the waitlist. `section` names where on the landing it sits, for the form to keep. */
+export function JoinWaitlist({ section, size = "lg" }: { section: string; size?: "sm" | "lg" }) {
+  return (
+    <LinkButton href={waitlistHref(section)} look="sky" size={size}>
+      {JOIN.label}
     </LinkButton>
   );
 }

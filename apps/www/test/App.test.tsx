@@ -71,16 +71,28 @@ describe("landing page", () => {
     }
   });
 
-  it("leaves the page only for the app, and collects nothing", () => {
+  it("leaves the page only for the app and the waitlist, and collects nothing", () => {
     const { container } = render(<App />);
     const outbound = [...container.querySelectorAll<HTMLAnchorElement>("a[href]")].filter(
       (a) => !a.getAttribute("href")!.startsWith("#"),
     );
-    expect(outbound.length).toBeGreaterThanOrEqual(3);
-    for (const a of outbound) {
-      expect(a).toHaveAttribute("href", content.APP_URL);
+    const app = outbound.filter((a) => a.getAttribute("href") === content.APP_URL);
+    const join = outbound.filter((a) => a.getAttribute("href")!.startsWith("/waitlist?from="));
+    expect(app.length + join.length).toBe(outbound.length);
+    expect(app.length).toBeGreaterThanOrEqual(1);
+    for (const a of app) {
       expect(a).toHaveAttribute("rel", "noopener noreferrer");
       expect(a).toHaveTextContent(content.OPEN_APP.label);
+    }
+    /* the hero, the top bar and the closing each say where the visitor came from */
+    expect(join.map((a) => a.getAttribute("href")).sort()).toEqual([
+      "/waitlist?from=closing",
+      "/waitlist?from=hero",
+      "/waitlist?from=top",
+    ]);
+    for (const a of join) {
+      expect(a).not.toHaveAttribute("rel");
+      expect(a).toHaveTextContent(content.JOIN.label);
     }
     expect(container.querySelector("form")).toBeNull();
     expect(container.querySelector("img, iframe, video, script")).toBeNull();
