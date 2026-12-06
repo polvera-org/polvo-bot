@@ -55,6 +55,7 @@ export {
   BRANCH_OPS,
   CORE_NODE_TYPES,
   budgetMessage,
+  NO_MAIN_AGENT,
   createCoreNodes,
   evaluateBranch,
   extrasOf,

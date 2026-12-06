@@ -1,9 +1,11 @@
 // The runner against a real database, the kernel's fake services and an injected clock.
+import { MAIN_AGENT_REF } from "@polvo/base";
+import { createAgent, updateSpaceSettings } from "@polvo/db";
 import { defineNode, defineTool } from "@polvo/kernel";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { AutomationError, OUTPUT_LIMIT_BYTES, stepOfKey } from "../src/index.js";
+import { AutomationError, NO_MAIN_AGENT, OUTPUT_LIMIT_BYTES, stepOfKey } from "../src/index.js";
 import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
 import { busyChat } from "./support/busy.js";
 import { lookupTool, publishTool } from "./support/env.js";
@@ -592,6 +594,60 @@ describe.skipIf(!available)("runner", () => {
     expect(refused).toMatchObject({ code: "already_running" });
     expect((refused as Error).message).toMatch(/still running/i);
     expect(await w.automations.listRuns(w.space, id)).toHaveLength(1);
+  });
+
+  describe("a prompt step that asks the main agent (MAIN_AGENT_REF)", () => {
+    const asksMain = () =>
+      chain([
+        manual(),
+        node("ask", "core.prompt_agent", {
+          agentId: MAIN_AGENT_REF,
+          prompt: "Start the next issue.",
+          thread: "agent",
+        }),
+      ]);
+
+    it("asks the main agent when it runs, in its own chat; a new main agent is asked next, with no edit", async () => {
+      await world();
+      w.fakes.runs.respond(() => ({ summary: "Started.", costMicrousd: 0 }));
+      await updateSpaceSettings(w.space, { defaultAgentId: w.agentId });
+      const created = await w.automations.create(w.space, { name: "Loop", graph: asksMain() });
+      expect(created.issues).toEqual([]);
+      const id = created.automation.id;
+
+      const first = await runNow(w.automations, w.space, id);
+      expect(first.run.status).toBe("succeeded");
+      const asked = w.fakes.runs.started[0]!.input;
+      expect(asked.agentId).toBe(w.agentId);
+      expect(asked.threadId).toBe((await w.fakes.sessions.agentThread(w.space, w.agentId)).threadId);
+
+      const next = await createAgent(w.space, { name: "Ori", slug: "ori", harness: "fake" });
+      await updateSpaceSettings(w.space, { defaultAgentId: next.id });
+      const second = await runNow(w.automations, w.space, id);
+      expect(second.run.status).toBe("succeeded");
+      expect(w.fakes.runs.started[1]!.input.agentId).toBe(next.id);
+      expect(w.fakes.runs.started[1]!.input.threadId).toBe(
+        (await w.fakes.sessions.agentThread(w.space, next.id)).threadId,
+      );
+      // The routine was not rewritten: it still holds the reference.
+      const now = (await w.automations.get(w.space, id))!.automation.graph as {
+        nodes: { id: string; config: Record<string, unknown> }[];
+      };
+      expect(now.nodes.find((n) => n.id === "ask")!.config.agentId).toBe(MAIN_AGENT_REF);
+    });
+
+    it("with no main agent the step fails, says where to choose one, and spends nothing", async () => {
+      await world();
+      // The world's agent has no Can lead and is not stored as main: the space has none.
+      const id = await create("Loop", asksMain());
+      const d = await runNow(w.automations, w.space, id);
+      expect(d.run.status).toBe("failed");
+      expect(nodeOf(d, "ask")).toMatchObject({ status: "failed", errorReason: "error" });
+      expect(nodeOf(d, "ask").error).toBe(NO_MAIN_AGENT);
+      expect(NO_MAIN_AGENT).toMatch(/no main agent.*Agents.*Make main agent/);
+      expect(w.fakes.runs.started).toHaveLength(0);
+      expect(w.fakes.budget.checks.filter((c) => c.agentId !== undefined)).toEqual([]);
+    });
   });
 
   it("budget: an empty week refuses a run by hand and fails a step that would spend", async () => {

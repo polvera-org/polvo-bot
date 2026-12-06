@@ -1,7 +1,7 @@
 // The core node types: the kernel's node conformance suite for each, then what each one does.
 import { randomUUID } from "node:crypto";
 
-import { CodedError } from "@polvo/base";
+import { CodedError, MAIN_AGENT_REF } from "@polvo/base";
 import type { NodeType, WaitRef } from "@polvo/kernel";
 import {
   createFakeServices,
@@ -652,6 +652,8 @@ describe("core.prompt_agent", () => {
       field: "workspaceId",
     });
     expect(check({ ...config, agentId: "{{trigger.agent}}" }, env)).toEqual([]);
+    // The main agent is read when the step runs: the reference is never "no longer exists".
+    expect(check({ ...config, agentId: MAIN_AGENT_REF }, env)).toEqual([]);
   });
 });
 

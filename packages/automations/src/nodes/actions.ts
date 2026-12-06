@@ -1,6 +1,8 @@
 // The five core actions (architecture 9.2): prompt an agent, call a tool, branch, wait for
-// approval, send a message in the app. Each reaches the engine only through kernel service keys.
-import { isCodedError } from "@polvo/base";
+// approval, send a message in the app. Each reaches the engine only through kernel service keys;
+// a prompt step that asks the main agent reads which agent that is from `@polvo/db`.
+import { MAIN_AGENT_REF, isCodedError } from "@polvo/base";
+import { getMainAgent } from "@polvo/db";
 import {
   AUTOMATION_APPROVAL_TTL_MS,
   Approvals,
@@ -60,7 +62,11 @@ const promptConfig = z.strictObject({
   agentId: z
     .string()
     .min(1)
-    .meta({ title: "Agent", description: "Who does the work.", widget: "agent" }),
+    .meta({
+      title: "Agent",
+      description: `Who does the work. "${MAIN_AGENT_REF}" asks the space's main agent, whoever it is when the step runs.`,
+      widget: "agent",
+    }),
   prompt: z.string().min(1).meta({
     title: "Prompt",
     description: "What to ask. Use {{ }} to include results of earlier steps.",
@@ -151,6 +157,10 @@ export const NO_CHAT_PICKED = "Pick the chat this step posts in.";
 export const PICKED_CHAT_GONE =
   "The chat this step posts in is gone. Pick another chat in the step.";
 
+/** A step that asks the main agent (`MAIN_AGENT_REF`) in a space that has none. */
+export const NO_MAIN_AGENT =
+  "This space has no main agent, so nothing was asked. Open an agent in Agents and choose Make main agent.";
+
 /** The step posts in one of the owner's chats with the agent (the main one or a picked one). */
 const inChat = (config: PromptConfig): boolean =>
   config.thread === "agent" || config.thread === "chat";
@@ -191,9 +201,10 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
    */
   async function chatOf(
     ctx: NodeRunContext<PromptConfig>,
+    agentId: string,
   ): Promise<{ threadId?: string; failed?: PromptResult }> {
     const sessions = ctx.services.get(Sessions);
-    const { agentId, thread, threadId } = ctx.config;
+    const { thread, threadId } = ctx.config;
     if (thread === "agent")
       return { threadId: (await sessions.agentThread(ctx.space, agentId)).threadId };
     if (thread !== "chat") return {};
@@ -210,9 +221,19 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
     return { threadId };
   }
 
-  /** Starts the agent's run under the step's key, or waits its turn in a busy agent chat. */
+  /**
+   * Starts the agent's run under the step's key, or waits its turn in a busy agent chat. The main
+   * agent is read on every try, so a routine that holds the reference follows a change of main
+   * agent with no edit.
+   */
   async function ask(ctx: NodeRunContext<PromptConfig>): Promise<PromptResult> {
-    const { agentId, prompt } = ctx.config;
+    const { prompt } = ctx.config;
+    let agentId = ctx.config.agentId;
+    if (agentId === MAIN_AGENT_REF) {
+      const main = await getMainAgent(ctx.space);
+      if (!main) return { status: "failed", error: NO_MAIN_AGENT, reason: "error" };
+      agentId = main.id;
+    }
     const budget = await ctx.services.get(Budget).check(ctx.space, {
       agentId,
       estimateMicrousd: 0,
@@ -223,7 +244,7 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
         error: budgetMessage(budget.cap, budget.resetsAt),
         reason: "budget",
       };
-    const chat = await chatOf(ctx);
+    const chat = await chatOf(ctx, agentId);
     if (chat.failed) return chat.failed;
     const { threadId } = chat;
     let started: StartedRun;
@@ -314,6 +335,7 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
       if (
         typeof agentId === "string" &&
         agentId !== "" &&
+        agentId !== MAIN_AGENT_REF &&
         !hasTemplate(agentId) &&
         lookup.agentExists &&
         !lookup.agentExists(agentId)
