@@ -1,9 +1,11 @@
 #!/bin/bash
 # pre-push in a computer run (agent's computer design 6.1): refuses the whole push when one ref
-# updates or deletes the remote's default branch, the folder's base branch ($POLVO_BASE_BRANCH),
-# main or master; deletes or rewrites a branch not under polvo/ or agent/; changes files under
-# .github/workflows/; adds a secret-looking file (.env*, *.pem, *.key, id_rsa*, .netrc); or is a
-# tag.
+# updates or deletes a protected branch: main, master, dev, develop, development, the remote's
+# default branch, the folder's base branch ($POLVO_BASE_BRANCH) and any listed in
+# $POLVO_PROTECTED_BRANCHES (names split on spaces, commas or newlines; it adds to the others, never
+# removes one); deletes or rewrites a branch
+# not under polvo/ or agent/; changes files under .github/workflows/; adds a secret-looking file
+# (.env*, *.pem, *.key, id_rsa*, .netrc); or is a tag.
 # Installed root-owned, 0755, as /opt/polvo/agent/hooks/pre-push; the run's env points
 # core.hooksPath here (packages/kernel/src/harness/env.ts), so a repository's config cannot turn it
 # off. Guidance, not a security boundary: `git push --no-verify` skips it.
@@ -15,8 +17,15 @@ set -uo pipefail
 AGENT=/opt/polvo/agent
 remote=${1:-origin}
 
-protected=" main master "
+# dev, develop and development: the integration branches pull requests usually target (a plain
+# `git push` from a branch that tracks origin/dev goes there under push.default=upstream).
+protected=" main master dev develop development "
 [[ -z ${POLVO_BASE_BRANCH:-} ]] || protected+="$POLVO_BASE_BRANCH "
+# The whole value: -d '' reads past newlines (read then returns 1 at the end of input, hence || true).
+# An empty list leaves the array empty, which bash 3.2 (the Mac's) under set -u calls unbound, hence
+# the ${listed[@]+...} form.
+IFS=$', \t\n' read -d '' -ra listed <<<"${POLVO_PROTECTED_BRANCHES:-}" || true
+for name in ${listed[@]+"${listed[@]}"}; do protected+="$name "; done
 head=$(git symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null) || head=""
 [[ -z $head ]] || protected+="${head#refs/remotes/"$remote"/} "
 

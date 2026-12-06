@@ -3543,10 +3543,10 @@ test("S5: a newer release upgrades through polvo upgrade after one question; an 
   assert.match(r.all, /upgrade first/);
   // Older: refused with the way back.
   const dotenv = path.join(w.dir, ".env");
-  writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_VERSION=.*$/m, "POLVO_VERSION=0.3.0"));
+  writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_VERSION=.*$/m, "POLVO_VERSION=99.0.0"));
   r = srv(w, []);
   assert.equal(r.code, 1, r.all);
-  assert.ok(r.all.includes(`0.3.0 is installed; this installer is ${VERSION}. To go back to the version before the last upgrade: polvo rollback.`));
+  assert.ok(r.all.includes(`99.0.0 is installed; this installer is ${VERSION}. To go back to the version before the last upgrade: polvo rollback.`));
   // An install there that is not a server install: not moved.
   writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_LAYOUT=.*\n/m, "").replace(/^POLVO_VERSION=.*$/m, `POLVO_VERSION=${VERSION}`));
   r = srv(w, []);

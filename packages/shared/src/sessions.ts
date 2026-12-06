@@ -163,6 +163,72 @@ export const messageSchema = z.object({
 });
 export type MessageDto = z.infer<typeof messageSchema>;
 
+/**
+ * What happens to work nobody kept or discarded when a conversation ends (`/new`, `/clear`, or a
+ * program or workspace change): keep it in the project's history, throw it away, or take it along
+ * into the next conversation. The engine's `WorkDecision`.
+ */
+export const WORK_DECISIONS = ["commit", "discard", "carry"] as const;
+export const workDecision = z.enum(WORK_DECISIONS);
+export type WorkDecision = z.infer<typeof workDecision>;
+
+/** The owner's answer to "unsaved work", sent again with the call that was refused. */
+export const workAnswer = {
+  decision: workDecision.optional(),
+  /** With `decision: "commit"`. Omitted: a message the app writes. */
+  commitMessage: z.string().trim().min(1).max(2000).optional(),
+};
+
+/** A branch of a repository the owner picks as a folder's target. Never an agent's own branch. */
+export const branchName = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((b) => !b.startsWith("agent/"), "Pick a branch of the repository");
+
+/** One main folder plus Sandcrab's budget of four extra folders. */
+export const MAX_PICKED_FOLDERS = 5;
+
+/** One folder of a chat's pick. */
+export const workspaceFolderPick = z.object({
+  workspaceId: z.uuid(),
+  /** Null or absent: the folder's default base. Git folders only. */
+  baseBranch: branchName.nullable().optional(),
+});
+export type WorkspaceFolderPick = z.infer<typeof workspaceFolderPick>;
+
+/** Ordered: `[0]` is where the agent works (its cwd). `[]`: just chat, no folder. */
+export const pickedFolders = z
+  .array(workspaceFolderPick)
+  .max(MAX_PICKED_FOLDERS)
+  .refine((fs) => new Set(fs.map((f) => f.workspaceId)).size === fs.length, "A folder appears twice");
+
+/**
+ * What the composer sends with a message (`messageCreateInput.workspace`): what the chat thinks
+ * with and where it works, from this message on. Every field optional: absent = unchanged. With
+ * unsaved work in the way, the same 409 as `PATCH /threads/:id`; the answer rides here too.
+ */
+export const workspacePick = z
+  .object({
+    harness: z.string().min(1).max(64),
+    model: z.string().min(1).max(200),
+    folders: pickedFolders,
+  })
+  .partial()
+  .extend(workAnswer);
+export type WorkspacePick = z.infer<typeof workspacePick>;
+
+/** `GET /api/workspaces/:id/branches?q=&limit=`: a folder's branches, newest commit first. */
+export const workspaceBranchesSchema = z.object({
+  defaultBranch: z.string().nullable(),
+  items: z.array(
+    z.object({ name: z.string(), sha: z.string(), committedAt: z.string().nullable() }),
+  ),
+  /** When the folder last fetched its remote; `?refresh=true` asks for a fetch first. */
+  fetchedAt: z.string().nullable(),
+});
+export type WorkspaceBranchesDto = z.infer<typeof workspaceBranchesSchema>;
+
 export const messageCreateInput = z
   .object({
     text: z.string().trim().max(20_000).default(""),
@@ -170,6 +236,8 @@ export const messageCreateInput = z
     attachmentIds: z.array(z.uuid()).max(MAX_ATTACHMENTS).default([]),
     /** Client timezone, so the agent reads "today" in local time. */
     timezone: z.string().max(64).optional(),
+    /** The composer's pick, applied before the message is stored; refused = not sent. */
+    workspace: workspacePick.optional(),
   })
   .refine((v) => v.text !== "" || v.attachmentIds.length > 0, {
     message: "Write something or attach a picture",

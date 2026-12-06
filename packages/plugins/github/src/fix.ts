@@ -1,7 +1,7 @@
 // `github.fix` (contract §2.3, §3; design §6.9; github-autofix design §2.1). The gate, in the
 // contract's order, then an untrusted Claude run on a pinned EDIT checkout of the reviewed head, on
 // `agent/fix-<pr>-<sha12>` (pushed as `polvo/fix-<pr>-<sha12>`). The agent can only read and edit files there. After it ends, the host
-// commits its edits as one commit with a `Polvo-Run:` trailer and runs the repo's declared checks
+// commits its edits as one commit with an `Auto-Run:` trailer and runs the repo's declared checks
 // in the sandbox (no network, no secrets) on the reviewed head (the baseline, cached per head) and
 // on the fix commit (`fix-checks.ts`, `checks.ts`). A check the fix broke sends the work back: a
 // new edit run from the reviewed head with the failing output as data, up to `attempts` runs. Then the host re-reads
@@ -50,26 +50,14 @@ import {
 } from "@polvo/kernel";
 import {
   githubFixBranch,
-  githubFixCheckoutBranch,
   type GithubFixNodeConfig,
   type GithubFixNodeOutput,
   type GithubRunReason,
 } from "@polvo/shared";
 
 import { isGithubError, type GhPull } from "./api.js";
-import {
-  baselineFailures,
-  cachedBaseline,
-  checkFailuresPrompt,
-  checksOutcome,
-  failuresOf,
-  ledgerChecks,
-  markEnv,
-  saveBaseline,
-  type CheckFailure,
-} from "./checks.js";
+import { checksOutcome, failuresOf, ledgerChecks, markEnv, saveBaseline } from "./checks.js";
 import { isFork, PLUGIN_ID, shortError } from "./common.js";
-import { TOKEN_SLOT } from "./connection.js";
 import {
   actedOn,
   cannotPush,
@@ -77,6 +65,8 @@ import {
   isGreen,
   landedText,
   landing,
+  NOT_LANDED_DEPENDENCIES,
+  NOT_LANDED_SAME_REPO,
   resolves,
   roundsText,
   sayLanded,
@@ -86,17 +76,17 @@ import {
   stopPatch,
   sidePrAllowed,
 } from "./deliver.js";
-import { ciBlockFor, nothingToFix } from "./fix-ci.js";
+import { nothingToFix } from "./fix-ci.js";
 import { ciPaused, sayCiPaused } from "./ci-pause.js";
 import { answer, approvedFor, findingsInScope, isTerminal, startError } from "./fix-result.js";
 export { findingsInScope } from "./fix-result.js";
-import { cloneUrlOf } from "./env.js";
 import { claimHead } from "./head-claim.js";
 import { brokenWords, failedAsBefore, headCiGreen, names, priorRows, retryIndices, runChecks, stuckChecks, type Checks } from "./fix-checks.js";
 export { modelForTry } from "./fix-checks.js";
-import { modelForTry } from "./fix-checks.js";
+import { guardFix } from "./fix-patch.js";
+import { failuresGiven, FIX_ESTIMATE_MICROUSD, firstFailures, nextAttempt, startAttempt, workspaceOf } from "./fix-try.js";
+export { FIX_ESTIMATE_MICROUSD } from "./fix-try.js";
 import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
-import { fixPrompt } from "./prompt.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
@@ -107,8 +97,6 @@ type Result = NodeResult<GithubFixNodeOutput>;
 type Patch = Parameters<typeof updateGhRun>[2];
 type Ended = "fixed" | "skipped" | "escalated" | "failed";
 
-/** What one edit run of a fix is assumed to cost when the budget is asked (micro-USD). */
-export const FIX_ESTIMATE_MICROUSD = 500_000;
 const CURSOR_REFUSED_FIX = CURSOR_REFUSED.replace("reviews", "fixes");
 
 class Fix {
@@ -277,7 +265,7 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
     return f.end(
       "escalated",
       "fix_refused",
-      `polvo opens fix PRs only into a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === target.repoDefault ? "the default" : "a protected"} branch.`,
+      `[auto-fix] opens fix PRs only into a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === target.repoDefault ? "the default" : "a protected"} branch.`,
     );
 
   // `noChecks: "refuse"`: no fix without checks, except in development mode, where none ever run.
@@ -290,58 +278,6 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   if (!budget.ok) return f.end("skipped", "budget", "The budget for this agent or the space is used up.");
   return launch(f);
 }
-
-/** The edit run of try `attempt` (1-based), on a fresh pinned checkout of the reviewed head. */
-async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; failures: CheckFailure[] }) {
-  const { s, ctx, review } = f;
-  const cfg = ctx.config;
-  const branch = githubFixCheckoutBranch(review.prNumber, review.headSha);
-  // The pull request's own base, fetched with the pin: its diff is against it, and the checks'
-  // copy finds the base's commit (`fix-checks.ts`).
-  const pr = await getGhPr(s.space, review.fullName, review.prNumber);
-  const prompt = fixPrompt({
-    repo: review.fullName,
-    prNumber: review.prNumber,
-    headSha: review.headSha,
-    branch,
-    findings: f.findings,
-    scope: cfg.findings,
-    checks: checkFailuresPrompt(o.failures),
-    ci: await ciBlockFor(f),
-    ...(f.answered.length ? { answers: f.answered.map((a) => ({ askedOn: a.askedOn, comments: a.comments })) } : {}),
-  });
-  const model = modelForTry(cfg, o.attempt, o.failures);
-  return ctx.services.get(Runs).start(s.space, {
-    agentId: cfg.agentId,
-    prompt,
-    origin: { kind: "automation", automationId: ctx.automation.id, automationRunId: ctx.automationRunId, nodeId: ctx.nodeId },
-    harness: cfg.harness,
-    ...(model ? { model } : {}),
-    title: o.attempt === 1 ? `Fix ${review.fullName}#${review.prNumber}` : `Fix ${review.fullName}#${review.prNumber}, try ${o.attempt}`,
-    // A new run per try (an untrusted session takes no second run); the first keeps its old key.
-    idempotencyKey: o.attempt === 1 ? `${ctx.idempotencyKey}:github-fix` : `${ctx.idempotencyKey}:github-fix:${o.attempt}`,
-    checkout: {
-      workspaceId: o.workspaceId,
-      fetchRef: `refs/pull/${review.prNumber}/head`,
-      sha: review.headSha,
-      mode: "edit",
-      branch,
-      ...(pr?.baseRef ? { baseRef: pr.baseRef } : {}),
-    },
-    profile: "untrusted",
-  });
-}
-
-
-/** The repo's managed workspace (one per repo), made on first use. */
-const workspaceOf = (f: Fix) =>
-  f.ctx.services.get(ManagedWorkspaces).ensure(f.s.space, {
-    pluginId: PLUGIN_ID,
-    key: f.review.fullName,
-    name: f.review.fullName,
-    cloneUrl: cloneUrlOf(f.s.deps.env(), f.review.fullName),
-    credentialSlot: TOKEN_SLOT,
-  });
 
 /** Claims the node's row, takes the quota in one transaction, pins the edit checkout, starts the run. */
 async function launch(f: Fix): Promise<Result> {
@@ -399,14 +335,8 @@ async function launch(f: Fix): Promise<Result> {
   } catch (err) {
     return settle("failed", "checkout_failed", `The repository could not be prepared: ${shortError(err)}`);
   }
-  // "Review and fix issues" with a red baseline already known for this head: the first try gets it.
-  let failures: CheckFailure[] = [];
-  if (resolves(cfg) && cfg.checks.length) {
-    const baseline = await cachedBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands: cfg.checks });
-    if (baseline) failures = baselineFailures(baseline);
-  }
   try {
-    const started = await startAttempt(f, { workspaceId, attempt: 1, failures });
+    const started = await startAttempt(f, { workspaceId, attempt: 1, failures: await firstFailures(f) });
     const running = (await updateGhRun(s.space, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now(), attempts: 1 })) ?? row;
     emitRun(s, running);
     return answer(running);
@@ -479,6 +409,18 @@ async function finish(
   }
   if (!committed.sha) return settle("escalated", "fix_refused", "The Fixer changed nothing, so there is nothing to publish.");
 
+  // 1b. The guard (`fix-patch.ts`): before the checks, what the fix commit removed that it may not.
+  // The next try gets the guard's block and the failing checks this try was given: it must still
+  // fix them, without removing them.
+  const guard = await guardFix(f, {
+    ledgerId: row.id,
+    sessionId,
+    attempt,
+    retry: async (block) => nextAttempt(f, { row, attempt: attempt + 1, failures: await failuresGiven(f, row), guard: block, costUsd, ledger: {}, discard }),
+  });
+  if (guard.kind === "retried") return guard.result;
+  if (guard.kind === "stop") return settle("escalated", "fix_refused", guard.message, { attempts: attempt });
+
   // 2. Checks, in the sandbox: the baseline, then the fix commit; none in development mode. A
   // later try runs what the last one left failing first (design §2.4). With `checksMode: "ci"`
   // none: the fix lands and GitHub CI on the pull request is the gate; red CI is the next round.
@@ -514,7 +456,7 @@ async function finish(
     ? ` ${names(toFix)} failed the same way twice; stopped after try ${attempt} of ${cfg.attempts}.`
     : "";
   const envText = verdict?.env.length
-    ? ` ${names(verdict.env)} ${verdict.env.length === 1 ? "fails" : "fail"} only in Polvo's sandbox (GitHub's CI is green on this head), so ${verdict.env.length === 1 ? "it was" : "they were"} not held against the fix.`
+    ? ` ${names(verdict.env)} ${verdict.env.length === 1 ? "fails" : "fail"} only in the fixer's sandbox (GitHub's CI is green on this head), so ${verdict.env.length === 1 ? "it was" : "they were"} not held against the fix.`
     : "";
   if (brokenAfterTries && !resolve)
     return settle("escalated", "attempts_used", `${brokenText}; nothing was pushed.${repeatText}`, { attempts: attempt, ...ledger });
@@ -670,13 +612,6 @@ async function finish(
 /** A base sync of the head is queued or running: the fix does not start beside it. */
 export const SYNC_ON_HEAD = "A base sync of this head is running; the fix waits for the head it leaves.";
 
-/** Why a fix that could have landed went out as a PR instead (review M3). */
-export const NOT_LANDED_DEPENDENCIES =
-  "It changes dependencies or a lockfile, so it was not added to the branch: an install could run code nobody checked. Merge the fix PR yourself if it is right.";
-/** The same under `landFixes: "same_repo"`, where no fix PR opens (design §2.6). */
-export const NOT_LANDED_SAME_REPO =
-  "The fix changes dependencies or a lockfile, so it was not added to the branch: an install could run code nobody checked.";
-
 /** The fix gate at `fixPrsPerPr` for "Review and fix issues": the loop stops, and says so once. */
 async function roundsUsed(f: Fix): Promise<Result> {
   const out = await f.end("skipped", "rounds_used", roundsText(f));
@@ -685,41 +620,4 @@ async function roundsUsed(f: Fix): Promise<Result> {
 }
 
 const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-
-/**
- * The next try: the last one's checkout goes, a new edit run starts from the reviewed head with
- * the failing checks as data, and the node waits on it. Null when it cannot (paused, no budget):
- * the caller ends with what the last try gave.
- */
-async function nextAttempt(
-  f: Fix,
-  o: { row: GhRun; attempt: number; failures: CheckFailure[]; costUsd: number; ledger: Patch; discard: () => Promise<void> },
-): Promise<Result | null> {
-  const { s, ctx, review } = f;
-  if (await pauseOf(s, review.fullName)) return null;
-  const budget = await ctx.services.get(Budget).check(s.space, { agentId: ctx.config.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
-  if (!budget.ok) return null;
-  await o.discard();
-  const save = async (patch: Patch) => {
-    const saved = (await updateGhRun(s.space, o.row.id, { costUsd: o.costUsd, ...o.ledger, ...patch })) ?? (await getGhRun(s.space, o.row.id));
-    if (!saved) throw new Error("The fix's ledger row is gone.");
-    emitRun(s, saved);
-    if (isTerminal(saved)) await settleAnswers(s, saved, f.answered.map((a) => a.question.id));
-    if (saved.state === "escalated" || saved.state === "failed") await sayFixStop(f, saved);
-    return answer(saved);
-  };
-  try {
-    const { workspaceId } = await workspaceOf(f);
-    const started = await startAttempt(f, { workspaceId, attempt: o.attempt, failures: o.failures });
-    return await save({
-      runId: started.runId,
-      sessionId: started.sessionId,
-      attempts: o.attempt,
-      message: `Try ${o.attempt} of ${ctx.config.attempts}: ${o.failures.map((x) => `\`${x.command.slice(0, 120)}\``).join(", ")} failed with the last try.`,
-    });
-  } catch (err) {
-    const e = startError(err);
-    return save({ state: e.state, reason: e.reason, message: e.message, finishedAt: s.deps.now() });
-  }
-}
 

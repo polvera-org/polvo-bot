@@ -359,6 +359,7 @@ function resolveGraph(
           repo: p.repo,
           events: ["opened", "new_commit", "ready_for_review", "answered"],
           answerers: p.answerers,
+          onlyLabel: p.onlyLabel,
         },
         0,
       ),
@@ -433,7 +434,7 @@ export function githubGraph(
   if (kind === "review_resolve") return resolveGraph(p, agentId);
   const reviewId = "{{nodes.review.output.reviewId}}";
   const nodes: AutomationNode[] = [
-    gNode("when", GITHUB_NODE_TYPES.pullRequest, "A pull request changes", { repo: p.repo }, 0),
+    gNode("when", GITHUB_NODE_TYPES.pullRequest, "A pull request changes", { repo: p.repo, onlyLabel: p.onlyLabel }, 0),
     gNode(
       "review",
       GITHUB_NODE_TYPES.review,
@@ -996,7 +997,7 @@ export function buildScenario(
         n: 5,
         repo: bot,
         pr: 46,
-        title: "polvo: fix findings in #45",
+        title: "[auto-fix] findings in #45",
         kind: "review",
         state: "skipped",
         reason: "own_commit",

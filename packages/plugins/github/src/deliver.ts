@@ -118,7 +118,7 @@ export async function landing(f: FixScope, pull: GhPull, green: boolean): Promis
     if (pull.head.ref === repo.default_branch || branch.protected)
       return {
         kind: "refuse",
-        message: `polvo adds fixes only to a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch now. Nothing was pushed.`,
+        message: `[auto-fix] adds fixes only to a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch now. Nothing was pushed.`,
       };
     return { kind: "land", defaultBranch: repo.default_branch, anyBranch: mode === "same_repo", opened };
   } catch (err) {
@@ -126,6 +126,13 @@ export async function landing(f: FixScope, pull: GhPull, green: boolean): Promis
     return { kind: "stacked" };
   }
 }
+
+/** Why a fix that could have landed went out as a PR instead (review M3). */
+export const NOT_LANDED_DEPENDENCIES =
+  "It changes dependencies or a lockfile, so it was not added to the branch: an install could run code nobody checked. Merge the fix PR yourself if it is right.";
+/** The same under `landFixes: "same_repo"`, where no fix PR opens (design §2.6). */
+export const NOT_LANDED_SAME_REPO =
+  "The fix changes dependencies or a lockfile, so it was not added to the branch: an install could run code nobody checked.";
 
 /** The ledger's words for a landed fix. `repaired`: the checks it made pass, named, or "". */
 export const landedText = (sha: string, branch: string, repaired: string, ci = false) =>

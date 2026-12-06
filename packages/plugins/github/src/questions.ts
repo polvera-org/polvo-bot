@@ -408,7 +408,7 @@ const NOT_POSTED = "Saved in Polvo, but it could not be posted on GitHub. The fi
  * redacted text: an option is the reviewer agent's, and its question went out redacted.
  */
 export function buildInAppReply(text: string, questionId: string): string {
-  return [`Answered in Polvo: ${toGithubMarkdown(text, IN_APP_REPLY_MAX)}`, "", answerMarker(questionId)].join("\n");
+  return [`Answer from the owner: ${toGithubMarkdown(text, IN_APP_REPLY_MAX)}`, "", answerMarker(questionId)].join("\n");
 }
 
 /** The stored text of an answer given in Polvo: "<choice> — <note>". */

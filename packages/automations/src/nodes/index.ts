@@ -36,7 +36,14 @@ export function createCoreNodes(deps: { hub: ScheduleHub; now?: () => Date }): N
   ];
 }
 
-export { BRANCH_OPS, budgetMessage, evaluateBranch, type BranchOp } from "./actions.js";
+export {
+  BRANCH_OPS,
+  NO_MAIN_AGENT,
+  PICKED_CHAT_OF_FORMER_MAIN,
+  budgetMessage,
+  evaluateBranch,
+  type BranchOp,
+} from "./actions.js";
 export {
   extrasOf,
   type FieldProblem,

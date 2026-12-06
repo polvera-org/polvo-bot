@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { MAIN_AGENT_REF } from "@polvo/base";
 import { DEFAULT_NODE_POLICY, checkBundle, type AutomationGraph, type GraphNode } from "@polvo/kernel";
 
 import { bundles, catalog, contentOf } from "../src/index.js";
@@ -51,13 +52,18 @@ describe("agents", () => {
     for (const a of bundle.agents) {
       expect(a.instructions, a.key).toMatch(/When unsure:/);
       expect(a.instructions, a.key).toMatch(/\bask the owner\b/i);
-      expect(words(a.instructions), a.key).toBeLessThan(330);
+      expect(words(a.instructions), a.key).toBeLessThan(320);
       // The main agent is renamed in setup: its instructions never name it (the run header does).
       if (a.key === "core/lead") {
         expect(a.instructions).toMatch(/^You are the owner's main agent\./);
         expect(a.instructions).not.toContain(a.name);
       } else expect(a.instructions, a.key).toMatch(/^You are [A-Z]/);
     }
+  });
+
+  it("stay short as a roster: every turn sends them, and procedure belongs in the skills", () => {
+    // Condensed from about 2,700 words in #174. Raise this only with a rule that needs the words.
+    expect(bundle.agents.reduce((n, a) => n + words(a.instructions), 0)).toBeLessThan(2250);
   });
 
   it("have a description the agent editor can save (one sentence, 200 letters at most)", () => {
@@ -257,9 +263,11 @@ describe("automations", () => {
       it("has valid schedules, existing agents and complete node configs", () => {
         for (const n of g.nodes) {
           if (n.type === "core.schedule") expect(n.config.at, n.id).toMatch(SCHEDULE);
-          if (n.type === "core.prompt_agent") {
+          if (n.type === "core.prompt_agent" && n.config.agentId !== MAIN_AGENT_REF) {
             expect(a.agents, n.id).toContain(n.config.agentId);
             expect(agentKeys.has(n.config.agentId as string)).toBe(true);
+          }
+          if (n.type === "core.prompt_agent") {
             expect(String(n.config.prompt).length).toBeGreaterThan(20);
           }
           if (n.type === "core.send_message") expect(String(n.config.text).length).toBeGreaterThan(0);
@@ -508,8 +516,20 @@ describe("architect, researcher, clarifier and writer", () => {
   });
 
   it("the daily routines and the memory tidy run as the main agent, which holds the priorities", () => {
-    for (const k of ["core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy"])
-      expect(bundle.automations.find((a) => a.key === k)!.agents, k).toEqual(["core/lead"]);
+    for (const k of ["core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy"]) {
+      const a = bundle.automations.find((x) => x.key === k)!;
+      // Asked by reference when the step runs: no agent is installed with the routine.
+      expect(a.agents, k).toEqual([]);
+      const asks = a.graph.nodes.filter((n) => n.type === "core.prompt_agent");
+      expect(asks.map((n) => n.config.agentId), k).toEqual([MAIN_AGENT_REF]);
+    }
+  });
+
+  it("no bundled routine names the bundled lead: the main agent is a reference", () => {
+    for (const a of bundle.automations) {
+      expect(a.agents, a.key).not.toContain("core/lead");
+      expect(JSON.stringify(a.graph), a.key).not.toContain('"core/lead"');
+    }
   });
 });
 
@@ -579,8 +599,10 @@ describe("listings", () => {
     expect(catalog.listing("core/pixel")!.adds.map((i) => i.key)).toEqual([
       "core/pixel", "core/build-a-page", "core/house-voice", "core/keep-memory-tidy",
     ]);
+    // The routine asks the main agent: the add brings its skill, no agent (the API gives the
+    // skill to the main agent, and installs the lead only when the space has no main agent).
     expect(catalog.installSet("core/morning-summary")).toEqual({
-      agents: ["core/lead"], skills: ["core/break-down-a-request", "core/catch-me-up", "core/keep-memory-tidy", "core/work-loop"], automations: ["core/morning-summary"],
+      agents: [], skills: ["core/break-down-a-request"], automations: ["core/morning-summary"],
     });
     expect(catalog.listing("core/morning-summary")!.addsText).toContain("switched off");
     expect(catalog.installSet("core/build-a-page")).toEqual({ agents: [], skills: ["core/build-a-page"], automations: [] });
@@ -604,7 +626,8 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
 
   it("ships both routines, each with the main agent, the skill and the GitHub plugin", () => {
     for (const k of WORK_LOOP_ROUTINES) {
-      expect(auto(k).agents, k).toEqual(["core/lead"]);
+      expect(auto(k).agents, k).toEqual([]);
+      expect(node(k, "core.prompt_agent").config.agentId, k).toBe(MAIN_AGENT_REF);
       expect(auto(k).skills, k).toEqual(["core/work-loop"]);
       expect(catalog.listing(k)!.needsPlugins, k).toEqual(["github"]);
       expect(catalog.installSet(k).skills, k).toContain("core/work-loop");
@@ -619,7 +642,7 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
       expect(status.config.tool, k).toBe("work_status");
       for (const f of Object.keys(status.config.input as object)) expect(STATUS_INPUT, `${k}: ${f}`).toContain(f);
       const ask = node(k, "core.prompt_agent");
-      expect(ask.config).toMatchObject({ agentId: "core/lead", thread: "agent" });
+      expect(ask.config).toMatchObject({ agentId: MAIN_AGENT_REF, thread: "agent" });
       expect(String(ask.config.prompt), k).toMatch(/"Run the work loop" skill/);
       for (const m of String(ask.config.prompt).matchAll(/\{\{\s*nodes\.status\.output\.([a-zA-Z]+)\s*\}\}/g))
         expect(STATUS_OUTPUT, `${k}: ${m[1]}`).toContain(m[1]);
@@ -747,16 +770,28 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(s5).toMatch(/fits no goal comes after every one that does/);
   });
 
-  it("readies three specs a day, and every copy of that number says three", () => {
-    expect(section(5)).toMatch(/^## 5\. Pick specs\n\nThree specs a day in total/);
-    expect(file("references/settings-template.md")).toMatch(/specs per day 3;/);
-    expect(file("references/brief.md")).toMatch(/at most three a day/);
-    expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/readies 3 Backlog issues a day/);
-    expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/the 3 issues readied/);
-    expect(catalog.listing("core/hourly-work-loop")!.pitch).toMatch(/readies three a day\./);
-    expect(skill.body).toMatch(/ready up to three issues a day/);
+  it("readies as many specs a day as the settings note says, 3 by default, and no copy fixes the number", () => {
+    expect(section(5)).toMatch(
+      /^## 5\. Pick specs\n\nAs many specs a day as the settings say \(`Specs per day`, default 3\), counted from today's ledger, specs included in the routine's child limit\./,
+    );
+    expect(section(3)).toMatch(/specs included/);
+    const tpl = file("references/settings-template.md");
+    expect(tpl).toMatch(/^- Builds per round: 4\n- Specs per day: 3$/m);
+    expect(tpl).toMatch(/\*\*Specs per day\*\*: .*0 to 6.*default 3/);
+    // Every value has one reading, so rounds never guess differently.
+    expect(section(5)).toMatch(/a number above 6 counts as 6; any other value that is not a whole number from 0 to 6 \(a negative, a fraction, a word\) counts as 3\./);
+    expect(section(5)).toMatch(/A `specs per day N` inside an older Preferences line counts the same as a `Specs per day` line\./);
+    expect(tpl).toMatch(/\*\*Specs per day\*\*: .*A number above 6 counts as 6; any other value that is not a whole number from 0 to 6 counts as 3\./);
+    expect(tpl).toMatch(/\*\*Specs per day\*\*: .*A `specs per day N` inside an older Preferences line counts the same as this line\./);
+    expect(file("references/replan.md")).toMatch(/Specs per day 3/);
+    expect(file("references/brief.md")).toMatch(/at most the day's spec limit/);
+    expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/readies Backlog issues, 3 a day unless your settings note says otherwise/);
+    expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/the issues readied/);
+    expect(catalog.listing("core/hourly-work-loop")!.pitch).toMatch(/readies a few a day\./);
+    expect(skill.body).toMatch(/ready the day's specs/);
     const texts = [skill.body, ...(skill.files ?? []).map((f) => f.content), ...WORK_LOOP_ROUTINES.flatMap((k) => [catalog.listing(k)!.whenOn, catalog.listing(k)!.pitch])];
-    for (const t of texts) expect(t).not.toMatch(/two specs|specs per day 2|readies (2|two)\b|ready two|the (2|two) issues readied/i);
+    for (const t of texts)
+      expect(t).not.toMatch(/(two|three|2|3) specs a day|specs per day [23];|readies (2|3|two|three)\b|ready (up to )?(two|three)|the (2|3|two|three) issues readied|at most (two|three) a day/i);
   });
 
   it("gives each goal a done-when GitHub can answer, and says how to read it", () => {

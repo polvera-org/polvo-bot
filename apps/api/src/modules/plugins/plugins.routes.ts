@@ -10,6 +10,7 @@ import type { HarnessInstallStatus, HarnessInstaller, LoginStatus } from "@polvo
 import { TRUSTED_SENDERS_KEY, guard, parseTrustedSenders, validatePluginConfig } from "@polvo/kernel";
 import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
 import {
+  GITHUB_PLUGIN_ID,
   harnessInstallSchema,
   harnessSignInCancelInput,
   harnessSignInCodeInput,
@@ -301,6 +302,10 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     if (!manifest) throw notFound("That plugin");
     const fields = fieldsOf(manifest);
     const b = req.body;
+
+    // The GitHub plugin's token and pause are the owner's on its own routes (`modules/github`):
+    // this generic save reaches the same token, pause and switch, so it is the owner's too.
+    if (id === GITHUB_PLUGIN_ID) await requireSpaceOwner(req, "Only the space's owner can change the GitHub plugin's settings.");
 
     // A channel's sender allowlist hands the agent's computer to whoever is on it (design 19): the
     // space's owner alone changes it. A harness cannot reach the API, so no agent can either.

@@ -5,7 +5,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { getRun, getSpace, listNodeRuns } from "@polvo/db";
+import { getRun, getSession, getSpace, listNodeRuns } from "@polvo/db";
 import type { RunState } from "@polvo/kernel";
 import { WORK_GOAL_STATES } from "@polvo/engine";
 import { fakeScripts } from "@polvo/kernel/testing";
@@ -100,8 +100,12 @@ describe.skipIf(!reachable)("work loop routes and pushes", () => {
     }, "the routine run", 20_000);
     const step = (await listNodeRuns(ref, runId)).find((n) => n.nodeId === "ask");
     expect(step?.agentRunId, JSON.stringify(done.nodes)).toBeTruthy();
-    const thread = (await w.engine.threads.open(ref, agentId)).threadId;
     const run = await getRun(ref, step!.agentRunId!);
+    // The chat the turn went to: the main one, or the one the step picked.
+    const thread = (await getSession(ref, run!.sessionId))!.threadId!;
+    const expected =
+      config.thread === "chat" ? config.threadId : (await w.engine.threads.open(ref, agentId)).threadId;
+    expect(thread).toBe(expected);
     const source = createNoticeSource({ engine: w.engine });
     return source.run({
       spaceId: space,
@@ -121,6 +125,18 @@ describe.skipIf(!reachable)("work loop routes and pushes", () => {
 
   it("a step with notify false, as the Work loop's, is quiet when its turn ends well", async () => {
     expect(await routineTurn({ notify: false })).toBeNull();
+  });
+
+  it("a step that posts in a picked chat pushes as one in the main chat does, and opens that chat", async () => {
+    const picked = (await w.engine.threads.create(await w.spaceRef(space), agentId, { title: "Work loop" })).threadId;
+    const inPicked = { thread: "chat", threadId: picked };
+    expect((await routineTurn(inPicked))?.notice).toMatchObject({
+      title: "Lead is done",
+      url: `/chat/${picked}?space=${encodeURIComponent(space)}`,
+    });
+    expect(await routineTurn({ ...inPicked, notify: false })).toBeNull();
+    const failed = await routineTurn({ ...inPicked, notify: false }, fakeScripts.crash("the harness fell over"));
+    expect(failed?.notice).toMatchObject({ title: "Lead couldn't finish", url: `/chat/${picked}?space=${encodeURIComponent(space)}` });
   });
 
   it("a routine's turn that fails still pushes, notify or not", async () => {

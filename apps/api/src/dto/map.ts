@@ -413,9 +413,14 @@ export const canDeleteThread = (
   t.parentThreadId === null;
 
 /** `GET` and `PATCH /api/space/settings`: the space's time zone and its orchestration limits. */
-export function spaceSettingsDto(timezone: string, s: SpaceSettings): SpaceSettingsDtoOutput {
+export function spaceSettingsDto(
+  timezone: string,
+  s: SpaceSettings,
+  mainAgentId: string | null,
+): SpaceSettingsDtoOutput {
   return {
     timezone,
+    mainAgentId,
     mergeMaxLines: s.mergeMaxLines,
     mergeMaxFiles: s.mergeMaxFiles,
     mergeMaxConflictFiles: s.mergeMaxConflictFiles,

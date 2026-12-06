@@ -1,14 +1,18 @@
 import {
+  MAIN_AGENT_REF,
   unsavedWorkDetails,
   type MessageCreateResult,
   type SetupStatus,
   type ThreadDto,
   type ThreadTranscript,
+  threadWorkspaceSchema,
+  workspaceBranchesSchema,
 } from "@polvo/shared";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createMockServer, type MockServer } from "../src/mock";
-import { AGENT, AUTOMATION, routineThread, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { AGENT, AUTOMATION, K, routineThread, SPACE, threadOf, WORKSPACE } from "../src/mock/fixtures/ids";
+import { fid } from "../src/mock/ids";
 import { CHAT } from "../src/mock/fixtures/orchestration";
 
 let server: MockServer;
@@ -65,6 +69,37 @@ describe("mock threads", () => {
     expect(times).toEqual([...times].sort().reverse());
     // COBU's only automation is switched off, so it has no thread.
     expect((await list(SPACE.cobu)).every((t) => t.kind === "agent")).toBe(true);
+  });
+
+  it("a routine that asks the main agent by reference names the main agent on its thread", async () => {
+    start();
+    const made = await call<{ id: string }>("POST", "/automations", SPACE.polvera, {
+      name: "Daily plan",
+      enabled: true,
+      nodes: [
+        {
+          id: "start",
+          type: "core.manual",
+          kind: "trigger",
+          label: "By hand",
+          config: {},
+          position: { x: 0, y: 0 },
+        },
+        {
+          id: "ask",
+          type: "core.prompt_agent",
+          kind: "action",
+          label: "Plan the day",
+          config: { agentId: MAIN_AGENT_REF, prompt: "Plan my day from what you know." },
+          position: { x: 240, y: 0 },
+        },
+      ],
+      edges: [{ id: "e1", source: "start", target: "ask" }],
+    });
+    expect(made.status).toBe(201);
+    const routine = (await list(SPACE.polvera)).find((t) => t.automationId === made.body.id);
+    // Lesson Writer is Polvera's main agent; "main" is no agent.
+    expect(routine).toMatchObject({ kind: "routine", agentId: AGENT.polLesson });
   });
 
   it("shows the fixture states: mid-run, waiting for approval, unread, never used", async () => {
@@ -308,12 +343,64 @@ describe("mock threads", () => {
     });
     const items = (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.mavu)).body
       .items;
-    expect(items.at(-1)).toMatchObject({ kind: "divider", reason: "new" });
+    // Another program carries the conversation over as a summary, and the divider says on what.
+    expect(items.at(-1)).toMatchObject({
+      kind: "divider",
+      reason: "handover",
+      handover: { harness: "cursor", model: "auto", workspaceName: null },
+    });
     // A program that is not switched on in this space is refused.
     expect(
       (await call("PATCH", `/threads/${threadOf(AGENT.cobuCopy)}`, SPACE.cobu, { harness: "cursor" }))
         .status,
     ).toBe(400);
+  });
+
+  it("says the composer's setup and keeps a picked folder set with its bases", async () => {
+    start(true);
+    const id = threadOf(AGENT.mavuReviewer);
+    const read = async () =>
+      threadWorkspaceSchema.parse((await call("GET", `/threads/${id}/workspace`, SPACE.mavu)).body);
+    const first = await read();
+    expect(first.folders.map((f) => [f.name, f.primary, f.kind, f.baseBranch])).toEqual([
+      ["mavu-app", true, "git", "main"],
+    ]);
+    expect(first.maxFolders).toBe(5);
+
+    const picked = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.mavu, {
+      harness: "claude",
+      folders: [
+        { workspaceId: WORKSPACE.mavuDocs, baseBranch: "dev" },
+        { workspaceId: WORKSPACE.mavuApp },
+      ],
+    });
+    expect(picked.status).toBe(200);
+    expect(picked.body.segment.workspaceId).toBe(WORKSPACE.mavuDocs);
+    const after = await read();
+    // A program with no model is Auto.
+    expect(after).toMatchObject({ harness: "claude", model: null });
+    expect(after.folders.map((f) => [f.workspaceId, f.primary, f.baseBranch])).toEqual([
+      [WORKSPACE.mavuDocs, true, "dev"],
+      [WORKSPACE.mavuApp, false, "main"],
+    ]);
+    const none = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.mavu, { folders: [] });
+    expect(none.body.segment.workspaceId).toBeNull();
+    expect((await read()).folders).toEqual([]);
+  });
+
+  it("lists a git folder's branches, and refuses a folder that is not git", async () => {
+    start();
+    const res = await call("GET", `/workspaces/${WORKSPACE.mavuApp}/branches?q=re`, SPACE.mavu);
+    const list = workspaceBranchesSchema.parse(res.body);
+    expect(list.items.map((b) => b.name)).toEqual(["release/0.3"]);
+    expect(list.items.every((b) => !b.name.startsWith("agent/"))).toBe(true);
+    const plain = await call<{ error: { details?: { reason?: string } } }>(
+      "GET",
+      `/workspaces/${fid(K.workspace, 202)}/branches`,
+      SPACE.polvera,
+    );
+    expect(plain.status).toBe(409);
+    expect(plain.body.error.details?.reason).toBe("not_git");
   });
 
   it("/clear hides the earlier messages; /new is gone", async () => {

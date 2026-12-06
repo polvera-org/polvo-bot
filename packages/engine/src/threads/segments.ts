@@ -7,10 +7,13 @@ import {
   getSession,
   getWorkspace,
   listQueuedMessages,
+  listSessionFolders,
   listSessionRuns,
+  replaceSessionFolders,
   startSegmentWithFolders,
+  updateSession,
 } from "@polvo/db";
-import type { Thread } from "@polvo/db";
+import type { Session, Thread } from "@polvo/db";
 import { isWorkspaceError } from "@polvo/workspaces";
 
 import { EngineError, isEngineError } from "../core/errors.js";
@@ -69,7 +72,7 @@ export async function nextSegment(
       c.log.warn({ sessionId: current.id, err }, "could not read the checkout");
     }
     if (state) {
-      carry = sameWorkspace;
+      carry = sameWorkspace && !p.fresh;
       if (!state.clean && !p.keepWork) {
         if (p.decision === "commit") {
           await c.actions.commitRef(space, rt, current, ref, {
@@ -102,7 +105,7 @@ export async function nextSegment(
     if (p.decision === "discard" && !p.keepWork) {
       await c.actions.discard(space, current.id, { confirm: true, by });
       discarded = true;
-    } else carry = sameWorkspace;
+    } else carry = sameWorkspace && !p.fresh;
   }
 
   const next = await startSegmentWithFolders(
@@ -126,9 +129,36 @@ export async function nextSegment(
     { fromSessionId: current?.id ?? null, carry },
   );
   if (!next) throw new EngineError("not_found", "That thread does not exist.");
+  const opened = current && p.reason !== "clear" ? await inheritPick(space, current, next, sameWorkspace) : next;
   c.events.emit("session.changed", { spaceId: space.id, sessionId: next.id, threadId: thread.id });
   await c.presence.refresh(space, thread.id);
-  return { ok: true, ref: refOf(thread.id, next), carried: carry && !!next.checkoutPath };
+  return { ok: true, ref: refOf(thread.id, opened), carried: carry && !!opened.checkoutPath };
+}
+
+/**
+ * The owner's folder pick goes on with the chat (workspace-composer plan 3.2): the extras and
+ * their targets always, the main folder's target when the main folder stays. `/clear` starts from
+ * the agent's folders again, so it does not come here.
+ */
+async function inheritPick(
+  space: SpaceRef,
+  from: Session,
+  next: Session,
+  sameWorkspace: boolean,
+): Promise<Session> {
+  let out = next;
+  if (sameWorkspace && from.baseBranch !== null)
+    out = (await updateSession(space, next.id, { baseBranch: from.baseBranch })) ?? out;
+  if (from.foldersPickedAt) {
+    const picked = await listSessionFolders(space, from.id);
+    await replaceSessionFolders(
+      space,
+      next.id,
+      picked.map((f) => ({ workspaceId: f.workspaceId, baseBranch: f.baseBranch })),
+    );
+    out = (await getSession(space, next.id)) ?? out;
+  }
+  return out;
 }
 
 /** `/compact` by hand. Nothing said yet: nothing to summarise, the segment stays. */

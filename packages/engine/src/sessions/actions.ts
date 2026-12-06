@@ -29,6 +29,7 @@ import {
   saveAttachment,
   status,
 } from "./actions/checkout.js";
+import { workspaceBranches } from "./actions/branches.js";
 import type { SessionActionsCtx } from "./actions/ctx.js";
 import { checksOf, load, onPublished, tellPublished, writeupOf } from "./actions/ctx.js";
 import { freshness, gitCredentialFor, prepareWorkspace, sync } from "./actions/folders.js";
@@ -100,6 +101,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     load: bind(load),
     status: bind(status),
     freshness: bind(freshness),
+    workspaceBranches: bind(workspaceBranches),
     sync: bind(sync),
     gitCredentialFor: bind(gitCredentialFor),
     diff: bind(diff),

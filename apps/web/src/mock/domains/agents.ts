@@ -20,7 +20,9 @@ import {
   type WorkspaceRow,
 } from "../types";
 import { draftInstructions, isHelperAvailable, reviseInstructions } from "./agentHelp";
+import { leadSkillIds } from "./market";
 import { autonomyUnsupported, programOptions } from "./plugins";
+import { storeMainAgent } from "./settings";
 import { getInSpace, inSpace, items, slugify } from "./util";
 
 /** Writing help takes a moment, and may be off (no key set): the editor must cope with both. */
@@ -136,6 +138,28 @@ export const routes = [
     const next = ctx.db.table<AgentRow>(T.agents).update(agent.id, {
       ...v,
       ...(agent.isBundled ? { editedSinceInstall: true } : {}),
+      updatedAt: ctx.now(),
+    });
+    return strip(next ?? agent);
+  }),
+
+  // As the API: stored as the main agent, Can lead on, the catalog lead's skills added.
+  route("POST", "/agents/:id/main", (ctx) => {
+    const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
+    if (!agent.directChat)
+      throw conflict(
+        "Turn on direct chat for this agent first: the main agent is one you chat with.",
+      );
+    storeMainAgent(ctx, agent.id);
+    const skills = [...agent.skills];
+    for (const id of leadSkillIds(ctx)) if (!skills.includes(id)) skills.push(id);
+    if (agent.canLead && skills.length === agent.skills.length) return strip(agent);
+    const next = ctx.db.table<AgentRow>(T.agents).update(agent.id, {
+      canLead: true,
+      skills,
+      ...(agent.isBundled && skills.length !== agent.skills.length
+        ? { editedSinceInstall: true }
+        : {}),
       updatedAt: ctx.now(),
     });
     return strip(next ?? agent);

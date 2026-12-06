@@ -1,10 +1,13 @@
 // Everything polvo posts on GitHub is built here (contract §5). Agent-sourced text goes through
 // `toGithubMarkdown` after redaction, so it cannot mention anyone, link an issue, autolink a URL,
 // open a code fence (no `suggestion` block) or carry HTML. Structure (headings, lists, markers) is
-// added by the host after escaping.
+// added by the host after escaping. The visible text never names the product (#234): reviewing
+// says `[auto-review]`, fixing, syncing and waiting on CI say `[auto-fix]`. Only the hidden
+// `<!-- polvo:… -->` markers keep the name: they are how the plugin finds its own comments.
 import type { GithubFinding, GithubFindings } from "@polvo/shared";
 
 import type { CheckResult, CheckRow } from "./checks.js";
+import { runTrailer } from "./mark.js";
 
 const ZWSP = "​";
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
@@ -107,7 +110,7 @@ function optionLines(f: GithubFinding, redact: (s: string) => string): string[] 
   return [
     `**${inlineText(redact(f.question), 300)}**`,
     "",
-    ...f.options.map((o) => `- ${inlineText(redact(o), 200)}${o === f.recommended ? " · polvo would pick this" : ""}`),
+    ...f.options.map((o) => `- ${inlineText(redact(o), 200)}${o === f.recommended ? " · recommended" : ""}`),
   ];
 }
 
@@ -130,7 +133,7 @@ export interface BuiltReview {
 /**
  * One COMMENT review: inline comments for findings whose path and line are in the diff, the rest
  * in the body, which ends with the run's marker. Version 2 adds `major` findings, their count and
- * each one's decision, and a question's options with the one polvo would pick; a version 1 review
+ * each one's decision, and a question's options with the recommended one marked; a version 1 review
  * reads as it always did. `questionsApart`: the questions get threads of their own
  * (`buildQuestion`), so the body only lists them.
  */
@@ -161,7 +164,7 @@ export function buildReview(o: {
   }
   const counts = (s: GithubFinding["severity"]) => findings.findings.filter((f) => f.severity === s).length;
   const parts = [
-    "### polvo review",
+    "### [auto-review]",
     "",
     findings.summary ? toGithubMarkdown(redact(findings.summary), 1500) : "No summary.",
     "",
@@ -180,7 +183,7 @@ export function buildReview(o: {
       ...list.flatMap((f) => findingLines(f, redact)),
     );
   }
-  parts.push("", "_Posted by polvo. Its findings are an agent's reading, not a verdict._", reviewMarker(o.ledgerId));
+  parts.push("", "_Posted by an automated reviewer. Its findings are an agent's reading, not a verdict._", reviewMarker(o.ledgerId));
   return { body: parts.join("\n"), comments: inline };
 }
 
@@ -190,7 +193,7 @@ export const HOW_TO_ANSWER =
 
 /**
  * One question as its own review comment (github-autofix design §2.4): the finding, the question,
- * its options with the one polvo would pick, how to answer, and the question's marker. `wholePr`:
+ * its options with the recommended one marked, how to answer, and the question's marker. `wholePr`:
  * posted on a file only because the question is about the pull request as a whole.
  */
 export function buildQuestion(o: {
@@ -221,7 +224,7 @@ export const buildReviewsUsed = (o: { reviews: number; ledgerId: string }) =>
   [
     "### Review rounds used",
     "",
-    `polvo made its ${o.reviews} review${o.reviews === 1 ? "" : "s"} on this pull request and stops reviewing it here. New commits are not reviewed again.`,
+    `[auto-review] made its ${o.reviews} review${o.reviews === 1 ? "" : "s"} on this pull request and stops reviewing it here. New commits are not reviewed again.`,
     "",
     reviewsMarker(o.ledgerId),
   ].join("\n");
@@ -234,7 +237,7 @@ export const buildTooLarge = (o: { lines: string; limit: string; ledgerId: strin
   [
     "### Not reviewed: too large",
     "",
-    `${o.lines} changed lines, over the ${o.limit} limit, so polvo did not review this commit. Raise the limit in polvo's automation settings, or split the pull request.`,
+    `${o.lines} changed lines, over the ${o.limit} limit, so [auto-review] did not review this commit. Raise the limit in the automation's settings, or split the pull request.`,
     "",
     largeMarker(o.ledgerId),
   ].join("\n");
@@ -249,30 +252,32 @@ export const stoppedMarker = (ledgerId: string) => `<!-- polvo:stopped run=${led
  */
 export const buildFixStopped = (o: { why: string; ledgerId: string; label: string }) =>
   [
-    "### polvo stopped",
+    "### [auto-fix] stopped",
     "",
-    `polvo stopped working on this pull request: ${o.why}`,
+    `[auto-fix] stopped: ${o.why}`,
     "",
-    `It is labelled \`${o.label}\`. Re-run from Polvo, or push a fix.`,
+    `It is labelled \`${o.label}\`. Re-run it, or push a fix.`,
     "",
     stoppedMarker(o.ledgerId),
   ].join("\n");
 
-/** The fix PR's title: host text only. */
-export const fixTitle = (prNumber: number) => `polvo: fix findings in #${prNumber}`;
+/** The fix PR's title and its commit's subject: host text only. Nothing parses it. */
+export const fixTitle = (prNumber: number) => `[auto-fix] findings in #${prNumber}`;
 
 /**
  * The fix commit's message: host text only, ending with the trailer the loop guard looks for. The
  * trailer counts only with this install's `mark` (`mark.ts`) and the bot's account as author.
  */
 export const fixCommitMessage = (prNumber: number, ledgerId: string, mark: string | null = null) =>
-  `${fixTitle(prNumber)}\n\nPolvo-Run: ${ledgerId}${mark ? ` ${mark}` : ""}`;
+  `${fixTitle(prNumber)}\n\n${runTrailer(ledgerId, mark)}`;
 
 export const DEV_MODE_CHECKS =
   "Checks were not run: this install runs in development mode, where repository code would run as your own user.";
 export const NO_CHECKS = "No checks were declared for this repo, so no checks ran on this fix.";
+/** The host's guard stopped the fix before its checks (`fix-guard.ts`). */
+export const GUARD_STOPPED_CHECKS = "No checks ran: the fix was stopped before them.";
 /** `checksMode: "ci"`: Polvo ran no checks of its own; GitHub CI on the pull request is the gate. */
-export const CI_CHECKS = "polvo ran no checks of its own: GitHub CI on the pull request decides.";
+export const CI_CHECKS = "[auto-fix] ran no checks of its own: GitHub CI on the pull request decides.";
 /** Under the checks table: what the sandbox cannot run, said plainly (spike §3.4). */
 export const SANDBOX_LIMITS =
   "The checks ran in a sandbox with no network, no secrets and no database. Tests that need a database or the network were skipped there, so a pass means \"not broken as far as these commands can tell\", not the same as CI.";
@@ -351,7 +356,7 @@ export function buildChecksTable(o: { rows: CheckRow[]; tries: number; brokenAft
     lines.push("", `Still failing, but less with this fix: ${better.map((r) => `${list([r])} (${r.diff!.fixed.length} fewer)`).join(", ")}.`);
   if (already.length) lines.push("", `Already failing before this fix: ${list(already)}.`);
   if (env.length)
-    lines.push("", `Failing only in Polvo's sandbox (GitHub's CI is green on this head), so not held against the fix: ${list(env)}.`);
+    lines.push("", `Failing only in the fixer's sandbox (GitHub's CI is green on this head), so not held against the fix: ${list(env)}.`);
   if (repaired.length) lines.push("", `Failing before this fix and passing with it: ${list(repaired)}.`);
   if (flaky.length) lines.push("", `Passed on a second run: ${list(flaky)}.`);
   return lines;
@@ -361,7 +366,8 @@ export type FixPrChecks =
   | { kind: "ran"; rows: CheckRow[]; tries: number; brokenAfterTries: boolean }
   | { kind: "none" }
   | { kind: "dev_mode" }
-  | { kind: "ci" };
+  | { kind: "ci" }
+  | { kind: "stopped" };
 
 /**
  * The stacked fix PR's body, or (`landed`) the comment on the PR a fix commit was added to: which
@@ -392,19 +398,21 @@ export function buildFixPr(o: {
         ? [`**${NO_CHECKS}**`]
         : o.checks.kind === "ci"
           ? [CI_CHECKS]
-          : buildChecksTable(o.checks);
-  const from = `${n} finding${n === 1 ? "" : "s"} from ${review ? `polvo's [review](${review})` : "polvo's review"} of #${o.prNumber}`;
+          : o.checks.kind === "stopped"
+            ? [GUARD_STOPPED_CHECKS]
+            : buildChecksTable(o.checks);
+  const from = `${n} finding${n === 1 ? "" : "s"} from the ${review ? `[review](${review})` : "review"} of #${o.prNumber}`;
   const decisions = o.findings.flatMap((f) => {
     const d = decisionOf(f);
     return d ? [`- ${inlineText(o.redact(f.title), 120)}: ${toGithubMarkdown(o.redact(d), 500).replace(/\n/g, " ")}`] : [];
   });
   return [
-    "### polvo fix",
+    "### [auto-fix]",
     "",
     o.landed
-      ? `polvo added ${code(o.landed.sha.slice(0, 12))} to ${code(o.landed.branch)}${o.landed.opened ? ", a branch it opened," : ""} ${o.checks.kind === "ci" ? "for GitHub CI to check" : "after its checks passed"}. It fixes ${from}.`
+      ? `[auto-fix] added ${code(o.landed.sha.slice(0, 12))} to ${code(o.landed.branch)}${o.landed.opened ? ", a branch it opened," : ""} ${o.checks.kind === "ci" ? "for GitHub CI to check" : "after its checks passed"}. It fixes ${from}.`
       : o.stopped
-        ? `polvo made a fix for ${from} and stopped. Stopped: ${toGithubMarkdown(o.stopped, 1500).replace(/\n/g, " ")} Nothing was pushed. Re-run from Polvo or push a fix.`
+        ? `[auto-fix] made a fix for ${from} and stopped. Stopped: ${toGithubMarkdown(o.stopped, 1500).replace(/\n/g, " ")} Nothing was pushed. Re-run it, or push a fix.`
         : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
     "",
     "**Findings**",
@@ -414,7 +422,7 @@ export function buildFixPr(o: {
     "**Checks**",
     ...checks,
     "",
-    o.stopped ? "_Made by polvo._" : "_Made by polvo. Review it like any other change._",
+    o.stopped ? "_Made by an automated fixer._" : "_Made by an automated fixer. Review it like any other change._",
     o.stopped ? stoppedMarker(o.ledgerId) : fixMarker(o.ledgerId),
   ].join("\n");
 }
@@ -423,8 +431,8 @@ export function buildFixPr(o: {
 export const buildFixReply = (o: { fixPrNumber: number | null; draft: boolean; ledgerId: string }) =>
   [
     o.fixPrNumber
-      ? `polvo opened #${o.fixPrNumber}${o.draft ? " as a draft" : ""} with fixes for this review's findings.`
-      : "polvo pushed fixes for this review's findings to a branch; the pull request could not be opened.",
+      ? `[auto-fix] opened #${o.fixPrNumber}${o.draft ? " as a draft" : ""} with fixes for this review's findings.`
+      : "[auto-fix] pushed fixes for this review's findings to a branch; the pull request could not be opened.",
     "",
     fixMarker(o.ledgerId),
   ].join("\n");
@@ -440,7 +448,7 @@ export const READY_MARKER_RE = /<!-- polvo:ready run=[0-9a-f-]{36} -->/;
 export function buildReady(o: {
   fixed: number;
   decisions: number;
-  /** `env`: failed only in Polvo's sandbox, with GitHub's CI green on the head. */
+  /** `env`: failed only in the fixer's sandbox, with GitHub's CI green on the head. */
   checks: { command: string; install: boolean; passed: boolean; env?: boolean }[] | null;
   /** GitHub CI is green on the head: with no sandbox check run, CI was the check (`checksMode: "ci"`). */
   ciGreen?: boolean;
@@ -450,7 +458,7 @@ export function buildReady(o: {
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const ran = (o.checks ?? []).filter((c) => !c.install);
   const said = (c: { passed: boolean; env?: boolean }) =>
-    c.passed ? "passed" : c.env ? "failed only in polvo's sandbox (GitHub CI is green)" : "failed";
+    c.passed ? "passed" : c.env ? "failed only in the fixer's sandbox (GitHub CI is green)" : "failed";
   const checks = ran.length
     ? ran.map((c) => `${code(c.command, 120)} ${said(c)}`).join(", ")
     : o.ciGreen
@@ -461,7 +469,7 @@ export function buildReady(o: {
     "",
     `${o.fixed ? "Reviewed and fixed" : "Reviewed"}. ${plural(o.fixed, "finding")} fixed, ${plural(o.decisions, "decision")}, checks: ${checks}.`,
     "",
-    `polvo found nothing more to fix on ${code(o.headSha.slice(0, 12))} and no question is open. It never merges: that is yours.`,
+    `[auto-review] found nothing more to fix on ${code(o.headSha.slice(0, 12))} and no question is open. It never merges: that is yours.`,
     "",
     readyMarker(o.ledgerId),
   ].join("\n");
@@ -480,7 +488,7 @@ export function buildRoundsUsed(o: {
   return [
     "### Fix rounds used",
     "",
-    `polvo made its ${o.rounds} fix round${o.rounds === 1 ? "" : "s"} on this pull request and stops here. ${n} finding${n === 1 ? " is" : "s are"} left for a person:`,
+    `[auto-fix] made its ${o.rounds} fix round${o.rounds === 1 ? "" : "s"} on this pull request and stops here. ${n} finding${n === 1 ? " is" : "s are"} left for a person:`,
     "",
     ...o.findings.flatMap((f) => findingLines(f, o.redact)),
     "",
@@ -497,7 +505,7 @@ export function buildEscalation(o: {
   return [
     "### Needs a person",
     "",
-    "polvo's review found things it should not decide alone. The owner has been asked.",
+    "[auto-review] found things it should not decide alone. The owner has been asked.",
     "",
     ...o.findings.flatMap((f) => findingLines(f, o.redact)),
     "",

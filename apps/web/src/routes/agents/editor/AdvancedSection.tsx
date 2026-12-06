@@ -13,6 +13,7 @@ import { AdvancedDisclosure } from "../../../components/Disclosure";
 import { LinkRow } from "../../../components/LinkRow";
 import { WarnLine } from "../../../components/WarnLine";
 import { FolderPicker } from "./FolderPicker";
+import { MainAgentRow } from "./MainAgentRow";
 import { AUTONOMY_GUARANTEE, autonomyBlock } from "./form";
 import type { EditorForm, FormErrors } from "./form";
 
@@ -252,6 +253,8 @@ export function AdvancedSection({
             checked={form.canLead}
             onCheckedChange={(on) => onChange({ canLead: on })}
           />
+          {/* A new agent is not saved yet, so it cannot be the main agent: no row. */}
+          {agentId ? <MainAgentRow agentId={agentId} form={form} onChange={onChange} /> : null}
           {/* The team screen opens on this agent. A new one is not there yet, so no row. */}
           {agentId ? (
             <LinkRow

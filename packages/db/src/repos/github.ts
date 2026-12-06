@@ -123,6 +123,8 @@ export interface GhPrSeen {
   title: string;
   url: string;
   authorLogin: string;
+  /** Label names; a change is not a new head and keeps the event and first-seen time. */
+  labels: string[];
 }
 
 /**

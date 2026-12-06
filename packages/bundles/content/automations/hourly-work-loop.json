@@ -1,10 +1,10 @@
 {
   "key": "core/hourly-work-loop",
-  "version": 4,
+  "version": 5,
   "name": "Work loop",
   "summary": "Every hour your main agent starts the next issues on your GitHub board, when nothing else is running.",
-  "pitch": "Your main agent keeps the GitHub board moving: when the space is idle it starts the next few Ready issues as parallel work and readies three a day.",
-  "whenOn": "Every hour from 06:00 to 22:00 (your space's time zone) it checks the work status first: nothing running, no child working, fewer than 8 children started today and fewer than 6 things waiting on you. Only then it wakes your main agent in your own chat with it. Your main agent reads your board with gh, tends stuck work, moves the next 3 to 5 Ready issues to In progress and starts one child each, readies 3 Backlog issues a day, and keeps a ledger in shared memory. Children open pull requests; you merge. It needs the GitHub plugin, your main agent with Can lead on and on its computer, a token with access to the board, and your goals: until your main agent can lead and you set goals with it, it checks quietly each hour and wakes no one. If you change the limits in its work status step, change the same numbers in the prompt: your main agent re-checks with them before it claims.",
+  "pitch": "Your main agent keeps the GitHub board moving: when the space is idle it starts the next few Ready issues as parallel work and readies a few a day.",
+  "whenOn": "Every hour from 06:00 to 22:00 (your space's time zone) it checks the work status first: nothing running, no child working, fewer than 8 children started today and fewer than 6 things waiting on you. Only then it wakes your main agent in your own chat with it. Your main agent reads your board with gh, tends stuck work, moves the next 3 to 5 Ready issues to In progress and starts one child each, readies Backlog issues, 3 a day unless your settings note says otherwise, and keeps a ledger in shared memory. Children open pull requests; you merge. It needs the GitHub plugin, your main agent with Can lead on and on its computer, a token with access to the board, and your goals: until your main agent can lead and you set goals with it, it checks quietly each hour and wakes no one. If you change the limits in its work status step, change the same numbers in the prompt: your main agent re-checks with them before it claims.",
   "tags": [
     "routine",
     "github"
@@ -12,9 +12,7 @@
   "needs": [
     "github"
   ],
-  "agents": [
-    "core/lead"
-  ],
+  "agents": [],
   "skills": [
     "core/work-loop"
   ],
@@ -71,7 +69,7 @@
         "type": "core.prompt_agent",
         "label": "Ask your main agent",
         "config": {
-          "agentId": "core/lead",
+          "agentId": "main",
           "thread": "agent",
           "notify": false,
           "prompt": "Work loop, {{now}} (today is {{nodes.status.output.localDate}}). Follow the \"Run the work loop\" skill. Gate: dailyChildCap 8, awaitingOwnerCap 6, fromHour 6, toHour 22, requireGoals true, requireLead true; before you claim, call `work_status` again with these inputs, and start nothing if it says no or fails. Work status: {{nodes.status.output.why}} Stuck children: {{nodes.status.output.childrenStuck}}. Tend stuck children first. Start at most {{nodes.status.output.childrenLeftToday}} children this round, specs included. Write today's ledger. Answer in at most 5 lines; a round that starts nothing answers in one."

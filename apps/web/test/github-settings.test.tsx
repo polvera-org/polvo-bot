@@ -22,6 +22,8 @@ import { GITHUB_DEMO_STATES } from "../src/routes/settings/GithubSettings";
 import {
   INSIDERS_ANSWER,
   NEEDS_CHECKS,
+  ONLY_LABEL_HINT,
+  onlyLabelLine,
   PRIVATE_MEMBERS,
   approvalHref,
   autoFixBlocked,
@@ -97,6 +99,7 @@ const repo = (over: Partial<GithubRepoDto["settings"]>, rest: Partial<GithubRepo
     answerers: [],
     landFixes: "never" as const,
     checksMode: "ci" as const,
+    onlyLabel: "",
     ...over,
   },
   ...rest,
@@ -314,6 +317,9 @@ describe("github settings: what Advanced hides is never out of sight", () => {
     expect(repoAdvancedChanged({ ...all, landFixes: "same_repo" })).toBe(1);
     expect(repoAdvancedChanged({ ...all, landFixes: "same_repo", checksMode: "sandbox" })).toBe(2);
     expect(repoAdvancedChanged({ ...all, reviewsPerDay: all.reviewsPerDay + 1 })).toBe(1);
+    // A label filter counts under any fix mode (#235).
+    expect(repoAdvancedChanged({ ...all, onlyLabel: "auto-review" })).toBe(1);
+    expect(repoAdvancedChanged({ ...all, fixMode: "off", onlyLabel: "auto-review" })).toBe(1);
     // Landing and gating apply to Everything it can only.
     expect(
       repoAdvancedChanged({ ...all, fixMode: "small", landFixes: "same_repo", checksMode: "sandbox" }),
@@ -345,6 +351,65 @@ describe("github settings: what Advanced hides is never out of sight", () => {
     expect(within(bot).queryByRole("combobox", { name: new RegExp(`^Fixes go onto for ${BOT}`) })).toBeNull();
     expect(within(bot).getByRole("button", { name: "Advanced · 2 changed" })).toBeInTheDocument();
     expect(within(bot).queryByText(/On pull requests polvo opened/)).toBeNull();
+  });
+});
+
+describe("github settings: only pull requests with a label (#235)", () => {
+  it("says the filter in words, or nothing when every pull request is reviewed", () => {
+    expect(onlyLabelLine({ autoReview: true, onlyLabel: "" })).toBeNull();
+    expect(onlyLabelLine({ autoReview: false, onlyLabel: "auto-review" })).toBeNull();
+    expect(onlyLabelLine({ autoReview: true, onlyLabel: "auto-review" })).toBe(
+      "Reviews only pull requests labelled “auto-review”.",
+    );
+  });
+
+  it("shows the saved label under Advanced, says it while Advanced is closed, and saves a new one", async () => {
+    const user = userEvent.setup();
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    expect((await post(server, `/repos/${BOT}`, { onlyLabel: "auto-review" }, "PATCH")).status).toBe(200);
+    mountApp("/settings/github");
+    const bot = await repoGroup(BOT);
+    // Closed: the line says it; the field waits under Advanced.
+    expect(await within(bot).findByText("Reviews only pull requests labelled “auto-review”.")).toBeInTheDocument();
+    const name = new RegExp(`^Only pull requests labelled for ${BOT}`);
+    expect(within(bot).queryByRole("textbox", { name })).toBeNull();
+    await user.click(within(bot).getByRole("button", { name: /^Advanced/ }));
+    const field = within(bot).getByRole("textbox", { name });
+    expect(field).toHaveValue("auto-review");
+    expect(within(bot).getByText(ONLY_LABEL_HINT)).toBeInTheDocument();
+    const save = within(bot).getByRole("button", { name: "Save label" });
+    expect(save).toBeDisabled();
+
+    await user.clear(field);
+    await user.type(field, "needs-review");
+    await user.click(save);
+    await waitFor(async () => {
+      const list = githubRepoListSchema.parse(await (await api(server, "/repos")).json());
+      expect(list.items.find((r) => r.fullName === BOT)!.settings.onlyLabel).toBe("needs-review");
+    });
+    expect(await within(bot).findByText("Reviews only pull requests labelled “needs-review”.")).toBeInTheDocument();
+    expect(within(bot).getByRole("textbox", { name })).toHaveValue("needs-review");
+
+    // Emptied: every pull request again, and the line goes.
+    await user.clear(within(bot).getByRole("textbox", { name }));
+    await user.click(within(bot).getByRole("button", { name: "Save label" }));
+    await waitFor(() => expect(within(bot).queryByText(/Reviews only pull requests labelled/)).toBeNull());
+  });
+
+  it("refuses a label longer than GitHub's, without saving", async () => {
+    const user = userEvent.setup();
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    mountApp("/settings/github");
+    const bot = await repoGroup(BOT);
+    await user.click(within(bot).getByRole("button", { name: /^Advanced/ }));
+    const field = within(bot).getByRole("textbox", { name: new RegExp(`^Only pull requests labelled for ${BOT}`) });
+    await user.type(field, "x".repeat(51));
+    await user.click(within(bot).getByRole("button", { name: "Save label" }));
+    expect(await within(bot).findByText("A label is at most 50 characters.")).toBeInTheDocument();
+    const list = githubRepoListSchema.parse(await (await api(server, "/repos")).json());
+    expect(list.items.find((r) => r.fullName === BOT)!.settings.onlyLabel).toBe("");
   });
 });
 

@@ -94,13 +94,16 @@ describe("a lead's chat and its children", () => {
     renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
     const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
     const summary = within(strip).getByRole("button", { expanded: false });
-    expect(summary).toHaveTextContent(/^7 helpers: /);
+    expect(summary).toHaveAccessibleName(/^6 helpers: /);
+    // The merged, closed child is left out of the count and the rows.
+    expect(summary).not.toHaveAccessibleName(/closed/);
     expect(summary).toHaveTextContent(/1 working/);
     expect(summary).toHaveTextContent(/1 waiting for a slot/);
     expect(summary).toHaveTextContent(/1 with conflicts/);
     await u.click(summary);
     const rows = within(strip).getAllByTestId("child-row");
-    expect(rows).toHaveLength(7);
+    expect(rows).toHaveLength(6);
+    expect(rows.some((r) => r.textContent?.includes("Fix image paths in chapter 4"))).toBe(false);
     const byTitle = (t: string) => rows.find((r) => r.textContent?.includes(t))!;
     // Working: can be stopped, not merged.
     const running = byTitle("Check the sources in chapter 3");

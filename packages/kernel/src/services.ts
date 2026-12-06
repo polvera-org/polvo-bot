@@ -49,6 +49,18 @@ export interface ThreadRef {
   segmentIndex: number;
 }
 
+/** What a routine step checks before it posts in a chat the owner picked. */
+export interface ThreadFacts {
+  threadId: string;
+  /** `agent`: a chat with one agent. `routine`: a routine's own thread. */
+  kind: "agent" | "routine";
+  /** The chat's agent; null for a routine's thread. */
+  agentId: string | null;
+  archived: boolean;
+  /** A chat opened under another one for delegated work (a child chat). */
+  child: boolean;
+}
+
 // --- runs ------------------------------------------------------------------------------------
 
 export interface RunService {
@@ -294,6 +306,13 @@ export interface SessionService {
   routineThread(space: SpaceRef, automationId: string): Promise<ThreadRef>;
   /** The one thread the owner has with this agent in the space, created on first use. */
   agentThread(space: SpaceRef, agentId: string): Promise<ThreadRef>;
+  /** A thread of this space, or null when there is none (deleted, or never made). */
+  thread(space: SpaceRef, threadId: string): Promise<ThreadFacts | null>;
+  /**
+   * The space's main agent now (the one a step holding `MAIN_AGENT_REF` asks), or null when the
+   * space has none. Read on every call: making another agent the main agent shows at once.
+   */
+  mainAgent(space: SpaceRef): Promise<{ id: string } | null>;
   /**
    * Ends the thread's current segment and opens the next one (`/new`, `/clear`, engine
    * compaction, a workspace change). Rejects while the current segment has a run in progress.
@@ -428,6 +447,16 @@ export interface ManagedWorkspaceService {
       author?: { name: string; email: string };
     },
   ): Promise<{ sha: string | null; files: number }>;
+  /**
+   * What the session's agent/* branch changes against the commit its checkout was pinned to, as
+   * one patch with no context lines and moves shown as renames (`git diff -U0 -M`): the plugin's
+   * guard on a fix commit reads it before anything is delivered. Cut at the host's diff cap;
+   * `truncated` then says the patch is incomplete. The workspace must be managed by `pluginId`.
+   */
+  fixPatch(
+    space: SpaceRef,
+    q: { pluginId: string; sessionId: string },
+  ): Promise<{ patch: string; truncated: boolean }>;
   /**
    * Removes the pinned edit checkout of the session, its pin ref and its local agent/* branch:
    * after `publishFix`, or to throw a fix away. Idempotent. The workspace must be managed by

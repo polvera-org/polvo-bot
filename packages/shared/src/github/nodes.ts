@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { isoDate } from "../common.js";
 import { githubFullName, gitSha } from "./names.js";
-import { GITHUB_DEFAULT_CAPS, GITHUB_MAX_CAPS, githubCheckCommand, githubHarness } from "./params.js";
+import { GITHUB_DEFAULT_CAPS, GITHUB_MAX_CAPS, githubCheckCommand, githubHarness, githubOnlyLabel } from "./params.js";
 import { answerersField } from "./answerers.js";
 
 // --- automation nodes ----------------------------------------------------------------------------
@@ -83,6 +83,12 @@ export const githubPullRequestTriggerConfig = z.strictObject({
   baseBranch: z.string().min(1).max(200).optional().meta({
     title: "Into branch",
     description: "Only PRs that target this branch. Leave empty for any.",
+    advanced: true,
+  }),
+  /** Only PRs that carry this label, in any letter case (#235). `""`: every PR. */
+  onlyLabel: githubOnlyLabel.default("").meta({
+    title: "Only with label",
+    description: "Only pull requests that carry this label. Leave empty for every pull request.",
     advanced: true,
   }),
   includeDrafts: z.boolean().default(false).meta({ title: "Include drafts", advanced: true }),

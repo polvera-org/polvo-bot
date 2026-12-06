@@ -11,31 +11,28 @@ import { safeHref } from "../../lib/links";
 import { plural } from "./words";
 
 /**
- * The chat's working state in one quiet line under the message box, and the only place it is
- * said: the branch (which is also where the folder is changed), where it goes, how far it is from
- * there, the files nobody kept yet, and its open pull request. It states, it never asks.
+ * What the last message left in the chat's folders, said after the setup on the line under the
+ * message box: the files nobody kept yet and the pull request. It opens the Changes sheet, which
+ * also says the branch, how far ahead it is and what is not pushed (`branchFactsOf`). It states,
+ * it never asks.
  */
 
-/** One piece of the line's middle. `waiting` is drawn stronger: it is the owner's to settle. */
+/** One piece of the line's changes part. `waiting` is drawn stronger: it is the owner's to settle. */
 export interface StatusPart {
-  key: "git" | "uncommitted" | "unpushed" | "pr";
+  key: "uncommitted" | "pr" | "merged";
   text: string;
   /** What a screen reader hears, when the text is too terse ("+12 −4"). */
   spoken?: string;
-  /** The text's two counts apart from its words, so each can be drawn in its own colour. */
-  diff?: { words: string; additions: number; deletions: number };
+  /**
+   * The text's two counts apart from its words, so each can be drawn in its own colour. `short`
+   * is the words on a phone ("3 files").
+   */
+  diff?: { words: string; short: string; additions: number; deletions: number };
   tone: "plain" | "waiting";
 }
 
-/** The line, left to right. */
+/** The changes half of the line. */
 export interface StatusLineState {
-  /**
-   * The branch, or the words that stand in for one ("shop-site · no branch yet", "Merged into
-   * Chapter 4"). `branch: false` for those words, and for a chat without a folder (`text` empty).
-   */
-  head: { text: string; spoken: string; branch: boolean };
-  /** Where the branch goes ("dev"), when known. */
-  target: string | null;
   parts: StatusPart[];
   /** This conversation's open pull request: a link to it when its address is a safe one. */
   pr: { text: string; href: string | undefined } | null;
@@ -46,7 +43,10 @@ export interface StatusLineInput {
   session: Pick<SessionDto, "id" | "workspaceId" | "branch" | "changes" | "prUrl" | "folders"> | null;
   /** The folder's name, as the owner called it. Null: the chat has no folder. */
   workspaceName: string | null;
-  /** The folder's base branch, when known. */
+  /**
+   * Where the conversation's folder goes, when known: the chat's picked target, else the folder's
+   * default branch. `freshness.baseBranch`, once measured, is the server's word on it.
+   */
   baseBranch: string | null;
   /**
    * What the working folder held at the end of the newest finished turn of this conversation
@@ -163,46 +163,39 @@ function waitingPart(a: StatusLineInput, own: ProposalDto | null): StatusPart | 
   };
 }
 
-/**
- * The line, or null when there is nothing to say: a chat with no folder and no pull request of
- * its helpers waiting.
- */
-export function statusLineOf(a: StatusLineInput): StatusLineState | null {
-  const words = (text: string, parts: StatusPart[] = []): StatusLineState => ({
-    head: { text, spoken: text, branch: false },
-    target: null,
-    parts,
-    pr: null,
-  });
-  if (!a.workspaceName) {
-    // No folder of its own, but its helpers proposed pull requests: those still wait here.
-    const waiting = waitingPart(a, null);
-    return waiting ? words("", [waiting]) : null;
-  }
-  if (a.mergedInto) return words(`Merged into ${a.mergedInto.title}`);
+/** The chat's own proposal and Work row for the conversation's branch. */
+function branchOf(a: StatusLineInput) {
   const s = a.session;
-  // Before the first message there is no copy of the folder yet, so no branch either.
-  if (!s || !s.workspaceId || !s.branch) {
-    const waiting = waitingPart(a, null);
-    return words(`${a.workspaceName} · no branch yet`, waiting ? [waiting] : []);
-  }
-
+  if (!s || !s.workspaceId || !s.branch) return null;
   const proposal = proposalOf(a);
   const work = a.work.find((w) => w.sessionId === s.id && w.workspaceId === s.workspaceId) ?? null;
-  const branch = proposal?.remoteBranch ?? work?.remoteBranch ?? s.branch;
-  const target = work?.pr?.base || proposal?.baseBranch || a.baseBranch;
+  return { s, proposal, work };
+}
+
+/**
+ * The changes half of the line: nothing for a clean folder, the uncommitted files (the only part
+ * printed in ink) and where a pull request stands. A chat with no folder can still have its
+ * helpers' pull requests waiting.
+ */
+export function statusLineOf(a: StatusLineInput): StatusLineState {
+  if (!a.workspaceName) {
+    const waiting = waitingPart(a, null);
+    return { parts: waiting ? [waiting] : [], pr: null };
+  }
+  if (a.mergedInto)
+    return { parts: [{ key: "merged", text: `Merged into ${a.mergedInto.title}`, tone: "plain" }], pr: null };
+  const b = branchOf(a);
+  if (!b) {
+    const waiting = waitingPart(a, null);
+    return { parts: waiting ? [waiting] : [], pr: null };
+  }
+  const { s, proposal, work } = b;
   const parts: StatusPart[] = [];
-
-  // Counted against the folder's base branch, which is named: it is the target unless an open
-  // pull request goes somewhere else.
-  const f = a.freshness;
-  const git = f ? gitSummary(f.behind ?? 0, f.ahead ?? 0, f.baseBranch) : null;
-  if (git) parts.push({ key: "git", text: git, tone: "plain" });
-
   if (s.changes === "uncommitted") {
     const r = a.report;
     if (r && r.files.length > 0) {
       const files = plural(r.files.length, "uncommitted file");
+      const short = plural(r.files.length, "file");
       const lines = r.additions + r.deletions > 0;
       parts.push({
         key: "uncommitted",
@@ -211,7 +204,7 @@ export function statusLineOf(a: StatusLineInput): StatusLineState | null {
           ? `${files}: ${plural(r.additions, "line")} added, ${r.deletions} removed`
           : files,
         ...(lines
-          ? { diff: { words: files, additions: r.additions, deletions: r.deletions } }
+          ? { diff: { words: files, short, additions: r.additions, deletions: r.deletions } }
           : {}),
         tone: "waiting",
       });
@@ -226,29 +219,47 @@ export function statusLineOf(a: StatusLineInput): StatusLineState | null {
         tone: "waiting",
       });
   }
-
-  // Only once the branch is on GitHub: before that, "ahead" already counts the same commits.
-  if (work && work.remoteBranch !== null && work.unpushed > 0)
-    parts.push({
-      key: "unpushed",
-      text: `${plural(work.unpushed, "commit")} not pushed yet`,
-      tone: "plain",
-    });
-  else if (proposal?.state === "open" && proposal.unpushed)
-    parts.push({ key: "unpushed", text: "New commits not sent yet", tone: "plain" });
-
   const waiting = waitingPart(a, proposal);
   if (waiting) parts.push(waiting);
-  return {
-    head: { text: branch, spoken: `Branch ${branch}`, branch: true },
-    target: target ?? null,
-    parts,
-    pr: openPr(a, proposal, work),
-  };
+  return { parts, pr: openPr(a, proposal, work) };
 }
 
-/** The branch, where it goes and its state in words, for the name of the button that opens the changes. */
+/** The changes half in words, for the name of the button that opens the Changes sheet. */
 export function statusLineWords(line: StatusLineState): string {
-  const head = line.target ? `${line.head.spoken}, going into ${line.target}` : line.head.spoken;
-  return [head, ...line.parts.map((p) => p.spoken ?? p.text)].filter(Boolean).join(". ");
+  return line.parts.map((p) => p.spoken ?? p.text).join(". ");
+}
+
+/** What the Changes sheet says about the branch, now that the line names no branch. */
+export interface BranchFacts {
+  /** The branch as GitHub will know it once pushed, else the local one. */
+  branch: string;
+  /** Where it goes, when known. */
+  target: string | null;
+  /** "2 commits behind, 1 commit ahead of dev", "1 commit not pushed yet". */
+  lines: string[];
+}
+
+/**
+ * The branch, where it goes, how far it is from its base and what is not pushed yet. Null before
+ * the first message, for a chat with no folder and for a merged child.
+ */
+export function branchFactsOf(a: StatusLineInput): BranchFacts | null {
+  if (!a.workspaceName || a.mergedInto) return null;
+  const b = branchOf(a);
+  if (!b) return null;
+  const { s, proposal, work } = b;
+  const lines: string[] = [];
+  const f = a.freshness;
+  const git = f ? gitSummary(f.behind ?? 0, f.ahead ?? 0, f.baseBranch) : null;
+  if (git) lines.push(git);
+  // Only once the branch is on GitHub: before that, "ahead" already counts the same commits.
+  if (work && work.remoteBranch !== null && work.unpushed > 0)
+    lines.push(`${plural(work.unpushed, "commit")} not pushed yet`);
+  else if (proposal?.state === "open" && proposal.unpushed) lines.push("New commits not sent yet");
+  return {
+    branch: proposal?.remoteBranch ?? work?.remoteBranch ?? s.branch!,
+    // The chat's own target (the server's effective base, I7) before the folder's default.
+    target: work?.pr?.base || proposal?.baseBranch || f?.baseBranch || a.baseBranch || null,
+    lines,
+  };
 }

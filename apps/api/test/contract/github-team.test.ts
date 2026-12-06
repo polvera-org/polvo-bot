@@ -1,8 +1,8 @@
 // The GitHub plugin's agents and the main agent's team, live: the real plugin against the fake
 // GitHub, driven by the web app's own clients. Switching a repository on installs Vero
 // (`core/wren`) and Ayan (`core/bram`) from the core catalog when the space lacks them, and each
-// one that install created gets a line from the main agent (`market.bundleDeps`,
-// `drawLeadLines`). One that was in the space already is reused and its lines are the owner's.
+// one that install created gets a line from the main agent (`getMainAgent`, through
+// `market.bundleDeps` and `drawLeadLines`). One that was in the space already is reused and its lines are the owner's.
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import { agentSchema, automationSchema, delegationEdgeSchema, githubRepoSchema, marketInstallResult, GITHUB_NODE_TYPES } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, GithubConnectInput, GithubRepoPatch, PluginPatchInput } from "@polvo/shared";
@@ -28,6 +28,7 @@ interface AgentsClient {
   createAgent(body: AgentCreateInput): Promise<unknown>;
   updateAgent(id: string, body: AgentPatch): Promise<unknown>;
   deleteAgent(id: string): Promise<void>;
+  makeMainAgent(id: string): Promise<unknown>;
 }
 interface TeamClient {
   listEdges(): Promise<unknown[]>;
@@ -168,5 +169,25 @@ describe.skipIf(!reachable)("github's agents in a space with no main agent", () 
     await w.add("core/lead");
     await w.switchOn(SITE);
     expect(await w.lines()).toEqual([]);
+  });
+});
+
+describe.skipIf(!reachable)("github's agents under a hand-made main agent", () => {
+  let w: Awaited<ReturnType<typeof start>>;
+  beforeAll(async () => {
+    w = await start();
+  });
+  afterAll(async () => {
+    await w?.stop();
+  });
+
+  it("joins them under it, with no agent from the core lead in the space", async () => {
+    const chief = agentSchema.parse(await w.agents.createAgent({ name: "Chief", job: "Runs the team", harness: "claude" }));
+    await w.agents.makeMainAgent(chief.id);
+    await w.switchOn(APP);
+    const agents = await w.listAgents();
+    expect(agents.map((a) => a.name).sort()).toEqual(["Ayan", "Chief", "Vero"]);
+    expect(agents.some((a) => a.name === "Ori")).toBe(false);
+    expect(await w.lines()).toEqual(["Chief>Ayan", "Chief>Vero"]);
   });
 });

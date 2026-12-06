@@ -21,7 +21,7 @@ import { execCapture, failedHandle, runHarnessProcess, withRunContext } from "@p
 
 import { ClaudeError } from "./errors.js";
 
-import { buildClaudeArgs, computerRun } from "./args.js";
+import { buildClaudeArgs, CLAUDE_HARNESS_ID, computerRun, hasSkillsPlugin } from "./args.js";
 import {
   API_KEY_ENV,
   authEnv,
@@ -34,15 +34,27 @@ import {
   type AuthLender,
   type ClaudeAuth,
 } from "./auth.js";
-import { removeRunFiles, writeRunFiles } from "./files.js";
+import { removeRunFiles, skillDirName, SKILLS_PLUGIN_NAME, writeRunFiles } from "./files.js";
 import { claudeSettings, sandboxCacheDirs, sandboxCacheEnv, type DevSandbox } from "./settings.js";
 import { CLAUDE_MODELS } from "./models.js";
 import { closeOpenTools, createStreamState, mapClaudeMessage } from "./stream.js";
 
-export const CLAUDE_HARNESS_ID = "claude";
+export { CLAUDE_HARNESS_ID };
 
-/** Ten minutes: the CLI honours MCP_TOOL_TIMEOUT (verified on 2.1.322), set a minute above it. */
-export const CLAUDE_TOOL_CALL_HOLD_MS = 600_000;
+/**
+ * How long the CLI waits on an MCP call that sends no response and no progress notification
+ * (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, 5 minutes by default for an HTTP server). The proxy sends
+ * no progress, so a held call is silent: this, not MCP_TOOL_TIMEOUT, is the real limit. Set
+ * explicitly so a change of default cannot cut a held call short.
+ */
+export const CLAUDE_MCP_IDLE_TIMEOUT_MS = 300_000;
+
+/**
+ * Four minutes: a minute under the CLI's idle limit, so a held call (a long `delegate`) always
+ * comes back with its pending handle. Past the limit the CLI aborted the call with no handle
+ * (issue 244). A held approval lives as long, at most.
+ */
+export const CLAUDE_TOOL_CALL_HOLD_MS = CLAUDE_MCP_IDLE_TIMEOUT_MS - 60_000;
 
 export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   resume: true,
@@ -88,6 +100,7 @@ export function withoutForbidden(env: Record<string, string>): Record<string, st
 /** Adapter variables. `req.env` wins over these; auth wins over both. */
 export const CLAUDE_ADAPTER_ENV: Readonly<Record<string, string>> = {
   MCP_TOOL_TIMEOUT: String(CLAUDE_TOOL_CALL_HOLD_MS + 60_000),
+  CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(CLAUDE_MCP_IDLE_TIMEOUT_MS),
   // With nonessential traffic on, the CLI also reached a telemetry host through the proxy; with
   // this set only api.anthropic.com was seen (2.1.322, through a logging CONNECT proxy).
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -235,6 +248,37 @@ export function runPath(buildPath: string[], runPathValue: string | undefined): 
   return [...new Set(dirs.filter(Boolean))].join(delimiter);
 }
 
+/**
+ * The voice calls the engine carries in front of the owner's typed text (engine `runs/carried.ts`,
+ * `carriedCallsBlock`): its intro, the data block, then "The owner's message:". The block's body
+ * cannot close it early (`dataBlock` defuses every tag in it), so the first closing tag is its own.
+ */
+const CARRIED_CALLS_HEAD =
+  /^Since your last turn the owner spoke with you on [\s\S]*?\n<\/voice-call-[0-9a-f]+>\n\nThe owner's message:\n\n/;
+
+/** A skill's name at the start of the owner's typed text: "/review-pr", then a space or the end. */
+const SKILL_AT_START = /^\/([a-z0-9-]+)(?=\s|$)/;
+
+/**
+ * Owner text that starts with one of the run's skills ("/review-pr look at #12", as the composer
+ * offers them) gets the name the skills plugin lists it under, `/polvo:review-pr`. It is a hint for
+ * the model's `Skill` tool, not a CLI slash command: the CLI runs a command only at the very start
+ * of its input, and the prompt opens with the run's context frame (`withRunContext`), with this
+ * text inside the owner-message frame. The frame stays first, because it is what keeps owner text
+ * apart from context (kernel `harness/context.ts`). The skill is matched at the start of the
+ * owner's typed text, after any carried voice calls. Only a skill the run has, and only when the
+ * plugin is written for it; anything else starting with "/" is left as typed.
+ */
+export function withSkillNamespace(req: Pick<RunRequest, "prompt" | "skills" | "purpose" | "profile">): string {
+  if (!hasSkillsPlugin(req)) return req.prompt;
+  const head = CARRIED_CALLS_HEAD.exec(req.prompt)?.[0] ?? "";
+  const typed = req.prompt.slice(head.length);
+  const m = SKILL_AT_START.exec(typed);
+  const skill = m ? req.skills.find((s) => s.name === m[1]) : undefined;
+  if (!m || !skill) return req.prompt;
+  return `${head}/${SKILLS_PLUGIN_NAME}:${skillDirName(skill.name)}${typed.slice(m[0].length)}`;
+}
+
 /** The line above the attachment list: the Read tool opens them (images included). */
 export const CLAUDE_ATTACHMENTS_LINE =
   "Attached files, relative to the working directory. Open them with the Read tool:";
@@ -245,7 +289,7 @@ export const CLAUDE_ATTACHMENTS_LINE =
  * The instructions stay in the system prompt file, the same bytes every run. `nonce`: for tests.
  */
 export function promptWithAttachments(req: RunRequest, nonce?: string): string {
-  let message = req.prompt;
+  let message = withSkillNamespace(req);
   if (req.attachments.length > 0) {
     const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
     message = `${message}\n\n${CLAUDE_ATTACHMENTS_LINE}\n${list}`;
@@ -318,6 +362,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       withSkills: !summary && !untrusted,
       withMcp: !summary && !untrusted,
       settings: claudeSettings(req, o.sandbox ?? null),
+      ...(o.log ? { log: o.log } : {}),
     });
     let args: string[];
     try {
@@ -333,8 +378,8 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
         extraAllowedTools: o.extraAllowedTools ?? [],
       });
     } catch (err) {
-      // A refused run (S8, an untrusted resume) leaves nothing behind: the skills folder in the
-      // space's state folder has no other cleanup.
+      // A refused run (S8, an untrusted resume) leaves none of its own files behind. The skills
+      // folder in the space's state folder is shared and kept (`placeSkillsPlugin`).
       await removeRunFiles(files);
       throw err;
     }

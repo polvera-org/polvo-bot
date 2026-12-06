@@ -1,7 +1,7 @@
 // The core node types: the kernel's node conformance suite for each, then what each one does.
 import { randomUUID } from "node:crypto";
 
-import { CodedError } from "@polvo/base";
+import { CodedError, MAIN_AGENT_REF } from "@polvo/base";
 import type { NodeType, WaitRef } from "@polvo/kernel";
 import {
   createFakeServices,
@@ -478,6 +478,202 @@ describe("core.prompt_agent", () => {
     });
   });
 
+  describe("with thread: chat, into a chat the owner picked", () => {
+    const GONE = "The chat this step posts in is gone. Pick another chat in the step.";
+    const minute = 60_000;
+    const inPicked = (threadId: string) => ({ ...config, thread: "chat" as const, threadId });
+
+    it("posts its turn in that chat, not the main one, and answers with the run", async () => {
+      const f = createFakeServices();
+      f.runs.respond(() => null);
+      const space = testSpace();
+      const main = await f.sessions.agentThread(space, config.agentId);
+      const picked = f.sessions.addChat(space, { agentId: config.agentId });
+      const ctx = createNodeRunContext(inPicked(picked.threadId), {
+        services: f.services,
+        space,
+      });
+      const first = (await agent.run!(ctx)) as { status: string; wait: WaitRef; sessionId: string };
+      expect(first).toMatchObject({ status: "waiting", wait: { kind: "run" } });
+      expect(first.sessionId).toBe(picked.sessionId);
+      expect(f.runs.started).toHaveLength(1);
+      expect(f.runs.started[0]!.input).toMatchObject({
+        threadId: picked.threadId,
+        idempotencyKey: ctx.idempotencyKey,
+      });
+      expect(f.runs.started[0]!.input.threadId).not.toBe(main.threadId);
+      // The chat's own workspace and branch: a workspace on the step is not passed.
+      expect(f.runs.started[0]!.input).not.toHaveProperty("workspaceId");
+      f.runs.finish(first.wait.ref, { summary: "Round done." });
+      expect(await agent.resume!(ctx, first.wait)).toMatchObject({
+        status: "succeeded",
+        output: { text: "Round done." },
+      });
+    });
+
+    it("waits while the chat is busy and asks again", async () => {
+      const f = createFakeServices();
+      f.runs.respond(() => null);
+      const chat = busyChat(f.runs);
+      const space = testSpace();
+      const picked = f.sessions.addChat(space, { agentId: config.agentId });
+      const ctx = createNodeRunContext(inPicked(picked.threadId), {
+        services: f.services,
+        space,
+      });
+      const first = (await agent.run!(ctx)) as { status: string; wait: WaitRef };
+      expect(first).toMatchObject({ status: "waiting", wait: { kind: "until" } });
+      expect(f.runs.started).toHaveLength(0);
+      chat.free();
+      clock.advance(minute);
+      expect(await agent.resume!(ctx, first.wait)).toMatchObject({
+        status: "waiting",
+        wait: { kind: "run" },
+      });
+      expect(f.runs.started[0]!.input.threadId).toBe(picked.threadId);
+    });
+
+    const gone: [string, (f: ReturnType<typeof createFakeServices>, id: string) => void][] = [
+      ["deleted", (f, id) => void f.sessions.threadFacts.delete(id)],
+      ["archived", (f, id) => void (f.sessions.threadFacts.get(id)!.archived = true)],
+      ["now another agent's", (f, id) => void (f.sessions.threadFacts.get(id)!.agentId = "other")],
+      ["a child chat", (f, id) => void (f.sessions.threadFacts.get(id)!.child = true)],
+    ];
+    it.each(gone)(
+      "a chat that is %s fails the step, starts nothing and never falls back to the main chat",
+      async (_what, change) => {
+        const f = createFakeServices();
+        const space = testSpace();
+        const picked = f.sessions.addChat(space, { agentId: config.agentId });
+        change(f, picked.threadId);
+        const ctx = createNodeRunContext(inPicked(picked.threadId), {
+          services: f.services,
+          space,
+        });
+        expect(await agent.run!(ctx)).toEqual({ status: "failed", error: GONE, reason: "error" });
+        expect(f.runs.started).toHaveLength(0);
+      },
+    );
+
+    it("a routine's thread, or a chat of another space, is not a chat to post in", async () => {
+      const f = createFakeServices();
+      const space = testSpace();
+      const routine = await f.sessions.routineThread(space, randomUUID());
+      const elsewhere = f.sessions.addChat(testSpace(), { agentId: config.agentId });
+      for (const threadId of [routine.threadId, elsewhere.threadId]) {
+        const ctx = createNodeRunContext(inPicked(threadId), { services: f.services, space });
+        expect(await agent.run!(ctx)).toMatchObject({ status: "failed", error: GONE });
+      }
+      expect(f.runs.started).toHaveLength(0);
+    });
+
+    it("a chat archived while the step waited for it fails at the next try", async () => {
+      const f = createFakeServices();
+      busyChat(f.runs);
+      const space = testSpace();
+      const picked = f.sessions.addChat(space, { agentId: config.agentId });
+      const ctx = createNodeRunContext(inPicked(picked.threadId), {
+        services: f.services,
+        space,
+      });
+      const first = (await agent.run!(ctx)) as { wait: WaitRef };
+      f.sessions.threadFacts.get(picked.threadId)!.archived = true;
+      clock.advance(minute);
+      expect(await agent.resume!(ctx, first.wait)).toMatchObject({
+        status: "failed",
+        error: GONE,
+      });
+    });
+
+    it("without a chat it fails, and the save check names the field", async () => {
+      const f = createFakeServices();
+      const ctx = createNodeRunContext({ ...config, thread: "chat" }, { services: f.services });
+      expect(await agent.run!(ctx)).toMatchObject({
+        status: "failed",
+        error: "Pick the chat this step posts in.",
+      });
+      expect(f.runs.started).toHaveLength(0);
+
+      const env = lookupOf({ agents: [config.agentId], workspaces: [] });
+      const check = (c: Record<string, unknown>) => extrasOf(agent).check!(c, env);
+      expect(check({ ...config, thread: "chat" })).toEqual([
+        { field: "threadId", message: "Pick the chat this step posts in." },
+      ]);
+      expect(check({ ...config, thread: "chat", threadId: "" })[0]).toMatchObject({
+        field: "threadId",
+      });
+      expect(check({ ...config, thread: "chat", threadId: randomUUID() })).toEqual([]);
+      // A chat left over from an earlier choice does not matter for the other options.
+      expect(check({ ...config, thread: "agent", threadId: randomUUID() })).toEqual([]);
+    });
+  });
+
+  describe("asking the main agent by reference (MAIN_AGENT_REF)", () => {
+    const asksMain = { ...config, agentId: MAIN_AGENT_REF };
+    const FORMER =
+      "The chat this step posts in belongs to your former main agent. Pick a chat of your main agent's in the step.";
+
+    it("asks the agent Sessions names as the main agent, read on every try", async () => {
+      const f = createFakeServices();
+      const space = testSpace();
+      const first = randomUUID();
+      f.sessions.setMainAgent(space, first);
+      const ctx = createNodeRunContext({ ...asksMain, thread: "agent" as const }, {
+        services: f.services,
+        space,
+      });
+      await agent.run!(ctx);
+      expect(f.runs.started[0]!.input).toMatchObject({
+        agentId: first,
+        threadId: (await f.sessions.agentThread(space, first)).threadId,
+      });
+      expect(f.budget.checks.at(-1)).toMatchObject({ agentId: first });
+
+      const next = randomUUID();
+      f.sessions.setMainAgent(space, next);
+      const again = createNodeRunContext({ ...asksMain, thread: "agent" as const }, {
+        services: f.services,
+        space,
+        idempotencyKey: "another-try",
+      });
+      await agent.run!(again);
+      expect(f.runs.started[1]!.input.agentId).toBe(next);
+    });
+
+    it("with no main agent it fails, says where to make one, checks no budget and starts nothing", async () => {
+      const f = createFakeServices();
+      const ctx = createNodeRunContext(asksMain, { services: f.services });
+      expect(await agent.run!(ctx)).toEqual({
+        status: "failed",
+        error:
+          "This space has no main agent, so nothing was asked. Open an agent in Agents and choose Make main agent.",
+        reason: "error",
+      });
+      expect(f.budget.checks).toEqual([]);
+      expect(f.runs.started).toHaveLength(0);
+    });
+
+    it("a picked chat of the former main agent fails saying so, and never falls back", async () => {
+      const f = createFakeServices();
+      const space = testSpace();
+      const former = randomUUID();
+      const picked = f.sessions.addChat(space, { agentId: former });
+      f.sessions.setMainAgent(space, randomUUID());
+      const ctx = createNodeRunContext(
+        { ...asksMain, thread: "chat" as const, threadId: picked.threadId },
+        { services: f.services, space },
+      );
+      expect(await agent.run!(ctx)).toEqual({ status: "failed", error: FORMER, reason: "error" });
+      // Archived, it is gone, whoever it belonged to.
+      f.sessions.threadFacts.get(picked.threadId)!.archived = true;
+      expect(await agent.run!(ctx)).toMatchObject({
+        status: "failed",
+        error: "The chat this step posts in is gone. Pick another chat in the step.",
+      });
+      expect(f.runs.started).toHaveLength(0);
+    });
+  });
+
   it.each([
     [
       { state: "failed", endReason: "error", summary: "No repo access." },
@@ -522,6 +718,8 @@ describe("core.prompt_agent", () => {
       field: "workspaceId",
     });
     expect(check({ ...config, agentId: "{{trigger.agent}}" }, env)).toEqual([]);
+    // The main agent is read when the step runs: the reference is never "no longer exists".
+    expect(check({ ...config, agentId: MAIN_AGENT_REF }, env)).toEqual([]);
   });
 });
 

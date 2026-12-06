@@ -1,7 +1,7 @@
 // `github.pull_request` (contract §2.1): polls a repo's open PRs through the kernel poller
 // (`ctx.jobs`, G4), with the stored ETag, and fires once per head commit per automation
 // (`<repo>#<n>@<sha>`, `overlap: "allow"`, G9). Polvo's own heads are skipped by the fix-branch
-// name, or by the bot's user id AND this install's mark on the `Polvo-Run:` trailer (`mark.ts`),
+// name, or by the bot's user id AND this install's mark on the `Auto-Run:` trailer (`mark.ts`),
 // except a fix commit that landed on the PR's own branch: it fires once, for its verifying review.
 // Every tick (after a sleep too) at most `catchUp` PRs fire, newest head first; the rest fire on
 // later ticks. With `answered` in its events (github-autofix design §2.4), a PR with open questions
@@ -17,7 +17,9 @@
 // up to date) or conflicts with it fires `base_sync` instead of the review, once per head and base;
 // once that sync has ended without moving the head, the head gets its review. A head whose review
 // was skipped for a reason that passes by itself (`REVIEW_RETRIES`) fires again once it has passed,
-// under a key of its own (`retryKey`): once per skip and day. Polling only.
+// under a key of its own (`retryKey`): once per skip and day. With `onlyLabel` (#235), a PR without
+// that label fires nothing and its CI and threads are not read; labelled later, its current head
+// fires on the next poll (the list's ETag changes with a label). Polling only.
 import {
   getGhIdentity,
   getGhRepo,
@@ -131,6 +133,20 @@ async function own(s: Scope, pr: GhPr, bot: number | null): Promise<boolean> {
 }
 
 /**
+ * The automation acts on this PR (#235): no `onlyLabel`, or the PR carries it in any letter case
+ * (GitHub's label names are case-insensitive). Filters the trigger only: a review a person asks
+ * for is not held back by it.
+ */
+function labelled(pr: GhPr, config: GithubPullRequestTriggerConfig): boolean {
+  const want = config.onlyLabel.toLowerCase();
+  return !want || pr.labels.some((l) => l.toLowerCase() === want);
+}
+
+/** Into the trigger's base branch, when it names one, and labelled as it asks. */
+const inScope = (pr: GhPr, config: GithubPullRequestTriggerConfig): boolean =>
+  (!config.baseBranch || pr.baseRef === config.baseBranch) && labelled(pr, config);
+
+/**
  * Whether a head fires the review. A pull request from a fork only where the trigger reviews forks
  * (`forks: review`, #116): by default (`skip`, also an automation saved before the setting) anyone
  * outside the repository could open one, so it fires nothing, quietly, not even a retry.
@@ -138,7 +154,7 @@ async function own(s: Scope, pr: GhPr, bot: number | null): Promise<boolean> {
 function wanted(pr: GhPr, config: GithubPullRequestTriggerConfig, now: Date): boolean {
   if (!(config.events as readonly string[]).includes(pr.event)) return false;
   if (pr.fromFork && config.forks !== "review") return false;
-  if (config.baseBranch && pr.baseRef !== config.baseBranch) return false;
+  if (!inScope(pr, config)) return false;
   if (pr.draft && !config.includeDrafts) return false;
   return now.getTime() - pr.firstSeenHeadAt.getTime() >= config.debounceMinutes * 60_000;
 }
@@ -363,7 +379,7 @@ async function watchCi(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerCo
   for (const pr of due) {
     if (read >= config.catchUp) break;
     if (pr.fromFork || GITHUB_FIX_BRANCH_RE.test(pr.headRef)) continue;
-    if (config.baseBranch && pr.baseRef !== config.baseBranch) continue;
+    if (!inScope(pr, config)) continue;
     if (pr.draft && !config.includeDrafts) continue;
     read++;
     try {
@@ -521,7 +537,7 @@ async function answers(
   const { config } = tctx;
   const skip = (armed.answered ??= new Set());
   for (const pr of open) {
-    if (pr.fromFork || (config.baseBranch && pr.baseRef !== config.baseBranch)) continue;
+    if (pr.fromFork || !inScope(pr, config)) continue;
     if (pr.openQuestions > 0)
       await readAnswers(s, pr, config.answerers).catch((err: unknown) =>
         readFailed(s, err, { source: "review threads", repo: pr.fullName, pr: pr.number }),

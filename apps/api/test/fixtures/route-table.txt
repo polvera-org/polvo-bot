@@ -20,6 +20,7 @@ GET /api/agents private space -
 GET /api/agents/:id private space -
 GET /api/agents/:id/memory private space -
 GET /api/agents/:id/profile private space -
+GET /api/agents/:id/skills private space -
 GET /api/agents/:id/threads private space -
 GET /api/approvals private space -
 GET /api/approvals/:id private space -
@@ -91,8 +92,10 @@ GET /api/threads/:id/children private space -
 GET /api/threads/:id/messages private space -
 GET /api/threads/:id/proposals private space -
 GET /api/threads/:id/work private space -
+GET /api/threads/:id/workspace private space -
 GET /api/work-loop/goals private space -
 GET /api/workspaces private space -
+GET /api/workspaces/:id/branches private space -
 GET /health public no-space -
 PATCH /api/agents/:id private space -
 PATCH /api/automations/:id private space -
@@ -113,6 +116,7 @@ POST /api/agent-editor/draft private space -
 POST /api/agent-editor/revise private space -
 POST /api/agents private space -
 POST /api/agents/:id/chat private space -
+POST /api/agents/:id/main private space -
 POST /api/agents/:id/pause private space -
 POST /api/agents/:id/threads private space -
 POST /api/approvals/:id/decision private space -

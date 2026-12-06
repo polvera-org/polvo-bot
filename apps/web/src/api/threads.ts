@@ -10,11 +10,18 @@ import {
   type ThreadResetInput,
   type ThreadSettingsInput,
   type ThreadTranscript,
+  type ThreadWorkspaceDto,
   type UnsavedWorkDetails,
   type WorkDecision,
   unsavedWorkDetails,
 } from "@polvo/shared";
-import { useInfiniteQuery, useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 
 import { useActiveSpaceId } from "../state/activeSpace";
@@ -59,6 +66,9 @@ export const removeQueuedMessage = (id: string, messageId: string) =>
 /** What the conversation thinks with and where it works. See `ThreadSettingsInput`. */
 export const updateThreadSettings = (id: string, body: ThreadSettingsInput) =>
   request<Thread>(t(id), { method: "PATCH", body });
+/** What the composer's strip shows: the program and model, and each folder with its branch. */
+export const getThreadWorkspace = (id: string) =>
+  request<ThreadWorkspaceDto>(`${t(id)}/workspace`);
 /**
  * Deletes a chat for good, with its messages, runs and files. 409 with `reason` when it may not
  * go (`default_chat`, `protected`, `child_chat`, `lead_chat`) or is working (`busy`). A deleted
@@ -177,6 +187,22 @@ export function useAgentThreads(agentId: string, archived: boolean) {
   });
 }
 
+/** At most this many chats in a step's chat picker. */
+export const AGENT_CHAT_CHOICES = 100;
+
+/**
+ * The agent's newest open, ordinary chats for a step's chat picker, newest first. Off without one.
+ * One page only: a chat missing from it is not gone (read it with `useThread`), and the main chat
+ * may be older than the page (`useThreads` carries every agent's main chat).
+ */
+export const useAgentChatChoices = (agentId: string) =>
+  useSpaceQuery(
+    ["threads", "agent", agentId, "choices"],
+    () =>
+      listAgentThreads(agentId, { archived: false, children: false, limit: AGENT_CHAT_CHOICES }),
+    agentId !== "",
+  );
+
 export function useCreateThread() {
   const invalidate = useInvalidateSpace();
   return useMutation({
@@ -290,6 +316,19 @@ export function useRemoveQueuedMessage(id: string) {
   return useMutation({
     mutationFn: (messageId: string) => removeQueuedMessage(id, messageId),
     onSettled: () => invalidate("threads"),
+  });
+}
+
+/**
+ * The chat's setup for the composer's strip. Under the thread's key, so every change to the
+ * thread (a pick applied, a run that made a branch) reads it again.
+ */
+export function useThreadWorkspace(id: string) {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(spaceId, "threads", id, "workspace"),
+    queryFn: () => getThreadWorkspace(id),
+    enabled: spaceId !== null && id !== "",
   });
 }
 

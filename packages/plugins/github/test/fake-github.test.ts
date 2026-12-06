@@ -66,7 +66,7 @@ describe.skipIf(!hasGit)("fake GitHub over git", () => {
     expect((await git(c, "fetch", "-q", "origin", "refs/pull/1/head")).status).toBe(0);
     expect((await git(c, "checkout", "-q", "-b", "agent/fix-1-abcdefabcdef", "FETCH_HEAD")).status).toBe(0);
     writeFileSync(join(c, "src", "a.ts"), "export const a = 2;\n");
-    expect((await git(c, "commit", "-qam", "polvo: fix findings in #1\n\nPolvo-Run: 11111111-1111-4111-8111-111111111111")).status).toBe(0);
+    expect((await git(c, "commit", "-qam", "[auto-fix] findings in #1\n\nAuto-Run: 11111111-1111-4111-8111-111111111111")).status).toBe(0);
 
     const authed = (token: string) => url.replace("http://", `http://x-access-token:${token}@`);
     expect((await git(c, "push", "-q", url, "HEAD:refs/heads/agent/fix-1-abcdefabcdef")).status).not.toBe(0); // anonymous
@@ -77,13 +77,13 @@ describe.skipIf(!hasGit)("fake GitHub over git", () => {
     const res = await fetch(`${gh.url}/repos/acme/app/pulls`, {
       method: "POST",
       headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify({ title: "polvo: fix findings in #1", head: "agent/fix-1-abcdefabcdef", base: "feature-1", body: "b", draft: true }),
+      body: JSON.stringify({ title: "[auto-fix] findings in #1", head: "agent/fix-1-abcdefabcdef", base: "feature-1", body: "b", draft: true }),
     });
     expect(res.status).toBe(201);
     const opened = (await res.json()) as { number: number; draft: boolean; head: { sha: string; ref: string } };
     expect(opened).toMatchObject({ number: 2, draft: true, head: { ref: "agent/fix-1-abcdefabcdef" } });
     const commit = gh.state.repos["acme/app"]!.commits.find((x) => x.sha === opened.head.sha)!;
-    expect(commit).toMatchObject({ authorId: 4242, message: expect.stringContaining("Polvo-Run: ") });
+    expect(commit).toMatchObject({ authorId: 4242, message: expect.stringContaining("Auto-Run: ") });
     // A second PR from the same branch: GitHub's 422, and the list by head finds the first.
     const again = await fetch(`${gh.url}/repos/acme/app/pulls`, {
       method: "POST",
