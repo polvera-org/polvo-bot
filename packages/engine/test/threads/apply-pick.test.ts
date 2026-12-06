@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import {
@@ -449,7 +449,10 @@ describe.skipIf(!reachable)("the composer's pick", () => {
     git(src, "add", "-A");
     git(src, "commit", "-q", "-m", "later");
     git(src, "checkout", "-q", "main");
-    const view = await t.engine.threads.workspace(t.space, ref.threadId);
+    // A minute on: the pick fetched to check "dev", and a folder is fetched at most once a minute.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 61_000);
+    const view = await t.engine.threads.workspace(t.space, ref.threadId).finally(() => vi.useRealTimers());
     expect(view).toMatchObject({ harness: claude.id, model: null });
     expect(view.folders.map((f) => [f.workspace.id, f.primary, f.baseBranch])).toEqual([
       [api.id, true, "main"],
