@@ -106,6 +106,38 @@ const WHY_IT_ENDED: Partial<Record<EndReason, string>> = {
   restart: "the app restarted",
 };
 
+/** Why the caller's run ended, as the end of the sentence `helperStopped` writes. */
+const WHY_CALLER_ENDED: Record<EndReason, string> = {
+  user: "the owner stopped it",
+  timeout: "it took too long",
+  idle: "nothing happened for too long",
+  cap: "it reached a limit",
+  turns: "it reached its turn limit",
+  budget: "it ran out of budget",
+  restart: "the app restarted",
+  shutdown: "the app was shutting down",
+  parent: "the run that started it was stopped",
+  error: "it failed",
+};
+
+/**
+ * The notice in the caller's chat when its run ends while its helper still works (issue 244):
+ * who was stopped and why the caller's run ended. A run that ended on its own (no reason) is the
+ * caller finishing its turn without waiting, the case where it had no handle to wait on.
+ */
+export function helperStopped(
+  helper: string,
+  caller: string,
+  end: { state: RunState; endReason: EndReason | null },
+): string {
+  const why = end.endReason
+    ? WHY_CALLER_ENDED[end.endReason]
+    : end.state === "succeeded"
+      ? `${caller} finished its turn without waiting for ${helper}'s report`
+      : (HOW_IT_ENDED[end.state as keyof typeof HOW_IT_ENDED] ?? "it did not finish");
+  return `${helper} was stopped because ${caller}'s run ended: ${why}.`;
+}
+
 export interface DelegateReport {
   status: "done";
   /** The helper's name. */

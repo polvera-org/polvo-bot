@@ -37,6 +37,12 @@
 
 ### Fixes
 
+- **A long hand-off on Claude Code no longer loses its helper.** A `delegate` call is now answered
+  with a handle to wait on after 4 minutes instead of 10: Claude Code gave up on a call that was
+  silent for 5 minutes, so the lead got no handle, ended its turn, and the helper was stopped half
+  done. A card asking the owner to allow one of Claude Code's own tools (a shell command, a file
+  edit) now lasts at most 4 minutes too. When a helper is stopped because its lead's run ended,
+  the chat says why.
 - **An agent's push to `dev` is refused.** The push guard on an agent's computer now refuses a
   push to `dev`, `develop` and `development` as well as the default branch, the base branch,
   `main` and `master`, also a plain `git push` from a branch that tracks `origin/dev`.
