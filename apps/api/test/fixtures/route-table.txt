@@ -113,6 +113,7 @@ POST /api/agent-editor/draft private space -
 POST /api/agent-editor/revise private space -
 POST /api/agents private space -
 POST /api/agents/:id/chat private space -
+POST /api/agents/:id/main private space -
 POST /api/agents/:id/pause private space -
 POST /api/agents/:id/threads private space -
 POST /api/approvals/:id/decision private space -

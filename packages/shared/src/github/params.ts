@@ -39,3 +39,13 @@ export const githubCheckCommand = z
   .min(1)
   .max(200)
   .regex(/^[^\n\r\0]+$/);
+
+/**
+ * The trigger's label filter (#235): only pull requests carrying this label, compared without
+ * regard to case. `""`: every pull request. Not checked against GitHub (it may be created later).
+ */
+export const githubOnlyLabel = z
+  .string()
+  .trim()
+  .max(50)
+  .regex(/^[^\n\r\0]*$/);

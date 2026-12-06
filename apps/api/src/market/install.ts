@@ -118,12 +118,12 @@ export async function removeRecord(c: MarketCtx, space: SpaceRef, kind: "agent" 
 }
 
 /**
- * A line from the main agent (the core catalog's `leadKey`, if the space still has it) to each of
- * `agentIds`, under the same rule and lock as `market.team()` and `POST /team/edges`: a line that
- * would make a loop or too long a chain is left out, never forced in.
+ * A line from the space's main agent (`getMainAgent`) to each of `agentIds`, under the same rule
+ * and lock as `market.team()` and `POST /team/edges`: a line that would make a loop or too long a
+ * chain is left out, never forced in. No main agent, no lines.
  */
-export async function drawLeadLines(tx: AgentOps, leadKey: string, agentIds: string[]): Promise<void> {
-  const lead = await tx.findAgentBySource(MARKET_PLUGIN, leadKey);
+export async function drawLeadLines(tx: AgentOps, agentIds: string[]): Promise<void> {
+  const lead = await tx.getMainAgent();
   if (!lead) return;
   await tx.lockDelegationLines();
   const current = await liveEdges(tx);

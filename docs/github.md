@@ -160,6 +160,27 @@ When Auto review is on, two more things appear:
 
 A repository can also be **paused** on its own with its **Pause** button.
 
+### Only pull requests with a label
+
+Under the repository's **Advanced**, while Auto review is on, **Only pull requests labelled**
+takes one label, for example `auto-review`. Polvo then acts only on the pull requests that carry
+it: reviews, fixes, the CI watch and answers to its questions. The others get nothing, not even a
+read of their CI. Letter case does not matter, and the label does not have to exist on GitHub yet.
+Leave the field empty to review every pull request, as before. While a label is set, the row says
+so with Advanced closed.
+
+- **Labelling a pull request later** starts its review: the next poll reviews the commit it is on.
+- **Taking the label off** stops new work from the next poll: a new commit is not reviewed, and
+  a run that already started finishes. Putting the label back on a commit that was already
+  reviewed starts nothing; the next commit is reviewed as usual.
+- **A review you ask for yourself** ignores the label: **Try again** on the Review page, or an
+  agent's `github_review_pr` tool.
+
+The label is a setting of the managed automation's trigger (`onlyLabel`; see
+[It is all automations](#it-is-all-automations)). An automation installed before this setting
+existed takes it the first time you save something on the repository's row; until then it
+reviews every pull request.
+
 ### Choosing the program
 
 **Runs on** lists the programs switched on in this space that can work on code Polvo does not

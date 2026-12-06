@@ -407,6 +407,31 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     expect((await questions())[0]).toMatchObject({ state: "asked", answer: null });
   });
 
+  it("onlyLabel: an answer on a PR without the label is not read and fires nothing; labelled, it fires once (#235)", async () => {
+    await setup();
+    await review(v2([ask()]));
+    const t = trigger({ answerers: [], onlyLabel: "auto-review" });
+    const a = await threadOf(0);
+    w.gh.reply(a.id, OWNER_SAYS, "Postgres.");
+    w.gh.resolve(a.id, OWNER_SAYS);
+    const reads = graphqlReads();
+    for (let i = 0; i < 3; i++) {
+      await t.poll();
+      later(4 * 60_000);
+    }
+    expect(t.answered()).toEqual([]);
+    expect(graphqlReads()).toBe(reads);
+    expect((await questions())[0]).toMatchObject({ state: "asked" });
+    // The bot's own question label is not the one asked for; the owner's is.
+    expect(labels()).toEqual([QUESTION_LABEL]);
+    w.gh.state.repos[REPO]!.labels[1] = [QUESTION_LABEL, "Auto-Review"];
+    await t.poll();
+    later(4 * 60_000);
+    await t.poll();
+    expect(t.answered()).toHaveLength(1);
+    expect((await questions())[0]).toMatchObject({ state: "answered", answeredBy: OWNER.id });
+  });
+
   it("two threads resolved inside the debounce make one run", async () => {
     await setup();
     await review(v2([ask(), wholePr()]));

@@ -230,7 +230,7 @@ describe.skipIf(!available)("github.review", () => {
     await setup();
     const t0 = w.clock.now;
     // The poll saw #1 open, then a later poll's list no longer had it: closed.
-    const seen = { fullName: REPO, number: 1, headSha: sha("a"), headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "Add login", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev" };
+    const seen = { fullName: REPO, number: 1, headSha: sha("a"), headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "Add login", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev", labels: [] };
     await recordGhPoll(w.space, REPO, [seen], t0);
     const closedAt = new Date(t0.getTime() + 60_000);
     await recordGhPoll(w.space, REPO, [], closedAt);

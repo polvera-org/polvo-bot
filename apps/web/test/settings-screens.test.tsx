@@ -141,6 +141,8 @@ describe("settings: the mock speaks the settings contract", () => {
       mergeMaxFiles: 25,
       mergeMaxConflictFiles: 5,
       maxChildren: 5,
+      // None stored in the demo: the oldest agent with Can lead and direct chat.
+      mainAgentId: AGENT.polLesson,
     });
     const ok = await api(server, "/space/settings", {
       method: "PATCH",

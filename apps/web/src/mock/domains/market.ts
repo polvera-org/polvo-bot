@@ -38,6 +38,7 @@ import {
   type SessionRow,
   type SkillRow,
 } from "../types";
+import { mainAgentIdOf } from "./settings";
 import { inSpace, slugify } from "./util";
 
 /* ---- tables only this domain knows ---- */
@@ -331,9 +332,23 @@ export function installEntry(ctx: MockContext, entryId: string): MarketInstallRe
 }
 
 /**
+ * The ids of the main agent's catalog skills (the lead entry's), each added to the space first
+ * when it is missing, as `POST /agents/:id/main` attaches them.
+ */
+export function leadSkillIds(ctx: MockContext): string[] {
+  const lead = catalogEntry(marketLead.entryId);
+  return (lead?.skillIds ?? []).flatMap((k) => {
+    const e = catalogEntry(k);
+    if (!e || e.kind !== "skill") return [];
+    const id = installOf(ctx, e)?.installedId ?? installEntry(ctx, k)?.id;
+    return id ? [id] : [];
+  });
+}
+
+/**
  * The core agents a plugin needs (GitHub's Vero and Ayan), by entry id, as the API's `bundleDeps`:
  * one in the space is reused; a missing one is added, and each one added gets a line from the
- * main agent (the space's copy of `core/lead`, if it has one). A line that would make a loop or
+ * main agent (`mainAgentIdOf`, if the space has one). A line that would make a loop or
  * too long a chain is left out. An agent that was there already gets no line: the owner's team
  * is left as they drew it.
  */
@@ -349,8 +364,7 @@ export function ensurePluginAgents(ctx: MockContext, entryIds: string[]): Record
     out[entryId] = id;
     if (!had) created.push(id);
   }
-  const leadEntry = catalogEntry(marketLead.entryId);
-  const lead = leadEntry ? installOf(ctx, leadEntry)?.installedId : undefined;
+  const lead = mainAgentIdOf(ctx);
   if (!lead) return out;
   const table = ctx.db.table<EdgeRow>(T.edges);
   const current = inSpace<EdgeRow>(ctx, T.edges).map((x) => ({

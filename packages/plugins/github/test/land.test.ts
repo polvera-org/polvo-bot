@@ -737,7 +737,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     await (async () => {
       await seeGhPr(
         w.space,
-        { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev" },
+        { fullName: REPO, number: 9, headSha: sha("9"), headRef: "feature-9", baseRef: "main", fromFork: false, draft: false, title: "PR 9", url: `${w.gh.url}/${REPO}/pull/9`, authorLogin: "dev", labels: [] },
         new Date(),
       );
       await setGhPrCi(w.space, REPO, 9, sha("9"), { ciSha: sha("9"), ciState: "red" });

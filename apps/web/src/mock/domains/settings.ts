@@ -74,10 +74,16 @@ const DEMO_PROGRAMS: HarnessCheck[] = [
 ];
 
 /** The orchestration numbers are absent on rows saved before them: the defaults apply. */
-type SpaceSettingsRow = { id: string; spaceId: string; timezone: string } & Partial<Limits>;
+type SpaceSettingsRow = {
+  id: string;
+  spaceId: string;
+  timezone: string;
+  /** The stored main agent (`default_agent_id`); read through `mainAgentIdOf`. */
+  mainAgentId?: string | null;
+} & Partial<Limits>;
 const SPACE_SETTINGS = "space-settings";
 
-type Limits = Required<Omit<SpaceSettingsDto, "timezone">>;
+type Limits = Required<Omit<SpaceSettingsDto, "timezone" | "mainAgentId">>;
 const LIMIT_DEFAULTS: Limits = ORCHESTRATION_DEFAULTS;
 
 /** The space's merge limits and child cap, with their defaults. */
@@ -91,12 +97,41 @@ export function orchestrationLimits(ctx: MockContext): Limits {
   };
 }
 
+/**
+ * As the API's `getMainAgent`: the stored agent while the space has it with direct chat on, else
+ * the oldest agent with Can lead and direct chat, else null.
+ */
+export function mainAgentIdOf(ctx: MockContext): string | null {
+  const stored = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS).get(ctx.space())?.mainAgentId;
+  const agents = inSpace<AgentRow>(ctx, T.agents);
+  if (stored && agents.some((a) => a.id === stored && a.directChat)) return stored;
+  const leads = agents
+    .filter((a) => a.canLead && a.directChat)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return leads[0]?.id ?? null;
+}
+
+/** Stores the space's main agent, as `POST /agents/:id/main` and setup do. */
+export function storeMainAgent(ctx: MockContext, agentId: string): void {
+  const spaceId = ctx.space();
+  const table = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS);
+  const row = table.get(spaceId);
+  table.insert({
+    id: spaceId,
+    spaceId,
+    timezone: spaceTimezones[spaceId] ?? "UTC",
+    ...row,
+    mainAgentId: agentId,
+  });
+}
+
 function spaceSettingsOf(ctx: MockContext): SpaceSettingsDto {
   const spaceId = ctx.space();
   const row = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS).get(spaceId);
   return {
     timezone: row?.timezone ?? spaceTimezones[spaceId] ?? "UTC",
     ...orchestrationLimits(ctx),
+    mainAgentId: mainAgentIdOf(ctx),
   };
 }
 
@@ -125,9 +160,17 @@ export const routes = [
     const v = parse(spaceSettingsPatch, ctx.body);
     if (v.timezone && !isTimeZone(v.timezone)) throw invalid("That time zone is not known.");
     const current = spaceSettingsOf(ctx);
-    ctx.db
-      .table<SpaceSettingsRow>(SPACE_SETTINGS)
-      .insert({ id: spaceId, spaceId, ...current, ...v, timezone: v.timezone ?? current.timezone });
+    const table = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS);
+    // The resolved main agent is not stored: only `storeMainAgent` writes it.
+    const mainAgentId = table.get(spaceId)?.mainAgentId ?? null;
+    table.insert({
+      id: spaceId,
+      spaceId,
+      ...current,
+      ...v,
+      timezone: v.timezone ?? current.timezone,
+      mainAgentId,
+    });
     return spaceSettingsOf(ctx);
   }),
 

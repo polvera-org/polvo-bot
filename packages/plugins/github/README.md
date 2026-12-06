@@ -46,7 +46,13 @@ Folders, not a setting here
   `paused` at once) fires again under `<repo>#<n>@<sha>:again:<skip row id>:<day>`: once per skip
   and day, and only while that skip is the head's newest review. Pull requests from forks fire
   only where the trigger's `forks` is `review`; the default, `skip`, also holds for a trigger saved
-  before the setting existed (the config is parsed with its defaults when it is armed). It skips polvo's own heads: `polvo/fix-*` branches (and the older
+  before the setting existed (the config is parsed with its defaults when it is armed). `onlyLabel`
+  (default `""`, every PR; the managed automations pass the repo setting of that name, #235)
+  limits the trigger to PRs carrying that label, compared without regard to case: the others fire
+  nothing (head events, retries, `base_sync`, `ci_failed`, `ci_resumed`, answers) and their CI and
+  threads are not read. Labels come with the open list (`gh_prs.labels`), whose ETag changes with
+  them, so labelling a PR later fires its current head on the next poll. A review asked for by
+  hand (`POST …/pulls/:number/run`, the `github_review_pr` tool) is not filtered. It skips polvo's own heads: `polvo/fix-*` branches (and the older
   `agent/fix-*`), or a commit
   written by the bot's account **and** carrying this install's HMAC mark in its `Auto-Run:`
   trailer (`src/mark.ts`; the key is `POLVO_GITHUB_MARK_KEY`, which the host derives from
