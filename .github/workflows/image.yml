@@ -11,13 +11,15 @@
 # - Runs on a version tag `v<version>`, or by hand with the version, and then only from that tag
 #   (Use workflow from: v<version>); a run from a branch is refused. Never on pull requests: no PR
 #   code ever holds a token that can write packages.
-# - Every job that can write to the registry or the release (`build`, `template`, `publish`,
-#   `release`) runs in the environment `release`, so nothing is pushed, not even an untagged
-#   digest, before its rules pass. The `version` job's tag check is no gate on its own: a tag runs
-#   the workflow file of its own commit, which could drop it. The environment's protection is set
-#   by the owner in the repository's settings, not here: required reviewers, and deployments only
-#   from tags `v*`. A tag ruleset that lets only maintainers create `v*` tags belongs with it.
-#   Until those exist, anyone who can push a tag can publish.
+# - Every job that can write to the registry or the release runs in a GitHub environment, so
+#   nothing is pushed, not even an untagged digest, before its rules pass. `build`, `template` and
+#   `release` run in `release-push` (deployments only from tags `v*`, no reviewers); `publish` runs
+#   in `release` (tags `v*` and required reviewers). So a run asks for ONE approval, at `publish`,
+#   after both architectures and the template are built and tested and before any version tag is
+#   pushed; `release` then publishes the GitHub release with no further step. The `version` job's
+#   tag check is no gate on its own: a tag runs the workflow file of its own commit, which could
+#   drop it. The environments' protection is set by the owner in the repository's settings, not
+#   here. A tag ruleset that lets only maintainers create `v*` tags belongs with it.
 # - <version> must equal API_VERSION in apps/api/src/compose.ts (what /health and /api/about
 #   report). package.json's 0.0.0 is not a version anything reads. A version already published
 #   (either image tagged <version>) is refused: a tag is never moved, and there is no `latest`.
@@ -35,8 +37,8 @@
 #   (install.sh stamped with the version, both digests, the Sandcrab pin and the sha256 of the
 #   other files, plus SHA256SUMS), signs them with a GitHub artifact attestation (Sigstore,
 #   keyless: the only job with id-token), and attaches them and the signature bundle
-#   SHA256SUMS.sigstore.json to a DRAFT release v<version> whose notes name both images by digest.
-#   The owner reads it and publishes it; install.sh --source release cannot fetch a draft.
+#   SHA256SUMS.sigstore.json to a release v<version>, published directly (not a draft), whose
+#   notes name both images by digest. The approval at `publish` is the owner's last manual step.
 #   install.sh checks the bundle with `gh attestation verify` against this file and the tag.
 # - Provenance (mode=max) and SBOM attestations of both images are attached by buildx. The builds
 #   take no secret argument; the only secret here is GITHUB_TOKEN.
@@ -56,8 +58,9 @@
 # amd64.
 #
 # It has run on the tags v0.1.0-rc.1 and v0.1.0-rc.2: every job passed, both images were published
-# and each draft release was published as a pre-release. No linter checks this file; outside a
-# release, only scripts/workspace-install.test.mjs runs one of its steps (Draft the release,
+# and each draft release was published as a pre-release (releases were drafts then; they are
+# published directly since). No linter checks this file; outside a release, only
+# scripts/workspace-install.test.mjs runs one of its steps (Create the release,
 # against a stub gh).
 name: Image
 
@@ -173,9 +176,9 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    # It pushes (by digest), so it waits for the environment's rules like publish and release. With
-    # required reviewers, a run asks for approval here and again at publish and release (not tried).
-    environment: release
+    # It pushes (by digest), so it runs in an environment: release-push (tags v* only, no reviewers).
+    # The single approval comes at publish, once this and template have passed.
+    environment: release-push
     permissions:
       contents: read
       packages: write
@@ -412,8 +415,8 @@ jobs:
     needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # It pushes (by digest), so it waits for the environment's rules like build.
-    environment: release
+    # It pushes (by digest), so it runs in release-push like build (tags v* only, no reviewers).
+    environment: release-push
     permissions:
       contents: read
       packages: write
@@ -531,7 +534,8 @@ jobs:
     needs: [version, build, template]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Required reviewers and the v* tag rule live on this environment (repository settings).
+    # The run's one approval: required reviewers and the v* tag rule live on this environment
+    # (repository settings). Nothing is tagged before it.
     environment: release
     permissions:
       packages: write
@@ -632,15 +636,16 @@ jobs:
             echo "Visibility is the owner's decision (design D1), set in each package's settings on GitHub; this workflow does not change it. A private package needs \`docker login ghcr.io\` to pull."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # install.sh's files for `--source release`, signed, on a draft release the owner publishes.
+  # install.sh's files for `--source release`, signed, on a published release (the approval at
+  # publish covers it; release-push keeps it to tags v* only).
   release:
     name: release
     needs: [version, template, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: release
+    environment: release-push
     permissions:
-      contents: write # the draft release and its files
+      contents: write # the release and its files
       id-token: write # the Sigstore certificate of the attestation (keyless)
       attestations: write
     defaults:
@@ -675,7 +680,7 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/release/*
 
-      - name: Draft the release
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
@@ -706,18 +711,18 @@ jobs:
             cat "$dir/SHA256SUMS"
             echo '```'
           } > "$notes"
-          # A draft: nobody can fetch its files until the owner publishes it. --verify-tag: the
+          # Published directly, not a draft: the owner approved at publish. --verify-tag: the
           # tag must exist; this job never creates one. A version with a pre-release part
           # (0.2.0-rc.1) is a pre-release: releases/latest, which `polvo upgrade` with no version
           # and the install docs read, never serves one.
           pre=()
           case $VERSION in *-*) pre=(--prerelease) ;; esac
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${pre[@]}" \
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag "${pre[@]}" \
             --title "polvo $VERSION" --notes-file "$notes" "$dir"/*
           {
-            echo "### Draft release v$VERSION"
+            echo "### Release v$VERSION"
             echo
             echo "Files: $(cd "$dir" && printf '%s ' *)"
             echo
-            echo "Read it, then publish it on GitHub. install.sh --source release fetches nothing from a draft."
+            echo "Published: https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
           } >> "$GITHUB_STEP_SUMMARY"
