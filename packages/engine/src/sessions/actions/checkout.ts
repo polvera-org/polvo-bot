@@ -16,6 +16,7 @@ import type { SpaceRuntime } from "../../core/context.js";
 import { EngineError } from "../../core/errors.js";
 import { adoptBeforeRead } from "../adopt.js";
 import { asEngineError } from "../errors.js";
+import { effectiveBase } from "../folders-of.js";
 import { commitMessageOf, folderLeftRefusal } from "../writeup.js";
 import type { SessionActionsCtx } from "./ctx.js";
 import { changed, load, need, redactedPatches, refuseOnHelper, writeupOf } from "./ctx.js";
@@ -151,7 +152,9 @@ export async function commitRef(
         const { writeup } = await writeupOf(c, space, session, ref, {
           kind: "commit",
           files,
-          baseBranch: workspace?.baseBranch ?? null,
+          baseBranch: workspace
+            ? effectiveBase(workspace, folder ? folder.baseBranch : session.baseBranch)
+            : null,
           lease: o.lease,
         });
         // The ask changed files polvo could not put back: nothing is committed on this attempt.
