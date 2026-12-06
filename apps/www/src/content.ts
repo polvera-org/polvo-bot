@@ -1203,6 +1203,7 @@ export const WAITLIST = {
   failed: "That didn't save. Check your connection and try again.",
   alreadyJoined: "You're already on the waitlist. We'll be in touch.",
   tooMany: "Too many tries from here. Wait a minute and try again.",
+  refused: "We could not save this. Try again later.",
   expired: "That took a while, so the form started over. Your answers are still here: press Continue.",
   /** Link words for the pages a question points at, by path. */
   pages: { "/terms": "Terms of Use", "/privacy": "Privacy Policy" } as Readonly<Record<string, string>>,
@@ -1212,5 +1213,7 @@ export const WAITLIST = {
   home: "Back to the home page",
   terms: "Terms of Use",
   privacyLink: "Privacy Policy",
-  privacy: "What you type here goes to the polvo forms server, and only there.",
+  /** Names everything capture.ts sends without asking, as well as the answers. */
+  privacy:
+    "What you type here goes to the polvo forms server, and only there. With it go a few things the page notes without asking: the page that sent you here, any campaign tags in the link, which button brought you, and your browser's language.",
 } as const;

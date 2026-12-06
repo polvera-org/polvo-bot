@@ -221,6 +221,82 @@ describe("waitlist page", () => {
     );
   });
 
+  it("moves on when a step sent again after Back is one the server already holds", async () => {
+    const { save, calls } = server({ 3: 409 });
+    render(<WaitlistPage save={save} />);
+    joinWith("you@example.com");
+    await atStep(2);
+    pick("role", "agency");
+    fireEvent.click(screen.getByRole("button", { name: WAITLIST.next }));
+    await atStep(3);
+    fireEvent.click(screen.getByRole("button", { name: WAITLIST.back }));
+    await atStep(2);
+    fireEvent.click(screen.getByRole("button", { name: WAITLIST.next }));
+    await atStep(3);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toMatchObject({ token: "tok-1", payload: { step: 2 } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says thanks when the last step was stored but its reply was lost", async () => {
+    /* the 6th save is stored but never answers; joining again, the server says it is finished */
+    const { save, calls } = server({ 6: 0, 7: 409 });
+    render(<WaitlistPage save={save} />);
+    joinWith("you@example.com");
+    for (const step of [2, 3, 4, 5]) {
+      await atStep(step);
+      fireEvent.click(screen.getByRole("button", { name: WAITLIST.skip }));
+    }
+    await atStep(6);
+    fireEvent.click(screen.getByLabelText(/I accept the/));
+    fireEvent.click(screen.getByRole("button", { name: WAITLIST.finish }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(WAITLIST.failed);
+    fireEvent.click(screen.getByRole("button", { name: WAITLIST.finish }));
+    expect(await screen.findByText(WAITLIST.doneHeading)).toBeInTheDocument();
+    expect(screen.getByText(WAITLIST.doneText("you@example.com"))).toBeInTheDocument();
+    expect(calls[6]).toMatchObject({ token: "tok-1", payload: { step: 6 } });
+  });
+
+  it("says the save was refused, not to check the connection, when the server says no", async () => {
+    const { save } = server({ 1: 403 });
+    render(<WaitlistPage save={save} />);
+    joinWith("you@example.com");
+    expect(await screen.findByRole("alert")).toHaveTextContent(WAITLIST.refused);
+    await atStep(1);
+  });
+
+  it("refuses a later step the server will not take, and a 409 before there is a submission", async () => {
+    const { save } = server({ 1: 409, 3: 422 });
+    render(<WaitlistPage save={save} />);
+    joinWith("you@example.com");
+    expect(await screen.findByRole("alert")).toHaveTextContent(WAITLIST.refused);
+    await atStep(1);
+    fireEvent.click(screen.getByRole("button", { name: WAITLIST.continue }));
+    await atStep(2);
+    fireEvent.click(screen.getByRole("button", { name: WAITLIST.skip }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(WAITLIST.refused);
+    await atStep(2);
+  });
+
+  it("marks the email when the server will not take it", async () => {
+    const { save } = server({ 1: 422 });
+    render(<WaitlistPage save={save} />);
+    joinWith("you@example.com");
+    expect(await screen.findByText(WAITLIST.emailInvalid)).toBeInTheDocument();
+    expect(screen.getByLabelText(label("email"))).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText(WAITLIST.failed)).toBeNull();
+    expect(screen.queryByText(WAITLIST.refused)).toBeNull();
+    await atStep(1);
+  });
+
+  it("asks to try again when the server breaks", async () => {
+    const { save } = server({ 1: 503 });
+    render(<WaitlistPage save={save} />);
+    joinWith("you@example.com");
+    expect(await screen.findByRole("alert")).toHaveTextContent(WAITLIST.failed);
+    await atStep(1);
+  });
+
   it("says to wait when the server is rate limiting", async () => {
     const { save } = server({ 1: 429 });
     render(<WaitlistPage save={save} />);

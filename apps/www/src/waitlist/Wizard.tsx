@@ -79,6 +79,13 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
     });
   }
 
+  /* the server holds this step: on to the next one, or the thanks after the last */
+  function moveOn() {
+    setMoved(true);
+    if (last) onDone?.(String(answers.email ?? "").trim());
+    else setStep(step + 1);
+  }
+
   async function send(values: Record<string, Answer>) {
     if (busy) return;
     setBusy(true);
@@ -96,19 +103,32 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
         token,
       );
       setToken(next);
-      setMoved(true);
-      if (last) onDone?.(String(answers.email ?? "").trim());
-      else setStep(step + 1);
+      moveOn();
     } catch (error) {
       const status = error instanceof FormsError ? error.status : undefined;
       if (error instanceof FormsError && error.code === "already_joined") {
         setNotice(WAITLIST.alreadyJoined);
+      } else if (status === 409 && token) {
+        /* steps go out in order, so the server already holds this one (after Back, or a lost
+           reply): carry on as if it had just saved, and on the last step the form is done */
+        moveOn();
       } else if (status === 410) {
         /* the submission expired: start a new one from the email, answers kept */
         setToken(null);
         setStep(1);
         setFailed(WAITLIST.expired);
-      } else setFailed(status === 429 ? WAITLIST.tooMany : WAITLIST.failed);
+      } else if (status === 422 && step === 1) {
+        /* the server would not take the email the page let through */
+        setInvalid(new Set(fields.filter((f) => f.type === "email").map((f) => f.name)));
+      } else if (status === 429) {
+        setFailed(WAITLIST.tooMany);
+      } else if (status !== undefined && status < 500) {
+        /* the server said no (403 origin, 422 answers, 409 with no submission): retrying won't help */
+        setFailed(WAITLIST.refused);
+      } else {
+        /* no answer at all (lost connection, timeout), or the server broke: worth another try */
+        setFailed(WAITLIST.failed);
+      }
     } finally {
       setBusy(false);
     }

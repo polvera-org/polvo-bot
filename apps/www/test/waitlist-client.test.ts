@@ -67,4 +67,21 @@ describe("forms client", () => {
     await expect(createClient("x", offline)(first, null)).rejects.toThrow("network");
     await expect(createClient("x", reply(201, {}))(first, null)).rejects.toThrow("no token");
   });
+
+  it("gives up on a server that never answers, so the visitor can try again", async () => {
+    /* holds the request open until the client's own signal drops it */
+    const stalled = vi.fn<typeof fetch>(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          if (signal) signal.addEventListener("abort", () => reject(signal.reason as Error));
+          else reject(new Error("no signal"));
+        }),
+    );
+    const error = await createClient("x", stalled, 10)(first, null).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(FormsError);
+    expect((error as FormsError).message).toBe("timeout");
+    expect((error as FormsError).status).toBeUndefined();
+    expect(stalled.mock.calls[0]![1]?.signal).toBeInstanceOf(AbortSignal);
+  });
 });

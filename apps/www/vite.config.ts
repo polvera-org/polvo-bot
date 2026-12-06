@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
@@ -8,6 +10,15 @@ export default defineConfig({
   plugins: [react()],
   // Tests read the workspace packages from source (no build needed); dev and build keep `dist/`.
   ...(process.env.VITEST ? { resolve: { alias: workspaceSource } } : {}),
+  // Two pages, one app: /waitlist has its own title, description and canonical (waitlist.html).
+  build: {
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        waitlist: fileURLToPath(new URL("./waitlist.html", import.meta.url)),
+      },
+    },
+  },
   server: { port: 4400, strictPort: true },
   preview: { port: 4400, strictPort: true },
   test: {
