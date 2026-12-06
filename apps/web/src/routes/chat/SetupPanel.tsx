@@ -99,6 +99,7 @@ function FolderRow({
   full,
   syncing,
   canSync,
+  busy,
   onToggle,
   onStart,
   onBase,
@@ -117,6 +118,8 @@ function FolderRow({
   full: boolean;
   syncing: boolean;
   canSync: boolean;
+  /** A run is going: Sync says why it waits. */
+  busy: boolean;
   onToggle: () => void;
   onStart: () => void;
   onBase: (branch: string) => void;
@@ -144,6 +147,7 @@ function FolderRow({
           leadingIcon={<Icon icon={ArrowsClockwiseIcon} />}
           loading={syncing}
           disabled={!canSync}
+          title={busy ? "Wait until the agent is done." : undefined}
           aria-label={`Fetch and sync ${w.name}`}
           onClick={onSync}
         >
@@ -421,6 +425,7 @@ export function SetupPanel({
                     full={full}
                     syncing={sync.isPending && sync.variables?.id === w.id}
                     canSync={!busy && !sync.isPending && sessionId !== null}
+                    busy={busy}
                     onToggle={() => setDraft((d) => toggleFolder(d, w.id, order, ws.maxFolders))}
                     onStart={() => setDraft((d) => markStart(d, w.id))}
                     onBase={(b) => setDraft((d) => setBase(d, w.id, b, defaultBase))}

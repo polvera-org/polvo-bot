@@ -57,7 +57,9 @@ export function modelWords(
     return { short, full: short };
   }
   const name = program?.models.find((m) => m.id === model)?.name ?? model;
-  return { short: name, full: programName ? `${programName} · ${name}` : name };
+  // "Claude Sonnet" already names its program.
+  const named = !programName || name.toLowerCase().includes(programName.toLowerCase());
+  return { short: name, full: named ? name : `${programName} · ${name}` };
 }
 
 /** The start folder first, then the rest as listed. */

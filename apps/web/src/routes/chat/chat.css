@@ -1910,6 +1910,11 @@
   padding: var(--polvo-space-3) var(--polvo-space-4);
   border-top: 1px solid var(--polvo-border);
 }
+/* the sheet's grid would grow to the longest branch name: the panel takes the screen's width and
+   the rows cut their names instead */
+.setup-panel--sheet.polvo-sheet__panel {
+  min-width: 0;
+}
 .setup-panel--sheet .setup-panel__foot {
   width: 100%;
   padding: 0;

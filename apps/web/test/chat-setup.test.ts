@@ -83,6 +83,9 @@ describe("the line", () => {
     expect(setupLineOf(workspace({ model: null }), HARNESSES).model).toBe("Claude Code · Auto");
     expect(setupLineOf(workspace({ harness: null, model: null }), HARNESSES).model).toBe("Auto");
     expect(setupLineOf(workspace({ harness: "gone", model: "m1" }), HARNESSES).model).toBe("m1");
+    // A model whose name already says its program is not named twice.
+    const claude = [{ id: "claude", name: "Claude", models: [{ id: "s", name: "Claude Sonnet" }] }];
+    expect(setupLineOf(workspace({ model: "s" }), claude).spokenModel).toBe("Claude Sonnet");
   });
 
   it("says No folder for a chat that only chats, and one folder alone without a count", () => {

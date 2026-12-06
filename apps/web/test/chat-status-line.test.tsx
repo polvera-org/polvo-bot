@@ -949,6 +949,8 @@ describe("the setup panel's look", () => {
 
   it("never scrolls sideways, and its body has the thin scrollbar", () => {
     expect(block).toMatch(/\.setup-panel__body \{[^}]*overflow-x: hidden/);
+    // On a phone the sheet would grow to the longest branch name; it keeps the screen's width.
+    expect(block).toMatch(/\.setup-panel--sheet\.polvo-sheet__panel \{\s*min-width: 0;/);
     const tsx = readFileSync(join(import.meta.dirname, "../src/routes/chat/SetupPanel.tsx"), "utf8");
     expect(tsx).toContain('className="setup-panel__body polvo-scroll"');
     expect(tsx).toContain('className="setup-base polvo-scroll"');
