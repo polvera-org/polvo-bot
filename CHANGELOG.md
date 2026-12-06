@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-06)
+
+Any agent can be the main agent, each chat picks its model, folders and target branches under the
+composer, "/" offers the agent's skills, routine steps can post in a chat you pick, and the review
+loop can be limited to labelled pull requests and refuses fixes that remove tests or permission
+checks.
+
+Upgrading from 0.2.2: `sudo polvo upgrade` finds this release by itself. From the Market, update
+the three ready-made GitHub automations (to versions 4, 4 and 7), the Run the work loop skill (to
+version 9), the ready-made routines you added (Work loop, Morning brief, Morning summary, Plan my
+day, Weekly memory tidy) and the bundled agents; copies you don't update keep working as they are.
+There is one new optional setting, **Only pull requests labelled** under a repository's Advanced
+on the GitHub screen (empty reviews every pull request, as before), and one new optional
+environment variable, `POLVO_PROTECTED_BRANCHES`, which adds branches the push guard refuses. The
+first poll after the upgrade reads each repository's
+open pull requests in full, once.
 
 ### Routines
 
@@ -70,6 +85,25 @@
   to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
   text goes to OpenRouter with each turn of the call, after redaction.
 
+### Chat
+
+- **Each chat picks its model, folders and target branches under the composer.** The strip under
+  the composer shows the chat's model, its folders (`polvo-bot +2`), how many are behind and the
+  uncommitted changes. Clicking it opens a panel (a sheet on a phone) to pick the program and
+  model, across harnesses or Auto, and up to 1 + 4 folders, each with the branch its `agent/`
+  branch is cut from, syncs from, counts behind against and opens pull requests into; a branch the
+  folder doesn't have is refused. A pick stays with the chat and goes with the next message.
+  Changing the program, the model or the folder the chat starts in asks first, then continues the
+  same chat from the old agent's hand-over note, and a divider says so. "Thinks with" and "Works
+  in" leave the ⋯ menu. A chat with no pick works as before.
+- **The helpers strip shows only open helpers, with their faces.** Closed helpers no longer count
+  or list above the composer, and the strip hides when none is open. Each count shows its agents'
+  faces (up to 3, then "+N"; on a phone, faces and numbers only).
+- **"/" in the composer offers the agent's skills.** After the built-in commands, the list shows
+  the chat agent's skills, each with its name and description; typing narrows it (`/rev` picks
+  `/review`), and a typed skill is marked as a command. On Claude Code, a message that starts with
+  one of the run's skills loads that skill.
+
 ### Agents
 
 - **Any agent can be the main agent.** In an agent's editor, under Advanced, the main agent is
@@ -83,6 +117,11 @@
   made by hand. Routines already added keep the agent they were added with. An agent with direct
   chat off is never the main agent: turning it off on the main agent hands the role to the oldest
   agent that can lead and that you chat with.
+- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
+  agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
+  turn costs fewer tokens. Update the agents from the Market to get the new versions.
+- **The main agent's guide to leading children is about a third shorter, with the same rules.**
+  Lines the tools already say are gone; it applies with no update.
 
 ### Work loop
 
@@ -90,14 +129,6 @@
   `Specs per day: <n>` line, 0 to 6, beside `Builds per round`; with no line it stays 3. Specs
   still count toward the routine's daily child limit. The note's template and the first-goals
   chat now write both lines. "Run the work loop" is now version 9: update it from the Market.
-
-### Agents
-
-- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
-  agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
-  turn costs fewer tokens. Update the agents from the Market to get the new versions.
-- **The main agent's guide to leading children is about a third shorter, with the same rules.**
-  Lines the tools already say are gone; it applies with no update.
 
 ### Fixes
 
