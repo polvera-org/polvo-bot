@@ -597,6 +597,32 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(w.workspaces.discarded).toHaveLength(1);
   });
 
+  it("a fix that removes a test lands nowhere, under own_prs and same_repo (#256)", async () => {
+    const removesTest = [
+      "diff --git a/test/a.test.ts b/test/a.test.ts",
+      "index 1111111..2222222 100644",
+      "--- a/test/a.test.ts",
+      "+++ b/test/a.test.ts",
+      "@@ -1 +0,0 @@",
+      '-it("works", () => {});',
+      "",
+    ].join("\n");
+    for (const [i, landFixes] of (["own_prs", "same_repo"] as const).entries()) {
+      if (i) await w.close();
+      const r = await setup();
+      checks();
+      // Every try removes it: the last one stops.
+      w.workspaces.patchNext({ patch: removesTest }, { patch: removesTest });
+      const out = await fixAll(ctx({ reviewId: r.id, landFixes }));
+      expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "fix_refused" } });
+      expect(w.workspaces.published).toHaveLength(0);
+      expect(w.gh.state.refUpdates).toEqual([]);
+      expect(w.gh.openedPulls()).toHaveLength(0);
+      expect(prHead()).toBe(sha("a"));
+      expect(await ledger(fixId(out))).toMatchObject({ attempts: 2, delivered: null });
+    }
+  });
+
   it("an agent/* branch lands too, and a check the fix repaired is named", async () => {
     const r = await setup({ ref: "agent/chat-tabs" });
     checks({ head: false });

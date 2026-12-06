@@ -14,6 +14,13 @@
 
 ### Review loop
 
+- **A fix that removes a test or a permission check is not delivered.** Before its checks run,
+  the fixer's commit is read: a deleted test file, a removed or skipped test, fewer assertions, or
+  a removed permission, owner, role or login check (such as `requireSpaceOwner(...)`) sends the
+  fix back for another try, told what it removed. On the last try nothing is pushed, landed or
+  opened; the entry says why, and one comment on the pull request names the files. The fix
+  prompt now forbids both for every scope.
+
 - **Auto review can act only on pull requests with a label.** Under a repository's Advanced on
   the GitHub screen, **Only pull requests labelled** takes one label, such as `auto-review`. The
   review loop then reviews, fixes, watches CI and reads answers only on pull requests that carry
