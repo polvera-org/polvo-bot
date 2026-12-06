@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { localSourceDirs, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
-import { POLVO_EXCLUDES, assertBranchName, newPath, realDir } from "./paths.js";
+import { POLVO_EXCLUDES, assertBranchName, isBranchName, newPath, realDir } from "./paths.js";
 import { git, uploadPackFor } from "./proc.js";
 import { classifyRemoteUrl, stripUserInfo, withRemoteEnv, type GitAuth } from "./remote.js";
 
@@ -193,6 +193,38 @@ export function createMirrorOps(core: WsCore) {
       if (r.code !== 0) return null;
       const n = Number(r.stdout.trim());
       return Number.isFinite(n) ? n : null;
+    },
+
+    /**
+     * The folder's branches as the mirror holds them, newest commit first: never `agent/*` (the
+     * app's own) nor anything outside `refs/heads/`, and no URL. Call `updateBase` first for the
+     * remote's view. `q` keeps names starting with it; `limit` defaults to 50.
+     */
+    async listBranches(o: {
+      mirrorPath: string;
+      q?: string;
+      limit?: number;
+    }): Promise<{ name: string; sha: string; committedAt: string | null }[]> {
+      const mirror = await mirrorOf(o.mirrorPath);
+      const limit = Math.max(0, Math.floor(o.limit ?? 50));
+      const r = await hostGit(mirror, [
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname)%00%(objectname)%00%(committerdate:iso-strict)",
+        "refs/heads/",
+      ]);
+      const out: { name: string; sha: string; committedAt: string | null }[] = [];
+      for (const line of r.stdout.split("\n")) {
+        if (out.length >= limit) break;
+        const [ref, sha, date] = line.split("\0");
+        if (!ref?.startsWith("refs/heads/") || !sha) continue;
+        const name = ref.slice("refs/heads/".length);
+        if (name.startsWith("agent/") || !isBranchName(name)) continue;
+        if (o.q && !name.startsWith(o.q)) continue;
+        const t = date ? Date.parse(date) : NaN;
+        out.push({ name, sha, committedAt: Number.isNaN(t) ? null : new Date(t).toISOString() });
+      }
+      return out;
     },
 
     async removeMirror(mirrorPath: string): Promise<void> {
