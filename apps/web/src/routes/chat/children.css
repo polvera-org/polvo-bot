@@ -133,6 +133,7 @@
 }
 /* the agents of a count, overlapping; each face ringed in the strip's colour so they read apart */
 .children-strip__faces {
+  --children-strip-face: 20px;
   display: inline-flex;
   align-items: center;
 }
@@ -159,14 +160,31 @@
   border-radius: 999px;
   box-shadow: 0 0 0 1.5px var(--polvo-surface);
 }
+/* a phone: faces and numbers only ("[faces] 2  [faces] 4"): two smaller faces a stack, no +N
+   (the number counts), no dots, no icon. Five counts fit one line at 360px. The words stay in
+   the label and in the open list. */
 @media (max-width: 480px) {
   .children-strip__words {
-    gap: var(--polvo-space-1);
-    font-size: var(--polvo-text-sm);
+    gap: var(--polvo-space-2);
+    /* five counts fit by design here, so nothing fades */
+    mask-image: none;
   }
-  .children-strip__face + .children-strip__face,
-  .children-strip__faces > .children-strip__more {
-    margin-left: -8px;
+  .children-strip__group {
+    gap: 3px;
+  }
+  /* the leading icon's box, so its gap goes with it */
+  .children-strip__summary > .polvo-button__icon:first-child,
+  .children-strip__label,
+  .children-strip__face:nth-child(n + 3),
+  .children-strip__more,
+  .children-strip__group + .children-strip__group::before {
+    display: none;
+  }
+  .children-strip__faces {
+    --children-strip-face: 16px;
+  }
+  .children-strip__face + .children-strip__face {
+    margin-left: -5px;
   }
 }
 .children-strip__caret {

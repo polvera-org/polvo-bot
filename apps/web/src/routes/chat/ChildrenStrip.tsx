@@ -261,10 +261,11 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
   );
 }
 
-/** Faces shown per count before "+N": the summary stays one line on a phone. */
+/** Faces shown per count before "+N". A phone's CSS shows two and no +N (the number counts). */
 const FACES = 3;
+const FACE_BOX = { width: "var(--children-strip-face)", height: "var(--children-strip-face)" };
 
-/** One count of the summary: its agents' faces, overlapping, then "2 working". */
+/** One count of the summary: its agents' faces, overlapping, then "2 working" ("2" on a phone). */
 function GroupFaces({ group }: { group: ChildGroup }) {
   const lookOf = useAgentLook();
   const shown = group.agents.slice(0, FACES);
@@ -283,12 +284,19 @@ function GroupFaces({ group }: { group: ChildGroup }) {
             seed={lookOf(a.id).seed}
             size={20}
             className="children-strip__face"
+            // Its size inline is 20px; the strip's CSS makes it smaller on a phone.
+            style={FACE_BOX}
           />
         ))}
-        {more > 0 ? <span className="children-strip__more">+{more}</span> : null}
+        {more > 0 ? (
+          <span className="children-strip__more" data-testid="children-strip-more">
+            +{more}
+          </span>
+        ) : null}
       </span>
       <span className="children-strip__count" data-testid="children-strip-count">
-        {group.count} {group.words}
+        <span className="children-strip__number">{group.count}</span>{" "}
+        <span className="children-strip__label">{group.words}</span>
       </span>
     </span>
   );

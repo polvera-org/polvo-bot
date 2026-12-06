@@ -390,12 +390,31 @@ describe("the children strip on the real API", () => {
     ]);
     const stacks = within(strip).getAllByTestId("children-strip-faces");
     expect(stacks).toHaveLength(2);
-    expect(stacks[0]!.children).toHaveLength(1);
+    const faces = (stack: HTMLElement) => stack.querySelectorAll(".children-strip__face");
+    expect(faces(stacks[0]!)).toHaveLength(1);
     expect(stacks[0]).toHaveAttribute("title", "Bram");
-    // Three faces and the +1.
-    expect(stacks[1]!.children).toHaveLength(4);
-    expect(stacks[1]!.lastElementChild).toHaveTextContent("+1");
+    // Three faces and +1 (a phone's CSS shows two faces and no +N: the number says how many).
+    expect(faces(stacks[1]!)).toHaveLength(3);
+    expect(within(stacks[1]!).getByTestId("children-strip-more")).toHaveTextContent("+1");
     expect(stacks[1]).toHaveAttribute("title", "Ada, Bo, Cy, Di");
+    // A phone shows the number alone: the words are their own element, which it hides.
+    const [first] = within(strip).getAllByTestId("children-strip-count");
+    expect(first!.querySelector(".children-strip__number")).toHaveTextContent(/^2$/);
+    expect(first!.querySelector(".children-strip__label")).toHaveTextContent(/^working$/);
+  });
+
+  it("a stack of exactly three has no +N", async () => {
+    const api = stripApi();
+    api.set(
+      ["Ada", "Bo", "Cy"].map((name, i) =>
+        kid(10 + i, { state: "queued", reportedAt: null, agentId: id(900 + i), agentName: name }),
+      ),
+    );
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const strip = await screen.findByTestId("children-strip");
+    const stack = within(strip).getByTestId("children-strip-faces");
+    expect(stack.querySelectorAll(".children-strip__face")).toHaveLength(3);
+    expect(within(stack).queryByTestId("children-strip-more")).toBeNull();
   });
 
   it("only closed children: no strip at all", async () => {
