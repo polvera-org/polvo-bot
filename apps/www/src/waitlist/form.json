@@ -348,7 +348,7 @@
     {
       "name": "call",
       "type": "select",
-      "label": "Open to a quick 10-minute voice chat about how you work? It's with Polvo's AI interviewer, at a time you pick.",
+      "label": "Open to a quick voice call with Polvo? Join a call to try Polvo out and give us your feedback.",
       "options": [
         {
           "value": "yes",
