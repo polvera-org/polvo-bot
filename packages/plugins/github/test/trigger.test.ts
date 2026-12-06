@@ -1,6 +1,6 @@
 // `github.pull_request` (contract §2.1) against the fake GitHub and a real tenant schema: ETags,
 // debounce, one firing per head, loop and fork rules, pauses, catch-up and the rate limit.
-import { getGhIdentity, getGhPr, getGhRepo, insertGhRun, listOpenGhPrs, saveGhIdentity, seeGhPr, updateGhRun, upsertGhRepo } from "@polvo/db/github";
+import { getGhIdentity, getGhPr, getGhRepo, insertGhRun, listGhRuns, listOpenGhPrs, saveGhIdentity, seeGhPr, updateGhRun, upsertGhRepo } from "@polvo/db/github";
 import type { TriggerContext } from "@polvo/kernel";
 import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubPullRequestTriggerConfig } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -97,7 +97,7 @@ describe.skipIf(!available)("github.pull_request", () => {
     w = await world(db);
     const t0 = w.clock.now;
     w.gh.pull(REPO, { number: 1, sha: sha("a") });
-    const seen = (n: number) => ({ fullName: REPO, number: n, headSha: sha(String(n)), headRef: `feature-${n}`, baseRef: "main", fromFork: false, draft: false, title: `PR ${n}`, url: `${w.gh.url}/${REPO}/pull/${n}`, authorLogin: "dev" });
+    const seen = (n: number) => ({ fullName: REPO, number: n, headSha: sha(String(n)), headRef: `feature-${n}`, baseRef: "main", fromFork: false, draft: false, title: `PR ${n}`, url: `${w.gh.url}/${REPO}/pull/${n}`, authorLogin: "dev", labels: [] });
     // #2 was seen before this poll asked GitHub; #3 by a manual run while the list was on its way.
     await seeGhPr(w.space, seen(2), new Date(t0.getTime() - 1000));
     await seeGhPr(w.space, seen(3), new Date(t0.getTime() + 1000));
@@ -117,7 +117,7 @@ describe.skipIf(!available)("github.pull_request", () => {
     const t0 = w.clock.now;
     w.gh.pull(REPO, { number: 1, sha: sha("a") });
     // #3 opened while the list was on its way; a manual run recorded it as open.
-    const seen3 = { fullName: REPO, number: 3, headSha: sha("3"), headRef: "feature-3", baseRef: "main", fromFork: false, draft: false, title: "PR 3", url: `${w.gh.url}/${REPO}/pull/3`, authorLogin: "dev" };
+    const seen3 = { fullName: REPO, number: 3, headSha: sha("3"), headRef: "feature-3", baseRef: "main", fromFork: false, draft: false, title: "PR 3", url: `${w.gh.url}/${REPO}/pull/3`, authorLogin: "dev", labels: [] };
     await seeGhPr(w.space, seen3, new Date(t0.getTime() + 1000));
     const lists = () => w.gh.state.requests.filter((r) => r.path === `/repos/${REPO}/pulls`);
     const t1 = new Date(t0.getTime() + 2000);
@@ -220,6 +220,118 @@ describe.skipIf(!available)("github.pull_request", () => {
     const drafts = trigger({ includeDrafts: true, baseBranch: "main" });
     await drafts.poll();
     expect(drafts.fired.map((f) => f.key)).toEqual([`${REPO}#6@${sha("6")}`]);
+  });
+
+  describe("onlyLabel (#235)", () => {
+    const label = (n: number, ...names: string[]) => {
+      w.gh.state.repos[REPO]!.labels[n] = names;
+    };
+    /** Every path the trigger asked GitHub for, past the open list. */
+    const beyondList = () => w.gh.state.requests.map((r) => r.path).filter((p) => p.startsWith(`/repos/${REPO}/`) && p !== `/repos/${REPO}/pulls`);
+
+    it("an unlabelled PR fires nothing, writes nothing, and is not read past the list; labelled in any case, it fires once with its head", async () => {
+      w = await world(db);
+      w.gh.pull(REPO, { number: 1, sha: sha("a") });
+      label(1, "bug");
+      const t = trigger({ onlyLabel: "auto-review" });
+      for (let i = 0; i < 4; i++) {
+        await t.poll();
+        later(61_000);
+      }
+      expect(t.fired).toEqual([]);
+      expect(w.gh.state.writes).toEqual([]);
+      expect(await listGhRuns(w.space, { fullName: REPO, prNumber: 1, limit: 10 })).toEqual([]);
+      expect(beyondList()).toEqual([]);
+      expect((await getGhPr(w.space, REPO, 1))?.labels).toEqual(["bug"]);
+
+      // Labelled later: the list changes (a new ETag), and the next poll fires the current head.
+      w.gh.pull(REPO, { number: 1, sha: sha("b") });
+      later(61_000);
+      await t.poll();
+      expect(t.fired).toEqual([]); // the new head's debounce first
+      later(61_000);
+      label(1, "bug", "Auto-Review");
+      await t.poll();
+      expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${sha("b")}`]);
+      expect(t.fired[0]!.payload).toMatchObject({ headSha: sha("b"), event: "new_commit" });
+      later(61_000);
+      await t.poll();
+      expect(t.fired).toHaveLength(1);
+    });
+
+    it("taking the label off stops new work: a new commit fires nothing; back on, a reviewed head starts nothing and a new one fires", async () => {
+      w = await world(db);
+      w.gh.pull(REPO, { number: 1, sha: sha("a") });
+      label(1, "auto-review");
+      const t = trigger({ onlyLabel: "auto-review" });
+      await t.poll();
+      later(61_000);
+      await t.poll();
+      expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${sha("a")}`]);
+
+      // Off, then on again on the head already fired: nothing new.
+      label(1);
+      later(61_000);
+      await t.poll();
+      label(1, "AUTO-REVIEW");
+      later(61_000);
+      await t.poll();
+      expect(t.fired).toHaveLength(1);
+
+      // Off, then a commit: nothing, however long it waits.
+      label(1);
+      w.gh.pull(REPO, { number: 1, sha: sha("b") });
+      for (let i = 0; i < 4; i++) {
+        later(61_000);
+        await t.poll();
+      }
+      expect(t.fired).toHaveLength(1);
+
+      // Back on: that commit is reviewed as usual.
+      label(1, "auto-review");
+      later(61_000);
+      await t.poll();
+      expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${sha("a")}`, `${REPO}#1@${sha("b")}`]);
+    });
+
+    it("a PR labelled before the upgrade (stored labels [], the list's ETag still current) fires once the upgrade drops the ETag", async () => {
+      w = await world(db);
+      w.gh.pull(REPO, { number: 1, sha: sha("a") });
+      label(1, "auto-review");
+      const t = trigger({ onlyLabel: "auto-review" });
+      await t.poll();
+      const stored = await getGhPr(w.space, REPO, 1);
+      expect(stored?.labels).toEqual(["auto-review"]);
+      // The row as an older polvo left it: no labels column, so [] after the migration adds it;
+      // the stored list ETag is the one GitHub still answers 304 to.
+      const { fullName, number, headSha, headRef, baseRef, fromFork, draft, title, url, authorLogin } = stored!;
+      await seeGhPr(w.space, { fullName, number, headSha, headRef, baseRef, fromFork, draft, title, url, authorLogin, labels: [] }, w.clock.now);
+      expect((await repoRow())?.etag).toMatch(/^W\//);
+      later(61_000);
+      await t.poll();
+      expect((await repoRow())?.lastPollOutcome).toBe("not_modified");
+      expect(t.fired).toEqual([]); // what the ETag alone would leave: the label is never read
+      // What tenant 0035 / space 0011 do to every repo: the next poll reads the list in full.
+      await upsertGhRepo(w.space, REPO, { etag: null });
+      later(61_000);
+      await t.poll();
+      const lists = w.gh.state.requests.filter((r) => r.path === `/repos/${REPO}/pulls`);
+      expect(lists.at(-1)!.ifNoneMatch).toBeNull();
+      expect((await getGhPr(w.space, REPO, 1))?.labels).toEqual(["auto-review"]);
+      expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${sha("a")}`]);
+    });
+
+    it("an empty label fires on every PR, labelled or not", async () => {
+      w = await world(db);
+      w.gh.pull(REPO, { number: 1, sha: sha("a") });
+      w.gh.pull(REPO, { number: 2, sha: sha("b") });
+      label(2, "auto-review");
+      const t = trigger({ onlyLabel: "" });
+      await t.poll();
+      later(61_000);
+      await t.poll();
+      expect(t.fired.map((f) => f.key).sort()).toEqual([`${REPO}#1@${sha("a")}`, `${REPO}#2@${sha("b")}`]);
+    });
   });
 
   it("never fires more than the per-tick limit, every tick, not only after a sleep (R-13)", async () => {
@@ -850,6 +962,28 @@ describe.skipIf(!available)("github.pull_request: the CI watch (github-loop §3.
     expect(gaveUp()).toHaveLength(1);
     expect(t.ci()).toHaveLength(0);
     expect(runsRead()).toBe(reads);
+  });
+
+  it("onlyLabel: red CI on an unlabelled PR is not read, not re-run and fires no ci_failed; labelled, it is (#235)", async () => {
+    w = await world(db);
+    w.gh.pull(REPO, { number: 1, sha: HEAD });
+    setRuns([failing()]);
+    await cleanReview();
+    const t = trigger({ onlyLabel: "auto-review" });
+    for (let i = 0; i < 3; i++) {
+      await t.poll();
+      later(600_000);
+    }
+    expect(runsRead()).toBe(0);
+    expect(reruns()).toHaveLength(0);
+    expect(t.ci()).toHaveLength(0);
+    expect(comments()).toHaveLength(0);
+    expect(await pr()).toMatchObject({ ciSha: null, ciState: null });
+    // Labelled: the CI watch reads it and re-runs the failed jobs, as for any PR.
+    w.gh.state.repos[REPO]!.labels[1] = ["auto-review"];
+    await t.poll();
+    expect(runsRead()).toBe(1);
+    expect(reruns()).toHaveLength(1);
   });
 
   it("leaves forks and polvo's fix branches alone", async () => {

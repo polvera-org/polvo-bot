@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { githubFullName } from "./names.js";
-import { GITHUB_MAX_CAPS, githubCheckCommand, githubHarness } from "./params.js";
+import { GITHUB_MAX_CAPS, githubCheckCommand, githubHarness, githubOnlyLabel } from "./params.js";
 import { answerersField } from "./answerers.js";
 import { githubChecksMode, githubLandFixes } from "./nodes.js";
 
@@ -30,8 +30,9 @@ export type GithubPreset = z.infer<typeof githubPreset>;
 
 /**
  * The parameters of a managed automation, written into its graph at install (`{ "$param": … }`
- * slots, see the contract). The same names on every bundled automation. `answerers` and
- * `landFixes` have defaults so parameters stored before they existed still parse.
+ * slots, see the contract). The same names on every bundled automation. `answerers`,
+ * `landFixes`, `checksMode` and `onlyLabel` have defaults so parameters stored before they
+ * existed still parse.
  */
 export const githubAutomationParams = z.strictObject({
   repo: githubFullName,
@@ -42,5 +43,17 @@ export const githubAutomationParams = z.strictObject({
   answerers: answerersField.default([]),
   landFixes: githubLandFixes.default("never"),
   checksMode: githubChecksMode.default("ci"),
+  onlyLabel: githubOnlyLabel.default(""),
 });
 export type GithubAutomationParams = z.infer<typeof githubAutomationParams>;
+
+const DEFAULTED = ["answerers", "landFixes", "checksMode", "onlyLabel"] as const;
+
+/**
+ * The defaults of the parameters added after the first managed copies were installed: filled in
+ * under a copy's stored parameters whenever its graph is rendered (update, its preview, reset), so
+ * a copy stored before a parameter existed still renders.
+ */
+export const githubAutomationParamDefaults = Object.fromEntries(
+  DEFAULTED.map((k) => [k, githubAutomationParams.shape[k].parse(undefined)]),
+) as Pick<GithubAutomationParams, (typeof DEFAULTED)[number]>;
