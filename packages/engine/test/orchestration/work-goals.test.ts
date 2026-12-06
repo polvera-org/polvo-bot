@@ -1,5 +1,9 @@
 // The Work loop's goals (work loop first run design 2.1): the one rule that reads the goals out of
 // `work-loop.md`, and the reader that maps a shared note (or its absence) to the five states.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 import type { SpaceRef } from "@polvo/kernel";
 
@@ -11,7 +15,7 @@ import {
 } from "../../src/index.js";
 import type { SharedNote } from "../../src/index.js";
 
-/** The template's block as `references/settings-template.md` ships it. */
+/** The template's block as `references/settings-template.md` ships it (checked below). */
 const TEMPLATE = [
   "---",
   "title: Work loop settings",
@@ -22,9 +26,22 @@ const TEMPLATE = [
   "- Short-term goals (most important first):",
   "  1. <goal>. Done when: <what GitHub shows, e.g. milestone v0.3.0 has no open issues>",
   "  2. <goal>. Done when: <e.g. #152 closed>",
-  "- Preferences: builds per round ≤ 4; specs per day 3; prefer finishing epics over starting new ones.",
+  "- Builds per round: 4",
+  "- Specs per day: 3",
+  "- Preferences: prefer finishing epics over starting new ones.",
   "",
 ].join("\n");
+
+/** The template up to work loop v8, one Preferences line: owners' notes written from it stay. */
+const TEMPLATE_V8 = TEMPLATE.replace(
+  "- Builds per round: 4\n- Specs per day: 3\n- Preferences: prefer finishing epics over starting new ones.",
+  "- Preferences: builds per round ≤ 4; specs per day 3; prefer finishing epics over starting new ones.",
+);
+
+const SETTINGS_TEMPLATE = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../bundles/content/skills/work-loop/references/settings-template.md",
+);
 
 const filled = (goal1: string, goal2 = "  2. <goal>. Done when: <e.g. #152 closed>") =>
   TEMPLATE.replace("  1. <goal>. Done when: <what GitHub shows, e.g. milestone v0.3.0 has no open issues>", goal1).replace(
@@ -38,8 +55,22 @@ describe("readWorkGoals: the rule", () => {
     expect(WORK_LOOP_NOTE).toBe("work-loop.md");
   });
 
+  it("the fixture is the block the template ships, word for word", () => {
+    const shipped = /```markdown\n([\s\S]*?)```/.exec(readFileSync(SETTINGS_TEMPLATE, "utf8"));
+    expect(shipped?.[1]).toBe(TEMPLATE);
+  });
+
   it.each<[string, string, ReturnType<typeof readWorkGoals>]>([
     ["the template as shipped", TEMPLATE, { state: "placeholder", goals: [] }],
+    ["the v8 template, one Preferences line", TEMPLATE_V8, { state: "placeholder", goals: [] }],
+    [
+      "the v8 template with both goals filled",
+      TEMPLATE_V8.replace("  1. <goal>. Done when: <what GitHub shows, e.g. milestone v0.3.0 has no open issues>", "  1. First. Done when: #1 closed").replace(
+        "  2. <goal>. Done when: <e.g. #152 closed>",
+        "  2. Second. Done when: #2 closed",
+      ),
+      { state: "set", goals: ["First. Done when: #1 closed", "Second. Done when: #2 closed"] },
+    ],
     [
       "the template with goal 1 filled and goal 2 left",
       filled("  1. Ship v0.2.1. Done when: milestone v0.2.1 has no open issues"),
