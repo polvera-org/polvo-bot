@@ -39,6 +39,22 @@ export interface WizardProps {
 /** How long a tapped choice shows as picked before the step moves on. */
 const ADVANCE_MS = 180;
 
+/** The honeypot: off screen and out of the tab order, a plain input on purpose, nobody sees it. */
+function Trap(p: { name: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <input
+      className="wl__trap"
+      type="text"
+      name={p.name}
+      tabIndex={-1}
+      autoComplete="off"
+      aria-hidden="true"
+      value={p.value}
+      onChange={(e) => p.onChange(e.target.value)}
+    />
+  );
+}
+
 type Failure = "joined" | "held" | "expired" | "email" | "tooMany" | "refused" | "failed";
 
 /** What a failed save means for the visitor. */
@@ -175,19 +191,7 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
   return (
     <form className="wl" aria-labelledby="wl-step" noValidate onSubmit={onSubmit}>
       <Progress step={step} />
-      {FORM.honeypot && step === 1 ? (
-        /* off screen and out of the tab order: a plain input on purpose, nobody sees it */
-        <input
-          className="wl__trap"
-          type="text"
-          name={FORM.honeypot}
-          tabIndex={-1}
-          autoComplete="off"
-          aria-hidden="true"
-          value={trap}
-          onChange={(e) => setTrap(e.target.value)}
-        />
-      ) : null}
+      {FORM.honeypot && step === 1 ? <Trap name={FORM.honeypot} value={trap} onChange={setTrap} /> : null}
       <h2 id="wl-step" className="wl__title" ref={heading} tabIndex={-1}>
         {stepTitle(step)}
       </h2>
