@@ -596,9 +596,11 @@ describe("the line on screen", () => {
       expect(p.getByText("Starts here")).toBeInTheDocument();
       expect(p.getByRole("button", { name: "Start in docs" })).toBeInTheDocument();
       // Each git folder: its branch, where it goes, how far behind, Sync.
-      expect(p.getByRole("button", { name: "polvo-bot goes to dev. Change" })).toBeInTheDocument();
+      // A long name may end in an ellipsis: its tooltip gives it whole.
+      expect(p.getByRole("button", { name: "polvo-bot goes to dev. Change" })).toContainElement(p.getByTitle("dev"));
       expect(p.getByRole("button", { name: "Fetch and sync polvo-bot" })).toBeInTheDocument();
       expect(p.getAllByText("agent/fix-title")).toHaveLength(2);
+      expect(p.getAllByTitle("agent/fix-title").length).toBeGreaterThan(0);
       // Nothing changed: only Done.
       expect(p.getByTestId("setup-foot")).toHaveTextContent(/^Done$/);
       fireEvent.click(p.getByRole("button", { name: "Done" }));

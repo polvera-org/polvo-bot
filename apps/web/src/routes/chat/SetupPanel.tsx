@@ -79,7 +79,9 @@ function BaseList({
           className="setup-base__item"
           onClick={() => onPick(b.name)}
         >
-          {b.name}
+          <span className="setup-ellipsis" title={b.name}>
+            {b.name}
+          </span>
           {b.name === branches.data.defaultBranch ? (
             <span className="setup-base__aside">default</span>
           ) : null}
@@ -206,7 +208,9 @@ function FolderRow({
               trailingIcon={<Icon icon={CaretDownIcon} size={12} />}
               onClick={() => setPicking((v) => !v)}
             >
-              {base}
+              <span className="setup-ellipsis" title={base}>
+                {base}
+              </span>
             </Button>
             {state}
           </div>

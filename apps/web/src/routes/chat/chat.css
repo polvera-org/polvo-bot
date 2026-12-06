@@ -1844,8 +1844,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A long name ends in an ellipsis (the whole one in its tooltip); the caret and "default" stay. */
+.setup-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .setup-folder__target.polvo-button {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   height: 28px;
   min-height: 28px;
   padding: 0 6px 0 10px;
@@ -1882,6 +1891,7 @@
   border-radius: var(--polvo-radius-md);
 }
 .setup-base__item.polvo-button {
+  min-width: 0;
   justify-content: flex-start;
   font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
@@ -1898,6 +1908,7 @@
   background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
 }
 .setup-base__aside {
+  flex: none;
   margin-left: auto;
   padding-left: var(--polvo-space-4);
   font-family: var(--polvo-font-sans);
