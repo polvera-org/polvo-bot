@@ -246,6 +246,13 @@
       "when": 1795484187246,
       "tag": "0034_github_run_dismissed",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1795484247246,
+      "tag": "0035_session_folders",
+      "breakpoints": true
     }
   ]
 }

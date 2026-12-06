@@ -6,7 +6,7 @@ import type { OriginKind, PickedBy, SessionChanges, SessionKind } from "../types
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
 import { sessionRow, sessionWorkspaceRow } from "./conversation-rows.js";
-import { stamp } from "./rows.js";
+import { insertRows, num, stamp, str, strN } from "./rows.js";
 import type { Session, SessionWorkspace } from "./conversation-rows.js";
 import { defined, one } from "./util.js";
 
@@ -52,6 +52,7 @@ export type SessionPatch = Partial<{
   changes: SessionChanges;
   prUrl: string | null;
   summary: string | null;
+  baseBranch: string | null;
   endedAt: Date | null;
   archivedAt: Date | null;
 }>;
@@ -73,6 +74,7 @@ const SESSION_COLUMNS: Record<keyof SessionPatch, string> = {
   changes: "changes",
   prUrl: "pr_url",
   summary: "summary",
+  baseBranch: "base_branch",
   endedAt: "ended_at",
   archivedAt: "archived_at",
 };
@@ -312,6 +314,7 @@ export type SessionWorkspacePatch = Partial<{
   checkoutPath: string | null;
   changes: SessionChanges;
   prUrl: string | null;
+  baseBranch: string | null;
 }>;
 
 const SESSION_WORKSPACE_COLUMNS: Record<keyof SessionWorkspacePatch, string> = {
@@ -320,6 +323,7 @@ const SESSION_WORKSPACE_COLUMNS: Record<keyof SessionWorkspacePatch, string> = {
   checkoutPath: "checkout_path",
   changes: "changes",
   prUrl: "pr_url",
+  baseBranch: "base_branch",
 };
 
 /** The session's extra checkouts, in the order they were made. */
@@ -366,18 +370,22 @@ export async function upsertSessionWorkspace(
     branch: string;
     baseSha: string;
     checkoutPath: string;
+    /** The base it was cut from. Absent or null: the repository's base branch. */
+    baseBranch?: string | null;
   },
 ): Promise<SessionWorkspace> {
   const at = stamp(db.kind);
   const row = await db.one(sql`
     INSERT INTO session_workspaces (session_id, workspace_id, slug, branch, base_sha, tip_sha,
-      checkout_path, changes, pr_url, created_at, updated_at)
+      checkout_path, changes, pr_url, base_branch, created_at, updated_at)
     VALUES (${input.sessionId}, ${input.workspaceId}, ${input.slug}, ${input.branch},
-      ${input.baseSha}, ${input.baseSha}, ${input.checkoutPath}, 'none', NULL, ${at}, ${at})
+      ${input.baseSha}, ${input.baseSha}, ${input.checkoutPath}, 'none', NULL,
+      ${input.baseBranch ?? null}, ${at}, ${at})
     ON CONFLICT (session_id, workspace_id) DO UPDATE SET
       slug = excluded.slug, branch = excluded.branch, base_sha = excluded.base_sha,
       tip_sha = excluded.tip_sha, checkout_path = excluded.checkout_path,
-      changes = excluded.changes, pr_url = excluded.pr_url, updated_at = excluded.updated_at
+      changes = excluded.changes, pr_url = excluded.pr_url, base_branch = excluded.base_branch,
+      updated_at = excluded.updated_at
     RETURNING *`);
   return sessionWorkspaceRow(one(row ? [row] : [], "upsert session_workspaces"), db.kind);
 }
@@ -409,4 +417,67 @@ export async function moveSessionWorkspaces(
     UPDATE session_workspaces SET session_id = ${toSessionId}, updated_at = ${stamp(db.kind)}
     WHERE session_id = ${fromSessionId}
       AND workspace_id NOT IN (SELECT workspace_id FROM session_workspaces WHERE session_id = ${toSessionId})`);
+}
+
+// ── Picked folders (session_folders) ───────────────────────────────────────
+
+/** One extra folder the owner picked for a segment: the intent, not the checkout. */
+export interface SessionFolder {
+  sessionId: string;
+  workspaceId: string;
+  /** Target branch. Null: the repository's base branch. */
+  baseBranch: string | null;
+  position: number;
+  createdAt: Date;
+}
+
+/**
+ * The segment's picked extra folders, in order. Empty both when nothing was picked
+ * (`sessions.folders_picked_at` null: the agent's folders apply) and when the pick was "none".
+ */
+export async function listSessionFolders(db: Db, sessionId: string): Promise<SessionFolder[]> {
+  const rows = await db.all(sql`
+    SELECT * FROM session_folders WHERE session_id = ${sessionId}
+    ORDER BY position, workspace_id`);
+  return rows.map((r) => ({
+    sessionId: str(r.session_id),
+    workspaceId: str(r.workspace_id),
+    baseBranch: strN(r.base_branch),
+    position: num(r.position),
+    createdAt: ts.dec(r.created_at, db.kind),
+  }));
+}
+
+/**
+ * Replaces the segment's picked extra folders, in the given order, and marks the segment as
+ * picked (`folders_picked_at`), also for an empty list. Leaves out the segment's main folder and
+ * a folder named again (the first wins). Branch names are checked by the caller. Several
+ * statements: one transaction given a `SpaceRef`. A foreign-key violation (23503) names an
+ * unknown id.
+ */
+export async function replaceSessionFolders(
+  db: Db,
+  sessionId: string,
+  folders: { workspaceId: string; baseBranch: string | null }[],
+): Promise<void> {
+  const at = stamp(db.kind);
+  const main = await db.one<{ workspace_id: unknown }>(
+    sql`SELECT workspace_id FROM sessions WHERE id = ${sessionId}`,
+  );
+  const seen = new Set<string>(main?.workspace_id == null ? [] : [str(main.workspace_id)]);
+  const keep = folders.filter((f) => !seen.has(f.workspaceId) && seen.add(f.workspaceId));
+  await db.run(sql`DELETE FROM session_folders WHERE session_id = ${sessionId}`);
+  if (keep.length > 0)
+    await db.run(sql`
+      INSERT INTO session_folders ${insertRows(
+        keep.map((f, position) => ({
+          session_id: sessionId,
+          workspace_id: f.workspaceId,
+          base_branch: f.baseBranch,
+          position,
+          created_at: at,
+        })),
+      )}`);
+  await db.run(sql`
+    UPDATE sessions SET folders_picked_at = ${at}, updated_at = ${at} WHERE id = ${sessionId}`);
 }
