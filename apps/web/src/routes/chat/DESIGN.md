@@ -342,15 +342,17 @@ folders part gives way first.
   checked ones in bold). A checked git folder has one more line: its branch (`new branch` before
   the first message), `→` its base as a small pill that opens the folder's branches under the row,
   and how far behind it is with **Sync** (the same action as "Fetch and sync"), or "Up to date",
-  or "Starts from the latest main". A folder that is not git says "Not a git folder". With two or
+  or "Starts from the latest main". When the line is too narrow, that state wraps under it; a
+  long branch name ends in an ellipsis and its tooltip gives it whole. A folder that is not git says "Not a git folder". With two or
   more ticked, the start folder says **Starts here**; the others offer a quiet "Start here".
   Nothing ticked is "No folder: just chat."
 - **Changes are staged; Apply is one click.** The footer says "Applies from your next message."
-  with Cancel and Apply; with nothing changed it is only Done. Another model of the same program,
-  ticking or unticking a folder and another base apply without a question. Sync acts at once.
-- **The calm step, for two changes only:** another program, or another start folder (once
-  something was said; from no folder to one, or from one to none, asks nothing). Apply turns the
-  footer into "Ori will continue on Codex · Auto. We'll carry the conversation over as a summary,
+  with Cancel and Apply; with nothing changed it is only Done. Ticking or unticking a folder and
+  another base apply without a question. Sync acts at once.
+- **The calm step, for the changes that hand over:** another program or another model (Auto to a
+  model and back included: the server starts a new conversation for each), or another start
+  folder (once something was said; from no folder to one, or from one to none, asks nothing).
+  Apply turns the footer into "Ori will continue on Claude Code · Sonnet. We'll carry the conversation over as a summary,
   so some detail may not make it." with **Switch** (solid ink) and Cancel. The choices above dim
   and cannot be touched; Cancel or Escape goes back to them. No icon, no lime, no flame. Nothing
   starts a new conversation: the same chat continues, and the divider above says so. When changes

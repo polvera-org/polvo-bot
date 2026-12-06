@@ -605,14 +605,18 @@ describe("the line on screen", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
-    it("applies another model of the same program without a question, sending only that", async () => {
+    it("asks before another model of the same program (it hands over too), then sends only that", async () => {
       const sent = serve();
       show();
       openPanel();
       fireEvent.click(panel().getByRole("radio", { name: "Sonnet 4.5" }));
       expect(panel().getByTestId("setup-foot")).toHaveTextContent("Applies from your next message.");
       fireEvent.click(panel().getByRole("button", { name: "Apply" }));
-      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(panel().getByTestId("setup-foot")).toHaveTextContent(
+        "Ori will continue on Claude Code · Sonnet 4.5.We'll carry the conversation over as a summary",
+      );
+      expect(sent).toHaveLength(0);
+      fireEvent.click(panel().getByRole("button", { name: "Switch" }));
       await waitFor(() => expect(sent).toHaveLength(1));
       expect(sent[0]).toEqual({
         method: "PATCH",

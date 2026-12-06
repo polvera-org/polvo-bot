@@ -182,8 +182,8 @@ export function pickBody(applied: SetupDraft, d: SetupDraft): ThreadSettingsInpu
 }
 
 /**
- * The two changes that hand the conversation over as a summary, so Apply asks first: another
- * program, or another start folder. Not before anything was said (nothing to carry over), and
+ * The changes that hand the conversation over as a summary, so Apply asks first: another
+ * program or model (Auto included), or another start folder. Not before anything was said (nothing to carry over), and
  * not from no folder to one or from one to none.
  */
 export function switchesOf(
@@ -195,7 +195,8 @@ export function switchesOf(
   const from = applied.folders[0]?.workspaceId;
   const to = d.folders[0]?.workspaceId;
   return {
-    program: applied.harness !== null && d.harness !== applied.harness,
+    // Another model after the first message opens a new conversation on the server, Auto too.
+    program: applied.harness !== null && (d.harness !== applied.harness || d.model !== applied.model),
     start: from !== undefined && to !== undefined && from !== to,
   };
 }

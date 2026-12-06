@@ -181,7 +181,10 @@ describe("what Apply sends and asks", () => {
 
   it("asks only for another program or another start folder, and only once the chat has started", () => {
     const none = { program: false, start: false };
-    expect(switchesOf(applied, { ...applied, model: "sonnet" }, true)).toEqual(none);
+    // Another model is another conversation too (the server hands it over): asked, Auto included.
+    expect(switchesOf(applied, { ...applied, model: "sonnet" }, true)).toEqual({ program: true, start: false });
+    expect(switchesOf(applied, { ...applied, model: null }, true)).toEqual({ program: true, start: false });
+    expect(switchesOf(applied, { ...applied, model: "sonnet" }, false)).toEqual(none);
     expect(switchesOf(applied, toggleFolder(applied, SHOP, ORDER), true)).toEqual(none);
     expect(switchesOf(applied, setBase(applied, BOT, "main", "dev"), true)).toEqual(none);
     expect(switchesOf(applied, setHarness(applied, applied, "codex"), true)).toEqual({ program: true, start: false });
