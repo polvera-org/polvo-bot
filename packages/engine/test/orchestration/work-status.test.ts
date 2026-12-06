@@ -9,7 +9,15 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeScripts } from "@polvo/kernel/testing";
 import type { Origin } from "@polvo/kernel";
-import { createAutomation, fireAutomation, updateAgent } from "@polvo/db";
+import { MAIN_AGENT_REF } from "@polvo/base";
+import {
+  createAutomation,
+  fireAutomation,
+  getMainAgent,
+  listAgents,
+  updateAgent,
+  updateSpaceSettings,
+} from "@polvo/db";
 import type { WorkCounts } from "@polvo/db";
 
 import {
@@ -411,6 +419,24 @@ describe.skipIf(!reachable)("work_status: in a space", () => {
       lead: "missing",
       why: "The agent this routine asks is gone, so nothing starts.",
     });
+
+    // A routine that asks the main agent by reference reads whoever is the main agent now.
+    const asksMain = await routine(MAIN_AGENT_REF, "lead-3");
+    const juno = await t.member("Juno");
+    await updateSpaceSettings(t.space, { defaultAgentId: juno.id });
+    expect(await statusFrom(asksMain, open)).toMatchObject({ go: false, lead: "cannot_lead" });
+    await updateAgent(t.space, juno.id, { canLead: true });
+    expect(await statusFrom(asksMain, open)).toMatchObject({ go: true, lead: "can_lead" });
+    // With no main agent in the space (nothing stored, no agent with Can lead), it is missing.
+    await updateSpaceSettings(t.space, { defaultAgentId: null });
+    const leads = (await listAgents(t.space)).filter((a) => a.canLead);
+    try {
+      for (const a of leads) await updateAgent(t.space, a.id, { canLead: false });
+      expect(await getMainAgent(t.space)).toBeNull();
+      expect(await statusFrom(asksMain, open)).toMatchObject({ go: false, lead: "missing" });
+    } finally {
+      for (const a of leads) await updateAgent(t.space, a.id, { canLead: true });
+    }
   });
 
   it("refuses an input outside the contract", async () => {
