@@ -122,12 +122,13 @@ sandboxed path is refused on arm64 for now.
 
 A run by hand must run on the tag itself ("Use workflow from: `v<version>`"); a run from a branch
 is refused, and so is a version for which either image is already tagged. Every job that pushes
-or writes (`build` and `template`, which push untagged digests, `publish` and `release`) runs in
-the GitHub environment `release`, so nothing reaches the registry before its rules pass; the
+or writes runs in a GitHub environment, so nothing reaches the registry before its rules pass; the
 workflow's own tag check is not a gate, since a tag runs its own commit's copy of the workflow.
-The environment's protection is set in the repository's settings, not by the workflow: required
-reviewers on the environment, deployments only from tags `v*`, and a tag ruleset that lets only
-maintainers create, move or delete `v*` tags. All three are in place.
+`build` and `template` (which push untagged digests) and `release` run in `release-push`
+(deployments only from tags `v*`, no reviewers); `publish` runs in `release` (tags `v*` and
+required reviewers), so a run waits for one approval, after every build and test and before any
+version tag. The environments' protection is set in the repository's settings, not by the
+workflow, alongside a tag ruleset that lets only maintainers create, move or delete `v*` tags.
 
 Whether the packages (`polvo`, `polvo-isolation`) are public is the owner's decision (design D1),
 set in each package's settings on GitHub, not by the workflow. Both are public, so an install
@@ -157,9 +158,9 @@ image's digest from `publish` and the template's from `template`:
 
 It signs them with a GitHub artifact attestation (`actions/attest-build-provenance`: keyless
 Sigstore, the workflow's own identity, nothing to keep secret), and attaches the files and the
-signature bundle `SHA256SUMS.sigstore.json` to a **draft** release `v<version>`. The owner reads
-it and publishes it; nothing can be fetched from a draft. A version with a pre-release part
-(`0.2.0-rc.1`) is drafted as a pre-release, which GitHub's `latest` (the install command's, and
+signature bundle `SHA256SUMS.sigstore.json` to a release `v<version>`, published directly (the
+owner's approval at `publish` is the last manual step). A version with a pre-release part
+(`0.2.0-rc.1`) is published as a pre-release, which GitHub's `latest` (the install command's, and
 `polvo upgrade`'s with no version) never serves. The release notes carry both images'
 digests and the commands below. Artifact attestations on a private repository need GitHub
 Enterprise Cloud; on a public one they are free.

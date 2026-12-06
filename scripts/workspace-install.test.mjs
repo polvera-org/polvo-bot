@@ -1296,10 +1296,10 @@ function releaseClone(w) {
   return root;
 }
 
-test("image.yml drafts a version with a pre-release part (0.2.0-rc.1) as a pre-release, so latest never serves it; a release is not one", () => {
+test("image.yml publishes (not drafts) a version with a pre-release part (0.2.0-rc.1) as a pre-release, so latest never serves it; a release is not one", () => {
   const yml = readFileSync(path.join(ROOT, ".github/workflows/image.yml"), "utf8");
-  const m = yml.match(/- name: Draft the release\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/);
-  assert.ok(m, "the step Draft the release has no run block");
+  const m = yml.match(/- name: Create the release\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/);
+  assert.ok(m, "the step Create the release has no run block");
   const script = m[1]
     .split("\n")
     .map((l) => l.slice(10))
@@ -1334,7 +1334,8 @@ test("image.yml drafts a version with a pre-release part (0.2.0-rc.1) as a pre-r
     });
     assert.equal(r.status, 0, r.stderr);
     const call = readFileSync(path.join(base, "gh.log"), "utf8").trim();
-    assert.match(call, new RegExp(`^release create v${version.replace(/\./g, "\\.")} .*--verify-tag --draft `));
+    assert.match(call, new RegExp(`^release create v${version.replace(/\./g, "\\.")} .*--verify-tag `));
+    assert.doesNotMatch(call, /(^| )--draft( |$)/, call);
     assert.equal(/(^| )--prerelease( |$)/.test(call), pre, call);
   }
 });

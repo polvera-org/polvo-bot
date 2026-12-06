@@ -31,17 +31,18 @@ Tagging and publishing are the maintainers' to do.
 
    Merge it like any change, with its checks green.
 2. **Tag that commit** `v<version>` and push the tag. The tag starts `image.yml`.
-3. **Approve the jobs.** Every job that pushes or writes runs in the `release` environment, which
-   needs a reviewer's approval. For 0.1.0-rc.2 that was three approvals: `build` (amd64, arm64) and
-   `template` together, then `publish`, then `release`. The run took about 7 minutes.
-4. **Read the draft release.** `release` attaches the stamped `install.sh`, the other release
-   files, `SHA256SUMS` and the signature bundle `SHA256SUMS.sigstore.json` to a draft, with both
-   image digests in its notes. Check the notes name the version and both digests.
+3. **Approve `publish`.** It is the run's one approval. `build` (amd64, arm64), `template` and
+   `release` run in the `release-push` environment (tags `v*` only, no reviewers); `publish` runs in
+   `release`, which needs a reviewer's approval. It waits until both architectures and the template
+   are built and tested, and nothing is tagged before it. (For 0.1.0-rc.2, when every job was in
+   `release`, the run took about 7 minutes and three approvals.)
+4. **Check the release.** `release` attaches the stamped `install.sh`, the other release files,
+   `SHA256SUMS` and the signature bundle `SHA256SUMS.sigstore.json` to a release it publishes
+   directly (not a draft), with both image digests in its notes. Check the notes name the version
+   and both digests. A version with a pre-release part is marked as one.
 5. **Add upgrade notes** when the previous release's `polvo` cannot find this one by itself
-   ([below](#upgrading-from-the-previous-release)).
-6. **Publish the draft.** Nothing can be fetched from a draft. A version with a pre-release part
-   is marked as one already.
-7. **Test it on clean machines** with the published files: the matrix and checks in
+   ([below](#upgrading-from-the-previous-release)): edit the published release's notes.
+6. **Test it on clean machines** with the published files: the matrix and checks in
    [testing-installs.md](testing-installs.md). Findings that need a code change go into the next
    version, never into this tag.
 
