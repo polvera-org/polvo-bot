@@ -2,6 +2,19 @@
 
 ## 0.3.0 (2026-12-06)
 
+Any agent can be the main agent, routine steps can post in a chat you pick, and the review loop can
+be limited to labelled pull requests and refuses fixes that remove tests or permission checks.
+
+Upgrading from 0.2.2: `sudo polvo upgrade` finds this release by itself. From the Market, update
+the three ready-made GitHub automations (to versions 4, 4 and 7), the Run the work loop skill (to
+version 9), the ready-made routines you added (Work loop, Morning brief, Morning summary, Plan my
+day, Weekly memory tidy) and the bundled agents; copies you don't update keep working as they are.
+There is one new optional setting, **Only pull requests labelled** under a repository's Advanced
+on the GitHub screen (empty reviews every pull request, as before), and one new optional
+environment variable, `POLVO_PROTECTED_BRANCHES`, which adds branches the push guard refuses. The
+first poll after the upgrade reads each repository's
+open pull requests in full, once.
+
 ### Routines
 
 - **An agent step can post in a chat you pick, not only the main chat.** "Where the conversation
