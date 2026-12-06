@@ -214,7 +214,7 @@ describe("market mock: adding, undoing, removing", () => {
       }>(s, "GET", `/agents/${res.body.id}`)
     ).body;
     expect(agent.isBundled).toBe(true);
-    expect(agent.bundledVersion).toBe("5");
+    expect(agent.bundledVersion).toBe("6");
     expect(agent.skills).toHaveLength(3);
     expect(agent.traits).toEqual(["plain", "quick", "asks-first"]);
     const again = await call(s, "POST", `/market/${enc("core/juno")}/install`);
@@ -380,7 +380,7 @@ describe("market mock: updates", () => {
       installed: true,
       edited: false,
       updateAvailable: true,
-      version: "4",
+      version: "5",
     });
     expect(before.whatChanged).toMatch(/how sure/);
     const res = await call<{ copyId: string | null; entry: Entry }>(
@@ -390,7 +390,7 @@ describe("market mock: updates", () => {
       { keepCopy: true },
     );
     expect(res.body.copyId).toBeNull(); // nothing of the owner's to keep
-    expect(res.body.entry).toMatchObject({ updateAvailable: false, installedVersion: "4" });
+    expect(res.body.entry).toMatchObject({ updateAvailable: false, installedVersion: "5" });
     const agent = (
       await call<{ instructions: string; bundledVersion: string }>(
         s,
@@ -398,7 +398,7 @@ describe("market mock: updates", () => {
         `/agents/${before.installedId}`,
       )
     ).body;
-    expect(agent.bundledVersion).toBe("4");
+    expect(agent.bundledVersion).toBe("5");
     expect(agent.instructions).toMatch(/sure, probably, or unsure/);
     expect((await call(s, "POST", `/market/${enc("core/scout")}/update`, {})).status).toBe(409);
   });

@@ -52,13 +52,18 @@ describe("agents", () => {
     for (const a of bundle.agents) {
       expect(a.instructions, a.key).toMatch(/When unsure:/);
       expect(a.instructions, a.key).toMatch(/\bask the owner\b/i);
-      expect(words(a.instructions), a.key).toBeLessThan(330);
+      expect(words(a.instructions), a.key).toBeLessThan(320);
       // The main agent is renamed in setup: its instructions never name it (the run header does).
       if (a.key === "core/lead") {
         expect(a.instructions).toMatch(/^You are the owner's main agent\./);
         expect(a.instructions).not.toContain(a.name);
       } else expect(a.instructions, a.key).toMatch(/^You are [A-Z]/);
     }
+  });
+
+  it("stay short as a roster: every turn sends them, and procedure belongs in the skills", () => {
+    // Condensed from about 2,700 words in #174. Raise this only with a rule that needs the words.
+    expect(bundle.agents.reduce((n, a) => n + words(a.instructions), 0)).toBeLessThan(2250);
   });
 
   it("have a description the agent editor can save (one sentence, 200 letters at most)", () => {

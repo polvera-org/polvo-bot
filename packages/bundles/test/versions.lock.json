@@ -1,7 +1,7 @@
 {
   "core/bram": {
-    "version": 4,
-    "hash": "b12749be597727ba82d015ddc929a3947b4184b6567474882c5e0e71e8c732d9"
+    "version": 5,
+    "hash": "b52cc0988391b399b3c0e9d5e65ff2d549f68f63bd14f834c81877f77104ec86"
   },
   "core/break-down-a-request": {
     "version": 4,
@@ -36,16 +36,16 @@
     "hash": "38dfd7c3f6133c3e42af97c0cf8575fb246ca1ce29fe09e891eef9ef9bfd8160"
   },
   "core/juno": {
-    "version": 5,
-    "hash": "605ca65857dcfc62563ea88ab2ad2c49442dfa58f55d90a5b3a244863b6829df"
+    "version": 6,
+    "hash": "ea8bef65243d55113406e905376a61dafadaa845a4e86bf31c0234207576ef22"
   },
   "core/keep-memory-tidy": {
     "version": 2,
     "hash": "823a2387d43e9f0148d09ed9318f5cc40534920835b9f7935de35f083f9af7d8"
   },
   "core/lead": {
-    "version": 11,
-    "hash": "bc0856fe2c35dc69de310e5384e0aa59c56a6f2abc82ce4c1de006c61489612f"
+    "version": 12,
+    "hash": "5fc8689ab54c9142ed5ac34c262bf67f41cf342022612a7d8a7717d0ebb7cedc"
   },
   "core/live-qa": {
     "version": 1,
@@ -64,20 +64,20 @@
     "hash": "e311509723dd8f9b6ab94779c24506240c08341e16a16f7d35a069b1c3dc39f1"
   },
   "core/noor": {
-    "version": 4,
-    "hash": "243174ad11dd274b15a88f1b11c6aa2080ec69e73bc43805adfa53af9e90164c"
+    "version": 5,
+    "hash": "a73b7c517749a1de90cf34db4073ef495265a4ed930281b77ba1e62da9b5d822"
   },
   "core/pixel": {
-    "version": 4,
-    "hash": "d1d9d818027157156eb71e04d2293045c1b7c5b143109d4dbab07fdf4b09ce68"
+    "version": 5,
+    "hash": "d1cc3a6e86cfc3afefe26a81eadec4a37f5d26060892f95ef6c4a1c2a41d6f08"
   },
   "core/plan-my-day": {
     "version": 3,
     "hash": "fe11a4ee38fad128b24adefc465be8750bd1e9fe4a545f54b1b327069681e048"
   },
   "core/quill": {
-    "version": 4,
-    "hash": "4ae48da8d9ff92b800d14e4b53effab26aeabc7f061e220c49817ea1497f9e5b"
+    "version": 5,
+    "hash": "92d8eba6309e60a6725f68d72e050e7bd69c279839f48be69c21f37ab549c1bf"
   },
   "core/research-brief": {
     "version": 3,
@@ -88,12 +88,12 @@
     "hash": "dba5aa22b39a5e20fa925babdfd842bb3a30d00a332cbcb43bbb469fa2563368"
   },
   "core/scout": {
-    "version": 3,
-    "hash": "95be6f669babb4e2680dc3355aa8f117cffb1e0687181bf831d03f6001e0c2d4"
+    "version": 4,
+    "hash": "05d186cbd4e0ae4ab241856c7302915d8909d3b6ac3dc4e0bf916d85600b6048"
   },
   "core/sweep": {
-    "version": 1,
-    "hash": "3c09abaebe274cd728bcd42e75002b432c2c110bbc78e29c6161865dd2b5ae90"
+    "version": 2,
+    "hash": "4208b180f00ca86f9652b45931c45507d54c5975c47b1ec824a02e0ae2a25d31"
   },
   "core/system-architect": {
     "version": 1,
@@ -120,8 +120,8 @@
     "hash": "ad790b70a4d26e468418c6395cc3bf7c7d7019b1f1f055faf3f0c9210986c376"
   },
   "core/wren": {
-    "version": 6,
-    "hash": "1b542da2f441746f566924264368bb5fcf709be306ab46fae928ead6eff8c97c"
+    "version": 7,
+    "hash": "ab0058cf66304b0dac94037b5a05117bc73a8add84df064b36a146bd74f1666c"
   },
   "core/write-a-changelog": {
     "version": 2,
