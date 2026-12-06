@@ -168,6 +168,24 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(overview.limits.repos.find((r) => r.repo === APP)).toMatchObject({ reviews: 0, reviewsPerDay: 7 });
   });
 
+  it("PATCH onlyLabel: saved, read back, and handed to the managed automation's trigger; empty again acts on every PR (#235)", async () => {
+    expect((await repoOf(APP)).settings.onlyLabel).toBe("");
+    const saved = githubRepoSchema.parse(await web.updateGithubRepo(APP, { onlyLabel: " auto-review " }));
+    expect(saved.settings.onlyLabel).toBe("auto-review");
+    expect((await repoOf(APP)).settings.onlyLabel).toBe("auto-review");
+    const trigger = async (id: string) =>
+      automationSchema.parse(await automations.getAutomation(id)).nodes.find((n) => n.id === "when")!.config;
+    expect(await trigger(saved.automation!.automationId)).toMatchObject({ repo: APP, onlyLabel: "auto-review" });
+    // Another preset takes it with it; a label too long for GitHub is refused.
+    const fix = githubRepoSchema.parse(await web.updateGithubRepo(APP, { autoFix: true }));
+    expect(fix.settings.onlyLabel).toBe("auto-review");
+    expect(await trigger(fix.automation!.automationId)).toMatchObject({ onlyLabel: "auto-review" });
+    expect((await refusal(web.updateGithubRepo(APP, { onlyLabel: "x".repeat(51) }))).status).toBe(400);
+    const back = githubRepoSchema.parse(await web.updateGithubRepo(APP, { autoFix: false, onlyLabel: "" }));
+    expect(back.settings.onlyLabel).toBe("");
+    expect(await trigger(back.automation!.automationId)).toMatchObject({ onlyLabel: "" });
+  });
+
   it("PATCH: refuses Auto fix without push, Auto review on an archived repo, and an unseen repo", async () => {
     const noPush = await refusal(web.updateGithubRepo(DOCS, { autoReview: true, autoFix: true }));
     expect(noPush).toMatchObject({ status: 409 });
