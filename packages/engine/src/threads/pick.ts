@@ -26,6 +26,7 @@ import {
 import type { Session, SessionWorkspace, Thread, Workspace } from "@polvo/db";
 import type { CheckoutRef } from "@polvo/workspaces";
 
+import type { SpaceRuntime } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import { effectiveBase, selectedFolders } from "../sessions/folders-of.js";
 import { checkoutRefOf, extraCheckoutRefOf } from "../sessions/workdir.js";
@@ -104,14 +105,18 @@ async function foldersOf(space: SpaceRef, folders: FolderPick[]): Promise<Worksp
   return out;
 }
 
-/** The answer "this folder has unsaved work", from a checkout's status. */
+/**
+ * The answer "this folder has unsaved work", from a checkout's status. `kept`: commits made in
+ * the app count too (a recut would lose them); a carried checkout keeps them, so they do not.
+ */
 async function unsavedOf(
   c: ThreadsCtx,
   ref: CheckoutRef,
   options: WorkDecision[],
+  kept = true,
 ): Promise<CommandResult | null> {
   const st = await c.workspaces.status(ref);
-  if (st.clean && st.appCommits === 0) return null;
+  if (st.clean && (!kept || st.appCommits === 0)) return null;
   return {
     ok: false,
     reason: "unsaved_work",
@@ -149,7 +154,7 @@ export async function applyPick(
     const thread = await threadOf(space, threadId);
     if (c.state.compacting.has(threadId)) return BUSY;
     let current = await ensureCurrentSegment(space, threadId);
-    const plan = await planOf(space, thread, current, pick, model, workspaces);
+    const plan = await planOf(space, { thread, current, pick, model, workspaces });
     if (!plan.changes) return { ok: true, ref: refOf(threadId, current), carried: !!current.checkoutPath };
     const active = await getActiveRun(space, current.id);
     if (active !== null || c.runs.isActive(current.id))
@@ -162,33 +167,8 @@ export async function applyPick(
     const mainRef = checkoutRefOf(c.spaces, rt, current);
 
     // Questions first: nothing changes until every one is answered (I4).
-    // An extra folder's kept work is only ever discarded by a new target: committing it would
-    // need a segment of its own for that folder alone.
-    if (o.decision !== "discard")
-      for (const row of plan.recutExtras) {
-        const ref = extraCheckoutRefOf(c.spaces, rt, row);
-        const ask = ref ? await unsavedOf(c, ref, ["discard"]) : null;
-        if (ask) return ask;
-      }
-    if (!o.decision) {
-      if (plan.baseChange && mainRef) {
-        const ask = await unsavedOf(c, mainRef, ["commit", "discard"]);
-        if (ask) return ask;
-      }
-      if (plan.modelChange && ran > 0 && !plan.primaryChange && mainRef) {
-        const st = await c.workspaces.status(mainRef);
-        if (!st.clean)
-          return {
-            ok: false,
-            reason: "unsaved_work",
-            files: st.stat.files.length,
-            additions: st.stat.ins,
-            deletions: st.stat.del,
-            appCommits: st.appCommits,
-            options: ["commit", "discard"],
-          };
-      }
-    }
+    const ask = await questionOf(c, { rt, plan, decision: o.decision, mainRef, ran });
+    if (ask) return ask;
 
     const fresh = early && early.sessionId === current.id && early.runs === ran;
     const noteNow = async () =>
@@ -293,6 +273,34 @@ export async function applyPick(
   });
 }
 
+/** The question the pick must ask before it changes anything, or null when there is none. */
+async function questionOf(
+  c: ThreadsCtx,
+  at: {
+    rt: SpaceRuntime;
+    plan: Plan;
+    decision: WorkDecision | undefined;
+    mainRef: CheckoutRef | null;
+    ran: number;
+  },
+): Promise<CommandResult | null> {
+  const { rt, plan, decision, mainRef, ran } = at;
+  // An extra folder's kept work is only ever discarded by a new target: committing it would need
+  // a segment of its own for that folder alone.
+  if (decision !== "discard")
+    for (const row of plan.recutExtras) {
+      const ref = extraCheckoutRefOf(c.spaces, rt, row);
+      const ask = ref ? await unsavedOf(c, ref, ["discard"]) : null;
+      if (ask) return ask;
+    }
+  if (decision || !mainRef) return null;
+  if (plan.baseChange) return unsavedOf(c, mainRef, ["commit", "discard"]);
+  // A harness switch carries the checkout to the next segment: only unsaved files are asked about.
+  if (plan.modelChange && ran > 0 && !plan.primaryChange)
+    return unsavedOf(c, mainRef, ["commit", "discard"], false);
+  return null;
+}
+
 interface Plan {
   changes: boolean;
   foldersChange: boolean;
@@ -310,12 +318,15 @@ interface Plan {
 /** What the pick changes against the segment as it is. */
 async function planOf(
   space: SpaceRef,
-  thread: Thread,
-  current: Session,
-  pick: ThreadPick,
-  model: { harness: string; model: string | null } | null,
-  workspaces: Workspace[] | null,
+  at: {
+    thread: Thread;
+    current: Session;
+    pick: ThreadPick;
+    model: { harness: string; model: string | null } | null;
+    workspaces: Workspace[] | null;
+  },
 ): Promise<Plan> {
+  const { thread, current, pick, model, workspaces } = at;
   const modelChange =
     model !== null && (model.harness !== current.harness || model.model !== current.model);
   const none: Plan = {
