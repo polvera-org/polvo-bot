@@ -35,6 +35,17 @@
   to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
   text goes to OpenRouter with each turn of the call, after redaction.
 
+### Agents
+
+- **Any agent can be the main agent.** In an agent's editor, under Advanced, the main agent is
+  marked, and any other saved agent you chat with has **Make main agent**: after a confirmation it
+  becomes the agent channels ask, Can lead turns on and it gets the main agent's skills. The agent
+  that was main before keeps its skills and settings. A space set up before this keeps its main
+  agent with no change: the oldest agent that can lead and that you chat with. Messages from Slack
+  with no answering agent set, the lines drawn to a plugin's agents (GitHub's Ayan and Vero) and
+  the main agent's face in the app now all follow this one setting, also for a main agent you made
+  by hand.
+
 ### Fixes
 
 - **An agent's push to `dev` is refused.** The push guard on an agent's computer now refuses a
