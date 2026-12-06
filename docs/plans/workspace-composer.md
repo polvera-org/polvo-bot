@@ -6,8 +6,9 @@
   through the same engine paths `PATCH /api/threads/:id` already uses. No per-run workspace
   record, no new launch seam.
 
-Status: blueprint only. UI is not designed yet. This file freezes the backend contract so slices
-can start.
+Status: built (S1 to S5), with the composer's UI: the line under the message box and its setup
+panel (`apps/web/src/routes/chat/DESIGN.md`). The "As built" notes below record where the build
+moved from this blueprint.
 
 ## 0. Current state (read before building)
 
@@ -114,8 +115,9 @@ export function effectiveBase(workspace: Workspace, override: string | null): st
 
 Rule: session-scoped code (`workdir.ts`, `sessions/actions/folders.ts`, `checkout.ts`,
 `pull-requests.ts`, `writeup.ts`) reads the base through `effectiveBase` with the checkout's
-recorded `base_branch`, never `workspace.baseBranch` directly. `proposals/*` keeps
-`workspace.baseBranch` in this flow (see Q4).
+recorded `base_branch`, never `workspace.baseBranch` directly. As built: `proposals/*`
+(`propose.ts`, `tools.ts`) follows the chat's target too, so a proposal opens into the branch the
+chat picked (Q4 answered).
 
 ### 2.3 Wire shapes (`packages/shared/src/sessions.ts` and `threads.ts`)
 
@@ -229,7 +231,9 @@ folder selection** (copy `session_folders` + `base_branch`; checkouts carried as
 one message makes **one** new segment, not two (`applyPick` folds them).
 
 A harness without `extraDirs`: extras stay selected but are not mounted; the run notice says so
-(existing `skipped` sentence path). API reports `maxFolders: 1`.
+(existing `skipped` sentence path, one sentence per folder). API reports `maxFolders: 1`. As
+built: the line under the message box counts only the folders the chat's program is given, and
+the panel keeps only the start folder when the owner picks a program that takes one.
 
 ### 3.3 In the sandbox
 
@@ -300,7 +304,8 @@ folder's base with kept changes and confirm `409 unsaved_work`.
   shows the current state). One-shot per round means recut/remount every round and loses continuity.
 - **Q3. Agent-level folders.** Keep `agent_workspaces` as the default for new chats (recommended),
   or retire the 3-dot "Works in" + agent folders once the composer lands?
-- **Q4. Proposals.** Agent proposals (`packages/engine/src/proposals/*`) target the repo default
-  base. Should they follow the chat's picked base too? Recommended: not in this flow.
+- **Q4. Proposals.** Agent proposals (`packages/engine/src/proposals/*`) targeted the repo default
+  base. Should they follow the chat's picked base too? Answered: yes. A proposal follows the
+  chat's target, as its pull request does (§2.2).
 - **Q5. Cap.** 1 primary + 4 extras (Sandcrab's mount budget). OK as the product limit?
 - **Q6. Plain (non-git) folders** in the multi-select: allowed with no branch control (recommended)?

@@ -19,10 +19,10 @@ const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
 
 /**
- * Tenant 0035 / space 0011 (workspace composer): a chat segment's own folder pick. Every new
+ * Tenant 0036 / space 0012 (workspace composer): a chat segment's own folder pick. Every new
  * column is nullable, so a segment from before keeps today's behaviour (nothing picked).
  */
-describe.skipIf(!reachable)("tenant 0035 / space 0011: session folders", () => {
+describe.skipIf(!reachable)("tenant 0036 / space 0012: session folders", () => {
   let t: TestSpaces;
   let ctx: TenantContext;
   const ws: string[] = [];

@@ -193,8 +193,9 @@ Money is mentioned only when it stopped something.
 
 "New conversation", "Context tidied up", "Moved to another folder" and "Earlier messages hidden",
 and the hand-over after a switch from the setup panel: "Ori continues on Codex · Auto, from a
-summary" or "Ori continues in docs-site, from a summary" (both when both changed); it needs the
-server to mark the hand-over, and until it does a switch shows "New conversation". Each is a hairline with a small mono label in the middle; a tap opens one sentence that says what
+summary" or "Ori continues in docs-site, from a summary" (both when both changed). The server
+marks the hand-over and names only what moved; a note with nothing moved (a new target that kept
+the work on the old branch) reads "New conversation". Each is a hairline with a small mono label in the middle; a tap opens one sentence that says what
 the agent still remembers.
 
 ## Under "more", and why
@@ -340,8 +341,9 @@ folders part gives way first.
   `SegmentedControl`, then the models as chips, **Auto** first: the agent picks per task; another
   program lands on Auto) and **Works in** (every folder of the space as a row with a `Checkbox`;
   checked ones in bold). A checked git folder has one more line: its branch (`new branch` before
-  the first message), `→` its base as a small pill that opens the folder's branches under the row,
-  and how far behind it is with **Sync** (the same action as "Fetch and sync"), or "Up to date",
+  the first message), `→` its base as a small pill that opens the folder's branches under the row
+  (the 50 newest, with "Find a branch" above them for any other by the start of its name; opening
+  it fetches the folder once, so a branch pushed since shows too), and how far behind it is with **Sync** (the same action as "Fetch and sync"), or "Up to date",
   or "Starts from the latest main". When the line is too narrow, that state wraps under it; a
   long branch name ends in an ellipsis and its tooltip gives it whole. A folder that is not git says "Not a git folder". With two or
   more ticked, the start folder says **Starts here**; the others offer a quiet "Start here".

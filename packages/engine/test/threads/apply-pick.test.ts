@@ -267,6 +267,24 @@ describe.skipIf(!reachable)("the composer's pick", () => {
     expect(second.extraDirs).toHaveLength(1);
   });
 
+  it("I2: a new target over unsaved work with an answer it did not offer (carry) asks again; nothing changes", async () => {
+    const api = await t.workspace();
+    branchWith(api, "next", "NEXT.md");
+    const agent = await t.agent({ name: "Carried", harness: claude.id, defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(claude, ref.threadId, "write", writes("a.md", "a\n"));
+    const p = { folders: [{ workspaceId: api.id, baseBranch: "next" }] };
+    expect(await pick(ref.threadId, p, { decision: "carry" })).toMatchObject({
+      ok: false,
+      reason: "unsaved_work",
+      files: 1,
+      options: ["commit", "discard"],
+    });
+    expect(await segments(ref.threadId)).toHaveLength(1);
+    expect(await getSession(t.space, ref.sessionId)).toMatchObject({ baseBranch: null });
+    expect(existsSync(path.join(first.workdir, "a.md"))).toBe(true);
+  });
+
   it("I2: commit keeps the work on the old segment's branch and the new target opens a segment", async () => {
     const api = await t.workspace();
     branchWith(api, "next", "NEXT.md");

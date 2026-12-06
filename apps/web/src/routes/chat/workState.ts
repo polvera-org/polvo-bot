@@ -43,7 +43,10 @@ export interface StatusLineInput {
   session: Pick<SessionDto, "id" | "workspaceId" | "branch" | "changes" | "prUrl" | "folders"> | null;
   /** The folder's name, as the owner called it. Null: the chat has no folder. */
   workspaceName: string | null;
-  /** The folder's base branch, when known. */
+  /**
+   * Where the conversation's folder goes, when known: the chat's picked target, else the folder's
+   * default branch. `freshness.baseBranch`, once measured, is the server's word on it.
+   */
   baseBranch: string | null;
   /**
    * What the working folder held at the end of the newest finished turn of this conversation
@@ -255,7 +258,8 @@ export function branchFactsOf(a: StatusLineInput): BranchFacts | null {
   else if (proposal?.state === "open" && proposal.unpushed) lines.push("New commits not sent yet");
   return {
     branch: proposal?.remoteBranch ?? work?.remoteBranch ?? s.branch!,
-    target: work?.pr?.base || proposal?.baseBranch || a.baseBranch || null,
+    // The chat's own target (the server's effective base, I7) before the folder's default.
+    target: work?.pr?.base || proposal?.baseBranch || f?.baseBranch || a.baseBranch || null,
     lines,
   };
 }

@@ -157,4 +157,30 @@ describe.skipIf(!reachable)("the composer's pick", () => {
     const divider = items.find((i) => i.kind === "divider");
     expect(divider).toMatchObject({ kind: "divider", reason: "handover", handover: { harness: "fake", model: "fake-deep" } });
   });
+
+  it("a move of the start folder alone names the folder, not the program it kept", async () => {
+    const from = await folder("MovesFrom");
+    const to = await folder("MovesTo");
+    const t = await chat();
+    expect(
+      (await call("PATCH", `/api/threads/${t.id}`, { harness: "fake", folders: [{ workspaceId: from.id, baseBranch: null }] }))
+        .statusCode,
+    ).toBe(200);
+    w.harness.script(fakeScripts.reply("ok"));
+    const first = messageCreateResult.parse((await call("POST", `/api/threads/${t.id}/messages`, { text: "one" })).json());
+    await finished(first.run!.id);
+    w.harness.script(fakeScripts.reply("NOTE: moved over."));
+    const r = await call("PATCH", `/api/threads/${t.id}`, { folders: [{ workspaceId: to.id, baseBranch: null }] });
+    expect(r.statusCode).toBe(200);
+    w.harness.script(fakeScripts.reply("ok"));
+    const second = messageCreateResult.parse((await call("POST", `/api/threads/${t.id}/messages`, { text: "two" })).json());
+    await finished(second.run!.id);
+    const items = (await call("GET", `/api/threads/${t.id}/messages`)).json<ThreadTranscript>().items;
+    const divider = items.find((i) => i.kind === "divider");
+    expect(divider).toMatchObject({
+      kind: "divider",
+      reason: "handover",
+      handover: { harness: null, model: null, workspaceName: "MovesTo" },
+    });
+  });
 });

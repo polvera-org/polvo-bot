@@ -450,6 +450,38 @@ describe.skipIf(!reachable)("extra folders", () => {
     expect(await listSessionWorkspaces(t.space, ref.sessionId)).toEqual([]);
   });
 
+  it("says in the run's notice which picked folders a one-folder program does not get (plan 3.2)", async () => {
+    const api = await t.workspace("solo-api");
+    const web = await t.workspace("solo-web");
+    const docs = await t.workspace("solo-docs");
+    const agent = await t.agent({ name: "SoloPick", harness: "plain", defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const picked = await t.engine.threads.applyPick(
+      t.space,
+      ref.threadId,
+      {
+        folders: [
+          { workspaceId: api.id, baseBranch: null },
+          { workspaceId: web.id, baseBranch: null },
+          { workspaceId: docs.id, baseBranch: null },
+        ],
+      },
+      { by: by() },
+    );
+    expect(picked).toMatchObject({ ok: true });
+    const { req, runId } = await say(plain, ref.threadId, "look", fakeScripts.reply("ok"));
+    expect(req.extraDirs).toBeUndefined();
+    const notices = (await t.events(runId))
+      .filter((e) => e.type === "notice" && (e as { code?: string }).code === "workspace")
+      .map((n) => (n as { message: string }).message);
+    expect(notices).toEqual([
+      'The folder "solo-web" is not available to this program, so it is not in this run.',
+      'The folder "solo-docs" is not available to this program, so it is not in this run.',
+    ]);
+    // The pick stays: nothing is cut for the folders the program cannot take.
+    expect(await listSessionWorkspaces(t.space, ref.sessionId)).toEqual([]);
+  });
+
   it("keeps the network off when any folder the run gets has it off", async () => {
     const api = await t.workspace();
     const web = await t.workspace();

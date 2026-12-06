@@ -291,6 +291,22 @@ describe("what the Changes sheet says about the branch", () => {
     expect(facts(input({ baseBranch: null }))).toEqual(["agent/fix-title"]);
   });
 
+  it("names the chat's picked target, not the folder's default branch, before any pull request", () => {
+    // The folder's default is dev; the chat goes to release/1.2, as the server measured it.
+    expect(facts(input({ baseBranch: "dev", freshness: fresh(2, 0, "release/1.2") }))).toEqual([
+      "agent/fix-title → release/1.2",
+      "2 commits behind release/1.2",
+    ]);
+    // Not measured yet: the target the line was given (the chat's pick, else the default).
+    expect(facts(input({ baseBranch: "release/1.2", freshness: null }))).toEqual([
+      "agent/fix-title → release/1.2",
+    ]);
+    // A proposal or an open pull request says where it really goes.
+    expect(
+      facts(input({ freshness: fresh(0, 0, "release/1.2"), proposals: [proposal({ baseBranch: "main" })] })),
+    ).toEqual(["polvo/fix-title → main"]);
+  });
+
   it("is nothing before the first message and for a chat without a folder", () => {
     expect(facts(input({ session: null }))).toBeNull();
     expect(facts(input({ session: session({ branch: null }) }))).toBeNull();
@@ -453,8 +469,8 @@ describe("the line on screen", () => {
     return { ...view, onOpen, qc };
   }
 
-  /** Answer every request; keep what was sent with PATCH. */
-  function serve() {
+  /** Answer every request; keep what was sent with PATCH. `answer` may answer a change otherwise. */
+  function serve(answer: (body: unknown) => { status: number; body: unknown } | undefined = () => undefined) {
     const sent: { method: string; path: string; body: unknown }[] = [];
     vi.stubEnv("VITE_MOCK", "0");
     vi.stubGlobal(
@@ -462,13 +478,15 @@ describe("the line on screen", () => {
       vi.fn((url: string | URL | Request, init?: RequestInit) => {
         const path = new URL(String(url instanceof Request ? url.url : url), "http://x").pathname;
         const method = init?.method ?? "GET";
-        if (method !== "GET")
-          sent.push({ method, path, body: typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : null });
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : null;
+        if (method !== "GET") sent.push({ method, path, body });
         // Reads are not this test's: what the cache holds stays.
         if (method === "GET")
           return Promise.resolve(
             new Response(JSON.stringify({ error: { code: "not_found", message: "" } }), { status: 404 }),
           );
+        const a = answer(body);
+        if (a) return Promise.resolve(new Response(JSON.stringify(a.body), { status: a.status }));
         return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
       }),
     );
@@ -645,6 +663,50 @@ describe("the line on screen", () => {
       });
     });
 
+    it("finds a branch past the newest fifty by the start of its name, says the list is cut short, and fetches once", async () => {
+      const sent = serve();
+      const { qc } = show();
+      const list = (items: { name: string }[]) => ({
+        defaultBranch: "main",
+        items: items.map((b, i) => ({ ...b, sha: `s${i}`, committedAt: null })),
+        fetchedAt: null,
+      });
+      qc.setQueryData(
+        spaceKey(SPACE.polvera, "workspaces", DOCS, "branches"),
+        list(Array.from({ length: 50 }, (_, i) => ({ name: `feature/${i}` }))),
+      );
+      qc.setQueryData(
+        spaceKey(SPACE.polvera, "workspaces", DOCS, "branches", { q: "release" }),
+        list([{ name: "release/1.2" }]),
+      );
+      openPanel();
+      fireEvent.click(panel().getByRole("button", { name: "docs goes to main. Change" }));
+      const goesTo = () => within(panel().getByRole("radiogroup", { name: "Goes to" }));
+      expect(goesTo().getAllByRole("radio")).toHaveLength(50);
+      expect(panel().getByText("The 50 newest branches. Type the start of a name for another.")).toBeInTheDocument();
+      // Opening the list fetches the folder once, so a branch pushed since shows too.
+      const refreshes = () =>
+        vi
+          .mocked(globalThis.fetch)
+          .mock.calls.map(([u]) => String(u instanceof Request ? u.url : u))
+          .filter((u) => u.includes(`/workspaces/${DOCS}/branches`) && u.includes("refresh=true"));
+      await waitFor(() => expect(refreshes()).toHaveLength(1));
+      fireEvent.change(panel().getByRole("textbox", { name: "Find a branch" }), {
+        target: { value: "release" },
+      });
+      fireEvent.click(await panel().findByRole("radio", { name: "release/1.2" }));
+      expect(panel().queryByRole("radiogroup", { name: "Goes to" })).toBeNull();
+      expect(refreshes()).toHaveLength(1);
+      fireEvent.click(panel().getByRole("button", { name: "Apply" }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]!.body).toEqual({
+        folders: [
+          { workspaceId: FOLDER, baseBranch: null },
+          { workspaceId: DOCS, baseBranch: "release/1.2" },
+        ],
+      });
+    });
+
     it("asks calmly before another program: Switch or Cancel, the choices held, Escape goes back", async () => {
       const sent = serve();
       show();
@@ -668,6 +730,40 @@ describe("the line on screen", () => {
       expect(sent[0]!.body).toEqual({ harness: "codex" });
       // It never says a new conversation starts.
       expect(document.body).not.toHaveTextContent(/new conversation/i);
+    });
+
+    it("asks about changes nobody settled when the server says so, after the panel closes, and repeats with the answer", async () => {
+      const unsaved = {
+        reason: "unsaved_work",
+        files: 2,
+        additions: 5,
+        deletions: 1,
+        appCommits: 0,
+        options: ["commit", "discard"],
+      };
+      const sent = serve((body) =>
+        (body as { decision?: string } | null)?.decision
+          ? undefined
+          : { status: 409, body: { error: { code: "conflict", message: "Unsaved work", details: unsaved } } },
+      );
+      show({ session: session({ changes: "uncommitted" }) });
+      openPanel();
+      fireEvent.click(panel().getByRole("radio", { name: "Codex" }));
+      fireEvent.click(panel().getByRole("button", { name: "Apply" }));
+      fireEvent.click(panel().getByRole("button", { name: "Switch" }));
+      const ask = await screen.findByRole("dialog", { name: "First, the changes" });
+      // The panel closed on Apply: the question stands alone.
+      expect(screen.queryByRole("dialog", { name: "Thinks with, works in" })).toBeNull();
+      expect(ask).toHaveTextContent("2 files changed (+5 −1).");
+      fireEvent.click(within(ask).getByRole("button", { name: "Keep changes and switch" }));
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[0]).toEqual({ method: "PATCH", path: `/api/threads/${THREAD}`, body: { harness: "codex" } });
+      expect(sent[1]).toEqual({
+        method: "PATCH",
+        path: `/api/threads/${THREAD}`,
+        body: { harness: "codex", decision: "commit" },
+      });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "First, the changes" })).toBeNull());
     });
 
     it("asks the same before another start folder, and Cancel keeps the choices", () => {

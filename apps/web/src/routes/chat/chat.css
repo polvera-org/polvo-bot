@@ -1893,6 +1893,14 @@
   border: 1px solid var(--polvo-border-strong);
   border-radius: var(--polvo-radius-md);
 }
+/* the filter above a folder's branches, in line with the list under it */
+.setup-base__find {
+  margin: 0 0 var(--polvo-space-1) 30px;
+}
+.setup-base__find + .setup-base__note,
+.setup-base + .setup-base__note {
+  margin: 0 0 var(--polvo-space-2) 30px;
+}
 .setup-base__item.polvo-button {
   min-width: 0;
   justify-content: flex-start;

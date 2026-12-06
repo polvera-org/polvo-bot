@@ -77,6 +77,29 @@ describe("the line", () => {
       spokenModel: "Claude Code · Opus 4.5",
       folders: "polvo-bot +2",
       behind: 2,
+      unused: 0,
+    });
+  });
+
+  it("counts only the folders a one-folder program is given; the others are named apart", () => {
+    const h = [
+      { ...HARNESSES[0]!, extraDirs: true },
+      { ...HARNESSES[1]!, extraDirs: false },
+    ] as HarnessDto[];
+    expect(setupLineOf(workspace({ harness: "codex", model: null, maxFolders: 1 }), h)).toMatchObject({
+      folders: "polvo-bot",
+      behind: 1,
+      unused: 2,
+    });
+    // The program the server reports for the chat, when the list does not say.
+    expect(setupLineOf(workspace({ maxFolders: 1 }), HARNESSES)).toMatchObject({
+      folders: "polvo-bot",
+      unused: 2,
+    });
+    // Before the router picks a program, every picked folder counts.
+    expect(setupLineOf(workspace({ harness: null, model: null, maxFolders: 1 }), h)).toMatchObject({
+      folders: "polvo-bot +2",
+      unused: 0,
     });
   });
 
@@ -126,6 +149,23 @@ describe("the draft", () => {
     const codex = setHarness(applied, applied, "codex");
     expect(codex).toMatchObject({ harness: "codex", model: null });
     expect(setHarness(codex, applied, "claude")).toMatchObject({ harness: "claude", model: "opus" });
+  });
+
+  it("keeps only the start folder for a program that works in one, and leaves the pick whole otherwise", () => {
+    const applied = draftOf(workspace());
+    const marked = markStart(applied, DOCS);
+    const one = setHarness(marked, applied, "codex", 1);
+    expect(one.folders).toEqual([{ workspaceId: DOCS, baseBranch: null }]);
+    expect(pickBody(applied, one)).toEqual({
+      harness: "codex",
+      folders: [{ workspaceId: DOCS, baseBranch: null }],
+    });
+    expect(ids(setHarness(applied, applied, "codex", 2))).toEqual([BOT, DOCS]);
+    expect(ids(setHarness(applied, applied, "codex", 5))).toEqual([BOT, DOCS, NOTES]);
+    expect(ids(setHarness(applied, applied, "codex"))).toEqual([BOT, DOCS, NOTES]);
+    // No folder stays no folder.
+    const bare = draftOf(workspace({ folders: [] }));
+    expect(setHarness(bare, bare, "codex", 1).folders).toEqual([]);
   });
 
   it("ticks in the list's order, keeps the start folder first, and moves the mark when it is unticked", () => {

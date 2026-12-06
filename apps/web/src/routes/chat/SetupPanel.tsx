@@ -2,16 +2,18 @@ import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockw
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import type { ThreadSettingsInput, ThreadWorkspaceDto } from "@polvo/shared";
-import { Button, Checkbox, Icon, SegmentedControl, SkeletonList, useToast } from "@polvo/ui";
+import { Button, Checkbox, Icon, Input, SegmentedControl, SkeletonList, useToast } from "@polvo/ui";
 import { useMutation } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import {
   ApiError,
+  BRANCH_LIST_LIMIT,
   errorMessage,
   useHarnesses,
   useInvalidateSpace,
+  useRefreshWorkspaceBranches,
   useWorkspaceBranches,
   useWorkspaces,
   type Workspace,
@@ -46,9 +48,14 @@ export function handoverTitle(agentName: string, where: string): string {
   return `${agentName} will continue ${where}.`;
 }
 
+/** How long the branch filter waits after the last key before it asks the server. */
+export const BRANCH_FILTER_MS = 250;
+
 /**
- * A folder's base branch, as a small list under its row: the folder's branches, newest first.
- * Inline rather than a menu, so it stays inside the popover and the phone's sheet.
+ * A folder's base branch, as a small list under its row: the folder's branches, newest first, and
+ * a filter above them that finds any branch by the start of its name (the list holds only the
+ * newest). Opening it fetches the folder once, so a branch pushed since shows too. Inline rather
+ * than a menu, so it stays inside the popover and the phone's sheet.
  */
 function BaseList({
   workspaceId,
@@ -59,35 +66,92 @@ function BaseList({
   current: string | null;
   onPick: (branch: string) => void;
 }) {
-  const branches = useWorkspaceBranches(workspaceId);
-  if (branches.isPending) return <SkeletonList label="Loading the branches" rows={2} />;
+  const [text, setText] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQ(text.trim()), BRANCH_FILTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  const branches = useWorkspaceBranches(workspaceId, true, q);
+  const { mutate: refresh } = useRefreshWorkspaceBranches(workspaceId);
+  // Once per opening. A failed fetch is the server's to log: the list stays the mirror's.
+  const refreshed = useRef(false);
+  useEffect(() => {
+    if (refreshed.current) return;
+    refreshed.current = true;
+    refresh();
+  }, [refresh]);
+
+  const find = (
+    <div className="setup-base__find">
+      <Input
+        aria-label="Find a branch"
+        placeholder="Find a branch"
+        value={text}
+        autoComplete="off"
+        spellCheck={false}
+        autoCapitalize="none"
+        onChange={(e) => setText(e.target.value)}
+      />
+    </div>
+  );
+  if (branches.isPending)
+    return (
+      <>
+        {find}
+        <SkeletonList label="Loading the branches" rows={2} />
+      </>
+    );
   if (branches.isError)
     return (
-      <p className="setup-base__note">
-        {errorMessage(branches.error, "Couldn't read the branches. Try again.")}
-      </p>
+      <>
+        {find}
+        <p className="setup-base__note">
+          {errorMessage(branches.error, "Couldn't read the branches. Try again.")}
+        </p>
+      </>
+    );
+  const items = branches.data.items;
+  if (items.length === 0)
+    return (
+      <>
+        {find}
+        <p className="setup-base__note">
+          {q ? `No branch starts with “${q}”.` : "This folder has no branches yet."}
+        </p>
+      </>
     );
   return (
-    <div className="setup-base polvo-scroll" role="radiogroup" aria-label="Goes to">
-      {branches.data.items.map((b) => (
-        <Button
-          key={b.name}
-          variant="ghost"
-          size="sm"
-          role="radio"
-          aria-checked={b.name === current}
-          className="setup-base__item"
-          onClick={() => onPick(b.name)}
-        >
-          <span className="setup-ellipsis" title={b.name}>
-            {b.name}
-          </span>
-          {b.name === branches.data.defaultBranch ? (
-            <span className="setup-base__aside">default</span>
-          ) : null}
-        </Button>
-      ))}
-    </div>
+    <>
+      {find}
+      <div className="setup-base polvo-scroll" role="radiogroup" aria-label="Goes to">
+        {items.map((b) => (
+          <Button
+            key={b.name}
+            variant="ghost"
+            size="sm"
+            role="radio"
+            aria-checked={b.name === current}
+            className="setup-base__item"
+            onClick={() => onPick(b.name)}
+          >
+            <span className="setup-ellipsis" title={b.name}>
+              {b.name}
+            </span>
+            {b.name === branches.data.defaultBranch ? (
+              <span className="setup-base__aside">default</span>
+            ) : null}
+          </Button>
+        ))}
+      </div>
+      {items.length >= BRANCH_LIST_LIMIT ? (
+        <p className="setup-base__note">
+          {q
+            ? `The ${BRANCH_LIST_LIMIT} newest that start with “${q}”. Type more of the name for another.`
+            : `The ${BRANCH_LIST_LIMIT} newest branches. Type the start of a name for another.`}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -386,7 +450,9 @@ export function SetupPanel({
                 aria-label="Program"
                 options={(harnesses.data ?? []).map((h) => ({ value: h.id, label: h.name }))}
                 value={draft.harness ?? ""}
-                onValueChange={(id) => setDraft((d) => setHarness(d, applied, id))}
+                onValueChange={(id) =>
+                  setDraft((d) => setHarness(d, applied, id, maxFoldersOf(ws, harnesses.data, id)))
+                }
               />
               {harness ? (
                 <div className="setup-panel__models" role="radiogroup" aria-label="Model">
@@ -449,7 +515,14 @@ export function SetupPanel({
               })}
             </ul>
           )}
-          {full && max < list.length ? (
+          {draft.folders.length > max ? (
+            // Picked earlier, for another program: kept, but this one is not given them.
+            <p className="setup-panel__empty" data-testid="setup-unused">
+              {max === 1
+                ? `This program works in one folder at a time: only ${startName ?? "the start folder"} is in its runs.`
+                : `This program takes up to ${max} folders: the others stay picked but are not in its runs.`}
+            </p>
+          ) : full && max < list.length ? (
             <p className="setup-panel__empty">
               {max === 1
                 ? "This program works in one folder at a time."

@@ -120,8 +120,9 @@ export function createWorkdirs(deps: WorkdirDeps) {
   /**
    * The session's folders, created if this is their first run: the default one (the cwd), then one
    * checkout per extra folder of its agent. A broken default fails; a broken extra is skipped.
-   * `extras: false` (the default): the default folder only, for a harness that cannot be given
-   * more, and for callers that need just the cwd. `from` (orchestration's `spawn`, a stacked
+   * Without `extras`: the default folder only, for callers that need just the cwd. `extras: false`:
+   * the default folder only, for a harness that cannot be given more; each extra folder of the
+   * segment is named in `skipped`, so the run's notice says it is not in this run. `from` (orchestration's `spawn`, a stacked
    * child): a new copy starts at the tip of that `agent/` branch instead of the base branch.
    *
    * A child chat (orchestration) works in one folder: it gets no extra folders, and when its copy
@@ -142,9 +143,24 @@ export function createWorkdirs(deps: WorkdirDeps) {
       child,
       ...(o.from ? { from: o.from } : {}),
     });
-    if (!o.extras || child) return { ...main, extras: [], skipped: [] };
+    if (child || o.extras === undefined) return { ...main, extras: [], skipped: [] };
+    if (!o.extras) return { ...main, extras: [], skipped: await notMounted(space, main.session, agent) };
     const { extras, skipped } = await ensureExtras(space, rt, main.session, agent, memory);
     return { ...main, extras, skipped };
+  }
+
+  /**
+   * `extras: false` is a run whose harness cannot be given more than one folder: the extra
+   * folders stay selected but are not mounted, and the run's notice says so, one sentence each
+   * (workspace-composer plan 3.2).
+   */
+  async function notMounted(space: SpaceRef, session: Session, agent: Agent): Promise<string[]> {
+    if (session.parentSessionId) return [];
+    const folders = (await selectedFolders(space, session, agent)).filter((f) => !f.primary);
+    return folders.map(
+      (f) =>
+        `The folder "${f.workspace.name}" is not available to this program, so it is not in this run.`,
+    );
   }
 
   /** True when the session is a segment of a child chat (a chat with a lead). */

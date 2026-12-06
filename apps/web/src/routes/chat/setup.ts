@@ -35,6 +35,11 @@ export interface SetupLine {
   folders: string;
   /** How many of the chat's folders are behind their base. */
   behind: number;
+  /**
+   * Picked folders the chat's program cannot be given (it works in one folder): kept in the pick,
+   * not in the runs, so not counted in `folders`.
+   */
+  unused: number;
 }
 
 type Harnesses = readonly Pick<HarnessDto, "id" | "name" | "models" | "extraDirs">[] | undefined;
@@ -80,15 +85,22 @@ const ordered = <T extends { primary: boolean }>(folders: readonly T[]): T[] => 
   return start ? [start, ...folders.filter((f) => f !== start)] : [];
 };
 
+/**
+ * The line counts the folders the next run works in: once the chat's program is known, only as
+ * many as it takes. Before that (the router picks on the first message), every picked folder.
+ */
 export function setupLineOf(ws: ThreadWorkspaceDto, harnesses: Harnesses): SetupLine {
   const words = modelWords(harnesses, ws.harness, ws.model);
-  const folders = ordered(ws.folders);
+  const all = ordered(ws.folders);
+  const max = ws.harness !== null ? maxFoldersOf(ws, harnesses, ws.harness) : Infinity;
+  const folders = all.slice(0, max);
   const first = folders[0];
   return {
     model: words.short,
     spokenModel: words.full,
     folders: first ? `${first.name}${folders.length > 1 ? ` +${folders.length - 1}` : ""}` : "No folder",
     behind: folders.filter((f) => (f.behind ?? 0) > 0).length,
+    unused: all.length - folders.length,
   };
 }
 
@@ -104,10 +116,24 @@ export function draftOf(ws: ThreadWorkspaceDto): SetupDraft {
   };
 }
 
-/** Another program lands on Auto; going back to the chat's own program lands on its model. */
-export function setHarness(d: SetupDraft, applied: SetupDraft, harness: string): SetupDraft {
+/**
+ * Another program lands on Auto; going back to the chat's own program lands on its model. A
+ * program that takes fewer folders (`max`, one for most) keeps the start folder and the first
+ * others up to it: the pick never holds a folder the program would not be given.
+ */
+export function setHarness(
+  d: SetupDraft,
+  applied: SetupDraft,
+  harness: string,
+  max = Infinity,
+): SetupDraft {
   if (harness === d.harness) return d;
-  return { ...d, harness, model: harness === applied.harness ? applied.model : null };
+  return {
+    ...d,
+    harness,
+    model: harness === applied.harness ? applied.model : null,
+    folders: d.folders.length > max ? d.folders.slice(0, Math.max(1, max)) : d.folders,
+  };
 }
 
 /** Keep the start folder first and the rest in the list's order. */

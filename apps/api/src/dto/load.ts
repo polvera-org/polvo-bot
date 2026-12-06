@@ -236,16 +236,25 @@ export async function loadTranscript(
     const plain = DIVIDER[seg.startedReason ?? ""];
     if (!plain) return null;
     const segmentIndex = seg.segmentIndex ?? 0;
-    // A switch of harness, model or start folder that carried a note over: the chat goes on.
-    const handover = plain !== "compact" && !!seg.summary;
-    const reason: ThreadDividerReason = handover ? "handover" : plain;
-    const base = { kind: "divider" as const, id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason };
-    if (handover) {
-      const moved = plain === "workspace-changed" && seg.workspaceId ? await getWorkspace(space, seg.workspaceId) : null;
-      return { ...base, handover: { harness: seg.harness, model: seg.model, workspaceName: moved?.name ?? null } };
-    }
-    if (reason !== "compact") return base;
     const prev = seg.threadId && segmentIndex > 0 ? await getSegment(space, seg.threadId, segmentIndex - 1) : null;
+    // A switch of harness, model or start folder that carried a note over: the chat goes on. The
+    // divider names only what moved; a note with nothing moved (a new target that kept the work on
+    // the old branch) is the plain divider, not a switch.
+    if (plain !== "compact" && seg.summary) {
+      const programMoved = !prev || prev.harness !== seg.harness || prev.model !== seg.model;
+      const folderMoved = prev ? prev.workspaceId !== seg.workspaceId : plain === "workspace-changed";
+      const moved = folderMoved && seg.workspaceId ? await getWorkspace(space, seg.workspaceId) : null;
+      const handover = {
+        harness: programMoved ? seg.harness : null,
+        model: programMoved ? seg.model : null,
+        workspaceName: moved?.name ?? null,
+      };
+      if (programMoved || moved)
+        return { kind: "divider", id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason: "handover", handover };
+    }
+    const reason: ThreadDividerReason = plain;
+    const base = { kind: "divider" as const, id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason };
+    if (reason !== "compact") return base;
     return {
       ...base,
       compaction: {

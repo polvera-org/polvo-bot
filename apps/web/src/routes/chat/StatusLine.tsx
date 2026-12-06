@@ -36,9 +36,18 @@ function lastReport(rows: readonly Row[], sessionId: string | null) {
 const behindText = (n: number, phone: boolean) =>
   phone ? `${n} behind` : `${n} ${n === 1 ? "folder" : "folders"} behind`;
 
+/** "1 more folder picked, not in use by this program". */
+const unusedText = (n: number) =>
+  `${n} more ${n === 1 ? "folder" : "folders"} picked, not in use by this program`;
+
 /** The setup in words, for the button's name. */
 function setupWords(line: SetupLine): string {
-  return [line.spokenModel, line.folders, line.behind > 0 ? behindText(line.behind, false) : null]
+  return [
+    line.spokenModel,
+    line.folders,
+    line.unused > 0 ? unusedText(line.unused) : null,
+    line.behind > 0 ? behindText(line.behind, false) : null,
+  ]
     .filter(Boolean)
     .join(". ");
 }
@@ -131,6 +140,10 @@ function useLineInput({
 }): StatusLineInput {
   const hasFolder = workspaceName !== null;
   const workspaces = useWorkspaces().data;
+  // The chat's picked target for its start folder (I7), before the folder's default branch.
+  const picked = useThreadWorkspace(threadId).data?.folders.find(
+    (f) => f.primary && f.workspaceId === session?.workspaceId,
+  )?.baseBranch;
   const proposals = useThreadProposals(threadId).data;
   const work = useThreadWork(hasFolder ? threadId : "").data;
   // Only a conversation with a copy of the folder has a branch to measure.
@@ -140,7 +153,8 @@ function useLineInput({
   return {
     session,
     workspaceName,
-    baseBranch: workspaces?.find((w) => w.id === session?.workspaceId)?.defaultBranch ?? null,
+    baseBranch:
+      picked ?? workspaces?.find((w) => w.id === session?.workspaceId)?.defaultBranch ?? null,
     report,
     proposals: proposals ?? [],
     work: work ?? [],

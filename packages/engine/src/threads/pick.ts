@@ -257,6 +257,9 @@ export async function applyPick(
           await segmentWith({ reason: "new", fresh: true, ...(summary ? { summary } : {}) }),
         );
         if (stop) return stop;
+      } else if (dirty && o.decision !== "discard") {
+        // Kept work is only ever dropped on the owner's discard (I2); `questionOf` asks first.
+        return dirty;
       } else if (mainRef) {
         await c.actions.discardRef(space, current, mainRef, { confirm: dirty !== null, by: o.by });
       }
@@ -322,8 +325,14 @@ async function questionOf(
       }
       return ask;
     }
-  if (decision || !mainRef) return null;
-  if (plan.baseChange) return unsavedOf(c, mainRef, ["commit", "discard"]);
+  if (!mainRef) return null;
+  // A new target recuts the checkout: only commit keeps the work and only discard drops it. Any
+  // other answer (carry, or one meant for another question) is asked again (I2).
+  if (plan.baseChange)
+    return decision === "commit" || decision === "discard"
+      ? null
+      : unsavedOf(c, mainRef, ["commit", "discard"]);
+  if (decision) return null;
   // A harness switch carries the checkout to the next segment: only unsaved files are asked about.
   if (plan.modelChange && ran > 0 && !plan.primaryChange)
     return unsavedOf(c, mainRef, ["commit", "discard"], false);
