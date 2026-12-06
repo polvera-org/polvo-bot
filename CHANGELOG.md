@@ -83,6 +83,25 @@ open pull requests in full, once.
   to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
   text goes to OpenRouter with each turn of the call, after redaction.
 
+### Chat
+
+- **Each chat picks its model, folders and target branches under the composer.** The strip under
+  the composer shows the chat's model, its folders (`polvo-bot +2`), how many are behind and the
+  uncommitted changes. Clicking it opens a panel (a sheet on a phone) to pick the program and
+  model, across harnesses or Auto, and up to 1 + 4 folders, each with the branch its `agent/`
+  branch is cut from, syncs from, counts behind against and opens pull requests into; a branch the
+  folder doesn't have is refused. A pick stays with the chat and goes with the next message.
+  Changing the program, the model or the folder the chat starts in asks first, then continues the
+  same chat from the old agent's hand-over note, and a divider says so. "Thinks with" and "Works
+  in" leave the ⋯ menu. A chat with no pick works as before.
+- **The helpers strip shows only open helpers, with their faces.** Closed helpers no longer count
+  or list above the composer, and the strip hides when none is open. Each count shows its agents'
+  faces (up to 3, then "+N"; on a phone, faces and numbers only).
+- **"/" in the composer offers the agent's skills.** After the built-in commands, the list shows
+  the chat agent's skills, each with its name and description; typing narrows it (`/rev` picks
+  `/review`), and a typed skill is marked as a command. On Claude Code, a message that starts with
+  one of the run's skills loads that skill.
+
 ### Agents
 
 - **Any agent can be the main agent.** In an agent's editor, under Advanced, the main agent is
