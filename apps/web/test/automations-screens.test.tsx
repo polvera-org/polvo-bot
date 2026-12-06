@@ -1,4 +1,4 @@
-import type { AutomationDto, AutomationRunDto } from "@polvo/shared";
+import { MAIN_AGENT_REF, type AutomationDto, type AutomationRunDto } from "@polvo/shared";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -119,6 +119,48 @@ describe("automations list", () => {
         false,
       ),
     );
+  });
+
+  it("shows the main agent's face on a routine that asks it by reference", async () => {
+    const { server, router } = renderApp("/automations/new", polvera);
+    const made = await fetchJson<AutomationDto>(server, "/automations", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Daily plan",
+        enabled: false,
+        nodes: [
+          {
+            id: "start",
+            type: "core.manual",
+            kind: "trigger",
+            label: "By hand",
+            config: {},
+            position: { x: 0, y: 0 },
+          },
+          {
+            id: "ask",
+            type: "core.prompt_agent",
+            kind: "action",
+            label: "Plan the day",
+            config: { agentId: MAIN_AGENT_REF, prompt: "Plan my day from what you know." },
+            position: { x: 240, y: 0 },
+          },
+        ],
+        edges: [{ id: "e1", source: "start", target: "ask" }],
+      }),
+    });
+    await act(() => router.navigate("/automations"));
+    const p = await inPage();
+    const row = await p.findByRole("link", { name: /Daily plan/ });
+    expect(row).toHaveAttribute("href", `/automations/${made.id}`);
+    // Lesson Writer is Polvera's main agent: its face, not the generic mark.
+    const face = await waitFor(() => {
+      const f = row.querySelector(".polvo-agent-avatar");
+      expect(f).not.toBeNull();
+      return f!;
+    });
+    expect(face).toHaveAttribute("aria-label", "Lesson Writer");
+    expect(face).toHaveAttribute("data-state", "sleeping");
   });
 
   it("teaches when there is nothing yet", async () => {

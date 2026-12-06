@@ -19,6 +19,7 @@ import type { Engine } from "../compose/index.js";
 import type { HostTool, HostToolResult } from "../extension/index.js";
 import { reasonsInWords } from "../orchestration/limits.js";
 import { childOf } from "../orchestration/service.js";
+import { effectiveBase } from "../sessions/folders-of.js";
 import type { RunScope } from "../tools/scope.js";
 import { refuse, refusalOf, sentences } from "./refusals.js";
 import type { ProposalToolRefusal } from "./refusals.js";
@@ -320,7 +321,7 @@ export function proposalTools(engine: Engine, o: ProposalToolsDeps): HostTool[] 
         const workspaceId = session.workspaceId;
         const workspace = await getWorkspace(scope.space, workspaceId);
         const st = await deps.workspaces.status(ref);
-        const base = workspace?.baseBranch ?? null;
+        const base = workspace ? effectiveBase(workspace, session.baseBranch) : null;
         const behind = base
           ? await deps.workspaces
               .behind({ mirrorPath: ref.mirrorPath, baseBranch: base, baseSha: ref.baseSha })

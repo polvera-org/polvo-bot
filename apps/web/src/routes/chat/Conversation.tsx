@@ -18,9 +18,11 @@ import {
   Picture,
   RoutineRunCard,
 } from "./cards";
+import { useHarnesses } from "../../api";
 import { useChatEnv } from "./env";
 import { Helper } from "./Helper";
 import type { Row } from "./history";
+import { continueWords, modelWords } from "./setup";
 import { MemoryLine } from "./Memory";
 import { isRunning, pendingApproval, stoppedLine, type RunPart, type RunView } from "./run";
 import { ToolCallRows, useOpenRows } from "./ToolCalls";
@@ -31,13 +33,22 @@ import { clock, compactionNumbers, dividerWords, type DividerKind } from "./word
 export function Divider({
   kind,
   compaction,
+  handover,
 }: {
   kind: DividerKind;
   compaction?: CompactionNumbers | undefined;
+  handover?: { harness: string | null; model: string | null; workspaceName: string | null } | undefined;
 }) {
   const env = useChatEnv();
+  const harnesses = useHarnesses().data;
   const [open, setOpen] = useState(false);
-  const words = dividerWords(kind, env.agent.name);
+  const where = handover
+    ? continueWords({
+        program: handover.harness ? modelWords(harnesses, handover.harness, handover.model).full : null,
+        start: handover.workspaceName,
+      })
+    : "";
+  const words = dividerWords(kind, env.agent.name, where || undefined);
   const numbers = compactionNumbers(compaction);
   return (
     <div
@@ -294,10 +305,6 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
   const stopped = stoppedLine(run);
   const blocks = useMemo(() => turnBlocks(run), [run]);
   const openRows = useOpenRows();
-  const pick = run.pick ? env.thinksWith(run.pick.harness, run.pick.model) : null;
-  const pickLine = pick
-    ? `Using ${pick}${env.workspaceName ? ` · in ${env.workspaceName}` : ""}`
-    : null;
   return (
     <article
       className={`turn${running ? " turn--live" : ""}`}
@@ -309,25 +316,6 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
         <AgentAvatar seed={env.agent.seed} size={40} state={avatarState(run)} animated={running} />
       </div>
       <div className="turn__body">
-        {pickLine ? (
-          env.openModel && newest ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="chat-quiet chat-quiet--button chat-plain"
-              title={run.pick?.reason}
-              onClick={env.openModel}
-              data-testid="pick-line"
-            >
-              {pickLine}
-              <span className="chat-sr">. Change what it thinks with</span>
-            </Button>
-          ) : (
-            <p className="chat-quiet" data-testid="pick-line">
-              {pickLine}
-            </p>
-          )
-        ) : null}
         {blocks.map((b) =>
           b.kind === "rows" ? (
             <ToolCallRows key={`rows:${b.id}`} rows={b.rows} open={openRows} />
@@ -421,7 +409,9 @@ export function Conversation({
           case "hidden":
             return <Divider key={row.id} kind="hidden" />;
           case "divider":
-            return <Divider key={row.id} kind={row.reason} compaction={row.compaction} />;
+            return (
+              <Divider key={row.id} kind={row.reason} compaction={row.compaction} handover={row.handover} />
+            );
           case "message":
             return <MessageBubble key={row.id} row={row} onRemove={onRemoveQueued} />;
           case "note":

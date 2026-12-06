@@ -354,7 +354,8 @@ names, its sign-in. The base speaks the protocol, hardens every session (the mod
 model, both checked on the agent's own report), maps its updates to `HarnessEvent`s and answers
 every permission request in the host through the `RunPermissions` service (`hostPrompts`). An
 agent's skills reach Codex and Antigravity as a read-only session folder
-(`<hash>/.agents/skills/<slug>/SKILL.md`); Claude Code gets them as its `polvo` plugin. The base's
+(`<hash>/.agents/skills/<slug>/SKILL.md`); Claude Code gets them as its `polvo` plugin, in the
+same kind of hashed folder (`<stateDir>/claude/skills/<hash>`), placed by the base's code. The base's
 one host-side file is `src/local.ts`. See [the ACP README](../packages/acp/README.md).
 
 ## The MCP tool proxy
@@ -373,7 +374,9 @@ Agents reach Polvo's tools through one small MCP server inside the engine
   always needs the owner's approval. The approval stores a *binding*: exactly what will be done.
   After the yes, the tool acts on the binding, not on whatever the model sends the second time.
 - A call that takes longer than the harness allows is *held*: the model gets a handle and calls
-  `wait`.
+  `wait`. The proxy sends no progress while it holds a call, so each harness's hold
+  (`toolCallHoldMs`) is set under its client's idle timeout: Claude Code gives up on a silent call
+  after 5 minutes, so its hold is 4.
 - Output from a tool marked `untrusted` (web results) reaches the model wrapped in a delimited
   block, so it reads as data and not as instructions.
 
@@ -396,7 +399,8 @@ caller has no other helper at work, and there is budget left.
 The helper runs as a child run in the caller's folder. It gets the intersection of its own grants
 and the caller's, and a budget no larger than what the caller has left. Its cost rolls up to every
 ancestor. The caller gets back the helper's last message as a colleague's report, never its raw
-tool output. If the caller's run ends first, the helper is stopped.
+tool output. If the caller's run ends first, the helper is stopped, and the caller's chat says
+why (the owner stopped it, a limit, or the caller ended its turn without waiting).
 
 Detail: [engine README, "Delegation"](../packages/engine/README.md#delegation).
 
@@ -411,7 +415,14 @@ proposals come with it: `createOrchestration` builds them and registers them thr
 request" card reads. The API reads them as `orchestration.proposals`.
 
 - **Who leads.** An agent with `can_lead`, in its own chat (depth 0, not a child chat). Only the
-  owner sets `can_lead`; setup sets it for the main agent.
+  owner sets `can_lead`; setup sets it for the main agent, and so does "Make main agent".
+- **The main agent.** One per space, found by `getMainAgent` (`@polvo/db`) and nowhere else: the
+  agent `space_settings.default_agent_id` names while it is live and has direct chat, else the
+  oldest live agent with `can_lead` and direct chat, else none. Setup stores the lead it installs;
+  `POST /api/agents/:id/main` stores another (it turns `can_lead` on and adds the catalog lead's
+  skills). Channel intake, the lines drawn to a plugin's agents, the agent a routine added from
+  the catalog asks (`core/lead` resolves to it; the lead is installed only when there is none) and
+  the web app (`mainAgentId` on `GET /api/space/settings`) all read it.
 - **A child** is a chat of its own (`threads.parent_thread_id`) with a row in `children`, its own
   copy on its own `agent/*` branch and a background-class run. **Stacked** children are cut from
   the lead's branch and merged back into it; **independent** ones start from the base branch and

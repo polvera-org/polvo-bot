@@ -160,6 +160,27 @@ When Auto review is on, two more things appear:
 
 A repository can also be **paused** on its own with its **Pause** button.
 
+### Only pull requests with a label
+
+Under the repository's **Advanced**, while Auto review is on, **Only pull requests labelled**
+takes one label, for example `auto-review`. Polvo then acts only on the pull requests that carry
+it: reviews, fixes, the CI watch and answers to its questions. The others get nothing, not even a
+read of their CI. Letter case does not matter, and the label does not have to exist on GitHub yet.
+Leave the field empty to review every pull request, as before. While a label is set, the row says
+so with Advanced closed.
+
+- **Labelling a pull request later** starts its review: the next poll reviews the commit it is on.
+- **Taking the label off** stops new work from the next poll: a new commit is not reviewed, and
+  a run that already started finishes. Putting the label back on a commit that was already
+  reviewed starts nothing; the next commit is reviewed as usual.
+- **A review you ask for yourself** ignores the label: **Try again** on the Review page, or an
+  agent's `github_review_pr` tool.
+
+The label is a setting of the managed automation's trigger (`onlyLabel`; see
+[It is all automations](#it-is-all-automations)). An automation installed before this setting
+existed takes it the first time you save something on the repository's row; until then it
+reviews every pull request.
+
 ### Choosing the program
 
 **Runs on** lists the programs switched on in this space that can work on code Polvo does not
@@ -304,6 +325,19 @@ remote, no other branch, no credential). `POLVO_CHECK_BASE` holds that point's c
 `origin/<base branch>` points at it, so a check can ask what the pull request changed:
 `pnpm check:changed` uses it. A check that fails exactly the same way before and after a try at
 the fix is not given to Ayan again; the fix's entry says it may not be able to run there.
+
+**What a fix may not do.** A fix may not delete, skip or loosen a test or an assertion, or remove
+a permission, owner, role or login check, even one the pull request itself added. Before the
+checks run, Polvo reads the fix commit's own diff. When it deletes a test file, removes or skips a
+test, removes assertions, or removes a call such as `requireSpaceOwner(...)` (a call moved to
+another file does not count), the fix gets another try that is told what it removed, along with
+the failing checks the refused try was given. Commenting a test, an assertion or a check out
+counts as removing it, moving a test file out of the test folders counts as deleting it, and a new
+skip includes a changed `skipIf` condition. When the
+last try still removes one, or the diff is too large to read whole, nothing is pushed, landed or
+opened, in any mode: the fix's entry says `fix_refused` with the files and what was removed, and
+one comment on the pull request names the files and counts only. This reading is a heuristic: it
+reads lines, not code, so it can miss a check written in an unusual way.
 
 **On your own computer (development mode),** checks cannot run safely: there is no separate user,
 so a repository's code would run as you. So Polvo does not run them, and opens the fix pull

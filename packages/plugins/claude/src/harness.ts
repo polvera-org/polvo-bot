@@ -21,7 +21,7 @@ import { execCapture, failedHandle, runHarnessProcess, withRunContext } from "@p
 
 import { ClaudeError } from "./errors.js";
 
-import { buildClaudeArgs, computerRun } from "./args.js";
+import { buildClaudeArgs, CLAUDE_HARNESS_ID, computerRun } from "./args.js";
 import {
   API_KEY_ENV,
   authEnv,
@@ -39,10 +39,22 @@ import { claudeSettings, sandboxCacheDirs, sandboxCacheEnv, type DevSandbox } fr
 import { CLAUDE_MODELS } from "./models.js";
 import { closeOpenTools, createStreamState, mapClaudeMessage } from "./stream.js";
 
-export const CLAUDE_HARNESS_ID = "claude";
+export { CLAUDE_HARNESS_ID };
 
-/** Ten minutes: the CLI honours MCP_TOOL_TIMEOUT (verified on 2.1.322), set a minute above it. */
-export const CLAUDE_TOOL_CALL_HOLD_MS = 600_000;
+/**
+ * How long the CLI waits on an MCP call that sends no response and no progress notification
+ * (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, 5 minutes by default for an HTTP server). The proxy sends
+ * no progress, so a held call is silent: this, not MCP_TOOL_TIMEOUT, is the real limit. Set
+ * explicitly so a change of default cannot cut a held call short.
+ */
+export const CLAUDE_MCP_IDLE_TIMEOUT_MS = 300_000;
+
+/**
+ * Four minutes: a minute under the CLI's idle limit, so a held call (a long `delegate`) always
+ * comes back with its pending handle. Past the limit the CLI aborted the call with no handle
+ * (issue 244). A held approval lives as long, at most.
+ */
+export const CLAUDE_TOOL_CALL_HOLD_MS = CLAUDE_MCP_IDLE_TIMEOUT_MS - 60_000;
 
 export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   resume: true,
@@ -88,6 +100,7 @@ export function withoutForbidden(env: Record<string, string>): Record<string, st
 /** Adapter variables. `req.env` wins over these; auth wins over both. */
 export const CLAUDE_ADAPTER_ENV: Readonly<Record<string, string>> = {
   MCP_TOOL_TIMEOUT: String(CLAUDE_TOOL_CALL_HOLD_MS + 60_000),
+  CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(CLAUDE_MCP_IDLE_TIMEOUT_MS),
   // With nonessential traffic on, the CLI also reached a telemetry host through the proxy; with
   // this set only api.anthropic.com was seen (2.1.322, through a logging CONNECT proxy).
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -318,6 +331,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       withSkills: !summary && !untrusted,
       withMcp: !summary && !untrusted,
       settings: claudeSettings(req, o.sandbox ?? null),
+      ...(o.log ? { log: o.log } : {}),
     });
     let args: string[];
     try {
@@ -333,8 +347,8 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
         extraAllowedTools: o.extraAllowedTools ?? [],
       });
     } catch (err) {
-      // A refused run (S8, an untrusted resume) leaves nothing behind: the skills folder in the
-      // space's state folder has no other cleanup.
+      // A refused run (S8, an untrusted resume) leaves none of its own files behind. The skills
+      // folder in the space's state folder is shared and kept (`placeSkillsPlugin`).
       await removeRunFiles(files);
       throw err;
     }

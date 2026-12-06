@@ -43,6 +43,11 @@ export interface BundleDepsRequest {
   /** Agent and skill keys the automation needs installed along with it. */
   agents: string[];
   skills: string[];
+  /**
+   * A prompt step of the graph asks the main agent (`MAIN_AGENT_REF`): the space needs one, and
+   * it gets `skills`. Nothing in the graph is swapped for it.
+   */
+  mainAgent: boolean;
 }
 
 export interface AutomationsDeps {

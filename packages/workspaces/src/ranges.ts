@@ -53,6 +53,31 @@ export function createRangeOps(core: WsCore, snap: SnapshotOps) {
     },
 
     /**
+     * What the branch changes against the commit it started from, as one patch with no context
+     * lines and moves shown as renames: the host's guard on a fix commit (#256) reads it. Cut at
+     * `maxDiffBytes`; `truncated` then says the patch is incomplete.
+     */
+    async branchPatch(c: CheckoutRef): Promise<{ patch: string; truncated: boolean }> {
+      checkRef(c);
+      const mirror = await mirrorOf(c.mirrorPath);
+      const tip = await tipOf(mirror, c);
+      // -1: killed once the output passed the cap (anything else at -1 is a real failure).
+      const r = await hostGit(
+        mirror,
+        ["diff", "-U0", "-M", "--no-ext-diff", "--no-textconv", "--no-color", c.baseSha, tip],
+        { maxOutputBytes: maxDiffBytes + 1, ok: [0, -1] },
+      );
+      if (r.code !== 0 && !r.overflow)
+        throw new WorkspaceError("git", `git diff failed: ${r.stderr.trim().slice(0, 400)}`);
+      if (!r.overflow && r.raw.byteLength <= maxDiffBytes)
+        return { patch: r.stdout, truncated: false };
+      // Cut at the last whole line under the cap.
+      const head = r.raw.subarray(0, maxDiffBytes);
+      const end = head.lastIndexOf(0x0a);
+      return { patch: head.subarray(0, end + 1).toString("utf8"), truncated: true };
+    },
+
+    /**
      * What a merge commit on the branch is made of, for the land gate of a base sync (github-loop
      * design §4.4): the tip's parents, the paths where the tip differs from `base` (anything not
      * listed is exactly as the base has it), and whether `base` is in `remoteBase` (the base

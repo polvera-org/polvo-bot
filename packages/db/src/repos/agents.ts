@@ -101,7 +101,7 @@ export type CharacterLook = Record<string, unknown>;
 
 const look = nullable(json<CharacterLook>());
 
-const toAgent = (r: Raw, d: Dialect): Agent => ({
+export const toAgent = (r: Raw, d: Dialect): Agent => ({
   id: r.id as string,
   name: r.name as string,
   slug: r.slug as string,

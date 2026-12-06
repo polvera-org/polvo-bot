@@ -46,6 +46,7 @@ import { readingOrder } from "./editor/model/graph";
 import { referenceNamer, stepSummary } from "./editor/model/words";
 import { RunMark, StepGlyph, useAutomationContext } from "./parts";
 import {
+  AGENTS_PATH,
   FIRST_GOALS_DRAFT,
   WorkLoopGoals,
   WorkLoopLead,
@@ -136,10 +137,10 @@ function Sentence({ a }: { a: AutomationDto }) {
 }
 
 /**
- * The words under "Its chat": true to what the routine will post. Waiting for an agent in place of
- * the gone one (`agentGone`), for its agent to lead (`waitsForLead`: the agent's name), or for
- * goals, it posts nothing. On with no chat yet (a run that only checks opens none): the first run
- * that does something opens it.
+ * The words under "Its chat": true to what the routine will post. Waiting for a main agent in a
+ * space with none (`noMainAgent`), for an agent in place of the gone one (`agentGone`), for its
+ * agent to lead (`waitsForLead`: the agent's name), or for goals, it posts nothing. On with no
+ * chat yet (a run that only checks opens none): the first run that does something opens it.
  */
 export function chatRowWords(f: {
   thread: boolean;
@@ -147,7 +148,9 @@ export function chatRowWords(f: {
   waitsForGoals: boolean;
   waitsForLead?: string | null;
   agentGone?: boolean;
+  noMainAgent?: boolean;
 }): string {
+  if (f.noMainAgent) return "Runs post here once the space has a main agent.";
   if (f.agentGone) return "Runs post here once you choose an agent for it.";
   if (f.waitsForLead) return `Runs post here once ${f.waitsForLead} can lead.`;
   if (f.waitsForGoals) return "Runs post here once you have goals.";
@@ -184,6 +187,7 @@ export function AutomationDetail() {
   const quiet = leadGap !== null && automation.data !== undefined && needsLead(automation.data);
   const waitsForLead = quiet && leadGap.state === "cannot_lead" ? leadGap.name : null;
   const agentGone = quiet && leadGap.state === "missing";
+  const noMainAgent = quiet && leadGap.state === "no_main";
   const all = useAutomations();
 
   const [noteOpen, setNoteOpen] = useState(false);
@@ -239,6 +243,17 @@ export function AutomationDetail() {
    */
   const switchedOn = (name: string) => {
     // A gone agent never gets here: the server refuses to switch on a routine whose agent is gone.
+    // One that asks the main agent is switched on; it starts nothing until the space has one.
+    if (leadGap?.state === "no_main") {
+      toast({
+        title: `${name} is on`,
+        description:
+          "It starts nothing until the space has a main agent. Open an agent and choose Make main agent.",
+        variant: "success",
+        action: { label: "Open agents", onClick: () => void navigate(AGENTS_PATH) },
+      });
+      return;
+    }
     if (leadGap?.state === "cannot_lead") {
       // Before goals: without Can lead nothing starts, whatever the goals say.
       const { agentId, name: lead } = leadGap;
@@ -501,13 +516,13 @@ export function AutomationDetail() {
                   to={`/chat/${thread.id}`}
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description={chatRowWords({ thread: true, enabled: auto.enabled, waitsForGoals, waitsForLead, agentGone })}
+                  description={chatRowWords({ thread: true, enabled: auto.enabled, waitsForGoals, waitsForLead, agentGone, noMainAgent })}
                 />
               ) : (
                 <NavRow
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description={chatRowWords({ thread: false, enabled: auto.enabled, waitsForGoals, waitsForLead, agentGone })}
+                  description={chatRowWords({ thread: false, enabled: auto.enabled, waitsForGoals, waitsForLead, agentGone, noMainAgent })}
                 />
               )}
               {auto.source ? (

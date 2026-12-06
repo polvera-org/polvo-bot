@@ -30,8 +30,8 @@ for every agent, including the main one: turn it on by hand.
 The lead's tools are offered only in a lead's own chat: a run at depth 0, in an agent chat that is
 not a child, of an agent with Can lead on. A child, a `delegate` helper and a routine run in its
 own conversation never see them, and every call checks this again (refusal `not_lead`). A routine
-step `core.prompt_agent` with `thread: "agent"` is different: its run lands in the agent's own
-chat, so a lead woken that way leads exactly as when the owner writes there (the Work loop and
+step `core.prompt_agent` with `thread: "agent"` (or `thread: "chat"`, a chat with the agent the
+owner picked) is different: its run lands in the agent's own chat, so a lead woken that way leads exactly as when the owner writes there (the Work loop and
 Morning brief routines rely on it; [packages/bundles](../packages/bundles/README.md)). A lead's run
 also gets a guide to leading children appended to its instructions
 (`packages/engine/src/orchestration/guide.ts`). One of its lines: when a routine wakes the lead to
@@ -110,7 +110,7 @@ that says what to do next; the codes are listed in
 | `sync_child` | `child` | Stacked only. Commits both sides and merges the lead's branch into the child's copy. Conflicts are written into the child's files with markers (state `conflicts`); then tell the child to fix them | `{ state, conflicts, behind }` |
 | `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: asks the owner to approve its pull request | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
 | `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment. The lead's guide has it run once in its copy after the last merge and the lead's own edits, and on a child only when it is independent, once, before its pull request | `{ result, sha, dirty, detail, tail }` |
-| `work_status` | optional `dailyChildCap` (0 to 50, default 8), `awaitingOwnerCap` (0 to 100, default 6), `fromHour` (0 to 23, default 6), `toHour` (1 to 24, default 22), `requireGoals` (default false), `requireLead` (default false) | Reads, space-wide: runs active and waiting for a slot (the caller's own run left out), children working (`queued`, `running`, `waiting`) and stuck (`failed`, `conflicts`, `stopped`), children started since local midnight, and what waits on the owner (open review items, pending approvals, children with an open pull request and no open review item). Hours are the space's time zone, `fromHour` inclusive, `toHour` exclusive; a `toHour` below `fromHour` runs past midnight. Changes nothing | `{ go, why, localDate, localHour, idle, runsActive, runsQueued, childrenWorking, childrenStuck, childrenStartedToday, childrenLeftToday, awaitingOwner, goals, goalCount, lead }`. `go` is idle, in hours, children left today and less than `awaitingOwnerCap` waiting; `why` is the first of those that fails, in that order. With `requireGoals`, goals come first: unless `work-loop.md` in shared memory has goals (`goals` is `set`), `go` is false and `why` says what to do. `goals` and `goalCount` are always reported. With `requireLead`, the lead comes before the goals: the agent to wake (an automation's: its run's first `core.prompt_agent` step's agent; an agent's: itself) must exist and have Can lead on, or `go` is false and `why` says which. `lead` is `can_lead`, `cannot_lead`, `missing`, or `unchecked` without `requireLead` |
+| `work_status` | optional `dailyChildCap` (0 to 50, default 8), `awaitingOwnerCap` (0 to 100, default 6), `fromHour` (0 to 23, default 6), `toHour` (1 to 24, default 22), `requireGoals` (default false), `requireLead` (default false) | Reads, space-wide: runs active and waiting for a slot (the caller's own run left out), children working (`queued`, `running`, `waiting`) and stuck (`failed`, `conflicts`, `stopped`), children started since local midnight, and what waits on the owner (open review items, pending approvals, children with an open pull request and no open review item). Hours are the space's time zone, `fromHour` inclusive, `toHour` exclusive; a `toHour` below `fromHour` runs past midnight. Changes nothing | `{ go, why, localDate, localHour, idle, runsActive, runsQueued, childrenWorking, childrenStuck, childrenStartedToday, childrenLeftToday, awaitingOwner, goals, goalCount, lead }`. `go` is idle, in hours, children left today and less than `awaitingOwnerCap` waiting; `why` is the first of those that fails, in that order. With `requireGoals`, goals come first: unless `work-loop.md` in shared memory has goals (`goals` is `set`), `go` is false and `why` says what to do. `goals` and `goalCount` are always reported. With `requireLead`, the lead comes before the goals: the agent to wake (an automation's: its run's first `core.prompt_agent` step's agent, the space's main agent now when the step holds `"main"`; an agent's: itself) must exist and have Can lead on, or `go` is false and `why` says which. A step that holds `"main"` in a space with no main agent is `missing`, and `why` says the space has no main agent (not that the agent is gone) and where to make one. `lead` is `can_lead`, `cannot_lead`, `missing`, or `unchecked` without `requireLead` |
 
 `work_status` is also a kernel tool (registered under `core` by `workStatusHost(deps)`, which reads the goals through the injected `readNote`, on the
 automation and agent surfaces), so an automation's `core.call_tool` can branch on `go` before it
@@ -280,9 +280,16 @@ limits. Within them it merges (or waits for the lead to be idle: `queued`); past
 review item with the reason `owner` added and answers `in_review`, so the owner sees why before
 approving.
 
-**The helpers strip**, above the message box of a lead's chat, sums its children up in one line
-("1 helper finished", "2 helpers: 1 working, 1 finished") and opens to a row per child that says
-what happens next, in the owner's words:
+**The helpers strip**, above the message box of a lead's chat, sums its open children up in one
+line ("1 helper finished", "2 helpers: 1 working, 1 finished") and opens to a row per open child
+that says what happens next, in the owner's words. Closed children (merged, rejected, closed by
+the owner) are neither counted nor listed: they live on as the `child_note` cards in the lead's
+chat and in their own archived chats. With no child open there is no strip; when the next one
+starts, the strip comes back as one line, not expanded. Each count shows its agents' faces,
+overlapping (one face per agent, three at most, then "+N"); at 480px and below it shows two faces
+and the number alone, without "+N" or the words. The summary button's accessible name keeps the
+whole sentence and who is in each count ("2 helpers: 1 working, 1 finished. Working: Bram.
+Finished: Ada.").
 
 | Child | Row says | Buttons |
 | --- | --- | --- |

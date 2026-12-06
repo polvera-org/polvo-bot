@@ -30,10 +30,14 @@ import { safeHref } from "../../lib/links";
 import {
   childNext,
   childStatus,
+  childrenGroups,
+  childrenLabel,
   childrenSummary,
+  type ChildGroup,
   diffWords,
   filesWords,
   mergeOutcomeWords,
+  openChildren,
   proposalStatus,
   refusalWords,
 } from "../../lib/children";
@@ -60,7 +64,7 @@ const BUSY = new Set<Child["state"]>(["queued", "running", "waiting"]);
  * when it waits for an approval there (design 13.2), on GitHub when it has a pull request.
  */
 function ChildLinks({ child }: { child: Child }) {
-  const waiting = !child.closed && child.state === "in_review";
+  const waiting = child.state === "in_review";
   return (
     <>
       {waiting && child.reviewItemId ? (
@@ -135,12 +139,12 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
 
   return (
     <li
-      className={`child-row${child.closed ? " child-row--closed" : ""}`}
+      className="child-row"
       data-testid="child-row"
       data-state={child.state}
       aria-label={`${child.title}, ${look.name}, ${mirrored && proposed ? `pull request: ${proposed.label}` : status.label}`}
     >
-      <AgentAvatar seed={look.seed} size={32} state={child.closed ? "idle" : (FACE[child.state] ?? "idle")} />
+      <AgentAvatar seed={look.seed} size={32} state={FACE[child.state] ?? "idle"} />
       <div className="child-row__main">
         <span className="child-row__title">
           <span className="child-row__name">{child.title}</span>
@@ -191,56 +195,52 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
           <Button size="sm" variant="ghost" onClick={() => void navigate(`/chat/${child.threadId}`)}>
             Open
           </Button>
-          {child.closed ? null : (
-            <>
-              {BUSY.has(child.state) ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leadingIcon={<Icon icon={StopIcon} size={14} weight="fill" />}
-                  loading={stop.isPending}
-                  onClick={() =>
-                    stop.mutate(
-                      { id: child.id },
-                      {
-                        onSuccess: () => toast({ title: `Stopped ${child.title}.`, variant: "info" }),
-                        onError: (err) => fail(err, "Couldn't stop it. Try again."),
-                      },
-                    )
-                  }
-                >
-                  Stop
-                </Button>
-              ) : null}
-              {next.close ? (
-                <Button size="sm" variant="secondary" onClick={() => setClosing(true)}>
-                  Close
-                </Button>
-              ) : null}
-              {next.merge ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  leadingIcon={<Icon icon={GitMergeIcon} size={14} />}
-                  loading={merge.isPending}
-                  onClick={() => send("Couldn't merge it. Try again.")}
-                >
-                  Merge
-                </Button>
-              ) : null}
-              {next.pr ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  leadingIcon={<Icon icon={GitPullRequestIcon} size={14} />}
-                  loading={merge.isPending}
-                  onClick={() => send("Couldn't ask for its pull request. Try again.")}
-                >
-                  Open pull request
-                </Button>
-              ) : null}
-            </>
-          )}
+          {BUSY.has(child.state) ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              leadingIcon={<Icon icon={StopIcon} size={14} weight="fill" />}
+              loading={stop.isPending}
+              onClick={() =>
+                stop.mutate(
+                  { id: child.id },
+                  {
+                    onSuccess: () => toast({ title: `Stopped ${child.title}.`, variant: "info" }),
+                    onError: (err) => fail(err, "Couldn't stop it. Try again."),
+                  },
+                )
+              }
+            >
+              Stop
+            </Button>
+          ) : null}
+          {next.close ? (
+            <Button size="sm" variant="secondary" onClick={() => setClosing(true)}>
+              Close
+            </Button>
+          ) : null}
+          {next.merge ? (
+            <Button
+              size="sm"
+              variant="primary"
+              leadingIcon={<Icon icon={GitMergeIcon} size={14} />}
+              loading={merge.isPending}
+              onClick={() => send("Couldn't merge it. Try again.")}
+            >
+              Merge
+            </Button>
+          ) : null}
+          {next.pr ? (
+            <Button
+              size="sm"
+              variant="primary"
+              leadingIcon={<Icon icon={GitPullRequestIcon} size={14} />}
+              loading={merge.isPending}
+              onClick={() => send("Couldn't ask for its pull request. Try again.")}
+            >
+              Open pull request
+            </Button>
+          ) : null}
         </div>
       </div>
       <ConfirmDialog
@@ -261,16 +261,57 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
   );
 }
 
+/** Faces shown per count before "+N". A phone's CSS shows two and no +N (the number counts). */
+const FACES = 3;
+const FACE_BOX = { width: "var(--children-strip-face)", height: "var(--children-strip-face)" };
+
+/** One count of the summary: its agents' faces, overlapping, then "2 working" ("2" on a phone). */
+function GroupFaces({ group }: { group: ChildGroup }) {
+  const lookOf = useAgentLook();
+  const shown = group.agents.slice(0, FACES);
+  const more = group.agents.length - shown.length;
+  return (
+    <span className="children-strip__group">
+      <span
+        className="children-strip__faces"
+        data-testid="children-strip-faces"
+        title={group.agents.map((a) => a.name).join(", ")}
+        aria-hidden
+      >
+        {shown.map((a) => (
+          <AgentAvatar
+            key={a.id}
+            seed={lookOf(a.id).seed}
+            size={20}
+            className="children-strip__face"
+            // Its size inline is 20px; the strip's CSS makes it smaller on a phone.
+            style={FACE_BOX}
+          />
+        ))}
+        {more > 0 ? (
+          <span className="children-strip__more" data-testid="children-strip-more">
+            +{more}
+          </span>
+        ) : null}
+      </span>
+      <span className="children-strip__count" data-testid="children-strip-count">
+        <span className="children-strip__number">{group.count}</span>{" "}
+        <span className="children-strip__label">{group.words}</span>
+      </span>
+    </span>
+  );
+}
+
 /**
  * Above the message box of a lead's chat: its children (the web calls them helpers). Closed, one
  * line says how they are doing; open, a row per child with what it changed, what happens next and
- * the owner's actions. Nothing when the chat has no children.
+ * the owner's actions. Closed children are left out; nothing when none is open.
  */
 export function ChildrenStrip({ threadId }: { threadId: string }) {
   const children = useChildren(threadId);
-  const proposals = useThreadProposals(threadId, (children.data ?? []).length > 0);
-  const [open, setOpen] = useState(false);
-  const list = children.data ?? [];
+  // Closed children are left out: only closed ones, and there is no strip.
+  const list = openChildren(children.data ?? []);
+  const proposals = useThreadProposals(threadId, list.length > 0);
   // Each child's live pull request proposal on this chat, if it has one; else its last one.
   const proposalOf = (c: Child): Proposal | null => {
     const mine = (proposals.data ?? []).filter(
@@ -278,7 +319,23 @@ export function ChildrenStrip({ threadId }: { threadId: string }) {
     );
     return mine.find(isLiveProposal) ?? mine[0] ?? null;
   };
+  // The strip goes with the last open child, and whether it was expanded goes with it: the next
+  // helper brings it back as one line.
   if (list.length === 0) return null;
+  return <StripBody threadId={threadId} list={list} proposalOf={proposalOf} />;
+}
+
+/** The strip itself, mounted only while a child is open, so it always comes back collapsed. */
+function StripBody({
+  threadId,
+  list,
+  proposalOf,
+}: {
+  threadId: string;
+  list: Child[];
+  proposalOf: (c: Child) => Proposal | null;
+}) {
+  const [open, setOpen] = useState(false);
   const id = `children-${threadId}`;
   return (
     <section className="children-strip" aria-label="Helpers of this chat" data-testid="children-strip">
@@ -286,11 +343,16 @@ export function ChildrenStrip({ threadId }: { threadId: string }) {
         variant="ghost"
         className="children-strip__summary"
         leadingIcon={<Icon icon={TreeStructureIcon} size={18} />}
+        aria-label={childrenLabel(list)}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="children-strip__words">{childrenSummary(list)}</span>
+        <span className="children-strip__words">
+          {childrenGroups(list).map((g) => (
+            <GroupFaces key={g.words} group={g} />
+          ))}
+        </span>
         <Icon icon={CaretUpIcon} size={16} className="children-strip__caret" />
       </Button>
       {open ? (

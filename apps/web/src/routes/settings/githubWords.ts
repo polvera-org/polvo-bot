@@ -4,6 +4,7 @@ import {
   GITHUB_MAX_CAPS,
   githubCheckCommand,
   githubLogin,
+  githubOnlyLabel,
   githubRepoSettingsDefaults,
   type GithubChecksMode,
   type GithubConnectionDto,
@@ -256,17 +257,19 @@ export const landsOnAnyPr = (s: Pick<GithubRepoSettings, "fixMode" | "landFixes"
 /**
  * How many settings under a repo's Advanced differ from their default (`githubRepoSettingsDefaults`):
  * where fixes land and what gates them (Everything it can only), and the two daily limits. Stored
- * `never` and `own_prs` land the same, so only `same_repo` counts. The checks and who may answer
- * have no default worth counting: Everything it can needs a check.
+ * `never` and `own_prs` land the same, so only `same_repo` counts. A label filter counts under
+ * any fix mode. The checks and who may answer have no default worth counting: Everything it can
+ * needs a check.
  */
 export function repoAdvancedChanged(
   s: Pick<
     GithubRepoSettings,
-    "fixMode" | "landFixes" | "checksMode" | "reviewsPerDay" | "fixesPerDay"
+    "fixMode" | "landFixes" | "checksMode" | "reviewsPerDay" | "fixesPerDay" | "onlyLabel"
   >,
 ): number {
   const d = githubRepoSettingsDefaults;
   return [
+    s.onlyLabel !== d.onlyLabel,
     landsOnAnyPr(s),
     s.fixMode === "all" && s.checksMode !== d.checksMode,
     s.reviewsPerDay !== d.reviewsPerDay,
@@ -348,6 +351,21 @@ export function filterRepos<T extends { fullName: string }>(list: T[], query: st
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return list;
   return list.filter((r) => words.every((w) => r.fullName.toLowerCase().includes(w)));
+}
+
+/** The hint under "Only pull requests labelled" (#235). */
+export const ONLY_LABEL_HINT = "Leave empty to review every pull request.";
+
+/** The row's line while a label filter is on, so it shows with Advanced closed; null without one. */
+export function onlyLabelLine(s: Pick<GithubRepoSettings, "autoReview" | "onlyLabel">): string | null {
+  return s.autoReview && s.onlyLabel ? `Reviews only pull requests labelled “${s.onlyLabel}”.` : null;
+}
+
+/** The label as typed: trimmed, one line, at most 50 characters (`githubOnlyLabel`); "" for none. */
+export function checkOnlyLabel(raw: string): { value: string } | { error: string } {
+  const parsed = githubOnlyLabel.safeParse(raw);
+  if (parsed.success) return { value: parsed.data };
+  return { error: raw.trim().length > 50 ? "A label is at most 50 characters." : "A label is one line of text." };
 }
 
 /** A daily limit as typed: a whole number from 0 to the hard ceiling, else what is wrong. */

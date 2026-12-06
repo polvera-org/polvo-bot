@@ -17,6 +17,7 @@ import type { Proposal, ProposalPatch, ProposalState, Proposer } from "@polvo/db
 import { EngineError, isEngineError } from "../core/errors.js";
 import { refuseOnMergedChild } from "../orchestration/refusals.js";
 import { asEngineError } from "../sessions/errors.js";
+import { effectiveBase } from "../sessions/folders-of.js";
 import { branchSlug, composePrBody, folderLeftRefusal } from "../sessions/writeup.js";
 import type { Writeup } from "../sessions/writeup.js";
 import type { ProposalCtx } from "./ctx.js";
@@ -133,7 +134,9 @@ export async function proposeLocked(
   const ref = need(maybe);
   const workspace = await getWorkspace(space, session.workspaceId!);
   if (!workspace?.remoteUrl) throw refused("no_remote", "This workspace has no remote to push to.");
-  if (!workspace.baseBranch) throw new EngineError("refused", "This workspace has no base branch.");
+  // The chat's target branch when the owner picked one, else the folder's (workspace composer).
+  const target = effectiveBase(workspace, session.baseBranch);
+  if (!target) throw new EngineError("refused", "This workspace has no base branch.");
 
   // Unsaved work is committed as the owner, under the run's lease when it is the agent's own copy.
   const lease =
@@ -182,7 +185,7 @@ export async function proposeLocked(
   };
 
   // Where it goes. An open proposal keeps its base: its pull request exists.
-  let base = folderBase(workspace.baseBranch);
+  let base = folderBase(target);
   let madeLower: Proposal | null = null;
   if (live?.state === "open") {
     const parent = live.parentId ? await getProposal(space, live.parentId) : null;
@@ -197,7 +200,7 @@ export async function proposeLocked(
       if (!live) await checkLimits(1);
     }
     const lower = await lowerFor(c, space, leadThreadId, workspace.id, input.by);
-    if (lower) base = stackBase(lower.row, workspace.baseBranch);
+    if (lower) base = stackBase(lower.row, target);
     if (lower?.created) madeLower = lower.row;
   }
   try {
@@ -223,7 +226,7 @@ export async function proposeLocked(
       written = await c.session.writeupOf(space, session, ref, {
         kind: "pr",
         files: m.paths,
-        baseBranch: workspace.baseBranch,
+        baseBranch: target,
         lease,
       });
     // The ask changed files polvo could not put back. The owner's click makes no proposal on this

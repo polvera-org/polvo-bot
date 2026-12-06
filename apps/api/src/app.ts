@@ -51,10 +51,12 @@ import { runMemoryRoutes } from "./modules/runs/memory.routes.js";
 import { runRoutes } from "./modules/runs/runs.routes.js";
 import { sessionRoutes } from "./modules/sessions/sessions.routes.js";
 import { settingsRoutes } from "./modules/settings/settings.routes.js";
+import { workspaceBranchesRoutes } from "./modules/settings/workspace-branches.routes.js";
 import { skillRoutes } from "./modules/skills/skills.routes.js";
 import { spaceRoutes } from "./modules/spaces/spaces.routes.js";
 import { teamRoutes } from "./modules/team/team.routes.js";
 import { threadRoutes } from "./modules/threads/threads.routes.js";
+import { threadWorkspaceRoutes } from "./modules/threads/workspace.routes.js";
 import { workLoopRoutes } from "./modules/work/work-loop.routes.js";
 import { workRoutes } from "./modules/work/work.routes.js";
 import { registerStatic } from "./static.js";
@@ -182,6 +184,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   spaceRoutes(z, ctx);
   accountRoutes(z, ctx);
   threadRoutes(z, ctx);
+  threadWorkspaceRoutes(z, ctx);
   childrenRoutes(z, ctx);
   reviewRoutes(z, ctx);
   proposalRoutes(z, ctx);
@@ -197,6 +200,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   teamRoutes(z, ctx);
   officeRoutes(z, ctx);
   settingsRoutes(z, ctx);
+  workspaceBranchesRoutes(z, ctx);
   pluginRoutes(z, ctx);
   marketRoutes(z, ctx);
   automationRoutes(z, ctx);

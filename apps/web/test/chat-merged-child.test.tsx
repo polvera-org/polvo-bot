@@ -37,8 +37,6 @@ function card(over: Partial<ChatEnv>) {
     session,
     workspaceName: "book",
     readOnly: false,
-    thinksWith: (h, m) => `${h} ${m}`,
-    openModel: null,
     say: null,
     ...over,
   };

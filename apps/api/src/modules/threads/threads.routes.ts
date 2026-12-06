@@ -6,12 +6,11 @@ import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { isEngineError } from "@polvo/engine";
-import type { CommandResult } from "@polvo/engine";
+import type { CommandResult, ThreadPick } from "@polvo/engine";
 import { openReadSafe } from "@polvo/pages";
 import {
   ensureCurrentSegment,
   getAgent,
-  getCurrentSegment,
   getDefaultThread,
   getMessage,
   getRun,
@@ -34,7 +33,7 @@ import {
   threadSchema,
   threadSettingsInput,
 } from "@polvo/shared";
-import type { AttachmentDto } from "@polvo/shared";
+import type { AttachmentDto, WorkspacePick } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -102,6 +101,21 @@ async function plainWords<T>(work: Promise<T>): Promise<T> {
       );
     throw err;
   }
+}
+
+/**
+ * The engine's pick from the wire's: absent fields stay as they are, a harness without a model is
+ * Auto, a folder's absent target is its own base. Null when the pick names nothing.
+ */
+function pickOf(w: Pick<WorkspacePick, "harness" | "model" | "folders">): ThreadPick | null {
+  const pick: ThreadPick = {
+    ...(w.harness !== undefined ? { harness: w.harness } : {}),
+    ...(w.model !== undefined ? { model: w.model } : {}),
+    ...(w.folders !== undefined
+      ? { folders: w.folders.map((f) => ({ workspaceId: f.workspaceId, baseBranch: f.baseBranch ?? null })) }
+      : {}),
+  };
+  return Object.keys(pick).length > 0 ? pick : null;
 }
 
 /** The engine's answer to `/clear`, `/compact` or a settings change, as a reply or a 409. */
@@ -278,7 +292,11 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
       t = await mustThread(req, t.id);
     }
     const changes =
-      body.workspaceId !== undefined || body.harness !== undefined || body.model !== undefined || body.title !== undefined;
+      body.workspaceId !== undefined ||
+      body.folders !== undefined ||
+      body.harness !== undefined ||
+      body.model !== undefined ||
+      body.title !== undefined;
     if (changes && t.archivedAt)
       throw conflict("This chat is archived. Unarchive it to change it.", { reason: "archived" });
     if (body.title !== undefined) await engine.threads.rename(space, t.id, body.title);
@@ -287,13 +305,10 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
       ...(body.decision ? { decision: body.decision } : {}),
       ...(body.commitMessage ? { commitMessage: body.commitMessage } : {}),
     };
+    // `workspaceId` alone moves the start folder and leaves the extras as they were.
     if (body.workspaceId !== undefined) commandOutcome(await plainWords(engine.threads.changeWorkspace(space, t.id, body.workspaceId, o)));
-    if (body.harness !== undefined || body.model !== undefined) {
-      const current = await getCurrentSegment(spaceOf(req), t.id);
-      const harness = body.harness ?? current?.harness ?? null;
-      if (!harness) throw invalid("Pick a program first, then a model.");
-      commandOutcome(await plainWords(engine.threads.setModel(space, t.id, { harness, model: body.model ?? null }, o)));
-    }
+    const pick = pickOf(body);
+    if (pick) commandOutcome(await plainWords(engine.threads.applyPick(space, t.id, pick, o)));
     if (body.archived === true) await engine.threads.archive(space, t.id);
     const fresh = await mustThread(req, t.id);
     return loadThread(spaceOf(req), fresh);
@@ -339,6 +354,18 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
           attachments.push({ path: found.rel, mime: found.mime });
         }
       }
+      // The composer's pick first: refused, the message is not stored and nothing runs (I4).
+      const pick = req.body.workspace ? pickOf(req.body.workspace) : null;
+      if (pick)
+        commandOutcome(
+          await plainWords(
+            engine.threads.applyPick(space, t.id, pick, {
+              by: { userId: user.id },
+              ...(req.body.workspace?.decision ? { decision: req.body.workspace.decision } : {}),
+              ...(req.body.workspace?.commitMessage ? { commitMessage: req.body.workspace.commitMessage } : {}),
+            }),
+          ),
+        );
       const key = req.headers["idempotency-key"];
       const sent = await plainWords(engine.threads.send(space, t.id, {
         text: req.body.text,

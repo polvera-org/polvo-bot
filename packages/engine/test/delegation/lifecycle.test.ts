@@ -116,6 +116,16 @@ describe.skipIf(!reachable)("delegation over time", () => {
       expect(end).toBeGreaterThan(-1);
       expect(end).toBeLessThan(report!);
     }
+    // The owner's stop is named where the lead's chat shows it; the helper further down was
+    // stopped by the run that started it.
+    const stopNotice = async (runId: string) =>
+      ofType(await t.events(runId), "notice").find((n) => n.code === "delegation_stopped")?.message;
+    expect(await stopNotice(sent.runId)).toBe(
+      `${mid.name} was stopped because ${lead.name}'s run ended: the owner stopped it.`,
+    );
+    expect(await stopNotice(midRun.id)).toBe(
+      `${leaf.name} was stopped because ${mid.name}'s run ended: the run that started it was stopped.`,
+    );
     assertRunLog(await t.events(leafRun.id));
     for (const run of [midRun, leafRun]) {
       const session = (await getSession(t.space, run.sessionId))!;
@@ -183,6 +193,12 @@ describe.skipIf(!reachable)("delegation over time", () => {
     });
     const [end, report] = firstAt(events, "delegation.finished", "report");
     expect(end).toBeLessThan(report!);
+    // The chat says why the helper was stopped, not only that it was.
+    expect(ofType(events, "notice").filter((n) => n.code === "delegation_stopped")).toMatchObject([
+      {
+        message: `${wren.name} was stopped because ${lead.name}'s run ended: ${lead.name} finished its turn without waiting for ${wren.name}'s report.`,
+      },
+    ]);
 
     // The next message resumes the same conversation and can ask again.
     t.script(lead, handOff(wren, "asked again"));

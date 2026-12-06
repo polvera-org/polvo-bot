@@ -2,7 +2,7 @@ import type { AutomationEdge, AutomationNode } from "@polvo/shared";
 
 /**
  * The four ready-made automations of @polvo/bundles (`content/automations/*.json`), as the
- * plugin ships them: agents written by key (`core/lead`). Copied from the package; the mock
+ * plugin ships them: agents written by key (`core/quill`), or `main` for the main agent. Copied from the package; the mock
  * installs them the way `install` does (switched off, with their source).
  */
 export interface BundledEntry {
@@ -87,14 +87,14 @@ export const bundledAutomations: BundledEntry[] = [
   },
   {
     key: "core/morning-summary",
-    version: 3,
+    version: 4,
     name: "Morning summary",
     summary: "Every weekday morning your main agent posts what to focus on today.",
     pitch:
       "A short weekday note from your main agent in its own thread: what matters today and what is waiting on you.",
     whenOn:
       "Every weekday at 08:00 (your space's time zone), your main agent looks at what it knows of your priorities and the workspace and posts a short plan for the day to this routine's thread. It sends nothing outside the app.",
-    agents: ["core/lead"],
+    agents: [],
     graph: {
       nodes: [
         {
@@ -115,7 +115,7 @@ export const bundledAutomations: BundledEntry[] = [
           type: "core.prompt_agent",
           label: "Ask your main agent",
           config: {
-            agentId: "core/lead",
+            agentId: "main",
             prompt:
               "It is {{now}}. Write my morning summary in at most 8 lines: the 3 things that matter most today, anything waiting on me, and one thing you suggest I skip. Use your memory and the workspace. If you have nothing to go on, say so in one line and ask me what my priorities are this week.",
           },
@@ -155,14 +155,14 @@ export const bundledAutomations: BundledEntry[] = [
   },
   {
     key: "core/plan-my-day",
-    version: 2,
+    version: 3,
     name: "Plan my day now",
     summary: "A button that asks your main agent to plan the rest of your day.",
     pitch:
       "Run it by hand whenever you are stuck: your main agent answers with a short plan in its thread.",
     whenOn:
       "Nothing runs by itself. When you press Run now, your main agent reads what it knows of your priorities and the workspace and posts a short plan for the rest of your day to this routine's thread.",
-    agents: ["core/lead"],
+    agents: [],
     graph: {
       nodes: [
         {
@@ -181,7 +181,7 @@ export const bundledAutomations: BundledEntry[] = [
           type: "core.prompt_agent",
           label: "Ask your main agent",
           config: {
-            agentId: "core/lead",
+            agentId: "main",
             prompt:
               "It is {{now}}. I pressed the button because I want to know what to do next. Give me a plan for the rest of today in at most 6 lines, starting with the one thing to do first. Use your memory and the workspace; if you lack context, ask me one question instead.",
           },
@@ -221,14 +221,14 @@ export const bundledAutomations: BundledEntry[] = [
   },
   {
     key: "core/weekly-memory-tidy",
-    version: 2,
+    version: 3,
     name: "Weekly memory tidy-up",
     summary: "Once a week your main agent merges and trims its memory notes.",
     pitch:
       "Keeps one agent's memory short and true: duplicates merged, old notes archived, a short report to you.",
     whenOn:
       "Every Sunday at 18:00, your main agent goes through its own memory folder, merges duplicates, archives notes that are no longer true and rebuilds the index. It never deletes a note, and posts a short report to this routine's thread. Duplicate this routine and change the agent to tidy a teammate's memory.",
-    agents: ["core/lead"],
+    agents: [],
     graph: {
       nodes: [
         {
@@ -249,7 +249,7 @@ export const bundledAutomations: BundledEntry[] = [
           type: "core.prompt_agent",
           label: "Tidy memory",
           config: {
-            agentId: "core/lead",
+            agentId: "main",
             prompt:
               'It is {{now}}. Do your weekly memory tidy-up with the "Keep memory tidy" skill. Report in 5 lines or fewer. If your memory folder is empty, say so and stop.',
           },

@@ -124,6 +124,8 @@ export type Row =
       at: string;
       reason: ThreadDividerReason | "compact-self";
       compaction?: CompactionNumbers;
+      /** `handover`: what the chat continues on. */
+      handover?: { harness: string | null; model: string | null; workspaceName: string | null };
     }
   | ({ kind: "message"; id: string; at: string; message: MessageDto } & Grouping)
   | {
@@ -232,6 +234,7 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
         at: item.at,
         reason: item.reason,
         ...(item.compaction ? { compaction: item.compaction } : {}),
+        ...(item.handover ? { handover: item.handover } : {}),
       });
       continue;
     }

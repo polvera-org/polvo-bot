@@ -126,6 +126,10 @@ export interface Session {
   segmentIndex: number | null;
   startedReason: string | null;
   summary: string | null;
+  /** Target branch of the main folder the owner picked. Null: the repository's base branch. */
+  baseBranch: string | null;
+  /** When the owner picked this segment's folder set. Null: the extras are the agent's folders. */
+  foldersPickedAt: Date | null;
   endedAt: Date | null;
   archivedAt: Date | null;
   lastActivityAt: Date;
@@ -162,6 +166,8 @@ export function sessionRow(r: Row, d: Dialect): Session {
     segmentIndex: numN(r.segment_index),
     startedReason: strN(r.started_reason),
     summary: strN(r.summary),
+    baseBranch: strN(r.base_branch),
+    foldersPickedAt: tsN.dec(r.folders_picked_at, d),
     endedAt: tsN.dec(r.ended_at, d),
     archivedAt: tsN.dec(r.archived_at, d),
     lastActivityAt: ts.dec(r.last_activity_at, d),
@@ -180,6 +186,8 @@ export interface SessionWorkspace {
   checkoutPath: string | null;
   changes: string;
   prUrl: string | null;
+  /** The base this checkout was cut from. Null: the repository's base branch. */
+  baseBranch: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -195,6 +203,7 @@ export function sessionWorkspaceRow(r: Row, d: Dialect): SessionWorkspace {
     checkoutPath: strN(r.checkout_path),
     changes: str(r.changes),
     prUrl: strN(r.pr_url),
+    baseBranch: strN(r.base_branch),
     createdAt: ts.dec(r.created_at, d),
     updatedAt: ts.dec(r.updated_at, d),
   };

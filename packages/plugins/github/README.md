@@ -46,7 +46,13 @@ Folders, not a setting here
   `paused` at once) fires again under `<repo>#<n>@<sha>:again:<skip row id>:<day>`: once per skip
   and day, and only while that skip is the head's newest review. Pull requests from forks fire
   only where the trigger's `forks` is `review`; the default, `skip`, also holds for a trigger saved
-  before the setting existed (the config is parsed with its defaults when it is armed). It skips polvo's own heads: `polvo/fix-*` branches (and the older
+  before the setting existed (the config is parsed with its defaults when it is armed). `onlyLabel`
+  (default `""`, every PR; the managed automations pass the repo setting of that name, #235)
+  limits the trigger to PRs carrying that label, compared without regard to case: the others fire
+  nothing (head events, retries, `base_sync`, `ci_failed`, `ci_resumed`, answers) and their CI and
+  threads are not read. Labels come with the open list (`gh_prs.labels`), whose ETag changes with
+  them, so labelling a PR later fires its current head on the next poll. A review asked for by
+  hand (`POST …/pulls/:number/run`, the `github_review_pr` tool) is not filtered. It skips polvo's own heads: `polvo/fix-*` branches (and the older
   `agent/fix-*`), or a commit
   written by the bot's account **and** carrying this install's HMAC mark in its `Auto-Run:`
   trailer (`src/mark.ts`; the key is `POLVO_GITHUB_MARK_KEY`, which the host derives from
@@ -66,6 +72,16 @@ Folders, not a setting here
   without checks in development mode; never for forks), `github.sync` (updates a branch that is
   behind its base, or resolves merge conflicts in a checked merge commit; ports `synced`,
   `not_synced`), `github.comment`, `github.label`, `github.list_prs`.
+- **The fix guard** (#256): right after `commitFix`, `guardFix` (`src/fix-patch.ts`) reads the
+  fix commit's own patch through `ManagedWorkspaces.fixPatch` (`git diff -U0 -M` against the
+  pinned head, capped) and `fixGuard` (`src/fix-guard.ts`, pure, line-based) lists a deleted test
+  file (or one renamed out of the test paths), a removed test declaration, a new skip (a changed
+  `skipIf`/`runIf` condition included), fewer assertions, or a removed permission identifier
+  (`PERMISSION_PATTERNS`; a move within the patch passes). Added lines count as code only: what
+  is commented out is removed. Before the checks: another try with `guardPrompt`'s marked block
+  and the failing checks the refused try was given, or on the last try (or a cut patch) `escalated` /
+  `fix_refused`, nothing delivered in any mode, and one `sayStopped` comment with paths and
+  counts only.
 - **Input from outside the repository** (#116): the review prompt carries only comments by the
   pull request's author, the token's own account, the review step's `answerers` (the trigger's
   "Who may answer", by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or

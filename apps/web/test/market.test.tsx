@@ -2,8 +2,9 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { SPACE } from "../src/mock/fixtures/ids";
-import { renderApp } from "./helpers";
+import { AGENT, SPACE } from "../src/mock/fixtures/ids";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { mountApp, renderApp, startMockServer } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
 type Server = ReturnType<typeof renderApp>["server"];
@@ -212,9 +213,17 @@ describe("the marketplace in direction A", () => {
     );
   });
 
-  it("has Polvo report a skill as done, since a skill has no face", async () => {
+  it("has Polvo report a skill as done in a space with no main agent, since a skill has no face", async () => {
     const user = userEvent.setup();
-    renderApp("/market?show=skills", polvera);
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    // The demo's only agent with Can lead would be the main agent: switch it off.
+    await server.fetch(`/api/agents/${AGENT.polLesson}`, {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ canLead: false }),
+    });
+    mountApp("/market?show=skills");
     await user.click(await screen.findByRole("button", { name: "Add Define done" }));
     const moment = await screen.findByRole("status", { name: "Added" });
     expect(face(moment)).toHaveAttribute("data-color", "sky");
@@ -312,15 +321,18 @@ describe("a listing", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Every weekday at 08:00/)).toBeInTheDocument();
     const steps = screen.getByRole("list", { name: "Steps in order" });
-    expect(
-      within(steps)
-        .getAllByRole("listitem")
-        .map((li) => li.textContent),
-    ).toEqual([
-      "Weekdays at 8Starts on a schedule",
-      "Ask your main agentAsks Ori",
-      "Post the summaryPosts it in this routine's thread",
-    ]);
+    // The routine asks the space's main agent (Lesson Writer in Polvera), named once it is known.
+    await waitFor(() =>
+      expect(
+        within(steps)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual([
+        "Weekdays at 8Starts on a schedule",
+        "Ask your main agentAsks Lesson Writer, your main agent",
+        "Post the summaryPosts it in this routine's thread",
+      ]),
+    );
     const promise = screen.getByRole("region", { name: "What adding it does" });
     expect(promise).toHaveTextContent("Routine, switched off until you turn it on");
     await user.click(screen.getByRole("button", { name: "Add this routine to polvera" }));

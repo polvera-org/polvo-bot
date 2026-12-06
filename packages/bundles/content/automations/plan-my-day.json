@@ -1,6 +1,6 @@
 {
   "key": "core/plan-my-day",
-  "version": 2,
+  "version": 3,
   "name": "Plan my day now",
   "summary": "A button that asks your main agent to plan the rest of your day.",
   "pitch": "Run it by hand whenever you are stuck: your main agent answers with a short plan in its thread.",
@@ -9,9 +9,7 @@
     "routine"
   ],
   "needs": [],
-  "agents": [
-    "core/lead"
-  ],
+  "agents": [],
   "skills": [
     "core/break-down-a-request"
   ],
@@ -32,7 +30,7 @@
         "type": "core.prompt_agent",
         "label": "Ask your main agent",
         "config": {
-          "agentId": "core/lead",
+          "agentId": "main",
           "prompt": "It is {{now}}. I pressed the button because I want to know what to do next. Give me a plan for the rest of today in at most 6 lines, starting with the one thing to do first. Use your memory and the workspace; if you lack context, ask me one question instead."
         },
         "position": {

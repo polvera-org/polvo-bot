@@ -34,6 +34,7 @@ import {
   useAutomationUpdatePreview,
   useCreateAutomation,
   useDeleteAutomation,
+  useSpaceSettings,
   useUpdateAutomation,
   type Agent,
   type Automation,
@@ -44,6 +45,7 @@ import { LeaveDialog } from "../../../components/LeaveGuard";
 import { PageScaffold } from "../../../components/PageScaffold";
 import { useIsPhone } from "../../../lib/viewport";
 import { useActiveSpaceId } from "../../../state/activeSpace";
+import { agentNamesOf } from "../parts";
 import { AddStepSheet } from "./AddStep";
 import { EditorContext, type EditorApi } from "./context";
 import type { RefNames } from "./fields";
@@ -122,7 +124,8 @@ export function Editor({
 
   const [automation, setAutomation] = useState<Automation | null>(savedAutomation);
   const key = draftKey(spaceId, automation?.id ?? null);
-  const agentNames = useMemo(() => agents.map((a) => ({ id: a.id, name: a.name })), [agents]);
+  const mainAgentId = useSpaceSettings().data?.mainAgentId ?? null;
+  const agentNames = useMemo(() => agentNamesOf(agents, mainAgentId), [agents, mainAgentId]);
 
   const [saved, setSaved] = useState<EditorDoc | null>(() =>
     savedAutomation ? docOf(savedAutomation) : null,

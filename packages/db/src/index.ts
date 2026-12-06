@@ -128,7 +128,7 @@ export type { PushSubscriptionRow, PushPrefs } from "./repos/push.js";
 
 export const { isBootstrapClaimOpenFor } = landlordFns(auth);
 
-export const { getSpaceSettings, updateSpaceSettings } = spaceFns(settings);
+export const { getSpaceSettings, updateSpaceSettings, getMainAgent } = spaceFns(settings);
 export type { SpaceSettings, SpaceSettingsPatch } from "./repos/settings.js";
 
 export const {
@@ -276,13 +276,16 @@ export const {
   upsertSessionWorkspace,
   updateSessionWorkspace,
   moveSessionWorkspaces,
+  listSessionFolders,
 } = spaceFns(sessions);
+export const { replaceSessionFolders } = spaceTxFns(sessions);
 export type {
   CallSessionRow,
   SessionCreate,
   SessionPatch,
   SessionWorkspacePatch,
   Session,
+  SessionFolder,
   SessionWorkspace,
 } from "./repos/sessions.js";
 

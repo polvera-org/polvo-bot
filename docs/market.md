@@ -16,7 +16,8 @@ Market says so on their page:
   not push to your phone.
   The main agent follows the "Run the work loop" skill: it reads the GitHub project board with
   `gh`, tends stuck children, moves the next Ready issues to In progress and starts one child per
-  issue, readies three Backlog issues a day, and keeps a daily ledger in shared memory. Issues
+  issue, readies Backlog issues (`Specs per day` in its `work-loop.md` settings note, 0 to 6,
+  default 3), and keeps a daily ledger in shared memory. Issues
   that fit your goals go first, then by Priority. Children open pull requests; you merge.
 - **Morning brief** (`core/morning-brief`): every day at 08:00 it wakes the main agent in its own
   chat, even with work in flight, and the main agent briefs you from the board and the ledger. It
@@ -24,7 +25,11 @@ Market says so on their page:
   offering to set them. It starts nothing, and it pushes when it is done. Morning
   summary stays the plain note that needs no GitHub.
 
-Both are added switched off, with the main agent and the "Run the work loop" skill. Before you
+Both are added switched off, with the "Run the work loop" skill given to the main agent. They ask
+the main agent by reference, so they follow it when you make another agent the main agent; a space
+with no main agent gets the bundled one, made the main agent, and the listing says so before you
+add. A bundled main agent you already have, with Can lead or direct chat turned off, is left as
+you set it. Before you
 switch them on: the GitHub plugin on, the main agent with Can lead on and running on its computer
 ([github.md](github.md#the-agents-computer-real-git-and-gh)), a token that can read and move the
 board's items, and a note `work-loop.md` in shared memory naming the board, the folders in scope

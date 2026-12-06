@@ -786,7 +786,10 @@ nothing. Otherwise `threads.send` into the thread `threadFor` picks:
    `<channelId>:<conversationKey>` (a Slack thread, in a channel or under a direct message).
 2. The thread with that `origin_key`, unarchived first if it was archived. It keeps its agent: a
    later change of the answering agent applies to new chats only.
-3. Else a new thread of the default agent with that `origin_key` (origin `channel`), titled
+3. Else a new thread of the default agent with that `origin_key` (origin `channel`). The default
+   agent, each only while it names an agent with direct chat: the channel's answering agent
+   (`Channel.answeringAgent`), then the space's main agent (`getMainAgent` in `@polvo/db`), then
+   the first agent with direct chat. The new thread is titled
    `<channel name> DM` (for example "Slack DM") for a direct message, or with the first 60
    characters of the message otherwise. Two first messages racing on `threads_origin_key_uq` end in the
    same thread. A message with `keepChat` (Slack sets it on a direct message's top level) marks the

@@ -15,6 +15,7 @@ import {
   listSessionMessages,
   setProposalState,
   updateProposal,
+  updateSession,
   updateWorkspace,
 } from "@polvo/db";
 import type { OpenPrInput } from "@polvo/workspaces";
@@ -272,6 +273,23 @@ describe.skipIf(!reachable)("pull request proposals", () => {
     const actions = (await listAudit(t.space, { target: first.id })).map((a) => a.action);
     for (const a of ["proposal.propose", "proposal.stale", "proposal.approve", "proposal.publish", "proposal.update"])
       expect(actions).toContain(a);
+  });
+
+  it("the chat's target branch is where its pull request goes (workspace composer)", async () => {
+    await withRemote();
+    const src = t.ws.sourcePath!;
+    execFileSync("git", ["branch", "-f", "release-x", "main"], { cwd: src, stdio: "pipe" });
+    const lead = await t.lead();
+    const ref = await t.engine.threads.open(t.space, lead.id);
+    await updateSession(t.space, ref.sessionId, { baseBranch: "release-x" });
+    await leadRun(t, lead, [{ writeFile: { path: "target.md", content: "target\n" } }]);
+    const row = await p().propose(t.space, {
+      sourceThreadId: ref.threadId,
+      title: "Into the target",
+      body: "Why.",
+      by: owner(),
+    });
+    expect(row).toMatchObject({ state: "proposed", baseKind: "folder", baseBranch: "release-x" });
   });
 
   it("an approval holds for the commit and text the owner saw: a later refresh or edit is changed", async () => {

@@ -2,7 +2,42 @@
 
 ## Unreleased
 
+### Routines
+
+- **An agent step can post in a chat you pick, not only the main chat.** "Where the conversation
+  goes" has a third choice, _Another chat of mine with this agent_, with a picker of that agent's
+  open chats. Each run posts its turn there, in that chat's workspace and branch, waits while the
+  chat is busy, and pushes as a step in the main chat does. Make a chat called "Work loop" and
+  pick it in the Work loop and Morning brief steps to keep the main chat for talking. A chat that
+  was deleted or archived fails the step with a message, and the step never falls back to the
+  main chat. Steps that post in the main chat or in their own conversation are unchanged.
+
+- **Ready-made routines ask your main agent, whoever it is.** Work loop, Morning brief, Morning
+  summary, Plan my day and Weekly memory tidy ask "the main agent" by reference: making another
+  agent the main agent moves them with no edit, and the agent picker offers "Main agent (its name)"
+  first. Adding one installs no second Ori when your space has a main agent; it gives the main
+  agent the routine's skills. A space with none gets the bundled main agent once. A copy added
+  before shows an update; taking it moves the copy to the reference.
+
 ### Review loop
+
+- **A fix that removes a test or a permission check is not delivered.** Before its checks run,
+  the fixer's commit is read: a deleted test file, a removed or skipped test, fewer assertions, or
+  a removed permission, owner, role or login check (such as `requireSpaceOwner(...)`) sends the
+  fix back for another try, told what it removed. On the last try nothing is pushed, landed or
+  opened; the entry says why, and one comment on the pull request names the files. The fix
+  prompt now forbids both for every scope.
+
+- **Auto review can act only on pull requests with a label.** Under a repository's Advanced on
+  the GitHub screen, **Only pull requests labelled** takes one label, such as `auto-review`. The
+  review loop then reviews, fixes, watches CI and reads answers only on pull requests that carry
+  it, in any letter case; the others get nothing. Labelling a pull request later starts its
+  review on the next poll, and taking the label off stops new work on it. Empty, the default,
+  reviews every pull request as before. Try again on the Review page ignores the label. The three
+  ready-made GitHub automations move to versions 4, 4 and 7; one installed earlier takes the
+  setting the first time the repository's settings are saved, and its Update, the update preview
+  and Reset work with no label until then. The upgrade reads every repository's open pull
+  requests in full once, so labels already on GitHub count from the first poll.
 
 - **What the review loop writes on GitHub no longer names Polvo.** Reviews are headed
   `### [auto-review]` and fixes `### [auto-fix]`; a stop reads `### [auto-fix] stopped`, a wait
@@ -35,8 +70,43 @@
   to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
   text goes to OpenRouter with each turn of the call, after redaction.
 
+### Agents
+
+- **Any agent can be the main agent.** In an agent's editor, under Advanced, the main agent is
+  marked, and any other saved agent you chat with has **Make main agent**: after a confirmation it
+  becomes the agent routines and channels ask, Can lead turns on and it gets the main agent's
+  skills. The agent that was main before keeps its skills and settings. A space set up before this
+  keeps its main agent with no change: the oldest agent that can lead and that you chat with.
+  Messages from Slack with no answering agent set, the lines drawn to a plugin's agents (GitHub's
+  Ayan and Vero), the agent a routine you add asks (no second Ori is added beside your main agent)
+  and the main agent's face in the app now all follow this one setting, also for a main agent you
+  made by hand. Routines already added keep the agent they were added with. An agent with direct
+  chat off is never the main agent: turning it off on the main agent hands the role to the oldest
+  agent that can lead and that you chat with.
+
+### Work loop
+
+- **You choose how many issues the loop readies a day.** The `work-loop.md` settings note takes a
+  `Specs per day: <n>` line, 0 to 6, beside `Builds per round`; with no line it stays 3. Specs
+  still count toward the routine's daily child limit. The note's template and the first-goals
+  chat now write both lines. "Run the work loop" is now version 9: update it from the Market.
+
+### Agents
+
+- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
+  agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
+  turn costs fewer tokens. Update the agents from the Market to get the new versions.
+- **The main agent's guide to leading children is about a third shorter, with the same rules.**
+  Lines the tools already say are gone; it applies with no update.
+
 ### Fixes
 
+- **A long hand-off on Claude Code no longer loses its helper.** A `delegate` call is now answered
+  with a handle to wait on after 4 minutes instead of 10: Claude Code gave up on a call that was
+  silent for 5 minutes, so the lead got no handle, ended its turn, and the helper was stopped half
+  done. A card asking the owner to allow one of Claude Code's own tools (a shell command, a file
+  edit) now lasts at most 4 minutes too. When a helper is stopped because its lead's run ended,
+  the chat says why.
 - **An agent's push to `dev` is refused.** The push guard on an agent's computer now refuses a
   push to `dev`, `develop` and `development` as well as the default branch, the base branch,
   `main` and `master`, also a plain `git push` from a branch that tracks `origin/dev`.
@@ -72,6 +142,12 @@
   away and the lead is told. Once that pull request is merged the child closes by itself (its
   branch stays); closed without merging, it stays open for its lead. Entries left from before go at
   the next start.
+- **Claude Code's skills folder is kept and shared instead of written for every run.** The skills
+  plugin now lives at `claude/skills/<hash>` in the space's state folder, named for its files, as
+  Codex and Antigravity skills already do: runs with the same skills use the same folder, and the
+  `--plugin-dir` path stays the same between them. Folders unused for 7 days are removed, so a
+  run that died with the server no longer leaves its folder behind. The old `claude/run-skills`
+  folder is removed by the first run with skills.
 
 ## 0.2.2 (2026-12-03)
 

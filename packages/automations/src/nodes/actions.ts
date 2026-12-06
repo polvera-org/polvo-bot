@@ -1,6 +1,6 @@
 // The five core actions (architecture 9.2): prompt an agent, call a tool, branch, wait for
 // approval, send a message in the app. Each reaches the engine only through kernel service keys.
-import { isCodedError } from "@polvo/base";
+import { MAIN_AGENT_REF, isCodedError } from "@polvo/base";
 import {
   AUTOMATION_APPROVAL_TTL_MS,
   Approvals,
@@ -60,7 +60,11 @@ const promptConfig = z.strictObject({
   agentId: z
     .string()
     .min(1)
-    .meta({ title: "Agent", description: "Who does the work.", widget: "agent" }),
+    .meta({
+      title: "Agent",
+      description: `Who does the work. "${MAIN_AGENT_REF}" asks the space's main agent, whoever it is when the step runs.`,
+      widget: "agent",
+    }),
   prompt: z.string().min(1).meta({
     title: "Prompt",
     description: "What to ask. Use {{ }} to include results of earlier steps.",
@@ -72,10 +76,16 @@ const promptConfig = z.strictObject({
     widget: "workspace",
     advanced: true,
   }),
-  thread: z.enum(["separate", "agent"]).optional().meta({
+  thread: z.enum(["separate", "agent", "chat"]).optional().meta({
     title: "Where the conversation goes",
     description:
-      "separate: its own conversation, opened from the run. agent: your chat with this agent, where you can follow up.",
+      "separate: its own conversation, opened from the run. agent: your main chat with this agent, where you can follow up. chat: another chat of yours with this agent, picked below.",
+    advanced: true,
+  }),
+  threadId: z.string().min(1).optional().meta({
+    title: "Chat",
+    description: "With thread chat: the chat with this agent the step posts in.",
+    widget: "chat",
     advanced: true,
   }),
   harness: z
@@ -87,7 +97,7 @@ const promptConfig = z.strictObject({
   notify: z.boolean().optional().meta({
     title: "Notify me when it is done",
     description:
-      "For a step in your chat with the agent: push to your phone when its turn ends well. On unless you turn it off; a turn that fails or stops at a limit always pushes.",
+      "For a step in a chat of yours with the agent: push to your phone when its turn ends well. On unless you turn it off; a turn that fails or stops at a limit always pushes.",
     advanced: true,
     // Left out, it is on: the push notices read `notify !== false`.
     default: true,
@@ -139,6 +149,28 @@ function agentRunFailure(outcome: RunOutcome): NodeResult<z.infer<typeof promptO
 /** How long a step into a busy agent chat waits before it asks again. */
 export const BUSY_CHAT_RETRY_MS = 60_000;
 
+/** `thread: "chat"` without a chat picked. */
+export const NO_CHAT_PICKED = "Pick the chat this step posts in.";
+/** `thread: "chat"`, and the chat was deleted, archived or is not this agent's ordinary chat. */
+export const PICKED_CHAT_GONE =
+  "The chat this step posts in is gone. Pick another chat in the step.";
+
+/**
+ * `thread: "chat"` in a step that asks the main agent (`MAIN_AGENT_REF`): the picked chat is
+ * still there, but it is another agent's (the main agent's when it was picked). Never swapped for
+ * the new main agent's main chat.
+ */
+export const PICKED_CHAT_OF_FORMER_MAIN =
+  "The chat this step posts in belongs to your former main agent. Pick a chat of your main agent's in the step.";
+
+/** A step that asks the main agent (`MAIN_AGENT_REF`) in a space that has none. */
+export const NO_MAIN_AGENT =
+  "This space has no main agent, so nothing was asked. Open an agent in Agents and choose Make main agent.";
+
+/** The step posts in one of the owner's chats with the agent (the main one or a picked one). */
+const inChat = (config: PromptConfig): boolean =>
+  config.thread === "agent" || config.thread === "chat";
+
 type PromptConfig = z.infer<typeof promptConfig>;
 type PromptResult = NodeResult<z.infer<typeof promptOutput>>;
 
@@ -168,9 +200,52 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
     };
   }
 
-  /** Starts the agent's run under the step's key, or waits its turn in a busy agent chat. */
+  /**
+   * The chat the run goes to: none for a separate conversation, the main chat for `agent`, the
+   * picked chat for `chat`. A picked chat is checked on every try and never swapped for the main
+   * one: one deleted, archived, made a child, or now another agent's fails the step.
+   */
+  async function chatOf(
+    ctx: NodeRunContext<PromptConfig>,
+    agentId: string,
+  ): Promise<{ threadId?: string; failed?: PromptResult }> {
+    const sessions = ctx.services.get(Sessions);
+    const { thread, threadId } = ctx.config;
+    if (thread === "agent")
+      return { threadId: (await sessions.agentThread(ctx.space, agentId)).threadId };
+    if (thread !== "chat") return {};
+    if (!threadId) return { failed: { status: "failed", error: NO_CHAT_PICKED, reason: "error" } };
+    const facts = await sessions.thread(ctx.space, threadId);
+    if (!facts || facts.kind !== "agent" || facts.archived || facts.child)
+      return { failed: { status: "failed", error: PICKED_CHAT_GONE, reason: "error" } };
+    if (facts.agentId !== agentId) {
+      // The chat is still there: it belongs to the agent that was the main agent when it was
+      // picked. Say so, rather than call it gone.
+      const formerMain = ctx.config.agentId === MAIN_AGENT_REF && facts.agentId !== null;
+      return {
+        failed: {
+          status: "failed",
+          error: formerMain ? PICKED_CHAT_OF_FORMER_MAIN : PICKED_CHAT_GONE,
+          reason: "error",
+        },
+      };
+    }
+    return { threadId };
+  }
+
+  /**
+   * Starts the agent's run under the step's key, or waits its turn in a busy agent chat. The main
+   * agent is read on every try, so a routine that holds the reference follows a change of main
+   * agent with no edit.
+   */
   async function ask(ctx: NodeRunContext<PromptConfig>): Promise<PromptResult> {
-    const { agentId, prompt } = ctx.config;
+    const { prompt } = ctx.config;
+    let agentId = ctx.config.agentId;
+    if (agentId === MAIN_AGENT_REF) {
+      const main = await ctx.services.get(Sessions).mainAgent(ctx.space);
+      if (!main) return { status: "failed", error: NO_MAIN_AGENT, reason: "error" };
+      agentId = main.id;
+    }
     const budget = await ctx.services.get(Budget).check(ctx.space, {
       agentId,
       estimateMicrousd: 0,
@@ -181,10 +256,9 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
         error: budgetMessage(budget.cap, budget.resetsAt),
         reason: "budget",
       };
-    const inChat = ctx.config.thread === "agent";
-    const threadId = inChat
-      ? (await ctx.services.get(Sessions).agentThread(ctx.space, agentId)).threadId
-      : undefined;
+    const chat = await chatOf(ctx, agentId);
+    if (chat.failed) return chat.failed;
+    const { threadId } = chat;
     let started: StartedRun;
     try {
       started = await ctx.services.get(Runs).start(ctx.space, {
@@ -202,7 +276,7 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
       });
     } catch (err) {
       // Only the shared chat can be busy; any other refusal fails the step as before.
-      if (inChat && isCodedError(err, "busy")) return waitForChat(ctx);
+      if (inChat(ctx.config) && isCodedError(err, "busy")) return waitForChat(ctx);
       throw err;
     }
     return {
@@ -252,7 +326,7 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
     summarize: (c) => cut(`Ask: ${c.prompt.replace(/\s+/g, " ")}`, 120),
     run: (ctx) => ask(ctx),
     async resume(ctx, wait) {
-      if (wait.kind === "until" && ctx.config.thread === "agent") {
+      if (wait.kind === "until" && inChat(ctx.config)) {
         // The chat was busy: ask again. A run that already ended is answered at once.
         const asked = await ask(ctx);
         if (asked.status !== "waiting" || asked.wait.kind !== "run") return asked;
@@ -273,6 +347,7 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
       if (
         typeof agentId === "string" &&
         agentId !== "" &&
+        agentId !== MAIN_AGENT_REF &&
         !hasTemplate(agentId) &&
         lookup.agentExists &&
         !lookup.agentExists(agentId)
@@ -292,6 +367,11 @@ export function promptAgentNode(deps: { now?: () => Date } = {}): NodeWithExtras
           field: "workspaceId",
           message: "The workspace it should work in no longer exists. Pick another one.",
         });
+      if (
+        config.thread === "chat" &&
+        (typeof config.threadId !== "string" || config.threadId === "")
+      )
+        problems.push({ field: "threadId", message: NO_CHAT_PICKED });
       return problems;
     },
   };
