@@ -127,13 +127,15 @@ describe("the composer", () => {
     expect(within(menu).getByRole("menuitem", { name: /View changes/ })).toBeDisabled();
     await u.click(within(menu).getByRole("menuitem", { name: /Thinks with/ }));
     // The setup panel under the box: the model in use is marked; another one applies from the
-    // next message, without a question.
+    // next message, after the calm step (another model hands the conversation over).
     const panel = await screen.findByRole("dialog", { name: "Thinks with, works in" });
     const models = within(panel).getByRole("radiogroup", { name: "Model" });
     expect(within(models).getByRole("radio", { name: "Claude Sonnet" })).toHaveAttribute("aria-checked", "true");
     await u.click(within(models).getByRole("radio", { name: "Claude Opus" }));
     await u.click(within(panel).getByRole("button", { name: "Apply" }));
-    expect(await screen.findByText("Applies from your next message")).toBeInTheDocument();
+    expect(within(panel).getByTestId("setup-foot")).toHaveTextContent("We'll carry the conversation over as a summary");
+    await u.click(within(panel).getByRole("button", { name: "Switch" }));
+    expect(await screen.findByText(/continues on Claude · Claude Opus|continues on .*Opus/)).toBeInTheDocument();
   });
 
   it("Shift+Enter makes a new line; on a phone Enter does too and the button sends", async () => {
