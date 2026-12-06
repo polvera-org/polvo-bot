@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Routines
+
+- **An agent step can post in a chat you pick, not only the main chat.** "Where the conversation
+  goes" has a third choice, _Another chat of mine with this agent_, with a picker of that agent's
+  open chats. Each run posts its turn there, in that chat's workspace and branch, waits while the
+  chat is busy, and pushes as a step in the main chat does. Make a chat called "Work loop" and
+  pick it in the Work loop and Morning brief steps to keep the main chat for talking. A chat that
+  was deleted or archived fails the step with a message, and the step never falls back to the
+  main chat. Steps that post in the main chat or in their own conversation are unchanged.
+
 ### Review loop
 
 - **What the review loop writes on GitHub no longer names Polvo.** Reviews are headed
