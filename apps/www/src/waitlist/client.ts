@@ -1,12 +1,14 @@
 /*
- * The forms server, as the waitlist sees it. One endpoint, `POST <base>/f/waitlist`:
+ * The forms server (polvo-cloud), as the waitlist sees it. JSON in, JSON out:
  *
- *   step 1:  { form, version, step, answers, hidden }          → { token }
- *   later:   { form, version, step, answers, hidden, token }   → { token }  (same submission)
+ *   step 1:  POST <base>/f/<slug>            { ...answers, ...hidden, _gotcha }
+ *            → 201 { token, nextStep }
+ *   later:   POST <base>/f/<slug>/s/<token>  { _step, ...answers }
+ *            → 201 { token, nextStep }, or { completed: true } after the last step
  *
- * The last step also sends `complete: true`. `hidden` is what the page captured without asking
- * (capture.ts) plus `last_step`. The whole contract is in this file, so a change on the server is
- * a change here.
+ * Unanswered fields are left out (the server stores them as empty). Errors: 403 origin not
+ * allowed, 409 a step out of order or a finished submission, 410 the token expired (start again),
+ * 422 invalid answers, 429 too many requests. The whole contract is in this file.
  */
 import type { Answer } from "./form";
 
@@ -22,12 +24,13 @@ export function formsApi(configured: unknown): string {
 }
 
 export interface StepPayload {
-  form: string;
-  version: number;
+  slug: string;
   step: number;
   answers: Record<string, Answer>;
+  /** What the page captured without asking; sent with step 1 only. */
   hidden: Record<string, string | null>;
-  complete?: boolean;
+  /** The honeypot field and what is in it (empty unless a bot filled it); sent with step 1. */
+  honeypot?: { name: string; value: string };
 }
 
 export class FormsError extends Error {
@@ -40,20 +43,39 @@ export class FormsError extends Error {
   }
 }
 
+/**
+ * Saves one step and resolves with the submission's token (the same one after the last step,
+ * where the server sends none). Without a token it starts a new submission.
+ */
 export type SaveStep = (payload: StepPayload, token: string | null) => Promise<string>;
 
-/**
- * Saves one step and resolves with the submission's token. Without a token it starts a new
- * submission; with one it updates that submission.
- */
+function filled(values: Record<string, Answer | string | null>) {
+  return Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null));
+}
+
+export function stepRequest(base: string, payload: StepPayload, token: string | null) {
+  const url = token
+    ? `${base}/f/${payload.slug}/s/${encodeURIComponent(token)}`
+    : `${base}/f/${payload.slug}`;
+  const body = token
+    ? { _step: payload.step, ...filled(payload.answers) }
+    : {
+        ...filled(payload.hidden),
+        ...filled(payload.answers),
+        ...(payload.honeypot ? { [payload.honeypot.name]: payload.honeypot.value } : {}),
+      };
+  return { url, body };
+}
+
 export function createClient(base: string = FORMS_API, fetcher: typeof fetch = fetch): SaveStep {
   return async (payload, token) => {
+    const { url, body } = stepRequest(base, payload, token);
     let res: Response;
     try {
-      res = await fetcher(`${base}/f/waitlist`, {
+      res = await fetcher(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(token ? { ...payload, token } : payload),
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
         credentials: "omit",
         keepalive: true,
       });
@@ -61,10 +83,10 @@ export function createClient(base: string = FORMS_API, fetcher: typeof fetch = f
       throw new FormsError("network");
     }
     if (!res.ok) throw new FormsError(`status ${res.status}`, res.status);
-    const body: unknown = await res.json().catch(() => null);
+    const reply: unknown = await res.json().catch(() => null);
     const next =
-      body && typeof body === "object" && "token" in body && typeof body.token === "string"
-        ? body.token
+      reply && typeof reply === "object" && "token" in reply && typeof reply.token === "string"
+        ? reply.token
         : token;
     if (!next) throw new FormsError("no token");
     return next;

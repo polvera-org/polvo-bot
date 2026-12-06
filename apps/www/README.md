@@ -10,7 +10,7 @@ page's sections in order.
 
 | Where        | What lives there                                                                                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `waitlist/`  | The waitlist form at `/waitlist`: its definition (`form.json`, the same one the forms server keeps), the rules read from it (`form.ts`), the forms server client (`client.ts`), what is captured without asking (`capture.ts`) and `Wizard.tsx` |
+| `waitlist/`  | The waitlist form at `/waitlist`: its definition (`form.json`, a copy of the forms server's canonical `forms/waitlist.json`), the rules read from it (`form.ts`), the forms server client (`client.ts`), what is captured without asking (`capture.ts`) and `Wizard.tsx` |
 | `content.ts` | Every word on the page, in one place, so wording can be reviewed together                                                                                     |
 | `cast.ts`    | The bundled agent cast shown on the page (checked against `packages/bundles/content/agents` by `test/cast.test.ts`)                                           |
 | `page/`      | The page itself: `TopBar.tsx`, `Hero.tsx`, `Footer.tsx`, the other sections in `sections.tsx`, the parts sections share in `parts.tsx`, and `ThemeToggle.tsx` |
@@ -24,7 +24,7 @@ page's sections in order.
 
 `main.tsx` renders `page/WaitlistPage.tsx` instead of `App.tsx` when the path is `/waitlist`. The
 host has to serve `index.html` for that path (the dev server does). The waitlist sends each step
-to `VITE_FORMS_API` (default `https://api.polvo.work`), `POST /f/waitlist`; the contract is at
+to `VITE_FORMS_API` (default `https://api.polvo.work`), `POST /f/waitlist` then `POST /f/waitlist/s/<token>`; the contract is at
 the top of `waitlist/client.ts`.
 
 ### Who imports whom

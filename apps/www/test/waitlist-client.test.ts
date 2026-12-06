@@ -1,48 +1,65 @@
 // @vitest-environment node
-// The forms server contract: one POST per step, the token carried from the first to the rest.
+// The forms server contract: step 1 starts a submission, later steps go to its token's address.
 import { describe, expect, it, vi } from "vitest";
 
 import { FormsError, createClient, type StepPayload } from "../src/waitlist/client";
 
-const payload: StepPayload = {
-  form: "polvo-waitlist",
-  version: 1,
+const first: StepPayload = {
+  slug: "waitlist",
   step: 1,
   answers: { email: "you@example.com" },
-  hidden: { last_step: "1" },
+  hidden: { utm_source: "hn", utm_campaign: null, cta_section: "hero" },
+  honeypot: { name: "_gotcha", value: "" },
 };
 
 function reply(status: number, body: unknown) {
   return vi.fn<typeof fetch>(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
 }
 
-describe("forms client", () => {
-  it("starts a submission without a token and returns the one the server gives", async () => {
-    const fetcher = reply(201, { token: "t-1" });
-    const save = createClient("https://forms.example", fetcher);
-    await expect(save(payload, null)).resolves.toBe("t-1");
-    const [url, init] = fetcher.mock.calls[0]!;
-    expect(url).toBe("https://forms.example/f/waitlist");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(init?.body as string)).toEqual(payload);
-  });
+const sent = (fetcher: ReturnType<typeof reply>) => {
+  const [url, init] = fetcher.mock.calls[0]!;
+  return { url, method: init?.method, body: JSON.parse(init?.body as string) as unknown };
+};
 
-  it("updates the same submission with the token", async () => {
-    const fetcher = reply(200, {});
+describe("forms client", () => {
+  it("starts a submission with the email, what was captured and an empty honeypot", async () => {
+    const fetcher = reply(201, { ok: true, token: "t-1", nextStep: 2 });
     const save = createClient("https://forms.example", fetcher);
-    await expect(save({ ...payload, step: 2 }, "t-1")).resolves.toBe("t-1");
-    expect(JSON.parse(fetcher.mock.calls[0]![1]?.body as string)).toMatchObject({
-      step: 2,
-      token: "t-1",
+    await expect(save(first, null)).resolves.toBe("t-1");
+    expect(sent(fetcher)).toEqual({
+      url: "https://forms.example/f/waitlist",
+      method: "POST",
+      body: { email: "you@example.com", utm_source: "hn", cta_section: "hero", _gotcha: "" },
     });
   });
 
-  it("fails on a refused request, a lost connection, or a first step without a token", async () => {
-    await expect(createClient("x", reply(429, {}))(payload, null)).rejects.toBeInstanceOf(
-      FormsError,
-    );
+  it("sends a later step to the token's address with _step, arrays as arrays, skips left out", async () => {
+    const fetcher = reply(201, { ok: true, token: "t-2", nextStep: 4 });
+    const save = createClient("https://forms.example", fetcher);
+    const step3 = { ...first, step: 3, answers: { agents_used: ["codex", "cursor"], ai_spend: null } };
+    await expect(save(step3, "t-1")).resolves.toBe("t-2");
+    expect(sent(fetcher)).toEqual({
+      url: "https://forms.example/f/waitlist/s/t-1",
+      method: "POST",
+      body: { _step: 3, agents_used: ["codex", "cursor"] },
+    });
+  });
+
+  it("keeps the token after the last step, where the server sends none", async () => {
+    const save = createClient("x", reply(201, { ok: true, completed: true }));
+    await expect(save({ ...first, step: 6, answers: { terms: true } }, "t-1")).resolves.toBe("t-1");
+  });
+
+  it("fails with the status on a refusal, and on a lost connection", async () => {
+    for (const status of [403, 409, 410, 429]) {
+      const error = await createClient("x", reply(status, { ok: false }))(first, null).catch(
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(FormsError);
+      expect((error as FormsError).status).toBe(status);
+    }
     const offline = vi.fn<typeof fetch>(() => Promise.reject(new TypeError("offline")));
-    await expect(createClient("x", offline)(payload, null)).rejects.toThrow("network");
-    await expect(createClient("x", reply(200, {}))(payload, null)).rejects.toThrow("no token");
+    await expect(createClient("x", offline)(first, null)).rejects.toThrow("network");
+    await expect(createClient("x", reply(201, {}))(first, null)).rejects.toThrow("no token");
   });
 });

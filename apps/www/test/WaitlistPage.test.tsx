@@ -4,15 +4,19 @@ import { describe, expect, it, vi } from "vitest";
 
 import { WAITLIST } from "../src/content";
 import { WaitlistPage } from "../src/page/WaitlistPage";
-import type { SaveStep, StepPayload } from "../src/waitlist/client";
+import { FormsError, type SaveStep, type StepPayload } from "../src/waitlist/client";
 import { FORM } from "../src/waitlist/form";
 
 /** The forms server, mocked: hands out one token and remembers every step it was sent. */
-function server(fail: number[] = []) {
+function server(fail: Readonly<Record<number, number | undefined>> = {}) {
   const calls: { payload: StepPayload; token: string | null }[] = [];
   const save = vi.fn<SaveStep>((payload, token) => {
     calls.push({ payload, token });
-    if (fail.includes(calls.length)) return Promise.reject(new Error("offline"));
+    /* the n-th call fails with that status; 0 is a lost connection */
+    const status = fail[calls.length];
+    if (status !== undefined) {
+      return Promise.reject(new FormsError("refused", status === 0 ? undefined : status));
+    }
     return Promise.resolve("tok-1");
   });
   return { save, calls };
@@ -80,10 +84,11 @@ describe("waitlist page", () => {
     expect(calls[0]).toMatchObject({
       token: null,
       payload: {
-        form: "polvo-waitlist",
+        slug: "waitlist",
         step: 1,
         answers: { email: "you@example.com" },
-        hidden: { utm_source: "hn", cta_section: "hero", last_step: "1" },
+        hidden: { utm_source: "hn", cta_section: "hero" },
+        honeypot: { name: "_gotcha", value: "" },
       },
     });
 
@@ -110,7 +115,6 @@ describe("waitlist page", () => {
     expect(calls[3]!.payload).toMatchObject({
       step: 4,
       answers: { first_jobs: null, blocker: null, task_this_week: null },
-      hidden: { last_step: "4" },
     });
 
     pick("hosting", "managed_byok");
@@ -124,7 +128,7 @@ describe("waitlist page", () => {
     expect(screen.getByText(WAITLIST.doneText("you@example.com"))).toBeInTheDocument();
     expect(calls[5]).toMatchObject({
       token: "tok-1",
-      payload: { step: 6, complete: true, answers: { terms: true, newsletter: false } },
+      payload: { step: 6, answers: { terms: true, newsletter: false } },
     });
     expect(calls).toHaveLength(6);
     window.history.replaceState(null, "", "/");
@@ -169,7 +173,7 @@ describe("waitlist page", () => {
   });
 
   it("goes back without losing answers, and stays put when a save fails", async () => {
-    const { save, calls } = server([2]);
+    const { save, calls } = server({ 2: 0 });
     render(<WaitlistPage save={save} />);
     joinWith("you@example.com");
     await atStep(2);
@@ -186,5 +190,44 @@ describe("waitlist page", () => {
       screen.getByRole("button", { name: option("role", "agency") }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(calls.at(-1)).toMatchObject({ token: "tok-1", payload: { step: 1 } });
+  });
+
+  it("starts over from the email, answers kept, when the submission expired", async () => {
+    const { save, calls } = server({ 2: 410 });
+    render(<WaitlistPage save={save} />);
+    joinWith("you@example.com");
+    await atStep(2);
+    pick("role", "agency");
+    fireEvent.click(screen.getByRole("button", { name: WAITLIST.next }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(WAITLIST.expired);
+    await atStep(1);
+    fireEvent.click(screen.getByRole("button", { name: WAITLIST.continue }));
+    await atStep(2);
+    /* a new submission: no token */
+    expect(calls.at(-1)).toMatchObject({ token: null, payload: { step: 1 } });
+    expect(screen.getByRole("button", { name: option("role", "agency") })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("says to wait when the server is rate limiting", async () => {
+    const { save } = server({ 1: 429 });
+    render(<WaitlistPage save={save} />);
+    joinWith("you@example.com");
+    expect(await screen.findByRole("alert")).toHaveTextContent(WAITLIST.tooMany);
+    await atStep(1);
+  });
+
+  it("sends whatever a bot typed into the hidden honeypot", async () => {
+    const { save, calls } = server();
+    const { container } = render(<WaitlistPage save={save} />);
+    const trap = container.querySelector<HTMLInputElement>('input[name="_gotcha"]')!;
+    expect(trap).toHaveAttribute("tabindex", "-1");
+    expect(trap).toHaveAttribute("aria-hidden", "true");
+    fireEvent.change(trap, { target: { value: "spam" } });
+    joinWith("you@example.com");
+    await atStep(2);
+    expect(calls[0]!.payload.honeypot).toEqual({ name: "_gotcha", value: "spam" });
   });
 });

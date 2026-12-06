@@ -1201,11 +1201,15 @@ export const WAITLIST = {
   emailInvalid: "Enter an email address, like you@example.com.",
   termsRequired: "Tick this to join. The Terms and the Privacy policy say what we keep and why.",
   failed: "That didn't save. Check your connection and try again.",
+  tooMany: "Too many tries from here. Wait a minute and try again.",
+  expired: "That took a while, so the form started over. Your answers are still here: press Continue.",
+  /** Link words for the pages a question points at, by path. */
+  pages: { "/terms": "Terms of Use", "/privacy": "Privacy Policy" } as Readonly<Record<string, string>>,
   doneSays: "You're on the list.",
   doneHeading: "Thanks. We'll write when your spot opens.",
   doneText: (email: string) => `One email to ${email}, nothing else unless you asked for it.`,
   home: "Back to the home page",
-  terms: "Terms",
-  privacyLink: "Privacy",
+  terms: "Terms of Use",
+  privacyLink: "Privacy Policy",
   privacy: "What you type here goes to the polvo forms server, and only there.",
 } as const;

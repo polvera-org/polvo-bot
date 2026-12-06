@@ -6,6 +6,7 @@ import { captureHidden, isWaitlistPath, waitlistHref } from "../src/waitlist/cap
 import { formsApi } from "../src/waitlist/client";
 import {
   FORM,
+  splitLinks,
   STEP_COUNT,
   missingRequired,
   orderOptions,
@@ -34,6 +35,15 @@ describe("waitlist definition", () => {
       expect(new Set(values).size, f.name).toBe(values.length);
       for (const pinned of f.pinLast ?? []) expect(values, f.name).toContain(pinned);
     }
+  });
+});
+
+describe("links in a label", () => {
+  it("takes the page addresses out of the Terms label and links them by path", () => {
+    const { text, links } = splitLinks(field("terms").label);
+    expect(text).toBe("I accept the Terms of Use and the Privacy Policy");
+    expect(links.map((l) => l.href)).toEqual(["/terms", "/privacy"]);
+    expect(splitLinks("Plain")).toEqual({ text: "Plain", links: [] });
   });
 });
 
@@ -120,13 +130,10 @@ describe("hidden capture", () => {
       "https://news.example/item",
       "pt-BR",
     );
+    /* what the canonical definition keeps; last_step is the server's own */
     expect(hidden).toEqual({
       utm_source: "hn",
-      utm_medium: null,
       utm_campaign: "launch",
-      utm_term: null,
-      utm_content: null,
-      ref: "friend",
       referrer: "https://news.example/item",
       cta_section: "hero",
       locale: "pt-BR",

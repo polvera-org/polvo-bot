@@ -1,6 +1,6 @@
 /*
- * The waitlist form, read from its definition (form.json, the same definition the forms server
- * keeps) so the page renders without fetching anything. No React here: which fields a step shows,
+ * The waitlist form, read from its definition (form.json, a copy of the forms server's canonical
+ * forms/waitlist.json in polvo-cloud: change both together) so the page renders without fetching anything. No React here: which fields a step shows,
  * the order options are offered in, and what a step sends.
  */
 import definition from "./form.json";
@@ -10,12 +10,8 @@ export interface FormOption {
   label: string;
 }
 
-export interface FormLink {
-  text: string;
-  href: string;
-}
-
-export type FieldType = "email" | "single" | "multi" | "text" | "checkbox";
+/** `select` is one choice, `multi` several (`max`, `exclusive`). */
+export type FieldType = "email" | "select" | "multi" | "text" | "textarea" | "checkbox";
 
 export interface FormField {
   name: string;
@@ -32,13 +28,15 @@ export interface FormField {
   pinLast?: string[];
   exclusive?: string[];
   showIf?: { field: string; equals: string };
-  links?: FormLink[];
   default?: boolean;
 }
 
 export interface FormDefinition {
-  id: string;
+  slug: string;
+  title: string;
   version: number;
+  /** A field a person never sees; a bot that fills it is dropped by the server. */
+  honeypot?: string;
   steps: { step: number; title: string }[];
   hidden: string[];
   fields: FormField[];
@@ -106,6 +104,17 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function isEmail(value: string): boolean {
   return EMAIL.test(value.trim());
+}
+
+/** A label's "(https://...)" references, as links, and the label without them. */
+export function splitLinks(label: string): { text: string; links: { href: string; url: string }[] } {
+  const links: { href: string; url: string }[] = [];
+  const text = label.replace(/ \((https?:\/\/[^)\s]+)\)/g, (_, url: string) => {
+    /* the page lives on that site: link by path, so a preview links to its own copy */
+    links.push({ href: new URL(url).pathname, url });
+    return "";
+  });
+  return { text, links };
 }
 
 /** What one answer is stored as: empty and unanswered become `null`, never a default. */

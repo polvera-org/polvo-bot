@@ -9,13 +9,14 @@ import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type Re
 
 import { WAITLIST } from "../content";
 
-import type { SaveStep } from "./client";
+import { FormsError, type SaveStep } from "./client";
 import {
   FORM,
   STEP_COUNT,
   missingRequired,
   orderAll,
   skippedAnswers,
+  splitLinks,
   stepAnswers,
   stepTitle,
   toggleMulti,
@@ -44,8 +45,11 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
   const [answers, setAnswers] = useState<Answers>({});
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  /* why the last save failed, in words for the visitor; null when it did not */
+  const [failed, setFailed] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
+  /* the honeypot: people never see it, so anything in it came from a bot */
+  const [trap, setTrap] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   /* true once the visitor has moved between steps: only then does a step take the focus */
   const [moved, setMoved] = useState(false);
@@ -76,16 +80,15 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
   async function send(values: Record<string, Answer>) {
     if (busy) return;
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     try {
       const next = await save(
         {
-          form: FORM.id,
-          version: FORM.version,
+          slug: FORM.slug,
           step,
           answers: values,
-          hidden: { ...hidden, last_step: String(step) },
-          ...(last ? { complete: true } : {}),
+          hidden,
+          ...(FORM.honeypot ? { honeypot: { name: FORM.honeypot, value: trap } } : {}),
         },
         token,
       );
@@ -93,8 +96,14 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
       setMoved(true);
       if (last) onDone?.(String(answers.email ?? "").trim());
       else setStep(step + 1);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      const status = error instanceof FormsError ? error.status : undefined;
+      if (status === 410) {
+        /* the submission expired: start a new one from the email, answers kept */
+        setToken(null);
+        setStep(1);
+        setFailed(WAITLIST.expired);
+      } else setFailed(status === 429 ? WAITLIST.tooMany : WAITLIST.failed);
     } finally {
       setBusy(false);
     }
@@ -126,7 +135,7 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
 
   function back() {
     window.clearTimeout(advance.current);
-    setFailed(false);
+    setFailed(null);
     setInvalid(new Set());
     setMoved(true);
     setStep(step - 1);
@@ -135,6 +144,19 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
   return (
     <form className="wl" aria-labelledby="wl-step" noValidate onSubmit={onSubmit}>
       <Progress step={step} />
+      {FORM.honeypot && step === 1 ? (
+        /* off screen and out of the tab order: a plain input on purpose, nobody sees it */
+        <input
+          className="wl__trap"
+          type="text"
+          name={FORM.honeypot}
+          tabIndex={-1}
+          autoComplete="off"
+          aria-hidden="true"
+          value={trap}
+          onChange={(e) => setTrap(e.target.value)}
+        />
+      ) : null}
       <h2 id="wl-step" className="wl__title" ref={heading} tabIndex={-1}>
         {stepTitle(step)}
       </h2>
@@ -156,7 +178,7 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
 
       {failed ? (
         <p className="wl__failed" role="alert">
-          {WAITLIST.failed}
+          {failed}
         </p>
       ) : null}
 
@@ -263,7 +285,9 @@ function Field({
         />
       );
     case "text":
-      return field.maxLength !== undefined && field.maxLength > 150 ? (
+    case "textarea":
+      /* a long answer gets room to wrap */
+      return field.type === "textarea" || (field.maxLength ?? 0) > 150 ? (
         <Textarea
           name={field.name}
           label={label}
@@ -287,13 +311,14 @@ function Field({
       return (
         <Checkbox
           name={field.name}
-          label={<Linked text={field.label} links={field.links ?? []} />}
+          label={splitLinks(field.label).text}
+          hint={<Links label={field.label} />}
           checked={value === true}
           error={invalid ? WAITLIST.termsRequired : undefined}
           onChange={(e) => onChange(e.target.checked)}
         />
       );
-    case "single":
+    case "select":
     case "multi":
       return (
         <Choices
@@ -317,26 +342,19 @@ function Optional({ label }: { label: string }) {
   );
 }
 
-/** The label with each named link drawn as a link ("Terms" → /terms). */
-function Linked({ text, links }: { text: string; links: { text: string; href: string }[] }) {
-  const parts: ReactNode[] = [];
-  let rest = text;
-  for (const link of links) {
-    const at = rest.indexOf(link.text);
-    if (at < 0) continue;
-    parts.push(rest.slice(0, at));
-    parts.push(
-      <a key={link.href} href={link.href} target="_blank" rel="noopener">
-        {link.text}
-      </a>,
-    );
-    rest = rest.slice(at + link.text.length);
-  }
-  parts.push(rest);
+/** The pages a label points at ("... (https://polvo.work/terms)"), as links under it. */
+function Links({ label }: { label: string }) {
+  const { links } = splitLinks(label);
+  if (links.length === 0) return null;
   return (
     <>
-      {parts.map((part, i) => (
-        <Fragment key={i}>{part}</Fragment>
+      {links.map((link, i) => (
+        <Fragment key={link.href}>
+          {i > 0 ? " · " : null}
+          <a href={link.href} target="_blank" rel="noopener">
+            {WAITLIST.pages[link.href] ?? link.url}
+          </a>
+        </Fragment>
       ))}
     </>
   );
