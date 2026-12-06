@@ -147,9 +147,10 @@ export type ThreadDtoOutput = z.infer<typeof threadSchema>;
 
 /**
  * Why a divider sits in the scroll: a segment boundary the owner can see. (`clear` draws no
- * divider: what was above it is hidden, see `ThreadDto.clearedAt`.)
+ * divider: what was above it is hidden, see `ThreadDto.clearedAt`.) `handover`: the chat moved to
+ * another harness, model or start folder and carries on from a summary (`ThreadItem.handover`).
  */
-export const THREAD_DIVIDER_REASONS = ["new", "compact", "workspace-changed"] as const;
+export const THREAD_DIVIDER_REASONS = ["new", "compact", "workspace-changed", "handover"] as const;
 export type ThreadDividerReason = (typeof THREAD_DIVIDER_REASONS)[number];
 
 /** Tokens around a compaction. Null where the harness never said (before) or nothing was kept. */
@@ -176,6 +177,8 @@ export type ThreadItem =
       reason: ThreadDividerReason;
       /** `compact` only: how much the conversation held before, and about how much the summary is. */
       compaction?: CompactionNumbers;
+      /** `handover` only: what the chat continues on, and the start folder's name when it moved. */
+      handover?: { harness: string | null; model: string | null; workspaceName: string | null };
     })
   | (ThreadItemBase & { kind: "routine_run"; run: AutomationRunDto; summary: string | null })
   /** A host message in a lead's chat about its children (a report, a review decision, a pull request). */
