@@ -354,7 +354,8 @@ names, its sign-in. The base speaks the protocol, hardens every session (the mod
 model, both checked on the agent's own report), maps its updates to `HarnessEvent`s and answers
 every permission request in the host through the `RunPermissions` service (`hostPrompts`). An
 agent's skills reach Codex and Antigravity as a read-only session folder
-(`<hash>/.agents/skills/<slug>/SKILL.md`); Claude Code gets them as its `polvo` plugin. The base's
+(`<hash>/.agents/skills/<slug>/SKILL.md`); Claude Code gets them as its `polvo` plugin, in the
+same kind of hashed folder (`<stateDir>/claude/skills/<hash>`), placed by the base's code. The base's
 one host-side file is `src/local.ts`. See [the ACP README](../packages/acp/README.md).
 
 ## The MCP tool proxy
