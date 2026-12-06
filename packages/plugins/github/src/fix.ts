@@ -50,27 +50,14 @@ import {
 } from "@polvo/kernel";
 import {
   githubFixBranch,
-  githubFixCheckoutBranch,
   type GithubFixNodeConfig,
   type GithubFixNodeOutput,
   type GithubRunReason,
 } from "@polvo/shared";
 
 import { isGithubError, type GhPull } from "./api.js";
-import {
-  baselineFailures,
-  cachedBaseline,
-  checkFailuresPrompt,
-  checksOutcome,
-  failsTheSame,
-  failuresOf,
-  ledgerChecks,
-  markEnv,
-  saveBaseline,
-  type CheckFailure,
-} from "./checks.js";
+import { checksOutcome, failuresOf, ledgerChecks, markEnv, saveBaseline } from "./checks.js";
 import { isFork, PLUGIN_ID, shortError } from "./common.js";
-import { TOKEN_SLOT } from "./connection.js";
 import {
   actedOn,
   cannotPush,
@@ -89,18 +76,17 @@ import {
   stopPatch,
   sidePrAllowed,
 } from "./deliver.js";
-import { ciBlockFor, nothingToFix } from "./fix-ci.js";
+import { nothingToFix } from "./fix-ci.js";
 import { ciPaused, sayCiPaused } from "./ci-pause.js";
 import { answer, approvedFor, findingsInScope, isTerminal, startError } from "./fix-result.js";
 export { findingsInScope } from "./fix-result.js";
-import { cloneUrlOf } from "./env.js";
 import { claimHead } from "./head-claim.js";
 import { brokenWords, failedAsBefore, headCiGreen, names, priorRows, retryIndices, runChecks, stuckChecks, type Checks } from "./fix-checks.js";
 export { modelForTry } from "./fix-checks.js";
-import { modelForTry } from "./fix-checks.js";
 import { guardFix } from "./fix-patch.js";
+import { failuresGiven, FIX_ESTIMATE_MICROUSD, firstFailures, nextAttempt, startAttempt, workspaceOf } from "./fix-try.js";
+export { FIX_ESTIMATE_MICROUSD } from "./fix-try.js";
 import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
-import { fixPrompt } from "./prompt.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
@@ -111,8 +97,6 @@ type Result = NodeResult<GithubFixNodeOutput>;
 type Patch = Parameters<typeof updateGhRun>[2];
 type Ended = "fixed" | "skipped" | "escalated" | "failed";
 
-/** What one edit run of a fix is assumed to cost when the budget is asked (micro-USD). */
-export const FIX_ESTIMATE_MICROUSD = 500_000;
 const CURSOR_REFUSED_FIX = CURSOR_REFUSED.replace("reviews", "fixes");
 
 class Fix {
@@ -295,59 +279,6 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   return launch(f);
 }
 
-/** The edit run of try `attempt` (1-based), on a fresh pinned checkout of the reviewed head. */
-async function startAttempt(f: Fix, o: { workspaceId: string; attempt: number; failures: CheckFailure[]; guard?: string }) {
-  const { s, ctx, review } = f;
-  const cfg = ctx.config;
-  const branch = githubFixCheckoutBranch(review.prNumber, review.headSha);
-  // The pull request's own base, fetched with the pin: its diff is against it, and the checks'
-  // copy finds the base's commit (`fix-checks.ts`).
-  const pr = await getGhPr(s.space, review.fullName, review.prNumber);
-  const prompt = fixPrompt({
-    repo: review.fullName,
-    prNumber: review.prNumber,
-    headSha: review.headSha,
-    branch,
-    findings: f.findings,
-    scope: cfg.findings,
-    checks: checkFailuresPrompt(o.failures),
-    ci: await ciBlockFor(f),
-    guard: o.guard,
-    ...(f.answered.length ? { answers: f.answered.map((a) => ({ askedOn: a.askedOn, comments: a.comments })) } : {}),
-  });
-  const model = modelForTry(cfg, o.attempt, o.failures);
-  return ctx.services.get(Runs).start(s.space, {
-    agentId: cfg.agentId,
-    prompt,
-    origin: { kind: "automation", automationId: ctx.automation.id, automationRunId: ctx.automationRunId, nodeId: ctx.nodeId },
-    harness: cfg.harness,
-    ...(model ? { model } : {}),
-    title: o.attempt === 1 ? `Fix ${review.fullName}#${review.prNumber}` : `Fix ${review.fullName}#${review.prNumber}, try ${o.attempt}`,
-    // A new run per try (an untrusted session takes no second run); the first keeps its old key.
-    idempotencyKey: o.attempt === 1 ? `${ctx.idempotencyKey}:github-fix` : `${ctx.idempotencyKey}:github-fix:${o.attempt}`,
-    checkout: {
-      workspaceId: o.workspaceId,
-      fetchRef: `refs/pull/${review.prNumber}/head`,
-      sha: review.headSha,
-      mode: "edit",
-      branch,
-      ...(pr?.baseRef ? { baseRef: pr.baseRef } : {}),
-    },
-    profile: "untrusted",
-  });
-}
-
-
-/** The repo's managed workspace (one per repo), made on first use. */
-const workspaceOf = (f: Fix) =>
-  f.ctx.services.get(ManagedWorkspaces).ensure(f.s.space, {
-    pluginId: PLUGIN_ID,
-    key: f.review.fullName,
-    name: f.review.fullName,
-    cloneUrl: cloneUrlOf(f.s.deps.env(), f.review.fullName),
-    credentialSlot: TOKEN_SLOT,
-  });
-
 /** Claims the node's row, takes the quota in one transaction, pins the edit checkout, starts the run. */
 async function launch(f: Fix): Promise<Result> {
   const { s, ctx, review } = f;
@@ -413,27 +344,6 @@ async function launch(f: Fix): Promise<Result> {
     const e = startError(err);
     return settle(e.state, e.reason, e.message);
   }
-}
-
-/** "Review and fix issues" with a red baseline already known for this head: what the first try gets. */
-async function firstFailures(f: Fix): Promise<CheckFailure[]> {
-  const { s, ctx, review } = f;
-  const cfg = ctx.config;
-  if (!resolves(cfg) || !cfg.checks.length) return [];
-  const baseline = await cachedBaseline(s, { fullName: review.fullName, headSha: review.headSha, commands: cfg.checks });
-  return baseline ? baselineFailures(baseline) : [];
-}
-
-/**
- * The failing checks the try that just ended was given: what the last checked try left to fix (the
- * rows `nextAttempt` saved, less those that failed the same way before and after it, as `finish`
- * hands on), else what the first try gets. A try the guard sends back passes them on with its block.
- */
-async function failuresGiven(f: Fix, row: GhRun): Promise<CheckFailure[]> {
-  const prior = priorRows(row.checks);
-  if (!prior.length) return firstFailures(f);
-  const left = checksOutcome(prior.map((r) => ({ ...r, secondRun: null })), resolves(f.ctx.config)).toFix.filter((r) => !failsTheSame(r));
-  return failuresOf(left);
 }
 
 /** After the run: commit, checks, re-pin, publish. `waiting` while the run is still going. */
@@ -710,42 +620,4 @@ async function roundsUsed(f: Fix): Promise<Result> {
 }
 
 const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-
-/**
- * The next try: the last one's checkout goes, a new edit run starts from the reviewed head with
- * the failing checks as data, and the node waits on it. Null when it cannot (paused, no budget):
- * the caller ends with what the last try gave.
- */
-async function nextAttempt(
-  f: Fix,
-  // `guard`: `guardPrompt`'s block, what the last try removed that a fix may not (`fix-patch.ts`).
-  o: { row: GhRun; attempt: number; failures: CheckFailure[]; guard?: string; costUsd: number; ledger: Patch; discard: () => Promise<void> },
-): Promise<Result | null> {
-  const { s, ctx, review } = f;
-  if (await pauseOf(s, review.fullName)) return null;
-  const budget = await ctx.services.get(Budget).check(s.space, { agentId: ctx.config.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
-  if (!budget.ok) return null;
-  await o.discard();
-  const save = async (patch: Patch) => {
-    const saved = (await updateGhRun(s.space, o.row.id, { costUsd: o.costUsd, ...o.ledger, ...patch })) ?? (await getGhRun(s.space, o.row.id));
-    if (!saved) throw new Error("The fix's ledger row is gone.");
-    emitRun(s, saved);
-    if (isTerminal(saved)) await settleAnswers(s, saved, f.answered.map((a) => a.question.id));
-    if (saved.state === "escalated" || saved.state === "failed") await sayFixStop(f, saved);
-    return answer(saved);
-  };
-  try {
-    const { workspaceId } = await workspaceOf(f);
-    const started = await startAttempt(f, { workspaceId, attempt: o.attempt, failures: o.failures, guard: o.guard });
-    return await save({
-      runId: started.runId,
-      sessionId: started.sessionId,
-      attempts: o.attempt,
-      message: `Try ${o.attempt} of ${ctx.config.attempts}: ${o.guard ? "the last try removed tests or permission checks" : `${o.failures.map((x) => `\`${x.command.slice(0, 120)}\``).join(", ")} failed with the last try`}.`,
-    });
-  } catch (err) {
-    const e = startError(err);
-    return save({ state: e.state, reason: e.reason, message: e.message, finishedAt: s.deps.now() });
-  }
-}
 
