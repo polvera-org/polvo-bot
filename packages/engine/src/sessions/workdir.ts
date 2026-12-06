@@ -5,14 +5,7 @@ import { randomUUID } from "node:crypto";
 
 import { exists } from "@polvo/base/node";
 import type { Logger, PinnedCheckout, SpaceRef } from "@polvo/kernel";
-import {
-  getThread,
-  getWorkspace,
-  listAgentWorkspaceIds,
-  listSessionWorkspaces,
-  updateSession,
-  upsertSessionWorkspace,
-} from "@polvo/db";
+import { getThread, getWorkspace, updateSession, upsertSessionWorkspace } from "@polvo/db";
 import type { Agent, Session, SessionWorkspace, Workspace } from "@polvo/db";
 import { isBranchName, isWorkspaceError, makeSlug } from "@polvo/workspaces";
 import type { CheckoutRef, GitAuth, Workspaces } from "@polvo/workspaces";
@@ -20,6 +13,7 @@ import type { CheckoutRef, GitAuth, Workspaces } from "@polvo/workspaces";
 import type { SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
+import { effectiveBase, selectedFolders } from "./folders-of.js";
 import type { CredentialStore } from "../secrets/index.js";
 
 export interface Workdir {
@@ -189,19 +183,10 @@ export function createWorkdirs(deps: WorkdirDeps) {
     const extras: ExtraWorkdir[] = [];
     const skipped: string[] = [];
     if (session.parentSessionId) return { extras, skipped };
-    // The agent's default counts too: a session that began before it was set (a scratch one) or
-    // on another folder still reaches it, as an extra, without moving its cwd.
-    const listed = await listAgentWorkspaceIds(space, agent.id);
-    const ids = [
-      ...new Set([...(agent.defaultWorkspaceId ? [agent.defaultWorkspaceId] : []), ...listed]),
-    ].filter((id) => id !== session.workspaceId);
-    if (ids.length === 0) return { extras, skipped };
-    const rows = await listSessionWorkspaces(space, session.id);
+    const folders = (await selectedFolders(space, session, agent)).filter((f) => !f.primary);
+    if (folders.length === 0) return { extras, skipped };
     const paths = spaces.paths(rt);
-    for (const id of ids) {
-      const workspace = await getWorkspace(space, id);
-      if (!workspace || workspace.archivedAt) continue;
-      const row = rows.find((r) => r.workspaceId === id);
+    for (const { workspace, checkout: row, baseBranch, override } of folders) {
       if (row?.checkoutPath && (await exists(row.checkoutPath, { follow: true }))) {
         await workspaces
           .linkMemory({
@@ -212,11 +197,16 @@ export function createWorkdirs(deps: WorkdirDeps) {
             runAs: rt.runAs,
           })
           .catch((err: unknown) => deps.log.warn({ err }, "could not link agent memory"));
-        const ref = extraCheckoutRefOf(spaces, rt, row)!;
+        const ref = extraCheckoutRefOf(spaces, rt, {
+          workspaceId: workspace.id,
+          checkoutPath: row.checkoutPath,
+          branch: row.branch,
+          baseSha: row.baseSha,
+        })!;
         extras.push({ workspace, path: row.checkoutPath, branch: row.branch, checkout: ref });
         continue;
       }
-      if (workspace.status !== "ready" || !workspace.baseBranch) {
+      if (workspace.status !== "ready" || !baseBranch) {
         skipped.push(
           workspace.status === "cloning"
             ? `The folder "${workspace.name}" is still being cloned, so it is not available in this run.`
@@ -229,7 +219,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         workspaces.createCheckout({
           mirrorPath: paths.mirror(workspace.id),
           checkoutPath: paths.checkout(extraCheckoutName(session.id, workspace.id)),
-          baseBranch: workspace.baseBranch!,
+          baseBranch,
           slug,
           runAs: rt.runAs,
           gid: rt.gid,
@@ -260,6 +250,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         branch: made.branch,
         baseSha: made.baseSha,
         checkoutPath: made.checkoutPath,
+        baseBranch: override,
       });
       extras.push({
         workspace,
@@ -354,7 +345,9 @@ export function createWorkdirs(deps: WorkdirDeps) {
           ? `The workspace "${workspace.name}" is still being cloned.`
           : `The workspace "${workspace.name}" could not be cloned: ${workspace.statusDetail ?? "unknown error"}`,
       );
-    if (!workspace.baseBranch)
+    // The owner's target branch for this chat, else the repository's (checked again: git argv).
+    const baseBranch = effectiveBase(workspace, session.baseBranch);
+    if (!baseBranch)
       throw new EngineError(
         "workspace_unavailable",
         `The workspace "${workspace.name}" has no base branch.`,
@@ -371,7 +364,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
       created = await workspaces.createCheckout({
         mirrorPath,
         checkoutPath: paths.checkout(session.id),
-        baseBranch: workspace.baseBranch,
+        baseBranch,
         slug,
         runAs: rt.runAs,
         gid: rt.gid,
