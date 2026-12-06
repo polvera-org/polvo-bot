@@ -95,6 +95,12 @@
   away and the lead is told. Once that pull request is merged the child closes by itself (its
   branch stays); closed without merging, it stays open for its lead. Entries left from before go at
   the next start.
+- **Claude Code's skills folder is kept and shared instead of written for every run.** The skills
+  plugin now lives at `claude/skills/<hash>` in the space's state folder, named for its files, as
+  Codex and Antigravity skills already do: runs with the same skills use the same folder, and the
+  `--plugin-dir` path stays the same between them. Folders unused for 7 days are removed, so a
+  run that died with the server no longer leaves its folder behind. The old `claude/run-skills`
+  folder is removed by the first run with skills.
 
 ## 0.2.2 (2026-12-03)
 
