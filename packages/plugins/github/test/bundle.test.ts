@@ -206,6 +206,23 @@ describe("bundle", () => {
     }
   });
 
+  it("a copy whose stored parameters predate onlyLabel, answerers, landFixes and checksMode renders with their defaults (#235)", () => {
+    // The parameters a copy installed before any of the defaulted ones existed has stored.
+    const { answerers: _a, landFixes: _l, checksMode: _c, onlyLabel: _o, ...older } = params;
+    for (const entry of [reviewPrs, reviewFixPrs, reviewResolvePrs]) {
+      // The slots alone cannot be filled from them: the defaults are needed.
+      expect(renderParams(entry.graph, older).missing).toContain("onlyLabel");
+      const { graph, missing } = renderParams(entry.graph, { ...entry.paramDefaults, ...older });
+      expect(missing).toEqual([]);
+      expect(graph.nodes.find((n) => n.id === "when")!.config).toMatchObject({ onlyLabel: "" });
+      const installed = withAgentIds(graph, { [KEYS.reviewer]: AGENT, [KEYS.fixer]: AGENT });
+      expect(validateGraph(installed, lookup()).filter((i) => i.severity === "error")).toEqual([]);
+    }
+    // The defaults are the parameters' own, and cover every parameter with one.
+    expect(reviewResolvePrs.paramDefaults).toEqual({ answerers: [], landFixes: "never", checksMode: "ci", onlyLabel: "" });
+    expect(githubAutomationParams.parse({ ...older, ...reviewResolvePrs.paramDefaults })).toEqual(githubAutomationParams.parse(older));
+  });
+
   it("the editor's form for \"A pull request changes\" shows \"Only with label\" among the advanced fields (#235)", () => {
     const tools = buildTools(() => null);
     const trigger = buildNodes(() => null, new Map(tools.map((t) => [t.name, t]))).find((n) => n.type === "github.pull_request")!;

@@ -21,7 +21,9 @@
   review on the next poll, and taking the label off stops new work on it. Empty, the default,
   reviews every pull request as before. Try again on the Review page ignores the label. The three
   ready-made GitHub automations move to versions 4, 4 and 7; one installed earlier takes the
-  setting the first time the repository's settings are saved.
+  setting the first time the repository's settings are saved, and its Update, the update preview
+  and Reset work with no label until then. The upgrade reads every repository's open pull
+  requests in full once, so labels already on GitHub count from the first poll.
 
 - **What the review loop writes on GitHub no longer names Polvo.** Reviews are headed
   `### [auto-review]` and fixes `### [auto-fix]`; a stop reads `### [auto-fix] stopped`, a wait

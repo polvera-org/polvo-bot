@@ -46,3 +46,14 @@ export const githubAutomationParams = z.strictObject({
   onlyLabel: githubOnlyLabel.default(""),
 });
 export type GithubAutomationParams = z.infer<typeof githubAutomationParams>;
+
+const DEFAULTED = ["answerers", "landFixes", "checksMode", "onlyLabel"] as const;
+
+/**
+ * The defaults of the parameters added after the first managed copies were installed: filled in
+ * under a copy's stored parameters whenever its graph is rendered (update, its preview, reset), so
+ * a copy stored before a parameter existed still renders.
+ */
+export const githubAutomationParamDefaults = Object.fromEntries(
+  DEFAULTED.map((k) => [k, githubAutomationParams.shape[k].parse(undefined)]),
+) as Pick<GithubAutomationParams, (typeof DEFAULTED)[number]>;

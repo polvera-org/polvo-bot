@@ -1,7 +1,7 @@
 // The GitHub screen's contract (§1, `docs/plans/health-github.contract.md`), live: the real GitHub
 // plugin pointed at the fake GitHub (`POLVO_GITHUB_API_BASE`), driven by the web app's own client
 // (`apps/web/src/api/github.ts`), every answer parsed with the shared schemas.
-import { addMember, listAudit, listMembers, schemaNameForSpace } from "@polvo/db";
+import { addMember, getAutomation, listAudit, listMembers, schemaNameForSpace, updateAutomation } from "@polvo/db";
 import { getGhQuestions, getGhRun, insertGhQuestions, insertGhRun, seeGhPr } from "@polvo/db/github";
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
@@ -300,6 +300,33 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     const reset = githubRepoSchema.parse(await web.resetGithubAutomation(APP));
     expect(reset).toMatchObject({ view: "switches", automation: { automationId: id, custom: false } });
     expect(reset.settings.reviewsPerDay).toBe(7); // the stored parameters survive the reset
+  });
+
+  it("a copy installed before onlyLabel previews, updates and resets, with no label (#235)", async () => {
+    const id = (await repoOf(APP)).automation!.automationId;
+    const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
+    // The copy as an older polvo left it: version 3, its stored parameters without onlyLabel.
+    const row = await getAutomation(space, id);
+    const { onlyLabel: _gone, ...older } = row!.sourceParams as Record<string, unknown>;
+    await updateAutomation(space, id, { sourceParams: older, sourceVersion: "3" });
+    const when = (nodes: { id: string; config: unknown }[]) => nodes.find((n) => n.id === "when")!.config;
+
+    const preview = await m.c.call("GET", `/api/automations/${id}/update-preview`);
+    expect(preview.status).toBe(200);
+    expect(when((preview.json as { incoming: { nodes: { id: string; config: unknown }[] } }).incoming.nodes)).toMatchObject({ repo: APP, onlyLabel: "" });
+
+    const updated = await m.c.call("POST", `/api/automations/${id}/update`, {});
+    expect(updated.status).toBe(200);
+    const after = automationSchema.parse(updated.json);
+    expect(when(after.nodes)).toMatchObject({ repo: APP, onlyLabel: "" });
+    expect((await getAutomation(space, id))!.sourceVersion).toBe("4");
+
+    // Edited by hand, then the GitHub screen's Reset: the stored parameters, the label's default.
+    await automations.updateAutomation(id, { description: "My own words." });
+    expect((await repoOf(APP)).view).toBe("custom");
+    const reset = githubRepoSchema.parse(await web.resetGithubAutomation(APP));
+    expect(reset).toMatchObject({ view: "switches", automation: { automationId: id, custom: false }, settings: { onlyLabel: "", reviewsPerDay: 7 } });
+    expect(when(automationSchema.parse(await automations.getAutomation(id)).nodes)).toMatchObject({ onlyLabel: "" });
   });
 
   it("pause: per repo and global", async () => {

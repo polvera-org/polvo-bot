@@ -6,9 +6,16 @@
 // catalog when missing (`bundleDeps`). Every GitHub run is under the untrusted profile, which the
 // engine enforces whatever the agent: no tools, no skills, no memory, no shell; the host commits
 // the edits and runs the checks. None installs on enable. Config values that are exactly
-// `{ "$param": name }` are filled from `githubAutomationParams` at install.
+// `{ "$param": name }` are filled from `githubAutomationParams` at install; a copy stored before a
+// parameter existed is rendered with that parameter's default (`paramDefaults`), so it still
+// updates and resets.
 import type { AutomationGraph, Bundle, BundledAutomation, GraphNode } from "@polvo/kernel";
-import { GITHUB_BUNDLE_KEYS as KEYS, GITHUB_NODE_TYPES as T, type GithubAutomationParams } from "@polvo/shared";
+import {
+  GITHUB_BUNDLE_KEYS as KEYS,
+  GITHUB_NODE_TYPES as T,
+  githubAutomationParamDefaults,
+  type GithubAutomationParams,
+} from "@polvo/shared";
 
 export { KEYS };
 
@@ -281,6 +288,9 @@ export const reviewResolvePrsGraph: AutomationGraph = {
   ],
 };
 
+/** Filled in under a copy's stored parameters, a fresh object for each entry. */
+const paramDefaults = (): Record<string, unknown> => structuredClone(githubAutomationParamDefaults);
+
 export const reviewPrs: BundledAutomation = {
   key: KEYS.reviewPrs,
   version: 4,
@@ -289,6 +299,7 @@ export const reviewPrs: BundledAutomation = {
   tags: ["github"],
   agents: [KEYS.reviewer, KEYS.fixer],
   graph: reviewPrsGraph,
+  paramDefaults: paramDefaults(),
 };
 
 export const reviewFixPrs: BundledAutomation = {
@@ -300,6 +311,7 @@ export const reviewFixPrs: BundledAutomation = {
   tags: ["github"],
   agents: [KEYS.reviewer, KEYS.fixer],
   graph: reviewFixPrsGraph,
+  paramDefaults: paramDefaults(),
 };
 
 export const reviewResolvePrs: BundledAutomation = {
@@ -311,6 +323,7 @@ export const reviewResolvePrs: BundledAutomation = {
   tags: ["github"],
   agents: [KEYS.reviewer, KEYS.fixer],
   graph: reviewResolvePrsGraph,
+  paramDefaults: paramDefaults(),
 };
 
 export const bundle: Bundle = { automations: [reviewPrs, reviewFixPrs, reviewResolvePrs] };

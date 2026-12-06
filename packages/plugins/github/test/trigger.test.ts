@@ -294,6 +294,33 @@ describe.skipIf(!available)("github.pull_request", () => {
       expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${sha("a")}`, `${REPO}#1@${sha("b")}`]);
     });
 
+    it("a PR labelled before the upgrade (stored labels [], the list's ETag still current) fires once the upgrade drops the ETag", async () => {
+      w = await world(db);
+      w.gh.pull(REPO, { number: 1, sha: sha("a") });
+      label(1, "auto-review");
+      const t = trigger({ onlyLabel: "auto-review" });
+      await t.poll();
+      const stored = await getGhPr(w.space, REPO, 1);
+      expect(stored?.labels).toEqual(["auto-review"]);
+      // The row as an older polvo left it: no labels column, so [] after the migration adds it;
+      // the stored list ETag is the one GitHub still answers 304 to.
+      const { fullName, number, headSha, headRef, baseRef, fromFork, draft, title, url, authorLogin } = stored!;
+      await seeGhPr(w.space, { fullName, number, headSha, headRef, baseRef, fromFork, draft, title, url, authorLogin, labels: [] }, w.clock.now);
+      expect((await repoRow())?.etag).toMatch(/^W\//);
+      later(61_000);
+      await t.poll();
+      expect((await repoRow())?.lastPollOutcome).toBe("not_modified");
+      expect(t.fired).toEqual([]); // what the ETag alone would leave: the label is never read
+      // What tenant 0035 / space 0011 do to every repo: the next poll reads the list in full.
+      await upsertGhRepo(w.space, REPO, { etag: null });
+      later(61_000);
+      await t.poll();
+      const lists = w.gh.state.requests.filter((r) => r.path === `/repos/${REPO}/pulls`);
+      expect(lists.at(-1)!.ifNoneMatch).toBeNull();
+      expect((await getGhPr(w.space, REPO, 1))?.labels).toEqual(["auto-review"]);
+      expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${sha("a")}`]);
+    });
+
     it("an empty label fires on every PR, labelled or not", async () => {
       w = await world(db);
       w.gh.pull(REPO, { number: 1, sha: sha("a") });
