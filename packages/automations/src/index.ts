@@ -141,6 +141,7 @@ export {
 
 // Bundled automations.
 export {
+  asksMainAgent,
   automationHash,
   bundledAutomations,
   graphDiff,
