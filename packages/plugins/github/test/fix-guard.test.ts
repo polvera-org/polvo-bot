@@ -1,7 +1,13 @@
 // The host's guard on a fix commit (#256): what a fix's own patch removes that a fix may not.
 import { describe, expect, it } from "vitest";
 
-import { fixGuard, isTestFile } from "../src/fix-guard.js";
+import {
+  fixGuard,
+  guardCounts,
+  guardDetails,
+  isTestFile,
+  type GuardViolation,
+} from "../src/fix-guard.js";
 
 /** One file's `git diff -U0 -M` section: removed and added lines in one hunk. */
 function file(path: string, o: { del?: string[]; add?: string[]; deleted?: boolean } = {}): string {
@@ -233,5 +239,39 @@ describe("fixGuard", () => {
       "test_file_deleted",
       'test/my "x".test.ts',
     ]);
+  });
+});
+
+describe("guard texts", () => {
+  const vs: GuardViolation[] = [
+    { kind: "permission_check_removed", path: "src/routes.ts", what: "requireSpaceOwner" },
+    { kind: "test_removed", path: "test/a.test.ts", what: "refuses a member" },
+    { kind: "test_removed", path: "test/a.test.ts", what: "works for the owner" },
+    { kind: "assertions_removed", path: "test/a.test.ts", what: null },
+  ];
+
+  it("for GitHub: paths and counts, no title or name", () => {
+    const text = guardCounts(vs);
+    expect(text).toBe(
+      "src/routes.ts: 1 permission check removed; test/a.test.ts: 2 tests removed, fewer assertions",
+    );
+    expect(text).not.toContain("requireSpaceOwner");
+    expect(text).not.toContain("refuses a member");
+  });
+
+  it("for the ledger: what was removed, by name", () => {
+    expect(guardDetails(vs)).toBe(
+      'src/routes.ts: permission check requireSpaceOwner removed; test/a.test.ts: test "refuses a member" removed, test "works for the owner" removed, fewer assertions',
+    );
+  });
+
+  it("lists ten files at most", () => {
+    const many = Array.from({ length: 12 }, (_, i): GuardViolation => ({
+      kind: "test_file_deleted",
+      path: `test/${i}.test.ts`,
+      what: null,
+    }));
+    expect(guardCounts(many)).toMatch(/test\/9\.test\.ts: test file deleted; and 2 more files$/);
+    expect(guardDetails(many)).toMatch(/; and 2 more files$/);
   });
 });
