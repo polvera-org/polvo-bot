@@ -47,6 +47,8 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
   const [busy, setBusy] = useState(false);
   /* why the last save failed, in words for the visitor; null when it did not */
   const [failed, setFailed] = useState<string | null>(null);
+  /* a calm word that is not a failure: the email is already on the list */
+  const [notice, setNotice] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
   /* the honeypot: people never see it, so anything in it came from a bot */
   const [trap, setTrap] = useState("");
@@ -81,6 +83,7 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
     if (busy) return;
     setBusy(true);
     setFailed(null);
+    setNotice(null);
     try {
       const next = await save(
         {
@@ -98,7 +101,9 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
       else setStep(step + 1);
     } catch (error) {
       const status = error instanceof FormsError ? error.status : undefined;
-      if (status === 410) {
+      if (error instanceof FormsError && error.code === "already_joined") {
+        setNotice(WAITLIST.alreadyJoined);
+      } else if (status === 410) {
         /* the submission expired: start a new one from the email, answers kept */
         setToken(null);
         setStep(1);
@@ -136,6 +141,7 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
   function back() {
     window.clearTimeout(advance.current);
     setFailed(null);
+    setNotice(null);
     setInvalid(new Set());
     setMoved(true);
     setStep(step - 1);
@@ -179,6 +185,11 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
       {failed ? (
         <p className="wl__failed" role="alert">
           {failed}
+        </p>
+      ) : null}
+      {notice ? (
+        <p className="wl__notice" role="status">
+          {notice}
         </p>
       ) : null}
 

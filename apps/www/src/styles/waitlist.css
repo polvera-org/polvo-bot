@@ -176,6 +176,10 @@
   color: var(--polvo-danger);
   font-size: 14px;
 }
+.wl__notice {
+  color: var(--polvo-text);
+  font-size: 14px;
+}
 .wl__actions {
   display: flex;
   align-items: center;

@@ -7,7 +7,8 @@
  *            → 201 { token, nextStep }, or { completed: true } after the last step
  *
  * Unanswered fields are left out (the server stores them as empty). Errors: 403 origin not
- * allowed, 409 a step out of order or a finished submission, 410 the token expired (start again),
+ * allowed, 409 a step out of order or a finished submission, or on step 1 `{ code:
+ * "already_joined" }` when the email is already on the list, 410 the token expired (start again),
  * 422 invalid answers, 429 too many requests. The whole contract is in this file.
  */
 import type { Answer } from "./form";
@@ -37,6 +38,8 @@ export class FormsError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    /** The server's error code, such as `already_joined`, when it sent one. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = "FormsError";
@@ -82,8 +85,14 @@ export function createClient(base: string = FORMS_API, fetcher: typeof fetch = f
     } catch {
       throw new FormsError("network");
     }
-    if (!res.ok) throw new FormsError(`status ${res.status}`, res.status);
     const reply: unknown = await res.json().catch(() => null);
+    if (!res.ok) {
+      const code =
+        reply && typeof reply === "object" && "code" in reply && typeof reply.code === "string"
+          ? reply.code
+          : undefined;
+      throw new FormsError(`status ${res.status}`, res.status, code);
+    }
     const next =
       reply && typeof reply === "object" && "token" in reply && typeof reply.token === "string"
         ? reply.token

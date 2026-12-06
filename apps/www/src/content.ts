@@ -1201,6 +1201,7 @@ export const WAITLIST = {
   emailInvalid: "Enter an email address, like you@example.com.",
   termsRequired: "Tick this to join. The Terms and the Privacy policy say what we keep and why.",
   failed: "That didn't save. Check your connection and try again.",
+  alreadyJoined: "You're already on the waitlist. We'll be in touch.",
   tooMany: "Too many tries from here. Wait a minute and try again.",
   expired: "That took a while, so the form started over. Your answers are still here: press Continue.",
   /** Link words for the pages a question points at, by path. */

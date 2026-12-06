@@ -229,6 +229,18 @@ describe("waitlist page", () => {
     await atStep(1);
   });
 
+  it("says calmly, not as an error, that an email already on the list is already on it", async () => {
+    const save = vi.fn<SaveStep>(() =>
+      Promise.reject(new FormsError("status 409", 409, "already_joined")),
+    );
+    render(<WaitlistPage save={save} />);
+    joinWith("you@example.com");
+    expect(await screen.findByRole("status")).toHaveTextContent(WAITLIST.alreadyJoined);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(WAITLIST.failed)).not.toBeInTheDocument();
+    await atStep(1);
+  });
+
   it("sends whatever a bot typed into the hidden honeypot", async () => {
     const { save, calls } = server();
     const { container } = render(<WaitlistPage save={save} />);

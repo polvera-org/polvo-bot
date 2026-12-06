@@ -58,6 +58,11 @@ describe("forms client", () => {
       expect(error).toBeInstanceOf(FormsError);
       expect((error as FormsError).status).toBe(status);
     }
+    const joined = await createClient(
+      "x",
+      reply(409, { ok: false, code: "already_joined", error: "already on the list" }),
+    )(first, null).catch((e: unknown) => e);
+    expect(joined).toMatchObject({ status: 409, code: "already_joined" });
     const offline = vi.fn<typeof fetch>(() => Promise.reject(new TypeError("offline")));
     await expect(createClient("x", offline)(first, null)).rejects.toThrow("network");
     await expect(createClient("x", reply(201, {}))(first, null)).rejects.toThrow("no token");
