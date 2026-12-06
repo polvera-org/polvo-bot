@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { githubFullName } from "./names.js";
-import { GITHUB_MAX_CAPS, githubCheckCommand, githubHarness } from "./params.js";
+import { GITHUB_MAX_CAPS, githubCheckCommand, githubHarness, githubOnlyLabel } from "./params.js";
 import { answerersField } from "./answerers.js";
 import { githubChecksMode, githubLandFixes } from "./nodes.js";
 
@@ -30,8 +30,9 @@ export type GithubPreset = z.infer<typeof githubPreset>;
 
 /**
  * The parameters of a managed automation, written into its graph at install (`{ "$param": … }`
- * slots, see the contract). The same names on every bundled automation. `answerers` and
- * `landFixes` have defaults so parameters stored before they existed still parse.
+ * slots, see the contract). The same names on every bundled automation. `answerers`,
+ * `landFixes`, `checksMode` and `onlyLabel` have defaults so parameters stored before they
+ * existed still parse.
  */
 export const githubAutomationParams = z.strictObject({
   repo: githubFullName,
@@ -42,5 +43,6 @@ export const githubAutomationParams = z.strictObject({
   answerers: answerersField.default([]),
   landFixes: githubLandFixes.default("never"),
   checksMode: githubChecksMode.default("ci"),
+  onlyLabel: githubOnlyLabel.default(""),
 });
 export type GithubAutomationParams = z.infer<typeof githubAutomationParams>;
