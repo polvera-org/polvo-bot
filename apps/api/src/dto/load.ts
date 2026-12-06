@@ -40,6 +40,7 @@ import type {
   SessionDetail,
   SessionDto,
   ThreadDtoOutput as ThreadDto,
+  ThreadDividerReason,
   ThreadItem,
   ThreadTranscript,
 } from "@polvo/shared";
@@ -207,7 +208,7 @@ export async function loadSessionDetail(
   };
 }
 
-const DIVIDER: Record<string, "new" | "compact" | "workspace-changed" | undefined> = {
+const DIVIDER: Record<string, Exclude<ThreadDividerReason, "handover"> | undefined> = {
   new: "new",
   compact: "compact",
   workspace_changed: "workspace-changed",
@@ -232,10 +233,17 @@ export async function loadTranscript(
   const runs: RunDto[] = [];
   let lastSegment: number | null = null;
   const dividerOf = async (seg: Session): Promise<ThreadItem | null> => {
-    const reason = DIVIDER[seg.startedReason ?? ""];
-    if (!reason) return null;
+    const plain = DIVIDER[seg.startedReason ?? ""];
+    if (!plain) return null;
     const segmentIndex = seg.segmentIndex ?? 0;
+    // A switch of harness, model or start folder that carried a note over: the chat goes on.
+    const handover = plain !== "compact" && !!seg.summary;
+    const reason: ThreadDividerReason = handover ? "handover" : plain;
     const base = { kind: "divider" as const, id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason };
+    if (handover) {
+      const moved = plain === "workspace-changed" && seg.workspaceId ? await getWorkspace(space, seg.workspaceId) : null;
+      return { ...base, handover: { harness: seg.harness, model: seg.model, workspaceName: moved?.name ?? null } };
+    }
     if (reason !== "compact") return base;
     const prev = seg.threadId && segmentIndex > 0 ? await getSegment(space, seg.threadId, segmentIndex - 1) : null;
     return {

@@ -453,6 +453,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         models,
         reportsCost: h.capabilities.cost !== "none",
         untrusted: h.capabilities.untrusted === true,
+        extraDirs: h.capabilities.extraDirs === true,
         pluginId,
       });
     }
