@@ -100,7 +100,7 @@ const quiet: Logger = {
 /**
  * The run's skills plugin at `skillsPluginDirOf(req)`, both transports; null when the run gets
  * none. In the space's state folder (`readableSkillsDirOf`) it is placed by the ACP base's
- * `placeSkillFiles`: `claude/` 2750, `skills/` 2710, the hashed folder and its folders 2750, files
+ * `placeSkillFiles`: `claude/` 2750 when made (an earlier version's stays 0750), `skills/` 2710, the hashed folder and its folders 2750, files
  * 0640, all the host's in the run's group; kept for every run with the same skills and swept when
  * unused. The folder an earlier version left (`claude/run-skills`) is removed. Without a state
  * folder: the run's own copy in its runDir (`writeSkillsPlugin`), removed with the run's files.

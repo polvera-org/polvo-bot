@@ -3,14 +3,15 @@
 // readable by the run's group, one folder per set of skills (a change is a new folder, the same
 // skills the same path), old folders swept, none for a summary or untrusted run, and the folder
 // handed to the agent as a session folder on new and resume.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { isCodedError } from "@polvo/base";
+import { isErrno } from "@polvo/base/node";
 import type { RunAs, RunRequest, RunSkill } from "@polvo/kernel";
 import { collectRun, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
@@ -26,6 +27,20 @@ import {
 } from "../src/index.js";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest } from "../src/testing.js";
 import { TEST_PROFILE, testOptions } from "./support.js";
+
+/** The next `randomUUID` (the temporary folder's name), when a test sets it; used once. */
+const uuid = vi.hoisted(() => ({ next: null as string | null }));
+vi.mock("node:crypto", async (importOriginal) => {
+  const crypto = await importOriginal<typeof import("node:crypto")>();
+  return {
+    ...crypto,
+    randomUUID: () => {
+      const fixed = uuid.next;
+      uuid.next = null;
+      return (fixed ?? crypto.randomUUID()) as ReturnType<typeof crypto.randomUUID>;
+    },
+  };
+});
 
 const PROFILE: AcpProfile = { ...TEST_PROFILE, skills: "extraRoot" };
 const made: RunRequest[] = [];
@@ -268,6 +283,24 @@ describe("placeSkillFiles", () => {
     await place(root);
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(join(root, "a", "one.md"))).toBe(true);
+  });
+
+  it("never writes through a link planted at a file's place in the temporary folder", async () => {
+    const state = stateDir();
+    const root = skillsRootOf(state, "claude", FILES);
+    const fixed = "00000000-0000-4000-8000-000000000000";
+    const tmp = join(dirname(root), `.new-${fixed}`);
+    mkdirSync(join(tmp, "a"), { recursive: true });
+    const outside = join(state, "outside.md");
+    writeFileSync(outside, "mine");
+    symlinkSync(outside, join(tmp, "a", "one.md"));
+    uuid.next = fixed;
+    // O_EXCL refuses any entry at the place (EEXIST); O_NOFOLLOW alone would refuse the link (ELOOP).
+    await expect(place(root)).rejects.toSatisfy((e: unknown) => isErrno(e, "EEXIST", "ELOOP"));
+    expect(uuid.next).toBeNull();
+    expect(readFileSync(outside, "utf8")).toBe("mine");
+    expect(existsSync(root)).toBe(false);
+    expect(existsSync(tmp)).toBe(false);
   });
 });
 

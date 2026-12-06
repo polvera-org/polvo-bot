@@ -1,7 +1,7 @@
 // The skills plugin as the run user finds it under users isolation: every folder the host's and
 // the run's group (0750), every file the run user's (0600), one folder per skill named for it.
 // `chown` is recorded, not done: the test runs as any user.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -249,6 +249,18 @@ describe("skill files in the state folder", () => {
     expect(readdirSync(join(r.stateDir!, "claude"))).toEqual(["skills"]);
   });
 
+  it("keep the 0750 an earlier version gave `claude/`; the skills below are placed as on a new space", async () => {
+    const r = stateReq();
+    const claude = join(r.stateDir!, "claude");
+    mkdirSync(claude, { mode: 0o750 });
+    chmodSync(claude, 0o750);
+    const plugin = (await write(r)).pluginDir!;
+    expect(mode(claude)).toBe(0o750);
+    expect(mode(join(claude, "skills"))).toBe(0o2710);
+    expect(mode(plugin)).toBe(0o2750);
+    expectDiscoverable(plugin, "review-a-change", REVIEW.description);
+  });
+
   it("a bundled file that escapes refuses the run and leaves nothing in the state folder", async () => {
     const r = stateReq({ skills: [{ ...REVIEW, files: [{ path: "../../x", content: "x" }] }] });
     await expect(write(r)).rejects.toSatisfy((e: unknown) => isCodedError(e, "bad_path"));
@@ -256,14 +268,20 @@ describe("skill files in the state folder", () => {
     expect(readdirSync(r.runDir)).toEqual([]);
   });
 
-  it("are never written through a link planted at a file's place", async () => {
+  // A hashed folder already there is reused as it is: nothing is written into it. That writes go
+  // new and never through a link is `placeSkillFiles`'s own test in @polvo/acp (skills.test.ts).
+  it("reuse a hashed folder already there and write nothing into it, not even through a link in it", async () => {
     const r = stateReq();
     const plugin = readableSkillsDirOf(r)!;
     const outside = join(r.workdir, "..", "outside.md");
     writeFileSync(outside, "mine");
     mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
     symlinkSync(outside, join(plugin, ".claude-plugin", "plugin.json"));
-    await write(r);
+    const files = await write(r);
+    expect(files.pluginDir).toBe(plugin);
     expect(readFileSync(outside, "utf8")).toBe("mine");
+    expect(lstatSync(join(plugin, ".claude-plugin", "plugin.json")).isSymbolicLink()).toBe(true);
+    // Only `skills/` was owned: nothing in the folder.
+    expect(owners).toHaveLength(1);
   });
 });
