@@ -52,7 +52,7 @@ There is no keyword-message automation: the only message trigger is `slack.messa
 
 Ayan and Vero are also the GitHub plugin's fixer and reviewer: its automations name `core/bram` and `core/wren`, and installing one installs them when missing. Those runs are untrusted (no skills, tools or memory reach them), so what both need on a pull request is in their instructions, and the PR-specific rules are in the GitHub prompts.
 
-The routines that read the owner's priorities, and the memory tidy-up, run as the main agent (`core/lead`): it is the agent the owner talks to, so its memory holds the priorities. On install `core/lead` resolves to the space's main agent, whatever it was renamed to.
+The routines that read the owner's priorities, and the memory tidy-up, run as the main agent: it is the agent the owner talks to, so its memory holds the priorities. Their prompt step holds `"agentId": "main"` (`MAIN_AGENT_REF` of `@polvo/base`), not `core/lead`, and `core/lead` is not in their `agents`: the step reads the space's main agent when it runs (`getMainAgent`), so the installed graph is the same in every space and follows a change of main agent with no edit. Installing one installs no agent in a space that has a main agent; in a space with none it installs `core/lead` and makes it the main agent. Either way the main agent gets the routine's `skills`. A copy installed before the reference keeps the id it holds and shows an update.
 
 Team shape (`content/team.json`): hub and spoke. The main agent (`core/lead`) may hand work to every other bundled agent, and no other agent hands work to anyone: the main agent routes between them (a finished change goes to the reviewer through it). The agents' instructions never name another agent, because names differ per install. It is acyclic, and no chain from the main agent is longer than the 3 hops `delegate` allows (tested).
 
@@ -102,6 +102,6 @@ Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line f
 
 ## Things the installer must do (decisions)
 
-- **Agent references in graphs.** `core.prompt_agent` nodes hold a bundled agent **key** in `config.agentId` (for example `core/lead`). On install, replace each such key with the id of the installed agent. Install the automation's `agents` and `skills` first.
+- **Agent references in graphs.** `core.prompt_agent` nodes hold a bundled agent **key** in `config.agentId` (for example `core/quill`). On install, replace each such key with the id of the installed agent. Install the automation's `agents` and `skills` first. `"main"` is not a key: it stays as it is, and the step asks the space's main agent when it runs (`bundleDeps` gets `mainAgent: true`).
 - **Skill names.** `BundledSkill.name` is a display name ("Build a page"). Derive the `SKILL.md` frontmatter name (a slug such as `build-a-page`) from the key's last segment.
 - **Memory.** Instructions say the memory folder is named in the notes after them (architecture 6.4); the skills never hard-code a path.

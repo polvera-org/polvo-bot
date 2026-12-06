@@ -12,6 +12,13 @@
   was deleted or archived fails the step with a message, and the step never falls back to the
   main chat. Steps that post in the main chat or in their own conversation are unchanged.
 
+- **Ready-made routines ask your main agent, whoever it is.** Work loop, Morning brief, Morning
+  summary, Plan my day and Weekly memory tidy ask "the main agent" by reference: making another
+  agent the main agent moves them with no edit, and the agent picker offers "Main agent (its name)"
+  first. Adding one installs no second Ori when your space has a main agent; it gives the main
+  agent the routine's skills. A space with none gets the bundled main agent once. A copy added
+  before shows an update; taking it moves the copy to the reference.
+
 ### Review loop
 
 - **Auto review can act only on pull requests with a label.** Under a repository's Advanced on
