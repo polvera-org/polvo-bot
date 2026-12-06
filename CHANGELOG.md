@@ -2,8 +2,10 @@
 
 ## 0.3.0 (2026-12-06)
 
-Any agent can be the main agent, routine steps can post in a chat you pick, and the review loop can
-be limited to labelled pull requests and refuses fixes that remove tests or permission checks.
+Any agent can be the main agent, each chat picks its model, folders and target branches under the
+composer, "/" offers the agent's skills, routine steps can post in a chat you pick, and the review
+loop can be limited to labelled pull requests and refuses fixes that remove tests or permission
+checks.
 
 Upgrading from 0.2.2: `sudo polvo upgrade` finds this release by itself. From the Market, update
 the three ready-made GitHub automations (to versions 4, 4 and 7), the Run the work loop skill (to
