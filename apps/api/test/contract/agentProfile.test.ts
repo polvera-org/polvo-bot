@@ -5,7 +5,7 @@
 import { schemaNameForSpace } from "@polvo/db";
 import { countRows } from "@polvo/db/testing";
 import { fakeScripts } from "@polvo/kernel/testing";
-import { agentEditorOptions, agentProfileSchema, agentSchema, agentStatusSchema, spaceSchema } from "@polvo/shared";
+import { agentEditorOptions, agentProfileSchema, agentSchema, agentSkillSchema, agentStatusSchema, skillSchema, spaceSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, AgentPauseInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -20,6 +20,7 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 interface ProfileClient {
   getAgentProfile(id: string): Promise<unknown>;
   listAgentStatus(): Promise<unknown[]>;
+  listAgentSkills(id: string): Promise<unknown[]>;
   setAgentPaused(id: string, body: AgentPauseInput): Promise<unknown>;
 }
 interface AgentsClient {
@@ -136,6 +137,23 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
     });
   });
 
+  it("listAgentSkills: its own skills, in its order, name and description only", async () => {
+    expect(await web.listAgentSkills(bea)).toEqual([]);
+    const mk = async (name: string, description: string) =>
+      skillSchema.parse((await m.c.post("/api/skills", { name, description, body: "# Steps" })).json).id;
+    const review = await mk("review-pr", "Review a pull request");
+    const plan = await mk("plan-week", "Plan the week");
+    await mk("not-hers", "Attached to nobody");
+    await agents.updateAgent(bea, { skills: [review, plan] });
+    const got = z.array(agentSkillSchema).parse(await web.listAgentSkills(bea));
+    expect(got).toEqual([
+      { name: "review-pr", description: "Review a pull request" },
+      { name: "plan-week", description: "Plan the week" },
+    ]);
+    // Only the two fields: the body stays on the server.
+    expect(Object.keys((await web.listAgentSkills(bea))[0] as object).sort()).toEqual(["description", "name"]);
+  });
+
   it("404 for an unknown agent and for another space's", async () => {
     expect((await refusal(web.getAgentProfile("00000000-0000-4000-8000-000000000000"))).status).toBe(404);
     const other = spaceSchema.parse((await m.c.post("/api/spaces", { name: "Other" })).json);
@@ -143,5 +161,7 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
     expect(there.status).toBe(201);
     expect((await refusal(web.getAgentProfile(there.json.id))).status).toBe(404);
     expect((await refusal(web.setAgentPaused(there.json.id, { paused: true }))).status).toBe(404);
+    expect((await refusal(web.listAgentSkills(there.json.id))).status).toBe(404);
+    expect((await refusal(web.listAgentSkills("00000000-0000-4000-8000-000000000000"))).status).toBe(404);
   });
 });

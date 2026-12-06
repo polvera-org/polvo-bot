@@ -50,18 +50,27 @@ describe("the composer", () => {
     const input = await box();
     await u.type(input, "/");
     const list = await screen.findByRole("listbox", { name: "Commands" });
+    // `/new` is gone: another conversation is another chat (New chat in the header). The app's
+    // commands come first, then the agent's own skills (they arrive with their own request).
+    await waitFor(() =>
+      expect(
+        within(list)
+          .getAllByRole("option")
+          .map((o) => o.querySelector(".slash__name")?.textContent),
+      ).toEqual([
+        "/clear",
+        "/compact",
+        "/diff",
+        "/commit",
+        "/discard",
+        "/pr",
+        "/stop",
+        "/model",
+        "/product-listing",
+        "/brand-voice",
+      ]),
+    );
     const options = within(list).getAllByRole("option");
-    // `/new` is gone: another conversation is another chat (New chat in the header).
-    expect(options.map((o) => o.querySelector(".slash__name")?.textContent)).toEqual([
-      "/clear",
-      "/compact",
-      "/diff",
-      "/commit",
-      "/discard",
-      "/pr",
-      "/stop",
-      "/model",
-    ]);
     // Every command says what it does, or why it cannot run right now.
     expect(options[0]).toHaveTextContent("Start fresh and hide the earlier messages.");
     expect(options[2]).toHaveTextContent("No changes waiting.");
@@ -71,7 +80,7 @@ describe("the composer", () => {
     expect(input).toHaveAttribute("aria-activedescendant", options[0]!.id);
 
     await u.keyboard("{ArrowUp}");
-    expect(within(list).getAllByRole("option")[7]).toHaveAttribute("aria-selected", "true");
+    expect(within(list).getAllByRole("option")[9]).toHaveAttribute("aria-selected", "true");
     await u.keyboard("{ArrowDown}{ArrowDown}");
     expect(within(list).getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
 

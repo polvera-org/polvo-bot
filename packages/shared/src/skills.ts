@@ -71,3 +71,10 @@ export const skillDraftResult = z.object({
   summary: z.string(),
 });
 export type SkillDraftResult = z.infer<typeof skillDraftResult>;
+
+/**
+ * One of an agent's skills as the composer offers it after "/": `GET /agents/:id/skills`. The
+ * name is what is typed (`/<name>`); the body stays on the server.
+ */
+export const agentSkillSchema = z.object({ name: z.string(), description: z.string() });
+export type AgentSkillDto = z.infer<typeof agentSkillSchema>;

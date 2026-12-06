@@ -59,7 +59,7 @@ import {
   type Thread,
   type UnsavedWorkDetails,
 } from "../../api";
-import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
+import { isPausedRefusal, useAgentSkills, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { BarContext } from "../../layout/barSlot";
 import { CallButton } from "../call/CallButton";
@@ -244,6 +244,8 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   // A voice call has the microphone: two recorders at once would hear each other.
   const onCall = useIsOnCall();
   const writingUp = useCallWriteUp(threadId, tail.data?.thread?.agentId ?? null);
+  /** The agent's skills, offered after "/" in the box. */
+  const agentSkills = useAgentSkills(tail.data?.thread?.agentId ?? "");
   const voice: VoiceInput = {
     busy: onCall ? MIC_ON_CALL : null,
     status: dictation.data ?? null,
@@ -982,6 +984,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
                 running={running}
                 locked={compactingNow ? compactingLock(look.name) : null}
                 commands={commands}
+                skills={agentSkills.data ?? []}
                 seed={seed}
                 onSend={sendMessage}
                 onCommand={command}
