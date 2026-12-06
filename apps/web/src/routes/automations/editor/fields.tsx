@@ -444,6 +444,12 @@ export function AgentPicker({
 const isChatChoice = (t: Thread, agentId: string) =>
   t.kind === "agent" && t.agentId === agentId && !t.archived && !t.parentThreadId;
 
+/** The agent a step's `agentId` names: the space's main agent now for `MAIN_AGENT_REF`. */
+function useAskedAgentId(asked: string): string {
+  const mainAgentId = useSpaceSettings().data?.mainAgentId ?? "";
+  return asked === MAIN_AGENT_REF ? mainAgentId : asked;
+}
+
 /**
  * One of the agent's own chats (the main agent's, for a step that asks it by reference), for a
  * step that posts there: its open chats, without child chats or a routine's thread. The main chat leads, then the others, newest first. A chat picked earlier
@@ -466,8 +472,7 @@ export function ChatPicker({
   error?: ReactNode;
 }) {
   // A step that asks the main agent posts in a chat of the main agent's now.
-  const mainAgentId = useSpaceSettings().data?.mainAgentId ?? "";
-  const agentId = asked === MAIN_AGENT_REF ? mainAgentId : asked;
+  const agentId = useAskedAgentId(asked);
   const chats = useAgentChatChoices(agentId);
   // The page holds the newest chats only. The main chat may be older: the chat list carries every
   // agent's main chat, so it is taken from there when the page lacks it.
