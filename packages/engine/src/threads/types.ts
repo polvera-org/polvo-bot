@@ -18,6 +18,7 @@ import type { EngineExtension } from "../extension/index.js";
 import type { EngineRuns, FinishedRun, InternalStart } from "../runs/index.js";
 import type { SessionActions } from "../sessions/actions.js";
 import type { Presence } from "./presence.js";
+import type { ThreadWorkspace } from "./view.js";
 
 export type SendResult =
   | {
@@ -200,6 +201,8 @@ export interface EngineThreads {
     pick: ThreadPick,
     o: { decision?: WorkDecision; commitMessage?: string; by: { userId: string } },
   ): Promise<CommandResult>;
+  /** What the composer's strip shows: the segment's harness and model, and its folders measured. */
+  workspace(space: SpaceRef, threadId: string): Promise<ThreadWorkspace>;
   /** `applyPick` with folders only. */
   setFolders(
     space: SpaceRef,

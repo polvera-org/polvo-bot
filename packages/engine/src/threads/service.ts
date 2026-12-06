@@ -48,6 +48,7 @@ import type { ThreadsCtx, ThreadsOps } from "./ctx.js";
 import { key, refOf, threadOf } from "./ctx.js";
 import { handOverNote, segmentNote, startRun, switchNote } from "./handover.js";
 import { applyPick, checkModel } from "./pick.js";
+import { workspaceOf } from "./view.js";
 import { queuedIn, send, startNext } from "./messages.js";
 import { command, nextSegment } from "./segments.js";
 import { DB_REASON } from "./types.js";
@@ -192,6 +193,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     },
     applyPick: (space, threadId, pick, o) => applyPick(c, space, threadId, pick, o),
     setFolders: (space, threadId, folders, o) => applyPick(c, space, threadId, { folders }, o),
+    workspace: (space, threadId) => workspaceOf(c, space, threadId),
     async setModel(space, threadId, pick, o) {
       if (c.state.compacting.has(threadId)) return BUSY;
       // The pick is checked first: it reads nothing of the thread, and a refusal should not wait

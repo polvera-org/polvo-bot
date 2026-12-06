@@ -339,4 +339,40 @@ describe.skipIf(!reachable)("the composer's pick", () => {
       summary: "NOTE: moved.",
     });
   });
+
+  it("the strip's view: each folder with its target, branch and how far behind it is", async () => {
+    const api = await t.workspace();
+    const web = await t.workspace();
+    branchWith(web, "dev", "DEV.md");
+    const agent = await t.agent({ name: "View", harness: claude.id, defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const empty = await t.engine.threads.workspace(t.space, ref.threadId);
+    expect(empty).toMatchObject({ agentDefaults: [api.id], extraDirs: true });
+    expect(empty.folders.map((f) => [f.workspace.id, f.primary, f.branch])).toEqual([[api.id, true, null]]);
+
+    await pick(ref.threadId, {
+      harness: claude.id,
+      folders: [
+        { workspaceId: api.id, baseBranch: null },
+        { workspaceId: web.id, baseBranch: "dev" },
+      ],
+    });
+    await say(claude, ref.threadId, "look", fakeScripts.reply("ok"));
+    // The target gains a commit the chat's copy does not have.
+    const src = web.sourcePath!;
+    git(src, "checkout", "-q", "dev");
+    writeFileSync(path.join(src, "LATER.md"), "later\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-q", "-m", "later");
+    git(src, "checkout", "-q", "main");
+    const view = await t.engine.threads.workspace(t.space, ref.threadId);
+    expect(view).toMatchObject({ harness: claude.id, model: null });
+    expect(view.folders.map((f) => [f.workspace.id, f.primary, f.baseBranch])).toEqual([
+      [api.id, true, "main"],
+      [web.id, false, "dev"],
+    ]);
+    expect(view.folders[0]!.branch).toMatch(/^agent\//);
+    expect(view.folders[0]).toMatchObject({ behind: 0, ahead: 0, changes: "none" });
+    expect(view.folders[1]).toMatchObject({ behind: 1 });
+  });
 });

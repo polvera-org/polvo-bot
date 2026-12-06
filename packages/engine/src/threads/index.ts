@@ -12,3 +12,4 @@ export type {
   ThreadsDeps,
   WorkDecision,
 } from "./service.js";
+export type { ThreadWorkspace, ThreadWorkspaceFolder } from "./view.js";
