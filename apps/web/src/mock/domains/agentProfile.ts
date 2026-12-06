@@ -257,6 +257,17 @@ export const routes = [
     buildProfile(ctx, getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent")),
   ),
 
+  route("GET", "/agents/:id/skills", (ctx) => {
+    const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
+    const skillRows = inSpace<SkillRow>(ctx, T.skills);
+    return {
+      items: agent.skills.flatMap((id) => {
+        const s = skillRows.find((x) => x.id === id);
+        return s ? [{ name: s.name, description: s.description }] : [];
+      }),
+    };
+  }),
+
   route("GET", "/agent-status", (ctx) => ({
     items: inSpace<AgentRow>(ctx, T.agents).map((a) => statusOf(ctx, a)),
   })),
