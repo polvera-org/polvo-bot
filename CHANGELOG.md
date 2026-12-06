@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-06)
 
 ### Routines
 
@@ -83,6 +83,11 @@
   made by hand. Routines already added keep the agent they were added with. An agent with direct
   chat off is never the main agent: turning it off on the main agent hands the role to the oldest
   agent that can lead and that you chat with.
+- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
+  agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
+  turn costs fewer tokens. Update the agents from the Market to get the new versions.
+- **The main agent's guide to leading children is about a third shorter, with the same rules.**
+  Lines the tools already say are gone; it applies with no update.
 
 ### Work loop
 
@@ -90,14 +95,6 @@
   `Specs per day: <n>` line, 0 to 6, beside `Builds per round`; with no line it stays 3. Specs
   still count toward the routine's daily child limit. The note's template and the first-goals
   chat now write both lines. "Run the work loop" is now version 9: update it from the Market.
-
-### Agents
-
-- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
-  agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
-  turn costs fewer tokens. Update the agents from the Market to get the new versions.
-- **The main agent's guide to leading children is about a third shorter, with the same rules.**
-  Lines the tools already say are gone; it applies with no update.
 
 ### Fixes
 
