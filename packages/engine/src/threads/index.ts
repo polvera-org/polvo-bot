@@ -5,8 +5,10 @@ export type {
   ChatCreate,
   CommandResult,
   EngineThreads,
+  FolderPick,
   SendResult,
   ThreadCommand,
+  ThreadPick,
   ThreadsDeps,
   WorkDecision,
 } from "./service.js";

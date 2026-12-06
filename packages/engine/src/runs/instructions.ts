@@ -279,7 +279,9 @@ export function runContext(p: {
   const shared = p.knowledge ? knowledgeBlock(p.knowledge) : null;
   if (shared) parts.push(shared);
   const summary = p.carrySummary ? (p.session.summary?.trim() ?? "") : "";
-  if (summary && p.session.startedReason === "new") parts.push(handOverBlock(summary));
+  // A switch of harness, model or start folder hands over a note; a full context, a summary.
+  if (summary && (p.session.startedReason === "new" || p.session.startedReason === "workspace_changed"))
+    parts.push(handOverBlock(summary));
   else if (summary) {
     parts.push(
       [
