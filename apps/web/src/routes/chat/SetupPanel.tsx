@@ -141,7 +141,12 @@ function FolderRow({
   // Null: the server could not measure it, so nothing is said.
   const behind = base === applied ? (chat?.behind ?? null) : null;
   let state: ReactNode = null;
-  if (!branch) state = <span className="setup-folder__state">Starts from the latest {base}</span>;
+  if (!branch)
+    state = (
+      <span className="setup-folder__state setup-ellipsis" title={`Starts from the latest ${base}`}>
+        Starts from the latest {base}
+      </span>
+    );
   else if (behind !== null && behind > 0)
     state = (
       <span className="setup-folder__state">

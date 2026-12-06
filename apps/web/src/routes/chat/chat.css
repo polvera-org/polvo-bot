@@ -1845,7 +1845,9 @@
   text-overflow: ellipsis;
 }
 /* A long name ends in an ellipsis (the whole one in its tooltip); the caret and "default" stay. */
-.setup-ellipsis {
+.setup-ellipsis,
+.setup-folder__state.setup-ellipsis {
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1874,7 +1876,8 @@
 }
 .setup-folder__state {
   display: inline-flex;
-  flex: none;
+  flex: 0 0 auto;
+  max-width: 100%;
   align-items: center;
   gap: var(--polvo-space-1);
   margin-left: auto;
