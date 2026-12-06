@@ -100,6 +100,12 @@ describe.skipIf(!reachable)("the composer's pick", () => {
       workspace: { folders: [{ workspaceId: api.id, baseBranch: "a..b" }] },
     });
     expect(badName.statusCode).toBe(400);
+    const noBranch = await call("POST", `/api/threads/${t.id}/messages`, {
+      text: "x",
+      workspace: { folders: [{ workspaceId: api.id, baseBranch: "origin/main" }] },
+    });
+    expect(noBranch.statusCode).toBe(400);
+    expect(noBranch.json()).toMatchObject({ error: { details: { reason: "branch_not_found" } } });
     expect(await messages(t.id)).toEqual([]);
 
     w.harness.script(fakeScripts.reply("ok"));

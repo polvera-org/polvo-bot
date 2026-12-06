@@ -152,6 +152,54 @@ describe.skipIf(!reachable)("the composer's pick", () => {
     expect(after).toMatchObject({ baseBranch: before.baseBranch, foldersPickedAt: null, model: before.model });
   });
 
+  it("refuses a branch the folder does not have; nothing saved", async () => {
+    const api = await t.workspace();
+    branchWith(api, "dev", "DEV.md");
+    const agent = await t.agent({ name: "NoBranch", harness: claude.id, defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    for (const b of ["nope", "HEAD", "refs/heads/main", "origin/main", "de"])
+      await expect(
+        pick(ref.threadId, { folders: [{ workspaceId: api.id, baseBranch: b }] }),
+      ).rejects.toMatchObject({ code: "invalid", details: { reason: "branch_not_found" } });
+    expect(await getSession(t.space, ref.sessionId)).toMatchObject({ baseBranch: null, foldersPickedAt: null });
+    // A branch made in the folder after it was added is fetched, then found.
+    expect(await pick(ref.threadId, { folders: [{ workspaceId: api.id, baseBranch: "dev" }] })).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("a new target over an extra folder's unsaved work refuses commit up front; nothing thrown away", async () => {
+    const api = await t.workspace();
+    const web = await t.workspace();
+    branchWith(api, "next", "NEXT.md");
+    branchWith(web, "next", "NEXT.md");
+    const agent = await t.agent({ name: "Both", harness: claude.id, defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await pick(ref.threadId, {
+      folders: [
+        { workspaceId: api.id, baseBranch: null },
+        { workspaceId: web.id, baseBranch: null },
+      ],
+    });
+    const run = await say(claude, ref.threadId, "one", writes("a.md", "a\n"));
+    const webDir = run.extraDirs![0]!;
+    writeFileSync(path.join(webDir, "w.md"), "w\n");
+    const p = {
+      folders: [
+        { workspaceId: api.id, baseBranch: "next" },
+        { workspaceId: web.id, baseBranch: "next" },
+      ],
+    };
+    await expect(pick(ref.threadId, p, { decision: "commit", commitMessage: "Keep" })).rejects.toMatchObject({
+      code: "invalid",
+      details: { reason: "extra_unsaved_work" },
+    });
+    expect(await segments(ref.threadId)).toHaveLength(1);
+    expect(existsSync(path.join(run.workdir, "a.md"))).toBe(true);
+    expect(existsSync(path.join(webDir, "w.md"))).toBe(true);
+    expect(await getSession(t.space, ref.sessionId)).toMatchObject({ baseBranch: null });
+  });
+
   it("I5: a change while a run is going is refused busy; the same pick is not", async () => {
     const api = await t.workspace();
     const web = await t.workspace();
