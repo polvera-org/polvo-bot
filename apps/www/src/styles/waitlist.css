@@ -1,0 +1,222 @@
+/* The waitlist page (page/WaitlistPage.tsx) and its form (waitlist/Wizard.tsx). */
+
+/* ------------------------------------------------------------------ */
+/* The fold: the intro beside the form, stacked and short on a phone   */
+/* ------------------------------------------------------------------ */
+.wl-page {
+  padding-block: clamp(16px, 4vw, 56px) clamp(48px, 8vw, 96px);
+}
+.wl-page__in {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(28px, 5vw, 72px);
+  align-items: start;
+}
+.wl-intro {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+}
+.wl-intro__cast {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.wl-intro__team {
+  display: flex;
+  gap: 2px;
+}
+.wl-intro__heading {
+  font-size: clamp(30px, 4.6vw, 48px);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-weight: 800;
+}
+.wl-intro__pitch {
+  max-width: 44ch;
+  font-size: clamp(16px, 1.6vw, 19px);
+  line-height: 1.45;
+  color: var(--polvo-text-muted);
+}
+.wl-intro__pitch:first-of-type {
+  color: var(--polvo-text);
+  font-weight: 500;
+}
+/* the form is an object you act on, so it has an edge; flat, no shadow */
+.wl-panel {
+  padding: clamp(18px, 3vw, 32px);
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: var(--polvo-radius-xl);
+  background: var(--polvo-bg);
+}
+
+/* ------------------------------------------------------------------ */
+/* The form                                                            */
+/* ------------------------------------------------------------------ */
+.wl {
+  display: grid;
+  gap: 18px;
+}
+.wl__progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wl__bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--polvo-surface-2);
+  overflow: hidden;
+}
+.wl__bar > span {
+  display: block;
+  height: 100%;
+  background: var(--polvo-sky);
+  transition: width 0.25s ease;
+}
+.page .wl__title {
+  font-size: clamp(22px, 2.6vw, 28px);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.wl__title:focus {
+  outline: none;
+}
+.wl__fields {
+  display: grid;
+  gap: 22px;
+}
+.wl__group {
+  display: grid;
+  gap: 10px;
+}
+.wl__label {
+  font-weight: 650;
+  line-height: 1.35;
+}
+.wl__optional,
+.wl__help {
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--polvo-text-subtle);
+}
+.wl__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wl__choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 8px 14px 8px 12px;
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: var(--polvo-radius-control);
+  background: transparent;
+  color: var(--polvo-text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+.wl__mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--polvo-border-strong);
+  border-radius: 999px;
+}
+.wl__choices--multi .wl__mark {
+  border-radius: 4px;
+}
+.wl__choice:hover {
+  background: var(--polvo-hover-overlay);
+}
+.wl__choice:active {
+  background: var(--polvo-active-overlay);
+}
+.wl__choice:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+/* picked beats hover: same specificity, later in the file, plus the attribute */
+.wl__choice[aria-pressed="true"],
+.wl__choice[aria-pressed="true"]:hover {
+  background: var(--polvo-selected-bg);
+  border-color: var(--polvo-text);
+}
+.wl__choice[aria-pressed="true"] .wl__mark {
+  border-color: var(--polvo-text);
+  background: var(--polvo-text);
+  box-shadow: inset 0 0 0 2px var(--polvo-bg);
+}
+.wl__choice[aria-disabled="true"] {
+  color: var(--polvo-text-subtle);
+  cursor: not-allowed;
+}
+.wl__choice[aria-disabled="true"]:hover {
+  background: transparent;
+}
+.wl__failed {
+  color: var(--polvo-danger);
+  font-size: 14px;
+}
+.wl__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.wl__push {
+  flex: 1;
+}
+.wl a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+/* ------------------------------------------------------------------ */
+/* Thanks                                                              */
+/* ------------------------------------------------------------------ */
+.wl-done {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+/* ------------------------------------------------------------------ */
+/* Phones: the intro shrinks to a line so the first question is seen   */
+/* ------------------------------------------------------------------ */
+@media (max-width: 799px) {
+  .wl-page__in {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .wl-intro {
+    gap: 6px;
+    padding-top: 0;
+  }
+  .wl-intro__polvo {
+    width: 64px;
+    height: auto;
+  }
+  .wl-intro__team {
+    display: none;
+  }
+  .wl-intro .eyebrow {
+    display: none;
+  }
+  .wl-intro__pitch:not(:first-of-type) {
+    display: none;
+  }
+  .wl-panel {
+    padding: 18px 16px;
+  }
+}

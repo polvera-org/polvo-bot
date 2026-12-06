@@ -1155,7 +1155,7 @@ export const FAQ_SECTION = {
 export const CLOSING = {
   says: "Ready when you are.",
   heading: "Give Ori a job.",
-  text: "The first time, polvo opens on setup. After that, on your chats.",
+  text: "Join the waitlist. We will write when your spot opens.",
 } as const;
 
 export const FOOTER = {
@@ -1170,4 +1170,42 @@ export const CONTROLS = {
   play: "Play motion",
   skip: "Skip to content",
   home: "polvo. Back to top.",
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* The waitlist (/waitlist): a short fold and the form, nothing else    */
+/* ------------------------------------------------------------------ */
+
+/** The landing's way to the waitlist. The questions themselves are in waitlist/form.json. */
+export const JOIN = {
+  label: "Join the waitlist",
+} as const;
+
+export const WAITLIST = {
+  title: "Join the polvo waitlist",
+  eyebrow: "Waitlist",
+  heading: "Get your own small team of AI agents.",
+  pitch: [
+    "One chat with your main agent, and a team behind it that asks before anything goes out.",
+    "A minute of questions, so we invite the right people first.",
+  ],
+  polvo: "Polvo, saying hello",
+  team: "Ori and the team: Mila, Pixel, Pena and Iza",
+  progress: (step: number, total: number) => `${step} of ${total}`,
+  continue: "Continue",
+  next: "Next",
+  back: "Back",
+  skip: "Skip",
+  optional: "optional",
+  finish: "Join the waitlist",
+  emailInvalid: "Enter an email address, like you@example.com.",
+  termsRequired: "Tick this to join. The Terms and the Privacy policy say what we keep and why.",
+  failed: "That didn't save. Check your connection and try again.",
+  doneSays: "You're on the list.",
+  doneHeading: "Thanks. We'll write when your spot opens.",
+  doneText: (email: string) => `One email to ${email}, nothing else unless you asked for it.`,
+  home: "Back to polvo.work",
+  terms: "Terms",
+  privacyLink: "Privacy",
+  privacy: "What you type here goes to polvo.work's forms server, and only there.",
 } as const;

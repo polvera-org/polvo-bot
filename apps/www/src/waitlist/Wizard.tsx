@@ -1,0 +1,402 @@
+/*
+ * The waitlist form, one step at a time. Step 1 saves the email and gets the submission's token;
+ * every later step saves on Next or Skip, so a visitor who leaves halfway still counts. Only the
+ * email and the Terms block progress. A single choice that is the last question of its step moves
+ * on by itself.
+ */
+import { Button, Checkbox, Input, Textarea } from "@polvo/ui";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+
+import { WAITLIST } from "../content";
+
+import type { SaveStep } from "./client";
+import {
+  FORM,
+  STEP_COUNT,
+  missingRequired,
+  orderAll,
+  skippedAnswers,
+  stepAnswers,
+  stepTitle,
+  toggleMulti,
+  visibleFields,
+  type Answer,
+  type Answers,
+  type FormField,
+  type FormOption,
+} from "./form";
+
+export interface WizardProps {
+  save: SaveStep;
+  /** What the page captured without asking (capture.ts). */
+  hidden: Record<string, string | null>;
+  /** The shuffle's source; a test fixes it. */
+  random?: () => number;
+  onDone?: (email: string) => void;
+}
+
+/** How long a tapped choice shows as picked before the step moves on. */
+const ADVANCE_MS = 180;
+
+export function Wizard({ save, hidden, random, onDone }: WizardProps) {
+  const order = useMemo(() => orderAll(FORM, random), [random]);
+  const [step, setStep] = useState(1);
+  const [answers, setAnswers] = useState<Answers>({});
+  const [token, setToken] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
+  const heading = useRef<HTMLHeadingElement>(null);
+  /* true once the visitor has moved between steps: only then does a step take the focus */
+  const [moved, setMoved] = useState(false);
+  const advance = useRef<number | undefined>(undefined);
+
+  /* a new step takes the focus to its heading, so a screen reader hears where it is */
+  useEffect(() => {
+    if (moved) heading.current?.focus();
+  }, [step, moved]);
+  useEffect(() => {
+    const timer = advance;
+    return () => window.clearTimeout(timer.current);
+  }, []);
+
+  const fields = visibleFields(step, answers);
+  const last = step === STEP_COUNT;
+
+  function set(name: string, value: Answer) {
+    setAnswers((prev) => ({ ...prev, [name]: value }));
+    setInvalid((prev) => {
+      if (!prev.has(name)) return prev;
+      const next = new Set(prev);
+      next.delete(name);
+      return next;
+    });
+  }
+
+  async function send(values: Record<string, Answer>) {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const next = await save(
+        {
+          form: FORM.id,
+          version: FORM.version,
+          step,
+          answers: values,
+          hidden: { ...hidden, last_step: String(step) },
+          ...(last ? { complete: true } : {}),
+        },
+        token,
+      );
+      setToken(next);
+      setMoved(true);
+      if (last) onDone?.(String(answers.email ?? "").trim());
+      else setStep(step + 1);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(current: Answers = answers) {
+    const missing = missingRequired(step, current);
+    if (missing.length > 0) {
+      setInvalid(new Set(missing.map((f) => f.name)));
+      return;
+    }
+    void send(stepAnswers(step, current));
+  }
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    window.clearTimeout(advance.current);
+    submit();
+  }
+
+  function choose(field: FormField, value: string) {
+    const next = { ...answers, [field.name]: value };
+    set(field.name, value);
+    const shown = visibleFields(step, next);
+    if (shown.at(-1)?.name !== field.name) return;
+    window.clearTimeout(advance.current);
+    advance.current = window.setTimeout(() => submit(next), ADVANCE_MS);
+  }
+
+  function back() {
+    window.clearTimeout(advance.current);
+    setFailed(false);
+    setInvalid(new Set());
+    setMoved(true);
+    setStep(step - 1);
+  }
+
+  return (
+    <form className="wl" aria-labelledby="wl-step" noValidate onSubmit={onSubmit}>
+      <Progress step={step} />
+      <h2 id="wl-step" className="wl__title" ref={heading} tabIndex={-1}>
+        {stepTitle(step)}
+      </h2>
+
+      <div className="wl__fields" key={step}>
+        {fields.map((field) => (
+          <Field
+            key={field.name}
+            field={field}
+            value={answers[field.name]}
+            options={order[field.name] ?? []}
+            invalid={invalid.has(field.name)}
+            autoFocus={moved && field === fields[0] && field.type === "email"}
+            onChange={(value) => set(field.name, value)}
+            onChoose={(value) => choose(field, value)}
+          />
+        ))}
+      </div>
+
+      {failed ? (
+        <p className="wl__failed" role="alert">
+          {WAITLIST.failed}
+        </p>
+      ) : null}
+
+      <Actions
+        step={step}
+        busy={busy}
+        onBack={back}
+        onSkip={() => {
+          window.clearTimeout(advance.current);
+          void send(skippedAnswers(step));
+        }}
+      />
+    </form>
+  );
+}
+
+function Progress({ step }: { step: number }) {
+  const text = WAITLIST.progress(step, STEP_COUNT);
+  return (
+    <div className="wl__progress">
+      <span className="eyebrow" aria-live="polite">
+        {text}
+      </span>
+      <span
+        className="wl__bar"
+        role="progressbar"
+        aria-label={text}
+        aria-valuemin={1}
+        aria-valuemax={STEP_COUNT}
+        aria-valuenow={step}
+      >
+        <span style={{ width: `${(step / STEP_COUNT) * 100}%` }} />
+      </span>
+    </div>
+  );
+}
+
+/** Back on the left; Skip (not on the first or last step) and the step's own button on the right. */
+function Actions({
+  step,
+  busy,
+  onBack,
+  onSkip,
+}: {
+  step: number;
+  busy: boolean;
+  onBack: () => void;
+  onSkip: () => void;
+}) {
+  const last = step === STEP_COUNT;
+  return (
+    <div className="wl__actions">
+      {step > 1 ? (
+        <Button type="button" variant="ghost" onClick={onBack} disabled={busy}>
+          {WAITLIST.back}
+        </Button>
+      ) : null}
+      <span className="wl__push" />
+      {step > 1 && !last ? (
+        <Button type="button" variant="ghost" disabled={busy} onClick={onSkip}>
+          {WAITLIST.skip}
+        </Button>
+      ) : null}
+      <Button type="submit" variant="sky" size="lg" loading={busy}>
+        {step === 1 ? WAITLIST.continue : last ? WAITLIST.finish : WAITLIST.next}
+      </Button>
+    </div>
+  );
+}
+
+function Field({
+  field,
+  value,
+  options,
+  invalid,
+  autoFocus,
+  onChange,
+  onChoose,
+}: {
+  field: FormField;
+  value: Answer | undefined;
+  options: FormOption[];
+  invalid: boolean;
+  autoFocus: boolean;
+  onChange: (value: Answer) => void;
+  onChoose: (value: string) => void;
+}) {
+  const label = field.required ? field.label : <Optional label={field.label} />;
+  switch (field.type) {
+    case "email":
+      return (
+        <Input
+          type="email"
+          name={field.name}
+          autoComplete="email"
+          inputMode="email"
+          required
+          autoFocus={autoFocus}
+          label={field.label}
+          hint={field.help}
+          error={invalid ? WAITLIST.emailInvalid : undefined}
+          value={typeof value === "string" ? value : ""}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      );
+    case "text":
+      return field.maxLength !== undefined && field.maxLength > 150 ? (
+        <Textarea
+          name={field.name}
+          label={label}
+          rows={2}
+          maxLength={field.maxLength}
+          placeholder={field.placeholder}
+          value={typeof value === "string" ? value : ""}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      ) : (
+        <Input
+          name={field.name}
+          label={label}
+          maxLength={field.maxLength}
+          placeholder={field.placeholder}
+          value={typeof value === "string" ? value : ""}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      );
+    case "checkbox":
+      return (
+        <Checkbox
+          name={field.name}
+          label={<Linked text={field.label} links={field.links ?? []} />}
+          checked={value === true}
+          error={invalid ? WAITLIST.termsRequired : undefined}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+      );
+    case "single":
+    case "multi":
+      return (
+        <Choices
+          field={field}
+          label={label}
+          options={options}
+          value={value}
+          onChange={onChange}
+          onChoose={onChoose}
+        />
+      );
+  }
+}
+
+function Optional({ label }: { label: string }) {
+  return (
+    <>
+      {label}
+      <span className="wl__optional"> {WAITLIST.optional}</span>
+    </>
+  );
+}
+
+/** The label with each named link drawn as a link ("Terms" → /terms). */
+function Linked({ text, links }: { text: string; links: { text: string; href: string }[] }) {
+  const parts: ReactNode[] = [];
+  let rest = text;
+  for (const link of links) {
+    const at = rest.indexOf(link.text);
+    if (at < 0) continue;
+    parts.push(rest.slice(0, at));
+    parts.push(
+      <a key={link.href} href={link.href} target="_blank" rel="noopener">
+        {link.text}
+      </a>,
+    );
+    rest = rest.slice(at + link.text.length);
+  }
+  parts.push(rest);
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>{part}</Fragment>
+      ))}
+    </>
+  );
+}
+
+/**
+ * Options to tap. Each is a toggle button (`aria-pressed`) in a labelled group, so Tab walks them
+ * and Space or Enter picks one.
+ */
+function Choices({
+  field,
+  label,
+  options,
+  value,
+  onChange,
+  onChoose,
+}: {
+  field: FormField;
+  label: ReactNode;
+  options: FormOption[];
+  value: Answer | undefined;
+  onChange: (value: Answer) => void;
+  onChoose: (value: string) => void;
+}) {
+  const multi = field.type === "multi";
+  const picked = multi ? (Array.isArray(value) ? value : []) : [];
+  const full = multi && field.max !== undefined && picked.length >= field.max;
+  const labelId = `wl-${field.name}`;
+  return (
+    <div className="wl__group" role="group" aria-labelledby={labelId}>
+      <p id={labelId} className="wl__label">
+        {label}
+        {field.help ? <span className="wl__help"> {field.help}</span> : null}
+      </p>
+      <div className={multi ? "wl__choices wl__choices--multi" : "wl__choices"}>
+        {options.map((option) => {
+          const on = multi ? picked.includes(option.value) : value === option.value;
+          const blocked = full && !on && !(field.exclusive ?? []).includes(option.value);
+          return (
+            <button
+              key={option.value}
+              type="button"
+              className="wl__choice"
+              aria-pressed={on}
+              aria-disabled={blocked || undefined}
+              onClick={() => {
+                if (!multi) {
+                  if (on) onChange(null);
+                  else onChoose(option.value);
+                  return;
+                }
+                onChange(toggleMulti(field, picked, option.value));
+              }}
+            >
+              <span className="wl__mark" aria-hidden="true" />
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
