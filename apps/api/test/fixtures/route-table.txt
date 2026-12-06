@@ -93,6 +93,7 @@ GET /api/threads/:id/proposals private space -
 GET /api/threads/:id/work private space -
 GET /api/work-loop/goals private space -
 GET /api/workspaces private space -
+GET /api/workspaces/:id/branches private space -
 GET /health public no-space -
 PATCH /api/agents/:id private space -
 PATCH /api/automations/:id private space -
