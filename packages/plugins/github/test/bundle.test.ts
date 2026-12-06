@@ -5,6 +5,7 @@
 import {
   createCoreNodes,
   createScheduleHub,
+  nodeTypeInfo,
   renderParams,
   validateGraph,
   withAgentIds,
@@ -86,7 +87,7 @@ describe("bundle", () => {
   });
 
   it("wires Review and fix issues: autonomous review, every fixable finding, answers on the current head", () => {
-    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 6, name: "Review and fix issues" });
+    expect(reviewResolvePrs).toMatchObject({ key: "github/review-resolve-prs", version: 7, name: "Review and fix issues" });
     expect(reviewResolvePrs.agents).toEqual([KEYS.reviewer, KEYS.fixer]);
     const { graph } = renderParams(reviewResolvePrsGraph, paramsOf("acme/app", all));
     const node = (id: string) => graph.nodes.find((n) => n.id === id)!;
@@ -142,9 +143,10 @@ describe("bundle", () => {
 
   it("leaves the small fix as it shipped, and lands only for Review and fix issues", () => {
     // Version 2 moved the runs to Wren and Bram (s5-roster), version 3 gives the review "Who may
-    // answer" (#116); the small fix still never lands (design §2.8).
-    expect(reviewFixPrs.version).toBe(3);
-    expect(reviewPrs.version).toBe(3);
+    // answer" (#116), version 4 the trigger's label filter (#235); the small fix still never
+    // lands (design §2.8).
+    expect(reviewFixPrs.version).toBe(4);
+    expect(reviewPrs.version).toBe(4);
     expect(paramsOf("acme/app", { ...all, fixMode: "small" }).landFixes).toBe("never");
     expect(paramsOf("acme/app", all).landFixes).toBe("own_prs");
     for (const g of [reviewPrsGraph, reviewFixPrsGraph])
@@ -170,8 +172,8 @@ describe("bundle", () => {
 
   it("hands each review step \"Who may answer\", so its prompt reads those people's comments too (#116)", () => {
     // A new version, so an installed automation shows the update; a copy that has not taken it
-    // reviews with no list, as before.
-    expect([reviewPrs.version, reviewFixPrs.version, reviewResolvePrs.version]).toEqual([3, 3, 6]);
+    // reviews with no list, as before. (Versions since moved on with the label filter, #235.)
+    expect([reviewPrs.version, reviewFixPrs.version, reviewResolvePrs.version]).toEqual([4, 4, 7]);
     const tools = buildTools(() => null);
     const nodes = new Map(buildNodes(() => null, new Map(tools.map((t) => [t.name, t]))).map((n) => [n.type, n]));
     for (const g of [reviewPrsGraph, reviewFixPrsGraph, reviewResolvePrsGraph]) {
@@ -183,6 +185,40 @@ describe("bundle", () => {
       const { answerers: _gone, ...older } = filled as { answerers?: unknown };
       expect(nodes.get("github.review")!.config.parse(older)).toMatchObject({ answerers: [] });
     }
+  });
+
+  it("hands each trigger the repository's label filter; a copy without it fires on every PR (#235)", () => {
+    // A new version, so an installed automation is rendered again from the new graph.
+    expect([reviewPrs.version, reviewFixPrs.version, reviewResolvePrs.version]).toEqual([4, 4, 7]);
+    const tools = buildTools(() => null);
+    const nodes = new Map(buildNodes(() => null, new Map(tools.map((t) => [t.name, t]))).map((n) => [n.type, n]));
+    const trigger = nodes.get("github.pull_request")!;
+    for (const g of [reviewPrsGraph, reviewFixPrsGraph, reviewResolvePrsGraph]) {
+      expect(g.nodes.find((n) => n.id === "when")!.config).toMatchObject({ onlyLabel: { $param: "onlyLabel" } });
+      const labelled = renderParams(g, paramsOf("acme/app", { ...all, onlyLabel: "auto-review" })).graph;
+      const when = labelled.nodes.find((n) => n.type === "github.pull_request")!;
+      expect(when.config).toMatchObject({ onlyLabel: "auto-review" });
+      expect(trigger.config.parse(when.config)).toMatchObject({ onlyLabel: "auto-review" });
+      const plain = renderParams(g, params).graph.nodes.find((n) => n.type === "github.pull_request")!;
+      expect(trigger.config.parse(plain.config)).toMatchObject({ onlyLabel: "" });
+      const { onlyLabel: _gone, ...older } = plain.config as { onlyLabel?: unknown };
+      expect(trigger.config.parse(older)).toMatchObject({ onlyLabel: "" });
+    }
+  });
+
+  it("the editor's form for \"A pull request changes\" shows \"Only with label\" among the advanced fields (#235)", () => {
+    const tools = buildTools(() => null);
+    const trigger = buildNodes(() => null, new Map(tools.map((t) => [t.name, t]))).find((n) => n.type === "github.pull_request")!;
+    const info = nodeTypeInfo({ pluginId: "github", value: trigger }, lookup());
+    const field = (info.configSchema.properties as Record<string, Record<string, unknown>>).onlyLabel;
+    expect(field).toMatchObject({
+      type: "string",
+      title: "Only with label",
+      description: "Only pull requests that carry this label. Leave empty for every pull request.",
+      advanced: true,
+      maxLength: 50,
+    });
+    expect(info.configSchema.required ?? []).not.toContain("onlyLabel");
   });
 
   it("installs nothing on enable", () => {

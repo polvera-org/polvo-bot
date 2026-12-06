@@ -17,7 +17,7 @@ const at = (i: number) => ({ x: i * 240, y: 0 });
 
 function reviewNodes(): GraphNode[] {
   return [
-    { id: "when", type: T.pullRequest, label: "A pull request changes", config: { repo: P("repo") }, position: at(0) },
+    { id: "when", type: T.pullRequest, label: "A pull request changes", config: { repo: P("repo"), onlyLabel: P("onlyLabel") }, position: at(0) },
     {
       id: "review",
       type: T.review,
@@ -140,6 +140,8 @@ const resolveFix = (o: { reviewId: string; findings: "all" | "answered" | "ci" }
  * CI has run since; the review's findings are fixed then, with no second review of the head.
  * Version 6 (#116, and version 3 of the other two): the review step gets "Who may answer", whose
  * comments its prompt then reads as well.
+ * Version 7 (#235, and version 4 of the other two): the trigger acts only on pull requests that
+ * carry the repository's label, when one is set.
  */
 export const reviewResolvePrsGraph: AutomationGraph = {
   nodes: [
@@ -151,6 +153,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
         repo: P("repo"),
         events: ["opened", "new_commit", "ready_for_review", "answered", "ci_failed", "base_sync", "ci_resumed"],
         answerers: P("answerers"),
+        onlyLabel: P("onlyLabel"),
       },
       position: at(0),
     },
@@ -280,7 +283,7 @@ export const reviewResolvePrsGraph: AutomationGraph = {
 
 export const reviewPrs: BundledAutomation = {
   key: KEYS.reviewPrs,
-  version: 3,
+  version: 4,
   name: "Review new PRs",
   summary: "Reviews each new commit on a pull request and asks you about anything that needs a person.",
   tags: ["github"],
@@ -290,7 +293,7 @@ export const reviewPrs: BundledAutomation = {
 
 export const reviewFixPrs: BundledAutomation = {
   key: KEYS.reviewFixPrs,
-  version: 3,
+  version: 4,
   name: "Review and fix PRs",
   summary:
     "Reviews each new commit, opens a small PR with fixes for the minor findings, and asks you about the rest.",
@@ -301,7 +304,7 @@ export const reviewFixPrs: BundledAutomation = {
 
 export const reviewResolvePrs: BundledAutomation = {
   key: KEYS.reviewResolvePrs,
-  version: 6,
+  version: 7,
   name: "Review and fix issues",
   summary:
     "Reviews each new commit and fixes what it finds, with tests and checks. Asks you only about architecture and product, on the pull request, and goes on when you answer.",
