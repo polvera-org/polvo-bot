@@ -36,8 +36,8 @@ describe.skipIf(!reachable)("workspace branches", () => {
     const r = await call("GET", `/api/workspaces/${ws.id}/branches?refresh=true`);
     expect(r.statusCode).toBe(200);
     const body = workspaceBranchesSchema.parse(r.json());
-    expect(body.defaultBranch).toBe(ws.baseBranch);
-    expect(body.items.map((b) => b.name)).toContain(ws.baseBranch);
+    expect(body.defaultBranch).toBe(ws.defaultBranch);
+    expect(body.items.map((b) => b.name)).toContain(ws.defaultBranch);
     expect(body.items.some((b) => b.name.startsWith("agent/"))).toBe(false);
     expect(r.body).not.toMatch(/https?:|\.git\b/);
 
