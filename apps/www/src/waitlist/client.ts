@@ -9,6 +9,11 @@
  * Unanswered fields are left out (the server stores them as empty). Errors: 403 origin not
  * allowed, 409 a step out of order or a finished submission, 410 the token expired (start again),
  * 422 invalid answers, 429 too many requests. The whole contract is in this file.
+ *
+ * The client only ever sends the steps in order, so a 409 on a step sent with a token means the
+ * server already holds it (the visitor went Back, or the reply was lost): the wizard moves on, and
+ * on the last step treats the submission as finished. A request that takes longer than
+ * FORMS_TIMEOUT_MS is dropped and fails like a lost connection.
  */
 import type { Answer } from "./form";
 
@@ -67,7 +72,20 @@ export function stepRequest(base: string, payload: StepPayload, token: string | 
   return { url, body };
 }
 
-export function createClient(base: string = FORMS_API, fetcher: typeof fetch = fetch): SaveStep {
+/** How long one save may take before the visitor is told it failed and can try again. */
+export const FORMS_TIMEOUT_MS = 15_000;
+
+function timedOut(error: unknown): boolean {
+  /* a DOMException, which not every runtime makes an Error */
+  const name = typeof error === "object" && error !== null && "name" in error ? error.name : null;
+  return name === "TimeoutError" || name === "AbortError";
+}
+
+export function createClient(
+  base: string = FORMS_API,
+  fetcher: typeof fetch = fetch,
+  timeoutMs: number = FORMS_TIMEOUT_MS,
+): SaveStep {
   return async (payload, token) => {
     const { url, body } = stepRequest(base, payload, token);
     let res: Response;
@@ -78,9 +96,10 @@ export function createClient(base: string = FORMS_API, fetcher: typeof fetch = f
         body: JSON.stringify(body),
         credentials: "omit",
         keepalive: true,
+        signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch {
-      throw new FormsError("network");
+    } catch (error) {
+      throw new FormsError(timedOut(error) ? "timeout" : "network");
     }
     if (!res.ok) throw new FormsError(`status ${res.status}`, res.status);
     const reply: unknown = await res.json().catch(() => null);

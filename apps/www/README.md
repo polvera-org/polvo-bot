@@ -23,7 +23,9 @@ page's sections in order.
 | `styles/`    | The page's styles, one file per concern, `@polvo/ui` tokens only. `index.css` imports them in cascade order                                                   |
 
 `main.tsx` renders `page/WaitlistPage.tsx` instead of `App.tsx` when the path is `/waitlist`. The
-host has to serve `index.html` for that path (the dev server does). The waitlist sends each step
+build has two pages: `index.html` and `waitlist.html`, the same app with the waitlist's own title,
+description and canonical. The host has to serve `waitlist.html` for `/waitlist` (the dev server
+does), so link previews and search see the waitlist, not the landing. The waitlist sends each step
 to `VITE_FORMS_API` (default `https://api.polvo.work`), `POST /f/waitlist` then `POST /f/waitlist/s/<token>`; the contract is at
 the top of `waitlist/client.ts`.
 
