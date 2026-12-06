@@ -52,7 +52,8 @@ describe("waitlist page", () => {
     render(<WaitlistPage save={save} />);
     expect(screen.getByRole("heading", { level: 1, name: WAITLIST.heading })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: WAITLIST.polvo })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: WAITLIST.team })).toBeInTheDocument();
+    const team = screen.getByRole("img", { name: WAITLIST.team });
+    expect(team.querySelectorAll(".wl-intro__mate")).toHaveLength(4);
     for (const line of WAITLIST.pitch) expect(screen.getByText(line)).toBeInTheDocument();
     const email = screen.getByLabelText(label("email"));
     expect(email).toHaveAttribute("type", "email");

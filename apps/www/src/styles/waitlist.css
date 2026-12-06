@@ -215,8 +215,13 @@
     width: 64px;
     height: auto;
   }
-  .wl-intro__team {
-    display: none;
+  /* the team stays, smaller, on Polvo's row: no extra height, fits at 320px */
+  .wl-intro__cast {
+    gap: 8px;
+  }
+  .wl-intro__mate {
+    width: 32px;
+    height: auto;
   }
   .wl-intro .eyebrow {
     display: none;

@@ -1,5 +1,8 @@
 // @vitest-environment node
 // The waitlist definition and the rules read from it: order, conditions, what a step sends.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { captureHidden, isWaitlistPath, waitlistHref } from "../src/waitlist/capture";
@@ -158,5 +161,18 @@ describe("forms server address", () => {
     expect(formsApi(undefined)).toBe("https://api.polvo.work");
     expect(formsApi(" ")).toBe("https://api.polvo.work");
     expect(formsApi("http://127.0.0.1:9000/")).toBe("http://127.0.0.1:9000");
+  });
+});
+
+describe("waitlist styles on a phone", () => {
+  const css = readFileSync(
+    fileURLToPath(new URL("../src/styles/waitlist.css", import.meta.url)),
+    "utf8",
+  );
+  const phone = css.slice(css.indexOf("@media (max-width: 799px)"));
+
+  it("keeps the team on Polvo's row, smaller, instead of hiding it", () => {
+    expect(phone).not.toMatch(/\.wl-intro__team\s*\{[^}]*display:\s*none/);
+    expect(phone).toMatch(/\.wl-intro__mate\s*\{[^}]*width:\s*32px/);
   });
 });

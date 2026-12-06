@@ -59,7 +59,7 @@ export function WaitlistPage({ save, random }: { save: SaveStep; random?: () => 
                   />
                   <span className="wl-intro__team" role="img" aria-label={WAITLIST.team}>
                     {TEAM.map((id) => (
-                      <PolvoCharacter key={id} spec={CAST[id]} size={44} label="" />
+                      <PolvoCharacter key={id} className="wl-intro__mate" spec={CAST[id]} size={44} label="" />
                     ))}
                   </span>
                 </div>
