@@ -42,6 +42,8 @@ The site's fonts are served by our own site, not by a font service. The only thi
 
 Every question except the email and the Terms checkbox can be skipped.
 
+Giving us any of this is up to you, and you can refuse. Without your email and your agreement to the Terms and this policy you cannot join the waitlist; nothing else follows from saying no. The newsletter and the call are optional, and saying no to them does not change your place on the waitlist. Skipping an optional question only means we know less about you when choosing who to invite first.
+
 ### What the page sends along
 
 When you submit the first step, the page also sends:
@@ -69,13 +71,13 @@ The waitlist has several short steps. Your answers are saved as you go, so if yo
 - **Page-view counts:** to see how many people visit, roughly from where, and which links and campaigns bring them.
 - **How you got here and your browser type:** to learn which places and links bring people to Polvo, and to spot automated sign-ups.
 
-We rely on your consent, which you give when you submit the form and tick the boxes (LGPD art. 7, I; GDPR art. 6(1)(a)). You can withdraw it at any time.
+For the waitlist and the newsletter we rely on your consent, which you give when you submit the form and tick the boxes (LGPD art. 7, I; GDPR art. 6(1)(a)). You can withdraw it at any time. For the anonymous page-view counts we rely on our legitimate interest in knowing how many people visit and where they come from (LGPD art. 7, IX; GDPR art. 6(1)(f)); they hold nothing that identifies you.
 
 ## Where it lives
 
 Your waitlist entry is stored in a database on a server we run ourselves, rented from a hosting provider who stores it for us and has no other use for it. We do not send it to analytics, advertising or data-broker services. Because we are in Brazil and the server may be elsewhere, your data may be processed outside your country.
 
-To stop abuse, our server briefly uses your IP address to limit repeated sign-up attempts. This is held in memory only, for about a minute, and is not saved with your entry.
+To stop abuse, our server briefly uses your IP address to limit repeated sign-up attempts. This is held in memory only, for about a minute, and is not saved with your entry. Our server keeps no access logs of your visits.
 
 ## Calls
 
