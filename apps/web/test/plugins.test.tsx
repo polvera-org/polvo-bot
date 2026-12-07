@@ -887,6 +887,20 @@ describe("crabagent", () => {
     // crabagent's own sandbox, for a computer one person owns, says what it asks of the host.
     await patch({ config: { backend: "libkrun" } });
     expect((await health()).message).toMatch(/libkrun backend/);
+    // A provider polvo's model proxy cannot reach: its own sandbox still probes, polvo's isolation refuses.
+    const open = { provider: "openai-compatible", baseUrl: "https://llm.example/v1" };
+    await patch({ config: { ...open, backend: "libkrun" } });
+    expect((await health()).status).toBe("ok");
+    await patch({ config: open });
+    const refused = await health();
+    expect(refused.status).toBe("unavailable");
+    expect(refused.message).toMatch(/polvo's model proxy cannot reach this provider/);
+    expect(refused.checks.find((c) => c.id === "signed-in")?.state).toBe("problem");
+    // A preset at another address is off the proxy too; at its default it is routed again.
+    await patch({ config: { provider: "openrouter", baseUrl: "https://other.example/api/v1" } });
+    expect((await health()).status).toBe("unavailable");
+    await patch({ config: { provider: "openrouter", baseUrl: "https://openrouter.ai/api/v1/" } });
+    expect((await health()).status).toBe("ok");
   });
 });
 

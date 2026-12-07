@@ -41,10 +41,12 @@ import {
   CRABAGENT_PROVIDER_HOSTS,
   NO_BACKEND,
   NO_RUN_USER,
+  UNROUTABLE_PROVIDER,
   crabagentProfile,
   crabagentSettleMs,
   crabagentRouteOf,
   hostOf,
+  isOwnSandbox,
   type CrabagentBackend,
   type CrabagentProfileOptions,
 } from "./profile.js";
@@ -342,6 +344,9 @@ export function createCrabagentPlugin(): Plugin {
       // Before the probe: a run would be refused, and this says what to do.
       if (!options.backend) return { status: "unavailable", message: NO_BACKEND };
       if (options.backend === "polvo" && host.development) return { status: "unavailable", message: NO_RUN_USER };
+      if (!isOwnSandbox(options.backend) && !crabagentRouteOf(options)) {
+        return { status: "unavailable", message: UNROUTABLE_PROVIDER };
+      }
       const harness = live.get(ctx.space.id) ?? harnessFor(ctx);
       await harness.readSignIn();
       const health = await withProbeEnv((env) => harness.probe({ env }));
