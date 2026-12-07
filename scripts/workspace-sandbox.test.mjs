@@ -855,7 +855,7 @@ test("the run limit follows the isolation by install.sh's formula: 8 GiB, on low
   const w = world();
   let r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 0, r.all);
-  // Each sandbox takes 4 GB outside polvo's 6g: (8 - 6) / 4 = 0, raised to 1.
+  // Each sandbox takes 2 GB (the default) outside polvo's 6g: (8 - 6) / 2 = 1.
   assert.equal(runs(w), "1");
   assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "1");
   assert.match(r.out, /runs at once: 4 -> 1 \(POLVO_MAX_RUNS in polvo\.env\)/);
@@ -882,13 +882,84 @@ test("the run limit follows the isolation by install.sh's formula: 8 GiB, on low
   assert.equal(r.code, 0, r.all);
   assert.equal(env(w).POLVO_ISOLATION, "users");
   assert.equal(runs(w), "4");
-  // 16 GiB: (16 - 6) / 4 = 2 runs, as the template gives each sandbox 4 GB (2 GB would give 4).
+  // 16 GiB: (16 - 6) / 2 = 5, capped at 2 runs.
   const w16 = world();
   writeFileSync(at(w16, "proc/meminfo"), `MemTotal:       ${16 * GiB} kB\nMemFree:  1 kB\n`);
   r = polvo(w16, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 0, r.all);
   assert.equal(runs(w16), "2");
   assert.equal(env(w16).POLVO_MAX_RUNS_AUTO, "2");
+});
+
+// ── The sandbox memory ──────────────────────────────────────────────────────────────────────
+
+const setEnv = (w, k, v) => {
+  const e = path.join(w.dir, ".env");
+  writeFileSync(e, readFileSync(e, "utf8").replace(new RegExp(`^${k}=.*\\n`, "m"), "") + `${k}=${v}\n`);
+};
+const setRuns = (w, n) => {
+  const pe = path.join(w.dir, "polvo.env");
+  writeFileSync(pe, readFileSync(pe, "utf8").replace(/^POLVO_MAX_RUNS=.*$/m, `POLVO_MAX_RUNS=${n}`));
+};
+const memoryMb = (w) => template(w).match(/^memory_mb = (.*)$/m)?.[1];
+const at12 = () => {
+  const w = world();
+  writeFileSync(at(w, "proc/meminfo"), `MemTotal:       ${12 * GiB} kB\nMemFree:  1 kB\n`);
+  return w;
+};
+
+test("sandbox memory: 2048 by default; POLVO_SANDBOX_MEMORY_MB is rendered into the template and kept across an upgrade, with no version raised by it", () => {
+  const w = sandboxed();
+  assert.equal(memoryMb(w), "2048");
+  assert.equal(tplValue(w, "version"), "0.1.0");
+  const w2 = world();
+  setEnv(w2, "POLVO_SANDBOX_MEMORY_MB", "4096");
+  let r = polvo(w2, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(memoryMb(w2), "4096");
+  assert.equal(tplValue(w2, "version"), "0.1.0");
+  // The release ships 2048 again: the upgrade renders 4096 first, so nothing changes or re-pins.
+  clearLog(w2);
+  release(w2, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w2.scSha });
+  r = polvo(w2, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(memoryMb(w2), "4096");
+  assert.equal(tplValue(w2, "version"), "0.1.0");
+  assert.doesNotMatch(log(w2), /template pin/);
+  // A value that is not a whole number of MB from 512: refused, back to users.
+  setEnv(w2, "POLVO_SANDBOX_MEMORY_MB", "4g");
+  r = polvo(w2, ["sandbox", "repin"]);
+  assert.match(r.all, /POLVO_SANDBOX_MEMORY_MB=4g .* is not a whole number of MB from 512/);
+  assert.equal(memoryMb(w2), "4096");
+});
+
+test("sandbox memory: a changed value raises the version once; upgrade sizes again a run limit polvo set, never one set by hand", () => {
+  // 12 GiB, polvo 6g: 2 GB sandboxes give (12 - 6) / 2 = 3, capped at 2; 4 GB give 1.
+  const w = at12();
+  let r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(runs(w), "2");
+  setEnv(w, "POLVO_SANDBOX_MEMORY_MB", "4096");
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(memoryMb(w), "4096");
+  assert.equal(tplValue(w, "version"), "0.1.1");
+  assert.equal(runs(w), "1");
+  assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "1");
+  // A second run with the same value: no new version.
+  r = polvo(w, ["sandbox", "repin"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(tplValue(w, "version"), "0.1.1");
+  // Set by hand (the VPS: 4096 and 3 runs): kept across an upgrade, with one warning.
+  setRuns(w, 3);
+  release(w, { version: "0.4.0", digest: POLVO_D1, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  r = polvo(w, ["upgrade", "0.4.0", "--digest", POLVO_D1, "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(runs(w), "3");
+  assert.equal(memoryMb(w), "4096");
+  assert.equal(tplValue(w, "version"), "0.1.1");
+  assert.match(r.err, /runs at once: POLVO_MAX_RUNS=3 \(polvo\.env\) is kept, above the 1/);
 });
 
 test("the run limit set by hand is never changed by sandbox on or off; nor one with no record of what polvo set", () => {

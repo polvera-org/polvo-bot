@@ -15,11 +15,12 @@ description = "polvo's runtime without the app: Debian 12, Node, git, the run to
 image = "@IMAGE@"
 external = true
 
-# Decision Q8 started at 2 GB, a guess; raised to 4 GB because checks inside a 2 GB sandbox were
-# slow and timed out. install.sh and polvo size the run limit at 4 GB a sandbox to match.
+# Decision Q8: a starting guess until a real run of each harness is measured (phase 3).
+# memory_mb is the default: polvo writes POLVO_SANDBOX_MEMORY_MB (.env) over it when it installs
+# the template, and sizes the run limit with the same value.
 [resources]
 vcpu = 2
-memory_mb = 4096
+memory_mb = 2048
 disk_mb = 8192
 
 [workspace]

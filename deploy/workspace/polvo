@@ -1074,13 +1074,13 @@ sb_isolation() { kv_get "$ENV_FILE" POLVO_ISOLATION; }
 
 # sb_size_runs <isolation>: POLVO_MAX_RUNS in polvo.env for that isolation, by install.sh's
 # formula with this server's memory and POLVO_MEMORY: users 4 runs at once when polvo has 6 GB, 2
-# at 4-5 GB, else 1; sandcrab (memory - POLVO_MEMORY) / 4, from 1 to 4, as each sandbox takes 4 GB
-# outside polvo's limit. Only a value polvo or install.sh wrote is changed: POLVO_MAX_RUNS_AUTO in
+# at 4-5 GB, else 1; sandcrab (memory - POLVO_MEMORY) / POLVO_SANDBOX_MEMORY_MB, from 1 to 2, as
+# each sandbox takes that much outside polvo's limit. Only a value polvo or install.sh wrote is changed: POLVO_MAX_RUNS_AUTO in
 # .env records it, and a POLVO_MAX_RUNS that differs from it (set by hand), or no record, is kept;
 # for sandcrab, one warning when what is kept (the app's default, 4, when unset) is above the
 # formula's. Read when polvo starts: called before the restart that follows.
 sb_size_runs() {
-  local cur auto kb mem want kept
+  local cur auto kb mem sbmb want kept
   cur=$(kv_get "$DIR/polvo.env" POLVO_MAX_RUNS)
   auto=$(kv_get "$ENV_FILE" POLVO_MAX_RUNS_AUTO)
   kb=$(awk '/^MemTotal:/ { print $2; exit }' "$HOST_ROOT/proc/meminfo" 2>/dev/null || true)
@@ -1088,9 +1088,10 @@ sb_size_runs() {
   mem=${mem%g}
   case $kb:$mem in *[!0-9:]* | :* | *:) return 0 ;; esac
   if [ "$1" = sandcrab ]; then
-    want=$(((kb / 1048576 - mem) / 4))
+    sbmb=$(sb_memory_mb) || return 0
+    want=$(((kb / 1048576 - mem) * 1024 / sbmb))
     [ "$want" -ge 1 ] || want=1
-    [ "$want" -le 4 ] || want=4
+    [ "$want" -le 2 ] || want=2
   else
     want=4
     [ "$mem" -ge 6 ] || want=2
@@ -1310,6 +1311,19 @@ sb_config() {
   chmod 0700 "$SC_HOME"
 }
 
+# sb_memory_mb: the memory of each sandbox in MB, POLVO_SANDBOX_MEMORY_MB in .env (default 2048,
+# the template's own); fails, saying why in SB_WHY, on a value that is not a whole number from 512.
+sb_memory_mb() {
+  local mb
+  mb=$(kv_get "$ENV_FILE" POLVO_SANDBOX_MEMORY_MB)
+  mb=${mb:-2048}
+  if [[ ! $mb =~ ^[1-9][0-9]*$ ]] || [ "$mb" -lt 512 ]; then
+    SB_WHY="POLVO_SANDBOX_MEMORY_MB=$mb in $ENV_FILE is not a whole number of MB from 512"
+    return 1
+  fi
+  printf '%s' "$mb"
+}
+
 # bump <x.y.z>: x.y.(z+1).
 bump() {
   local v=${1%%-*}
@@ -1320,27 +1334,30 @@ bump() {
   printf '%s.%s' "${v%.*}" "$((${v##*.} + 1))"
 }
 
-# 4. The template: the release's image, pulled by digest, written into the template with its
-# version raised whenever the file changes (pins are kept per version, so the image before keeps
+# 4. The template: the release's image, pulled by digest, and POLVO_SANDBOX_MEMORY_MB as its
+# memory_mb, written into the template (both before the comparison, so neither the setting nor a
+# second run raises the version by itself) with its version raised whenever the file changes (pins are kept per version, so the image before keeps
 # its pin), then pinned. The digest in use goes into .env.
 sb_template() {
-  local ref=$SB_IMAGE@$SB_DIGEST src=$DIR/sandcrab/sandcrab-template.toml cur_v ship_v v out tmp old
+  local ref=$SB_IMAGE@$SB_DIGEST src=$DIR/sandcrab/sandcrab-template.toml cur_v ship_v v out tmp old mb
+  mb=$(sb_memory_mb) || { sb_fail "$SB_WHY"; return 1; }
   if ! rt image inspect "$ref" >/dev/null 2>&1; then
     say "pulling the sandbox template image $ref"
     out=$(rt pull "$ref" 2>&1) || sb_fail "the template image $ref could not be pulled: $(first_line "$out")" || return 1
   fi
   [ "$(grep -c '^image = "@IMAGE@"$' "$src")" = 1 ] || sb_fail "$src has no single image = \"@IMAGE@\" line" || return 1
+  [ "$(grep -c '^memory_mb = ' "$src")" = 1 ] || sb_fail "$src has no single memory_mb line" || return 1
   ship_v=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$src" | head -n 1)
   [[ $ship_v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || sb_fail "$src has no version = \"x.y.z\" line" || return 1
   cur_v=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SC_TEMPLATE" 2>/dev/null || true)
   [[ $cur_v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || cur_v=""
   v=${cur_v:-$ship_v}
   tmp=$SC_TEMPLATE.polvo-render.$$
-  sed -e "s|^image = \"@IMAGE@\"$|image = \"$ref\"|" -e "s|^version = \".*\"$|version = \"$v\"|" "$src" >"$tmp"
+  sed -e "s|^image = \"@IMAGE@\"$|image = \"$ref\"|" -e "s|^version = \".*\"$|version = \"$v\"|" -e "s|^memory_mb = .*$|memory_mb = $mb|" "$src" >"$tmp"
   if [ -n "$cur_v" ] && ! cmp -s "$tmp" "$SC_TEMPLATE"; then
     v=$(bump "$cur_v")
     ! version_newer "$ship_v" "$v" || v=$ship_v
-    sed -e "s|^image = \"@IMAGE@\"$|image = \"$ref\"|" -e "s|^version = \".*\"$|version = \"$v\"|" "$src" >"$tmp"
+    sed -e "s|^image = \"@IMAGE@\"$|image = \"$ref\"|" -e "s|^version = \".*\"$|version = \"$v\"|" -e "s|^memory_mb = .*$|memory_mb = $mb|" "$src" >"$tmp"
   fi
   put_file "$tmp" "$SC_TEMPLATE" 0644 || {
     rm -f -- "$tmp"
@@ -1533,7 +1550,11 @@ sb_before_start() {
   [ "$(sb_isolation)" = sandcrab ] || return 0
   say "stopping polvo to bring the sandbox to this release's pins"
   dc stop || warn "polvo could not be stopped; runs in flight may be cut short"
-  if sb_load_pins && sandcrab_converge; then return 0; fi
+  if sb_load_pins && sandcrab_converge; then
+    # A run limit polvo sized may follow a changed POLVO_SANDBOX_MEMORY_MB; one set by hand stays.
+    sb_size_runs sandcrab
+    return 0
+  fi
   sb_unstart
   kv_set "$ENV_FILE" POLVO_ISOLATION users
   sb_size_runs users
@@ -1616,6 +1637,7 @@ cmd_sandbox_repin() {
   say "stopping polvo to bring the sandbox to this release's pins"
   dc stop || warn "polvo could not be stopped; runs in flight may be cut short"
   sandcrab_converge || sb_fall_back "The sandbox could not be re-pinned" sandcrab
+  sb_size_runs sandcrab
   if ! (cmd_restart); then
     SB_WHY="Polvo did not start with the sandbox (polvo logs workspace)"
     sb_fall_back "The sandbox could not be re-pinned" sandcrab
