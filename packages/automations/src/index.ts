@@ -6,6 +6,7 @@
 
 export {
   createAutomations,
+  type AgentSteps,
   type AutomationInput,
   type AutomationPatch,
   type AutomationView,

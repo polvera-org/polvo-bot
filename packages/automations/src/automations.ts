@@ -49,10 +49,11 @@ import {
   updateInstanceParams,
 } from "./service/instances.js";
 import { getRun, retryRun, runNow } from "./service/runs.js";
-import { create, remove, update } from "./service/save.js";
+import { agentSteps, create, remove, repointAgent, update } from "./service/save.js";
 import type { Automations, AutomationsDeps } from "./service/types.js";
 
 export type {
+  AgentSteps,
   AutomationInput,
   AutomationPatch,
   AutomationView,
@@ -307,6 +308,8 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     listInstances: (space, q) => listInstances(c, space, q),
     resetInstance: (space, automationId, o) => resetInstance(c, space, automationId, o),
     setEnabled: (space, automationId, enabled) => update(c, space, automationId, { enabled }),
+    agentSteps,
+    repointAgent: (space, o) => repointAgent(c, space, o),
     async requiredBy(space, pluginId) {
       const rows = await listAutomations(space);
       return rows.filter((a) => a.requiresPlugins.includes(pluginId)).map((a) => a.id);

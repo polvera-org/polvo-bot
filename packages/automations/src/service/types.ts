@@ -156,6 +156,9 @@ export interface InstanceView extends AutomationView {
   customised: boolean;
 }
 
+/** Steps of routines, by routine: what `repointAgent` moved, or may move back. Ids only. */
+export type AgentSteps = { automationId: string; nodeIds: string[] }[];
+
 export interface UpdatePreview {
   source: SourceStatus;
   current: { name: string; description: string; graph: AutomationGraph };
@@ -267,6 +270,18 @@ export interface Automations {
    * ever deleted this way: an instance switched off keeps its history and its edits.
    */
   setEnabled(space: SpaceRef, automationId: string, enabled: boolean): Promise<AutomationView>;
+  /** The steps of every routine that ask the agent by id (not by the main-agent reference). */
+  agentSteps(space: SpaceRef, agentId: string): Promise<AgentSteps>;
+  /**
+   * Each step that asks `from` by id asks `to` instead, in every routine of the space, or only
+   * in the steps `only` lists. An unedited copy stays unedited and a routine switched on stays
+   * on; a step that asks the main agent by reference is left alone. Answers the steps it
+   * changed: give them as `only` to move them back.
+   */
+  repointAgent(
+    space: SpaceRef,
+    o: { from: string; to: string; only?: AgentSteps },
+  ): Promise<AgentSteps>;
   /** Ids of the automations that need this plugin, for `PluginStatus.requiredBy`. */
   requiredBy(space: SpaceRef, pluginId: string): Promise<string[]>;
 

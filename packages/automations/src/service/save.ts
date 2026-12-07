@@ -1,12 +1,20 @@
 // Saving an automation: create, update (including switching it on or off) and soft delete.
+import { MAIN_AGENT_REF } from "@polvo/base";
 import {
   createAutomation,
   deleteAutomation,
   listActiveAutomationRuns,
+  listAutomations,
   setAutomationEnabled,
   updateAutomation,
 } from "@polvo/db";
-import { Sessions, canonicalJson, type AutomationGraph, type SpaceRef } from "@polvo/kernel";
+import {
+  Sessions,
+  canonicalJson,
+  type AutomationGraph,
+  type GraphNode,
+  type SpaceRef,
+} from "@polvo/kernel";
 
 import { automationHash } from "../bundles.js";
 import { AutomationError } from "../errors.js";
@@ -18,7 +26,7 @@ import {
   type GraphIssue,
 } from "../graph/validate.js";
 import { emitChanged, fullLookup, mustGet, rearm, viewOf, type AutomationsCtx } from "./ctx.js";
-import type { AutomationInput, AutomationPatch, AutomationView } from "./types.js";
+import type { AgentSteps, AutomationInput, AutomationPatch, AutomationView } from "./types.js";
 
 const EMPTY_GRAPH: AutomationGraph = { nodes: [], edges: [] };
 
@@ -147,6 +155,61 @@ export async function update(
   await rearm(c, space, saved.id);
   emitChanged(c, space, saved.id);
   return viewOf(c, space, saved, env);
+}
+
+/** A step that asks `agentId` by id. A step that asks the main agent by reference never does. */
+const asksAgent = (n: GraphNode, agentId: string): boolean =>
+  agentId !== MAIN_AGENT_REF && n.config.agentId === agentId;
+
+/** The steps of every routine of the space that ask `agentId` by id, by routine name. */
+export async function agentSteps(space: SpaceRef, agentId: string): Promise<AgentSteps> {
+  const out: AgentSteps = [];
+  for (const a of await listAutomations(space)) {
+    const nodeIds = readGraph(a.graph)
+      .nodes.filter((n) => asksAgent(n, agentId))
+      .map((n) => n.id);
+    if (nodeIds.length > 0) out.push({ automationId: a.id, nodeIds });
+  }
+  return out;
+}
+
+/**
+ * Each step that asks `from` asks `to` instead (an agent merge, and its undo). `only` limits it to
+ * those steps; one that no longer asks `from` is left alone. The content hash is recomputed, and an
+ * unedited copy keeps its source hash in step, so the move does not read as the owner's edit. A
+ * routine switched on stays on. Answers the steps it changed; run again, it changes none.
+ */
+export async function repointAgent(
+  c: AutomationsCtx,
+  space: SpaceRef,
+  o: { from: string; to: string; only?: AgentSteps },
+): Promise<AgentSteps> {
+  const changed: AgentSteps = [];
+  for (const a of await listAutomations(space)) {
+    const allowed = o.only
+      ? new Set(o.only.filter((s) => s.automationId === a.id).flatMap((s) => s.nodeIds))
+      : null;
+    if (allowed?.size === 0) continue;
+    const graph = readGraph(a.graph);
+    const nodeIds: string[] = [];
+    const nodes = graph.nodes.map((n) => {
+      if (!asksAgent(n, o.from) || (allowed && !allowed.has(n.id))) return n;
+      nodeIds.push(n.id);
+      return { ...n, config: { ...n.config, agentId: o.to } };
+    });
+    if (nodeIds.length === 0) continue;
+    const next = { ...graph, nodes };
+    const hash = automationHash({ name: a.name, description: a.description, graph: next });
+    const unedited = a.sourceHash !== null && a.contentHash === a.sourceHash;
+    await updateAutomation(space, a.id, {
+      graph: next,
+      contentHash: hash,
+      ...(unedited ? { sourceHash: hash } : {}),
+    });
+    emitChanged(c, space, a.id);
+    changed.push({ automationId: a.id, nodeIds });
+  }
+  return changed;
 }
 
 export async function remove(

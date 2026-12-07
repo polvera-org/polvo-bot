@@ -1,5 +1,7 @@
 // The front door the API calls: saving, switching on, the editor catalog, bundled automations,
 // and what happens when a plugin is switched off.
+import { MAIN_AGENT_REF } from "@polvo/base";
+import { createAgent } from "@polvo/db";
 import type { Bundle } from "@polvo/kernel";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -448,6 +450,175 @@ describe.skipIf(!available)("automations service", () => {
     expect(back).toMatchObject({
       armed: true,
       automation: { enabled: true, disabledReason: null },
+    });
+  });
+
+  describe("repointAgent: a routine's steps move from one agent to another (agent merge)", () => {
+    /** A bundle whose routine asks the `sample/helper` agent, by key, in its `ask` step. */
+    const helperBundle = (): Bundle => ({
+      automations: [
+        {
+          key: "sample/helped",
+          version: 1,
+          name: "Helped",
+          summary: "Asks the helper.",
+          agents: ["sample/helper"],
+          graph: chain([
+            manual(),
+            node("ask", "core.prompt_agent", { agentId: "agent:sample/helper", prompt: "Go" }),
+            node("tell", "core.send_message", { text: "done" }),
+          ]),
+        },
+      ],
+    });
+    const agentOf = async (id: string, nodeId: string) =>
+      (
+        (await w.automations.get(w.space, id))!.automation.graph as ReturnType<typeof good>
+      ).nodes.find((n) => n.id === nodeId)!.config.agentId;
+    const asks = (nodes: { id: string; agentId: string }[]) =>
+      chain([
+        manual(),
+        ...nodes.map((n) => node(n.id, "core.prompt_agent", { agentId: n.agentId, prompt: "Go" })),
+      ]);
+
+    it("an unedited copy, switched on, stays unedited and on; the step names the new agent", async () => {
+      await world(helperBundle());
+      const helper = await createAgent(w.space, {
+        name: "Helper",
+        slug: "helper",
+        harness: "fake",
+        sourcePlugin: "sample",
+        sourceKey: "sample/helper",
+      });
+      const id = (await w.automations.install(w.space, "sample", "sample/helped")).automation.id;
+      expect(await agentOf(id, "ask")).toBe(helper.id);
+      await w.automations.setEnabled(w.space, id, true);
+
+      expect(await w.automations.agentSteps(w.space, helper.id)).toEqual([
+        { automationId: id, nodeIds: ["ask"] },
+      ]);
+      const moved = await w.automations.repointAgent(w.space, { from: helper.id, to: w.agentId });
+      expect(moved).toEqual([{ automationId: id, nodeIds: ["ask"] }]);
+      const after = (await w.automations.get(w.space, id))!;
+      expect(await agentOf(id, "ask")).toBe(w.agentId);
+      expect(after.source).toMatchObject({ edited: false });
+      expect(after).toMatchObject({ runnable: true, armed: true, automation: { enabled: true } });
+      expect(after.automation.contentHash).toBe(
+        automationHash({
+          name: after.automation.name,
+          description: after.automation.description,
+          graph: after.automation.graph,
+        }),
+      );
+      // Run again: nothing names the helper any more, so nothing changes.
+      expect(await w.automations.repointAgent(w.space, { from: helper.id, to: w.agentId })).toEqual(
+        [],
+      );
+      expect(await w.automations.agentSteps(w.space, helper.id)).toEqual([]);
+    });
+
+    it("an edited copy stays edited", async () => {
+      await world(helperBundle());
+      const helper = await createAgent(w.space, {
+        name: "Helper",
+        slug: "helper",
+        harness: "fake",
+        sourcePlugin: "sample",
+        sourceKey: "sample/helper",
+      });
+      const installed = await w.automations.install(w.space, "sample", "sample/helped");
+      const g = installed.automation.graph as ReturnType<typeof good>;
+      const id = installed.automation.id;
+      await w.automations.update(w.space, id, {
+        graph: {
+          ...g,
+          nodes: g.nodes.map((n) => (n.id === "tell" ? { ...n, config: { text: "Mine" } } : n)),
+        },
+      });
+      const before = (await w.automations.get(w.space, id))!.automation;
+      await w.automations.repointAgent(w.space, { from: helper.id, to: w.agentId });
+      const after = (await w.automations.get(w.space, id))!;
+      expect(await agentOf(id, "ask")).toBe(w.agentId);
+      expect(after.source).toMatchObject({ edited: true });
+      expect(after.automation.sourceHash).toBe(before.sourceHash);
+    });
+
+    it("a step that asks the main agent by reference is left alone", async () => {
+      await world();
+      const other = await createAgent(w.space, { name: "Other", slug: "other", harness: "fake" });
+      const id = (
+        await w.automations.create(w.space, {
+          name: "Both",
+          graph: asks([
+            { id: "main", agentId: MAIN_AGENT_REF },
+            { id: "mine", agentId: w.agentId },
+          ]),
+        })
+      ).automation.id;
+      expect(await w.automations.repointAgent(w.space, { from: w.agentId, to: other.id })).toEqual([
+        { automationId: id, nodeIds: ["mine"] },
+      ]);
+      expect(await agentOf(id, "main")).toBe(MAIN_AGENT_REF);
+      expect(await agentOf(id, "mine")).toBe(other.id);
+      // `main` is never an agent to move from.
+      expect(await w.automations.repointAgent(w.space, { from: MAIN_AGENT_REF, to: other.id })).toEqual(
+        [],
+      );
+      expect(await agentOf(id, "main")).toBe(MAIN_AGENT_REF);
+      // A hand-made routine has no source: it stays so.
+      expect((await w.automations.get(w.space, id))!.automation.sourceHash).toBeNull();
+    });
+
+    it("`only` limits the change to the listed steps that still name the agent", async () => {
+      await world();
+      const other = await createAgent(w.space, { name: "Other", slug: "other", harness: "fake" });
+      const a = (
+        await w.automations.create(w.space, {
+          name: "A",
+          graph: asks([
+            { id: "one", agentId: w.agentId },
+            { id: "two", agentId: w.agentId },
+          ]),
+        })
+      ).automation.id;
+      const b = (
+        await w.automations.create(w.space, {
+          name: "B",
+          graph: asks([{ id: "one", agentId: w.agentId }]),
+        })
+      ).automation.id;
+      const moved = await w.automations.repointAgent(w.space, {
+        from: w.agentId,
+        to: other.id,
+        only: [{ automationId: a, nodeIds: ["two"] }],
+      });
+      expect(moved).toEqual([{ automationId: a, nodeIds: ["two"] }]);
+      expect(await agentOf(a, "one")).toBe(w.agentId);
+      expect(await agentOf(a, "two")).toBe(other.id);
+      expect(await agentOf(b, "one")).toBe(w.agentId);
+
+      // Given back: only the listed step, and only while it still names `other`.
+      await w.automations.update(w.space, a, {
+        graph: asks([
+          { id: "one", agentId: w.agentId },
+          { id: "two", agentId: w.agentId },
+        ]),
+      });
+      expect(
+        await w.automations.repointAgent(w.space, {
+          from: other.id,
+          to: w.agentId,
+          only: [{ automationId: a, nodeIds: ["two"] }],
+        }),
+      ).toEqual([]);
+      expect(
+        await w.automations.repointAgent(w.space, { from: w.agentId, to: other.id, only: [] }),
+      ).toEqual([]);
+      // By routine name, as the routines list.
+      expect(await w.automations.agentSteps(w.space, w.agentId)).toEqual([
+        { automationId: a, nodeIds: ["one", "two"] },
+        { automationId: b, nodeIds: ["one"] },
+      ]);
     });
   });
 });
