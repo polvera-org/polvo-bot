@@ -249,8 +249,9 @@ describe("parseFindings", () => {
 
       it.each(["major", "minor"])("offers no reviewer's fix for a version 2 permissions/%s that has none", (severity) => {
         const parsed = parseFindings(v2([permission({ severity, fix: null, decision: severity === "major" ? "Chose X over Y because Z." : null })]), "autonomous");
-        expect(parsed).toMatchObject({ ok: true, dropped: [], held: [{ index: 0, severity }] });
-        if (!parsed.ok) return;
+        expect(parsed).toMatchObject({ ok: true, findings: { version: 2 }, dropped: [], held: [{ index: 0, severity }] });
+        // Narrows to version 2 findings, which carry `options`; the assertion above already holds the version.
+        if (!parsed.ok || parsed.findings.version !== 2) return;
         const held = parsed.findings.findings[0]!;
         expect(held).toMatchObject({
           severity: "needs_human",
