@@ -3,12 +3,12 @@
 import { randomUUID } from "node:crypto";
 
 import { recordGhPoll } from "@polvo/db";
-import { getGhDaily, getGhPr, listOpenGhPrs, setGhPrRerun } from "@polvo/db/github";
+import { getGhDaily, getGhPr, listGhQuestions, listOpenGhPrs, setGhPrRerun } from "@polvo/db/github";
 import type { NodeRunContext, NodeType } from "@polvo/kernel";
-import { createMemoryLogger } from "@polvo/kernel/testing";
+import { createMemoryLogger, type MemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { buildNodes } from "../src/nodes.js";
+import { buildNodes, reviewOutput } from "../src/nodes.js";
 import { NEEDS_HUMAN_RUBRIC } from "../src/prompt.js";
 import { CURSOR_REFUSED, finishReview, startReview, type ReviewRequest } from "../src/review.js";
 import { buildTools } from "../src/tools.js";
@@ -461,6 +461,41 @@ describe.skipIf(!available)("github.review", () => {
       const posts = w.gh.reviews(REPO);
       expect(posts).toHaveLength(1);
       expect((posts[0]!.body as { body: string }).body).toContain("1 finding was dropped as malformed");
+    });
+
+    // #258: a change to who is allowed to do something is the owner's, whatever label it came with.
+    it("sends a permissions/major to the owner: escalated, one question thread, nothing to fix", async () => {
+      await setup();
+      const row = await review(
+        { rubric: "autonomous" },
+        v2([major({ category: "permissions", line: 2, title: "Owner check removed", fix: "Put the owner check back." })]),
+      );
+      expect(row).toMatchObject({
+        state: "escalated",
+        reason: "needs_human",
+        minor: 0,
+        needsHuman: 1,
+        message: "1 finding needs a person. 1 permission finding was sent to you instead of being fixed.",
+      });
+      expect(reviewOutput(row)).toMatchObject({ fixable: 0 });
+      const stored = (row.findings as { findings: Record<string, unknown>[] }).findings;
+      expect(stored).toEqual([
+        expect.objectContaining({
+          severity: "needs_human",
+          category: "permissions",
+          question: "Is this change to who is allowed to do this intended?",
+          recommended: "Yes, keep it as the pull request has it",
+          decision: null,
+          fix: "Put the owner check back.",
+        }),
+      ]);
+      const questions = await listGhQuestions(w.space, { fullName: REPO, prNumber: 1 });
+      expect(questions).toEqual([expect.objectContaining({ reviewRunId: row.id, findingIndex: 0, state: "asked" })]);
+      const threads = w.gh.threads(REPO, 1).filter((t) => t.comments[0]!.body.includes("polvo:question"));
+      expect(threads).toHaveLength(1);
+      expect(threads[0]!.comments[0]!.body).toContain("Is this change to who is allowed to do this intended?");
+      const log = (w.scope.ctx.log as unknown as MemoryLogger).entries;
+      expect(log).toContainEqual(expect.objectContaining({ level: "warn", msg: "github: sent a permission finding to the owner", data: expect.objectContaining({ was: "major", title: "Owner check removed" }) }));
     });
 
     it("holds each rubric to its own version", async () => {

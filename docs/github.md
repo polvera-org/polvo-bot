@@ -13,6 +13,9 @@ internals in [the plugin's README](../packages/plugins/github/README.md) and in
 - **Auto review.** For each new commit on a pull request, **Vero**, the reviewer agent, reads the code and
   posts one review as the bot account. Each finding is either **minor** (style, a typo, a small
   obvious bug) or **needs a person** (design, security, a change of behaviour, anything uncertain).
+  A change to who is allowed to do something (a permission, owner, role, membership or login
+  check added, removed or loosened, or a route, tool or action opened to more or fewer callers)
+  always needs a person ([permission findings](#permission-findings-always-come-to-you)).
 - **Auto fix.** The minor findings are fixed in a small pull request of their own, into the
   pull request's own branch, by **Ayan**, the builder agent. You merge it with one click, or
   close it. Under "Review and fix issues" the fix can go straight onto the branch and the loop
@@ -310,10 +313,11 @@ end, usually after one or two:
   accessibility and the light and dark themes. Later rounds do not look for more.
 - **A re-review** (any later commit of the same pull request, such as a landed fix) gets the earlier
   findings still open and checks each one: still there, or resolved. It adds a new finding only if
-  it blocks the merge: a bug (including one the fix introduced, a broken build, data loss) or a
-  security problem. Polvo enforces this too: a new finding that matches no earlier one (by path and
-  title, or path and line) and is not a `security` finding or a `bug` above minor is held back, not
-  posted, and the review run's message says how many were.
+  it blocks the merge: a bug (including one the fix introduced, a broken build, data loss), a
+  security problem or a change to who is allowed to do something. Polvo enforces this too: a new
+  finding that matches no earlier one (by path and title, or path and line) and is not a
+  `security` or `permissions` finding or a `bug` above minor is held back, not posted, and the
+  review run's message says how many were.
 - A re-review with every earlier finding resolved and nothing new that blocks is a clean review,
   so no fix runs and the ready-to-merge comment follows, once the checks on that commit are green.
 
@@ -601,6 +605,34 @@ product in a thread on the pull request. Answer there and resolve the thread, or
 you like, and send. The answer is kept at once and the fix runs; Polvo then replies in the thread
 ("Answer from the owner: …", with secrets masked) and resolves it. If GitHub cannot be reached, your
 answer still stands. A second answer to the same question is refused.
+
+### Permission findings always come to you
+
+Who is allowed to do something is your call, never the reviewer's or the fixer's. A finding about
+a permission, owner, role, membership or login check added, removed or loosened, or a route, tool
+or action opened to more or fewer callers, has the category `permissions` and always comes
+to you, under both programs, even when the pull request's description states the
+change: the reviewer cannot tell a stated change from a sentence planted in a description. A check
+that exists but can be bypassed is a security bug instead, and is fixed like one.
+
+Polvo holds this whatever label the reviewer wrote. A `permissions` finding labelled minor (or,
+under "Review and fix issues", major) is marked as needing a person before anything is posted or
+fixed, and the review is escalated to you.
+
+Under "Review and fix issues", on a pull request that is not from a fork, it also becomes a
+question in a thread: "Is this change to who is allowed to do this intended?", with "Yes, keep it
+as the pull request has it" (recommended) and "No, apply the reviewer's fix". When the reviewer
+gave no fix, the second option is "No, put it back as the base branch has it" instead. The
+reviewer's fix is kept for the fix run, but the fixer still never removes or loosens a permission,
+owner, role or login check: a fix that would do that is left and reported, not applied.
+
+Under "Review and fix PRs", and on a pull request from a fork, there is no question thread: the
+finding is marked as needing a person and the review is escalated to you.
+
+The review run's message says how many were sent to
+you ("1 permission finding was sent to you instead of being fixed."), and the server log has one
+`warn` line for each, `github: sent a permission finding to the owner`, with the path, the title
+and the label it came with.
 
 ## Recent activity
 
