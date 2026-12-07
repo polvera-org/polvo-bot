@@ -1276,7 +1276,11 @@ The commit goes through `commit-tree -F -`. The remote name is `polvo/<slug>`, p
 name is reused. `commit` with an explicit message, and a PR with an explicit title and body, make
 no ask. The PR review checkout (`workdir.ts`) diffs against the pull request's own base
 (`baseRef`); a name the check refuses falls back to the folder's base and `meta.json` gets
-`baseNote`.
+`baseNote`. The diff holds only the pull request's own commits: branches merged into its branch
+that the base lacks are merged onto the merge base in the mirror (`pinned-scope.ts` in
+`@polvo/workspaces`, no ref made) and the diff starts there; `meta.json` lists them as `mergedIn`,
+and says `scope: "all"` with a `scopeNote` when they conflict or number more than 8. A branch
+stacked by plain commits (no merge commit) still shows the other branch's commits.
 
 ### Tests
 

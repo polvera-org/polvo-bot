@@ -400,7 +400,10 @@ host's untrusted path instead of building your own. The GitHub review (`startRev
    - the host fetches the ref, checks the commit is exactly `sha`, and makes a fresh checkout
      with no remote and no git credentials;
    - agent configuration files are removed from it, and the change is written as data to
-     `.polvo/pr/diff.patch` and `.polvo/pr/meta.json`;
+     `.polvo/pr/diff.patch` and `.polvo/pr/meta.json`. The diff holds the change's own commits
+     against its base: branches merged into it from elsewhere are left out and listed in
+     `meta.json` as `mergedIn`, with `scope: "all"` and a `scopeNote` when they could not be
+     (a conflict, or more than 8 of them). A branch stacked by plain commits is not told apart;
    - the run gets read tools only (edit tools too for `mode: "edit"`), no shell, no app tools, no
      skills, no memory and no resume. The engine refuses the run if the harness lacks
      `capabilities.untrusted`.
