@@ -87,7 +87,7 @@ env:
 jobs:
   version:
     name: version
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     permissions:
       contents: read
@@ -99,7 +99,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       build: ${{ steps.v.outputs.build }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: useblacksmith/checkout@v1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -166,11 +166,11 @@ jobs:
           - arch: amd64
             platform: linux/amd64
             uname: x86_64
-            runner: ubuntu-24.04
+            runner: blacksmith-4vcpu-ubuntu-2404
           - arch: arm64
             platform: linux/arm64
             uname: aarch64
-            runner: ubuntu-24.04-arm
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     # It pushes (by digest), so it waits for the environment's rules like publish and release. With
@@ -190,7 +190,7 @@ jobs:
       AGENT_POOL: 61001-61008
       UNTRUSTED_POOL: 62001-62004
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: useblacksmith/checkout@v1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -206,7 +206,8 @@ jobs:
             exit 1
           fi
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Setup Blacksmith Builder
+        uses: useblacksmith/setup-docker-builder@v1
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -218,7 +219,7 @@ jobs:
       # No layer cache from earlier runs: a release builds from scratch.
       - name: Build and push by digest
         id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: useblacksmith/build-push-action@v2 # v7.4.0
         with:
           context: .
           file: deploy/workspace/Dockerfile
@@ -410,7 +411,7 @@ jobs:
   template:
     name: template
     needs: version
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 45
     # It pushes (by digest), so it waits for the environment's rules like build.
     environment: release
@@ -426,7 +427,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       CANDIDATE: polvo-template-smoke:candidate
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: useblacksmith/checkout@v1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -438,7 +439,8 @@ jobs:
             exit 1
           fi
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Setup Blacksmith Builder
+        uses: useblacksmith/setup-docker-builder@v1
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -449,7 +451,7 @@ jobs:
       # Pushed by digest only; publish tags it once build passed too. No layer cache.
       - name: Build and push by digest
         id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: useblacksmith/build-push-action@v2 # v7.4.0
         with:
           context: .
           file: deploy/workspace/Dockerfile
@@ -529,7 +531,7 @@ jobs:
   publish:
     name: publish
     needs: [version, build, template]
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     # Required reviewers and the v* tag rule live on this environment (repository settings).
     environment: release
@@ -550,7 +552,8 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/digests
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Setup Blacksmith Builder
+        uses: useblacksmith/setup-docker-builder@v1
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -636,7 +639,7 @@ jobs:
   release:
     name: release
     needs: [version, template, publish]
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     environment: release
     permissions:
@@ -652,7 +655,7 @@ jobs:
       # The template's tested digest; publish tagged it and read the tag back.
       SANDBOX_DIGEST: ${{ needs.template.outputs.digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: useblacksmith/checkout@v1 # v7.0.1
         with:
           persist-credentials: false
 
