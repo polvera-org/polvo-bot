@@ -487,8 +487,15 @@ const sockDirs = [];
 after(() => {
   for (const d of sockDirs) rmSync(d, { recursive: true, force: true });
 });
+// The caller's PATH without any dir that holds an agent-browser (a real install in ~/.local/bin,
+// the baked shim in an agent's box) and without relative entries, so the browser tests see only
+// the commands they set up themselves.
+const CALLER_PATH = (process.env.PATH ?? "")
+  .split(":")
+  .filter((d) => path.isAbsolute(d) && !existsSync(path.join(d, "agent-browser")))
+  .join(":");
 const browserEnv = (extra = {}) => ({
-  PATH: process.env.PATH,
+  PATH: CALLER_PATH,
   HOME: TMP,
   POLVO_RUN_SLOT: SLOT,
   ...extra,
@@ -750,7 +757,7 @@ fi
   const bin = path.join(home, ".local/bin");
   const prefix = path.join(home, ".local/share/polvo-browser");
   const env = {
-    PATH: `${bin}:${stubs}:${process.env.PATH}`,
+    PATH: `${bin}:${stubs}:${CALLER_PATH}`,
     HOME: home,
     POLVO_RUN_SLOT: SLOT,
     FAKE_MISSING: missingLibs ? "1" : "0",
@@ -764,6 +771,17 @@ fi
 }
 
 const install = (b, args, env = b.env) => run("bash", [INSTALL, ...args], { env, cwd: b.home });
+
+test("test box: no agent-browser on its PATH until the test puts one there", async () => {
+  // Even when the caller has one (a real install, an agent's baked shim): the installer tests
+  // must see only their own.
+  const b = box();
+  const r = await run("bash", ["-c", "type -P agent-browser"], { env: b.env, cwd: b.home });
+  assert.equal(r.code, 1, r.stdout);
+  assert.equal(r.stdout, "");
+  const shim = await run("bash", ["-c", "type -P agent-browser"], { env: browserEnv() });
+  assert.equal(shim.stdout, "");
+});
 
 test("browser.pin: every key once, the pinned versions, 64-hex hashes", { skip: SKIP }, () => {
   const p = readPin(REAL_PIN);
