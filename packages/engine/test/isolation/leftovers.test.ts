@@ -34,12 +34,20 @@ async function gone(pid: number, ms: number): Promise<boolean> {
 
 /**
  * As the run user: a program that leaves its session (`setsid`), then the agent that started it
- * killed with SIGKILL, as crabagent would be. Returns the program's pid.
+ * killed with SIGKILL, as crabagent would be. Returns the program's pid. The program says its pid
+ * from inside its new session, and only then does the agent die: `execCapture` SIGKILLs the
+ * command's group as soon as the command ends, which would take a child not yet out of it. The
+ * pid comes through `head`, never `$(...)` on the program itself, which would wait for it to exit
+ * (`setsid` does not fork here, so the program keeps that pid).
  */
 async function leaveBehind(): Promise<number> {
   const r = await shAs(
     LEFTOVER,
-    'setsid sh -c "exec sleep 300" </dev/null >/dev/null 2>&1 & echo "$!"; kill -9 "$$"',
+    [
+      "pid=$( { setsid sh -c 'echo \"$$\"; exec sleep 300 </dev/null >/dev/null 2>&1' & } | head -n 1 )",
+      'echo "$pid"',
+      'kill -9 "$$"',
+    ].join("\n"),
   );
   expect(r.ok).toBe(false);
   const pid = Number(r.stdout.trim());
