@@ -124,6 +124,19 @@ async function removeRunFolder(path: string, runAs: RunAs | null, ops: LocalOps)
   await rmdir(path);
 }
 
+/**
+ * `removeRunFolder` for a harness that makes its own per-run folders (pi): `path` is in the
+ * runDir, which no run user can write. Throws when the folder could not be removed whole.
+ */
+export function removePerRunFolder(o: {
+  path: string;
+  runAs?: RunAs | null;
+  /** Tests. */
+  ops?: Partial<LocalOps>;
+}): Promise<void> {
+  return removeRunFolder(o.path, o.runAs ?? null, { ...defaultOps, ...o.ops });
+}
+
 /** The per-run folders that are not inside another one: removing these removes them all. */
 const perRunRoots = (homes: AcpHomes) =>
   homes.perRun.filter((p) => !homes.perRun.some((q) => resolve(q) !== resolve(p) && within(q, p)));
