@@ -10,6 +10,7 @@ import { WorkspaceError } from "./errors.js";
 import { pendingMergeFile } from "./merge.js";
 import { AGENT_BRANCH_RE, newPath } from "./paths.js";
 import { FETCH_REF_RE, MAX_STRIPPED, strippedOf } from "./pinned.js";
+import { diffScopeOf, type DiffScope } from "./pinned-scope.js";
 import { git, uploadPackFor, util, type RunAs } from "./proc.js";
 import { withRemoteEnv, type GitAuth } from "./remote.js";
 import type { SnapshotOps } from "./snapshot.js";
@@ -46,7 +47,9 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
      *    symbolic links as plain files holding their targets (`core.symlinks=false`); 5. the clone's
      *    `origin` and any `credential.*` are removed; 6. agent configuration is stripped
      *    (`pinned.ts`) and, for `edit`, recorded so snapshots and commits never see it as deleted.
-     * The PR's diff against `baseBranch` is written to `.polvo/pr/diff.patch` with `meta.json`.
+     * The PR's diff against `baseBranch` is written to `.polvo/pr/diff.patch` with `meta.json`: its
+     * own commits only, other branches merged into it left out (`pinned-scope.ts`; `meta.json`
+     * lists them as `mergedIn`, and says `scope: "all"` with a `scopeNote` where they could not be).
      * `merge` (edit only, github-loop design §4.3): `baseBranch` as fetched must be at `merge.sha`
      * (else `stale`); that commit is merged into the checkout without a commit, conflicts left as
      * markers, and recorded as a pending merge (`finishMerge` makes the two-parent commit). A
@@ -251,11 +254,19 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
           });
           mergeBase = mb.code === 0 ? mb.stdout.trim() : null;
         }
+        // Only the PR's own commits: branches merged into it from elsewhere are left out (#257).
+        let scope: Omit<DiffScope, "from"> = { scope: "own", mergedIn: [] };
         let diff = "";
         if (mergeBase) {
+          const { from, ...rest } = await diffScopeOf(hostGit, log, mirror, {
+            baseBranch: o.baseBranch!,
+            mergeBase,
+            sha: o.sha,
+          });
+          scope = rest;
           const d = await hostGit(
             mirror,
-            ["diff", "--no-ext-diff", "--no-textconv", "--no-color", mergeBase, o.sha],
+            ["diff", "--no-ext-diff", "--no-textconv", "--no-color", from, o.sha],
             { timeoutMs: 300_000 },
           );
           diff = d.stdout;
@@ -268,6 +279,7 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
           baseBranch: o.baseBranch ?? null,
           ...(o.baseNote ? { baseNote: o.baseNote } : {}),
           mergeBase,
+          ...scope,
           mode: o.mode,
           hidden: roots,
         };
