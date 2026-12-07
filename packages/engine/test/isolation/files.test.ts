@@ -18,6 +18,7 @@ import {
   buildSpace,
   removeSource,
   removeSpace,
+  shAs,
 } from "./support.js";
 import type { FolderKind, SpaceFixture } from "./support.js";
 
@@ -113,6 +114,31 @@ describe.skipIf(!IN_CONTAINER)(
         const r = await as(B, "/usr/bin/touch", [target]);
         expect(r.ok, k).toBe(false);
       }
+    });
+
+    // #295: an agent whose tools run in its own process (`crabagent acp --host-sandbox`) refuses
+    // writes into a read-only folder in its file tools only; a command it runs writes as the run
+    // user. The mirror is read-only for that user here, at the OS level, whatever the agent does.
+    it("the space's own run user cannot change its mirror: no new file, no edit, no delete, no mode", async () => {
+      const mirror = a.dirs.mirror!;
+      const head = a.files.mirror!;
+      const before = await readFile(head, "utf8");
+      for (const script of [
+        'echo x > "$1/planted"',
+        'mkdir "$1/objects/planted"',
+        'echo "ref: refs/heads/evil" > "$2"',
+        'rm -f "$2"',
+        'chmod u+w "$2"',
+        'mv "$2" "$1/moved"',
+      ]) {
+        const r = await shAs(A, script, mirror, head);
+        expect(r.ok, script).toBe(false);
+        expect(r.stderr, script).toMatch(/Permission denied|Operation not permitted/);
+      }
+      expect(await readFile(head, "utf8")).toBe(before);
+      // And it still reads it: git in its checkout borrows the mirror's objects.
+      const read = await as(A, "/bin/cat", [head]);
+      expect(read.error, read.stderr).toBeNull();
     });
 
     it("the host reaches the space's shared folders through its group membership", async () => {

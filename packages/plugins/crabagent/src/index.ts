@@ -10,6 +10,7 @@ export {
   CRABAGENT_PLUGIN_ID,
   DOCKER_BACKEND_NOTE,
   LIBKRUN_BACKEND_NOTE,
+  POLVO_BACKEND_NOTE,
 } from "./plugin.js";
 export {
   capabilitiesOf,
@@ -29,6 +30,12 @@ export {
   crabagentStopMessage,
   ANTHROPIC_API_BASE,
   CRABAGENT_BACKENDS,
+  CRABAGENT_DEFAULT_BACKEND,
+  CRABAGENT_STATE_DIR,
+  crabagentRunRefusal,
+  crabagentSettleMs,
+  NO_RUN_USER,
+  PROBE_KEY,
   CRABAGENT_BIN,
   CRABAGENT_DEFAULT_TEMPLATE,
   CRABAGENT_FORBIDDEN_MODES,

@@ -1,5 +1,6 @@
-// The plugin as the kernel hosts it: the settings become the profile's options (the backend never
-// defaulted), the binary's path, billing before the first run, and what health says.
+// The plugin as the kernel hosts it: the settings become the profile's options (the backend
+// polvo's isolation unless chosen), the binary's path, billing before the first run, and what
+// health says.
 import { describe, expect, it } from "vitest";
 
 import { FAKE_ACP_PATH } from "@polvo/acp/testing";
@@ -10,13 +11,15 @@ import {
   CRABAGENT_PLUGIN_ID,
   DOCKER_BACKEND_NOTE,
   LIBKRUN_BACKEND_NOTE,
+  POLVO_BACKEND_NOTE,
   crabagentBins,
+  CRABAGENT_FACTS,
   crabagentPlugin,
   createCrabagentPlugin,
   hostSettings,
   profileOptions,
 } from "../src/plugin.js";
-import { NO_BACKEND } from "../src/profile.js";
+import { NO_BACKEND, NO_RUN_USER, UNROUTABLE_PROVIDER } from "../src/profile.js";
 import { API_KEY } from "./support.js";
 
 const hosted = (config: Record<string, unknown> = {}, secrets: Record<string, string> = {}, env: Record<string, string> = {}) =>
@@ -28,11 +31,11 @@ const hosted = (config: Record<string, unknown> = {}, secrets: Record<string, st
   });
 
 describe("settings", () => {
-  it("defaults: OpenRouter, the ts-dev template, and no backend", () => {
+  it("defaults: OpenRouter, the ts-dev template, and polvo's isolation", () => {
     expect(profileOptions({})).toEqual({
       provider: "openrouter",
       baseUrl: null,
-      backend: null,
+      backend: "polvo",
       template: "ts-dev",
       models: [
         { id: "openai/gpt-5.4-nano", name: "GPT-5.4 nano (OpenRouter)", tier: "fast" },
@@ -51,10 +54,13 @@ describe("settings", () => {
     for (const contextWindow of ["400k", "12", "-1", 1.5, ""]) expect(profileOptions({ contextWindow }).contextWindow).toBeNull();
   });
 
-  it("the backend is one of the two or nothing: never a fallback", () => {
+  it("the backend is polvo's isolation when unset, one of the three when chosen, and nothing else", () => {
     expect(profileOptions({ backend: "docker" }).backend).toBe("docker");
     expect(profileOptions({ backend: "libkrun" }).backend).toBe("libkrun");
-    for (const backend of ["firecracker", "", "Docker", 1, null]) expect(profileOptions({ backend }).backend).toBeNull();
+    expect(profileOptions({ backend: "polvo" }).backend).toBe("polvo");
+    for (const backend of [undefined, null, "", "  "]) expect(profileOptions({ backend }).backend).toBe("polvo");
+    // A value the owner did not get from the form is never read as another backend.
+    for (const backend of ["firecracker", "Docker", 1]) expect(profileOptions({ backend }).backend).toBeNull();
   });
 
   it("the models are the owner's list, in order, each once", () => {
@@ -98,16 +104,30 @@ describe("the manifest", () => {
     expect(manifest.defaultEnabled).toBe(false);
     expect(manifest.uses?.hosts).toEqual(["api.anthropic.com", "opencode.ai", "openrouter.ai", "api.openai.com"]);
     expect(manifest.uses?.secrets).toEqual([CRABAGENT_API_KEY_SLOT]);
-    // The backend's field offers no default: the form shows "Not set" until the owner chooses.
-    const backend = manifest.settings!.fields.find((f) => f.key === "backend")!;
-    expect(backend).not.toHaveProperty("default");
+  });
+
+  it("the backend sits under Advanced, polvo's isolation by default; libkrun and docker are for a computer one person owns", () => {
+    const backend = crabagentPlugin.manifest.settings!.fields.find((f) => f.key === "backend")!;
+    expect(backend).toMatchObject({ kind: "select", default: "polvo", advanced: true });
+    const options = (backend as { options: { value: string; label: string }[] }).options;
+    expect(options.map((o) => o.value)).toEqual(["polvo", "libkrun", "docker"]);
+    expect(options[0]!.label).toBe("Polvo's isolation (recommended)");
+    for (const o of options.slice(1)) expect(o.label).toMatch(/POLVO_ISOLATION=none/);
+  });
+
+  it("says crabagent's boundary is polvo's isolation, strongest under the Sandcrab one", () => {
+    const { manifest } = crabagentPlugin;
+    const text = [manifest.summary, manifest.description, ...CRABAGENT_FACTS.abilities, ...CRABAGENT_FACTS.needs].join(" ");
+    expect(text).toMatch(/polvo's own isolation/);
+    expect(text).toMatch(/strongest with Sandcrab isolation/);
+    expect(text).not.toMatch(/A Sandcrab backend chosen below/);
   });
 
   it("says where the key is: the model proxy for the presets, the process only off it", () => {
     const { manifest } = crabagentPlugin;
     const help = (key: string) => manifest.settings!.fields.find((f) => f.key === key)!.help!;
     expect(manifest.description).not.toMatch(/run user and holds the model key/);
-    expect(manifest.description).toMatch(/holds the model key only for an OpenAI-compatible server or a provider on a base URL of its own/);
+    expect(manifest.description).toMatch(/holds the model key there only for an OpenAI-compatible server or a provider on a base URL of its own/);
     expect(manifest.description).toMatch(/per-run token from polvo's model proxy/);
     expect(help("provider")).toMatch(/OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy/);
     expect(help("baseUrl")).toMatch(/takes it off polvo's model proxy, and the key then sits in crabagent's process/);
@@ -172,17 +192,62 @@ describe("the registered harness", () => {
 });
 
 describe("health", () => {
-  it("without a backend it says to choose one, and starts nothing", async () => {
+  // The scripted agent has no script in a health check's env, so it leaves at once: what is
+  // checked is that health runs the probe and adds the backend's note (test/host-sandbox.test.ts
+  // probes the same profile with a script).
+  it("probes with the default settings: polvo's isolation, no backend to choose", async () => {
     const host = await hosted({ binaryPath: FAKE_ACP_PATH }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
     try {
-      expect(await host.kernel.health(host.space.id, CRABAGENT_PLUGIN_ID)).toEqual({ status: "unavailable", message: NO_BACKEND });
+      const health = await host.kernel.health(host.space.id, CRABAGENT_PLUGIN_ID);
+      expect(health.message).not.toContain(NO_BACKEND);
+      expect(health.message.endsWith(` ${POLVO_BACKEND_NOTE}`)).toBe(true);
+      expect(health.message).not.toContain(API_KEY);
     } finally {
       await host.dispose();
     }
   });
 
-  // The scripted agent has no script in a health check's env, so it leaves at once: what is
-  // checked is that health answers and adds what the backend asks of the host.
+  it("with no run user (POLVO_ISOLATION=none), polvo's isolation is unavailable and says what to choose", async () => {
+    const host = await hosted({ binaryPath: FAKE_ACP_PATH }, { [CRABAGENT_API_KEY_SLOT]: API_KEY }, { POLVO_ISOLATION: "none" });
+    try {
+      expect(await host.kernel.health(host.space.id, CRABAGENT_PLUGIN_ID)).toEqual({ status: "unavailable", message: NO_RUN_USER });
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("with polvo's isolation, a provider the model proxy cannot reach is unavailable before the probe", async () => {
+    const open = await hosted(
+      { binaryPath: FAKE_ACP_PATH, provider: "openai-compatible", baseUrl: "https://llm.example/v1" },
+      { [CRABAGENT_API_KEY_SLOT]: API_KEY },
+    );
+    const preset = await hosted(
+      { binaryPath: FAKE_ACP_PATH, provider: "openrouter", baseUrl: "https://other.example/api/v1" },
+      { [CRABAGENT_API_KEY_SLOT]: API_KEY },
+    );
+    try {
+      expect(await open.kernel.health(open.space.id, CRABAGENT_PLUGIN_ID)).toEqual({ status: "unavailable", message: UNROUTABLE_PROVIDER });
+      expect(await preset.kernel.health(preset.space.id, CRABAGENT_PLUGIN_ID)).toEqual({ status: "unavailable", message: UNROUTABLE_PROVIDER });
+    } finally {
+      await preset.dispose();
+      await open.dispose();
+    }
+  });
+
+  it("in crabagent's own sandbox, an unroutable provider still goes to the probe", async () => {
+    const host = await hosted(
+      { binaryPath: FAKE_ACP_PATH, backend: "docker", provider: "openai-compatible", baseUrl: "https://llm.example/v1" },
+      { [CRABAGENT_API_KEY_SLOT]: API_KEY },
+    );
+    try {
+      const health = await host.kernel.health(host.space.id, CRABAGENT_PLUGIN_ID);
+      expect(health.message).not.toContain(UNROUTABLE_PROVIDER);
+      expect(health.message.endsWith(` ${DOCKER_BACKEND_NOTE}`)).toBe(true);
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it("says what the Docker backend asks of the host", async () => {
     const host = await hosted({ binaryPath: FAKE_ACP_PATH, backend: "docker" });
     try {

@@ -35,14 +35,18 @@ import {
 import {
   CRABAGENT_BACKENDS,
   CRABAGENT_BIN,
+  CRABAGENT_DEFAULT_BACKEND,
   CRABAGENT_DEFAULT_TEMPLATE,
   CRABAGENT_HARNESS_ID,
   CRABAGENT_PROVIDER_HOSTS,
-  CRABAGENT_SETTLE_MS,
   NO_BACKEND,
+  NO_RUN_USER,
+  UNROUTABLE_PROVIDER,
   crabagentProfile,
+  crabagentSettleMs,
   crabagentRouteOf,
   hostOf,
+  isOwnSandbox,
   type CrabagentBackend,
   type CrabagentProfileOptions,
 } from "./profile.js";
@@ -55,18 +59,20 @@ export const CRABAGENT_API_KEY_SLOT = "apiKey";
 export const DOCKER_BACKEND_NOTE =
   "Docker backend: the run user needs the Docker socket, which is as good as root on this computer. Use it only on a computer one person owns.";
 export const LIBKRUN_BACKEND_NOTE = "libkrun backend: each sandbox is a microVM of the run user's own, with no daemon.";
+export const POLVO_BACKEND_NOTE =
+  "polvo's isolation: crabagent's tools run in its own process, as the space's run user or in the run's Sandcrab sandbox, like any other agent's.";
 
 /** What the plugins page says about crabagent, also while it is off. */
 export const CRABAGENT_FACTS: PluginFacts = {
   abilities: [
     "Think, write and answer using a model of the provider you choose: OpenRouter, OpenAI, any OpenAI-compatible server, or Anthropic.",
-    "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). Every file and command tool runs in a Sandcrab sandbox crabagent makes for the conversation, with only those folders in it.",
+    "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). By default every file and command tool runs inside polvo's own isolation, like any other agent's: as the space's run user, or in the run's Sandcrab sandbox, strongest with Sandcrab isolation.",
     "Use the tools you give them.",
     "Read AGENTS.md and CLAUDE.md from the folders.",
   ],
   needs: [
     "The `crabagent` binary on this computer (its path below, or POLVO_CRABAGENT_BIN).",
-    "A Sandcrab backend chosen below, docker or libkrun, that the run user can use, and the Sandcrab template built on this computer.",
+    "A server install, where polvo runs agents as a run user or in a Sandcrab sandbox. Without one (POLVO_ISOLATION=none), libkrun or docker under Advanced, that the run user can use, and the Sandcrab template built on this computer.",
     "The API key of the chosen provider pasted below.",
   ],
   contributes: () => ({
@@ -97,6 +103,8 @@ export function hostSettings(env: Readonly<Record<string, string | undefined>>):
 }
 
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+/** Nothing saved: no value, or an empty one. */
+const unset = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" && !v.trim());
 const oneOf = <T extends string>(v: unknown, all: readonly T[]): T | null =>
   typeof v === "string" && (all as readonly string[]).includes(v) ? (v as T) : null;
 /** A path setting: absolute, or not used at all. */
@@ -113,8 +121,8 @@ const tokens = (v: unknown): number | null => {
 const TEMPLATE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 /**
- * The profile's options from the plugin's saved settings. The backend has no default: unset, or
- * not one of the two, it is null and every run is refused with what to choose.
+ * The profile's options from the plugin's saved settings. The backend is polvo's isolation when
+ * unset; a value that is not one of the three is null, and every run is refused with what to choose.
  */
 export function profileOptions(config: Readonly<Record<string, unknown>>): CrabagentProfileOptions {
   const provider: CrabagentProvider = oneOf(config.provider, CRABAGENT_PROVIDERS) ?? CRABAGENT_DEFAULT_PROVIDER;
@@ -124,7 +132,7 @@ export function profileOptions(config: Readonly<Record<string, unknown>>): Craba
     provider,
     // Only a URL with a host; never for Anthropic (the model proxy sets its own).
     baseUrl: provider !== "anthropic" && hostOf(baseUrl) ? baseUrl : null,
-    backend: oneOf<CrabagentBackend>(config.backend, CRABAGENT_BACKENDS),
+    backend: unset(config.backend) ? CRABAGENT_DEFAULT_BACKEND : oneOf<CrabagentBackend>(config.backend, CRABAGENT_BACKENDS),
     template: template && TEMPLATE.test(template) ? template : CRABAGENT_DEFAULT_TEMPLATE,
     models: modelsFromSetting(config.models, provider),
     sandcrabHome: absolute(config.sandcrabHome),
@@ -165,7 +173,7 @@ async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>):
 
 /** What `approvals` means for crabagent. */
 const APPROVALS_HELP =
-  "crabagent asks before every file change, every command and every tool of yours. Ask: you approve each one. Auto: every agent on crabagent works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass; polvo notes each approval on the run. Its file and command tools run in the conversation's own sandbox either way. A run that does not pass and a read-only run still ask or are refused.";
+  "crabagent asks before every file change, every command and every tool of yours. Ask: you approve each one. Auto: every agent on crabagent works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass; polvo notes each approval on the run. Its file and command tools stay inside polvo's isolation, or crabagent's own sandbox, either way. A run that does not pass and a read-only run still ask or are refused.";
 
 /** The settings most installs leave alone. */
 const ADVANCED_FIELDS = [
@@ -222,6 +230,7 @@ export function createCrabagentPlugin(): Plugin {
 
   const harnessFor = (ctx: SpaceContext): AcpHarness => {
     const options = profileOptions(ctx.config);
+    const settleMs = crabagentSettleMs(options.backend);
     return createAcpHarness(crabagentProfile(options), {
       bins: crabagentBins(ctx.config, host),
       auth: authLender(ctx),
@@ -233,8 +242,9 @@ export function createCrabagentPlugin(): Plugin {
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,
       log: ctx.log,
-      // Time for crabagent to destroy its sandbox after the result, before the group is killed.
-      settleMs: CRABAGENT_SETTLE_MS,
+      // Time for crabagent to destroy its own sandbox after the result, before the group is
+      // killed. polvo's isolation: nothing of crabagent's to take down, the ACP default.
+      ...(settleMs !== undefined ? { settleMs } : {}),
     });
   };
 
@@ -253,9 +263,9 @@ export function createCrabagentPlugin(): Plugin {
         secrets: [CRABAGENT_API_KEY_SLOT],
         hosts: [...new Set(Object.values(CRABAGENT_PROVIDER_HOSTS).flat())],
       },
-      summary: "Runs agents on crabagent, Sandcrab's own coding agent, with its tools in a Sandcrab sandbox.",
+      summary: "Runs agents on crabagent, Sandcrab's own coding agent, inside polvo's own isolation.",
       description:
-        "Agents chat, read files, and change files or run commands through the `crabagent` binary on this machine. crabagent's own process runs on this computer as the space's run user. It holds the model key only for an OpenAI-compatible server or a provider on a base URL of its own; otherwise it gets a per-run token from polvo's model proxy in place of the key. Every file and command tool runs in a Sandcrab sandbox it creates for the conversation, with the agent's folders mounted and nothing else. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
+        "Agents chat, read files, and change files or run commands through the `crabagent` binary on this machine. By default it runs inside polvo's own isolation, like any other agent: as the space's run user, or in the run's Sandcrab sandbox, which is strongest. Its file and command tools run in its own process there, so it gets a per-run token from polvo's model proxy in place of the key, and a provider the proxy cannot reach is refused. On a computer one person owns (POLVO_ISOLATION=none), crabagent can instead make a Sandcrab sandbox of its own per conversation (libkrun or docker, under Advanced), with the agent's folders mounted and nothing else; it holds the model key there only for an OpenAI-compatible server or a provider on a base URL of its own. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
       provides: ["harness", "ui"],
       // Off until the owner switches it on: not checked against the real binary yet (README).
       defaultEnabled: false,
@@ -298,11 +308,14 @@ export function createCrabagentPlugin(): Plugin {
             key: "backend",
             kind: "select",
             label: "Sandcrab backend",
-            help: "Where crabagent makes its sandboxes. There is no default, and no run starts until one is chosen. libkrun: a microVM per conversation, started by the run user itself, no daemon. Docker: a container per conversation; the run user must reach the Docker socket, which is as good as root on this computer, so only where one person owns it.",
+            help: "Where crabagent's file and command tools run. Polvo's isolation: in crabagent's own process, inside the run's isolation like any other agent's (the space's run user, or the run's Sandcrab sandbox); only providers polvo's model proxy reaches. libkrun or Docker: a Sandcrab sandbox crabagent makes per conversation, only for a computer one person owns, where polvo runs agents as its own user (POLVO_ISOLATION=none). libkrun is a microVM the run user starts, no daemon; Docker needs the Docker socket, which is as good as root on this computer.",
             options: [
-              { value: "libkrun", label: "libkrun (microVM)" },
-              { value: "docker", label: "Docker" },
+              { value: "polvo", label: "Polvo's isolation (recommended)" },
+              { value: "libkrun", label: "libkrun microVM (POLVO_ISOLATION=none only)" },
+              { value: "docker", label: "Docker (POLVO_ISOLATION=none only)" },
             ],
+            default: CRABAGENT_DEFAULT_BACKEND,
+            advanced: true,
           },
           ...ADVANCED_FIELDS,
           approvalsSettingsField(APPROVALS_HELP),
@@ -328,12 +341,16 @@ export function createCrabagentPlugin(): Plugin {
     },
     async health(ctx) {
       const options = profileOptions(ctx.config);
-      // Before the probe: without a backend the launch is refused, and this says what to do.
+      // Before the probe: a run would be refused, and this says what to do.
       if (!options.backend) return { status: "unavailable", message: NO_BACKEND };
+      if (options.backend === "polvo" && host.development) return { status: "unavailable", message: NO_RUN_USER };
+      if (!isOwnSandbox(options.backend) && !crabagentRouteOf(options)) {
+        return { status: "unavailable", message: UNROUTABLE_PROVIDER };
+      }
       const harness = live.get(ctx.space.id) ?? harnessFor(ctx);
       await harness.readSignIn();
       const health = await withProbeEnv((env) => harness.probe({ env }));
-      const note = options.backend === "docker" ? DOCKER_BACKEND_NOTE : LIBKRUN_BACKEND_NOTE;
+      const note = { polvo: POLVO_BACKEND_NOTE, docker: DOCKER_BACKEND_NOTE, libkrun: LIBKRUN_BACKEND_NOTE }[options.backend];
       return {
         status: health.status,
         message: `${health.message} ${note}`,

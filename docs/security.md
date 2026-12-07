@@ -583,6 +583,29 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
 [reviews/cursor-continuity-c.md](reviews/cursor-continuity-c.md),
 [reviews/cursor-continuity-final.md](reviews/cursor-continuity-final.md).
 
+## crabagent: tools in its own process
+
+crabagent's default backend runs `crabagent acp --host-sandbox` inside Polvo's own isolation (see
+[the crabagent README](../packages/plugins/crabagent/README.md)). Its file and command tools run
+in its own process, through the run launcher like any other agent CLI, so **its boundary is
+Polvo's isolation**: strongest with `POLVO_ISOLATION=sandcrab` (the process and its tools in the
+run's Sandcrab sandbox), and under `POLVO_ISOLATION=users` the same as every other agent CLI's
+(the space's run user, file permissions, the run firewall, the egress and model proxies). With no
+run user (`POLVO_ISOLATION=none`) the run is refused.
+
+- **Read-only folders are read-only for the OS.** crabagent refuses a write into a read-only
+  folder (the git mirrors) in its file tools only; its `bash` writes as the run user. The mirrors
+  are host-owned and group read-only under `users`, and mounted read-only under `sandcrab`.
+- **What a run leaves.** A program that calls `setsid`, or one whose crabagent was killed with
+  SIGKILL, outlives the run. Under `users` the run user's sweep ends it when the space's last run
+  ends; under `sandcrab` the run's sandbox is destroyed before the run ends.
+- **No key in the process.** Only a provider the model proxy reaches runs, and only with the
+  proxy's grant: the environment holds the per-run token, never the key, even for the health
+  check. The state root is a new empty folder per run, so no key saved by crabagent's `/login`
+  is in it. A command can still read what the environment holds (the run's token, the egress
+  proxy's per-run credentials); they reach this run's grants only, as for every agent CLI.
+- **No flag the mode would ignore.** No `--template`, `--network`, `--env` or backend is passed.
+
 ## Agent memory
 
 An agent's `MEMORY.md` and the space's shared `INDEX.md` reach every fresh conversation of the

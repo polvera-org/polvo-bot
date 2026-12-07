@@ -37,6 +37,12 @@
   OpenAI-compatible server, or a provider on another base URL, cannot go through the proxy and
   is refused where crabagent's tools run in its own process. The model proxy now forwards only
   over https to public addresses.
+- **crabagent runs inside polvo's own isolation by default.** Its new default backend starts
+  `crabagent acp --host-sandbox` like any other agent CLI, as the space's run user or in the run's
+  Sandcrab sandbox, with no `/dev/kvm` or Docker socket. Its commands cannot write the read-only
+  git mirrors, what they leave running is stopped with the space's run user or the sandbox, it
+  starts with a new empty state root and only a per-run token, and an install with no run user
+  refuses it. `libkrun` and `docker` move under Advanced.
 
 ### Review loop
 

@@ -545,15 +545,20 @@ from a harness's page go into `/opt/polvo-harness`.
 
 ### crabagent
 
-crabagent is Sandcrab's own coding agent. It is off until you switch it on, and a server install
-cannot run it yet:
+crabagent is Sandcrab's own coding agent. It is off until you switch it on, and Polvo cannot
+install it yet:
 
 - There is no install recipe. The binary must be inside Polvo's container, named by
   `POLVO_CRABAGENT_BIN` in `polvo.env` or by the plugin's **crabagent binary** setting.
-- crabagent makes a sandbox of its own for each conversation, with the backend chosen in its
-  settings (no default: no run starts until one is chosen). `libkrun` needs `/dev/kvm` and
-  `docker` needs the Docker socket inside Polvo's container, and the install's compose files give
-  it neither.
+- By default it runs inside Polvo's own isolation, like any other agent CLI: as the space's run
+  user (`POLVO_ISOLATION=users`) or in the run's Sandcrab sandbox (`POLVO_ISOLATION=sandcrab`, the
+  strongest). Its file and command tools run in its own process, so that isolation is its whole
+  boundary (see [security](security.md#crabagent-tools-in-its-own-process)). With
+  `POLVO_ISOLATION=none` there is no run user and it refuses to run; choose `libkrun` or `docker`
+  under **Advanced** there, which make a sandbox of crabagent's own and need `/dev/kvm` or the
+  Docker socket.
+- Only providers Polvo's model proxy reaches (OpenRouter, OpenAI, OpenCode, Anthropic) run with
+  Polvo's isolation: crabagent never holds the key, only a per-run token.
 - Its key is the **API key** of the **Model provider** chosen in its settings (OpenRouter by
   default), billed per use: runs count against your budgets like any other API key.
 

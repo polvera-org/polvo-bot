@@ -8,7 +8,7 @@
 //   are merged, so the OAuth beta joins the CLI's own).
 // - Streams both ways, caps request bodies, and logs no body, header value or token.
 // - Forwards only to an https upstream whose name resolves (once) to public addresses only, and
-//   connects to the address it checked: a grant can never point the key at a private network.
+//   connects only to the addresses it checked: a grant can never point the key at a private network.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { createServer, request as httpRequest } from "node:http";
@@ -87,6 +87,27 @@ function reply(res: ServerResponse, status: number, type: string, message: strin
   res.end(JSON.stringify({ type: "error", error: { type, message } }));
 }
 
+/** An upstream address the proxy checked and may connect to. */
+export interface PinnedAddress {
+  address: string;
+  family: number;
+}
+
+/**
+ * The `lookup` a forwarded request gets: it answers only from `pinned` (every address checked),
+ * never a second answer of the resolver. With `all`, every pinned address, so the client still
+ * falls back across addresses and IP families (`autoSelectFamily`); otherwise the first of the
+ * requested family, if any, else the first.
+ */
+export function pinnedLookup(pinned: readonly PinnedAddress[]): LookupFunction {
+  return (_name, opts, cb) => {
+    if (opts.all) return cb(null, pinned.map((a) => ({ ...a })));
+    const want = opts.family === "IPv4" ? 4 : opts.family === "IPv6" ? 6 : opts.family;
+    const one = (want ? pinned.find((a) => a.family === want) : undefined) ?? pinned[0]!;
+    cb(null, one.address, one.family);
+  };
+}
+
 /** Strips the brackets of an IPv6 literal in a URL's hostname. */
 const bare = (hostname: string) => hostname.replace(/^\[(.*)\]$/, "$1");
 
@@ -96,14 +117,15 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
   const addressAllowed = o.addressAllowed ?? ((ip: string) => checkAddress(ip).ok);
 
   /**
-   * The address to connect to for `target`, checked; or why not. Insecure (tests): none, and the
+   * The addresses to connect to for `target`, every one checked; or why not. All of them, so the
+   * client still falls back across addresses and IP families. Insecure (tests): none, and the
    * request resolves as usual.
    */
-  async function upstreamAddress(target: URL): Promise<{ address: string; family: number } | { refused: string; message: string } | null> {
+  async function upstreamAddress(target: URL): Promise<PinnedAddress[] | { refused: string; message: string } | null> {
     if (o.insecureUpstreams) return null;
     if (target.protocol !== "https:") return { refused: "not_https", message: "the model API's address is not allowed" };
     const name = bare(target.hostname);
-    let found: { address: string; family: number }[];
+    let found: PinnedAddress[];
     if (isIP(name)) found = [{ address: name, family: isIP(name) }];
     else {
       try {
@@ -115,7 +137,7 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
     }
     if (found.length === 0) return { refused: "dns", message: "the model API's address could not be resolved" };
     if (found.some((a) => !addressAllowed(a.address))) return { refused: "private_address", message: "the model API's address is not allowed" };
-    return found[0]!;
+    return found;
   }
   const maxBody = o.maxBodyBytes ?? MODEL_PROXY_MAX_BODY;
   const grants = new Map<string, Grant>();
@@ -182,18 +204,13 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
     res: ServerResponse,
     target: URL,
     headers: OutgoingHttpHeaders,
-    pinned: { address: string; family: number } | null,
+    pinned: PinnedAddress[] | null,
   ): void {
     // The client left while the name was being resolved: nothing to forward.
     if (res.destroyed) return;
-    // Connect to the address checked above, never a second answer of the resolver. TLS still
+    // Connect only to the addresses checked above, never a second answer of the resolver. TLS still
     // checks the certificate against the host name.
-    const lookupPinned: LookupFunction | undefined = pinned
-      ? (_name, opts, cb) => {
-          if (opts.all) cb(null, [pinned]);
-          else cb(null, pinned.address, pinned.family);
-        }
-      : undefined;
+    const lookupPinned: LookupFunction | undefined = pinned ? pinnedLookup(pinned) : undefined;
     const send = target.protocol === "https:" ? httpsRequest : httpRequest;
     const up = send(target, { method: req.method, headers, ...(lookupPinned ? { lookup: lookupPinned } : {}) }, (upRes) => {
       const out: OutgoingHttpHeaders = {};
