@@ -343,6 +343,7 @@ Every method takes the `SpaceRef`. Errors are `AutomationError` with a `code` (`
 | Editor catalog | `catalog(space)` | `EditorCatalog` |
 | Bundled | `bundled(space)`, `install`, `previewUpdate`, `updateFromSource` | see above |
 | Plugins page | `requiredBy(space, pluginId)` | automation ids |
+| Agent merge, and its undo | `agentSteps(space, agentId)`, `repointAgent(space, { from, to, only? })` | `[{ automationId, nodeIds }]`: the steps that ask the agent by id, or that moved. An unedited copy stays unedited, one switched on stays on; a step that asks the main agent by reference is left alone |
 
 `AutomationView` is `{ automation, issues, runnable, triggerSummary, nextRunAt, armed, armError,
 source }`. `triggerSummary` is one line ("Every day at 08:00"); `nextRunAt` is set for a schedule
