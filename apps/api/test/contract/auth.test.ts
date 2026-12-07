@@ -1,6 +1,8 @@
 // Contract: first run, sign-in and sign-out, as the web app's own client (`apps/web/src/api/auth.ts`)
 // calls them, against the composed server (real Postgres, fake harness). Every answer is parsed
 // with the shared schema the screens rely on.
+import { Writable } from "node:stream";
+
 import { meResult, setupResult, setupStatusSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -13,6 +15,7 @@ const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
 const OWNER = { name: "Ana", email: "ana@test.invalid", password: "correct horse battery" };
+const NEW_PASSWORD = "staple battery horse";
 
 describe.skipIf(!reachable)("contract: first run and sign-in", () => {
   let db: Awaited<ReturnType<typeof throwawayDb>>;
@@ -22,11 +25,19 @@ describe.skipIf(!reachable)("contract: first run and sign-in", () => {
   let state: WebState;
   let browser: Browser;
   let restore: () => void;
+  /** Every log line the server wrote, at its most talkative. */
+  const logLines: string[] = [];
 
   beforeAll(async () => {
     db = await throwawayDb();
     dataDir = tempDir();
-    stack = await startStack({ dbUrl: db.url, dataDir });
+    const logs = new Writable({
+      write(chunk: Buffer, _enc, done) {
+        logLines.push(chunk.toString("utf8"));
+        done();
+      },
+    });
+    stack = await startStack({ dbUrl: db.url, dataDir, logDestination: logs, logLevel: "trace" });
     ({ web, state, browser, restore } = await loadWebClient(stack.urls.api));
   });
   afterAll(async () => {
@@ -137,5 +148,114 @@ describe.skipIf(!reachable)("contract: first run and sign-in", () => {
     } finally {
       browser.origin = new URL("http://localhost:4410").origin;
     }
+  });
+
+  // ── Change password (Settings › Your account) ─────────────────────────────
+
+  /**
+   * A request from another device: its own cookie (or none), past the web client's
+   * cookie jar, which `loadWebClient` puts on every request to the server.
+   */
+  const call = (method: string, url: string, o: { cookie?: string; body?: unknown; origin?: string } = {}) =>
+    browser.rawFetch(`${browser.base}${url}`, {
+      method,
+      headers: {
+        origin: o.origin ?? browser.origin,
+        ...(o.cookie ? { cookie: o.cookie } : {}),
+        ...(o.body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
+    });
+  /**
+   * Signs in from a new device: its session cookie, or null when the password is refused. Every
+   * call counts against sign-in's 10 tries a minute from this address, with the tests above.
+   */
+  async function device(password: string): Promise<string | null> {
+    const res = await call("POST", "/api/auth/sign-in", { body: { email: OWNER.email, password } });
+    if (res.status !== 200) return null;
+    return res.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0]!)
+      .join("; ");
+  }
+  const signsIn = async (password: string): Promise<boolean> => (await device(password)) !== null;
+
+  it("changePassword: a wrong current password is refused in plain words, and nothing changes", async () => {
+    const err = await web.changePassword({ currentPassword: "not the password", newPassword: NEW_PASSWORD }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 403, code: "forbidden", details: { reason: "password" } });
+    expect(web.errorMessage(err, "x")).toBe("That password isn't right.");
+    expect(await web.getMe()).toMatchObject({ email: OWNER.email });
+    expect(await signsIn(OWNER.password)).toBe(true);
+    expect(await signsIn(NEW_PASSWORD)).toBe(false);
+  });
+
+  it("changePassword: a new password under 8 or over 128 characters is refused, and nothing changes", async () => {
+    const err = await web.changePassword({ currentPassword: OWNER.password, newPassword: "short12" }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 400, code: "validation_error" });
+    // Over BetterAuth's limit: the request's fault (400), never a server error to retry.
+    const long = await web.changePassword({ currentPassword: OWNER.password, newPassword: "y".repeat(129) }).catch((e: unknown) => e);
+    expect(long).toMatchObject({ status: 400, code: "validation_error" });
+    // One sign-in for both: each counts against sign-in's 10 tries a minute from this address.
+    expect(await signsIn(OWNER.password)).toBe(true);
+  });
+
+  it("changePassword: refused without a session, and from another site (CSRF)", async () => {
+    const body = { currentPassword: OWNER.password, newPassword: NEW_PASSWORD };
+    const anon = await call("POST", "/api/account/password", { body });
+    expect(anon.status).toBe(401);
+    expect(await anon.json()).toMatchObject({ error: { code: "unauthenticated" } });
+    const forged = await call("POST", "/api/account/password", {
+      body,
+      cookie: browser.cookieHeader,
+      origin: "https://evil.example",
+    });
+    expect(forged.status).toBe(403);
+    expect(await forged.json()).toMatchObject({ error: { code: "csrf_forbidden" } });
+  });
+
+  it("BetterAuth's own change-password route is closed: the limited route is the only way", async () => {
+    const res = await call("POST", "/api/auth/change-password", {
+      cookie: browser.cookieHeader,
+      body: { currentPassword: OWNER.password, newPassword: NEW_PASSWORD, revokeOtherSessions: false },
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("changePassword: the right current password changes it; other devices are signed out, this one stays", async () => {
+    const phone = (await device(OWNER.password))!;
+    expect((await call("GET", "/api/me", { cookie: phone })).status).toBe(200);
+    const before = browser.cookieHeader;
+
+    await web.changePassword({ currentPassword: OWNER.password, newPassword: NEW_PASSWORD });
+
+    // This device: still signed in, on the fresh cookie the answer set.
+    expect(browser.cookieHeader).not.toBe(before);
+    expect(await web.getMe()).toMatchObject({ email: OWNER.email });
+    expect((await web.listThreads()).length).toBeGreaterThan(0);
+    // The other device: signed out.
+    expect((await call("GET", "/api/me", { cookie: phone })).status).toBe(401);
+    // The old password no longer signs in; the new one does.
+    expect(await signsIn(OWNER.password)).toBe(false);
+    expect(await signsIn(NEW_PASSWORD)).toBe(true);
+  });
+
+  it("changePassword: repeated wrong tries from one address are answered rate_limited with retry-after", async () => {
+    const wrong = () =>
+      call("POST", "/api/account/password", {
+        cookie: browser.cookieHeader,
+        body: { currentPassword: "not the password", newPassword: "whatever long" },
+      });
+    let res = await wrong();
+    for (let i = 0; i < 12 && res.status !== 429; i++) res = await wrong();
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await res.json()).toMatchObject({ error: { code: "rate_limited" } });
+  });
+
+  it("no password, old or new, reaches a log line", () => {
+    const log = logLines.join("");
+    expect(log).toContain("password changed, other sessions signed out");
+    for (const secret of [OWNER.password, NEW_PASSWORD, "not the password", "short12", "whatever long"])
+      expect(log, secret).not.toContain(secret);
   });
 });

@@ -27,6 +27,7 @@ import {
   useSetupStatus,
   type SetupStatus,
 } from "../../api";
+import { PasswordField } from "../../components/PasswordField";
 import { AuthFrame, Host, type HostCue, type HostLine, type HostWho } from "./AuthFrame";
 import { CheckList, ChoiceList, LookPicker } from "./ChoiceList";
 import {
@@ -42,7 +43,6 @@ import {
   personalityById,
   shuffledLooks,
 } from "./lead";
-import { PasswordField } from "./PasswordField";
 import { clearHandoff, writeHandoff } from "./start";
 import {
   MIN_PASSWORD,

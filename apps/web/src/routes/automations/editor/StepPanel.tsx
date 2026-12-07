@@ -19,7 +19,14 @@ import type { ReactNode } from "react";
 
 import { Disclosure } from "../../../components/Disclosure";
 import { useEditor, type EditorApi } from "./context";
-import { AgentPicker, LimitField, OptionalPicker, RefText, ScheduleField } from "./fields";
+import {
+  AgentPicker,
+  ChatPicker,
+  LimitField,
+  OptionalPicker,
+  RefText,
+  ScheduleField,
+} from "./fields";
 import { nodeById } from "./model/graph";
 import { OP_NEEDS_RIGHT, asksFirst, autoLabel, isAutoLabel, opWord } from "./model/words";
 import { StepIcon, runTone, runWords } from "./StepCard";
@@ -34,6 +41,7 @@ const FIELD_WORDS: Record<string, Record<string, { label: string; hint?: string 
       hint: "A folder or code project the agent may work in.",
     },
     thread: { label: "Where the conversation goes" },
+    threadId: { label: "Chat", hint: "Each run posts its turn in this chat." },
     harness: {
       label: "Program it thinks with",
       hint: "Like Claude Code or Cursor. Leave empty for the agent's own.",
@@ -75,7 +83,8 @@ const FIELD_WORDS: Record<string, Record<string, { label: string; hint?: string 
 const ENUM_WORDS: Record<string, Record<string, string>> = {
   thread: {
     separate: "Its own conversation, opened from the run",
-    agent: "My chat with this agent",
+    agent: "My main chat with this agent",
+    chat: "Another chat of mine with this agent",
   },
 };
 const WIDE_TEXT = new Set(["prompt", "text", "summary"]);
@@ -93,9 +102,14 @@ type Prop = JsonSchema & {
   maximum?: number;
   enum?: string[];
   anyOf?: JsonSchema[];
+  /** What the step does when the field is left out (a switch that is on unless turned off). */
+  default?: unknown;
 };
 const propsOf = (schema: JsonSchema) =>
   Object.entries((schema.properties ?? {}) as Record<string, Prop>);
+/** A switch reads as its schema's default while the field is left out. */
+const isOn = (value: unknown, p: Prop): boolean =>
+  value === true || (value === undefined && p.default === true);
 const typeOf = (p: Prop): string | undefined =>
   p.type ?? p.anyOf?.map((a) => (a as Prop).type).find((t) => t !== undefined && t !== "null");
 
@@ -235,6 +249,12 @@ export function StepForm({ node }: { node: AutomationNode }) {
     const next = { ...node.config };
     if (value === undefined || value === null || value === "") delete next[key];
     else next[key] = value;
+    // A picked chat is one agent's, and only counts for "Another chat": it goes with either.
+    if (
+      node.type === "core.prompt_agent" &&
+      (key === "agentId" || (key === "thread" && value !== "chat"))
+    )
+      delete next.threadId;
     // Keep required strings present as "" so the check names them.
     if ((value === "" || value === undefined) && requiredOf(info?.configSchema).includes(key))
       next[key] = "";
@@ -330,6 +350,19 @@ function renderField(
         <AgentPicker
           label={label}
           agents={api.agents}
+          value={str}
+          onChange={(v) => setField(key, v)}
+          error={error}
+        />
+      );
+    case "chat":
+      // Only for "Another chat of mine": the other choices need no chat.
+      if (node.config.thread !== "chat") return null;
+      return (
+        <ChatPicker
+          label={label}
+          hint={hint}
+          agentId={typeof node.config.agentId === "string" ? node.config.agentId : ""}
           value={str}
           onChange={(v) => setField(key, v)}
           error={error}
@@ -442,7 +475,7 @@ function renderField(
       <Switch
         label={label}
         description={hint}
-        checked={value === true}
+        checked={isOn(value, prop)}
         onCheckedChange={(v) => setField(key, v)}
       />
     );
@@ -521,7 +554,7 @@ function ToolInput({
             <Switch
               key={key}
               label={label}
-              checked={value === true}
+              checked={isOn(value, prop)}
               onCheckedChange={(v) => set(key, v)}
             />
           );

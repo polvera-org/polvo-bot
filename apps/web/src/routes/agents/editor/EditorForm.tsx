@@ -132,6 +132,8 @@ export function EditorForm({ agent }: { agent?: Agent }) {
     }));
 
   const dirty = !sameForm(form, base);
+  // Long instructions reach `form` once typing pauses; leaving in that pause still asks.
+  const [typing, setTyping] = useState(false);
 
   // Keep the draft as the owner works; drop it when there is nothing left to keep.
   useEffect(() => {
@@ -201,7 +203,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
   }, []);
 
   const taken = (agents.data ?? []).filter((a) => a.id !== agent?.id).map((a) => a.name);
-  const found = validate(form, taken);
+  const found = validate(form, taken, agent?.name);
   const errors: FormErrors = tried
     ? { ...found, ...(serverName ? { name: serverName } : {}) }
     : serverName
@@ -210,7 +212,9 @@ export function EditorForm({ agent }: { agent?: Agent }) {
 
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      dirty && !allowLeave.current && currentLocation.pathname !== nextLocation.pathname,
+      (dirty || typing) &&
+      !allowLeave.current &&
+      currentLocation.pathname !== nextLocation.pathname,
   );
 
   const flush = () => {
@@ -452,6 +456,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
           form={form}
           error={errors.instructions}
           onChange={(instructions) => patch({ instructions })}
+          onPending={setTyping}
           onBusy={setHelperBusy}
           textRef={textRef}
         />

@@ -203,6 +203,9 @@ works without asking, with a shell. What changes for it, on a deployed host only
 Every run that has a run user starts with an OOM score of 800 (`choom`), so a heavy install is
 killed before the API. Backups leave the tool homes out (`.local`, `.cargo/bin`,
 `.cargo/registry`, `.cargo/git`, `go`, `tool-cache` under `agent-home/*/`): they are reinstallable.
+They also leave out the pull requests' review caches in `untrusted-cache/`, which the next review
+builds again. The full list is in
+[Backup and restore](../deploy/workspace/README.md#backup-and-restore).
 
 The rest of what a run can and cannot reach on a developer machine is in "What a run can read on a
 development machine" in [packages/plugins/claude/README.md](../packages/plugins/claude/README.md). The

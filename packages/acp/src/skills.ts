@@ -68,24 +68,24 @@ function bundledPath(path: string): string {
 }
 
 /**
- * Every file of the skills, as the Claude plugin lays them out (`writeSkillsPlugin`): one folder
+ * Every file of the skills, under `dir` in the root (the Claude plugin passes `skills`): one folder
  * per skill named by `skillDirName` (`-2`, `-3` for a repeat), its SKILL.md, then its bundled
  * files (a bundled SKILL.md is skipped). Throws `AcpError("bad_path")` on a file that escapes.
  */
-export function skillFiles(skills: RunSkill[]): SkillFile[] {
+export function skillFiles(skills: RunSkill[], dir: string = SKILLS_IN_ROOT): SkillFile[] {
   const used = new Set<string>();
   const files: SkillFile[] = [];
   for (const skill of skills) {
     let name = skillDirName(skill.name);
     for (let i = 2; used.has(name); i += 1) name = `${skillDirName(skill.name)}-${i}`;
     used.add(name);
-    const dir = join(SKILLS_IN_ROOT, name);
-    files.push({ path: join(dir, "SKILL.md"), content: skillMarkdown(skill, name) });
+    const folder = join(dir, name);
+    files.push({ path: join(folder, "SKILL.md"), content: skillMarkdown(skill, name) });
     for (const f of skill.files ?? []) {
       const rel = bundledPath(f.path);
       // Compared once normalised: "./SKILL.md" or "x/../SKILL.md" must not replace it either.
       if (rel === "SKILL.md") continue;
-      files.push({ path: join(dir, rel), content: f.content });
+      files.push({ path: join(folder, rel), content: f.content });
     }
   }
   return files;
@@ -103,11 +103,19 @@ export function acpHasSkills(req: RunRequest, profile: Pick<AcpProfile, "skills"
 }
 
 /**
- * The run's skills folder (the session's extra root), or null: `<stateDir>/<id>/skills/<hash>`,
- * the hash of every file in it. Throws as `skillFiles` does.
+ * The folder that holds `files`: `<stateDir>/<harnessId>/skills/<hash>`, the hash of every file
+ * (path and content). The same files, the same folder, for every run of the space.
+ */
+export function skillsRootOf(stateDir: string, harnessId: string, files: SkillFile[]): string {
+  const key = sha256Hex(JSON.stringify(files)).slice(0, 32);
+  return join(stateDir, harnessId, SKILLS_STATE_DIR, key);
+}
+
+/**
+ * The run's skills folder (the session's extra root), or null: `skillsRootOf` the profile's id.
+ * Throws as `skillFiles` does.
  */
 export function acpSkillsRoot(req: RunRequest, profile: Pick<AcpProfile, "id" | "skills">): string | null {
   if (!acpHasSkills(req, profile)) return null;
-  const key = sha256Hex(JSON.stringify(skillFiles(req.skills))).slice(0, 32);
-  return join(req.stateDir!, profile.id, SKILLS_STATE_DIR, key);
+  return skillsRootOf(req.stateDir!, profile.id, skillFiles(req.skills));
 }

@@ -2,9 +2,9 @@
 // conformance, the `_meta.claudeCode.options` it sends, tokens off argv, the runs that stay on
 // `cli`, a missing pinned CLI, approvals (computer runs: acp-computer.test.ts). No real adapter,
 // CLI or network.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -49,7 +49,7 @@ import {
   type ClaudeAcpProfileOptions,
 } from "../src/acp.js";
 import { createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp-harness.js";
-import { buildClaudeArgs, claudeRules } from "../src/args.js";
+import { buildClaudeArgs, claudeRules, readableSkillsDirOf } from "../src/args.js";
 import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
 import { belowAcpMinCli, CLAUDE_ACP_MIN_CLI, CLAUDE_ACP_PIN, CLAUDE_CLI_PIN } from "../src/pin.js";
@@ -264,12 +264,42 @@ describe("the session claude-agent-acp gets", () => {
     expect(prompt[0]!.text).toContain(`${CLAUDE_ATTACHMENTS_LINE}\n- uploads/a.png (image/png)`);
   });
 
-  it("writes the skills plugin for the run and removes it before the exit", async () => {
+  it("without a state folder, writes the skills plugin in the run folder", async () => {
     const skills = [{ name: "Site builder", description: "Builds.", body: "# Site\nBuild." }];
     const req = request({ request: { skills } });
     await run(harness(), req);
     expect(optionsSent(req).plugins).toEqual([{ type: "local", path: `${req.runDir}/claude-plugin` }]);
     expect((optionsSent(req).tools as string[]).includes("Skill")).toBe(true);
+  });
+
+  it("places the skills plugin in the state folder's hashed folder, kept when the run ends or fails", async () => {
+    const skills = [{ name: "Site builder", description: "Builds.", body: "# Site\nBuild." }];
+    const withState = (turn?: unknown[], over: Partial<RunRequest> = {}) => {
+      const req = request({ request: { skills, ...over }, ...(turn ? { turn } : {}) });
+      req.stateDir = join(req.workdir, "..", "state");
+      mkdirSync(req.stateDir);
+      return req;
+    };
+    const req = withState();
+    await run(harness(), req);
+    const plugin = readableSkillsDirOf(req)!;
+    expect(plugin).toMatch(new RegExp(`^${join(resolve(req.stateDir!), "claude", "skills")}/[0-9a-f]{32}$`));
+    expect(optionsSent(req).plugins).toEqual([{ type: "local", path: plugin }]);
+    expect(readFileSync(join(plugin, "skills", "site-builder", "SKILL.md"), "utf8")).toContain("Build.");
+    expect(readdirSync(join(req.stateDir!, "claude"))).toEqual(["skills"]);
+    // An adapter that crashes mid-turn leaves the folder for the next run.
+    const failed = withState(FAKE_ACP_TURNS.crash);
+    const { events } = await run(harness(), failed);
+    expect(events.at(-1)).toMatchObject({ kind: "error" });
+    expect(existsSync(join(readableSkillsDirOf(failed)!, ".claude-plugin", "plugin.json"))).toBe(true);
+    // A bad skill file refuses the run before any process, and leaves nothing in the state folder.
+    const bad = withState(undefined, {
+      skills: [{ name: "bad", description: "d", body: "b", files: [{ path: "../../escape.md", content: "x" }] }],
+    });
+    const refusedRun = await run(harness(), bad);
+    expect(refusedRun.events.at(-1)).toMatchObject({ kind: "error", fatal: true });
+    expect(readdirSync(bad.stateDir!)).toEqual([]);
+    expect(existsSync(join(bad.workdir, "..", "escape.md"))).toBe(false);
   });
 
   it("reads the cost from usage_update, exact", async () => {
@@ -309,6 +339,27 @@ describe("_meta.claudeCode.options", () => {
     });
     expect(rules.allow).toContain("mcp__polvo__page_publish");
     expect(rules.deny).toEqual(expect.arrayContaining(["WebFetch", "WebSearch", "Bash(git push:*)"]));
+  });
+
+  it("skills: the plugin folder in the state folder is readable, never writable, as on cli", () => {
+    const skills = [{ name: "Work loop", description: "d", body: "b" }];
+    const stateDir = "/var/lib/polvo/harness-state/abcd";
+    const req = fixed({ skills, stateDir });
+    const plugin = readableSkillsDirOf(req)!;
+    expect(plugin).toMatch(/^\/var\/lib\/polvo\/harness-state\/abcd\/claude\/skills\/[0-9a-f]{32}$/);
+    const options = claudeAcpOptions(req, PROFILE_OPTIONS);
+    expect(options.plugins).toEqual([{ type: "local", path: plugin }]);
+    expect(options.allowedTools).toContain(`Read(/${plugin}/**)`);
+    expect(options.disallowedTools).toEqual(
+      expect.arrayContaining([
+        `Edit(/${plugin}/**)`,
+        `Write(/${plugin}/**)`,
+        ...["Read", "Edit", "Write"].map((t) => `${t}(/${req.runDir}/**)`),
+      ]),
+    );
+    const untrusted = claudeAcpOptions(fixed({ skills, stateDir, profile: "untrusted" }), PROFILE_OPTIONS);
+    expect(untrusted.plugins).toEqual([]);
+    expect(JSON.stringify(untrusted)).not.toContain(`${stateDir}/claude`);
   });
 
   it("read: read tools only, nothing edit-only allowed", () => {

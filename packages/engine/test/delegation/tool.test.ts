@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Registry } from "@polvo/kernel";
+import { END_REASONS } from "@polvo/kernel";
+import type { EndReason, Registry, RunState } from "@polvo/kernel";
 import { z } from "zod";
 
 import {
@@ -13,7 +14,7 @@ import {
   reportFor,
 } from "../../src/index.js";
 import { sentences } from "../../src/delegation/refusals.js";
-import { callKey } from "../../src/delegation/tool.js";
+import { callKey, helperStopped } from "../../src/delegation/tool.js";
 
 describe("the delegate tool as the model sees it", () => {
   it("shows one required `agent`, and takes `agentId` in its place", () => {
@@ -84,6 +85,34 @@ describe("the delegate tool as the model sees it", () => {
     expect(reportFor("Wren", { state: "failed", endReason: "error", summary: "" }).summary).toBe(
       "Wren did not finish: it failed. It left no report.",
     );
+  });
+
+  it("says why a helper was stopped when its caller's run ended", () => {
+    const said = (state: RunState, endReason: EndReason | null) =>
+      helperStopped("Wren", "Ori", { state, endReason });
+    // The caller ended its turn while the helper worked: the case with no handle to wait on.
+    expect(said("succeeded", null)).toBe(
+      "Wren was stopped because Ori's run ended: Ori finished its turn without waiting for Wren's report.",
+    );
+    expect(said("cancelled", "user")).toBe(
+      "Wren was stopped because Ori's run ended: the owner stopped it.",
+    );
+    expect(said("timed_out", "timeout")).toBe(
+      "Wren was stopped because Ori's run ended: it took too long.",
+    );
+    expect(said("timed_out", "idle")).toBe(
+      "Wren was stopped because Ori's run ended: nothing happened for too long.",
+    );
+    expect(said("capped", "budget")).toBe(
+      "Wren was stopped because Ori's run ended: it ran out of budget.",
+    );
+    expect(said("cancelled", "parent")).toBe(
+      "Wren was stopped because Ori's run ended: the run that started it was stopped.",
+    );
+    expect(said("failed", "error")).toBe("Wren was stopped because Ori's run ended: it failed.");
+    // Every reason a run can end with has its own words.
+    for (const reason of END_REASONS)
+      expect(said("cancelled", reason)).toMatch(/^Wren was stopped because Ori's run ended: \S/);
   });
 
   it("treats the same request in other whitespace as the same call", () => {

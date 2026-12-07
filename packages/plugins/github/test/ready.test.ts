@@ -36,7 +36,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     return (async () => {
       await seeGhPr(
         w.space,
-        { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev" },
+        { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev", labels: [] },
         w.clock.now,
       );
       return insertGhRun(w.space, {
@@ -94,7 +94,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     // With Actions: Read the same head is ready.
     w.gh.state.tokens[TOKEN]!.permissions = { actions: "read" };
     expect(await sayReady(w.scope, review)).toBe(true);
-    expect(comments()[0]!.body).toContain("CI: green (2 jobs). polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(comments()[0]!.body).toContain("CI: green (2 jobs). [auto-fix] could not read the check runs: the GitHub token has no access to them.");
   });
 
   it("holds back when the workflow runs fail another way (404)", async () => {
@@ -122,6 +122,44 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     expect(body.trimEnd().split("\n").at(-1)).toMatch(/^<!-- polvo:ready run=/);
   });
 
+  it("removes the needs-human label when it says ready", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.repos[REPO]!.labels[1] = ["bug", "needs-human"];
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()).toHaveLength(1);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["bug"]);
+  });
+
+  it("says ready on a pull request without the label, with no error and no extra comment", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    expect(await sayReady(w.scope, review)).toBe(true);
+    expect(comments()).toHaveLength(1);
+  });
+
+  it("still says ready when taking the needs-human label off fails, and logs it", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
+    w.gh.state.repos[REPO]!.labels[1] = ["needs-human"];
+    const prefix = `/repos/${REPO}/issues/1/labels/needs-human`;
+    w.gh.state.failNext.push({ prefix, status: 403, count: 1 });
+    expect(await sayReady(w.scope, review)).toBe(true);
+    // The removal was tried and refused.
+    expect(w.gh.state.failNext.filter((f) => f.prefix === prefix)).toEqual([expect.objectContaining({ count: 0 })]);
+    expect(comments()).toHaveLength(1);
+    expect(await readySha()).toBe(HEAD);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
+    const entries = (w.scope.ctx.log as unknown as { entries: { level: string; msg: string; data: Record<string, unknown> }[] }).entries;
+    expect(entries.filter((e) => e.level === "warn" && e.msg === "github: could not take the needs-human label off")).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ repo: REPO, pr: 1 }) }),
+    ]);
+  });
+
+  it("keeps the needs-human label when CI is red", async () => {
+    const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "failure" }]);
+    w.gh.state.repos[REPO]!.labels[1] = ["needs-human"];
+    expect(await sayReady(w.scope, review)).toBe(false);
+    expect(w.gh.state.repos[REPO]!.labels[1]).toEqual(["needs-human"]);
+  });
+
   // github-loop §4.1: red in Polvo's sandbox while CI is green there is the sandbox's failure.
   it("a check that fails only in the sandbox, with CI green, does not hold it back and is named so", async () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
@@ -136,7 +174,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
         ],
       });
     expect(await sayReady(w.scope, review)).toBe(true);
-    expect(comments()[0]!.body).toContain("failed only in polvo's sandbox (GitHub CI is green)");
+    expect(comments()[0]!.body).toContain("failed only in the fixer's sandbox (GitHub CI is green)");
   });
 
   it("the same red sandbox check holds it back while CI is not green", async () => {
@@ -159,7 +197,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     await (async () => {
       await seeGhPr(
         w.space,
-        { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev" },
+        { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev", labels: [] },
         w.clock.now,
       );
       await setGhPrCi(w.space, REPO, 2, sha("c"), { ciSha: sha("c"), ciState: "green" });
@@ -176,7 +214,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     const review = await setup([]);
     await seeGhPr(
       w.space,
-      { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev" },
+      { fullName: REPO, number: 2, headSha: sha("c"), headRef: "feature-2", baseRef: "main", fromFork: false, draft: false, title: "PR 2", url: `${w.gh.url}/${REPO}/pull/2`, authorLogin: "dev", labels: [] },
       w.clock.now,
     );
     await setGhPrCi(w.space, REPO, 2, sha("c"), { ciSha: sha("c"), ciState: "not_run" });
@@ -191,7 +229,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs"] } };
     expect(await sayReady(w.scope, review)).toBe(true);
     const body = comments()[0]!.body;
-    expect(body).toContain("CI: green (1 job). polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(body).toContain("CI: green (1 job). [auto-fix] could not read the check runs: the GitHub token has no access to them.");
     expect(await getGhPr(w.space, REPO, 1)).toMatchObject({
       ciSha: HEAD,
       ciState: "green",
@@ -205,7 +243,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     w.gh.state.repos[REPO]!.checks = { [HEAD]: { denied: ["runs"] } };
     expect(await sayReady(w.scope, review)).toBe(true);
     const body = comments()[0]!.body;
-    expect(body).toContain("CI: none found on this head. polvo could not read the check runs: the GitHub token has no access to them.");
+    expect(body).toContain("CI: none found on this head. [auto-fix] could not read the check runs: the GitHub token has no access to them.");
     expect(body).not.toContain("CI: none on this head.");
   });
 
@@ -213,7 +251,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
     w.gh.state.failNext.push({ prefix: `/repos/${REPO}/commits/${HEAD}/check-runs`, status: 404, count: 1 });
     expect(await sayReady(w.scope, review)).toBe(true);
-    expect(comments()[0]!.body).toContain("CI: green (1 job). polvo could not read the check runs.");
+    expect(comments()[0]!.body).toContain("CI: green (1 job). [auto-fix] could not read the check runs.");
     expect((await getGhPr(w.space, REPO, 1))?.ciUnread).toEqual([{ source: "check runs", denied: false }]);
   });
 

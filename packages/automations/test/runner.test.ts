@@ -1,9 +1,18 @@
 // The runner against a real database, the kernel's fake services and an injected clock.
+import { MAIN_AGENT_REF } from "@polvo/base";
+import { createAgent } from "@polvo/db";
 import { defineNode, defineTool } from "@polvo/kernel";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { AutomationError, OUTPUT_LIMIT_BYTES } from "../src/index.js";
+import {
+  AutomationError,
+  NO_MAIN_AGENT,
+  OUTPUT_LIMIT_BYTES,
+  PICKED_CHAT_OF_FORMER_MAIN,
+  stepOfKey,
+} from "../src/index.js";
+import { PICKED_CHAT_GONE } from "../src/nodes/actions.js";
 import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
 import { busyChat } from "./support/busy.js";
 import { lookupTool, publishTool } from "./support/env.js";
@@ -28,6 +37,17 @@ const paidTool = defineTool({
   effect: "read",
   estimateCost: () => 400_000,
   execute: () => Promise.resolve({ output: { ok: true }, costMicrousd: 400_000 }),
+});
+
+/** A write tool: changes the space's own data, without asking. */
+const saveTool = defineTool({
+  name: "sample_save",
+  title: "Save",
+  description: "Saves a note in the space.",
+  input: z.strictObject({ text: z.string() }),
+  output: z.strictObject({ count: z.number() }),
+  effect: "write",
+  execute: () => Promise.resolve({ output: { count: 1 } }),
 });
 
 /** A step that answers whatever its config says, for limits no real step should hit. */
@@ -73,7 +93,7 @@ describe.skipIf(!available)("runner", () => {
     await w.dispose();
   });
   const world = async () =>
-    (w = await createWorld(db, { tools: [lookupTool, publishTool, paidTool], nodes: [oddNode] }));
+    (w = await createWorld(db, { tools: [lookupTool, publishTool, paidTool, saveTool], nodes: [oddNode] }));
   const create = async (name: string, g: unknown, extra: Record<string, unknown> = {}) =>
     (await w.automations.create(w.space, { name, graph: g, ...extra })).automation.id;
 
@@ -108,6 +128,8 @@ describe.skipIf(!available)("runner", () => {
     const started = w.fakes.runs.started[0]!;
     expect(started.input.prompt).toBe('Summarise ["about octopus"] (1)');
     expect(started.input.idempotencyKey).toBe(`${d.run.id}:ask:1`);
+    // The key reads back as the step that started the run (the push notices find `notify` by it).
+    expect(stepOfKey(started.input.idempotencyKey)).toEqual({ automationRunId: d.run.id, nodeId: "ask", attempt: 1 });
     expect(started.input.origin).toMatchObject({ kind: "automation", automationId: id });
     expect(nodeOf(d, "ask").sessionId).toBe(started.run.sessionId);
     expect(nodeOf(d, "ask").agentRunId).toBe(started.run.runId);
@@ -222,6 +244,91 @@ describe.skipIf(!available)("runner", () => {
     });
     expect(nodeOf(d, "check").port).toBe("true");
     expect(nodeOf(d, "check").output).toEqual({ result: true });
+  });
+
+  /** The Work loop's shape: read a tool, branch on it, and only on `true` ask an agent. */
+  const gated = (right: string) =>
+    graph(
+      [
+        manual(),
+        lookup("status"),
+        node("go", "core.branch", { left: "{{status.output.count}}", op: "eq", right }),
+        node("ask", "core.prompt_agent", { agentId: w.agentId, prompt: "Start the next issue." }),
+      ],
+      [edge("trigger", "status"), edge("status", "go"), edge("go:true", "ask")],
+    );
+
+  it("a run that only read tools and branched to nothing leaves no card in the thread: only its row", async () => {
+    await world();
+    const id = await create("Gate", gated("2"));
+    const d = await runNow(w.automations, w.space, id);
+    expect(d.run.status).toBe("succeeded");
+    expect(statuses(d)).toMatchObject({ status: "succeeded", go: "succeeded", ask: "skipped" });
+    expect(w.fakes.sessions.messages).toEqual([]);
+    expect(d.run.cardMessageId).toBeNull();
+    // Still in the routine's run history.
+    expect((await w.automations.listRuns(w.space, id)).map((r) => r.id)).toContain(d.run.id);
+  });
+
+  it("a run that gets past the gate posts its card once, before the agent's step, as before", async () => {
+    await world();
+    w.fakes.runs.respond(() => ({ summary: "Started #12.", costMicrousd: 0 }));
+    const id = await create("Gate open", gated("1"));
+    const d = await runNow(w.automations, w.space, id);
+    expect(d.run.status).toBe("succeeded");
+    const thread = await w.fakes.sessions.routineThread(w.space, id);
+    const cards = w.fakes.sessions.messages.filter((m) => m.msg.card);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.sessionId).toBe(thread.sessionId);
+    expect(cards[0]!.msg.text).toBe("Gate open: run started");
+    expect(cards[0]!.msg.card).toEqual({ kind: "automation_run", automationId: id, automationRunId: d.run.id });
+    expect(d.run.cardMessageId).toBe(cards[0]!.messageId);
+  });
+
+  it("a run that wrote with a tool, then branched to nothing, gets its card: it changed something", async () => {
+    await world();
+    const id = await create(
+      "Write then nothing",
+      graph(
+        [
+          manual(),
+          node("save", "core.call_tool", { tool: "sample_save", input: { text: "hello" } }),
+          node("go", "core.branch", { left: "{{save.output.count}}", op: "eq", right: "2" }),
+          node("ask", "core.prompt_agent", { agentId: w.agentId, prompt: "Never asked." }),
+        ],
+        [edge("trigger", "save"), edge("save", "go"), edge("go:true", "ask")],
+      ),
+    );
+    const d = await runNow(w.automations, w.space, id);
+    expect(d.run.status).toBe("succeeded");
+    expect(statuses(d)).toMatchObject({ save: "succeeded", go: "succeeded", ask: "skipped" });
+    const cards = w.fakes.sessions.messages.filter((m) => m.msg.card);
+    expect(cards).toHaveLength(1);
+    expect(d.run.cardMessageId).toBe(cards[0]!.messageId);
+  });
+
+  it("a run of read tools and branches that fails, or that ran every step, still gets its card", async () => {
+    await world();
+    w.fakes.tools.handle("sample_lookup", () => ({ status: "error", message: "the board is down" }));
+    const failing = await create("Gate fails", gated("1"));
+    const started = await w.automations.runNow(w.space, failing, { userId: "owner" });
+    await w.automations.idle();
+    // Retrying the read (two retries, 5 s apart) is not yet worth a message.
+    expect(w.fakes.sessions.messages).toEqual([]);
+    for (let i = 0; i < 2; i++) {
+      w.clock.advance(5000);
+      await w.automations.tick();
+      await w.automations.idle();
+    }
+    const f = await detailOf(w.automations, w.space, started.id);
+    expect(f.run.status).toBe("failed");
+    expect(f.run.cardMessageId).not.toBeNull();
+
+    w.fakes.tools.handle("sample_lookup", () => ({ status: "ok", output: { items: [], count: 0 }, text: "", costMicrousd: 0 }));
+    const plain = await create("Read only", chain([manual(), lookup("find")]));
+    const p = await runNow(w.automations, w.space, plain);
+    expect(p.run.status).toBe("succeeded");
+    expect(p.run.cardMessageId).not.toBeNull();
   });
 
   it("retries a failed step after its backoff, on the injected clock", async () => {
@@ -494,6 +601,94 @@ describe.skipIf(!available)("runner", () => {
     expect(refused).toMatchObject({ code: "already_running" });
     expect((refused as Error).message).toMatch(/still running/i);
     expect(await w.automations.listRuns(w.space, id)).toHaveLength(1);
+  });
+
+  describe("a prompt step that asks the main agent (MAIN_AGENT_REF)", () => {
+    const asksMain = () =>
+      chain([
+        manual(),
+        node("ask", "core.prompt_agent", {
+          agentId: MAIN_AGENT_REF,
+          prompt: "Start the next issue.",
+          thread: "agent",
+        }),
+      ]);
+
+    it("asks the main agent when it runs, in its own chat; a new main agent is asked next, with no edit", async () => {
+      await world();
+      w.fakes.runs.respond(() => ({ summary: "Started.", costMicrousd: 0 }));
+      // The engine answers `Sessions.mainAgent` from the space's settings; the fake from this.
+      w.fakes.sessions.setMainAgent(w.space, w.agentId);
+      const created = await w.automations.create(w.space, { name: "Loop", graph: asksMain() });
+      expect(created.issues).toEqual([]);
+      const id = created.automation.id;
+
+      const first = await runNow(w.automations, w.space, id);
+      expect(first.run.status).toBe("succeeded");
+      const asked = w.fakes.runs.started[0]!.input;
+      expect(asked.agentId).toBe(w.agentId);
+      expect(asked.threadId).toBe((await w.fakes.sessions.agentThread(w.space, w.agentId)).threadId);
+
+      const next = await createAgent(w.space, { name: "Ori", slug: "ori", harness: "fake" });
+      w.fakes.sessions.setMainAgent(w.space, next.id);
+      const second = await runNow(w.automations, w.space, id);
+      expect(second.run.status).toBe("succeeded");
+      expect(w.fakes.runs.started[1]!.input.agentId).toBe(next.id);
+      expect(w.fakes.runs.started[1]!.input.threadId).toBe(
+        (await w.fakes.sessions.agentThread(w.space, next.id)).threadId,
+      );
+      // The routine was not rewritten: it still holds the reference.
+      const now = (await w.automations.get(w.space, id))!.automation.graph as {
+        nodes: { id: string; config: Record<string, unknown> }[];
+      };
+      expect(now.nodes.find((n) => n.id === "ask")!.config.agentId).toBe(MAIN_AGENT_REF);
+    });
+
+    it("with no main agent the step fails, says where to choose one, and spends nothing", async () => {
+      await world();
+      // No main agent was set: the space has none.
+      const id = await create("Loop", asksMain());
+      const d = await runNow(w.automations, w.space, id);
+      expect(d.run.status).toBe("failed");
+      expect(nodeOf(d, "ask")).toMatchObject({ status: "failed", errorReason: "error" });
+      expect(nodeOf(d, "ask").error).toBe(NO_MAIN_AGENT);
+      expect(NO_MAIN_AGENT).toMatch(/no main agent.*Agents.*Make main agent/);
+      expect(w.fakes.runs.started).toHaveLength(0);
+      expect(w.fakes.budget.checks.filter((c) => c.agentId !== undefined)).toEqual([]);
+    });
+
+    it("a picked chat of the former main agent fails the step saying so, not that the chat is gone", async () => {
+      await world();
+      w.fakes.runs.respond(() => ({ summary: "Done.", costMicrousd: 0 }));
+      w.fakes.sessions.setMainAgent(w.space, w.agentId);
+      const picked = w.fakes.sessions.addChat(w.space, { agentId: w.agentId });
+      const id = await create(
+        "Loop",
+        chain([
+          manual(),
+          node("ask", "core.prompt_agent", {
+            agentId: MAIN_AGENT_REF,
+            prompt: "Start the next issue.",
+            thread: "chat",
+            threadId: picked.threadId,
+          }),
+        ]),
+      );
+      const first = await runNow(w.automations, w.space, id);
+      expect(first.run.status).toBe("succeeded");
+      expect(w.fakes.runs.started[0]!.input.threadId).toBe(picked.threadId);
+
+      // Another agent becomes the main agent: the picked chat still exists, but is not its.
+      const next = await createAgent(w.space, { name: "Ori", slug: "ori", harness: "fake" });
+      w.fakes.sessions.setMainAgent(w.space, next.id);
+      const second = await runNow(w.automations, w.space, id);
+      expect(second.run.status).toBe("failed");
+      expect(nodeOf(second, "ask")).toMatchObject({ status: "failed", errorReason: "error" });
+      expect(nodeOf(second, "ask").error).toBe(PICKED_CHAT_OF_FORMER_MAIN);
+      expect(PICKED_CHAT_OF_FORMER_MAIN).not.toBe(PICKED_CHAT_GONE);
+      // Never swapped for the new main agent's chat: nothing more was asked.
+      expect(w.fakes.runs.started).toHaveLength(1);
+    });
   });
 
   it("budget: an empty week refuses a run by hand and fails a step that would spend", async () => {

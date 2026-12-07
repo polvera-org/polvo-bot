@@ -41,12 +41,15 @@ export function InstructionsSection({
   form,
   error,
   onChange,
+  onPending,
   onBusy,
   textRef,
 }: {
   form: EditorForm;
   error?: string | undefined;
   onChange: (instructions: string) => void;
+  /** Typed text not yet in `onChange` (long instructions only): see `MarkdownEditor`. */
+  onPending: (pending: boolean) => void;
   /** Tells the hero the helper is working, so the octopus looks busy. */
   onBusy: (busy: boolean) => void;
   textRef?: Ref<MarkdownEditorHandle>;
@@ -157,6 +160,7 @@ export function InstructionsSection({
             : undefined
         }
         onChange={onChange}
+        onPending={onPending}
       />
 
       <div className="agent-editor__helpers">

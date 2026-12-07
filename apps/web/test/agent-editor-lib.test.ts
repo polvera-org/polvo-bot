@@ -80,6 +80,15 @@ describe("form", () => {
     expect(validate({ ...blankForm(), name: " ada ", job: "x" }, ["Ada"]).name).toMatch(/already/);
   });
 
+  it("an edited agent keeping its saved name is never refused, even when another has it too", () => {
+    const ori = { ...blankForm(), name: "Ori", job: "Leads" };
+    expect(validate(ori, ["Ori"], "Ori")).toEqual({});
+    // Its case changed only: still its own name.
+    expect(validate({ ...ori, name: "ori " }, ["Ori"], "Ori")).toEqual({});
+    // A rename onto another agent's name is still refused.
+    expect(validate({ ...ori, name: "Scout" }, ["Ori", "Scout"], "Ori").name).toMatch(/already/);
+  });
+
   it("reads dollars strictly", () => {
     expect(parseUsd("")).toBeNull();
     expect(parseUsd("$12.50")).toBe(12.5);

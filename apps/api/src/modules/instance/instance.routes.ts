@@ -1,5 +1,5 @@
 // Instance and auth: health, about, me, first-run setup, sign-in and sign-out, BetterAuth's own
-// surface (sign-up refused), and the space's harnesses.
+// surface (sign-up and change-password refused), and the space's harnesses.
 import { timingSafeEqual } from "node:crypto";
 
 import {
@@ -113,7 +113,7 @@ export function leadAgent(ctx: RouteContext): StarterAgent | null {
 
 /**
  * Names the main agent and gives it the face and personality chosen in setup (the traits live in
- * its instructions' style block, as the editor keeps them).
+ * its instructions' style block, as the editor keeps them), and stores it as the main agent.
  */
 async function shapeLead(
   space: SpaceRef,
@@ -124,10 +124,13 @@ async function shapeLead(
     const agent = await tx.getAgent(leadId);
     if (!agent) throw new ApiError("internal", "The main agent was not saved.");
     const instructions = syncTraits(agent.instructions, traitsInInstructions(agent.instructions), lead.traits);
-    // The main agent leads children (design 13.1): the owner's own act in setup. A bundle never
-    // sets `can_lead`; the market install above left it false.
+    // The main agent leads children (design 13.1): the owner's own act in setup. The market
+    // install above already set it for the core lead (`canLead` in its front matter); written
+    // here too, so a lead installed before that keeps leading.
     await tx.updateAgent(leadId, { name: lead.name, avatarSeed: lead.avatarSeed, instructions, canLead: true });
     await rehashAgent(tx, leadId);
+    // The lead setup installs is the space's main agent: routines and channels ask it.
+    await tx.setMainAgent(leadId);
   });
 }
 
@@ -405,6 +408,8 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         const path = req.url.split("?")[0] ?? "";
         if (path.startsWith("/api/auth/sign-up"))
           return reply.code(403).send(errorBody("forbidden", "This app has an owner already. Sign in instead."));
+        // A password change goes through `POST /api/account/password`, which limits wrong tries.
+        if (path === "/api/auth/change-password") return reply.code(404).send(errorBody("not_found", "That was not found."));
         const signIn = req.method === "POST" && path.startsWith("/api/auth/sign-in");
         const body = typeof req.body === "string" && req.body.length ? req.body : undefined;
         const email = signIn ? emailOf(body) : null;
@@ -450,6 +455,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         models,
         reportsCost: h.capabilities.cost !== "none",
         untrusted: h.capabilities.untrusted === true,
+        extraDirs: h.capabilities.extraDirs === true,
         pluginId,
       });
     }

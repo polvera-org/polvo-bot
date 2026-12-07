@@ -156,7 +156,7 @@ case $1 in
       logs) [ -f "$S/boot-isolation-fail" ] && echo "workspace-1  | Error: POLVO_REQUIRE_ISOLATION=1 and the isolation self-test did not pass, so the API does not start."; exit 0 ;;
       exec)
         case "$*" in
-          *verify*) if [ -f "$S/verify-fail" ] && [ "$(grep -c '^POLVO_VERSION=0.2.0' "$STUB_DIR_ENV" 2>/dev/null)" != 0 ]; then echo "FAIL a pool uid reached 1.1.1.1:443"; exit 1; fi; echo "ok  every wall"; exit 0 ;;
+          *verify*) if [ -f "$S/verify-fail" ] && [ "$(grep -c '^POLVO_VERSION=0.9.0' "$STUB_DIR_ENV" 2>/dev/null)" != 0 ]; then echo "FAIL a pool uid reached 1.1.1.1:443"; exit 1; fi; echo "ok  every wall"; exit 0 ;;
           *pg_dump*) printf 'PGDMP-stub'; exit 0 ;;
           *db-backup*) exit 0 ;;
           *"select count"* | *db-user-count*)
@@ -263,6 +263,13 @@ case $1 in
         case $script in *"stat -c"*) echo "stub: the staging script's owner lookup changed" >&2; exit 99 ;; esac
         umask 022
         sh -c "$script" sh "$S/volume${"${d#/var/lib/polvo}"}"; exit ;;
+      *"--entrypoint sh"*"find /var/lib/polvo -mindepth 1"*)
+        # restore.sh replacing the volume's contents: its own script, run for real over $S/volume.
+        script=""; prev=""
+        for a in "$@"; do [ "$prev" = -c ] && [ -z "$script" ] && script=$a; prev=$a; done
+        mkdir -p "$S/volume"
+        script=$(printf '%s' "$script" | sed -e "s|/var/lib/polvo|$S/volume|g")
+        sh -c "$script"; exit ;;
       *"--entrypoint rm"*)
         for a in "$@"; do d=$a; done
         # stage-rm-fail-once: the first removal of a staged copy fails (cut short, say).
@@ -960,7 +967,7 @@ test("a failed isolation check stops the stack and exits 5", async () => {
     "--yes",
     "--no-open",
     "--version",
-    "0.2.0",
+    "0.9.0",
     "--port",
     String(p1),
     "--pages-port",
@@ -1182,16 +1189,16 @@ test("M3: a gh without `gh attestation` (older than 2.49) skips the signature wi
 test("N5: another version's files (an upgrade) are checked against the sums stamped into that release's install.sh", () => {
   const w = world();
   const v1 = release(w);
-  // Release 0.2.0: the same files, its install.sh stamped for 0.2.0 (as release-assets.sh would),
+  // Release 0.9.0: the same files, its install.sh stamped for 0.9.0 (as release-assets.sh would),
   // and one file changed afterwards with SHA256SUMS made to match.
-  const v2 = path.join(path.dirname(v1), "v0.2.0");
+  const v2 = path.join(path.dirname(v1), "v0.9.0");
   mkdirSync(v2);
   for (const f of readdirSync(v1)) writeFileSync(path.join(v2, f), readFileSync(path.join(v1, f)));
   writeFileSync(
     path.join(v2, "install.sh"),
     readFileSync(path.join(v1, "install.sh"), "utf8").replace(
       /^DEFAULT_VERSION=.*$/m,
-      "DEFAULT_VERSION=0.2.0",
+      "DEFAULT_VERSION=0.9.0",
     ),
   );
   tamper(v2, "seccomp.json");
@@ -1202,7 +1209,7 @@ test("N5: another version's files (an upgrade) are checked against the sums stam
     "--source",
     "release",
     "--version",
-    "0.2.0",
+    "0.9.0",
     "--digest",
     DIGEST,
   ];
@@ -1222,6 +1229,48 @@ test("N5: another version's files (an upgrade) are checked against the sums stam
     r.all,
     /match the checksums built into the release's own install\.sh and SHA256SUMS/,
   );
+});
+
+test("#214: --digest-from-release: a digest polvo upgrade read is refused unless the release's verified install.sh stamps it; a --digest by hand is not checked", () => {
+  const w = world();
+  const v1 = release(w);
+  // Release 0.9.0 as released (its install.sh stamps DIGEST), SHA256SUMS matching.
+  const v2 = path.join(path.dirname(v1), "v0.9.0");
+  mkdirSync(v2);
+  for (const f of readdirSync(v1)) writeFileSync(path.join(v2, f), readFileSync(path.join(v1, f)));
+  writeFileSync(
+    path.join(v2, "install.sh"),
+    readFileSync(path.join(v1, "install.sh"), "utf8").replace(/^DEFAULT_VERSION=.*$/m, "DEFAULT_VERSION=0.9.0"),
+  );
+  rehash(v2);
+  const other = `sha256:${"9".repeat(64)}`;
+  const base = ["--yes", "--no-open", "--no-start", "--source", "release", "--version", "0.9.0"];
+  // The install.sh polvo read pinned another digest than the one fetched and checked here.
+  let r = run(w, [...base, "--digest", other, "--digest-from-release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, new RegExp(`before the upgrade \\(${other}\\) is not the one in its install\\.sh downloaded and checked now \\(${DIGEST}\\)`));
+  assert.match(r.all, /Nothing was installed/);
+  assert.ok(!existsSync(path.join(w.dir, ".env")));
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+  // The same digest: installed, pinned to it.
+  r = run(w, [...base, "--digest", DIGEST, "--digest-from-release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  const env = path.join(w.dir, ".env");
+  assert.equal(envOf(env).POLVO_IMAGE_DIGEST, DIGEST);
+  // On an existing install: refused before anything is written, .env as it was.
+  const before = readFileSync(env, "utf8");
+  r = run(w, [...base, "--digest", other, "--digest-from-release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, new RegExp(`\\(${other}\\).*\\(${DIGEST}\\)`));
+  assert.equal(readFileSync(env, "utf8"), before);
+  // The operator's own --digest (a re-pin) is theirs: not compared with the release's.
+  r = run(w, [...base, "--digest", other], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.equal(envOf(env).POLVO_IMAGE_DIGEST, other);
+  // The flag says where a --digest came from: without one it is bad usage.
+  r = run(w, [...base, "--digest-from-release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 2, r.all);
+  assert.match(r.err, /--digest-from-release needs --digest/);
 });
 
 // ── #73 S1: the release's stamps and pins ───────────────────────────────────────────────────
@@ -1247,10 +1296,10 @@ function releaseClone(w) {
   return root;
 }
 
-test("image.yml drafts a version with a pre-release part (0.2.0-rc.1) as a pre-release, so latest never serves it; a release is not one", () => {
+test("image.yml publishes (not drafts) a version with a pre-release part (0.2.0-rc.1) as a pre-release, so latest never serves it; a release is not one", () => {
   const yml = readFileSync(path.join(ROOT, ".github/workflows/image.yml"), "utf8");
-  const m = yml.match(/- name: Draft the release\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/);
-  assert.ok(m, "the step Draft the release has no run block");
+  const m = yml.match(/- name: Create the release\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/);
+  assert.ok(m, "the step Create the release has no run block");
   const script = m[1]
     .split("\n")
     .map((l) => l.slice(10))
@@ -1285,8 +1334,23 @@ test("image.yml drafts a version with a pre-release part (0.2.0-rc.1) as a pre-r
     });
     assert.equal(r.status, 0, r.stderr);
     const call = readFileSync(path.join(base, "gh.log"), "utf8").trim();
-    assert.match(call, new RegExp(`^release create v${version.replace(/\./g, "\\.")} .*--verify-tag --draft `));
+    assert.match(call, new RegExp(`^release create v${version.replace(/\./g, "\\.")} .*--verify-tag `));
+    assert.doesNotMatch(call, /(^| )--draft( |$)/, call);
     assert.equal(/(^| )--prerelease( |$)/.test(call), pre, call);
+  }
+});
+
+test("releasing.md requires every environment image.yml names to exist, limited to tags v*, before a tag", () => {
+  // GitHub creates an environment a job names on first use, with no rules: the docs must say to
+  // create each one, with its v* rule, before the tag that first uses it.
+  const yml = readFileSync(path.join(ROOT, ".github/workflows/image.yml"), "utf8");
+  const envs = [...new Set([...yml.matchAll(/^ {4}environment: ([\w-]+)$/gm)].map((m) => m[1]))];
+  assert.ok(envs.length > 0, "image.yml names no environment");
+  const doc = readFileSync(path.join(ROOT, "docs/releasing.md"), "utf8");
+  const rule = doc.match(/^- \*\*Both environments exist before a tag is pushed\.\*\*[\s\S]*?(?=\n- |\n\n)/m);
+  assert.ok(rule, "docs/releasing.md has no rule that the environments exist before a tag");
+  for (const env of envs) {
+    assert.match(rule[0], new RegExp("`" + env + "`\\s+with deployments limited\\s+to tags `v\\*`"), env);
   }
 });
 
@@ -2061,6 +2125,44 @@ test("M2: a default backup leaves out the agents' sign-in files; --include-secre
   );
 });
 
+test("#130: backups leave out the pull-request review caches; a restore works without them", async () => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  const cache = "untrusted-cache/0a1b2c/turbo/entry";
+  const kept = ["repos/s/w.git/HEAD", "untrusted/r1/home/notes.txt", "agent-home/a1/notes.txt"];
+  for (const f of [cache, "untrusted-cache/3d4e5f/pnpm-store/x", ...kept]) {
+    mkdirSync(path.dirname(path.join(vol, f)), { recursive: true });
+    writeFileSync(path.join(vol, f), "x");
+  }
+  const inside = (file) =>
+    spawnSync("/bin/sh", ["-c", `tar -xOf "$1" data.tar.gz | tar -tzf -`, "sh", file], {
+      encoding: "utf8",
+    })
+      .stdout.split("\n")
+      .map((l) => l.replace(/^\.\//, "").replace(/\/$/, ""));
+  const a = path.join(w.base, "a.tar");
+  const b = path.join(w.base, "b.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  assert.equal(polvo(w, ["backup", b, "--include-secrets"]).code, 0);
+  for (const file of [a, b]) {
+    const names = inside(file);
+    assert.deepEqual(
+      names.filter((n) => n.startsWith("untrusted-cache")),
+      [],
+      `${path.basename(file)} holds the review caches`,
+    );
+    for (const f of kept) assert.ok(names.includes(f), `${f} is missing from ${path.basename(file)}`);
+  }
+  // Restored: the rest of the data is back, and the caches are gone (the next review builds its
+  // own: the engine makes untrusted-cache/ again when a batch needs it).
+  rmSync(path.join(vol, "repos"), { recursive: true });
+  const r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /data volume restored/);
+  for (const f of kept) assert.ok(existsSync(path.join(vol, f)), `${f} was not restored`);
+  assert.ok(!existsSync(path.join(vol, "untrusted-cache")), "a review cache outlived the restore");
+});
+
 test("restore: refuses onto an install with an account without --force; with --force backs it up first", async () => {
   const w = await installed();
   const a = path.join(w.base, "a.tar");
@@ -2327,7 +2429,7 @@ test("#83: a SQLite backup restores, the one polvo upgrade takes first too, afte
   // The backup a failed upgrade took, restored after its automatic rollback.
   writeFileSync(path.join(w.state, "accounts"), "1\n");
   writeFileSync(path.join(w.state, "verify-fail"), "");
-  r = polvo(w, ["upgrade", "0.2.0"]);
+  r = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(r.code, 1, r.all);
   assert.match(r.all, /\(polvo restore --force\)/);
   rmSync(path.join(w.state, "verify-fail"));
@@ -2337,7 +2439,7 @@ test("#83: a SQLite backup restores, the one polvo upgrade takes first too, afte
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /Restored 2 database files/);
   // An upgrade that went through, then polvo rollback, then its backup.
-  assert.equal(polvo(w, ["upgrade", "0.2.0"]).code, 0);
+  assert.equal(polvo(w, ["upgrade", "0.9.0"]).code, 0);
   assert.equal(polvo(w, ["rollback"]).code, 0);
   const second = pre(w).split("\n").find((f) => f !== first);
   assert.ok(second, "no backup before the second upgrade");
@@ -2472,25 +2574,25 @@ test("restore refuses a backup of the other database, and a SQLite copy with a n
 
 test("upgrade: backup first; a failed wall check rolls back to the previous version", async () => {
   const w = await installed();
-  const bad = polvo(w, ["upgrade", "0.2.0", "--digest", `sha256:a${"@".repeat(63)}`]);
+  const bad = polvo(w, ["upgrade", "0.9.0", "--digest", `sha256:a${"@".repeat(63)}`]);
   assert.equal(bad.code, 1, bad.all);
   assert.match(bad.all, /--digest is sha256:<64 hex>/);
   writeFileSync(path.join(w.state, "verify-fail"), "");
-  const r = polvo(w, ["upgrade", "0.2.0"]);
+  const r = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(r.code, 1, r.all);
   assert.match(r.all, new RegExp(String.raw`rolling back to ${VERSION_RX}`));
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.ok(
-    spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-upgrade-${VERSION}-to-0.2.0-*.tar`]).status ===
+    spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-upgrade-${VERSION}-to-0.9.0-*.tar`]).status ===
       0,
   );
   rmSync(path.join(w.state, "verify-fail"));
-  const ok = polvo(w, ["upgrade", "0.2.0"]);
+  const ok = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(ok.code, 0, ok.all);
   const env = envOf(path.join(w.dir, ".env"));
-  assert.equal(env.POLVO_VERSION, "0.2.0");
+  assert.equal(env.POLVO_VERSION, "0.9.0");
   assert.equal(env.POLVO_PREVIOUS_VERSION, VERSION);
-  assert.match(log(w), /docker pull ghcr\.io\/polvera-org\/polvo:0\.2\.0/);
+  assert.match(log(w), /docker pull ghcr\.io\/polvera-org\/polvo:0\.9\.0/);
 });
 
 test("m1: a failed boot self-test stops the stack and exits 5 (no crash loop); any other failed start is stopped too", async () => {
@@ -2522,13 +2624,13 @@ const pre = (w) =>
 test("m5: a failed pull puts .env back; an interrupted upgrade puts it back too and releases the lock", async () => {
   const w = await installed();
   writeFileSync(path.join(w.state, "pull-fail"), "");
-  let r = polvo(w, ["upgrade", "0.2.0"]);
+  let r = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, new RegExp(String.raw`could not pull 0\.2\.0; still on ${VERSION_RX}`));
+  assert.match(r.all, new RegExp(String.raw`could not pull 0\.9\.0; still on ${VERSION_RX}`));
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   rmSync(path.join(w.state, "pull-fail"));
   writeFileSync(path.join(w.state, "pull-interrupt"), "");
-  r = polvo(w, ["upgrade", "0.2.0"]);
+  r = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(r.code, 130, r.all);
   assert.match(r.all, new RegExp(String.raw`upgrade interrupted; the files and settings of ${VERSION_RX} are back`));
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
@@ -2539,21 +2641,21 @@ test("m5: no backup, no upgrade: a database that does not start refuses it; --no
   const w = await installed();
   rmSync(path.join(w.state, "up"));
   writeFileSync(path.join(w.state, "up-fail"), "");
-  let r = polvo(w, ["upgrade", "0.2.0"]);
+  let r = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(r.code, 1, r.all);
   assert.match(r.all, /no backup can be taken and nothing was changed/);
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.ok(!existsSync(path.join(w.dir, "rollback")), "the upgrade went on");
   rmSync(path.join(w.state, "up-fail"));
   // The database is down but starts: it is started for the backup.
-  r = polvo(w, ["upgrade", "0.2.0"]);
+  r = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(r.code, 0, r.all);
   assert.match(log(w), /compose .* up -d --wait --no-build db$/m);
   assert.ok(pre(w), "no backup before the upgrade");
   // --no-backup: explicit, and said.
   const w2 = await installed();
   rmSync(path.join(w2.state, "up"));
-  r = polvo(w2, ["upgrade", "0.2.0", "--no-backup"]);
+  r = polvo(w2, ["upgrade", "0.9.0", "--no-backup"]);
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /--no-backup: no backup before the upgrade/);
   assert.equal(pre(w2), "");
@@ -2561,14 +2663,14 @@ test("m5: no backup, no upgrade: a database that does not start refuses it; --no
 
 test("m5: polvo rollback verifies the walls; a held lock refuses a second upgrade", async () => {
   const w = await installed();
-  assert.equal(polvo(w, ["upgrade", "0.2.0"]).code, 0);
+  assert.equal(polvo(w, ["upgrade", "0.9.0"]).code, 0);
   const verifies = (log(w).match(/polvo\.mjs verify/g) ?? []).length;
   let r = polvo(w, ["rollback"]);
   assert.equal(r.code, 0, r.all);
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.equal((log(w).match(/polvo\.mjs verify/g) ?? []).length, verifies + 1);
   mkdirSync(path.join(w.dir, ".polvo.lock"));
-  r = polvo(w, ["upgrade", "0.2.0"]);
+  r = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(r.code, 1, r.all);
   assert.match(r.all, /another polvo command holds this install's lock \(.*, no pid recorded\)/);
 });
@@ -3441,25 +3543,25 @@ test("S5: a second run applies a changed flag: a new URL (pages worked out again
 test("S5: a newer release upgrades through polvo upgrade after one question; an older one is refused; a non-server install there is refused", async () => {
   const w = serverWorld();
   assert.equal(srv(w, await portArgs()).code, 0);
-  // Release 0.2.0's own install.sh (its sums are not needed: it hands over to polvo upgrade).
-  const v2 = path.join(w.base, "install-0.2.0.sh");
+  // Release 0.9.0's own install.sh (its sums are not needed: it hands over to polvo upgrade).
+  const v2 = path.join(w.base, "install-0.9.0.sh");
   writeFileSync(
     v2,
-    readFileSync(path.join(w.rel, "install.sh"), "utf8").replace(/^DEFAULT_VERSION=.*$/m, "DEFAULT_VERSION=0.2.0"),
+    readFileSync(path.join(w.rel, "install.sh"), "utf8").replace(/^DEFAULT_VERSION=.*$/m, "DEFAULT_VERSION=0.9.0"),
   );
   let r = srv(w, [], { cmd: v2, tty: "\n" });
   assert.equal(r.code, 0, r.all);
-  assert.ok(r.err.includes(`Upgrade ${VERSION} -> 0.2.0? [Y/n] `));
-  assert.match(log(w), new RegExp(`^polvo upgrade 0\\.2\\.0 --digest ${DIGEST}$`, "m"));
+  assert.ok(r.err.includes(`Upgrade ${VERSION} -> 0.9.0? [Y/n] `));
+  assert.match(log(w), new RegExp(`^polvo upgrade 0\\.9\\.0 --digest ${DIGEST}$`, "m"));
   r = srv(w, ["--public-url", "polvo.example.com"], { cmd: v2 });
   assert.equal(r.code, 2, r.all);
   assert.match(r.all, /upgrade first/);
   // Older: refused with the way back.
   const dotenv = path.join(w.dir, ".env");
-  writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_VERSION=.*$/m, "POLVO_VERSION=0.3.0"));
+  writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_VERSION=.*$/m, "POLVO_VERSION=99.0.0"));
   r = srv(w, []);
   assert.equal(r.code, 1, r.all);
-  assert.ok(r.all.includes(`0.3.0 is installed; this installer is ${VERSION}. To go back to the version before the last upgrade: polvo rollback.`));
+  assert.ok(r.all.includes(`99.0.0 is installed; this installer is ${VERSION}. To go back to the version before the last upgrade: polvo rollback.`));
   // An install there that is not a server install: not moved.
   writeFileSync(dotenv, readFileSync(dotenv, "utf8").replace(/^POLVO_LAYOUT=.*\n/m, "").replace(/^POLVO_VERSION=.*$/m, `POLVO_VERSION=${VERSION}`));
   r = srv(w, []);

@@ -341,4 +341,60 @@ describe.skipIf(!available)("instances (G10)", () => {
       input: { q: "acme/one" },
     });
   });
+
+  it("a slot added in a later version: a copy stored without it previews, updates and resets with the entry's default", async () => {
+    const bundle = await world();
+    const { automation } = await w.automations.installInstance(
+      w.space,
+      q("acme/one", { repo: "acme/one", label: "bug" }),
+    );
+    const other = await w.automations.installInstance(
+      w.space,
+      q("acme/two", { repo: "acme/two", label: "docs", poll: 300 }),
+    );
+    const entry = bundle.automations![0]!;
+    entry.version = 2;
+    entry.graph = {
+      ...entry.graph,
+      nodes: entry.graph.nodes.map((n) =>
+        n.id === "watch" ? { ...n, config: { ...n.config, pollSeconds: { $param: "poll" } } } : n,
+      ),
+    };
+    // Without a default the stored params cannot fill the new slot: every path refuses.
+    for (const attempt of [
+      () => w.automations.previewUpdate(w.space, automation.id),
+      () => w.automations.updateFromSource(w.space, automation.id),
+      () => w.automations.resetInstance(w.space, automation.id),
+    ])
+      expect(await caught(attempt())).toMatchObject({
+        code: "invalid_input",
+        message: expect.stringMatching(/needs a value for poll/) as string,
+      });
+
+    entry.paramDefaults = { poll: 60 };
+    const preview = await w.automations.previewUpdate(w.space, automation.id);
+    expect(configOf(preview.incoming.graph, "watch")).toEqual({
+      repo: "acme/one",
+      pollSeconds: 60,
+      labels: ["bug"],
+    });
+    const updated = await w.automations.updateFromSource(w.space, automation.id);
+    expect(updated.source).toMatchObject({ installedVersion: 2, edited: false });
+    expect(configOf(updated.automation.graph, "watch")).toMatchObject({ pollSeconds: 60 });
+    // The stored params stay the copy's own: the default is filled in at each render.
+    expect(updated.automation.sourceParams).toEqual({ repo: "acme/one", label: "bug" });
+    const reset = await w.automations.resetInstance(w.space, automation.id);
+    expect(configOf(reset.automation.graph, "watch")).toMatchObject({ pollSeconds: 60 });
+
+    // A copy's own value wins over the default.
+    const mine = await w.automations.updateFromSource(w.space, other.automation.id);
+    expect(configOf(mine.automation.graph, "watch")).toMatchObject({
+      repo: "acme/two",
+      pollSeconds: 300,
+    });
+    // The single copy of an entry with slots is still refused: defaults fill an instance's params only.
+    expect(await caught(w.automations.install(w.space, "sample", "sample/review"))).toMatchObject({
+      code: "invalid_input",
+    });
+  });
 });

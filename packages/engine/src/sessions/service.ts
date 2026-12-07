@@ -8,7 +8,9 @@ import {
   endOpenCallSessions,
   endSession,
   getAgent,
+  getMainAgent,
   getSession,
+  getThread,
   listCallSessions,
   listCallSessionsWithout,
   readCallSession,
@@ -19,6 +21,8 @@ import { EngineError, pausedError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { EngineThreads } from "../threads/service.js";
 import type { SessionActions } from "./actions.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Which calls `listCalls` reads: one agent's or all, newest first, paged by start time. */
 export interface CallListQuery {
@@ -70,6 +74,7 @@ export type EngineSessions = SessionService &
     | "saveAttachment"
     | "prepareWorkspace"
     | "freshness"
+    | "workspaceBranches"
     | "sync"
     | "gitCredentialFor"
   >;
@@ -161,6 +166,23 @@ export function createSessions(d: {
     deleteCall: (space, sessionId, o) => threads.deleteCall(space, sessionId, o),
     routineThread: (space, automationId) => threads.openRoutine(space, automationId),
     agentThread: (space, agentId) => threads.open(space, agentId),
+    async thread(space, threadId) {
+      // Not an id the table could hold (a hand-written graph): no such thread, not a query error.
+      if (!UUID.test(threadId)) return null;
+      const t = await getThread(space, threadId);
+      if (!t) return null;
+      return {
+        threadId: t.id,
+        kind: t.kind === "routine" ? "routine" : "agent",
+        agentId: t.agentId,
+        archived: t.archivedAt !== null,
+        child: t.parentThreadId !== null || t.origin === "child",
+      };
+    },
+    async mainAgent(space) {
+      const main = await getMainAgent(space);
+      return main ? { id: main.id } : null;
+    },
     startSegment: (space, threadId, input) => threads.startSegment(space, threadId, input),
     status: actions.status,
     diff: actions.diff,
@@ -173,6 +195,7 @@ export function createSessions(d: {
     saveAttachment: actions.saveAttachment,
     prepareWorkspace: actions.prepareWorkspace,
     freshness: actions.freshness,
+    workspaceBranches: actions.workspaceBranches,
     sync: actions.sync,
     gitCredentialFor: actions.gitCredentialFor,
   };

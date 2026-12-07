@@ -22,6 +22,7 @@ import {
   tempRunRequest,
 } from "@polvo/kernel/testing";
 
+import { readableSkillsDirOf } from "../src/args.js";
 import { fixedAuth, OAUTH_BETA } from "../src/auth.js";
 import { API_KEY_NOT_SUBSCRIPTION, createClaudeHarness } from "../src/harness.js";
 import { createClaudePlugin } from "../src/plugin.js";
@@ -115,6 +116,7 @@ describe("claude plugin", () => {
           "USER",
           "LOGNAME",
           "MCP_TOOL_TIMEOUT",
+          "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "DISABLE_AUTOUPDATER",
           "DISABLE_UPDATES",
@@ -265,6 +267,43 @@ describe("claude plugin", () => {
       expect(allow).toEqual(
         expect.arrayContaining([`Read(/${dirs.memoryDir}/**)`, `Edit(/${dirs.memoryDir}/**)`]),
       );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("development: the run's skills folder is readable by shell commands, never writable", async () => {
+    // As on the owner's Mac: the data folder, the state folder with it, in the denied HOME.
+    const home = mkdtempSync(join(tmpdir(), "polvo-fake-home-"));
+    const data = join(home, ".polvo-dev");
+    const dirs = {
+      workdir: join(data, "scratch", "abcd", "s1"),
+      home: join(data, "agent-home", "abcd"),
+      runDir: join(data, "runs", "r1"),
+      stateDir: join(data, "harness-state", "abcd"),
+    };
+    for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
+    const env = { POLVO_ISOLATION: "none", HOME: home, USER: "dev" };
+    const skills = [
+      { name: "Work loop", description: "d", body: "b", files: [{ path: "references/board.md", content: "B" }] },
+    ];
+    const under = (list: string[], dir: string) => list.filter((x) => x === dir || x.startsWith(dir + sep));
+    try {
+      const { req, settings } = await prepared({ env, req: { ...dirs, skills } });
+      const plugin = readableSkillsDirOf(req)!;
+      expect(plugin).toMatch(new RegExp(`^${join(dirs.stateDir, "claude", "skills")}/[0-9a-f]{32}$`));
+      const fs = settings.sandbox!.filesystem;
+      expect(fs.denyRead).toEqual([home, dirs.runDir]);
+      expect(under(fs.allowRead!, dirs.stateDir)).toEqual([plugin]);
+      expect(under(fs.allowRead!, dirs.runDir)).toEqual([]);
+      expect(under(fs.allowWrite!, dirs.stateDir)).toEqual([]);
+      expect(fs.denyWrite).toEqual(expect.arrayContaining([dirs.runDir, plugin]));
+      // No skills, no entry.
+      const none = await prepared({ env, req: dirs });
+      expect(under(none.settings.sandbox!.filesystem.allowRead!, dirs.stateDir)).toEqual([]);
+      // An untrusted run is handed no skills at all.
+      const untrusted = await prepared({ env, req: { ...dirs, skills, profile: "untrusted" } });
+      expect(under(untrusted.settings.sandbox!.filesystem.allowRead!, dirs.stateDir)).toEqual([]);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

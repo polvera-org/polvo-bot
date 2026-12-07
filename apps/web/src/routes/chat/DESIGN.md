@@ -191,8 +191,11 @@ Money is mentioned only when it stopped something.
 
 ## Dividers
 
-"New conversation", "Context tidied up", "Moved to another folder" and "Earlier messages hidden".
-Each is a hairline with a small mono label in the middle; a tap opens one sentence that says what
+"New conversation", "Context tidied up", "Moved to another folder" and "Earlier messages hidden",
+and the hand-over after a switch from the setup panel: "Ori continues on Codex · Auto, from a
+summary" or "Ori continues in docs-site, from a summary" (both when both changed). The server
+marks the hand-over and names only what moved; a note with nothing moved (a new target that kept
+the work on the old branch) reads "New conversation". Each is a hairline with a small mono label in the middle; a tap opens one sentence that says what
 the agent still remembers.
 
 ## Under "more", and why
@@ -202,13 +205,11 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 - **"+" in the composer:** attach a picture, and every slash command with its plain name. Slash is
   a shortcut for people who type; nobody has to know it exists.
 - **"…" at the end of the top bar** (in the header on a phone): New chat, All chats, Rename,
-  Archive, Clear this chat, Compact, Thinks with (program and model), Works in (workspace), the
-  agent's profile. These change the conversation, not the message.
+  Archive, Clear this chat, Compact, the agent's profile. These change the conversation, not the
+  message. What it thinks with and where it works are not here: the setup is reached from the
+  status line under the message box (and `/model`).
 - **A tool call's row:** plain words first; the command, the diff, the output and the tool's own
   name only once it is opened. A folded line opens to its rows, and each of those opens again.
-- **A quiet line on the first answer of a conversation** says which model was picked and where it
-  works. `ux.md` says no model names "unless asked"; the delegation asked for the pick as a quiet
-  one-liner. It is one line, once per conversation.
 
 ## States
 
@@ -310,46 +311,69 @@ One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of
 
 ## The status line
 
-A chat that works in a folder has one quiet line under the message box (`StatusLine.tsx`, the words
-in `workState.ts`). It is the only place the folder, the branch and the state of git are said:
-nothing about them stands in the top bar or above the message box. It states and asks nothing.
-Nothing in the conversation asks whether to keep or discard changes or suggests a pull request: the
-only card about a pull request is the approval card, when an agent proposed one or the owner asked
-for one.
+Every chat has one quiet line under the message box (`StatusLine.tsx`; the setup's words in
+`setup.ts`, the changes' in `workState.ts`). It says the round's setup in the order you would say
+it, then what the last message left: `Opus 4.5 · polvo-bot +2 · 2 folders behind`, then
+`3 uncommitted files +12 −4`. Nothing about the setup or the folders stands in the top bar or above
+the message box. It states and asks nothing. Nothing in the conversation asks whether to keep or
+discard changes or suggests a pull request: the only card about a pull request is the approval
+card, when an agent proposed one or the owner asked for one.
 
 Left to right, each part only when it applies:
 
 | Part | What it reads |
 | --- | --- |
-| The branch | `agent/fix-title`, in mono, after a branch icon. Once pushed, the branch on GitHub (`polvo/fix-title`). Before the first message: `shop-site · no branch yet`. A child its lead merged: `Merged into <lead chat>`, alone |
-| Where it goes | `→ dev`: the pull request's base, else the folder's base branch. Left out when not known |
-| Git | `2 commits behind, 2 commits ahead of dev`; only the half that is not zero (`3 commits behind dev`, `1 commit ahead of dev`); nothing when level |
+| Model | `Opus 4.5`; Auto reads with its program, `Codex · Auto`. The button's name and tooltip say the program too |
+| Folders | `polvo-bot +2` after a folder icon: the start folder first, then how many more. `No folder` for a chat that only chats (`Opus 4.5 · No folder`). A long name is cut with an ellipsis |
+| Behind | `2 folders behind`: how many of the chat's folders are behind their base. Nothing when none is |
 | Uncommitted files | `3 uncommitted files +12 −4`, in ink and semibold; the two counts in the diff colours (below). `Uncommitted files` with no number when no finished turn is on screen; `Uncommitted files in docs` for another folder of the chat |
-| Not pushed | `2 commits not pushed yet`, only once the branch is on GitHub (before that, "ahead" counts the same commits); `New commits not sent yet` on an open proposal |
 | A pull request on its way | `Pull request waits for your OK` (ink and semibold), `Pull request is being opened`, `Pull request could not be opened`, `Pull request waits on another one`. A lead whose helpers proposed some: `2 pull requests wait for your OK` |
 | The open pull request | `Pull request #53 open` (or `draft`), a link to GitHub. One that was merged or closed is not said, and nothing is counted |
 
-- **What the two numbers mean.** Behind: commits the folder's base branch gained since this
-  conversation's copy was made or last synced. Ahead: commits on the conversation's branch that the
-  base branch does not have (kept changes, and the merge commit a sync makes). Both come from
-  `GET /sessions/:id/freshness`, read when the chat opens, when a turn ends, when changes are kept,
-  discarded or sent, and once a minute. A count the server could not tell is left out, not guessed.
-  Kept changes are not said in other words: "ahead" is that.
-- **The branch is the way to another folder.** It is a button that opens a menu (the kit's `Menu`)
-  of the folders the agent may work in, the current one checked. Picking another asks first
-  (`ConfirmDialog`): "Start a new conversation in docs?", with what happens to this one. Cancel
-  changes nothing. Confirm makes the same change as "Works in…" under "…"; when changes are not
-  settled the server asks, and the same "First, the changes" dialog answers. With one folder there
-  is nowhere to go, so the branch is words. "No folder" stays under "…" › "Works in…", which is
-  also where a chat without a folder picks one (it has no line).
-- **The rest opens the Changes sheet** (one button: where it goes and the state). There the owner
-  acts by hand: Discard…, Open a pull request… and Keep changes while files are uncommitted; Open
-  a pull request… once they are kept; a link to the pull request once it is open. The same actions
-  are the `/diff`, `/commit`, `/discard` and `/pr` commands behind the composer's plus button.
-  Asking for a pull request closes the sheet and shows the approval card.
+No branch, no base branch and no commit counts on the line: the panel's folder rows and the
+Changes sheet say them. A child its lead merged reads `Merged into <lead chat>` after its setup.
+On a phone the same parts stay on one line with shorter words (`2 behind`, `3 files +12 −4`); the
+folders part gives way first.
+
+- **The setup is one button, and opens one panel** (`SetupPanel.tsx`): the kit's `Popover`,
+  anchored above the line, 440 px, on a wide screen; the kit's `Sheet` from the bottom on a phone.
+  Two sections under the two questions the app asks: **Thinks with** (the programs as a
+  `SegmentedControl`, then the models as chips, **Auto** first: the agent picks per task; another
+  program lands on Auto) and **Works in** (every folder of the space as a row with a `Checkbox`;
+  checked ones in bold). A checked git folder has one more line: its branch (`new branch` before
+  the first message), `→` its base as a small pill that opens the folder's branches under the row
+  (the 50 newest, with "Find a branch" above them for any other by the start of its name; opening
+  it fetches the folder once, so a branch pushed since shows too), and how far behind it is with **Sync** (the same action as "Fetch and sync"), or "Up to date",
+  or "Starts from the latest main". When the line is too narrow, that state wraps under it; a
+  long branch name ends in an ellipsis and its tooltip gives it whole. A folder that is not git says "Not a git folder". With two or
+  more ticked, the start folder says **Starts here**; the others offer a quiet "Start here".
+  Nothing ticked is "No folder: just chat."
+- **Changes are staged; Apply is one click.** The footer says "Applies from your next message."
+  with Cancel and Apply; with nothing changed it is only Done. Ticking or unticking a folder and
+  another base apply without a question. Sync acts at once.
+- **The calm step, for the changes that hand over:** another program or another model (Auto to a
+  model and back included: the server starts a new conversation for each), or another start
+  folder (once something was said; from no folder to one, or from one to none, asks nothing).
+  Apply turns the footer into "Ori will continue on Claude Code · Sonnet. We'll carry the conversation over as a summary,
+  so some detail may not make it." with **Switch** (solid ink) and Cancel. The choices above dim
+  and cannot be touched; Cancel or Escape goes back to them. No icon, no lime, no flame. Nothing
+  starts a new conversation: the same chat continues, and the divider above says so. When changes
+  are not settled the server asks, and the "First, the changes" dialog answers.
+- **The changes open the Changes sheet** (one button). With nothing uncommitted and the changes
+  kept or sent, it reads `Changes`. There the owner acts by hand: Discard…, Open a pull request…
+  and Keep changes while files are uncommitted; Open a pull request… once they are kept; a link to
+  the pull request once it is open. The same actions are the `/diff`, `/commit`, `/discard` and
+  `/pr` commands behind the composer's plus button. Asking for a pull request closes the sheet and
+  shows the approval card.
+- **The branch is said in the sheet**, first: `agent/fix-title → dev. 2 commits ahead of dev.
+  1 commit not pushed yet.` Behind: commits the base gained since this conversation's copy was made
+  or last synced. Ahead: commits on the conversation's branch that the base does not have (kept
+  changes, and the merge commit a sync makes); both from `GET /sessions/:id/freshness`. "Not
+  pushed" only once the branch is on GitHub (before that, "ahead" counts the same commits); `New
+  commits not sent yet` on an open proposal. A count the server could not tell is left out.
 - **What else the sheet holds:**
   - first, while a folder is behind its base: "shop-site is 2 commits behind dev" with **Fetch and
-    sync** (`FolderSync.tsx`). Not drawn when level. A sync is a plain merge, tried without
+    sync** (`FolderSync.tsx`), the same action as Sync on each folder's row in the setup panel. Not drawn when level. A sync is a plain merge, tried without
     touching the copy; when it would conflict nothing moves, the files are named under the
     folder, and one sky button, "Ask Shop Assistant to resolve", sends an ordinary message into
     the conversation (as if typed) asking the agent to merge the base in and resolve those
@@ -397,7 +421,8 @@ the kit's `Icon`.
 Checked against the glossary in `ux.md`: conversation (never session or segment), program (never
 harness), workspace, changes, Keep and Discard (never commit and revert, except the `/commit`
 shortcut, glossed "Keep the changes"), pull request, automation, approval, "tidied up" (never
-compacted), "Thinks with", "Works in", helper. No exclamation marks. Errors say what happened and
+compacted), "Thinks with" and "Works in" (the setup panel's two headings), "Starts here",
+"Switch", "Auto", helper. No exclamation marks. Errors say what happened and
 what to do next.
 
 ## Layouts considered
@@ -417,7 +442,9 @@ what to do next.
 
 Nobody has looked at this in a browser since the restyle. Light and dark, hover against open, and
 360 px are right by the rules above and by reading the CSS, not by eye. That includes the single
-status line (its wrap at 360 px, the branch menu opening upward, the sheet's two quiet sections).
+status line (its wrap at 360 px, the sheet's two quiet sections). The setup panel was looked at in
+a browser on the mock (light and dark, 1280 and 390 px, the panel open and the calm step); see the
+branch's hand-over for what was and was not checked.
 
 The tool rows were approved by the owner as a mockup, not as built. The tests cover the order, the
 folding, the words, a terminal call's and an edit's details, the command's layout and Copy, and

@@ -94,8 +94,6 @@ const env: ChatEnv = {
   session: null,
   workspaceName: "polvo-bot",
   readOnly: false,
-  thinksWith: (h, m) => `${h} ${m}`,
-  openModel: null,
   say: null,
 };
 

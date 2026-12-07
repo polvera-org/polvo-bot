@@ -1,4 +1,5 @@
-// The agent profile screen's reads (`GET /agents/:id/profile`, `GET /agent-status`) and pause
+// The agent profile screen's reads (`GET /agents/:id/profile`, `GET /agent-status`), the
+// composer's list of the agent's skills (`GET /agents/:id/skills`) and pause
 // (`POST /agents/:id/pause`). The facts come joined, so the screen needs no other request. A
 // paused agent is refused new work by the engine itself (`pausedError`): chat, automation steps
 // and work handed to it all start through `startInSession`.
@@ -18,7 +19,7 @@ import {
 } from "@polvo/db";
 import type { Agent } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { agentPauseInput, agentProfileSchema, agentStatusSchema } from "@polvo/shared";
+import { agentPauseInput, agentProfileSchema, agentSkillSchema, agentStatusSchema } from "@polvo/shared";
 import type {
   AgentProfileDto,
   AgentProfilePerson,
@@ -223,6 +224,14 @@ export function agentProfileRoutes(app: ZApp, ctx: RouteContext): void {
     const p = await profileOf(ctx, spaceOf(req), req.params.id);
     if (!p) throw notFound("That agent");
     return p;
+  });
+
+  // The skills its runs get (the same list as `runs/request.ts`), for "/" in the composer.
+  app.get("/api/agents/:id/skills", { schema: { params: idParam, response: { 200: z.object({ items: z.array(agentSkillSchema) }) } } }, async (req) => {
+    const space = spaceOf(req);
+    const agent = await getAgent(space, req.params.id);
+    if (!agent || agent.deletedAt) throw notFound("That agent");
+    return { items: (await listAgentSkills(space, agent.id)).map((s) => ({ name: s.name, description: s.description })) };
   });
 
   app.get("/api/agent-status", { schema: { response: { 200: z.object({ items: z.array(agentStatusSchema) }) } } }, async (req) => {

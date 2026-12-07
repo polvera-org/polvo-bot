@@ -55,6 +55,8 @@ export {
   BRANCH_OPS,
   CORE_NODE_TYPES,
   budgetMessage,
+  NO_MAIN_AGENT,
+  PICKED_CHAT_OF_FORMER_MAIN,
   createCoreNodes,
   evaluateBranch,
   extrasOf,
@@ -84,6 +86,8 @@ export {
 export {
   MAX_PARALLEL,
   edgeState,
+  earnsCard,
+  isGate,
   planStep,
   type EdgeState,
   type NodeSnapshot,
@@ -102,6 +106,7 @@ export {
   type Timers,
   type Transition,
 } from "./runner/runner.js";
+export { stepKey, stepOfKey } from "./runner/step-key.js";
 
 // Triggers and schedules.
 export {
@@ -137,6 +142,7 @@ export {
 
 // Bundled automations.
 export {
+  asksMainAgent,
   automationHash,
   bundledAutomations,
   graphDiff,

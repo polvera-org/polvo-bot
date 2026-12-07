@@ -151,12 +151,12 @@ export const pinRefOf = (checkoutPath: string) =>
 
 /**
  * The host's side of an untrusted edit run (design §6.9): commit what the agent left in its
- * pinned checkout, and throw the checkout away. Only for a session in a workspace the calling
+ * pinned checkout, read that commit's patch for the plugin's guard, and throw the checkout away. Only for a session in a workspace the calling
  * plugin manages, on an agent/* branch.
  */
 export function createFixCheckout(
   d: PublishDeps,
-): Pick<ManagedWorkspaceService, "commitFix" | "discardFix"> {
+): Pick<ManagedWorkspaceService, "commitFix" | "discardFix" | "fixPatch"> {
   async function load(space: SpaceRef, q: { pluginId: string; sessionId: string }) {
     const session = await getSession(space, q.sessionId);
     if (!session) throw new EngineError("not_found", "That session does not exist.");
@@ -172,6 +172,17 @@ export function createFixCheckout(
     const rt = await d.spaces.resolve(space);
     return { session, rt, ref: checkoutRefOf(d.spaces, rt, session) };
   }
+  /** A workspace refusal as the engine's, its message redacted; anything else as it is. */
+  const refusedBy = (err: unknown): never => {
+    if (isWorkspaceError(err))
+      throw new EngineError(
+        "refused",
+        d.redactor.redact(err.message),
+        { reason: err.code },
+        { cause: err },
+      );
+    throw err;
+  };
 
   return {
     async commitFix(space, q) {
@@ -207,14 +218,17 @@ export function createFixCheckout(
           ? { sha: null, files: 0 }
           : { sha: branch.tip, files: branch.files.length };
       } catch (err) {
-        if (isWorkspaceError(err))
-          throw new EngineError(
-            "refused",
-            d.redactor.redact(err.message),
-            { reason: err.code },
-            { cause: err },
-          );
-        throw err;
+        return refusedBy(err);
+      }
+    },
+
+    async fixPatch(space, q) {
+      const { ref } = await load(space, q);
+      if (!ref) throw new EngineError("no_checkout", "That session has no checkout.");
+      try {
+        return await d.workspaces.branchPatch(ref);
+      } catch (err) {
+        return refusedBy(err);
       }
     },
 

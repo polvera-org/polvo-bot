@@ -16,11 +16,11 @@ import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { QuestionIcon } from "@phosphor-icons/react/dist/csr/Question";
 import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import type { AutomationNode, NodeRunDto } from "@polvo/shared";
+import { MAIN_AGENT_REF, type AutomationNode, type NodeRunDto } from "@polvo/shared";
 import { AgentAvatar, Icon, type IconGlyph } from "@polvo/ui";
 import { useMemo } from "react";
 
-import { useAgents, useEditorCatalog } from "../../api";
+import { useAgents, useEditorCatalog, useSpaceSettings } from "../../api";
 import { agentSeed } from "../../lib/agents";
 import { stepLook, type AgentName, type StepLook } from "./editor/model/words";
 import { asksOwner, isChoice, type RunLook } from "./words";
@@ -117,23 +117,58 @@ export function StepGlyph({
   );
 }
 
-/** Agents by id, the catalog, and the names the editor's wording helpers want. */
+/** The step asks the space's main agent by reference (`MAIN_AGENT_REF`), not one agent by id. */
+export const asksMainAgent = (node: Pick<AutomationNode, "config">): boolean =>
+  node.config.agentId === MAIN_AGENT_REF;
+
+/**
+ * The names the wording helpers read a step's agent by: each agent's, and the main agent's under
+ * the reference, so a step that asks it reads "Ask Ori" and "Ori's answer".
+ */
+export function agentNamesOf(
+  agents: readonly { id: string; name: string }[],
+  mainAgentId: string | null,
+): AgentName[] {
+  const names: AgentName[] = agents.map((a) => ({ id: a.id, name: a.name }));
+  const main = mainAgentId ? agents.find((a) => a.id === mainAgentId) : undefined;
+  if (main) names.push({ id: MAIN_AGENT_REF, name: main.name });
+  return names;
+}
+
+/**
+ * Agents by id, the catalog, and the names the editor's wording helpers want. A step that asks the
+ * main agent by reference reads as the space's main agent now (`mainAgentId`), everywhere.
+ */
 export function useAutomationContext() {
   const agents = useAgents();
   const catalog = useEditorCatalog();
+  const settings = useSpaceSettings();
+  const mainAgentId = settings.data?.mainAgentId ?? null;
   return useMemo(() => {
     const list = agents.data ?? [];
     const byId = new Map(list.map((a) => [a.id, a]));
-    const names: AgentName[] = list.map((a) => ({ id: a.id, name: a.name }));
+    const main = mainAgentId ? byId.get(mainAgentId) : undefined;
+    const names = agentNamesOf(list, mainAgentId);
     return {
       ready: Boolean(catalog.data && agents.data),
+      /**
+       * The agents list and the space's main agent have come: an id missing from the list is no
+       * live agent, and a step that asks the main agent finds none, not one still on its way.
+       */
+      agentsLoaded: agents.data !== undefined && settings.data !== undefined,
       catalog: catalog.data,
       agents: list,
       names,
+      /** The space's main agent, when it has one. */
+      mainAgent: main,
       agentOf: (node: Pick<AutomationNode, "config">) =>
-        typeof node.config.agentId === "string" ? byId.get(node.config.agentId) : undefined,
+        asksMainAgent(node)
+          ? main
+          : typeof node.config.agentId === "string"
+            ? byId.get(node.config.agentId)
+            : undefined,
       stepLookOf: (node: Pick<AutomationNode, "type" | "config">): StepLook =>
         catalog.data ? stepLook(node, catalog.data) : "unknown",
     };
-  }, [agents.data, catalog.data]);
+  }, [agents.data, catalog.data, settings.data, mainAgentId]);
 }

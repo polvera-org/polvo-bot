@@ -13,6 +13,7 @@ import { POLVO_REMOTE_BRANCH_RE, assertBranchName } from "./paths.js";
 import {
   classifyRemoteUrl,
   getPr as getPrRequest,
+  landedPr as landedPrRequest,
   openPr as openPrRequest,
   updatePr as updatePrRequest,
   pushFailureDetail,
@@ -21,6 +22,8 @@ import {
   withRemoteEnv,
   type GitAuth,
   type GithubResult,
+  type LandedPr,
+  type LandedPrInput,
   type OpenPrInput,
   type OpenPrResult,
   type PrRef,
@@ -171,7 +174,8 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
                   extraEnv,
                   timeoutMs: netTimeout,
                   safeDirs: protocols.includes("file") ? [o.remoteUrl] : [],
-                  ok: o.createOnly || o.onto ? [0, 1] : [0],
+                  // 1: a ref was rejected; the porcelain lines say why.
+                  ok: [0, 1],
                 },
               ),
           );
@@ -182,6 +186,14 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
                 o.onto
                   ? `${remoteBranch} moved: it is no longer at the expected head`
                   : `the remote already has a branch named ${remoteBranch}`,
+              );
+            // Not a fast-forward ("non-fast-forward", or "fetch first" when the remote's commits
+            // are not even in the mirror): the same push can never go through.
+            if (/\[rejected\] \((non-fast-forward|fetch first)\)/.test(pushed.stdout))
+              throw new WorkspaceError(
+                "diverged",
+                `Not a fast-forward: ${remoteBranch} on the remote has commits this branch does not`,
+                { details: { remoteBranch } },
               );
             const detail = pushFailureDetail(pushed.stdout, pushed.stderr);
             const hint = pushFailureHint(`${pushed.stdout}\n${pushed.stderr}`);
@@ -228,6 +240,22 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
       o: { apiBase?: string | null; signal?: AbortSignal } = {},
     ): Promise<GithubResult<PrState>> {
       return getPrRequest(i, {
+        apiBase: o.apiBase ?? apiBase,
+        fetch: fetchImpl,
+        log,
+        ...(o.signal ? { signal: o.signal } : {}),
+      });
+    },
+
+    /**
+     * The merged pull request of a branch that already holds a commit (a push refused as not a
+     * fast-forward, #224), or null. Never throws for GitHub's answer.
+     */
+    async landedPr(
+      i: LandedPrInput,
+      o: { apiBase?: string | null; signal?: AbortSignal } = {},
+    ): Promise<GithubResult<LandedPr | null>> {
+      return landedPrRequest(i, {
         apiBase: o.apiBase ?? apiBase,
         fetch: fetchImpl,
         log,

@@ -50,6 +50,6 @@ export {
 export type { RecordMessage, RecordRun } from "./record.js";
 export { MAX_CALL_SUMMARY_CHARS, MAX_CARRIED_CALL_CHARS, capTranscript } from "./carried.js";
 export { createRunMemory, recordRunMemory } from "./memory.js";
-export type { EngineMemory, RunMemoryView } from "./memory.js";
+export type { EngineMemory, RunMemoryView, SharedNote } from "./memory.js";
 export { pickHarness } from "./routing.js";
 export type { Pick as HarnessPick } from "./routing.js";

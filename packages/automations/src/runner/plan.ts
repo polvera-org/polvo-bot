@@ -2,7 +2,7 @@
 // snapshot and the node rows, it says which nodes to skip, which to start and whether the run is
 // over. It touches no database and no clock of its own, so the property tests can run it
 // thousands of times.
-import { DEFAULT_PORT, type AutomationGraph } from "@polvo/kernel";
+import { DEFAULT_PORT, type AutomationGraph, type GraphNode } from "@polvo/kernel";
 
 import { topoOrder } from "../graph/topology.js";
 
@@ -119,4 +119,41 @@ export function planStep(
     else close = "partial";
   }
   return { skip, start, close, nextWakeAt };
+}
+
+/**
+ * A step that only decides whether a run does anything: a `core.branch`, or a `core.call_tool`
+ * whose tool only reads (`isReadTool`). A tool that writes, or one the space does not know, is not
+ * a gate: it may have changed something, which is worth a message.
+ */
+export function isGate(node: GraphNode, isReadTool: (name: string) => boolean): boolean {
+  if (node.type === "core.branch") return true;
+  return node.type === "core.call_tool" && typeof node.config.tool === "string" && isReadTool(node.config.tool);
+}
+
+/**
+ * Whether the run has earned its card in the routine's thread yet. A run that only read tools and
+ * branched so far waits; one that ends there, with a step skipped (a branch not taken), never gets
+ * one: an hour the Work loop says "not now" leaves no message and no unread, only its row in the
+ * run history. Anything else gets its card: a step past the gates starts (a tool that writes
+ * included), a step waits (an approval), the run fails, or it ends with nothing skipped (it did all
+ * it was asked). `gate` is `isGate` with the space's tools.
+ */
+export function earnsCard(
+  graph: AutomationGraph,
+  nodes: ReadonlyMap<string, Pick<NodeSnapshot, "status">>,
+  close: RunCloseState | null,
+  triggerId: string | null,
+  gate: (node: GraphNode) => boolean,
+): boolean {
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  for (const [id, { status }] of nodes) {
+    if (status === "waiting") return true;
+    if (id === triggerId || status === "pending" || status === "skipped") continue;
+    const node = byId.get(id);
+    if (!node || !gate(node)) return true;
+  }
+  if (close === null) return false;
+  if (close !== "succeeded") return true;
+  return ![...nodes.values()].some((n) => n.status === "skipped");
 }

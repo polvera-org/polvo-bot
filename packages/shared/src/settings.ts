@@ -154,6 +154,11 @@ export const spaceSettingsSchema = z.object({
     ORCHESTRATION_DEFAULTS.mergeMaxConflictFiles,
   ),
   maxChildren: orchestrationFields.maxChildren.default(ORCHESTRATION_DEFAULTS.maxChildren),
+  /**
+   * The space's main agent: the one routines and channels ask and team lines start from. Read
+   * only here; `POST /api/agents/:id/main` sets it. Null when no live agent qualifies.
+   */
+  mainAgentId: z.uuid().nullable(),
 });
 type OrchestrationSettings = keyof typeof orchestrationFields;
 /** The orchestration numbers are optional in the type only; the schema fills them in. */

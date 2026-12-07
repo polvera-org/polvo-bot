@@ -4,7 +4,7 @@
 // a message, and what the Claude plugin really handed the CLI.
 import { getThread, schemaNameForSpace } from "@polvo/db";
 import { countRows, selectRows } from "@polvo/db/testing";
-import { agentEditorOptions, agentHelpResult, agentSchema, skillSchema, threadSchema } from "@polvo/shared";
+import { agentEditorOptions, agentHelpResult, agentSchema, skillSchema, spaceSettingsSchema, threadSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, SkillCreateInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -22,6 +22,7 @@ interface AgentsClient {
   createAgent(body: AgentCreateInput): Promise<unknown>;
   updateAgent(id: string, body: AgentPatch): Promise<unknown>;
   deleteAgent(id: string): Promise<void>;
+  makeMainAgent(id: string): Promise<unknown>;
   draftAgentInstructions(body: unknown): Promise<unknown>;
   reviseAgentInstructions(body: unknown): Promise<unknown>;
   getAgentEditorOptions(): Promise<unknown>;
@@ -103,6 +104,17 @@ describe.skipIf(!reachable)("agents contract (web client against the composed se
     expect(err.code).toBe("validation_error");
   });
 
+  it("updateAgent: an agent whose name another one shares saves its changes, its name sent or not", async () => {
+    // 0.2.1: the Market added a second "Ori"; the owner's own one must still save.
+    const a = agent(await web.createAgent({ name: "Twin", job: "The first one" }));
+    const b = agent(await web.createAgent({ name: "Twin", job: "The second one" }));
+    expect(b.slug).not.toBe(a.slug);
+    expect(agent(await web.updateAgent(a.id, { instructions: "Changed." }))).toMatchObject({ name: "Twin", instructions: "Changed." });
+    expect(agent(await web.updateAgent(a.id, { name: "Twin", job: "Still the first" }))).toMatchObject({ name: "Twin", job: "Still the first" });
+    await web.deleteAgent(b.id);
+    await web.deleteAgent(a.id);
+  });
+
   it("draftAgentInstructions and reviseAgentInstructions: 503 not_configured without a key, with the way out", async () => {
     const d = await refusal(web.draftAgentInstructions({ name: "Scribe", job: "Keeps notes" }));
     expect(d.status).toBe(503);
@@ -148,6 +160,38 @@ describe.skipIf(!reachable)("agents contract (web client against the composed se
     expect(rec.skills["tidy-notes"]).toContain("MARKER-SKILL-42");
   });
 
+  it("makeMainAgent: a hand-made agent becomes the main agent, leads, and gets the main agent's skills", async () => {
+    const own = skillSchema.parse(await skills.createSkill({ name: "house-style", description: "How we write.", body: "# House style" }));
+    const a = agent(await web.createAgent({ name: "Chief", job: "Runs the team", skills: [own.id] }));
+    expect(a.canLead).toBe(false);
+    const leadSkills = ["break-down-a-request", "catch-me-up", "keep-memory-tidy", "work-loop"];
+
+    const made = agent(await web.makeMainAgent(a.id));
+    expect(made.canLead).toBe(true);
+    const settings = spaceSettingsSchema.parse((await m.c.get("/api/space/settings")).json);
+    expect(settings.mainAgentId).toBe(a.id);
+    const all = z.array(skillSchema).parse((await m.c.get<{ items: unknown[] }>("/api/skills")).json.items);
+    const nameOf = (id: string) => all.find((x) => x.id === id)?.name;
+    // Its own skill stays first; the main agent's skills are added after it.
+    expect(made.skills[0]).toBe(own.id);
+    expect(made.skills.map(nameOf).slice(1).sort()).toEqual(leadSkills);
+
+    // A second call changes nothing.
+    const again = agent(await web.makeMainAgent(a.id));
+    expect(again).toEqual(made);
+    expect(z.array(skillSchema).parse((await m.c.get<{ items: unknown[] }>("/api/skills")).json.items)).toHaveLength(all.length);
+  });
+
+  it("makeMainAgent: an agent with direct chat off is refused in plain words, and nothing changes", async () => {
+    const before = spaceSettingsSchema.parse((await m.c.get("/api/space/settings")).json).mainAgentId;
+    const quiet = agent(await web.createAgent({ name: "Backroom", job: "Works out of sight", directChat: false }));
+    const bad = await refusal(web.makeMainAgent(quiet.id));
+    expect(bad).toMatchObject({ status: 409 });
+    expect(bad.message).toMatch(/direct chat/);
+    expect(agent(await web.getAgent(quiet.id)).canLead).toBe(false);
+    expect(spaceSettingsSchema.parse((await m.c.get("/api/space/settings")).json).mainAgentId).toBe(before);
+  });
+
   it("deleteAgent: gone from the agents; its chat is archived with it, not deleted", async () => {
     const a = z.array(agentSchema).parse(await web.listAgents()).find((x) => x.name === "Notary")!;
     const threadId = await threadOf(m.c, a.id);
@@ -162,5 +206,7 @@ describe.skipIf(!reachable)("agents contract (web client against the composed se
     for (const s of await selectRows<{ id: string }>(space, "sessions", { thread_id: threadId }))
       messages += await countRows(space, "messages", { session_id: s.id });
     expect(messages).toBeGreaterThan(0);
+    // A deleted agent cannot be made the main agent.
+    expect(await refusal(web.makeMainAgent(a.id))).toMatchObject({ status: 409 });
   });
 });

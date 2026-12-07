@@ -6,7 +6,7 @@ import type { AutomationNode, NodeRunDto } from "@polvo/shared";
 import { Badge, Button, Card, Icon, StatusPill, type StatusTone } from "@polvo/ui";
 import type { ReactNode } from "react";
 
-import { StepGlyph, glyphStateOf } from "../parts";
+import { StepGlyph, glyphStateOf, useAutomationContext } from "../parts";
 import { useEditor } from "./context";
 import { asksFirst, stepLook } from "./model/words";
 
@@ -42,12 +42,13 @@ export function runTone(r: NodeRunDto): StatusTone {
 /** The step's node. During a run an agent wears its state; any other step fills its ring. */
 export function StepIcon({ node }: { node: AutomationNode }) {
   const api = useEditor();
+  const cx = useAutomationContext();
   const look = stepLook(node, api.catalog);
   const r = api.stepRun(node.id);
   return (
     <StepGlyph
       look={look}
-      agent={look === "agent" ? api.agents.find((a) => a.id === node.config.agentId) : undefined}
+      agent={look === "agent" ? cx.agentOf(node) : undefined}
       state={r ? glyphStateOf(r) : "idle"}
     />
   );

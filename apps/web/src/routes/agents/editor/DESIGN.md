@@ -36,7 +36,10 @@ and smiles. The look follows the name until the owner picks or shuffles; only th
 5. **Skills**: attached ones as rows; a sheet to switch more on; _Write a new skill_ keeps the draft and,
    when the owner comes back, attaches whatever skill appeared meanwhile.
 6. **Advanced** (closed): folder it works in; program and model ("Let polvo choose"); spending limits
-   (per run, per week; empty = the space's limit); tools; keys & logins; shown in chats; pointer to the team screen.
+   (per run, per week; empty = the space's limit); tools; keys & logins; shown in chats; Can lead; the main agent
+   (edit only): the main agent shows a _Main agent_ mark; any other saved agent with direct chat has _Make main agent_,
+   behind a confirm that says what changes (routines and channels ask it, Can lead turns on, it gets the main agent's
+   skills), and the draft takes the new Can lead and skills so a later save does not undo them; pointer to the team screen.
 7. Edit only: _Delete <Name>_ as the last row, in the danger colour, behind a confirm that says what is lost.
 
 ## Rejected

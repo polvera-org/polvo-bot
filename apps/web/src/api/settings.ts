@@ -12,6 +12,7 @@ import type {
   IsolationReportDto,
   SpaceSettingsDto,
   SpaceSettingsPatch,
+  WorkspaceBranchesDto,
   WorkspaceCheckDto,
   WorkspaceCreateInput,
   WorkspaceDto,
@@ -159,6 +160,46 @@ export const deleteWorkspace = (id: string) => request<void>(ws(id), { method: "
 export const checkWorkspace = (id: string) =>
   request<WorkspaceCheckDto>(`${ws(id)}/check`, { method: "POST" });
 export const useCheckWorkspace = () => useMutation({ mutationFn: checkWorkspace });
+/** A folder's branches, newest commit first; never an agent's own. 409 `not_git` for a plain folder. */
+export const listWorkspaceBranches = (
+  id: string,
+  opts: { q?: string; limit?: number; refresh?: boolean } = {},
+) =>
+  request<WorkspaceBranchesDto>(`${ws(id)}/branches`, {
+    query: {
+      q: opts.q || undefined,
+      limit: opts.limit,
+      refresh: opts.refresh ? "true" : undefined,
+    },
+  });
+/** How many branches a folder's list shows at once (the server's default); `q` finds the others. */
+export const BRANCH_LIST_LIMIT = 50;
+/**
+ * The branches a folder can go to, read when its menu opens: the newest `BRANCH_LIST_LIMIT`, or
+ * those whose names start with `q`.
+ */
+export const useWorkspaceBranches = (id: string, enabled = true, q = "") =>
+  useSpaceQuery(
+    ["workspaces", id, "branches", ...(q ? [{ q }] : [])],
+    () => listWorkspaceBranches(id, { ...(q ? { q } : {}), limit: BRANCH_LIST_LIMIT }),
+    enabled && id !== "",
+  );
+/**
+ * Fetches the folder from its remote, then lists its branches again: a branch pushed since the
+ * last fetch shows. The unfiltered list takes the answer; the filtered ones are read again.
+ */
+export function useRefreshWorkspaceBranches(id: string) {
+  const qc = useQueryClient();
+  const spaceId = useActiveSpaceId();
+  return useMutation({
+    mutationFn: () => listWorkspaceBranches(id, { refresh: true, limit: BRANCH_LIST_LIMIT }),
+    onSuccess: (data) => {
+      const key = spaceKey(spaceId, "workspaces", id, "branches");
+      qc.setQueryData(key, data);
+      void qc.invalidateQueries({ queryKey: key, predicate: (q) => q.queryKey.length > key.length });
+    },
+  });
+}
 
 /** How often the folder list asks again while a folder is still being copied. */
 export const COPYING_POLL_MS = 3_000;

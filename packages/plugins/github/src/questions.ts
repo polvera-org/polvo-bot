@@ -34,13 +34,14 @@ import {
 
 import type { GhPrFile, GhThread } from "./api.js";
 import { isInsider } from "./common.js";
+import { NEEDS_HUMAN_LABEL } from "./labels.js";
 import { buildQuestion, diffIndex, questionMarker, toGithubMarkdown } from "./markdown.js";
 import { unreadableAs } from "./reads.js";
 import { botIdOrNull, botUserId, redactorOf, withApi, type Scope } from "./scope.js";
 import { nextMidnight } from "./store.js";
 
 /** The label on a PR while any of the bot's questions on it is open. */
-export const QUESTION_LABEL = "needs-human";
+export const QUESTION_LABEL = NEEDS_HUMAN_LABEL;
 /** The most characters of answer comments kept for one question. */
 export const ANSWER_MAX = 4000;
 
@@ -407,7 +408,7 @@ const NOT_POSTED = "Saved in Polvo, but it could not be posted on GitHub. The fi
  * redacted text: an option is the reviewer agent's, and its question went out redacted.
  */
 export function buildInAppReply(text: string, questionId: string): string {
-  return [`Answered in Polvo: ${toGithubMarkdown(text, IN_APP_REPLY_MAX)}`, "", answerMarker(questionId)].join("\n");
+  return [`Answer from the owner: ${toGithubMarkdown(text, IN_APP_REPLY_MAX)}`, "", answerMarker(questionId)].join("\n");
 }
 
 /** The stored text of an answer given in Polvo: "<choice> — <note>". */

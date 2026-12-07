@@ -452,7 +452,8 @@ export const fullEditorCatalog: EditorCatalog = {
             type: "string",
             minLength: 1,
             title: "Agent",
-            description: "Who does the work.",
+            description:
+              'Who does the work. "main" asks the space\'s main agent, whoever it is when the step runs.',
             widget: "agent",
           },
           prompt: {
@@ -480,10 +481,18 @@ export const fullEditorCatalog: EditorCatalog = {
           thread: {
             title: "Where the conversation goes",
             description:
-              "separate: its own conversation, opened from the run. agent: your chat with this agent, where you can follow up.",
+              "separate: its own conversation, opened from the run. agent: your main chat with this agent, where you can follow up. chat: another chat of yours with this agent, picked below.",
             advanced: true,
             type: "string",
-            enum: ["separate", "agent"],
+            enum: ["separate", "agent", "chat"],
+          },
+          threadId: {
+            title: "Chat",
+            description: "With thread chat: the chat with this agent the step posts in.",
+            widget: "chat",
+            advanced: true,
+            type: "string",
+            minLength: 1,
           },
           harness: {
             title: "Harness",
@@ -498,6 +507,14 @@ export const fullEditorCatalog: EditorCatalog = {
             advanced: true,
             type: "string",
             minLength: 1,
+          },
+          notify: {
+            title: "Notify me when it is done",
+            description:
+              "For a step in a chat of yours with the agent: push to your phone when its turn ends well. On unless you turn it off; a turn that fails or stops at a limit always pushes.",
+            advanced: true,
+            default: true,
+            type: "boolean",
           },
         },
         required: ["agentId", "prompt"],
@@ -2337,6 +2354,199 @@ export const fullEditorCatalog: EditorCatalog = {
           path: "externalId",
           type: "string",
           description: "The Slack message id.",
+        },
+      ],
+    },
+    {
+      name: "work_status",
+      title: "Work status",
+      description:
+        "Says whether to start a new batch of work now: go is true when nothing runs or waits for a slot and no child is working, it is inside the active hours, today's child cap is not reached and less than the cap waits on the owner. why says the first reason in one sentence. goals says whether work-loop.md in shared memory holds goals (set, missing, empty, placeholder, unreadable); with requireGoals true, go is false until it is set. With requireLead true, go is false while the agent to wake cannot lead (lead says which). Counts are space-wide; your own run is not counted. Reads only.",
+      effect: "read",
+      pluginId: "core",
+      needsApproval: false,
+      paid: false,
+      inputSchema: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: {
+          dailyChildCap: {
+            default: 8,
+            description: "Children that may start per local day, space-wide. Default 8.",
+            type: "integer",
+            minimum: 0,
+            maximum: 50,
+          },
+          awaitingOwnerCap: {
+            default: 6,
+            description:
+              "No new work while this many things wait on the owner (review items, approvals, open pull requests of children). Default 6.",
+            type: "integer",
+            minimum: 0,
+            maximum: 100,
+          },
+          fromHour: {
+            default: 6,
+            description:
+              "First hour new work may start, in the space's time zone (inclusive). Default 6.",
+            type: "integer",
+            minimum: 0,
+            maximum: 23,
+          },
+          toHour: {
+            default: 22,
+            description:
+              "Hour new work stops starting, in the space's time zone (exclusive). Default 22. Below fromHour, the hours run past midnight.",
+            type: "integer",
+            minimum: 1,
+            maximum: 24,
+          },
+          requireGoals: {
+            default: false,
+            description:
+              "When true, go is false until work-loop.md in shared memory holds goals. Default false.",
+            type: "boolean",
+          },
+          requireLead: {
+            default: false,
+            description:
+              "When true, go is false while the agent to wake cannot lead (Can lead is off, or it is gone): the agent of the routine's prompt step, or you. Default false.",
+            type: "boolean",
+          },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: {
+          go: {
+            type: "boolean",
+          },
+          why: {
+            type: "string",
+          },
+          localDate: {
+            type: "string",
+          },
+          localHour: {
+            type: "number",
+          },
+          idle: {
+            type: "boolean",
+          },
+          runsActive: {
+            type: "number",
+          },
+          runsQueued: {
+            type: "number",
+          },
+          childrenWorking: {
+            type: "number",
+          },
+          childrenStuck: {
+            type: "number",
+          },
+          childrenStartedToday: {
+            type: "number",
+          },
+          childrenLeftToday: {
+            type: "number",
+          },
+          awaitingOwner: {
+            type: "number",
+          },
+          goals: {
+            type: "string",
+            enum: ["set", "missing", "empty", "placeholder", "unreadable"],
+          },
+          goalCount: {
+            type: "number",
+          },
+          lead: {
+            type: "string",
+            enum: ["unchecked", "can_lead", "cannot_lead", "missing"],
+          },
+        },
+        required: [
+          "go",
+          "why",
+          "localDate",
+          "localHour",
+          "idle",
+          "runsActive",
+          "runsQueued",
+          "childrenWorking",
+          "childrenStuck",
+          "childrenStartedToday",
+          "childrenLeftToday",
+          "awaitingOwner",
+          "goals",
+          "goalCount",
+          "lead",
+        ],
+        additionalProperties: false,
+      },
+      outputs: [
+        {
+          path: "go",
+          type: "boolean",
+        },
+        {
+          path: "why",
+          type: "string",
+        },
+        {
+          path: "localDate",
+          type: "string",
+        },
+        {
+          path: "localHour",
+          type: "number",
+        },
+        {
+          path: "idle",
+          type: "boolean",
+        },
+        {
+          path: "runsActive",
+          type: "number",
+        },
+        {
+          path: "runsQueued",
+          type: "number",
+        },
+        {
+          path: "childrenWorking",
+          type: "number",
+        },
+        {
+          path: "childrenStuck",
+          type: "number",
+        },
+        {
+          path: "childrenStartedToday",
+          type: "number",
+        },
+        {
+          path: "childrenLeftToday",
+          type: "number",
+        },
+        {
+          path: "awaitingOwner",
+          type: "number",
+        },
+        {
+          path: "goals",
+          type: "string",
+        },
+        {
+          path: "goalCount",
+          type: "number",
+        },
+        {
+          path: "lead",
+          type: "string",
         },
       ],
     },

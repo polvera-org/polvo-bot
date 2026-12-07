@@ -284,7 +284,9 @@ export interface RunRequest {
    * not write it, so the adapter makes the folders it needs inside and gives each to that group
    * itself. Every run of the space gets the same one, whatever the harness: put state under a
    * folder named for the harness. Never set for an untrusted run, nor by an engine that predates
-   * it: then keep no state across runs, or keep it where the adapter kept it before.
+   * it: then keep no state across runs, or keep it where the adapter kept it before. A harness may
+   * also keep short-lived per-run content under its own subfolder here, and must remove it when
+   * the run ends, whichever way it ends.
    */
   stateDir?: string;
   /** Null on the first run of a session (a thread segment). */

@@ -46,7 +46,9 @@ import { archive, create, remove, removeCall, rename, unarchive } from "./chats.
 import { afterRun, beforeRunEnds, compactSegment } from "./compaction.js";
 import type { ThreadsCtx, ThreadsOps } from "./ctx.js";
 import { key, refOf, threadOf } from "./ctx.js";
-import { handOverNote, startRun, switchNote } from "./handover.js";
+import { handOverNote, segmentNote, startRun, switchNote } from "./handover.js";
+import { applyPick, checkModel } from "./pick.js";
+import { workspaceOf } from "./view.js";
 import { queuedIn, send, startNext } from "./messages.js";
 import { command, nextSegment } from "./segments.js";
 import { DB_REASON } from "./types.js";
@@ -58,7 +60,9 @@ export type {
   CommandResult,
   EngineThreads,
   SendResult,
+  FolderPick,
   ThreadCommand,
+  ThreadPick,
   ThreadsDeps,
   WorkDecision,
 } from "./types.js";
@@ -77,6 +81,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     actions,
     presence,
     audit: t.audit ?? null,
+    extensions: t.extensions ?? (() => []),
     config,
     redactor,
     workspaces,
@@ -138,8 +143,15 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     },
     send: (space, threadId, msg) => send(c, space, threadId, msg),
     command: (space, threadId, cmd) => command(c, space, threadId, cmd),
-    changeWorkspace(space, threadId, workspaceId, o) {
-      if (c.state.compacting.has(threadId)) return Promise.resolve(BUSY);
+    async changeWorkspace(space, threadId, workspaceId, o) {
+      if (c.state.compacting.has(threadId)) return BUSY;
+      // Another start folder continues from a hand-over note, as a harness switch does; asked
+      // outside the lock (it can take a while), made again from the record when stale.
+      const open = await getCurrentSegment(space, threadId);
+      const early =
+        open && (open.workspaceId ?? null) !== workspaceId
+          ? await segmentNote(c, space, threadId)
+          : null;
       return c.locks.run(key(space, threadId), async () => {
         const thread = await threadOf(space, threadId);
         if (thread.parentThreadId)
@@ -156,7 +168,16 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
           c.presence.changed(space, threadId);
           return { ok: true, ref: refOf(threadId, moved ?? current), carried: false };
         }
-        return nextSegment(
+        const ran = (await listSessionRuns(space, current.id)).length;
+        const fresh = early && early.sessionId === current.id && early.runs === ran;
+        // Nothing said here yet: the note this segment began with is still the one to hand on.
+        const summary =
+          ran === 0
+            ? current.summary
+            : fresh
+              ? early.note
+              : await handOverNote(c, space, current.id, {});
+        const result = await nextSegment(
           c,
           space,
           { ...thread, currentSessionId: current.id },
@@ -164,39 +185,26 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
             reason: "workspace_changed",
             workspaceId,
             by: o.by,
+            ...(summary ? { summary } : {}),
             ...(o.decision ? { decision: o.decision } : {}),
             ...(o.commitMessage !== undefined ? { commitMessage: o.commitMessage } : {}),
           },
         );
+        if (result.ok || result.reason !== "unsaved_work") c.state.handOverNotes.delete(current.id);
+        else if (summary !== null)
+          c.state.handOverNotes.set(current.id, { runs: ran, note: summary });
+        return result;
       });
     },
+    applyPick: (space, threadId, pick, o) => applyPick(c, space, threadId, pick, o),
+    setFolders: (space, threadId, folders, o) => applyPick(c, space, threadId, { folders }, o),
+    workspace: (space, threadId) => workspaceOf(c, space, threadId),
     async setModel(space, threadId, pick, o) {
       if (c.state.compacting.has(threadId)) return BUSY;
       // The pick is checked first: it reads nothing of the thread, and a refusal should not wait
       // for a hand-over note.
       await threadOf(space, threadId);
-      const harness = c.deps.registry(space.id).harness(pick.harness);
-      if (!harness)
-        throw new EngineError(
-          "harness_unavailable",
-          `The harness "${pick.harness}" is not enabled in this space.`,
-        );
-      if (
-        pick.model !== null &&
-        !(
-          await harness.models().catch((err: unknown) => {
-            c.log.warn(
-              { err, harness: pick.harness },
-              "could not list a harness's models: the pick is refused",
-            );
-            return [];
-          })
-        ).some((m) => m.id === pick.model)
-      )
-        throw new EngineError(
-          "harness_unavailable",
-          `The harness "${pick.harness}" does not offer the model "${pick.model}".`,
-        );
+      await checkModel(c, space, pick);
       const pin = { ...pick, pickedBy: "owner" as const, pickReason: "Picked by hand." };
       // Outside the thread's lock: asking the old agent can take up to `handOverAskMs`, and no
       // message or command of the thread waits on it meanwhile.

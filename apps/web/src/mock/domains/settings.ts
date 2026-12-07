@@ -11,10 +11,13 @@ import {
   type BudgetDto,
   type HarnessCheck,
   type SpaceSettingsDto,
+  type WorkspaceBranchesDto,
 } from "@polvo/shared";
 
+import { K } from "../fixtures/ids";
 import { monthlySpendUsd, spaceTimezones } from "../fixtures/settings";
-import { conflict, invalid, notFound, parse, route, type MockContext } from "../http";
+import { fid } from "../ids";
+import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import {
   strip,
   T,
@@ -26,6 +29,22 @@ import {
   type WorkspaceRow,
 } from "../types";
 import { byNewest, getInSpace, inSpace, items } from "./util";
+
+/** The demo's one folder that is not a git repository: it has no branches. */
+const PLAIN_FOLDERS = new Set([fid(K.workspace, 202)]);
+export const isPlainFolder = (ws: Pick<WorkspaceRow, "id">) => PLAIN_FOLDERS.has(ws.id);
+
+/** The branches every demo repository has, besides its default. */
+const DEMO_BRANCHES = ["main", "dev", "staging", "release/0.3"];
+
+/**
+ * How far a demo folder is from a base: level with its default, and a fixed few commits behind
+ * any other (so picking another base shows a count).
+ */
+export function behindOf(ws: Pick<WorkspaceRow, "defaultBranch">, base: string | null): number {
+  if (!base || base === ws.defaultBranch) return 0;
+  return [...base].reduce((n, c) => n + c.charCodeAt(0), 0) % 40 + 1;
+}
 
 function isTimeZone(tz: string): boolean {
   try {
@@ -74,10 +93,16 @@ const DEMO_PROGRAMS: HarnessCheck[] = [
 ];
 
 /** The orchestration numbers are absent on rows saved before them: the defaults apply. */
-type SpaceSettingsRow = { id: string; spaceId: string; timezone: string } & Partial<Limits>;
+type SpaceSettingsRow = {
+  id: string;
+  spaceId: string;
+  timezone: string;
+  /** The stored main agent (`default_agent_id`); read through `mainAgentIdOf`. */
+  mainAgentId?: string | null;
+} & Partial<Limits>;
 const SPACE_SETTINGS = "space-settings";
 
-type Limits = Required<Omit<SpaceSettingsDto, "timezone">>;
+type Limits = Required<Omit<SpaceSettingsDto, "timezone" | "mainAgentId">>;
 const LIMIT_DEFAULTS: Limits = ORCHESTRATION_DEFAULTS;
 
 /** The space's merge limits and child cap, with their defaults. */
@@ -91,12 +116,41 @@ export function orchestrationLimits(ctx: MockContext): Limits {
   };
 }
 
+/**
+ * As the API's `getMainAgent`: the stored agent while the space has it with direct chat on, else
+ * the oldest agent with Can lead and direct chat, else null.
+ */
+export function mainAgentIdOf(ctx: MockContext): string | null {
+  const stored = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS).get(ctx.space())?.mainAgentId;
+  const agents = inSpace<AgentRow>(ctx, T.agents);
+  if (stored && agents.some((a) => a.id === stored && a.directChat)) return stored;
+  const leads = agents
+    .filter((a) => a.canLead && a.directChat)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return leads[0]?.id ?? null;
+}
+
+/** Stores the space's main agent, as `POST /agents/:id/main` and setup do. */
+export function storeMainAgent(ctx: MockContext, agentId: string): void {
+  const spaceId = ctx.space();
+  const table = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS);
+  const row = table.get(spaceId);
+  table.insert({
+    id: spaceId,
+    spaceId,
+    timezone: spaceTimezones[spaceId] ?? "UTC",
+    ...row,
+    mainAgentId: agentId,
+  });
+}
+
 function spaceSettingsOf(ctx: MockContext): SpaceSettingsDto {
   const spaceId = ctx.space();
   const row = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS).get(spaceId);
   return {
     timezone: row?.timezone ?? spaceTimezones[spaceId] ?? "UTC",
     ...orchestrationLimits(ctx),
+    mainAgentId: mainAgentIdOf(ctx),
   };
 }
 
@@ -125,9 +179,17 @@ export const routes = [
     const v = parse(spaceSettingsPatch, ctx.body);
     if (v.timezone && !isTimeZone(v.timezone)) throw invalid("That time zone is not known.");
     const current = spaceSettingsOf(ctx);
-    ctx.db
-      .table<SpaceSettingsRow>(SPACE_SETTINGS)
-      .insert({ id: spaceId, spaceId, ...current, ...v, timezone: v.timezone ?? current.timezone });
+    const table = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS);
+    // The resolved main agent is not stored: only `storeMainAgent` writes it.
+    const mainAgentId = table.get(spaceId)?.mainAgentId ?? null;
+    table.insert({
+      id: spaceId,
+      spaceId,
+      ...current,
+      ...v,
+      timezone: v.timezone ?? current.timezone,
+      mainAgentId,
+    });
     return spaceSettingsOf(ctx);
   }),
 
@@ -214,6 +276,25 @@ export const routes = [
     },
     201,
   ),
+
+  /** A folder's branches, its default first. Never an agent's own (`agent/*`). */
+  route("GET", "/workspaces/:id/branches", (ctx): WorkspaceBranchesDto => {
+    const ws = getInSpace<WorkspaceRow>(ctx, T.workspaces, ctx.params.id ?? "", "Workspace");
+    if (isPlainFolder(ws)) throw new HttpError("conflict", "This folder is not a git repository", { reason: "not_git" });
+    if (ws.status === "cloning") throw new HttpError("conflict", "This folder is still being copied", { reason: "not_ready" });
+    const q = ctx.query.get("q") ?? "";
+    const limit = Number(ctx.query.get("limit") ?? 50) || 50;
+    const names = [...new Set([ws.defaultBranch, ...DEMO_BRANCHES])].filter((b) => b.startsWith(q));
+    return {
+      defaultBranch: ws.defaultBranch,
+      items: names.slice(0, limit).map((name, i) => ({
+        name,
+        sha: `${ws.id}:${name}`.replace(/[^0-9a-f]/g, "").padEnd(40, "0").slice(0, 40),
+        committedAt: new Date(Date.parse(ws.updatedAt) - i * 86_400_000).toISOString(),
+      })),
+      fetchedAt: ctx.now(),
+    };
+  }),
 
   route("PATCH", "/workspaces/:id", (ctx) => {
     const ws = getInSpace<WorkspaceRow>(ctx, T.workspaces, ctx.params.id ?? "", "Workspace");

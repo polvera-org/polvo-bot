@@ -34,7 +34,7 @@ import { AcpError } from "./errors.js";
 import { PROBE_TIMEOUT_MS, createProbeDriver } from "./probe.js";
 import type { AcpAuth, AcpHomes, AcpLink, AcpPluginOptions, AcpProfile } from "./profile.js";
 import type { AcpDriver } from "./session.js";
-import { acpSkillsRoot, skillFiles } from "./skills.js";
+import { acpSkillsRoot, skillFiles, type SkillFile } from "./skills.js";
 
 /** An agent's home folder: the host's, the run's group may write. */
 const HOME_MODE = 0o2770;
@@ -133,7 +133,7 @@ const perRunRoots = (homes: AcpHomes) =>
  * descriptor opened without following a link: a link swapped in at `path` fails the open and is
  * never re-owned, whatever it points at. Chown first: it may clear setgid.
  */
-async function ownFolder(path: string, mode: number, req: RunRequest, ops: LocalOps): Promise<void> {
+async function ownFolder(path: string, mode: number, req: Pick<RunRequest, "runAs">, ops: LocalOps): Promise<void> {
   let fh: FileHandle;
   try {
     fh = await open(path, FOLDER_FLAGS);
@@ -148,7 +148,7 @@ async function ownFolder(path: string, mode: number, req: RunRequest, ops: Local
 }
 
 /** The host as owner, the run's group, then `mode` (chown first: it may clear setgid). */
-async function ownHandle(fh: FileHandle, mode: number, req: RunRequest, ops: LocalOps): Promise<void> {
+async function ownHandle(fh: FileHandle, mode: number, req: Pick<RunRequest, "runAs">, ops: LocalOps): Promise<void> {
   if (req.runAs && typeof process.getuid === "function") await ops.chown(fh, process.getuid(), req.runAs.gid);
   await fh.chmod(mode);
 }
@@ -180,7 +180,7 @@ async function mkdirClosed(path: string): Promise<void> {
  * owned and opened (parents 2750, the home 2770) before the next is made in it. No folder is ever
  * group-writable before it is polvo's, and nothing is owned or opened by path.
  */
-async function makeKept(path: string, req: RunRequest, ops: LocalOps, mode = HOME_MODE): Promise<void> {
+async function makeKept(path: string, req: Pick<RunRequest, "runAs">, ops: LocalOps, mode = HOME_MODE): Promise<void> {
   const leaf = resolve(path);
   const missing = await missingFolders(leaf);
   for (const d of missing) {
@@ -264,7 +264,7 @@ async function makeFolders(homes: AcpHomes, links: AcpLink[], req: RunRequest, o
 }
 
 /** Writes one skill file new (never through a link, never over a file), the host's, group-readable. */
-async function writeSkillFile(path: string, content: string, req: RunRequest, ops: LocalOps): Promise<void> {
+async function writeSkillFile(path: string, content: string, req: Pick<RunRequest, "runAs">, ops: LocalOps): Promise<void> {
   const fh = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
     await fh.writeFile(content);
@@ -275,7 +275,7 @@ async function writeSkillFile(path: string, content: string, req: RunRequest, op
 }
 
 /** Removes the skills folders next to `keep` that no run used for `SKILLS_KEEP_MS`. Never throws. */
-async function sweepSkills(base: string, keep: string, req: RunRequest, log: AcpPluginOptions["log"]): Promise<void> {
+async function sweepSkills(base: string, keep: string, req: Pick<RunRequest, "runId">, log: AcpPluginOptions["log"]): Promise<void> {
   const now = Date.now();
   try {
     for (const name of await readdir(base)) {
@@ -290,21 +290,30 @@ async function sweepSkills(base: string, keep: string, req: RunRequest, log: Acp
 }
 
 /**
- * The run's skills (`skills.ts`): the folder named for them, made once and kept for every run
- * with the same skills. It and everything above it up to the state folder is the host's, and
- * the run's group may only read and enter (2750 folders, 0640 files), so no run can change a
- * skill or swap a folder: the host writes and removes there by path. A new folder is written
- * under a temporary name and renamed into place whole, so a run beside it sees all of it or
- * none. A folder already there is marked used (its time), and old ones are swept.
+ * Skill files at `root` (`skillsRootOf`): the folder named for them, made once and kept for every
+ * run with the same files. It and everything above it up to the state folder is the host's, and
+ * the run's group may only read and enter (2750 folders, 0640 files; the folder holding the roots
+ * `parentMode`), so no run can change a skill or swap a folder: the host writes and removes there
+ * by path. A new folder is written under a temporary name and renamed into place whole, so a run
+ * beside it sees all of it or none. A folder already there is marked used (its time), and old
+ * ones next to it are swept. Used by the base and by the Claude harness (its own layout).
  */
-async function placeSkills(req: RunRequest, profile: AcpProfile, homes: AcpHomes, ops: LocalOps, log: AcpPluginOptions["log"]): Promise<void> {
-  const root = acpSkillsRoot(req, profile);
-  if (!root) return;
-  if ([...homes.make, ...homes.perRun].some((h) => within(h, root)))
-    throw new AcpError("bad_path", `The skills folder (${root}) is inside a folder the run can write.`);
-  const files = skillFiles(req.skills);
+export async function placeSkillFiles(o: {
+  /** From `skillsRootOf`. */
+  root: string;
+  /** Paths relative to `root`. */
+  files: SkillFile[];
+  req: Pick<RunRequest, "runAs" | "runId">;
+  log: AcpPluginOptions["log"];
+  /** Mode of the folder that holds the hashed folders. Default `PARENT_MODE` (2750). */
+  parentMode?: number;
+  /** Tests. */
+  ops?: Partial<LocalOps>;
+}): Promise<void> {
+  const { root, files, req, log } = o;
+  const ops: LocalOps = { ...defaultOps, ...o.ops };
   const base = dirname(root);
-  await makeKept(base, req, ops, PARENT_MODE);
+  await makeKept(base, req, ops, o.parentMode ?? PARENT_MODE);
   await sweepSkills(base, root, req, log);
   const now = new Date();
   if (await present(root)) return utimes(root, now, now);
@@ -323,6 +332,15 @@ async function placeSkills(req: RunRequest, profile: AcpProfile, homes: AcpHomes
     if (isErrno(err, "EEXIST", "ENOTEMPTY") && (await present(root))) return;
     throw err;
   }
+}
+
+/** The run's skills (`skills.ts`), placed by `placeSkillFiles`; never inside a folder the run can write. */
+async function placeSkills(req: RunRequest, profile: AcpProfile, homes: AcpHomes, ops: LocalOps, log: AcpPluginOptions["log"]): Promise<void> {
+  const root = acpSkillsRoot(req, profile);
+  if (!root) return;
+  if ([...homes.make, ...homes.perRun].some((h) => within(h, root)))
+    throw new AcpError("bad_path", `The skills folder (${root}) is inside a folder the run can write.`);
+  await placeSkillFiles({ root, files: skillFiles(req.skills), req, log, ops });
 }
 
 /** `root`, then each parent up to the folder holding `.git`. No checkout found: `root` alone. */

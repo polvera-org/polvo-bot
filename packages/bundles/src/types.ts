@@ -32,7 +32,11 @@ export interface Listing {
   title: string;
   /** One line: why you would want it. */
   pitch: string;
-  /** Exactly what adding it puts in the space, the entry itself first. */
+  /**
+   * Exactly what adding it puts in the space, the entry itself first. A routine that asks the main
+   * agent (`"main"`) lists no agent here; the API's listing adds the lead and its skills for a
+   * space that has no main agent, where adding it installs them.
+   */
   adds: AddedItem[];
   /** The same, as one plain sentence. */
   addsText: string;
@@ -43,6 +47,11 @@ export interface Listing {
   traits?: AgentTraits;
   /** Agents only. */
   suggested?: SuggestedCaps;
+  /**
+   * Agents only: a fresh install has Can lead on (the main agent). Written at install only, never
+   * by an update, and not content: the owner's later choice never makes the copy "edited".
+   */
+  canLead?: boolean;
   /** Automations only: what happens when it is on, in plain words. */
   whenOn?: string;
 }

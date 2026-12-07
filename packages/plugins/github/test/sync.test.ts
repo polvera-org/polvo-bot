@@ -52,7 +52,7 @@ describe.skipIf(!available)("github.sync", () => {
       await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
       await seeGhPr(
         w.space,
-        { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: !!o.fork, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev" },
+        { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: !!o.fork, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev", labels: [] },
         w.clock.now,
       );
     })();
@@ -122,7 +122,7 @@ describe.skipIf(!available)("github.sync", () => {
       checkout: { sha: HEAD, mode: "edit", branch: syncCheckoutBranch(1, HEAD), baseRef: "main", merge: { sha: BASE } },
     });
     expect(started.prompt).toContain("conflict markers");
-    expect(w.workspaces.commits.at(-1)!.message).toMatch(/^Merge the base into #1\n\nPolvo-Run: /);
+    expect(w.workspaces.commits.at(-1)!.message).toMatch(/^Merge the base into #1\n\nAuto-Run: /);
     // The checks ran on the head (baseline) and on the merge.
     expect(new Set(w.sandbox.calls.map((x) => x.rev))).toContain(HEAD);
     expect(w.workspaces.published).toEqual([

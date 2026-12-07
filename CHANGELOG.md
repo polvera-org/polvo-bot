@@ -1,11 +1,354 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-06)
+
+Any agent can be the main agent, each chat picks its model, folders and target branches under the
+composer, "/" offers the agent's skills, routine steps can post in a chat you pick, and the review
+loop can be limited to labelled pull requests and refuses fixes that remove tests or permission
+checks.
+
+Upgrading from 0.2.2: `sudo polvo upgrade` finds this release by itself. From the Market, update
+the three ready-made GitHub automations (to versions 4, 4 and 7), the Run the work loop skill (to
+version 9), the ready-made routines you added (Work loop, Morning brief, Morning summary, Plan my
+day, Weekly memory tidy) and the bundled agents; copies you don't update keep working as they are.
+There is one new optional setting, **Only pull requests labelled** under a repository's Advanced
+on the GitHub screen (empty reviews every pull request, as before), and one new optional
+environment variable, `POLVO_PROTECTED_BRANCHES`, which adds branches the push guard refuses. The
+first poll after the upgrade reads each repository's
+open pull requests in full, once.
+
+### Routines
+
+- **An agent step can post in a chat you pick, not only the main chat.** "Where the conversation
+  goes" has a third choice, _Another chat of mine with this agent_, with a picker of that agent's
+  open chats. Each run posts its turn there, in that chat's workspace and branch, waits while the
+  chat is busy, and pushes as a step in the main chat does. Make a chat called "Work loop" and
+  pick it in the Work loop and Morning brief steps to keep the main chat for talking. A chat that
+  was deleted or archived fails the step with a message, and the step never falls back to the
+  main chat. Steps that post in the main chat or in their own conversation are unchanged.
+
+- **Ready-made routines ask your main agent, whoever it is.** Work loop, Morning brief, Morning
+  summary, Plan my day and Weekly memory tidy ask "the main agent" by reference: making another
+  agent the main agent moves them with no edit, and the agent picker offers "Main agent (its name)"
+  first. Adding one installs no second Ori when your space has a main agent; it gives the main
+  agent the routine's skills. A space with none gets the bundled main agent once. A copy added
+  before shows an update; taking it moves the copy to the reference.
+
+### Review loop
+
+- **A fix that removes a test or a permission check is not delivered.** Before its checks run,
+  the fixer's commit is read: a deleted test file, a removed or skipped test, fewer assertions, or
+  a removed permission, owner, role or login check (such as `requireSpaceOwner(...)`) sends the
+  fix back for another try, told what it removed. On the last try nothing is pushed, landed or
+  opened; the entry says why, and one comment on the pull request names the files. The fix
+  prompt now forbids both for every scope.
+
+- **Auto review can act only on pull requests with a label.** Under a repository's Advanced on
+  the GitHub screen, **Only pull requests labelled** takes one label, such as `auto-review`. The
+  review loop then reviews, fixes, watches CI and reads answers only on pull requests that carry
+  it, in any letter case; the others get nothing. Labelling a pull request later starts its
+  review on the next poll, and taking the label off stops new work on it. Empty, the default,
+  reviews every pull request as before. Try again on the Review page ignores the label. The three
+  ready-made GitHub automations move to versions 4, 4 and 7; one installed earlier takes the
+  setting the first time the repository's settings are saved, and its Update, the update preview
+  and Reset work with no label until then. The upgrade reads every repository's open pull
+  requests in full once, so labels already on GitHub count from the first poll.
+
+- **What the review loop writes on GitHub no longer names Polvo.** Reviews are headed
+  `### [auto-review]` and fixes `### [auto-fix]`; a stop reads `### [auto-fix] stopped`, a wait
+  for CI `### [auto-fix] waiting for CI`. The fix pull request's title and commit subject are
+  `[auto-fix] findings in #<pr>`, the commit trailer is `Auto-Run:`, footers say "an automated
+  reviewer" or "an automated fixer", a recommended option says "recommended", and an answer given
+  on the Review page is posted as "Answer from the owner: …". Comments and fix commits made
+  before this are still recognised: the hidden markers did not change, and the old `Polvo-Run:`
+  trailer is still read. Fix branches keep their `polvo/fix-…` names.
+
+### Server install
+
+- **`polvo upgrade <version>` finds the digest by itself.** `sudo polvo upgrade 0.2.0-rc.1` now
+  reads that release's `install.sh`, without running it, and takes the image digest from there,
+  checked the same way as `polvo upgrade` with no version. Moving to a given release, such as a
+  release candidate, is one command; `--digest sha256:...` from the release notes still works.
+- **A digest `polvo upgrade` reads must be the one the release it installs carries.** With no
+  `--digest` (a given version, or the newest), the installer now compares the digest read before
+  the upgrade with the one in the release's `install.sh` it downloads and checks (checksums and,
+  with `gh`, the signature), and installs nothing when they differ, naming both.
+- **Backups leave out the pull-request review caches.** `polvo backup` no longer archives
+  `untrusted-cache/` in the data folder: the read-only copies of pull requests that reviews keep
+  between runs, which can reach gigabytes. A restore has none, and the next review builds its own.
+
+### Voice calls
+
+- **A call from a chat knows that chat.** The agent you call from a chat now starts with the chat's
+  summary, when it has one, and its newest messages, the last one set apart, read once when the
+  call starts (about 6,000 characters at most, masked like its memory). It uses them when you refer
+  to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
+  text goes to OpenRouter with each turn of the call, after redaction.
+
+### Chat
+
+- **Each chat picks its model, folders and target branches under the composer.** The strip under
+  the composer shows the chat's model, its folders (`polvo-bot +2`), how many are behind and the
+  uncommitted changes. Clicking it opens a panel (a sheet on a phone) to pick the program and
+  model, across harnesses or Auto, and up to 1 + 4 folders, each with the branch its `agent/`
+  branch is cut from, syncs from, counts behind against and opens pull requests into; a branch the
+  folder doesn't have is refused. A pick stays with the chat and goes with the next message.
+  Changing the program, the model or the folder the chat starts in asks first, then continues the
+  same chat from the old agent's hand-over note, and a divider says so. "Thinks with" and "Works
+  in" leave the ⋯ menu. A chat with no pick works as before.
+- **The helpers strip shows only open helpers, with their faces.** Closed helpers no longer count
+  or list above the composer, and the strip hides when none is open. Each count shows its agents'
+  faces (up to 3, then "+N"; on a phone, faces and numbers only).
+- **"/" in the composer offers the agent's skills.** After the built-in commands, the list shows
+  the chat agent's skills, each with its name and description; typing narrows it (`/rev` picks
+  `/review`), and a typed skill is marked as a command. On Claude Code, a message that starts with
+  one of the run's skills loads that skill.
+
+### Agents
+
+- **Any agent can be the main agent.** In an agent's editor, under Advanced, the main agent is
+  marked, and any other saved agent you chat with has **Make main agent**: after a confirmation it
+  becomes the agent routines and channels ask, Can lead turns on and it gets the main agent's
+  skills. The agent that was main before keeps its skills and settings. A space set up before this
+  keeps its main agent with no change: the oldest agent that can lead and that you chat with.
+  Messages from Slack with no answering agent set, the lines drawn to a plugin's agents (GitHub's
+  Ayan and Vero), the agent a routine you add asks (no second Ori is added beside your main agent)
+  and the main agent's face in the app now all follow this one setting, also for a main agent you
+  made by hand. Routines already added keep the agent they were added with. An agent with direct
+  chat off is never the main agent: turning it off on the main agent hands the role to the oldest
+  agent that can lead and that you chat with.
+- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
+  agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
+  turn costs fewer tokens. Update the agents from the Market to get the new versions.
+- **The main agent's guide to leading children is about a third shorter, with the same rules.**
+  Lines the tools already say are gone; it applies with no update.
+
+### Work loop
+
+- **You choose how many issues the loop readies a day.** The `work-loop.md` settings note takes a
+  `Specs per day: <n>` line, 0 to 6, beside `Builds per round`; with no line it stays 3. Specs
+  still count toward the routine's daily child limit. The note's template and the first-goals
+  chat now write both lines. "Run the work loop" is now version 9: update it from the Market.
+
+### Fixes
+
+- **A long hand-off on Claude Code no longer loses its helper.** A `delegate` call is now answered
+  with a handle to wait on after 4 minutes instead of 10: Claude Code gave up on a call that was
+  silent for 5 minutes, so the lead got no handle, ended its turn, and the helper was stopped half
+  done. A card asking the owner to allow one of Claude Code's own tools (a shell command, a file
+  edit) now lasts at most 4 minutes too. When a helper is stopped because its lead's run ended,
+  the chat says why.
+- **An agent's push to `dev` is refused.** The push guard on an agent's computer now refuses a
+  push to `dev`, `develop` and `development` as well as the default branch, the base branch,
+  `main` and `master`, also a plain `git push` from a branch that tracks `origin/dev`.
+  `POLVO_PROTECTED_BRANCHES` (names split on spaces, commas or newlines) adds more branches; it
+  never removes one.
+- **A fix that landed is reported as landed even when its push errored afterwards.** When the
+  push of a fix onto a pull request's branch failed after GitHub had taken the commit (a lost
+  response, a timeout), the run said it stopped: it posted a stop comment, labelled the pull
+  request `needs-human` and recorded no landed fix. The branch is now read after such an error:
+  when its head is the fix commit, the fix is recorded as landed, nothing says it stopped, and the
+  re-review can say Ready to merge.
+- **A pull request proposal whose branch moved on GitHub no longer fails the same way on every
+  Retry.** When GitHub refuses the push because its branch there has commits the chat's branch
+  does not (not a fast-forward), the proposal says so in plain words and names a new branch:
+  **Retry** sends the same commit there and opens the pull request from it, or **Reject** clears
+  it. When that commit is already in a merged pull request of the branch, the proposal reads
+  "Already landed in #N" and nothing waits on you. A proposal whose card cannot be read still has
+  **Reject** on the Review page.
+- **Only the space's owner can change GitHub.** Like dismissing a review item, every GitHub action
+  that changes something is now the owner's: setting or removing the GitHub token, a repository's
+  settings, pausing a repository or all of GitHub, resetting a repository's automation, answering
+  a bot's question, posting an answer again, **Try again** on the Review page (running a review
+  again), and saving the GitHub plugin's settings on the Plugins page (`PATCH
+  /api/plugins/github`: its token, its pause and its switch), and changing or deleting the GitHub
+  token from Settings › Logins (`PATCH` and `DELETE /api/credentials/:id`: its secret, the hosts
+  it may go to, its name). Any other member is refused with a
+  message that names the action ("Only the space's owner can run a review again.") and nothing
+  changes; before, a member could do each of these.
+- **The `needs-human` label comes off when the review loop says "Ready to merge".** Before, a pull request the loop had stopped on, escalated or asked about kept the `needs-human` label after a later commit was fixed and reported ready. Only `needs-human` comes off: a custom label set on the escalate node stays. A failed removal is logged and does not change the result.
+- **The Review page no longer asks for a pull request a child already opened.** An independent
+  child that opens its pull request itself (with `gh` on the agent's computer) now moves to
+  `pr_open` with its link as soon as the work watcher sees it, so "Ask for its pull request" goes
+  away and the lead is told. Once that pull request is merged the child closes by itself (its
+  branch stays); closed without merging, it stays open for its lead. Entries left from before go at
+  the next start.
+- **Claude Code's skills folder is kept and shared instead of written for every run.** The skills
+  plugin now lives at `claude/skills/<hash>` in the space's state folder, named for its files, as
+  Codex and Antigravity skills already do: runs with the same skills use the same folder, and the
+  `--plugin-dir` path stays the same between them. Folders unused for 7 days are removed, so a
+  run that died with the server no longer leaves its folder behind. The old `claude/run-skills`
+  folder is removed by the first run with skills.
+
+## 0.2.2 (2026-12-03)
+
+Skills on Claude Code can read the files they bundle again.
+
+Upgrading from 0.2.1: `sudo polvo upgrade` finds this release by itself. There are no new settings or environment variables.
+
+### Fixes
+
+- **Skills on Claude Code can read their own files.** A run on Claude Code was refused when it
+  read the files a skill bundles (`references/` and the like), because the skills sat in the run
+  folder, which is closed to reads. A run's skills now live in the space's harness state folder,
+  readable and never writable by the run, and are removed when the run ends; the run folder (its
+  settings, polvo's tool token) stays closed as before. Every bundled skill with reference files,
+  the Work loop among them, needed this.
+- **The Work loop no longer misreads a fine-grained token as no access.** It checks access by
+  asking for the board itself (`gh project view`), never from `gh api user/orgs` or an
+  unscoped `gh repo list`, which come back empty for such a token even when the board is
+  readable. Update the Run the work loop skill from the Market to get it.
+- **The Work loop stays quiet while your main agent can't lead.** With Can lead off, the agent has
+  no tools to start work, yet every idle hour woke it to say so. Its work status step now has
+  `requireLead: true`: while the agent it wakes can't lead, the hour ends there, with no message
+  and no push. The routine's page says "<agent> can't lead yet" above the goals, with a button to
+  that agent's settings, and so does the toast when you switch the routine on. Update the Work
+  loop and the Run the work loop skill from the Market to get it; an older copy keeps working as
+  before.
+- **The Work loop's page says when the agent it asks is gone.** With the lead check on, a Work
+  loop whose agent was deleted, or that still names the Market's key for it (`core/lead`), ended
+  every hour quietly while its page showed nothing. The page now says "The agent this routine asks
+  is gone", with a button that opens the routine's editor on the step that asks it, and its chat
+  row says runs post nothing until you choose one.
+- **Editing an agent saves even when another agent has its name.** The editor refused every
+  change to an agent ("You already have an agent with that name") when a second agent shared its
+  name, even with the name untouched. Keeping an agent's own name is never refused now; renaming
+  it onto another agent's name still is.
+- **The Market no longer adds a second agent with a name you have.** A routine that brings the
+  main agent (Work loop, Morning brief and the rest) added a second "Ori" beside your own when
+  your main agent was not the Market's copy. A bundled agent whose name is taken now gets the
+  next free one ("Ori 2"), shown in what the install added.
+- **The Market's main agent installs with Can lead on**, which the Work loop needs. Only a new
+  install: updating an installed copy leaves your Can lead setting as it is.
+
+## 0.2.1 (2026-12-03)
+
+The work loop runs on your goals: it waits until you set them with your main agent, builds what fits them first, and stays quiet when there is nothing to do.
+
+Upgrading from 0.2.0: `sudo polvo upgrade` finds this release by itself. Installed Work loop and Morning brief copies keep working as they are; update them from the Market to get the goals behaviour. There are no new settings or environment variables.
+
+### Work loop
+
+- **Your goals are the sprint.** The work loop builds issues that fit your goals first, then by
+  Priority; issues that fit no goal still get built, after those. It readies three Backlog issues
+  a day instead of two.
+- **Each goal says when it is done**, as something GitHub can answer: "milestone v0.3.0 has no
+  open issues", "#152 closed", "every issue labelled X closed". The `work-loop.md` template shows
+  the format.
+- **The morning brief checks your goals.** It says which goals look done and why, and when no
+  Ready or Backlog issue fits any goal. Once every goal looks done, it opens by asking to re-plan,
+  and the loop builds by Priority alone until you do.
+- **Re-planning is a chat with your main agent.** It proposes the next goals from your board and
+  milestones, agrees them with you, proposes Priority changes and which Backlog issues to make
+  Ready and applies only what you agree to, and only then writes the new goals into
+  `work-loop.md`. The loop's rounds and the brief never change your goals.
+- **No goals, no work, no noise.** Until you and your main agent agree on goals, the work loop
+  starts nothing and wakes no one: it checks quietly each hour. The morning brief opens by
+  offering to set them.
+- **Your goals on the routine's page.** The Work loop's page lists its goals, read-only, with
+  "Re-plan with <agent>", or says there are none yet with "Set goals with <agent>". Both open your
+  chat with a draft; nothing is sent until you send it. Switching the loop on without goals says
+  so, and suggests the Morning brief when it is off.
+- **Quieter rounds.** A step that asks an agent in your chat has a new "Notify me when it is
+  done" switch (`notify`), on unless you turn it off. The Work loop has it off, so a round that
+  ends well no longer pushes to your phone; the Morning brief, and routines you installed before,
+  still push. Failures and limits always push. An hour the loop starts nothing leaves no message
+  and no unread in its chat, only a row in its run history; this holds for any automation whose
+  run only read tools and branched to nothing; a run whose tool wrote something gets its
+  message. The routine's prompt in your chat shows as one line until Show all, and an empty round
+  answers in one line.
+- **Goals are read the way you write them.** `## Goals`, `## Goals for December`, `**Goals**`,
+  `Sprint goals`, bullets or numbers, links and `<` in a goal: all count. Sub-steps under a goal,
+  and goals in a code block, are not goals.
+
+### Look
+
+- A delete confirmation for an automation, agent or skill with a long name stays inside the
+  dialog on a phone: the button's label ends in "…" and the title wraps.
+
+### Agents
+
+- Leaving the agent editor right after typing in long instructions (over 8,000 characters), with
+  a back swipe for example, still asks "Leave without saving?" instead of dropping the last few
+  keys (#166).
+
+### Security
+
+- The web app uses react-router 7.18.7, which fixes two high advisories in 7.18.4
+  (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj). Both are in server rendering and turbo-stream
+  paths the single-page app doesn't use (#164).
+
+## 0.2.0 (2026-12-03)
+
+Agents that keep working on their own, a core team out of the box, simpler setup and settings, and
+one drawing engine for every agent.
+
+Upgrading from 0.1.0: `sudo polvo upgrade` finds this release by itself, takes a backup first and
+runs the migrations at the first start. There are no new settings or environment variables.
+
+### Work loop
+
+- **Work loop and Morning brief** are new routines in the Market, with the `core/work-loop`
+  skill. Once switched on, the main agent checks the team's GitHub project board every hour
+  within its active hours and starts the next batch of work, up to a daily limit. Each morning
+  it sends a brief of what moved, what is blocked and what waits on you. Both need the GitHub
+  plugin, a main agent with **Can lead** on, and a `work-loop.md` note in shared memory. Nothing
+  runs until you add and switch them on.
+- **`work_status`** lets a routine or a lead read, before it starts a batch: whether the team is
+  idle, the active hours, the day's child count against its cap, and how much waits on you.
+- **Agents can keep an organization's GitHub project board** from a computer run: read it, add
+  items and set fields. The `gh` shim refuses to delete, close or unlink a board or to delete a
+  field. The token guide adds Organization > Projects and Actions (read and write); a token
+  without them still works for everything else.
+- **`prompt_agent` waits for a busy chat** instead of failing; the run says "Waiting for the
+  chat to be free."
+
+### Team
+
+- **A core team on new installs:** Ori is the main agent, with Mila (research and docs), Iza
+  (architecture), Ayan (building), Vero (review), Pixel (design), Pena (writing) and others, each with
+  the skills it works with (Catch me up, Comms craft, Live QA and others). Spaces made before
+  0.2.0 keep their agents and names.
+- **Bundled skills ship the files next to their `SKILL.md`**, such as `references/`.
+- **Checks run in batches.** The bundled builder and reviewer skills and the lead's guide run
+  narrow tests while working and the project's checks once at the end of an implementation, fix
+  every failure in one batch, then check once more. A reviewer reads that last run instead of
+  running everything again. A child that opens its own pull request is checked once before it.
+
+### Setup and settings
+
+- **Setup is two screens** (#155): who you are, then your main agent. Then one step connects a
+  program (Claude Code: install it, then sign in with your Claude account or paste a key) and you
+  say hi. "Do this later" skips it. The space is named "<your name>'s space".
+- **Settings has four groups**: you and your space, Basics (AI connection, Spending,
+  Notifications, General), Your team, and Connections. Options most people never change sit
+  under one **Advanced** section per screen, which counts what you changed; a risky setting that
+  is on stays named outside it. Budget is now **Spending**, shown per month. Settings > About is
+  under **Your account**. Old addresses still open the right screen.
+- **The server install's claim link carries the setup code** (`/welcome#code=…`) and fills it in.
+  The part after `#` never reaches the server or a proxy log, and the page removes it from the
+  address. The code is printed only to a terminal.
+- **Polvo is the host**, and the main agent is a character of its own: Ori on a new install.
+
+### Agents
+
+- **Instructions are edited formatted.** The agent editor's Instructions field shows headings,
+  lists, links and code as they read, with a small toolbar, and scrolls inside its own box.
+  It keeps your text exactly as written; anything it could not save back unchanged opens as
+  plain text, with a note saying so.
+- **A long choice no longer widens the page**: a long label in a dropdown, such as an ElevenLabs
+  voice name, is cut short in the field and wraps in the list.
+
+### Chat
 
 - **A cleared chat starts at the top.** After `/clear` on a phone, "Earlier messages hidden" sits
   at the top with the hello under it, with no empty band above, and the chat scrolls only as far
   as what it holds. A short chat is as tall as its messages. A chat cleared on another device
   opens at its end, and "Jump to latest" no longer lingers after clearing or sending.
+- **Long starter messages wrap** in an empty chat (#154), and a wide code block in a list no
+  longer widens the whole reply.
+
+### Review
 
 - **Every GitHub item in Review can be settled there.** Any GitHub item waiting on you, besides a
   question, has a Dismiss button that keeps it off the queue until a new run on the pull request. A
@@ -13,20 +356,34 @@
   checks, used fix rounds and a base conflict also have "Try again" (was "Review again", only for
   reviews skipped for a limit), which runs the automation whose run stopped when it is still on.
 
+### Runs
+
 - **A run may last up to 2 hours and 320 turns** (was 30 minutes and 80 turns) before it stops
   with "Stopped: it took too long" or at its turn limit. The idle limit is unchanged: a run with
   nothing happening for 5 minutes still stops. A harness plugin's "Subscription: longest run, in
   minutes" saved at 30 and "Subscription: most turns per run" saved at 80 (the old defaults) become
-  120 and 320 on upgrade; other values are kept.
+  120 and 320 on upgrade; other values are kept. A single run can therefore cost more than
+  before.
+
+### Look
+
 - **Every agent is a blob** (#137): Polvo and every agent are drawn by one engine as a body grown
   from the agent's seed, with small nubs for tentacles, the face kept clear in the middle, and now
   and then a second colour or a face quirk. The bundled team keeps its crayons and accessories.
   The favicon and the install icons are drawn from the same engine
   (`node scripts/app-icons.mjs`).
+
 - **The Portrait style is gone.** The agent editor no longer has **Drawn as**, and the voice
   section is **Its voice** again. An agent saved as Portrait (`character_style` `dither`) keeps
   that value and is drawn as the octopus everywhere, the call screen included. The 3D bust, its
   MakeHuman-derived mesh (about 2 MB) and its mesh tools are removed from `packages/character`.
+
+### Contributors
+
+- `AGENTS.md` and the docs describe batched checks on a check host. A spike on jcode as a harness
+  is in `docs/plans/jcode-harness-spike.md`.
+- Fixed: the antigravity plugin's test for a stopped call, and the landing page's scene tests,
+  which now hold animation frames while their clock is fake.
 
 ## 0.1.0 (2026-12-02)
 

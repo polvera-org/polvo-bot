@@ -337,6 +337,8 @@ export interface ThreadFacts {
   child?: { id: string; kind: NonNullable<ThreadDtoOutput["child"]>["kind"]; state: NonNullable<ThreadDtoOutput["child"]>["state"] } | null;
   /** A default chat: how many other chats the agent has (not archived, not children). */
   otherChats?: number;
+  /** A lead chat with a child that is not closed: a live agent's chat cannot be deleted then. */
+  openChildren?: boolean;
 }
 
 /** A chat that is not an agent's default one, with no title of its own yet. */
@@ -392,27 +394,33 @@ export function threadDto(f: ThreadFacts): ThreadDtoOutput {
     archived: t.archivedAt !== null,
     child: f.child ?? null,
     otherChats: t.isDefault ? (f.otherChats ?? 0) : 0,
-    canDelete: canDeleteThread(t, f.agentDeleted === true),
+    canDelete: canDeleteThread(t, { agentDeleted: f.agentDeleted === true, openChildren: f.openChildren === true }),
   };
 }
 
 /**
- * Whether the owner may delete the chat; the engine checks it again (`threads.delete`). A deleted
- * agent's chat may go even when it is the main chat or a plugin kept it.
+ * Whether the owner may delete the chat; the engine checks it again (`threads.delete`). A live
+ * agent's chat may not while it has open children (`lead_chat`). A deleted agent's chat may go
+ * even when it is the main chat, a plugin kept it or it has open children (the delete drops them).
  */
 export const canDeleteThread = (
   t: Pick<Thread, "kind" | "isDefault" | "protectedBy" | "origin" | "parentThreadId">,
-  agentDeleted = false,
+  o: { agentDeleted?: boolean; openChildren?: boolean } = {},
 ): boolean =>
   t.kind === "agent" &&
-  (agentDeleted || (!t.isDefault && t.protectedBy === null)) &&
+  (o.agentDeleted === true || (!t.isDefault && t.protectedBy === null && o.openChildren !== true)) &&
   t.origin !== "child" &&
   t.parentThreadId === null;
 
 /** `GET` and `PATCH /api/space/settings`: the space's time zone and its orchestration limits. */
-export function spaceSettingsDto(timezone: string, s: SpaceSettings): SpaceSettingsDtoOutput {
+export function spaceSettingsDto(
+  timezone: string,
+  s: SpaceSettings,
+  mainAgentId: string | null,
+): SpaceSettingsDtoOutput {
   return {
     timezone,
+    mainAgentId,
     mergeMaxLines: s.mergeMaxLines,
     mergeMaxFiles: s.mergeMaxFiles,
     mergeMaxConflictFiles: s.mergeMaxConflictFiles,

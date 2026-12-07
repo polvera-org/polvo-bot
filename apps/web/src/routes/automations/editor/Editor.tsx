@@ -34,6 +34,7 @@ import {
   useAutomationUpdatePreview,
   useCreateAutomation,
   useDeleteAutomation,
+  useSpaceSettings,
   useUpdateAutomation,
   type Agent,
   type Automation,
@@ -44,6 +45,7 @@ import { LeaveDialog } from "../../../components/LeaveGuard";
 import { PageScaffold } from "../../../components/PageScaffold";
 import { useIsPhone } from "../../../lib/viewport";
 import { useActiveSpaceId } from "../../../state/activeSpace";
+import { agentNamesOf } from "../parts";
 import { AddStepSheet } from "./AddStep";
 import { EditorContext, type EditorApi } from "./context";
 import type { RefNames } from "./fields";
@@ -122,7 +124,8 @@ export function Editor({
 
   const [automation, setAutomation] = useState<Automation | null>(savedAutomation);
   const key = draftKey(spaceId, automation?.id ?? null);
-  const agentNames = useMemo(() => agents.map((a) => ({ id: a.id, name: a.name })), [agents]);
+  const mainAgentId = useSpaceSettings().data?.mainAgentId ?? null;
+  const agentNames = useMemo(() => agentNamesOf(agents, mainAgentId), [agents, mainAgentId]);
 
   const [saved, setSaved] = useState<EditorDoc | null>(() =>
     savedAutomation ? docOf(savedAutomation) : null,
@@ -140,10 +143,11 @@ export function Editor({
   const [restored, setRestored] = useState(start.restored);
   const dirty = saved ? !sameDoc(doc, saved) : true;
 
-  const [selected, setSelected] = useState<string | null>(null);
-  const [addSlot, setAddSlot] = useState<Slot | null>(null);
   // `?update=1` (the detail page's "See what changed"): open where the update can be taken.
+  // `?step=<id>` (the Work loop's "Choose an agent"): open on that step's settings.
   const [search] = useSearchParams();
+  const [selected, setSelected] = useState<string | null>(() => search.get("step"));
+  const [addSlot, setAddSlot] = useState<Slot | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(() => search.get("update") === "1");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [onRefused, setOnRefused] = useState<GraphIssue[] | null>(null);

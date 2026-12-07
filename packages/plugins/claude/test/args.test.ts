@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { skillFiles, skillsRootOf } from "@polvo/acp";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { resolve } from "node:path";
@@ -7,9 +8,17 @@ import { resolve } from "node:path";
 import {
   buildClaudeArgs,
   CLAUDE_HOME_READ_DENIED,
+  claudeSkillFiles,
   DEFAULT_BASH_ALLOW,
   outsideDenies,
+  readableSkillsDirOf,
+  skillsPluginDirOf,
 } from "../src/args.js";
+import { ClaudeError } from "../src/errors.js";
+
+const SKILLS = [{ name: "Work loop", description: "d", body: "b" }];
+/** The hashed skills folder of `SKILLS` in `stateDir`. */
+const hashed = (stateDir: string) => skillsRootOf(stateDir, "claude", claudeSkillFiles(SKILLS));
 
 const req = (over: Parameters<typeof tempRunRequest>[0] = {}) => {
   const r = tempRunRequest(over);
@@ -29,6 +38,19 @@ function values(args: string[], flag: string): string[] {
   return out;
 }
 const value = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+/**
+ * Whether an absolute-path `Read(...)` deny covers `path`: `Read(/<dir>/**)` for anything under
+ * `<dir>`, `Read(/<file>)` for that path alone. Only the shapes this package writes.
+ */
+function readDenied(deny: string[], path: string): boolean {
+  return deny.some((d) => {
+    const m = /^Read\(\/(\/.*)\)$/.exec(d);
+    if (!m) return false;
+    const p = m[1]!;
+    return p.endsWith("/**") ? path.startsWith(p.slice(0, -2)) : path === p;
+  });
+}
 
 const base = {
   mode: "start" as const,
@@ -174,6 +196,84 @@ describe("claude argv", () => {
     expect(value(args, "--plugin-dir")).toBe("/run/claude-plugin");
     expect(values(args, "--tools")).toContain("Skill");
     expect(values(args, "--allowedTools")).toContain("Skill");
+  });
+
+  it("the run's skills folder, in the space's state folder, is readable and never writable", () => {
+    // As on a server: the run folder and the state folder under /var/lib/polvo.
+    const runDir = "/var/lib/polvo/runs/r1";
+    const stateDir = "/var/lib/polvo/harness-state/abcd";
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", runDir, stateDir, runId: "r1", skills: SKILLS });
+    const plugin = hashed(stateDir);
+    expect(plugin).toMatch(/^\/var\/lib\/polvo\/harness-state\/abcd\/claude\/skills\/[0-9a-f]{32}$/);
+    expect(skillsPluginDirOf(r)).toBe(plugin);
+    const reference = `${plugin}/skills/work-loop/references/board.md`;
+    for (const permission of ["edit", "read"] as const) {
+      const args = buildClaudeArgs({ ...base, req: { ...r, permission }, pluginDir: plugin });
+      expect(value(args, "--plugin-dir")).toBe(plugin);
+      const allow = values(args, "--allowedTools");
+      const deny = values(args, "--disallowedTools");
+      expect(allow).toContain(`Read(/${plugin}/**)`);
+      expect(readDenied(deny, reference)).toBe(false);
+      // Never writable: no edit allow, an Edit and a Write deny on the folder.
+      expect(allow.filter((a) => a.includes(plugin) && !a.startsWith("Read("))).toEqual([]);
+      expect(deny).toEqual(expect.arrayContaining([`Edit(/${plugin}/**)`, `Write(/${plugin}/**)`]));
+      // The run folder stays denied whole, exactly as without skills.
+      expect(deny).toEqual(
+        expect.arrayContaining(["Read", "Edit", "Write"].map((t) => `${t}(/${runDir}/**)`)),
+      );
+      expect(deny.filter((d) => d.includes(runDir))).toEqual(
+        values(buildClaudeArgs({ ...base, req: { ...r, permission, skills: [] } }), "--disallowedTools").filter(
+          (d) => d.includes(runDir),
+        ),
+      );
+    }
+  });
+
+  it("a state folder on another root keeps that root open for the skills folder", () => {
+    const stateDir = "/srv/polvo/harness-state/abcd";
+    const r = req({ workdir: "/home/polvo/work/s1", stateDir, runId: "r1", skills: SKILLS });
+    const plugin = hashed(stateDir);
+    const deny = values(buildClaudeArgs({ ...base, req: r, pluginDir: plugin }), "--disallowedTools");
+    expect(deny).not.toContain("Read(//srv/**)");
+    expect(readDenied(deny, `${plugin}/skills/s/SKILL.md`)).toBe(false);
+    expect(deny).toContain("Read(//etc/**)");
+    // Without skills, that root is denied as before.
+    const none = values(buildClaudeArgs({ ...base, req: { ...r, skills: [] } }), "--disallowedTools");
+    expect(none).toContain("Read(//srv/**)");
+  });
+
+  it("without a state folder the plugin stays in the run folder: no new rules, the run folder shut", () => {
+    const runDir = "/var/lib/polvo/runs/r1";
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", runDir, skills: SKILLS });
+    expect(skillsPluginDirOf(r)).toBe(`${runDir}/claude-plugin`);
+    const args = buildClaudeArgs({ ...base, req: r, pluginDir: `${runDir}/claude-plugin` });
+    expect(values(args, "--allowedTools").join(" ")).not.toContain(runDir);
+    expect(values(args, "--disallowedTools")).toContain(`Read(/${runDir}/**)`);
+  });
+
+  it("an untrusted run gets no skills folder and no rules for one, whatever it is handed", () => {
+    const stateDir = "/var/lib/polvo/harness-state/abcd";
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", stateDir, runId: "r1", skills: SKILLS, profile: "untrusted" });
+    expect(skillsPluginDirOf(r)).toBeNull();
+    const args = buildClaudeArgs({ ...base, req: r, pluginDir: hashed(stateDir) });
+    expect(args.join(" ")).not.toContain(`${stateDir}/claude`);
+    expect(args).not.toContain("--plugin-dir");
+  });
+
+  it("the skills folder is named for the skills, not the run: the same skills, the same path", () => {
+    const stateDir = "/var/lib/polvo/harness-state/abcd";
+    const r = req({ stateDir, runId: "r1", skills: SKILLS });
+    const plugin = readableSkillsDirOf(r);
+    expect(plugin).toBe(hashed(stateDir));
+    expect(readableSkillsDirOf(req({ stateDir, runId: "r2", skills: SKILLS }))).toBe(plugin);
+    expect(readableSkillsDirOf({ ...r, skills: [{ ...SKILLS[0]!, body: "changed" }] })).not.toBe(plugin);
+    // Its parts: the state folder resolved, the harness id, the base's `skills/`.
+    expect(readableSkillsDirOf({ ...r, stateDir: "/var/lib/polvo/x/../harness-state/abcd" })).toBe(plugin);
+    for (const over of [{ purpose: "summary" as const }, { profile: "untrusted" as const }, { skills: [] }])
+      expect(readableSkillsDirOf({ ...r, ...over })).toBeNull();
+    const noState = { ...r };
+    delete noState.stateDir;
+    expect(readableSkillsDirOf(noState)).toBeNull();
   });
 
   it("extra allowed rules from the settings apply to edit runs only", () => {
@@ -324,5 +424,41 @@ describe("claude argv", () => {
     expect(denies).toContain("Read(//Users/**)");
     const viaLink = outsideDenies("/tmp/run/work");
     expect(viaLink).not.toContain("Read(//private/**)");
+  });
+});
+
+describe("claudeSkillFiles", () => {
+  const REVIEW = {
+    name: "Review a change",
+    description: "d",
+    body: "b",
+    files: [{ path: "refs/checklist.md", content: "- tests" }],
+  };
+
+  it("is the plugin manifest, then the skills under `skills/`, as the base lays them out", () => {
+    const files = claudeSkillFiles([REVIEW]);
+    expect(files.map((f) => f.path)).toEqual([
+      ".claude-plugin/plugin.json",
+      "skills/review-a-change/SKILL.md",
+      "skills/review-a-change/refs/checklist.md",
+    ]);
+    expect(JSON.parse(files[0]!.content)).toEqual({
+      name: "polvo",
+      version: "1.0.0",
+      description: "Skills of this polvo agent",
+    });
+    expect(files.slice(1)).toEqual(skillFiles([REVIEW], "skills"));
+  });
+
+  it("a bundled file that escapes its skill folder is a ClaudeError bad_path", () => {
+    const bad = { ...REVIEW, files: [{ path: "../x", content: "x" }] };
+    let thrown: unknown;
+    try {
+      claudeSkillFiles([bad]);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(ClaudeError);
+    expect(thrown).toMatchObject({ code: "bad_path", message: 'skill file "../x" escapes its skill directory' });
   });
 });

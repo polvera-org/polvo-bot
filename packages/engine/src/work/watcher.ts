@@ -80,6 +80,16 @@ export interface WorkWatcherDeps {
   };
   redactor: Pick<SecretRedactor, "redactError">;
   log: Logger;
+  /**
+   * Told after a read of a chat's default folder recorded a pull request whose number or state
+   * changed (`was`: the state before, null when none was recorded). Orchestration moves the child
+   * this chat is (issue 193); the watcher knows nothing of children. Its errors are logged only.
+   */
+  onPull?: (
+    space: SpaceRef,
+    sessionId: string,
+    change: { was: WorkPrState | null },
+  ) => Promise<void>;
   intervalMs?: number;
   batch?: number;
   now?: () => number;
@@ -414,6 +424,14 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     if (pr && f.prUrl !== pr.url) {
       if (f.extra) await updateSessionWorkspace(space, sessionId, f.workspaceId, { prUrl: pr.url });
       else await updateSession(space, sessionId, { prUrl: pr.url });
+    }
+    const was = (existing?.prState ?? null) as WorkPrState | null;
+    if (pr && !f.extra && d.onPull && (existing?.prNumber !== pr.number || was !== pr.state)) {
+      try {
+        await d.onPull(space, sessionId, { was });
+      } catch (err) {
+        log.warn({ sessionId, err }, "a chat's pull request could not be passed on");
+      }
     }
     return true;
   }

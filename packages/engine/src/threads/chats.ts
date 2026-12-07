@@ -148,7 +148,9 @@ export const PROTECTED_CHAT_REFUSAL = "protected";
 
 /**
  * Refuses what may not be deleted; read inside the delete's transaction. Once the chat's agent is
- * deleted (`agentDeleted`), nothing keeps the chat: its main chat and a chat a plugin kept go too.
+ * deleted (`agentDeleted`), nothing keeps the chat: its main chat and a chat a plugin kept go too,
+ * and its open children were closed just before (`orphanChatDeleting`). A child still open then
+ * (one that could not be closed) refuses with `lead_chat`, as it does for a live agent's chat.
  */
 function refuseDelete(c: ThreadsCtx, f: ChatDeleteFacts, agentDeleted: boolean): void {
   const { thread } = f;
@@ -169,6 +171,13 @@ function refuseDelete(c: ThreadsCtx, f: ChatDeleteFacts, agentDeleted: boolean):
     throw new EngineError("busy", "The agent is working in this chat. Stop it first.", {
       runId: f.activeRunId,
     });
+}
+
+/** True when the chat is an agent's chat and that agent was deleted. Throws `not_found`. */
+async function chatAgentDeleted(space: SpaceRef, threadId: string): Promise<boolean> {
+  const thread = await threadOf(space, threadId);
+  if (thread.kind !== "agent" || !thread.agentId) return false;
+  return Boolean((await getAgent(space, thread.agentId))?.deletedAt);
 }
 
 /** True when `p` is inside one of `roots` (never a root itself). */
@@ -218,7 +227,9 @@ async function removeChatFiles(
 /**
  * Deletes a chat for good (`EngineThreads.delete`): the rows in one transaction under the chat's
  * lock, then its files after the commit. The harnesses' own stored conversations stay where each
- * harness keeps them; with the sessions gone nothing here resumes them.
+ * harness keeps them; with the sessions gone nothing here resumes them. A deleted agent's lead
+ * chat first has its open children closed by the extensions (`orphanChatDeleting`), outside the
+ * chat's lock: the closing archives each child chat under that chat's own lock.
  */
 export async function remove(
   c: ThreadsCtx,
@@ -229,15 +240,16 @@ export async function remove(
   if (c.state.compacting.has(threadId))
     throw new EngineError("busy", "This chat is being summarised. Try again in a moment.");
   const rt = await c.spaces.resolve(space);
+  // A deleted agent stays deleted (and leads no new child), so reading it before the lock is safe.
+  const agentDeleted = await chatAgentDeleted(space, threadId);
+  if (agentDeleted)
+    for (const ext of c.extensions()) await ext.orphanChatDeleting?.(space, threadId, o);
   const gone = await c.locks.run(key(space, threadId), async () => {
     const thread = await threadOf(space, threadId);
     if (thread.currentSessionId && c.runs.isActive(thread.currentSessionId))
       throw new EngineError("busy", "The agent is working in this chat. Stop it first.", {
         runId: null,
       });
-    // A deleted agent stays deleted, so reading it before the delete's transaction is safe.
-    const agent = thread.agentId ? await getAgent(space, thread.agentId) : null;
-    const agentDeleted = Boolean(agent?.deletedAt);
     return deleteChatThread(space, threadId, (f) => refuseDelete(c, f, agentDeleted));
   });
   if (!gone) throw new EngineError("not_found", "That thread does not exist.");

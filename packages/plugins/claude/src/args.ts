@@ -1,10 +1,14 @@
 // The Claude Code command line for one run. Ported from cib:apps/agentd/src/harness/claude.ts
 // `buildClaudeArgs` and checked against CLI 2.1.322 (see the README for what was run for real).
-import { resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 
-import { mcpToolName, type RunRequest } from "@polvo/kernel";
+import { skillFiles, skillsRootOf, type SkillFile } from "@polvo/acp";
+import { isCodedError } from "@polvo/base";
+import { mcpToolName, type RunRequest, type RunSkill } from "@polvo/kernel";
 
 import { ClaudeError } from "./errors.js";
+
+export const CLAUDE_HARNESS_ID = "claude";
 
 /** The MCP tool the CLI asks when a harness tool would need a person's yes (`--permission-prompt-tool`). */
 export const PERMISSION_TOOL = "permission";
@@ -152,6 +156,63 @@ export function runDirDenies(runDir: string): string[] {
     `Bash(ls *${p}*)`,
     `Bash(cat *${p}*)`,
   ];
+}
+
+/** The fallback place of the skills plugin, without a state folder: in the runDir, as before. */
+export const SKILLS_PLUGIN_DIR = "claude-plugin";
+/** The plugin name; skills appear to the model as `polvo:<name>`. */
+export const SKILLS_PLUGIN_NAME = "polvo";
+
+/**
+ * The skills as a CLI plugin, paths relative to its folder: `.claude-plugin/plugin.json`, then
+ * `skills/<slug>/SKILL.md` and its bundled files as the ACP base lays them out (`skillFiles`).
+ * Throws `ClaudeError("bad_path")` on a bundled file that escapes its skill folder.
+ */
+export function claudeSkillFiles(skills: RunSkill[]): SkillFile[] {
+  const manifest = JSON.stringify({
+    name: SKILLS_PLUGIN_NAME,
+    version: "1.0.0",
+    description: "Skills of this polvo agent",
+  });
+  try {
+    return [{ path: join(".claude-plugin", "plugin.json"), content: manifest }, ...skillFiles(skills, "skills")];
+  } catch (err) {
+    if (isCodedError(err, "bad_path")) throw new ClaudeError("bad_path", err.message, { cause: err });
+    throw err;
+  }
+}
+
+/** Whether a run gets the skills plugin: it has skills and is neither a summary nor untrusted. */
+export function hasSkillsPlugin(req: Pick<RunRequest, "skills" | "purpose" | "profile">): boolean {
+  return req.skills.length > 0 && req.purpose !== "summary" && req.profile !== "untrusted";
+}
+
+/**
+ * The run's skills folder outside its runDir, resolved: `<stateDir>/claude/skills/<hash>`
+ * (`skillsRootOf`, the ACP base's shape), named for the plugin's files and shared by every run of
+ * the space with the same skills; or null (no skills, or no state folder). The runDir stays
+ * wholly denied (it holds the MCP token), so the plugin lives where the run may read it: the
+ * space's state folder, which every isolation mode already gives the run (a launch folder,
+ * `launchSpecOf`), host-owned and not writable by the run user. Its bundled files
+ * (`references/`) are read with Read: allowed, never edited. Throws as `claudeSkillFiles` does.
+ */
+export function readableSkillsDirOf(
+  req: Pick<RunRequest, "skills" | "purpose" | "profile" | "stateDir">,
+): string | null {
+  if (!hasSkillsPlugin(req) || !req.stateDir) return null;
+  return skillsRootOf(resolve(req.stateDir), CLAUDE_HARNESS_ID, claudeSkillFiles(req.skills));
+}
+
+/**
+ * Where the run's skills plugin is written, or null: `readableSkillsDirOf`, else (an engine that
+ * gives no state folder) `<runDir>/claude-plugin`, where SKILL.md still loads through
+ * `--plugin-dir` but the bundled files stay behind the runDir's deny.
+ */
+export function skillsPluginDirOf(
+  req: Pick<RunRequest, "skills" | "purpose" | "profile" | "stateDir" | "runDir">,
+): string | null {
+  if (!hasSkillsPlugin(req)) return null;
+  return readableSkillsDirOf(req) ?? join(req.runDir, SKILLS_PLUGIN_DIR);
 }
 
 /**
@@ -306,10 +367,14 @@ export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
   const mems = untrusted ? [] : memoryDirsOf(req);
   // The agent's other folders: each its own checkout, with exactly the checkout's rules.
   const extra = extraDirsOf(req);
+  // The run's skills folder (`readableSkillsDirOf`): SKILL.md loads through the plugin, its
+  // bundled files (`references/`) are read with Read. Readable, never writable.
+  const plugin = skills ? readableSkillsDirOf(req) : null;
   const allow = unique([
     `Read(/${wd}/**)`,
     ...extra.map((d) => `Read(/${d}/**)`),
     ...mems.map((m) => `Read(/${m}/**)`),
+    ...(plugin ? [`Read(/${plugin}/**)`] : []),
     ...(edit ? [`Edit(/${wd}/**)`] : []),
     ...(edit ? extra.map((d) => `Edit(/${d}/**)`) : []),
     ...(edit ? mems.map((m) => `Edit(/${m}/**)`) : []),
@@ -323,7 +388,8 @@ export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
     ...DENIED_ALWAYS,
     ...(web ? [] : WEB_TOOLS),
     ...(untrusted ? UNTRUSTED_DENIED : []),
-    ...outsideDenies(req.workdir, [...extra, ...mems]),
+    ...outsideDenies(req.workdir, [...extra, ...mems, ...(plugin ? [plugin] : [])]),
+    ...(plugin ? ["Edit", "Write"].map((t) => `${t}(/${plugin}/**)`) : []),
     ...runDirDenies(req.runDir),
   ]);
   // Every Write deny has its Edit twin, or the run is not started (spike S8).

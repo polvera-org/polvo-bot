@@ -1,9 +1,11 @@
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { MAIN_AGENT_REF } from "@polvo/shared";
 import { AgentAvatar, Badge, Icon, Markdown } from "@polvo/ui";
 
-import type { MarketContent, MarketEntry } from "../../api";
+import { useAgents, useSpaceSettings, type MarketContent, type MarketEntry } from "../../api";
 import { Disclosure } from "../../components/Disclosure";
+import { agentSeed } from "../../lib/agents";
 import { triggerGlyph } from "./EntryMark";
 import { docBody, limitsLine, orderedSteps, traitChips } from "./lib";
 
@@ -84,6 +86,9 @@ function stepWords(type: string, agentName: string | null): string | null {
 
 function RoutineFacts({ entry, content }: { entry: MarketEntry; content: Of<"automation"> }) {
   const steps = orderedSteps(content.nodes, content.edges);
+  // A step that asks the main agent asks this space's, whoever it is when it runs.
+  const mainAgentId = useSpaceSettings().data?.mainAgentId ?? null;
+  const main = (useAgents().data ?? []).find((a) => a.id === mainAgentId);
   return (
     <>
       {entry.whenOn ? (
@@ -101,8 +106,19 @@ function RoutineFacts({ entry, content }: { entry: MarketEntry; content: Of<"aut
         <ol className="mk-steps" aria-label="Steps in order">
           {steps.map((n, i) => {
             const key = typeof n.config.agentId === "string" ? n.config.agentId : null;
-            const agent = key ? (content.agents.find((a) => a.entryId === key) ?? null) : null;
-            const words = stepWords(n.type, agent?.name ?? null);
+            const asksMain = key === MAIN_AGENT_REF;
+            const agent = asksMain
+              ? main
+                ? { name: main.name, avatarSeed: agentSeed(main) }
+                : null
+              : key
+                ? (content.agents.find((a) => a.entryId === key) ?? null)
+                : null;
+            const words = asksMain
+              ? main
+                ? `Asks ${main.name}, your main agent`
+                : "Asks your main agent"
+              : stepWords(n.type, agent?.name ?? null);
             return (
               <li key={n.id} className="mk-step" data-kind={n.kind}>
                 <span className="mk-step__mark" aria-hidden>

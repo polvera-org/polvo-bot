@@ -12,6 +12,14 @@ const { catalog: bundles } = await import(`${root}/packages/bundles/dist/index.j
 
 const core = autos.createCoreNodes({ hub: {} });
 const pageTools = pagesTools.pageTools({});
+// `work_status`, the read the Work loop and the Morning brief branch on: registered under `core` by
+// the API (`workStatusHost`). The stub reader is never called: nothing is executed here.
+const engine = await import(`${root}/packages/engine/dist/index.js`);
+const workStatus = engine.workStatusKernelTool({
+  readNote: () => {
+    throw new Error("not called");
+  },
+});
 
 // The Research plugin's own steps and tools (`buildContributions`, exactly what it registers per
 // space; the stub deps are never called: nothing is executed here).
@@ -67,6 +75,7 @@ const nodes = [
 ];
 const tools = [
   ...pageTools.map((t) => reg("core", t)),
+  reg("core", workStatus),
   reg("slack", slackPost),
   ...researchTools.map((t) => reg("research", t)),
 ];

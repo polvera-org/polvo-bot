@@ -3,6 +3,7 @@
 import {
   archiveWorkspace,
   createWorkspace,
+  getMainAgent,
   getSpaceSettings,
   getWorkspace,
   isUniqueViolation,
@@ -27,6 +28,7 @@ import {
   credentialCreateInput,
   credentialSchema,
   credentialUpdateInput,
+  GITHUB_PLUGIN_ID,
   harnessCheckSchema,
   setupStatusQuery,
   spaceSettingsPatch,
@@ -53,6 +55,9 @@ const idParam = z.object({ id: z.uuid() });
 const WEEKS_PER_MONTH = 52 / 12;
 /** "No limit" has no column value; this cap stands for it and reads back as null. */
 const NO_LIMIT_MICROUSD = 100_000_000_000;
+
+/** A member may not replace, re-scope, rename or delete the GitHub bot token from Settings › Logins. */
+const GITHUB_TOKEN_OWNER_ONLY = "Only the space's owner can change the GitHub token.";
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;
 
@@ -127,13 +132,19 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
   return checkOk;
 }
 
+/** The space's settings as the wire has them, with the main agent resolved. */
+async function settingsOf(space: SpaceRef, timezone: string) {
+  const settings = await getSpaceSettings(space);
+  return spaceSettingsDto(timezone, settings, (await getMainAgent(space))?.id ?? null);
+}
+
 export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   const { engine, credentials, log } = ctx.deps;
 
   // ── The space's own settings: the time zone schedules read in ─────────────
 
   app.get("/api/space/settings", { schema: { response: { 200: spaceSettingsSchema } } }, async (req) =>
-    spaceSettingsDto(spaceOf(req).timezone, await getSpaceSettings(spaceOf(req))),
+    settingsOf(spaceOf(req), spaceOf(req).timezone),
   );
 
   app.patch("/api/space/settings", { schema: { body: spaceSettingsPatch, response: { 200: spaceSettingsSchema } } }, async (req) => {
@@ -145,13 +156,13 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     // Refuse a bad zone before saving anything, so a refused PATCH changes nothing.
     if (newTz !== null) await checkTimezone(spaceOf(req), newTz);
     if (Object.values(limits).some((v) => v !== undefined)) await updateSpaceSettings(spaceOf(req), limits);
-    if (newTz === null) return spaceSettingsDto(space.timezone, await getSpaceSettings(spaceOf(req)));
+    if (newTz === null) return settingsOf(spaceOf(req), space.timezone);
     const row = await updateSpace(space.id, { timezone: newTz });
     if (!row) throw notFound("That space");
     // Schedules are armed with the zone they were opened in: arm them again in the new one.
     await ctx.deps.automations.closeSpace(space.id);
     await ctx.deps.automations.openSpace(spaceRefOf(row));
-    return spaceSettingsDto(row.timezone, await getSpaceSettings(spaceOf(req)));
+    return settingsOf(spaceOf(req), row.timezone);
   });
 
   // ── Programs on this machine (Settings › About), for a signed-in owner ────
@@ -301,6 +312,8 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     const space = spaceOf(req);
     const current = await credentials.get(space, req.params.id);
     if (!current) throw notFound("That login");
+    // The GitHub bot token is the owner's alone, as on the GitHub page (its secret, its hosts, its name).
+    if (current.pluginId === GITHUB_PLUGIN_ID) await requireSpaceOwner(req, GITHUB_TOKEN_OWNER_ONLY);
     try {
       const meta = await credentials.update(space, current.id, {
         ...(req.body.name !== undefined ? { label: req.body.name } : {}),
@@ -316,7 +329,11 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.delete("/api/credentials/:id", { schema: { params: idParam } }, async (req, reply) => {
-    const gone = await credentials.delete(spaceOf(req), req.params.id);
+    const space = spaceOf(req);
+    const current = await credentials.get(space, req.params.id);
+    if (!current) throw notFound("That login");
+    if (current.pluginId === GITHUB_PLUGIN_ID) await requireSpaceOwner(req, GITHUB_TOKEN_OWNER_ONLY);
+    const gone = await credentials.delete(space, current.id);
     if (!gone) throw notFound("That login");
     return reply.code(204).send();
   });

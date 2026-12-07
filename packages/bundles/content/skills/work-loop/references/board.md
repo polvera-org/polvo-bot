@@ -15,6 +15,8 @@ Below, `<owner>` is the board's owner (an organization or a user) and `<number>`
 
    Exactly one: use it, and suggest the owner adds its Board line to the settings. None, or more than one: ask the owner which board, and stop.
 
+Check access by asking for the board itself: `gh project view <number> --owner <owner>`. Never conclude there is no access from `gh api user/orgs` or from `gh repo list` without an owner: with a fine-grained token both come back empty, or with only the account's own repositories, even when the board is readable. To list an organisation's repositories, name it: `gh repo list <owner>`.
+
 ## Read it
 
 ```
@@ -36,6 +38,19 @@ gh api repos/<owner>/<repo>/issues/<n>/sub_issues
 ```
 
 Each comment carries its `author` and `authorAssociation`. The second line gives the issue author's association; the third lists the sub-issues, open ones block it. The bot is the account `gh api user --jq .login` names.
+
+## Check a goal
+
+Each goal in the settings ends in a done-when that GitHub answers. Read it, never guess it:
+
+```
+gh issue view <n> --repo <owner>/<repo> --json state
+gh issue list --repo <owner>/<repo> --milestone "<milestone>" --state open --json number
+gh issue list --repo <owner>/<repo> --label "<label>" --state open --json number
+gh api repos/<owner>/<repo>/milestones --jq '.[] | {title, open_issues, due_on}'
+```
+
+`#152 closed`: the first says `CLOSED`. `milestone v0.3.0 has no open issues`: the second lists none. `every issue labelled X closed`: the third lists none. The last lists the open milestones, for re-planning. A done-when GitHub cannot answer: the goal is not done; say so in the brief.
 
 ## Move an item
 

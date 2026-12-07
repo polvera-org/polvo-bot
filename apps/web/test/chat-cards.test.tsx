@@ -50,18 +50,27 @@ describe("the composer", () => {
     const input = await box();
     await u.type(input, "/");
     const list = await screen.findByRole("listbox", { name: "Commands" });
+    // `/new` is gone: another conversation is another chat (New chat in the header). The app's
+    // commands come first, then the agent's own skills (they arrive with their own request).
+    await waitFor(() =>
+      expect(
+        within(list)
+          .getAllByRole("option")
+          .map((o) => o.querySelector(".slash__name")?.textContent),
+      ).toEqual([
+        "/clear",
+        "/compact",
+        "/diff",
+        "/commit",
+        "/discard",
+        "/pr",
+        "/stop",
+        "/model",
+        "/product-listing",
+        "/brand-voice",
+      ]),
+    );
     const options = within(list).getAllByRole("option");
-    // `/new` is gone: another conversation is another chat (New chat in the header).
-    expect(options.map((o) => o.querySelector(".slash__name")?.textContent)).toEqual([
-      "/clear",
-      "/compact",
-      "/diff",
-      "/commit",
-      "/discard",
-      "/pr",
-      "/stop",
-      "/model",
-    ]);
     // Every command says what it does, or why it cannot run right now.
     expect(options[0]).toHaveTextContent("Start fresh and hide the earlier messages.");
     expect(options[2]).toHaveTextContent("No changes waiting.");
@@ -71,7 +80,7 @@ describe("the composer", () => {
     expect(input).toHaveAttribute("aria-activedescendant", options[0]!.id);
 
     await u.keyboard("{ArrowUp}");
-    expect(within(list).getAllByRole("option")[7]).toHaveAttribute("aria-selected", "true");
+    expect(within(list).getAllByRole("option")[9]).toHaveAttribute("aria-selected", "true");
     await u.keyboard("{ArrowDown}{ArrowDown}");
     expect(within(list).getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
 
@@ -83,7 +92,7 @@ describe("the composer", () => {
     // Typing on brings it back; Enter runs the highlighted command and empties the box.
     await u.type(input, "d");
     await u.keyboard("{Enter}");
-    expect(await screen.findByRole("dialog", { name: "Thinks with" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Thinks with, works in" })).toBeInTheDocument();
     expect(input).toHaveValue("");
     expect(screen.queryAllByTestId("message").some((m) => /\/mod/.test(m.textContent))).toBe(false);
   });
@@ -126,12 +135,16 @@ describe("the composer", () => {
     ]);
     expect(within(menu).getByRole("menuitem", { name: /View changes/ })).toBeDisabled();
     await u.click(within(menu).getByRole("menuitem", { name: /Thinks with/ }));
-    const sheet = await screen.findByRole("dialog", { name: "Thinks with" });
-    // The model in use is marked; another one applies from the next message.
-    const opus = await within(sheet).findByRole("button", { name: "Claude Opus" });
-    expect(within(sheet).getByLabelText("In use").closest("li")).toHaveTextContent("Claude Sonnet");
-    await u.click(opus);
-    expect(await screen.findByText("Now thinking with Claude Opus")).toBeInTheDocument();
+    // The setup panel under the box: the model in use is marked; another one applies from the
+    // next message, after the calm step (another model hands the conversation over).
+    const panel = await screen.findByRole("dialog", { name: "Thinks with, works in" });
+    const models = within(panel).getByRole("radiogroup", { name: "Model" });
+    expect(within(models).getByRole("radio", { name: "Claude Sonnet" })).toHaveAttribute("aria-checked", "true");
+    await u.click(within(models).getByRole("radio", { name: "Claude Opus" }));
+    await u.click(within(panel).getByRole("button", { name: "Apply" }));
+    expect(within(panel).getByTestId("setup-foot")).toHaveTextContent("We'll carry the conversation over as a summary");
+    await u.click(within(panel).getByRole("button", { name: "Switch" }));
+    expect(await screen.findByText(/continues on Claude · Claude Opus|continues on .*Opus/)).toBeInTheDocument();
   });
 
   it("Shift+Enter makes a new line; on a phone Enter does too and the button sends", async () => {
@@ -410,11 +423,12 @@ describe("cards in the conversation", () => {
   it("changes: a turn that leaves files uncommitted asks nothing; the status line says it", async () => {
     const u = user();
     shop();
-    // Before any work: the branch and where it goes, calm, and nothing else.
+    // Before any work: the setup, calm, and nothing about changes. No branch on the line.
     const line = await statusLine();
-    await waitFor(() => expect(line()).toHaveTextContent(/^agent\/\S+→ main$/));
+    await waitFor(() => expect(line()).toHaveTextContent(/shop-site/));
+    expect(line()).not.toHaveTextContent(/agent\//);
     expect(line()).not.toHaveClass("status-line--waiting");
-    expect(changes()).toHaveAccessibleName(/^Branch agent\/\S+, going into main\. Open the changes$/);
+    expect(screen.queryByTestId("status-open")).toBeNull();
 
     await say(u, "Fix the date format in the footer");
     await idle();
@@ -432,12 +446,10 @@ describe("cards in the conversation", () => {
     expect(screen.queryByLabelText("Waiting for you")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    await waitFor(() =>
-      expect(line()).toHaveTextContent(/^agent\/\S+→ main\d+ uncommitted files \+\d+ −\d+$/),
-    );
+    await waitFor(() => expect(changes()).toHaveTextContent(/^\d+ uncommitted files \+\d+ −\d+$/));
     expect(line()).toHaveClass("status-line--waiting");
     expect(changes()).toHaveAccessibleName(
-      /^Branch agent\/\S+, going into main\. \d+ uncommitted files: \d+ lines? added, \d+ removed\. Open the changes$/,
+      /^\d+ uncommitted files: \d+ lines? added, \d+ removed\. Open the changes$/,
     );
   });
 
@@ -472,9 +484,8 @@ describe("cards in the conversation", () => {
     await u.click(within(sheet).getByRole("button", { name: "Keep changes" }));
     expect(await screen.findByText("Changes kept")).toBeInTheDocument();
     expect(screen.getByText("1 private file left out.")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(line()).toHaveTextContent(/^agent\/\S+→ main1 commit ahead of main$/),
-    );
+    // Kept, not sent: the line offers the Changes sheet, which says how far ahead the branch is.
+    await waitFor(() => expect(changes()).toHaveTextContent(/^Changes$/));
     expect(line()).not.toHaveClass("status-line--waiting");
     // Keeping asked nothing more: no pull request offer followed it.
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -483,6 +494,9 @@ describe("cards in the conversation", () => {
     // The owner asks for one by hand, from the sheet. The approval card is the only thing shown.
     await u.click(changes());
     const again = await screen.findByRole("dialog", { name: "Changes" });
+    expect(within(again).getByTestId("branch-state")).toHaveTextContent(
+      /^agent\/\S+ → main\. 1 commit ahead of main\.$/,
+    );
     expect(again).toHaveTextContent(
       "No uncommitted files. The kept changes are saved in the project's history and not sent anywhere yet.",
     );
@@ -496,9 +510,8 @@ describe("cards in the conversation", () => {
     expect(
       await screen.findByText("Allowed. The pull request opens in a moment."),
     ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(line()).toHaveTextContent(/^agent\/\S+→ main1 commit ahead of mainPull request #\d+ open$/),
-    );
+    await waitFor(() => expect(line()).toHaveTextContent(/Pull request #\d+ open$/));
+    expect(line()).not.toHaveTextContent(/agent\//);
     await u.click(changes());
     const sent = await screen.findByRole("dialog", { name: "Changes" });
     expect(sent).toHaveTextContent(
@@ -539,7 +552,7 @@ describe("cards in the conversation", () => {
     expect(sent).toEqual(["commit"]);
     held.commit!();
     expect(await screen.findByText("Changes kept")).toBeInTheDocument();
-    await waitFor(() => expect(line()).toHaveTextContent(/1 commit ahead of main$/));
+    await waitFor(() => expect(changes()).toHaveTextContent(/^Changes$/));
 
     await u.click(changes());
     const kept = await screen.findByRole("dialog", { name: "Changes" });
@@ -586,8 +599,8 @@ describe("cards in the conversation", () => {
     expect(confirm).toHaveTextContent("This can't be undone.");
     await u.click(within(confirm).getByRole("button", { name: "Discard changes" }));
     expect(await screen.findByText("Changes discarded")).toBeInTheDocument();
-    // Back to calm: the branch alone. The turn keeps its record of what it had changed.
-    await waitFor(() => expect(line()).toHaveTextContent(/^agent\/\S+→ main$/));
+    // Back to calm: the setup alone. The turn keeps its record of what it had changed.
+    await waitFor(() => expect(screen.queryByTestId("status-open")).toBeNull());
     expect(line()).not.toHaveClass("status-line--waiting");
     expect(within(lastTurn()).getByTestId("changes-card")).toHaveTextContent(/Changed \d+ files/);
   });
@@ -610,7 +623,7 @@ describe("cards in the conversation", () => {
     await u.paste("/commit");
     await u.keyboard("{Enter}");
     expect(await screen.findByText("Changes kept")).toBeInTheDocument();
-    await waitFor(() => expect(line()).toHaveTextContent(/1 commit ahead of main$/));
+    await waitFor(() => expect(changes()).toHaveTextContent(/^Changes$/));
   });
 
   // `/new` is gone (orchestration): a new chat is its own chat, so waiting changes stay put.
@@ -624,6 +637,8 @@ describe("cards in the conversation", () => {
     await waitFor(() => expect(line()).toHaveTextContent(/uncommitted files/));
     await u.click(bar().getByRole("button", { name: "Chat options" }));
     expect(screen.queryByRole("menuitem", { name: "New conversation" })).toBeNull();
+    // One way in to the setup: the line under the box. The menu no longer holds it.
+    expect(screen.queryByRole("menuitem", { name: /Thinks with|Works in/ })).toBeNull();
     await u.click(await screen.findByRole("menuitem", { name: "New chat" }));
     // No question about the changes: nothing is reset, a separate chat opens.
     await waitFor(() => expect(router.state.location.pathname).not.toBe(here));

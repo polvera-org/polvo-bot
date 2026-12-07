@@ -262,6 +262,12 @@ describe("kernel-api stubs", () => {
     managed.commitNext({ sha: null, files: 0 });
     expect(await managed.commitFix(space, { pluginId: "github", sessionId: "s1", message: "m" })).toEqual({ sha: null, files: 0 });
     expect((await managed.commitFix(space, { pluginId: "github", sessionId: "s1", message: "m" })).sha).toHaveLength(40);
+    managed.patchNext({ patch: "diff --git a/x b/x\n" }, { patch: "", truncated: true });
+    const pq = { pluginId: "github", sessionId: "s1" };
+    expect(await managed.fixPatch(space, pq)).toEqual({ patch: "diff --git a/x b/x\n", truncated: false });
+    expect(await managed.fixPatch(space, pq)).toEqual({ patch: "", truncated: true });
+    expect(await managed.fixPatch(space, pq)).toEqual({ patch: "", truncated: false });
+    expect(managed.patchReads).toHaveLength(3);
     await managed.discardFix(space, { pluginId: "github", sessionId: "s1" });
     expect(managed.commits).toHaveLength(2);
     expect(managed.discarded).toEqual([{ spaceId: space.id, pluginId: "github", sessionId: "s1" }]);

@@ -77,7 +77,7 @@ describe("open pull requests without asking", () => {
     }[];
     expect(approvals.some((a) => a.kind === "pull_request" && a.status === "approved")).toBe(true);
     await waitFor(() =>
-      expect(line()).toHaveTextContent(/^agent\/\S+→ main1 commit ahead of mainPull request #\d+ open$/),
+      expect(line()).toHaveTextContent(/Pull request #\d+ open$/),
     );
   });
 

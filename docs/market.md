@@ -11,19 +11,32 @@ Market says so on their page:
 
 - **Work loop** (`core/hourly-work-loop`): every hour from 06:00 to 22:00 in the space's time
   zone, it reads `work_status` and, only when it says go, wakes the main agent in its own chat.
+  Until you have set goals with the main agent it starts nothing and wakes no one; its page shows
+  the goals, or a Set goals button that opens that chat with a draft. A round that ends well does
+  not push to your phone.
   The main agent follows the "Run the work loop" skill: it reads the GitHub project board with
   `gh`, tends stuck children, moves the next Ready issues to In progress and starts one child per
-  issue, readies two Backlog issues a day, and keeps a daily ledger in shared memory. Children
-  open pull requests; you merge.
+  issue, readies Backlog issues (`Specs per day` in its `work-loop.md` settings note, 0 to 6,
+  default 3), and keeps a daily ledger in shared memory. Issues
+  that fit your goals go first, then by Priority. Children open pull requests; you merge.
 - **Morning brief** (`core/morning-brief`): every day at 08:00 it wakes the main agent in its own
   chat, even with work in flight, and the main agent briefs you from the board and the ledger. It
-  starts nothing. Morning summary stays the plain note that needs no GitHub.
+  says which goals look done and, once all do, asks to re-plan; with no goals yet it opens by
+  offering to set them. It starts nothing, and it pushes when it is done. Morning
+  summary stays the plain note that needs no GitHub.
 
-Both are added switched off, with the main agent and the "Run the work loop" skill. Before you
+Both are added switched off, with the "Run the work loop" skill given to the main agent. They ask
+the main agent by reference, so they follow it when you make another agent the main agent; a space
+with no main agent gets the bundled one, made the main agent, and the listing says so before you
+add. A bundled main agent you already have, with Can lead or direct chat turned off, is left as
+you set it. Before you
 switch them on: the GitHub plugin on, the main agent with Can lead on and running on its computer
 ([github.md](github.md#the-agents-computer-real-git-and-gh)), a token that can read and move the
 board's items, and a note `work-loop.md` in shared memory naming the board, the folders in scope
-and your goals. The skill ships a template of that note.
+and your goals, each with a "done when" GitHub can answer (`#152 closed`, `milestone v0.3.0 has
+no open issues`). The skill ships a template of that note. To change the goals, re-plan them with
+the main agent in chat: it proposes the next goals, re-ranks the board with you, and only then
+writes the note.
 
 ## When a newer version is out
 

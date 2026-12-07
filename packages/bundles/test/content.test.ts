@@ -2,9 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { MAIN_AGENT_REF } from "@polvo/base";
 import { DEFAULT_NODE_POLICY, checkBundle, type AutomationGraph, type GraphNode } from "@polvo/kernel";
 
-import { bundles, catalog } from "../src/index.js";
+import { bundles, catalog, contentOf } from "../src/index.js";
 
 const { bundle } = catalog;
 const WORK_LOOP_ROUTINES = ["core/hourly-work-loop", "core/morning-brief"];
@@ -51,13 +52,18 @@ describe("agents", () => {
     for (const a of bundle.agents) {
       expect(a.instructions, a.key).toMatch(/When unsure:/);
       expect(a.instructions, a.key).toMatch(/\bask the owner\b/i);
-      expect(words(a.instructions), a.key).toBeLessThan(330);
+      expect(words(a.instructions), a.key).toBeLessThan(320);
       // The main agent is renamed in setup: its instructions never name it (the run header does).
       if (a.key === "core/lead") {
         expect(a.instructions).toMatch(/^You are the owner's main agent\./);
         expect(a.instructions).not.toContain(a.name);
       } else expect(a.instructions, a.key).toMatch(/^You are [A-Z]/);
     }
+  });
+
+  it("stay short as a roster: every turn sends them, and procedure belongs in the skills", () => {
+    // Condensed from about 2,700 words in #174. Raise this only with a rule that needs the words.
+    expect(bundle.agents.reduce((n, a) => n + words(a.instructions), 0)).toBeLessThan(2250);
   });
 
   it("have a description the agent editor can save (one sentence, 200 letters at most)", () => {
@@ -71,6 +77,14 @@ describe("agents", () => {
 
   it("are all offered in chat", () => {
     expect(bundle.agents.every((a) => a.directChat)).toBe(true);
+  });
+
+  it("only the main agent installs able to lead (the Work loop needs it)", () => {
+    const leaders = catalog.listings.filter((x) => x.kind === "agent" && x.canLead).map((x) => x.key);
+    expect(leaders).toEqual(["core/lead"]);
+    // Not content: the owner turning it off never makes the copy "edited".
+    const lead = bundle.agents.find((a) => a.key === "core/lead")!;
+    expect(Object.keys(contentOf("agent", lead))).not.toContain("canLead");
   });
 
   it("carry trait choices and caps in whole micro-USD", () => {
@@ -249,9 +263,11 @@ describe("automations", () => {
       it("has valid schedules, existing agents and complete node configs", () => {
         for (const n of g.nodes) {
           if (n.type === "core.schedule") expect(n.config.at, n.id).toMatch(SCHEDULE);
-          if (n.type === "core.prompt_agent") {
+          if (n.type === "core.prompt_agent" && n.config.agentId !== MAIN_AGENT_REF) {
             expect(a.agents, n.id).toContain(n.config.agentId);
             expect(agentKeys.has(n.config.agentId as string)).toBe(true);
+          }
+          if (n.type === "core.prompt_agent") {
             expect(String(n.config.prompt).length).toBeGreaterThan(20);
           }
           if (n.type === "core.send_message") expect(String(n.config.text).length).toBeGreaterThan(0);
@@ -500,8 +516,20 @@ describe("architect, researcher, clarifier and writer", () => {
   });
 
   it("the daily routines and the memory tidy run as the main agent, which holds the priorities", () => {
-    for (const k of ["core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy"])
-      expect(bundle.automations.find((a) => a.key === k)!.agents, k).toEqual(["core/lead"]);
+    for (const k of ["core/morning-summary", "core/plan-my-day", "core/weekly-memory-tidy"]) {
+      const a = bundle.automations.find((x) => x.key === k)!;
+      // Asked by reference when the step runs: no agent is installed with the routine.
+      expect(a.agents, k).toEqual([]);
+      const asks = a.graph.nodes.filter((n) => n.type === "core.prompt_agent");
+      expect(asks.map((n) => n.config.agentId), k).toEqual([MAIN_AGENT_REF]);
+    }
+  });
+
+  it("no bundled routine names the bundled lead: the main agent is a reference", () => {
+    for (const a of bundle.automations) {
+      expect(a.agents, a.key).not.toContain("core/lead");
+      expect(JSON.stringify(a.graph), a.key).not.toContain('"core/lead"');
+    }
   });
 });
 
@@ -571,8 +599,10 @@ describe("listings", () => {
     expect(catalog.listing("core/pixel")!.adds.map((i) => i.key)).toEqual([
       "core/pixel", "core/build-a-page", "core/house-voice", "core/keep-memory-tidy",
     ]);
+    // The routine asks the main agent: the add brings its skill, no agent (the API gives the
+    // skill to the main agent, and installs the lead only when the space has no main agent).
     expect(catalog.installSet("core/morning-summary")).toEqual({
-      agents: ["core/lead"], skills: ["core/break-down-a-request", "core/catch-me-up", "core/keep-memory-tidy", "core/work-loop"], automations: ["core/morning-summary"],
+      agents: [], skills: ["core/break-down-a-request"], automations: ["core/morning-summary"],
     });
     expect(catalog.listing("core/morning-summary")!.addsText).toContain("switched off");
     expect(catalog.installSet("core/build-a-page")).toEqual({ agents: [], skills: ["core/build-a-page"], automations: [] });
@@ -587,15 +617,17 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   const skill = bundle.skills.find((s) => s.key === "core/work-loop")!;
   const file = (path: string) => skill.files?.find((f) => f.path === path)?.content ?? "";
   // The work_status contract (engine `work-status.ts`): the only fields a graph may pass or read.
-  const STATUS_INPUT = ["dailyChildCap", "awaitingOwnerCap", "fromHour", "toHour"];
+  const STATUS_INPUT = ["dailyChildCap", "awaitingOwnerCap", "fromHour", "toHour", "requireGoals", "requireLead"];
   const STATUS_OUTPUT = [
     "go", "why", "localDate", "localHour", "idle", "runsActive", "runsQueued", "childrenWorking",
-    "childrenStuck", "childrenStartedToday", "childrenLeftToday", "awaitingOwner",
+    "childrenStuck", "childrenStartedToday", "childrenLeftToday", "awaitingOwner", "goals", "goalCount",
+    "lead",
   ];
 
   it("ships both routines, each with the main agent, the skill and the GitHub plugin", () => {
     for (const k of WORK_LOOP_ROUTINES) {
-      expect(auto(k).agents, k).toEqual(["core/lead"]);
+      expect(auto(k).agents, k).toEqual([]);
+      expect(node(k, "core.prompt_agent").config.agentId, k).toBe(MAIN_AGENT_REF);
       expect(auto(k).skills, k).toEqual(["core/work-loop"]);
       expect(catalog.listing(k)!.needsPlugins, k).toEqual(["github"]);
       expect(catalog.installSet(k).skills, k).toContain("core/work-loop");
@@ -610,7 +642,7 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
       expect(status.config.tool, k).toBe("work_status");
       for (const f of Object.keys(status.config.input as object)) expect(STATUS_INPUT, `${k}: ${f}`).toContain(f);
       const ask = node(k, "core.prompt_agent");
-      expect(ask.config).toMatchObject({ agentId: "core/lead", thread: "agent" });
+      expect(ask.config).toMatchObject({ agentId: MAIN_AGENT_REF, thread: "agent" });
       expect(String(ask.config.prompt), k).toMatch(/"Run the work loop" skill/);
       for (const m of String(ask.config.prompt).matchAll(/\{\{\s*nodes\.status\.output\.([a-zA-Z]+)\s*\}\}/g))
         expect(STATUS_OUTPUT, `${k}: ${m[1]}`).toContain(m[1]);
@@ -623,7 +655,7 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     const g = auto("core/hourly-work-loop").graph;
     expect(node("core/hourly-work-loop", "core.schedule").config.at).toBe("every 1h");
     expect(node("core/hourly-work-loop", "core.call_tool").config.input).toEqual({
-      dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22,
+      dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, requireGoals: true, requireLead: true,
     });
     const gate = node("core/hourly-work-loop", "core.branch");
     expect(gate.config).toEqual({ left: "{{nodes.status.output.go}}", op: "eq", right: "true" });
@@ -633,6 +665,25 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     ]);
     expect(String(ask.config.prompt)).toMatch(/\{\{nodes\.status\.output\.childrenLeftToday\}\}/);
     expect(ask.policy).toEqual({ retries: 0, onFailure: "stop", timeoutMs: 3_600_000 });
+    // Quiet: `notify: false`, no push when a round ends well (absent would push), and a round that
+    // starts nothing answers in one line.
+    expect(ask.config.notify).toBe(false);
+    expect(String(ask.config.prompt)).toMatch(/Answer in at most 5 lines; a round that starts nothing answers in one\.$/);
+  });
+
+  it("the loop wakes no one while there are no goals, and its listing says so", () => {
+    expect(node("core/hourly-work-loop", "core.call_tool").config.input).toMatchObject({ requireGoals: true });
+    const whenOn = catalog.listing("core/hourly-work-loop")!.whenOn;
+    expect(whenOn).toMatch(/until your main agent can lead and you set goals with it, it checks quietly each hour and wakes no one/);
+    expect(whenOn).not.toMatch(/work-loop\.md note in shared memory naming the board/);
+  });
+
+  it("the loop wakes no one while the main agent can't lead, and the skill says so once", () => {
+    expect(node("core/hourly-work-loop", "core.call_tool").config.input).toMatchObject({ requireLead: true });
+    expect(String(node("core/hourly-work-loop", "core.prompt_agent").config.prompt)).toContain(
+      "requireGoals true, requireLead true;",
+    );
+    expect(skill.body).toMatch(/No `work_status`, `children` or `spawn` among your tools: Can lead is off for you\. Say so once/);
   });
 
   it("the brief runs daily at 08:00, whatever work is in flight, and starts nothing", () => {
@@ -641,6 +692,55 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     const ask = node("core/morning-brief", "core.prompt_agent");
     expect(String(ask.config.prompt)).toMatch(/Start nothing/);
     expect(ask.policy).toEqual({ retries: 0, onFailure: "stop", timeoutMs: 7_200_000 });
+    // The brief still pushes when it is ready, and reads the goals without gating on them.
+    expect(ask.config.notify).toBe(true);
+    expect(String(ask.config.prompt)).toContain("Goals: {{nodes.status.output.goals}}.");
+    expect(node("core/morning-brief", "core.call_tool").config.input).toEqual({});
+    expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/With no goals set yet, it opens by offering to set them with you\./);
+  });
+
+  // No goals (work loop first run): the loop builds nothing, the brief asks once a day, and the
+  // first goals are set in chat, written only after agreement.
+  it("has no goals when the note is missing, has no list item, or holds only the template's placeholders, and then builds and specs nothing", () => {
+    const noGoals = skill.body.slice(skill.body.indexOf("## No goals"), skill.body.indexOf("## Trust"));
+    expect(skill.body.indexOf("## Goals")).toBeLessThan(skill.body.indexOf("## No goals"));
+    expect(noGoals).toMatch(/`work-loop\.md` is missing from the shared memory folder/);
+    // The same rule as `readWorkGoals` in the engine: when in doubt, the goals are set.
+    expect(noGoals).toMatch(/as a heading, a bullet or a bold line/);
+    expect(noGoals).toMatch(/Each item at the list's top level is a goal, numbered or bulleted; sub-steps under a goal are not goals/);
+    expect(noGoals).toMatch(/when no such list has an item/);
+    expect(noGoals).toContain("every item still holds one of the template's placeholders (`<goal>`, `<what GitHub shows, ...>`, `<e.g. ...>`)");
+    expect(noGoals).toMatch(/Other angle brackets \(a link, `Result<T>`, `p95 < 200ms`\) are part of a real goal/);
+    expect(noGoals).toMatch(/the loop builds nothing and specs nothing, whoever asks for a round/);
+    expect(noGoals).toMatch(/Never write goals the owner has not agreed to/);
+    expect(noGoals).toContain("`references/replan.md`, First goals");
+    expect(section(1)).toMatch(/No goals in it \(see No goals below\): start nothing and spec nothing, write nothing, and answer in one line/);
+    expect(skill.description).toMatch(/set or re-plan the loop's goals/);
+  });
+
+  it("answers a round that did nothing in one line", () => {
+    expect(section(8)).toContain('A round that started, nudged and returned nothing: one line, "Nothing to start: <why, in a few words>."');
+  });
+
+  it("sets the first goals in chat: find the board, propose, agree, re-rank, write, nothing written before", () => {
+    const replan = file("references/replan.md");
+    const first = replan.slice(replan.indexOf("## First goals"));
+    expect(replan.indexOf("## Never")).toBeLessThan(replan.indexOf("## First goals"));
+    const steps = ["1. **Find the board.**", "2. **Propose.**", "3. **Agree.**", "4. **Re-rank the board.**", "5. **Write.**"].map((t) => first.indexOf(t));
+    for (const i of steps) expect(i).toBeGreaterThan(-1);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    expect(first).toMatch(/nothing is written until step 5/);
+    expect(first).toMatch(/with nothing in `<\.\.\.>` left/);
+    expect(first).toMatch(/One question at a time/);
+    expect(file("references/settings-template.md")).toMatch(/Easier: ask the lead to set your first goals/);
+  });
+
+  it("the brief asks for the first goals once a brief, never in a round", () => {
+    const brief = file("references/brief.md");
+    expect(brief).toMatch(/`Goals: missing`, `empty`, `placeholder` or\s+`unreadable`/);
+    expect(brief).toContain("There are no goals yet, so the work loop starts nothing. Shall we set the first ones now? It takes a few minutes.");
+    expect(brief).toMatch(/Ask it here only, once a brief; never in a round\./);
+    expect(brief).toMatch(/No goals: the first-goals question comes first instead\./);
   });
 
   it("the main agent carries the skill, so the routines and the owner can both call on it", () => {
@@ -651,8 +751,84 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   it("the skill stays lean and keeps its depth in reference files", () => {
     expect(skill.body.split("\n").length).toBeLessThan(150);
     expect((skill.files ?? []).map((f) => f.path).sort()).toEqual([
-      "references/board.md", "references/brief.md", "references/settings-template.md", "references/standing-orders.md",
+      "references/board.md", "references/brief.md", "references/replan.md", "references/settings-template.md",
+      "references/standing-orders.md",
     ]);
+  });
+
+  // The owner's goals are the sprint: they rank first, each ends in a done-when GitHub can answer,
+  // and only a re-plan agreed with the owner changes them.
+  it("ranks builds by goal fit, then Priority, then fit for one child; specs by goal fit, then Priority", () => {
+    const at = (s: string, t: string) => s.indexOf(t);
+    const s3 = section(3);
+    expect(s3).toMatch(/From Ready, in order: fit with the owner's goals, then Priority, then fit for one child\./);
+    expect(s3).toMatch(/fits no goal is still built, after every issue that fits one, by Priority/);
+    expect(s3).toMatch(/Every goal done: rank by Priority alone until the goals are re-planned/);
+    const s5 = section(5);
+    expect(at(s5, "fit with the goals")).toBeGreaterThan(-1);
+    expect(at(s5, "fit with the goals")).toBeLessThan(at(s5, "then Priority"));
+    expect(s5).toMatch(/fits no goal comes after every one that does/);
+  });
+
+  it("readies as many specs a day as the settings note says, 3 by default, and no copy fixes the number", () => {
+    expect(section(5)).toMatch(
+      /^## 5\. Pick specs\n\nAs many specs a day as the settings say \(`Specs per day`, default 3\), counted from today's ledger, specs included in the routine's child limit\./,
+    );
+    expect(section(3)).toMatch(/specs included/);
+    const tpl = file("references/settings-template.md");
+    expect(tpl).toMatch(/^- Builds per round: 4\n- Specs per day: 3$/m);
+    expect(tpl).toMatch(/\*\*Specs per day\*\*: .*0 to 6.*default 3/);
+    // Every value has one reading, so rounds never guess differently.
+    expect(section(5)).toMatch(/a number above 6 counts as 6; any other value that is not a whole number from 0 to 6 \(a negative, a fraction, a word\) counts as 3\./);
+    expect(section(5)).toMatch(/A `specs per day N` inside an older Preferences line counts the same as a `Specs per day` line\./);
+    expect(tpl).toMatch(/\*\*Specs per day\*\*: .*A number above 6 counts as 6; any other value that is not a whole number from 0 to 6 counts as 3\./);
+    expect(tpl).toMatch(/\*\*Specs per day\*\*: .*A `specs per day N` inside an older Preferences line counts the same as this line\./);
+    expect(file("references/replan.md")).toMatch(/Specs per day 3/);
+    expect(file("references/brief.md")).toMatch(/at most the day's spec limit/);
+    expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/readies Backlog issues, 3 a day unless your settings note says otherwise/);
+    expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/the issues readied/);
+    expect(catalog.listing("core/hourly-work-loop")!.pitch).toMatch(/readies a few a day\./);
+    expect(skill.body).toMatch(/ready the day's specs/);
+    const texts = [skill.body, ...(skill.files ?? []).map((f) => f.content), ...WORK_LOOP_ROUTINES.flatMap((k) => [catalog.listing(k)!.whenOn, catalog.listing(k)!.pitch])];
+    for (const t of texts)
+      expect(t).not.toMatch(/(two|three|2|3) specs a day|specs per day [23];|readies (2|3|two|three)\b|ready (up to )?(two|three)|the (2|3|two|three) issues readied|at most (two|three) a day/i);
+  });
+
+  it("gives each goal a done-when GitHub can answer, and says how to read it", () => {
+    const tpl = file("references/settings-template.md");
+    expect(tpl).toMatch(/1\. <goal>\. Done when: </);
+    for (const example of ["milestone v0.3.0 has no open issues", "#152 closed", "every issue labelled <label> closed"])
+      expect(tpl, example).toContain(example);
+    const board = file("references/board.md");
+    expect(board).toMatch(/## Check a goal/);
+    expect(board).toMatch(/gh issue list --repo <owner>\/<repo> --milestone "<milestone>" --state open/);
+    expect(board).toMatch(/gh issue list --repo <owner>\/<repo> --label "<label>" --state open/);
+  });
+
+  it("the brief says which goals look done, and leads with the re-plan question once all do, editing nothing", () => {
+    const brief = file("references/brief.md");
+    expect(brief).toMatch(/"Goal N looks done", and why/);
+    expect(brief).toMatch(/No Ready or Backlog issue fits any goal: say so/);
+    expect(brief).toMatch(/Every goal looks done: the brief opens with its one question, the invitation to re-plan/);
+    expect(brief).toMatch(/Each brief opens with it until the goals are re-planned/);
+    expect(brief).toMatch(/edit no note in this turn/);
+    expect(brief).toMatch(/1\. \*\*Goals\*\*/);
+  });
+
+  it("changes the goals only through a re-plan with the owner: propose, agree, re-rank, then write", () => {
+    const goals = skill.body.slice(skill.body.indexOf("## Goals"), skill.body.indexOf("## Trust"));
+    expect(goals).toMatch(/Rounds rank by them and never change them/);
+    expect(goals).toContain("`references/replan.md`");
+    const replan = file("references/replan.md");
+    const steps = ["1. **Propose.**", "2. **Agree.**", "3. **Re-rank the board.**", "4. **Write.**"].map((s) => replan.indexOf(s));
+    for (const i of steps) expect(i).toBeGreaterThan(-1);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    expect(replan).toMatch(/even in passing/);
+    expect(replan).toMatch(/Skip none, even for one goal changed in passing/);
+    expect(replan).toMatch(/Apply only what the owner agrees to, and only after they agree/);
+    expect(replan).toMatch(/Only now replace the goals in `work-loop\.md`/);
+    expect(replan).toMatch(/With every goal done, they build by Priority alone/);
+    expect(bundle.agents.find((a) => a.key === "core/lead")!.instructions).toMatch(/Re-plan the work loop's goals with the owner/);
   });
 
   it("the skill claims before it spawns, caps attempts at two, and never merges", () => {
@@ -678,6 +854,19 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
       expect(file("references/board.md"), cmd).toContain(cmd);
     // A template, not anyone's settings: placeholders only.
     expect(file("references/settings-template.md")).toMatch(/Board: <owner>\/<project number>/);
+  });
+
+  it("checks board access on the board itself, never from the account's org or repo list", () => {
+    // Seen live: a fine-grained token got an empty `gh api user/orgs` and only its own repositories
+    // from `gh repo list`, and the loop concluded it had no access while the board read fine.
+    const board = file("references/board.md");
+    expect(board).toContain(
+      "Check access by asking for the board itself: `gh project view <number> --owner <owner>`.",
+    );
+    expect(board).toMatch(
+      /Never conclude there is no access from `gh api user\/orgs` or from `gh repo list` without an owner/,
+    );
+    expect(board).toMatch(/with a fine-grained token both come back empty.*even when the board is readable/);
   });
 
   // Unattended safety (review of the first cut): the loop runs with nobody watching, on a public board.

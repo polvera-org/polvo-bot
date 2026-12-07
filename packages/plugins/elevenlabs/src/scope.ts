@@ -86,13 +86,23 @@ export interface Scope {
 
 /**
  * What the host gathers for the talker's prompt when a call starts: the head of the agent's
- * `MEMORY.md` (`cut`: the file goes on past `text`) and the agents it may delegate to. Nothing of
- * the chat the call came from. Kept in the live call's memory only, never stored. The prompt caps,
- * masks and fences each (`talker/prompt.ts`).
+ * `MEMORY.md` (`cut`: the file goes on past `text`), the agents it may delegate to, and the chat the
+ * call was placed from (the current segment's stored summary, if any, and its newest lines, oldest
+ * first, neither cut nor masked). Read once, never refreshed during the call. Kept in the live
+ * call's memory only, never stored. The prompt masks, caps and fences each (`talker/prompt.ts`).
  */
 export interface CallContext {
   memory?: { text: string; cut: boolean } | null;
   team?: { name: string; description: string }[];
+  /**
+   * The chat the call was placed from. Absent: no chat, an empty chat, or it could not be read.
+   * `more`: the chat has older items than the host read.
+   */
+  chat?: {
+    summary: string | null;
+    lines: { who: "owner" | "agent" | "other"; text: string }[];
+    more?: boolean;
+  } | null;
 }
 
 /** A call the owner started and has not ended: the voice route answers only for these. */
@@ -104,6 +114,8 @@ export interface LiveCall {
   memory: NonNullable<CallContext["memory"]> | null;
   /** The agents the called agent may delegate to, for the talker's prompt. Empty: none. */
   team: NonNullable<CallContext["team"]>;
+  /** The chat the call was placed from, as read at its start, for the talker's prompt. Null: none. */
+  chat: NonNullable<CallContext["chat"]> | null;
   /**
    * The Polvo call session (`Sessions.createCall`) the transcript is written into, and the owner
    * who placed the call, the author of their lines. Null: no transcript is written.

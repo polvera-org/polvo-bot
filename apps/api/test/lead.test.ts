@@ -1,7 +1,7 @@
 // "Can lead" (design 13.1, 12.5): `can_lead` gives an agent tools that start background work, so
 // only the owner writes it, through setup (the main agent) and the agent routes. An agent added
 // from the market never leads until the owner says so.
-import { agentSchema, marketInstallResult, setupResult, setupStatusSchema } from "@polvo/shared";
+import { agentSchema, marketInstallResult, setupResult, setupStatusSchema, spaceSettingsSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, cookieOf, dbReachable, startWorld } from "./support/world.js";
@@ -54,6 +54,11 @@ describe.skipIf(!reachable)("can lead", () => {
   it("setup makes the main agent a lead, and nobody else", async () => {
     expect((await agent(leadId)).canLead).toBe(true);
     for (const id of teamIds) expect((await agent(id)).canLead).toBe(false);
+  });
+
+  it("setup stores its lead as the space's main agent", async () => {
+    const settings = spaceSettingsSchema.parse((await call("GET", "/api/space/settings")).json());
+    expect(settings.mainAgentId).toBe(leadId);
   });
 
   it("an agent added from the market does not lead", async () => {

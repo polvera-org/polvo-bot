@@ -167,7 +167,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
                 characterStyle: b.characterStyle,
                 characterLook: b.characterLook,
                 voiceId: b.voiceId,
-                // The owner's own act (design 12.5): only this route, the patch and setup write it.
+                // The owner's own act (design 12.5): only this route, the patch, setup and the
+                // first install of the core main agent (`market/install.ts`) write it.
                 ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
                 ...(autonomy ? { autonomy: true } : {}),
               }),
@@ -244,6 +245,14 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     );
     // Shown in chat now: its thread exists (opening is idempotent).
     if (b.directChat === true) await deps.engine.threads.open(spaceOf(req), req.params.id);
+    const dto = await loadAgentDto(spaceOf(req), req.params.id, market);
+    if (!dto) throw notFound("That agent");
+    return dto;
+  });
+
+  // The space's main agent: routines and channels ask it, and team lines start from it.
+  app.post("/api/agents/:id/main", { schema: { params: idParam, response: { 200: agentSchema } } }, async (req) => {
+    await market.makeMain(spaceOf(req), req.params.id);
     const dto = await loadAgentDto(spaceOf(req), req.params.id, market);
     if (!dto) throw notFound("That agent");
     return dto;

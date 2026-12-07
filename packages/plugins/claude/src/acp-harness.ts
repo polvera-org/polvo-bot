@@ -5,7 +5,7 @@
 // credential record for both). The `approvals` setting is exposed for the engine's autonomy gate:
 // for Claude, `auto` only feeds that gate; the host allows unasked only for a gate-approved run
 // (`req.autonomy`), and the deny rules stay on either way. Never a bypass flag on this transport.
-import { realpath, rm } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 
 import { errorMessage } from "@polvo/base";
 import { createAcpHarness, type AcpAuthLender } from "@polvo/acp";
@@ -22,7 +22,7 @@ import type {
 import { failedHandle } from "@polvo/kernel/harness";
 
 import type { AuthLender, ClaudeAuth } from "./auth.js";
-import { writeSkillsPlugin } from "./files.js";
+import { placeSkillsPlugin } from "./files.js";
 import {
   API_KEY_NOT_SUBSCRIPTION,
   observeCredential,
@@ -32,8 +32,6 @@ import {
   type ClaudeCredential,
 } from "./harness.js";
 import {
-  acpHasSkills,
-  acpSkillsDir,
   claudeAcpProfile,
   CLAUDE_CLI_BIN,
   toAcpAuth,
@@ -71,15 +69,6 @@ export const staysOnCli = (req: RunRequest): boolean => req.profile === "untrust
 function forAcp(req: RunRequest): RunRequest {
   const env = withoutForbidden(req.modelProxy ? withoutCredentials(req.env) : req.env);
   return { ...req, env };
-}
-
-/** `handle` whose `exit` resolves only after `cleanup` ran. */
-function afterExit(handle: RunHandle, cleanup: () => Promise<void>): RunHandle {
-  const exit = handle.exit.then(async (x) => {
-    await cleanup();
-    return x;
-  });
-  return { ...handle, exit };
 }
 
 /** The file a CLI path resolves to (an update swaps `current`); null when it cannot be read. */
@@ -165,16 +154,15 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
       return failedHandle(`claude: could not read the sign-in (${errorMessage(err)})`);
     }
     const r = forAcp(req);
-    const skills = acpHasSkills(r) ? acpSkillsDir(r) : null;
-    const cleanup = () => (skills ? rm(skills, { recursive: true, force: true }) : Promise.resolve());
+    // Placed before any process, so a bad skill path refuses the run. In the space's state folder
+    // it is shared and kept (swept when unused); without one it is in the runDir, which the engine
+    // removes when the run ends.
     try {
-      if (skills) await writeSkillsPlugin(skills, r.skills, r);
+      await placeSkillsPlugin(r, { log: o.log });
     } catch (err) {
-      await cleanup();
       return refused(`claude: could not prepare the run (${errorMessage(err)})`);
     }
-    const handle = await (mode === "start" ? acp.start(r) : acp.resume(r));
-    return skills ? afterExit(handle, cleanup) : handle;
+    return mode === "start" ? acp.start(r) : acp.resume(r);
   }
 
   return {
