@@ -27,3 +27,22 @@ export {
   type PiAuthLender,
   type PiAuthStatus,
 } from "./auth.js";
+export {
+  PI_CONTROL_FILES,
+  PI_HARNESS_ID,
+  conversationIdOf,
+  mcpJsonFor,
+  piSkillsDirOf,
+  resolveSessionPath,
+  writePiRunFiles,
+  type PiFilesOptions,
+  type PiRunFiles,
+} from "./files.js";
+export { piStepKind } from "./step-kind.js";
+export {
+  closeOpenTools,
+  createPiStreamState,
+  mapPiEvent,
+  piToolSummary,
+  type PiStreamState,
+} from "./stream.js";

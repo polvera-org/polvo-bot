@@ -1,0 +1,366 @@
+// The folders and files a pi run reads, all polvo's: pi never sees the user's `~/.pi`. Per run, in
+// `req.runDir`, so two runs of one space never share one: HOME (`pi-user`), pi's agent dir
+// (`pi-agent`: models.json, mcp.json, system.md; pi writes its own auth.json, models-store.json and
+// mcp.log there too) and the host's extension folder (`pi-ext`). Per space, in `req.stateDir`:
+// the sessions pi resumes (`pi/sessions`) and the agents' skills (`pi/skills/<hash>`). Before
+// the run, `.pi` is removed from the run's folders: a project's `.pi` can name extensions,
+// settings and MCP servers that start programs.
+//
+// Modes, with the host owning every folder and the run's group (`runAs.gid`) on it:
+//   pi-user, pi-agent, pi/sessions  2770  the run user writes in them
+//   pi-ext, pi/                     2750  the run user reads only (gate.mjs, written by the harness)
+//   pi/skills/                      2710  passed through, never listed; `<hash>` 2750, files 0640
+//   models.json, mcp.json           0600  the run user's alone (the MCP token)
+//   system.md                       0640  the host's, the run's group reading
+import { chmod, chown, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+import {
+  placeSkillFiles,
+  skillFiles,
+  skillsRootOf,
+  stripControlFiles,
+  type LocalOps,
+  type SkillFile,
+} from "@polvo/acp";
+import { isCodedError } from "@polvo/base";
+import type { Logger, RunRequest } from "@polvo/kernel";
+
+import { PiError } from "./errors.js";
+import { PI_MODELS, modelsJsonFor } from "./models.js";
+import { PI_RECIPE_ID } from "./pin.js";
+import type { PiProviderId } from "./providers.js";
+
+/** The harness id, also the folder under `stateDir`. */
+export const PI_HARNESS_ID = PI_RECIPE_ID;
+/** What pi reads from a project folder and polvo removes before every run. */
+export const PI_CONTROL_FILES: readonly string[] = [".pi"];
+
+const HOME_DIR = "pi-user";
+const AGENT_DIR = "pi-agent";
+const EXT_DIR = "pi-ext";
+const RUN_SKILLS_DIR = "pi-skills";
+const RUN_SESSIONS_DIR = "pi-sessions";
+
+const SHARED_MODE = 0o2770;
+const READ_DIR_MODE = 0o2750;
+const SKILLS_PARENT_MODE = 0o2710;
+const PRIVATE_FILE = 0o600;
+const READ_FILE = 0o640;
+
+export interface PiRunFiles {
+  /** HOME for the run. */
+  home: string;
+  /** `--agent-dir`. */
+  agentDir: string;
+  /** The host's extension folder (`-e <extDir>/gate.mjs`). */
+  extDir: string;
+  /** `--session-dir`; kept by `cleanup` when in the state folder. */
+  sessionsDir: string;
+  modelsFile: string | null;
+  mcpFile: string | null;
+  /** `--append-system-prompt <file>`. */
+  systemFile: string | null;
+  /** `--skill <dir>`: a folder of skill folders. */
+  skillsDir: string | null;
+  /** The control files removed before the run. */
+  stripped: string[];
+  /** Removes the run's own folders; never the space's sessions or skills. Idempotent. */
+  cleanup(): Promise<void>;
+}
+
+export interface PiFilesOptions {
+  /** The provider the run's model traffic is for; required when `req.modelProxy` is set. */
+  provider?: PiProviderId | null;
+  log?: Logger;
+  /** Tests: the ACP base's seam for skill placement and control-file removal. */
+  ops?: Partial<LocalOps>;
+}
+
+const quiet: Logger = {
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+  child: () => quiet,
+};
+
+/**
+ * Gives `path` its owner and mode: the run user's (`run`) or the host's, always in the run's
+ * group. The owner first, so a mode's setgid bit is not cleared by the chown.
+ */
+async function own(
+  path: string,
+  req: RunRequest,
+  mode: number,
+  owner: "run" | "host",
+): Promise<void> {
+  if (req.runAs && typeof process.getuid === "function")
+    await chown(path, owner === "run" ? req.runAs.uid : process.getuid(), req.runAs.gid);
+  await chmod(path, mode);
+}
+
+async function makeDir(path: string, req: RunRequest, mode: number): Promise<void> {
+  await mkdir(path, { mode: 0o700 });
+  await own(path, req, mode, "host");
+}
+
+/** A folder the space keeps: made when missing (another run may make it at the same time). */
+async function keptDir(path: string, req: RunRequest, mode: number, reown: boolean): Promise<void> {
+  let made = false;
+  try {
+    await mkdir(path, { mode: 0o700 });
+    made = true;
+  } catch (err) {
+    if (!isErrno(err, "EEXIST")) throw err;
+  }
+  const st = await lstat(path);
+  if (!st.isDirectory())
+    throw new PiError(
+      "refused_run",
+      `polvo's pi folder ${path} is not a folder, so the run was not started.`,
+    );
+  if (made || reown) await own(path, req, mode, "host");
+}
+
+async function writeOwned(
+  path: string,
+  content: string,
+  req: RunRequest,
+  mode: number,
+  owner: "run" | "host",
+): Promise<void> {
+  await writeFile(path, content, { mode: 0o600, flag: "wx" });
+  await own(path, req, mode, owner);
+}
+
+function isErrno(err: unknown, ...codes: string[]): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" && codes.includes(code);
+}
+
+/** A value pi's config would otherwise interpolate (`$VAR`, a leading `!command`), as written. */
+function literal(value: string): string {
+  const escaped = value.replace(/\$/g, "$$$$");
+  return escaped.startsWith("!") ? `$${escaped}` : escaped;
+}
+
+/**
+ * pi's `mcp.json` for polvo's tool proxy: Streamable HTTP with the run's bearer token, every tool
+ * declared to the model (`exposure: "direct"`; pi's default `codemode` declares none). Checked on
+ * 1.8.0 against a loopback MCP fake: with `--no-extensions -e builtin:mcp` the tools reach the
+ * model as `mcp__polvo__<tool>`, and the header arrives as written.
+ */
+export function mcpJsonFor(mcp: NonNullable<RunRequest["mcp"]>): string {
+  return JSON.stringify({
+    mcpServers: {
+      [mcp.name]: {
+        url: mcp.url,
+        headers: { Authorization: literal(`Bearer ${mcp.token}`) },
+        exposure: "direct",
+      },
+    },
+  });
+}
+
+/** Whether the run gets the agent's skills: it has some and is neither a summary nor untrusted. */
+function hasSkills(req: Pick<RunRequest, "skills" | "purpose" | "profile">): boolean {
+  return req.skills.length > 0 && req.purpose !== "summary" && req.profile !== "untrusted";
+}
+
+/** The skills as `<name>/SKILL.md` folders. Throws `PiError("bad_path")` on a file that escapes. */
+function piSkillFiles(req: Pick<RunRequest, "skills">): SkillFile[] {
+  try {
+    return skillFiles(req.skills, "");
+  } catch (err) {
+    if (isCodedError(err, "bad_path")) throw new PiError("bad_path", err.message, { cause: err });
+    throw err;
+  }
+}
+
+/**
+ * The run's skills folder, or null: `<stateDir>/pi/skills/<hash>`, shared by the space's runs with
+ * the same skills, else (no state folder) the run's own `<runDir>/pi-skills`.
+ */
+export function piSkillsDirOf(
+  req: Pick<RunRequest, "skills" | "purpose" | "profile" | "stateDir" | "runDir">,
+): string | null {
+  if (!hasSkills(req)) return null;
+  if (!req.stateDir) return join(req.runDir, RUN_SKILLS_DIR);
+  return skillsRootOf(resolve(req.stateDir), PI_HARNESS_ID, piSkillFiles(req));
+}
+
+/** The run's own copy of its skills: every folder 2750 and file 0640, the host's. */
+async function writeRunSkills(dir: string, files: SkillFile[], req: RunRequest): Promise<void> {
+  await makeDir(dir, req, READ_DIR_MODE);
+  for (const f of files) {
+    const path = join(dir, f.path);
+    let d = dir;
+    for (const part of relative(dir, dirname(path)).split(sep).filter(Boolean)) {
+      d = join(d, part);
+      await keptDir(d, req, READ_DIR_MODE, false);
+    }
+    await writeOwned(path, f.content, req, READ_FILE, "host");
+  }
+}
+
+/** Removes `.pi` from the run's folders, as the run user; one that stays refuses the run. */
+async function stripPiControl(
+  req: RunRequest,
+  ops: Partial<LocalOps> | undefined,
+): Promise<string[]> {
+  try {
+    return await stripControlFiles({
+      roots: [req.workdir, ...(req.extraDirs ?? [])],
+      paths: [...PI_CONTROL_FILES],
+      runAs: req.runAs,
+      ...(ops ? { ops } : {}),
+    });
+  } catch (err) {
+    if (isCodedError(err, "refused_run"))
+      throw new PiError("refused_run", err.message, { cause: err });
+    throw err;
+  }
+}
+
+/** models.json, mcp.json and system.md in the agent dir, each when the run needs it. */
+async function writeAgentFiles(
+  files: PiRunFiles,
+  req: RunRequest,
+  provider: PiProviderId | null,
+): Promise<void> {
+  if (req.modelProxy && provider) {
+    files.modelsFile = join(files.agentDir, "models.json");
+    await writeOwned(
+      files.modelsFile,
+      modelsJsonFor(provider, req.modelProxy.url, PI_MODELS[provider]),
+      req,
+      PRIVATE_FILE,
+      "run",
+    );
+  }
+  if (req.mcp) {
+    files.mcpFile = join(files.agentDir, "mcp.json");
+    await writeOwned(files.mcpFile, mcpJsonFor(req.mcp), req, PRIVATE_FILE, "run");
+  }
+  if (req.instructions.trim()) {
+    files.systemFile = join(files.agentDir, "system.md");
+    await writeOwned(files.systemFile, req.instructions, req, READ_FILE, "host");
+  }
+}
+
+/**
+ * Writes what the run needs and removes `.pi` from its folders. Refuses a proxy run without a
+ * provider (`provider`) and a bad skill file (`bad_path`) before anything is written; a write that
+ * fails later removes the run's folders again. What an earlier attempt of the run left is removed
+ * first, never reused.
+ */
+export async function writePiRunFiles(
+  req: RunRequest,
+  o: PiFilesOptions = {},
+): Promise<PiRunFiles> {
+  if (req.modelProxy && !o.provider)
+    throw new PiError(
+      "provider",
+      "This pi run has no model provider, so it was not started. Choose one on the pi plugin page.",
+    );
+  const skills = hasSkills(req) ? piSkillFiles(req) : null;
+  const stripped = await stripPiControl(req, o.ops);
+
+  const state = req.stateDir ? join(resolve(req.stateDir), PI_HARNESS_ID) : null;
+  const files: PiRunFiles = {
+    home: join(req.runDir, HOME_DIR),
+    agentDir: join(req.runDir, AGENT_DIR),
+    extDir: join(req.runDir, EXT_DIR),
+    sessionsDir: state ? join(state, "sessions") : join(req.runDir, RUN_SESSIONS_DIR),
+    modelsFile: null,
+    mcpFile: null,
+    systemFile: null,
+    skillsDir: piSkillsDirOf(req),
+    stripped,
+    cleanup: () => Promise.resolve(),
+  };
+  const perRun = [files.home, files.agentDir, files.extDir];
+  if (!state) perRun.push(files.sessionsDir, join(req.runDir, RUN_SKILLS_DIR));
+  const cleanup = async () => {
+    for (const p of perRun) await rm(p, { recursive: true, force: true });
+  };
+  files.cleanup = cleanup;
+
+  await cleanup();
+  try {
+    await makeDir(files.home, req, SHARED_MODE);
+    await makeDir(files.agentDir, req, SHARED_MODE);
+    await makeDir(files.extDir, req, READ_DIR_MODE);
+    await writeAgentFiles(files, req, o.provider ?? null);
+    if (state) await keptDir(state, req, READ_DIR_MODE, false);
+    await keptDir(files.sessionsDir, req, SHARED_MODE, true);
+    if (skills && files.skillsDir) {
+      if (state)
+        await placeSkillFiles({
+          root: files.skillsDir,
+          files: skills,
+          req,
+          log: o.log ?? quiet,
+          parentMode: SKILLS_PARENT_MODE,
+          ...(o.ops ? { ops: o.ops } : {}),
+        });
+      else await writeRunSkills(files.skillsDir, skills, req);
+    }
+  } catch (err) {
+    await cleanup();
+    throw err;
+  }
+  return files;
+}
+
+/** Whether `path` (absolute, real) is `base` or inside it. */
+function inside(base: string, path: string): boolean {
+  const rel = relative(base, path);
+  return !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+/** The real path of `path`, or of its nearest folder that exists, for a file not made yet. */
+async function realOrParent(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (err) {
+    if (!isErrno(err, "ENOENT", "ENOTDIR")) throw err;
+    const parent = dirname(path);
+    if (parent === path) throw err;
+    return realOrParent(parent);
+  }
+}
+
+/**
+ * The session file a conversation id names: a `.jsonl` path relative to the sessions folder (pi's
+ * `--session <path>`; never `--session-id`, which is scoped to the cwd). Refuses a path that leaves
+ * the folder, by its text (`..`, absolute) or through a link, for the file or a folder on the way.
+ */
+export async function resolveSessionPath(
+  sessionsDir: string,
+  conversationId: string,
+): Promise<string> {
+  const bad = (why: string) =>
+    new PiError("bad_path", `The pi session "${conversationId}" ${why}.`);
+  if (!conversationId || conversationId.includes("\0") || isAbsolute(conversationId))
+    throw bad("is not a relative path");
+  if (conversationId.split("/").some((s) => s === "" || s === "." || s === ".."))
+    throw bad("leaves its folder or names none");
+  if (!conversationId.endsWith(".jsonl")) throw bad("is not a session file");
+  const path = join(sessionsDir, conversationId);
+  const base = await realpath(sessionsDir);
+  if (!inside(base, await realOrParent(path))) throw bad("leads out of the sessions folder");
+  return path;
+}
+
+/** The conversation id of a session file pi reported (`get_state`): its path relative to the folder. */
+export function conversationIdOf(sessionsDir: string, sessionFile: string): string {
+  const rel = isAbsolute(sessionFile) ? relative(resolve(sessionsDir), resolve(sessionFile)) : "";
+  if (!rel || rel.startsWith("..") || isAbsolute(rel))
+    throw new PiError(
+      "bad_path",
+      `pi reported a session file outside its sessions folder: ${sessionFile}`,
+    );
+  return rel.split(sep).join("/");
+}
