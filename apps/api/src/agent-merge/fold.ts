@@ -16,6 +16,7 @@ import type { ApiDeps } from "../deps.js";
 import { conflict, invalid, notFound } from "../http/errors.js";
 import type { Market } from "../market/service.js";
 import { liveEdges, rehashAgent } from "../market/service.js";
+import { MARKET_PLUGIN } from "../market/sources.js";
 import { retireAgent } from "./retire.js";
 
 /** A team line: the first agent hands work to the second. */
@@ -25,8 +26,9 @@ export interface FoldLine {
 }
 
 /**
- * What a fold changes and its undo gives back. Plain JSON, ids only: no instructions, no memory,
- * no names. Written by `planFold` before anything changes.
+ * What a fold changes and its undo takes back. Plain JSON, ids and catalog keys only: no
+ * instructions, no memory, no names. Written by `planFold` before anything changes. The undo takes
+ * back only what the fold did: what the owner changed since stays.
  */
 export interface FoldRecord {
   /** A: the agent kept. */
@@ -43,16 +45,22 @@ export interface FoldRecord {
   addedLines: FoldLine[];
   /** The routine steps that ask B by id. */
   steps: AgentSteps;
-  /** When B is the main agent: A becomes it. `keepCouldLead`: A's Can lead before. */
-  mainAgent: { agentId: string; keepCouldLead: boolean } | null;
+  /**
+   * When B is the main agent: A becomes it. `keepCouldLead`: A's Can lead before. `skillKeys`: the
+   * catalog lead's skills A lacked, by catalog key: what `makeMain` attaches to it.
+   */
+  mainAgent: { agentId: string; keepCouldLead: boolean; skillKeys: string[] } | null;
   /** B's chats the retire archives. */
   chatIds: string[];
 }
 
 export interface FoldDeps {
   deps: Pick<ApiDeps, "kernel" | "automations">;
-  /** `makeMain`: how `POST /api/agents/:id/main` makes an agent the main agent. */
-  market: Pick<Market, "makeMain">;
+  /**
+   * `makeMain`: how `POST /api/agents/:id/main` makes an agent the main agent; `mainSkillKeys`:
+   * the skills it attaches.
+   */
+  market: Pick<Market, "makeMain" | "mainSkillKeys">;
 }
 
 const lineKey = (l: FoldLine): string => `${l.fromAgentId}>${l.toAgentId}`;
@@ -88,10 +96,16 @@ async function liveSkills(tx: AgentOps, ids: string[]): Promise<string[]> {
   return out;
 }
 
+/** Refuses while a run of the agent is going, as `DELETE /api/agents/:id` does: B is retired. */
+async function refuseBusy(tx: AgentOps, agent: { id: string; name: string }): Promise<void> {
+  if ((await tx.countActiveRuns(agent.id)) > 0)
+    throw conflict(`${agent.name} is working right now. Stop its run first, then merge it.`, { reason: "busy" });
+}
+
 /**
  * What folding B into A will change, read before anything does. Refused, with nothing changed,
- * for the same agent twice, an agent that is not live, or when B is the main agent and A cannot be
- * (direct chat off: `makeMain`'s rule).
+ * for the same agent twice, an agent that is not live, while a run of B is going, or when B is the
+ * main agent and A cannot be (direct chat off: `makeMain`'s rule).
  */
 export async function planFold(f: FoldDeps, space: SpaceRef, o: { keepAgentId: string; fromAgentId: string }): Promise<FoldRecord> {
   if (o.keepAgentId === o.fromAgentId) throw invalid("An agent cannot be merged into itself.");
@@ -99,10 +113,18 @@ export async function planFold(f: FoldDeps, space: SpaceRef, o: { keepAgentId: s
     const keep = await tx.getAgentWithGrants(o.keepAgentId);
     const from = await tx.getAgentWithGrants(o.fromAgentId);
     if (!keep || keep.agent.deletedAt || !from || from.agent.deletedAt) throw notFound("That agent");
+    await refuseBusy(tx, from.agent);
     const main = await tx.getMainAgent();
     const isMain = main?.id === from.agent.id;
     if (isMain && !keep.agent.directChat)
       throw conflict(`${from.agent.name} is the main agent, so ${keep.agent.name} takes its place: turn on direct chat for ${keep.agent.name} first.`, { reason: "no_direct_chat" });
+    // The catalog lead's skills A lacks: what `makeMain` will attach to it.
+    const skillKeys: string[] = [];
+    if (isMain)
+      for (const key of f.market.mainSkillKeys()) {
+        const s = await tx.findSkillBySource(MARKET_PLUGIN, key);
+        if (!s || !keep.skillIds.includes(s.id)) skillKeys.push(key);
+      }
     // B's lines go, and A's are drawn in their place, as `foldAgent` will draw them.
     const edges = await liveEdges(tx);
     const fromLines = edges.filter((e) => e.fromAgentId === from.agent.id || e.toAgentId === from.agent.id);
@@ -121,7 +143,7 @@ export async function planFold(f: FoldDeps, space: SpaceRef, o: { keepAgentId: s
       fromLines,
       addedLines,
       steps: [],
-      mainAgent: isMain ? { agentId: from.agent.id, keepCouldLead: keep.agent.canLead } : null,
+      mainAgent: isMain ? { agentId: from.agent.id, keepCouldLead: keep.agent.canLead, skillKeys } : null,
       chatIds: await tx.liveThreadIds(from.agent.id),
     } satisfies FoldRecord;
   });
@@ -158,9 +180,18 @@ async function foldMain(f: FoldDeps, space: SpaceRef, r: FoldRecord): Promise<vo
   if (r.mainAgent) await f.market.makeMain(space, r.keepAgentId);
 }
 
-/** Fold step 5: B is retired, as a delete does. */
+/**
+ * Fold step 5: B is retired, as a delete does; refused, with B live, while a run of B is going
+ * (one may have started since the plan). Run again once it stops, the fold ends.
+ */
 async function foldRetire(f: FoldDeps, space: SpaceRef, r: FoldRecord): Promise<void> {
-  await inAgentsTx(space, (tx) => retireAgent(tx, f.deps, space, r.fromAgentId));
+  await inAgentsTx(space, async (tx) => {
+    const b = await tx.getAgent(r.fromAgentId);
+    // Retired already: a fold run again.
+    if (!b || b.deletedAt) return;
+    await refuseBusy(tx, b);
+    await retireAgent(tx, f.deps, space, b.id);
+  });
 }
 
 /** The fold's steps, in order. Exported for tests that stop a fold after each one. */
@@ -189,7 +220,9 @@ async function unfoldAgentRow(_f: FoldDeps, space: SpaceRef, r: FoldRecord): Pro
     // record, less what no longer exists.
     await tx.setAgentSkills(r.fromAgentId, await liveSkills(tx, r.from.skillIds));
     await tx.setAgentCredentials(r.fromAgentId, r.from.credentialIds.filter((id) => was.credentialIds.includes(id)));
-    const def = r.from.defaultWorkspaceId === was.agent.defaultWorkspaceId ? r.from.defaultWorkspaceId : was.agent.defaultWorkspaceId;
+    // A folder that goes takes the row's default with it (`ON DELETE SET NULL`, archive): the
+    // record's default when the row has it still.
+    const def = r.from.defaultWorkspaceId !== null && r.from.defaultWorkspaceId === was.agent.defaultWorkspaceId ? r.from.defaultWorkspaceId : null;
     await tx.setAgentWorkspaces(r.fromAgentId, r.from.extraWorkspaceIds.filter((id) => was.extraWorkspaceIds.includes(id)), def);
     const missing = await tx.unarchiveThreads(r.chatIds);
     if (missing.length > 0)
@@ -197,13 +230,17 @@ async function unfoldAgentRow(_f: FoldDeps, space: SpaceRef, r: FoldRecord): Pro
   });
 }
 
-/** Unfold step 2: the main agent is B again, and A's Can lead as it was. */
+/**
+ * Unfold step 2: the main agent is B again, and A's Can lead as it was. Only while A has the role
+ * the fold gave it: a main agent the owner picked since keeps it, and A its Can lead.
+ */
 async function unfoldMain(_f: FoldDeps, space: SpaceRef, r: FoldRecord): Promise<void> {
   const main = r.mainAgent;
   if (!main) return;
   await inAgentsTx(space, async (tx) => {
     const b = await tx.getAgent(main.agentId);
     if (!b || b.deletedAt) return;
+    if ((await tx.getMainAgent())?.id !== r.keepAgentId) return;
     await tx.setMainAgent(b.id);
     const a = await tx.getAgent(r.keepAgentId);
     if (a && a.canLead !== main.keepCouldLead) await tx.updateAgent(a.id, { canLead: main.keepCouldLead });
@@ -227,10 +264,21 @@ async function unfoldLines(_f: FoldDeps, space: SpaceRef, r: FoldRecord): Promis
   });
 }
 
-/** Unfold step 5: A's skills as they were, less any deleted since. */
+/**
+ * Unfold step 5: the skills the fold attached to A go (B's, and when A became the main agent the
+ * catalog lead's, each one A lacked before); every other skill A has now stays, in its order.
+ */
 async function unfoldSkills(_f: FoldDeps, space: SpaceRef, r: FoldRecord): Promise<void> {
   await inAgentsTx(space, async (tx) => {
-    await tx.setAgentSkills(r.keepAgentId, await liveSkills(tx, r.keepSkillIds));
+    const added = new Set(r.from.skillIds);
+    for (const key of r.mainAgent?.skillKeys ?? []) {
+      const s = await tx.findSkillBySource(MARKET_PLUGIN, key);
+      if (s) added.add(s.id);
+    }
+    for (const id of r.keepSkillIds) added.delete(id);
+    const have = (await tx.listAgentSkills(r.keepAgentId)).map((s) => s.id);
+    const keep = have.filter((id) => !added.has(id));
+    if (keep.length !== have.length) await tx.setAgentSkills(r.keepAgentId, keep);
     await rehashAgent(tx, r.keepAgentId);
   });
 }

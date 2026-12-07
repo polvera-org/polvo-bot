@@ -8,6 +8,7 @@ import {
   getAgent,
   getAutomation,
   getMainAgent,
+  inAgentsTx,
   listAgentSkills,
   listAgentThreads,
   setAutomationEnabled,
@@ -16,12 +17,15 @@ import {
 } from "@polvo/db";
 import { readWorkStatus, workStatusInput } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
+import { fakeScripts } from "@polvo/kernel/testing";
+import { isTerminalRunState, runSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { FOLD_STEPS, UNFOLD_STEPS, foldAgent, planFold, unfoldAgent } from "../src/agent-merge/fold.js";
 import type { FoldDeps, FoldRecord } from "../src/agent-merge/fold.js";
+import { retireAgent } from "../src/agent-merge/retire.js";
 import { createMarket } from "../src/market/service.js";
-import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
+import { SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";
 
 const reachable = await dbReachable();
@@ -128,7 +132,8 @@ describe.skipIf(!reachable)("agent merge: fold and unfold", () => {
       fromLines: [{ fromAgentId: b, toAgentId: t }],
       addedLines: [{ fromAgentId: a, toAgentId: t }],
       steps: [{ automationId: loop, nodeIds: ["loop"] }],
-      mainAgent: { agentId: b, keepCouldLead: true },
+      // A has no skill: every skill `makeMain` attaches is one it lacks.
+      mainAgent: { agentId: b, keepCouldLead: true, skillKeys: f.market.mainSkillKeys() },
       chatIds: bChats.live,
     } satisfies FoldRecord);
     expect(await lines()).toEqual(linesBefore);
@@ -284,6 +289,113 @@ describe.skipIf(!reachable)("agent merge: fold and unfold", () => {
     await call("DELETE", `/api/agents/${taker}`);
     await unfoldAgent(f, space, record);
     expect(await stateOf(s)).toMatchObject({ main: "B", step: "B", B: { deleted: false } });
+  });
+
+  /** The error a call threw, or null when it went through. */
+  const refusal = (p: Promise<unknown>) =>
+    p.then(
+      () => null,
+      (e: unknown) => e as { message: string; details?: unknown },
+    );
+
+  it("a fold is refused while a run of B is going: at the plan with nothing changed, and at the retire with B live", async () => {
+    const s = await scene("busy");
+    const chat = (await call<{ id: string }>("POST", `/api/agents/${s.b}/threads`, { title: "Busy" })).id;
+    /** A run of B that hangs until cancelled. */
+    const startRun = async () => {
+      w.harness.script(fakeScripts.hang());
+      const started = w.harness.runs.length;
+      const sent = await call<{ run: { id: string } | null }>("POST", `/api/threads/${chat}/messages`, { text: "Go" });
+      await until(() => w.harness.runs.length > started, "B's run to reach the harness");
+      return sent.run!.id;
+    };
+    const stopRun = async (runId: string) => {
+      await call("POST", `/api/runs/${runId}/cancel`);
+      await until(async () => isTerminalRunState(runSchema.parse(await call("GET", `/api/runs/${runId}`)).status), `run ${runId}`);
+      await w.engine.idle();
+    };
+
+    let run = await startRun();
+    const before = await stateOf(s);
+    const atPlan = await refusal(planFold(f, space, { keepAgentId: s.a, fromAgentId: s.b }));
+    expect(atPlan).toMatchObject({ details: { reason: "busy" } });
+    expect(atPlan?.message).toMatch(/Stop its run first, then merge it/);
+    expect(await stateOf(s)).toEqual(before);
+    await stopRun(run);
+
+    // A run started after the plan: the moves go through, the retire is refused and B stays live.
+    const record = await planFold(f, space, { keepAgentId: s.a, fromAgentId: s.b });
+    run = await startRun();
+    expect(await refusal(foldAgent(f, space, record))).toMatchObject({ details: { reason: "busy" } });
+    expect(await stateOf(s)).toMatchObject({ main: "A", lines: ["A>T", "U>A"], step: "A", B: { deleted: false } });
+    expect(deleted).not.toContain(s.b);
+    // Once the run stops, the same fold run again ends.
+    await stopRun(run);
+    await foldAgent(f, space, record);
+    expect(await stateOf(s)).toMatchObject({ main: "A", lines: ["A>T", "U>A"], step: "A", B: { deleted: true, chats: { live: 0 } } });
+    expect(deleted).toContain(s.b);
+  });
+
+  it("an unfold takes back only what the fold did: a skill attached to A and a main agent picked since both stay", async () => {
+    const s = await scene("since");
+    const record = await planFold(f, space, { keepAgentId: s.a, fromAgentId: s.b });
+    expect((await getAgent(space, s.a))!.canLead).toBe(false);
+    await foldAgent(f, space, record);
+    // After the merge the owner attaches a skill to A and picks C as the main agent.
+    const extra = await createSkill(space, { name: "ann-skill-since", description: "Attached after the merge" });
+    await call("PATCH", `/api/agents/${s.a}`, { skills: [...(await skillsOf(s.a)), extra.id] });
+    const c = await newAgent("Cee since");
+    await call("POST", `/api/agents/${c}/main`);
+
+    await unfoldAgent(f, space, record);
+    // The fold's skills go (B's, and the lead's `makeMain` gave A); the owner's stays.
+    expect(await skillsOf(s.a)).toEqual([extra.id]);
+    // C stays the main agent; A keeps the Can lead it has now.
+    expect((await getMainAgent(space))?.id).toBe(c);
+    expect((await getAgent(space, s.a))!.canLead).toBe(true);
+    expect(await stateOf(s)).toMatchObject({ main: "other", lines: ["B>T", "U>B"], step: "B", B: { deleted: false } });
+    // Run again: nothing more changes.
+    await unfoldAgent(f, space, record);
+    expect(await skillsOf(s.a)).toEqual([extra.id]);
+    expect((await getMainAgent(space))?.id).toBe(c);
+  });
+
+  it("unfold is refused, with nothing changed, when one of B's archived chats was deleted since", async () => {
+    const s = await scene("gone");
+    const extra = (await call<{ id: string }>("POST", `/api/agents/${s.b}/threads`, { title: "Goes" })).id;
+    const record = await planFold(f, space, { keepAgentId: s.a, fromAgentId: s.b });
+    expect(record.chatIds).toContain(extra);
+    expect(record.chatIds.length).toBeGreaterThan(1);
+    await foldAgent(f, space, record);
+    await call("DELETE", `/api/threads/${extra}`);
+    const folded = await stateOf(s);
+    const left = record.chatIds.filter((id) => id !== extra).sort();
+    expect(folded).toMatchObject({ main: "A", B: { deleted: true, chats: { live: 0, archived: left.length } } });
+
+    const r = await refusal(unfoldAgent(f, space, record));
+    expect(r).toMatchObject({ details: { reason: "chat_gone" } });
+    // B's restore, grants and un-archive are rolled back with the refusal.
+    expect(await stateOf(s)).toEqual(folded);
+    expect(await chatsOf(s.b)).toEqual({ live: [], archived: left });
+  });
+
+  it("a retire in a transaction that then throws changes nothing and tells nobody", async () => {
+    const a = await newAgent("Rolled back");
+    const chats = await chatsOf(a);
+    expect(chats.live.length).toBeGreaterThan(0);
+    const r = await refusal(
+      inAgentsTx(space, async (tx) => {
+        expect((await retireAgent(tx, w.deps, space, a))?.sort()).toEqual(chats.live);
+        throw new Error("after the retire");
+      }),
+    );
+    expect(r?.message).toBe("after the retire");
+    expect((await getAgent(space, a))!.deletedAt).toBeNull();
+    expect(await chatsOf(a)).toEqual(chats);
+    expect(deleted).not.toContain(a);
+    // The same retire, committed, tells the listener.
+    await inAgentsTx(space, (tx) => retireAgent(tx, w.deps, space, a));
+    expect(deleted).toContain(a);
   });
 
   it("a plan is refused for one agent twice, a deleted agent, and a main agent whose place A cannot take", async () => {

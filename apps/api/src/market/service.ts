@@ -85,6 +85,8 @@ export interface Market {
    * direct chat off. A second call for the same agent changes nothing.
    */
   makeMain(space: SpaceRef, agentId: string): Promise<void>;
+  /** The core skill keys `makeMain` attaches: the catalog lead's that the catalog has. */
+  mainSkillKeys(): string[];
   /** Whether a bundled record has a newer version in the catalog (or its plugin's bundle). */
   updateAvailable(kind: "agent" | "skill", row: { sourcePlugin: string | null; sourceKey: string | null; sourceVersion: string | null }): boolean;
 }
@@ -134,6 +136,12 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
   /** The catalog lead's skill keys: what making an agent the main agent attaches. */
   const leadSkillKeys = (leadKey: string): string[] => core.agents.get(leadKey)?.skills ?? [];
 
+  /** The core skill keys making an agent the main agent attaches: the catalog lead's the catalog has. */
+  const mainSkillKeys = (): string[] => {
+    const lead = catalog.lead ? core.agents.get(catalog.lead.agent) : undefined;
+    return (lead?.skills ?? []).filter((k) => core.skills.has(k));
+  };
+
   /**
    * Makes the agent the space's main agent: stores it, turns Can lead on and attaches the catalog
    * lead's skills it lacks (installing them when missing). The one rule for `makeMain` and for the
@@ -145,8 +153,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       throw conflict("Turn on direct chat for this agent first: the main agent is one you chat with.");
     await tx.setMainAgent(a.id);
     if (!a.canLead) await tx.updateAgent(a.id, { canLead: true });
-    const lead = catalog.lead ? core.agents.get(catalog.lead.agent) : undefined;
-    await addSkills(tx, a.id, lead?.skills ?? []);
+    await addSkills(tx, a.id, mainSkillKeys());
   }
 
   /** Attaches the core skills `keys` the agent lacks (installing them when missing), then rehashes it. */
@@ -446,6 +453,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         await makeMainIn(tx, a);
       });
     },
+
+    mainSkillKeys,
 
     updateAvailable(kind, row) {
       if (row.sourcePlugin === null || !row.sourceKey) return false;
