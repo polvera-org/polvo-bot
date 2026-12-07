@@ -34,6 +34,11 @@ with each page's own title, description and canonical. The host has to serve `<n
 JavaScript. In the browser `main.tsx` hydrates them; the theme toggle appears only after
 hydration, because only the browser knows the saved theme.
 
+`visit.ts` sends one anonymous visit count per page load (`POST <VITE_FORMS_API>/v/hit`, a
+`sendBeacon` of JSON as text: the page, the timezone, the linking domain, the `utm_source`,
+`utm_medium` and `utm_campaign` tags and the landing button). No cookies, storage or IDs; nothing
+from a development build or a local server.
+
 The waitlist sends each step to `VITE_FORMS_API` (default `https://api.polvo.work`), `POST /f/waitlist` then `POST /f/waitlist/s/<token>`; the contract is at
 the top of `waitlist/client.ts`.
 

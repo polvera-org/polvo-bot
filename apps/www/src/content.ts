@@ -1160,7 +1160,7 @@ export const CLOSING = {
 
 export const FOOTER = {
   line: "polvo, by polvera.",
-  privacy: "This page collects nothing and sends nothing.",
+  privacy: "This page sends one anonymous visit count: no cookies, nothing that identifies you.",
 } as const;
 
 export const CONTROLS = {

@@ -71,7 +71,7 @@ describe("landing page", () => {
     }
   });
 
-  it("leaves the page only for the app and the waitlist, and collects nothing", () => {
+  it("leaves the page only for the app and the waitlist, and has no form", () => {
     const { container } = render(<App />);
     const outbound = [...container.querySelectorAll<HTMLAnchorElement>("a[href]")].filter(
       (a) => !a.getAttribute("href")!.startsWith("#"),
