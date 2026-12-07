@@ -121,7 +121,12 @@ export interface PinnedCheckout {
   branch?: string;
   /**
    * The branch the change targets, e.g. a pull request's base ref. The checkout's diff and
-   * `.polvo/pr/meta.json` are against it. Absent: the workspace's base branch.
+   * `.polvo/pr/meta.json` are against it. Absent: the workspace's base branch. The diff holds the
+   * change's own commits: commits merged into it that the base lacks and that another branch of
+   * the repository holds (not the base, the change's own branch or `agent/*`) are left out and
+   * listed in `meta.json` as `mergedIn` (`scope: "own"`); where they cannot be (a conflict, more
+   * than 8), the diff includes them and `meta.json` says `scope: "all"` with a `scopeNote`. Work
+   * merged in that no other branch holds, or that holds the change's own commits, stays in.
    */
   baseRef?: string;
   /**
