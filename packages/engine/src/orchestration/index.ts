@@ -6,7 +6,7 @@
 import { serviceKey } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
 import { getChild, getChildByThread, listAgentCredentialIds, listChildren } from "@polvo/db";
-import type { WorkPrState } from "@polvo/db";
+import type { ChildKind, WorkPrState } from "@polvo/db";
 import { KeyedMutex } from "@polvo/workspaces";
 
 import type { Engine } from "../compose/index.js";
@@ -158,7 +158,7 @@ export function createOrchestration(
       // follows the child's own run, never its lead's run when it was spawned.
       if (scope.threadId) {
         const child = await getChildByThread(scope.space, scope.threadId);
-        if (child) return isClosed(child) ? null : childGuide({ kind: child.kind, computer });
+        if (child) return isClosed(child) ? null : childGuide({ kind: child.kind as ChildKind, computer });
       }
       return (await leadOf(scope)) ? leadGuide({ computer }) : null;
     },
