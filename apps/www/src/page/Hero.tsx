@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { HERO, type DemoStepId } from "../content";
 import { AppDemo } from "../demo/AppDemo";
 
-import { LinkButton, OpenApp, SpokenLine } from "./parts";
+import { JoinWaitlist, LinkButton, SpokenLine } from "./parts";
 
 /**
  * The first fold. Polvo is alive here (it looks at the cursor, plays when left alone, hops when
@@ -67,7 +67,7 @@ export function Hero() {
         </h1>
         <p className="pitch">{HERO.pitch}</p>
         <div className="row row--center">
-          <OpenApp />
+          <JoinWaitlist section="hero" />
           <LinkButton href={HERO.secondary.href}>{HERO.secondary.label}</LinkButton>
         </div>
       </div>

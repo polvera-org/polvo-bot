@@ -17,6 +17,8 @@
 ### Agents
 
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+- pi, the pi coding agent, as a harness plugin (off until switched on): installed from its page,
+  with an Anthropic, OpenAI or OpenRouter API key.
 - crabagent's billing help now says what is true: an API key is always pay per use, so
   Subscription changes nothing, and the cost is exact only with Anthropic (polvo estimates it for
   OpenRouter, OpenAI and the others).
@@ -27,6 +29,9 @@
 - `pnpm web:screenshot [route ...]` screenshots the web app in light and dark, wide and narrow
   (1280 and 360 px by default), with `agent-browser`: it starts the mock dev server on a free port of the run, forces the theme,
   and stops the server and the browser when done.
+- The bundled "Test it live" skill now has agents check that dark mode really switched (an app's
+  stored theme beats `set media dark`), read every screenshot before reporting on it, and close the
+  browser when done.
 - **crabagent's OpenRouter, OpenAI and OpenCode keys stay on the server.** Like Anthropic, they
   now go through polvo's model proxy: crabagent gets a token for one run, never the key. An
   OpenAI-compatible server, or a provider on another base URL, cannot go through the proxy and

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" class="polvo-a" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Privacy Policy · polvo</title>
+    <meta
+      name="description"
+      content="What the polvo waitlist keeps, why, for how long, and how to see, fix or delete it. The landing page collects nothing."
+    />
+    <!-- /privacy: docs/legal/privacy.md, rendered into #root by the build (vite.config.ts) so it
+         reads without JavaScript. Same app as index.html: src/main.tsx hydrates it. -->
+    <link rel="canonical" href="https://polvo.work/privacy" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="polvo" />
+    <meta property="og:url" content="https://polvo.work/privacy" />
+    <meta property="og:title" content="Privacy Policy · polvo" />
+    <meta property="og:description" content="What the polvo waitlist keeps, why, for how long, and how to see, fix or delete it. The landing page collects nothing." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      // Light is the default whatever the system says. A saved Dark choice is applied before
+      // first paint. Same key as src/lib/theme.ts.
+      try {
+        if (localStorage.getItem("polvo-www-theme") === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"><!--legal-page--></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

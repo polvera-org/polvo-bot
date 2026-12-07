@@ -40,6 +40,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | Doc | What it covers |
 | --- | --- |
 | [Licensing](licensing.md) | The AGPL in plain words, third-party licences, fonts and icons |
+| [Terms of Use](legal/terms.md) | The Terms of Use for polvo.work and its waitlist (draft, under legal review) |
 | [Contributor licence agreement](../CLA.md) | What you grant the project when you contribute (draft) |
 | [Security policy](../SECURITY.md) | How to report a vulnerability, and what counts |
 | [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 |
@@ -75,6 +76,7 @@ The detail of each part lives next to its code.
 | crabagent harness | [packages/plugins/crabagent](../packages/plugins/crabagent/README.md) |
 | Antigravity harness | [packages/plugins/antigravity](../packages/plugins/antigravity/README.md) |
 | Cursor harness | [packages/plugins/cursor](../packages/plugins/cursor/README.md) |
+| pi harness | [packages/plugins/pi](../packages/plugins/pi/README.md) |
 | Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |
 | Research | [packages/plugins/research](../packages/plugins/research/README.md) |
 | GitHub | [packages/plugins/github](../packages/plugins/github/README.md) |

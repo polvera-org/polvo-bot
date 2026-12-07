@@ -69,7 +69,7 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
         label: "AI connection",
         gloss: "What your agents think with",
         icon: house(BrainIcon),
-        keywords: "programs program harness claude code codex cursor antigravity sign in login install",
+        keywords: "programs program harness claude code codex cursor antigravity pi sign in login install",
         scope: "space",
       },
       {

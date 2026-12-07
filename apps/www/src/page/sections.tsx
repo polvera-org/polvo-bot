@@ -35,7 +35,7 @@ import {
   RoutineMock,
 } from "../scenes/stills";
 
-import { Head, OpenApp, Reveal, Says } from "./parts";
+import { Head, JoinWaitlist, OpenApp, Reveal, Says } from "./parts";
 
 export function Team() {
   return (
@@ -268,7 +268,7 @@ export function Closing() {
           <h2 id="closing-heading">{CLOSING.heading}</h2>
           <p className="lede">{CLOSING.text}</p>
           <div className="row">
-            <OpenApp />
+            <JoinWaitlist section="closing" />
           </div>
         </div>
       </div>

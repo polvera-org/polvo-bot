@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 
 import { SCRIPT_START, scriptNext, type ScriptAt, type ScriptStep } from "./script";
 
@@ -134,4 +141,19 @@ export function useBox<T extends Element>(): [
     return () => observer.disconnect();
   }, []);
   return [ref, box];
+}
+
+const noChanges = () => () => undefined;
+
+/**
+ * False in a server render and in the browser's first render over it (hydration), true after.
+ * What only the browser knows (the saved theme) shows only once this is true, so the page the
+ * build rendered and the page the browser hydrates are the same.
+ */
+export function useHydrated(): boolean {
+  return useSyncExternalStore(
+    noChanges,
+    () => true,
+    () => false,
+  );
 }

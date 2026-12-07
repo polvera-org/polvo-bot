@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" class="polvo-a" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Join the polvo waitlist</title>
+    <meta
+      name="description"
+      content="Join the polvo waitlist: one chat with your main agent (Ori unless you rename it), and a small team of AI agents behind it that asks before anything goes out. A minute of questions, so the right people are invited first."
+    />
+    <!-- The waitlist's own entry, so links and search see /waitlist and not the landing. Same app
+         as index.html: src/main.tsx renders the waitlist on this path. -->
+    <link rel="canonical" href="https://polvo.work/waitlist" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="polvo" />
+    <meta property="og:url" content="https://polvo.work/waitlist" />
+    <meta property="og:title" content="Join the polvo waitlist" />
+    <meta
+      property="og:description"
+      content="Get your own small team of AI agents. One chat with your main agent, and a team behind it that asks before anything goes out."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      // Light is the default whatever the system says. A saved Dark choice is applied before
+      // first paint. Same key as src/lib/theme.ts.
+      try {
+        if (localStorage.getItem("polvo-www-theme") === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>The polvo waitlist, by polvera. polvo.work. This page needs JavaScript.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
