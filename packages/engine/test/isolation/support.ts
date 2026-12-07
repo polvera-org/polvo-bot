@@ -51,6 +51,11 @@ export const UNTRUSTED = runAs(untrusted?.first ?? 62001);
  */
 export const SWEPT = runAs(Math.min((pool?.first ?? 61001) + 4, pool?.last ?? 61008));
 /**
+ * Another pool uid no other suite runs as, for SWEPT's reason: leftovers.test.ts sweeps it through
+ * the engine's guard as a space's run user, while privilege-drop.test.ts sweeps SWEPT meanwhile.
+ */
+export const LEFTOVER = runAs(Math.min((pool?.first ?? 61001) + 2, pool?.last ?? 61008));
+/**
  * A sandbox slot uid no other suite runs as, for SWEPT's reason: sandbox-network.test.ts stops
  * every process of it, while self-test.test.ts runs its sandbox step as UNTRUSTED in another
  * worker meanwhile (a sweep of UNTRUSTED once killed that step with SIGKILL on GitHub CI).
