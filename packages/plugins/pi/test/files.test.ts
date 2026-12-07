@@ -62,16 +62,20 @@ beforeEach(() => {
   owners.length = 0;
   deletes.length = 0;
   rmFails = null;
+  findInert = false;
+  warns.length = 0;
 });
 
 /** Owners given through the ACP base's `ops` seam (a descriptor, not a path). */
 const owners: { uid: number; gid: number }[] = [];
 /**
- * The base runs a control file's delete as the run user (`setpriv`), which needs privileges a
- * test does not have: recorded, and `/bin/rm` done here.
+ * The base runs a delete as the run user (`setpriv`), which needs privileges a test does not
+ * have: recorded, and `/bin/rm` and `find … -delete` (emptying a per-run folder) done here.
+ * `findInert`: the find deletes nothing, as when what is left is no one's the deleter may remove.
  */
 const deletes: { bin: string; args: string[]; runAs: RunAs | null }[] = [];
 let rmFails: string | null = null;
+let findInert = false;
 const ops = {
   chown: (_fh: FileHandle, uid: number, gid: number) => {
     owners.push({ uid, gid });
@@ -83,13 +87,20 @@ const ops = {
       return Promise.resolve({ ok: false, code: 1, stdout: "", stderr: rmFails, error: "exit 1" });
     if (bin === "/bin/rm")
       for (const p of args.slice(2)) rmSync(p, { recursive: true, force: true });
+    const dir = args[1]!;
+    if (bin === "/usr/bin/find" && args.includes("-delete") && !findInert && existsSync(dir))
+      for (const e of readdirSync(dir)) rmSync(join(dir, e), { recursive: true, force: true });
     return Promise.resolve({ ok: true, code: 0, stdout: "", stderr: "", error: null });
   },
 };
+/** What the run's logger warned, with its fields. */
+const warns: { obj: unknown; msg: unknown }[] = [];
 const log: Logger = {
   debug: () => undefined,
   info: () => undefined,
-  warn: () => undefined,
+  warn: (obj: unknown, msg?: unknown) => {
+    warns.push({ obj, msg });
+  },
   error: () => undefined,
   child: () => log,
 };
@@ -464,6 +475,92 @@ describe("cleanup", () => {
     const again = await write(r);
     expect(readdirSync(again.home)).toEqual([]);
     expect(readdirSync(again.extDir)).toEqual([]);
+  });
+
+  it("what the run user made in its folders is emptied as that user first, then by the host, then the folder goes", async () => {
+    const r = req({ mcp: MCP });
+    const f = await write(r);
+    // The agent's shell, as the run user: folders the host cannot write in under users isolation.
+    mkdirSync(join(f.home, ".npm", "_cacache"), { recursive: true });
+    writeFileSync(join(f.home, ".npm", "_cacache", "index"), "x");
+    mkdirSync(join(f.agentDir, "sessions-cache"));
+    deletes.length = 0;
+    await f.cleanup();
+    const finds = deletes.filter((d) => d.bin === "/usr/bin/find");
+    const empty = (p: string) => ["-P", p, "-xdev", "-mindepth", "1", "-delete"];
+    expect(finds).toEqual(
+      [f.home, f.agentDir, f.extDir].flatMap((p) => [
+        { bin: "/usr/bin/find", args: empty(p), runAs: RUN_AS },
+        { bin: "/usr/bin/find", args: empty(p), runAs: null },
+      ]),
+    );
+    for (const p of [f.home, f.agentDir, f.extDir])
+      expect({ p, there: existsSync(p) }).toEqual({ p, there: false });
+    expect(warns).toEqual([]);
+  });
+
+  it("an earlier attempt's folder emptied as the run user before the run, the same way", async () => {
+    const r = req();
+    const first = await write(r);
+    mkdirSync(join(first.home, ".cache", "pi"), { recursive: true });
+    deletes.length = 0;
+    const again = await write(r);
+    const args = ["-P", first.home, "-xdev", "-mindepth", "1", "-delete"];
+    expect(deletes.filter((d) => d.bin === "/usr/bin/find").slice(0, 2)).toEqual([
+      { bin: "/usr/bin/find", args, runAs: RUN_AS },
+      { bin: "/usr/bin/find", args, runAs: null },
+    ]);
+    expect(readdirSync(again.home)).toEqual([]);
+  });
+
+  it("an earlier attempt's folder that cannot be removed refuses the run", async () => {
+    const r = req();
+    const first = await write(r);
+    mkdirSync(join(first.home, ".npm"));
+    findInert = true;
+    const err = await refusal(write(r));
+    expect(err.code).toBe("refused_run");
+    expect(err.message).toContain(first.home);
+    expect(existsSync(join(first.home, ".npm"))).toBe(true);
+  });
+
+  it("a cleanup that cannot remove a folder resolves, logs it and still removes the others", async () => {
+    // No instructions: the agent dir holds no file, so only HOME is left to the inert find.
+    const r = req({ instructions: "" });
+    const f = await write(r);
+    mkdirSync(join(f.home, ".npm"));
+    findInert = true;
+    await expect(f.cleanup()).resolves.toBeUndefined();
+    expect(existsSync(join(f.home, ".npm"))).toBe(true);
+    expect(existsSync(f.agentDir)).toBe(false);
+    expect(existsSync(f.extDir)).toBe(false);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]!.msg).toBe("pi per-run folder not removed");
+    expect(warns[0]!.obj).toMatchObject({ runId: r.runId, path: f.home });
+    expect((warns[0]!.obj as { err?: unknown }).err).toBeInstanceOf(Error);
+  });
+
+  it("a write that fails half way keeps its own error when the folders cannot be removed", async () => {
+    const r = req({ mcp: MCP });
+    writeFileSync(join(r.stateDir!, "pi"), "not a folder");
+    findInert = true;
+    const err = await refusal(write(r));
+    expect(err.code).toBe("refused_run");
+    expect(err.message).toContain("is not a folder");
+    // mcp.json kept the agent dir from going; logged, not thrown.
+    expect(warns.map((w) => (w.obj as { path?: string }).path)).toEqual([
+      join(r.runDir, "pi-agent"),
+    ]);
+  });
+
+  it("without a run user, the host removes the folders itself", async () => {
+    const r = req({ runAs: null });
+    const f = await write(r);
+    mkdirSync(join(f.home, ".npm"));
+    deletes.length = 0;
+    await f.cleanup();
+    expect(deletes).toEqual([]);
+    expect(existsSync(f.home)).toBe(false);
   });
 
   it("a write that fails half way leaves none of the run's folders behind", async () => {

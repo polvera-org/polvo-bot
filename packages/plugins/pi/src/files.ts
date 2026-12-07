@@ -12,18 +12,19 @@
 //   pi/skills/                      2710  passed through, never listed; `<hash>` 2750, files 0640
 //   models.json, mcp.json           0600  the run user's alone (the MCP token)
 //   system.md                       0640  the host's, the run's group reading
-import { chmod, chown, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, chown, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
   placeSkillFiles,
+  removePerRunFolder,
   skillFiles,
   skillsRootOf,
   stripControlFiles,
   type LocalOps,
   type SkillFile,
 } from "@polvo/acp";
-import { isCodedError } from "@polvo/base";
+import { errorMessage, isCodedError } from "@polvo/base";
 import type { Logger, RunRequest } from "@polvo/kernel";
 
 import { PiError } from "./errors.js";
@@ -65,7 +66,10 @@ export interface PiRunFiles {
   skillsDir: string | null;
   /** The control files removed before the run. */
   stripped: string[];
-  /** Removes the run's own folders; never the space's sessions or skills. Idempotent. */
+  /**
+   * Removes the run's own folders, what the run user made in them first, as that user; never the
+   * space's sessions or skills. Idempotent. Never throws: a folder left is logged.
+   */
   cleanup(): Promise<void>;
 }
 
@@ -73,7 +77,7 @@ export interface PiFilesOptions {
   /** The provider the run's model traffic is for; required when `req.modelProxy` is set. */
   provider?: PiProviderId | null;
   log?: Logger;
-  /** Tests: the ACP base's seam for skill placement and control-file removal. */
+  /** Tests: the ACP base's seam for skill placement, control-file and per-run folder removal. */
   ops?: Partial<LocalOps>;
 }
 
@@ -282,12 +286,31 @@ export async function writePiRunFiles(
   };
   const perRun = [files.home, files.agentDir, files.extDir];
   if (!state) perRun.push(files.sessionsDir, join(req.runDir, RUN_SKILLS_DIR));
+  const remove = (path: string) =>
+    removePerRunFolder({ path, runAs: req.runAs, ...(o.ops ? { ops: o.ops } : {}) });
+  const log = o.log ?? quiet;
+  // Never throws: a cleanup error must not fail a finished run, nor replace the error of one that
+  // failed; the engine's `removeRunDir` and the next attempt's reset try again.
   const cleanup = async () => {
-    for (const p of perRun) await rm(p, { recursive: true, force: true });
+    for (const p of perRun)
+      await remove(p).catch((err: unknown) =>
+        log.warn({ err, runId: req.runId, path: p }, "pi per-run folder not removed"),
+      );
   };
   files.cleanup = cleanup;
 
-  await cleanup();
+  // What an earlier attempt left: one that stays refuses the run, never reused.
+  for (const p of perRun) {
+    try {
+      await remove(p);
+    } catch (err) {
+      throw new PiError(
+        "refused_run",
+        `polvo could not remove ${p}, left by an earlier attempt of this run, so it was not started: ${errorMessage(err)}.`,
+        { cause: err },
+      );
+    }
+  }
   try {
     await makeDir(files.home, req, SHARED_MODE);
     await makeDir(files.agentDir, req, SHARED_MODE);
@@ -301,7 +324,7 @@ export async function writePiRunFiles(
           root: files.skillsDir,
           files: skills,
           req,
-          log: o.log ?? quiet,
+          log,
           parentMode: SKILLS_PARENT_MODE,
           ...(o.ops ? { ops: o.ops } : {}),
         });
