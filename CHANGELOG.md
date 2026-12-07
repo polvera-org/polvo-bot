@@ -17,10 +17,16 @@
 ### Agents
 
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+- crabagent's billing help now says what is true: an API key is always pay per use, so
+  Subscription changes nothing, and the cost is exact only with Anthropic (polvo estimates it for
+  OpenRouter, OpenAI and the others).
 - **A headless browser is in the image.** `agent-browser` and its engine, Chrome for Testing's
   `chrome-headless-shell`, with their libraries and fonts, come with the image (about 335 MB more
   on disk), so agents need no download to open a page in a browser. The screenshot step agents
   use to check their own web work comes in a later change.
+- `pnpm web:screenshot [route ...]` screenshots the web app in light and dark, wide and narrow
+  (1280 and 360 px by default), with `agent-browser`: it starts the mock dev server on a free port of the run, forces the theme,
+  and stops the server and the browser when done.
 - **crabagent's OpenRouter, OpenAI and OpenCode keys stay on the server.** Like Anthropic, they
   now go through polvo's model proxy: crabagent gets a token for one run, never the key. An
   OpenAI-compatible server, or a provider on another base URL, cannot go through the proxy and
@@ -29,6 +35,14 @@
 
 ### Review loop
 
+- **Review and fix comments are easier to read.** Each finding is its own block: a heading with
+  its severity, a line with its category and `file:line`, the explanation, then the suggested fix,
+  with a rule between findings and the counts under the summary. Reviewers now write markdown for
+  a reader who is not always an engineer: the impact first, code and paths in `backticks`,
+  snippets in code blocks, and a `mermaid` diagram where a flow is easier seen than read. A fix
+  comment opens with what was added where, then a table of the findings it fixed, their detail
+  folded away when there are several. What could ping someone, link an issue, carry HTML or a
+  "suggestion" block is still turned into plain text.
 - **Reviews and fixes read only the pull request's own change.** When a pull request's branch has
   another branch merged in that its base does not have (a branch into `main` with `dev` merged
   in), that branch's work is no longer in the diff the reviewer and the fixer read, so it gets no
