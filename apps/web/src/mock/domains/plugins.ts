@@ -377,28 +377,32 @@ function programHealth(
 
 const CRABAGENT_MOCK_VERSION = "0.4.2";
 
-/** As the real plugin's health: no backend, no run, and polvo never picks one. With a backend,
- * its probe: no API key, no sign-in (`NOT_SIGNED_IN`); with one, "<version>, signed in." Either
- * way the backend's note follows. The message and fix are split as the API's `splitFix` does,
+/** As the real plugin's health: a backend it does not know, no run. Unset, polvo's isolation.
+ * Then its probe: no API key, no sign-in (`NOT_SIGNED_IN`); with one, "<version>, signed in."
+ * Either way the backend's note follows. The message and fix are split as the API's `splitFix` does,
  * and the checks are the API's own two for a harness (plugins.routes.ts `checksOf`). */
 function crabagentHealth(
   cfg: Record<string, unknown>,
   rt: PluginRuntimeRow,
 ): Omit<PluginHealth, "checkedAt"> {
-  if (cfg.backend !== "docker" && cfg.backend !== "libkrun")
+  const backend =
+    cfg.backend === undefined || cfg.backend === null || cfg.backend === "" ? "polvo" : cfg.backend;
+  if (backend !== "polvo" && backend !== "docker" && backend !== "libkrun")
     return {
       status: "unavailable",
       message:
-        "crabagent has no Sandcrab backend. Choose docker or libkrun on the crabagent plugin page; polvo never picks one.",
+        "crabagent's Sandcrab backend is not one it knows. Choose one under Advanced on the crabagent plugin page.",
       checks: [
         check("installed", "Installed on this machine", "unknown"),
         check("signed-in", "Signed in", "problem"),
       ],
     };
   const note =
-    cfg.backend === "docker"
+    backend === "docker"
       ? "Docker backend: the run user needs the Docker socket, which is as good as root on this computer. Use it only on a computer one person owns."
-      : "libkrun backend: each sandbox is a microVM of the run user's own, with no daemon.";
+      : backend === "libkrun"
+        ? "libkrun backend: each sandbox is a microVM of the run user's own, with no daemon."
+        : "polvo's isolation: crabagent's tools run in its own process, as the space's run user or in the run's Sandcrab sandbox, like any other agent's.";
   const installed = check(
     "installed",
     "Installed on this machine",

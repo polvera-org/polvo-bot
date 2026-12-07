@@ -847,7 +847,7 @@ describe("crabagent", () => {
     expect(screen.getByText(/always billed per use by that provider/)).toBeInTheDocument();
   });
 
-  it("is not ready until a Sandcrab backend is chosen, as the real plugin says", async () => {
+  it("runs in polvo's isolation by default and is ready once the key is pasted, as the real plugin says", async () => {
     const { server } = renderApp("/plugins", polvera);
     const health = async () => {
       const res = await server.fetch("/api/plugins/crabagent", {
@@ -872,11 +872,7 @@ describe("crabagent", () => {
         headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-    const before = await health();
-    expect(before.status).toBe("unavailable");
-    expect(before.message).toMatch(/no Sandcrab backend/);
-    await patch({ config: { backend: "libkrun" } });
-    // A backend alone is not enough: the real probe refuses without the provider's key.
+    // No backend to choose: polvo's isolation. The real probe still refuses without the key.
     const noKey = await health();
     expect(noKey.status).toBe("unavailable");
     expect(noKey.message).toMatch(/no API key/);
@@ -886,8 +882,11 @@ describe("crabagent", () => {
     const after = await health();
     expect(after.status).toBe("ok");
     expect(after.message).toMatch(/signed in/);
-    expect(after.message).toMatch(/libkrun backend/);
+    expect(after.message).toMatch(/polvo's isolation/);
     expect(after.checks.find((c) => c.id === "signed-in")?.state).toBe("ok");
+    // crabagent's own sandbox, for a computer one person owns, says what it asks of the host.
+    await patch({ config: { backend: "libkrun" } });
+    expect((await health()).message).toMatch(/libkrun backend/);
   });
 });
 

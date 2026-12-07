@@ -445,20 +445,19 @@ export const pluginManifests: PluginManifest[] = [
     name: "crabagent",
     version: "1.0.0",
     icon: "terminal-window",
-    summary:
-      "Runs agents on crabagent, Sandcrab's own coding agent, with its tools in a Sandcrab sandbox.",
+    summary: "Runs agents on crabagent, Sandcrab's own coding agent, inside polvo's own isolation.",
     description:
-      "Agents chat, read files, and change files or run commands through the `crabagent` binary on this machine. crabagent's own process runs on this computer as the space's run user. It holds the model key only for an OpenAI-compatible server or a provider on a base URL of its own; otherwise it gets a per-run token from polvo's model proxy in place of the key. Every file and command tool runs in a Sandcrab sandbox it creates for the conversation, with the agent's folders mounted and nothing else. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
+      "Agents chat, read files, and change files or run commands through the `crabagent` binary on this machine. By default it runs inside polvo's own isolation, like any other agent: as the space's run user, or in the run's Sandcrab sandbox, which is strongest. Its file and command tools run in its own process there, so it gets a per-run token from polvo's model proxy in place of the key, and a provider the proxy cannot reach is refused. On a computer one person owns (POLVO_ISOLATION=none), crabagent can instead make a Sandcrab sandbox of its own per conversation (libkrun or docker, under Advanced), with the agent's folders mounted and nothing else; it holds the model key there only for an OpenAI-compatible server or a provider on a base URL of its own. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
     provides: ["harness", "ui"],
     abilities: [
       "Think, write and answer using a model of the provider you choose: OpenRouter, OpenAI, any OpenAI-compatible server, or Anthropic.",
-      "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). Every file and command tool runs in a Sandcrab sandbox crabagent makes for the conversation, with only those folders in it.",
+      "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). By default every file and command tool runs inside polvo's own isolation, like any other agent's: as the space's run user, or in the run's Sandcrab sandbox, strongest with Sandcrab isolation.",
       "Use the tools you give them.",
       "Read AGENTS.md and CLAUDE.md from the folders.",
     ],
     needs: [
       "The `crabagent` binary on this computer (its path below, or POLVO_CRABAGENT_BIN).",
-      "A Sandcrab backend chosen below, docker or libkrun, that the run user can use, and the Sandcrab template built on this computer.",
+      "A server install, where polvo runs agents as a run user or in a Sandcrab sandbox. Without one (POLVO_ISOLATION=none), libkrun or docker under Advanced, that the run user can use, and the Sandcrab template built on this computer.",
       "The API key of the chosen provider pasted below.",
     ],
     requires: [],
@@ -518,11 +517,14 @@ export const pluginManifests: PluginManifest[] = [
           key: "backend",
           kind: "select",
           label: "Sandcrab backend",
-          help: "Where crabagent makes its sandboxes. There is no default, and no run starts until one is chosen. libkrun: a microVM per conversation, started by the run user itself, no daemon. Docker: a container per conversation; the run user must reach the Docker socket, which is as good as root on this computer, so only where one person owns it.",
+          help: "Where crabagent's file and command tools run. Polvo's isolation: in crabagent's own process, inside the run's isolation like any other agent's (the space's run user, or the run's Sandcrab sandbox); only providers polvo's model proxy reaches. libkrun or Docker: a Sandcrab sandbox crabagent makes per conversation, only for a computer one person owns, where polvo runs agents as its own user (POLVO_ISOLATION=none). libkrun is a microVM the run user starts, no daemon; Docker needs the Docker socket, which is as good as root on this computer.",
           options: [
-            { value: "libkrun", label: "libkrun (microVM)" },
-            { value: "docker", label: "Docker" },
+            { value: "polvo", label: "Polvo's isolation (recommended)" },
+            { value: "libkrun", label: "libkrun microVM (POLVO_ISOLATION=none only)" },
+            { value: "docker", label: "Docker (POLVO_ISOLATION=none only)" },
           ],
+          default: "polvo",
+          advanced: true,
         },
         {
           key: "template",
@@ -568,7 +570,7 @@ export const pluginManifests: PluginManifest[] = [
           advanced: true,
         },
         approvalsField(
-          "crabagent asks before every file change, every command and every tool of yours. Ask: you approve each one. Auto: every agent on crabagent works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass; polvo notes each approval on the run. Its file and command tools run in the conversation's own sandbox either way. A run that does not pass and a read-only run still ask or are refused.",
+          "crabagent asks before every file change, every command and every tool of yours. Ask: you approve each one. Auto: every agent on crabagent works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass; polvo notes each approval on the run. Its file and command tools stay inside polvo's isolation, or crabagent's own sandbox, either way. A run that does not pass and a read-only run still ask or are refused.",
         ),
         ...billingFields(
           "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. The cost is exact only with Anthropic, which crabagent prices itself; with OpenRouter, OpenAI and the others polvo estimates it from the tokens used, and the estimate errs high.",
