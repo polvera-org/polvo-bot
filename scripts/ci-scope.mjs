@@ -39,7 +39,7 @@
 //   lint_root  true when the root files' lint runs (`pnpm lint:root`)
 //   isolation  true when the isolation suites run
 //   scripts    true when the script tests run on Linux
-//   macos      true when the script tests run on macOS
+//   macos      true when the script tests run on macOS (only on the way to main: macosAllowed)
 //   image      true when the app image's `prod` stage is built
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -431,8 +431,28 @@ export function parseTurboLs(out) {
   }));
 }
 
-/** The whole decision for a checkout; never throws. `r` replaces the git and turbo calls in tests. */
+/**
+ * The macOS script tests are slow to get a runner and billed at 10x, so they run only on the way to
+ * main: pushes to dev and main, pull requests into main, and manual runs. A push to dev stays in:
+ * the dev to main pull request runs no scope of its own (its head commit already carries dev's push
+ * run), and main only fast-forwards from dev, so dev's push run is the last check before main moves.
+ * Pull requests into dev (or any other base) keep the Linux script tests alone.
+ */
+export function macosAllowed({ event, ref, baseRef }) {
+  if (event === "pull_request") return baseRef === "main";
+  if (event === "push") return ref === "refs/heads/dev" || ref === "refs/heads/main";
+  return true;
+}
+
+/** `scopeFor` with the macOS job held to `macosAllowed`, the reason said once. */
 export function scope(input, r) {
+  const s = scopeFor(input, r);
+  if (!s.macos || macosAllowed(input)) return s;
+  return { ...s, macos: false, reasons: [...s.reasons, "macOS script tests: only on the way to main"] };
+}
+
+/** The whole decision for a checkout; never throws. `r` replaces the git and turbo calls in tests. */
+function scopeFor(input, r) {
   let base = null;
   try {
     const found = resolveBase(input, r);
