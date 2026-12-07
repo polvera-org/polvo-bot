@@ -514,6 +514,28 @@ describe.skipIf(!available)("github.fix", () => {
     }
   });
 
+  it("gives a later try the rules of the base its checkout uses, though the pull request was retargeted", async () => {
+    const review = await setup();
+    const repo = w.gh.state.repos[REPO]!;
+    repo.files = { "AGENTS.md": "Every change needs a CHANGELOG line." };
+    checksSay((c) => c !== "pnpm lint", { varies: true });
+    const c = ctx({ reviewId: review.id, checks: ["pnpm test", "pnpm lint"], ...PRESETS.resolve });
+    const node = nodes.get("github.fix")!;
+    let out = (await node.run!(c)) as Out;
+    // Retargeted while the first try runs: the stored base (`gh_prs`) is the one the fix's diff is against.
+    repo.pulls.find((p) => p.number === 1)!.base = { ref: "dev" };
+    for (let i = 0; out.status === "waiting" && i < 10; i++) {
+      w.fakes.runs.finish(out.wait.ref, { summary: "Done.", costMicrousd: 100_000 });
+      out = (await node.resume!(c, out.wait)) as Out;
+    }
+    expect(editRuns().length).toBeGreaterThan(1);
+    for (const run of editRuns()) {
+      expect(run.input.checkout?.baseRef).toBe("main");
+      expect(run.input.prompt).toContain('"ref": "main"');
+      expect(run.input.prompt).not.toContain('"ref": "dev"');
+    }
+  });
+
   it("green before, green with the fix: opens ready, for both presets", async () => {
     for (const [i, preset] of Object.values(PRESETS).entries()) {
       if (i) await w.close();

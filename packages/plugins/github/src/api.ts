@@ -329,6 +329,28 @@ export function createGithubApi(o: GithubApiOptions) {
     return { items, truncated: true };
   }
 
+  /**
+   * The newest `maxPages` pages of `per_page=100`, oldest first: page 1 gives the `rel="last"`
+   * link, and when there are more pages the last ones are read instead (GitHub has no newest-first
+   * order for an issue's comments). `truncated`: older pages were left.
+   */
+  async function latestPages<T>(
+    path: string,
+    schema: z.ZodType<T>,
+    o2: { maxPages: number; what: string },
+  ): Promise<{ items: T[]; truncated: boolean }> {
+    const sep = path.includes("?") ? "&" : "?";
+    const at = (page: number) =>
+      json("GET", `${path}${sep}per_page=100&page=${page}`, z.array(schema), { what: o2.what });
+    const first = await at(1);
+    const last = Number(/<[^>]*[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(first.headers.get("link") ?? "")?.[1] ?? 1);
+    if (!Number.isSafeInteger(last) || last <= 1) return { items: first.data, truncated: false };
+    const from = Math.max(1, last - o2.maxPages + 1);
+    const items: T[] = from === 1 ? [...first.data] : [];
+    for (let page = Math.max(2, from); page <= last; page++) items.push(...(await at(page)).data);
+    return { items, truncated: from > 1 };
+  }
+
   return {
     /** `GET /user`, with the token's expiry and classic scopes. */
     async user() {
@@ -380,6 +402,14 @@ export function createGithubApi(o: GithubApiOptions) {
     comments: async (fullName: string, n: number) =>
       (
         await pages(`${repoPath(fullName)}/issues/${n}/comments`, comment, {
+          maxPages: 3,
+          what: `the comments of ${fullName}#${n}`,
+        })
+      ).items,
+    /** The newest comments on an issue (at most 300), oldest first. */
+    latestComments: async (fullName: string, n: number) =>
+      (
+        await latestPages(`${repoPath(fullName)}/issues/${n}/comments`, comment, {
           maxPages: 3,
           what: `the comments of ${fullName}#${n}`,
         })

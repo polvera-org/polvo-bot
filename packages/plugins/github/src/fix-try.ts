@@ -38,11 +38,17 @@ export type TryScope = FixScope & { answered: AnsweredFinding[] };
 export const FIX_ESTIMATE_MICROUSD = 500_000;
 
 /**
- * The base's `AGENTS.md` and the linked issues (#259). The PR's body and base are not stored
- * (`gh_prs`): the first try has the pull the gate read; a later try reads it again. A read that
- * fails gives no context, and the try starts.
+ * The base's `AGENTS.md` and the linked issues (#259). The PR's body is not stored (`gh_prs`): the
+ * first try has the pull the gate read; a later try reads it again. The rules come from `baseRef`,
+ * the stored base the checkout fetches, so they belong to the base the diff is against even when
+ * the pull request was retargeted since; the pull's own base only when none is stored. A read
+ * that fails gives no context, and the try starts.
  */
-async function contextFor(f: TryScope, pull: GhPull | undefined): Promise<PrContext | undefined> {
+async function contextFor(
+  f: TryScope,
+  pull: GhPull | undefined,
+  baseRef: string | undefined,
+): Promise<PrContext | undefined> {
   const { s, review } = f;
   const read =
     pull ??
@@ -50,7 +56,12 @@ async function contextFor(f: TryScope, pull: GhPull | undefined): Promise<PrCont
       unreadableAs(s, { source: "pull request", repo: review.fullName, pr: review.prNumber }, null),
     ));
   if (!read) return undefined;
-  return contextOf(s, { repo: review.fullName, baseRef: read.base.ref, body: read.body ?? "", bot: await botIdOrNull(s) });
+  return contextOf(s, {
+    repo: review.fullName,
+    baseRef: baseRef || read.base.ref,
+    body: read.body ?? "",
+    bot: await botIdOrNull(s),
+  });
 }
 
 /** The edit run of try `attempt` (1-based), on a fresh pinned checkout of the reviewed head. */
@@ -75,7 +86,7 @@ export async function startAttempt(
     checks: checkFailuresPrompt(o.failures),
     ci: await ciBlockFor(f),
     guard: o.guard,
-    context: await contextFor(f, o.pull),
+    context: await contextFor(f, o.pull, pr?.baseRef),
     ...(f.answered.length
       ? { answers: f.answered.map((a) => ({ askedOn: a.askedOn, comments: a.comments })) }
       : {}),

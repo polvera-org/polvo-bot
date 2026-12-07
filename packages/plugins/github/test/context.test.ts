@@ -189,6 +189,33 @@ describe.skipIf(!available)("contextOf", () => {
     });
   });
 
+  it("gives the newest five comments of a long issue, not the last of its oldest pages", async () => {
+    w = await world(db);
+    repo().issues = { 12: issue() };
+    repo().comments[12] = Array.from({ length: 450 }, (_, i) =>
+      comment(1_000 + i, insider, `c${i}`, "MEMBER"),
+    );
+    const ctx = await read("Part of #12");
+    expect(ctx.issues[0]!.comments.map((c) => c.body)).toEqual([
+      "c445",
+      "c446",
+      "c447",
+      "c448",
+      "c449",
+    ]);
+    // A short issue still reads its one page.
+    repo().comments[12] = Array.from({ length: 100 }, (_, i) =>
+      comment(2_000 + i, insider, `d${i}`, "MEMBER"),
+    );
+    expect((await read("Part of #12")).issues[0]!.comments.map((c) => c.body)).toEqual([
+      "d95",
+      "d96",
+      "d97",
+      "d98",
+      "d99",
+    ]);
+  });
+
   it("hides an outsider's issue: its number only, nothing of it read or put in a prompt", async () => {
     w = await world(db);
     repo().issues = {

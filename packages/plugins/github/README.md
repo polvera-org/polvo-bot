@@ -108,8 +108,9 @@ Folders, not a setting here
   `resolve[sd]`, `part of` before `#n` or `<this repo>#n`, at most 2, in order; GitHub's
   `closingIssuesReferences` is empty for a non-default base). An issue's title (300) and body
   (8,000) are read only when its author `isInsider` or is the bot; else its number goes to
-  `hiddenIssues` and nothing more is read. Its comments follow `discussionOf` with no author, last
-  5, 2,000 each. A linked PR (`pull_request` set) is skipped. Every read goes through
+  `hiddenIssues` and nothing more is read. Its comments (`latestComments`: the newest 300, read
+  from the `rel="last"` page back) follow `discussionOf` with no author, last 5, 2,000 each. A
+  fix's later try reads the rules at the stored `gh_prs.base_ref`, the base its checkout fetches. A linked PR (`pull_request` set) is skipped. Every read goes through
   `unreadableAs` (`agent rules`, `issues`, `comments`, `pull request`). `reviewPrompt` and
   `fixPrompt` render it as one `<<<CONTEXT nonce>>>` block of `inertJson`, plus one host line per
   hidden issue; an empty context leaves both prompts as they were. `review.ts` `run` passes the

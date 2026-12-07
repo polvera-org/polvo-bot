@@ -390,8 +390,13 @@ export async function startFakeGithub(
         list.push(c);
         return send(res, 201, c, h);
       }
+      // Paged as GitHub pages them, oldest first, with `next` and `last` links.
       const page = Number(query.get("page") ?? "1");
-      return send(res, 200, page === 1 ? list : [], h);
+      const per = Number(query.get("per_page") ?? "30");
+      const last = Math.max(1, Math.ceil(list.length / per));
+      const at = (p: number) => `<${url}/repos/${repo.full_name}/issues/${n}/comments?per_page=${per}&page=${p}>`;
+      const link = page < last ? { link: `${at(page + 1)}; rel="next", ${at(last)}; rel="last"` } : {};
+      return send(res, 200, list.slice((page - 1) * per, page * per), { ...h, ...link });
     }
     pm = /^\/issues\/(\d+)\/labels$/.exec(rest);
     if (pm && method === "POST") {

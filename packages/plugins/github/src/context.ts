@@ -123,7 +123,8 @@ async function issueOf(s: Scope, o: ContextRequest, n: number): Promise<Linked> 
   if (!issue || issue.pull_request) return null;
   const byBot = o.bot !== null && issue.user?.id === o.bot;
   if (!byBot && !isInsider(issue.author_association)) return { hidden: n };
-  const comments = await withApi(s, (api) => api.comments(o.repo, n)).catch(
+  // The newest comments: on a long tracking issue the oldest pages hold none of the last five.
+  const comments = await withApi(s, (api) => api.latestComments(o.repo, n)).catch(
     unreadableAs(s, { source: "comments", repo: o.repo, issue: n }, []),
   );
   return {
