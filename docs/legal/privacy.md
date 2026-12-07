@@ -6,6 +6,8 @@ This policy covers polvo.work: the landing page and the waitlist. It says what w
 
 polvo.work is run by Nicolas Leão, an individual based in Brazil ("we"), who decides how this data is used (the controller, under Brazil's LGPD and the EU's GDPR). Questions go to hello@polvo.work.
 
+The [Terms of Use](https://polvo.work/terms) cover everything else about using this site.
+
 ## The short version
 
 - Each page view sends one anonymous count: the page, your timezone, the linking site's domain, campaign tags and your device type. Nothing identifies you, and we keep only daily totals.
