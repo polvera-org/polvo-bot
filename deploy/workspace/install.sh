@@ -2299,7 +2299,7 @@ sandbox_support() {
     *) SB_REASON="polvo sandbox check failed (exit $rc: ${out:-no output})" ;;
   esac
 }
-# Each sandbox takes 2 GB outside Polvo's own memory limit. A server sold as 4 GB reports about
+# Each sandbox takes 4 GB outside Polvo's own memory limit. A server sold as 4 GB reports about
 # 3.8 GiB (the kernel keeps its share), so "under 4 GB" is under 3.5 GiB here.
 LOW_MEMORY_KB=3670016
 SANDBOX=0
@@ -2324,7 +2324,7 @@ wizard_sandbox() {
   if [ "$HOST_MEM_KB" -gt 0 ] && [ "$HOST_MEM_KB" -lt "$LOW_MEMORY_KB" ]; then
     def=0
     gb=$(((HOST_MEM_KB + 524288) / 1048576))
-    low="This server has $gb GB of memory and each sandbox takes 2 GB outside Polvo's own limit, so the sandbox is off by default here."
+    low="This server has $gb GB of memory and each sandbox takes 4 GB outside Polvo's own limit, so the sandbox is off by default here."
   fi
   case $SANDBOX_ARG in
     yes)
@@ -2393,14 +2393,14 @@ server_resources() {
     fi
   done
 }
-# In sandbox mode the runs' sandboxes sit outside polvo's limit: POLVO_MEMORY plus 2 GB a run must
+# In sandbox mode the runs' sandboxes sit outside polvo's limit: POLVO_MEMORY plus 4 GB a run must
 # fit in the server's memory, from 1 to 4 runs.
 size_sandbox_runs() {
   local gib mem
   [ "$HOST_MEM_KB" -gt 0 ] || return 0
   gib=$((HOST_MEM_KB / 1048576))
   mem=${POLVO_MEMORY%g}
-  MAX_RUNS=$(((gib - mem) / 2))
+  MAX_RUNS=$(((gib - mem) / 4))
   [ "$MAX_RUNS" -ge 1 ] || MAX_RUNS=1
   [ "$MAX_RUNS" -le 4 ] || MAX_RUNS=4
 }

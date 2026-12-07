@@ -1101,7 +1101,7 @@ installing it (the questions, the proxy or Tailscale, the claim, the sandbox, tr
   `install.sh` has the release's pins (a clone's has none). The default is yes, or no under
   3.5 GiB of memory (a server sold as 4 GB reports about 3.8 GiB, so it gets yes). Chosen, it is
   turned on after the wall check with `polvo sandbox on --yes`, and `POLVO_MAX_RUNS` is sized so
-  `POLVO_MEMORY` plus 2 GB a run fits in memory (1 to 4); `.env` records the value written as
+  `POLVO_MEMORY` plus 4 GB a run fits in memory (1 to 4); `.env` records the value written as
   `POLVO_MAX_RUNS_AUTO`, so `polvo sandbox on|off` may size it again (never a value set by hand;
   `on` warns in one line when the value it keeps is above the formula's).
   When it fails and polvo falls back (`polvo sandbox on` exit 10 or 11), polvo runs on `users`; the

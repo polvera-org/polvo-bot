@@ -2912,7 +2912,7 @@ test("S5: no terminal takes every default: localhost, the sandbox (supported her
   assert.equal(pe.POLVO_PAGES_URL, `http://localhost:${p2}`);
   assert.equal(pe.POLVO_ALLOWED_HOSTS, "");
   assert.equal(pe.POLVO_VAPID_PUBLIC_KEY, "", "no Web Push keys for an http URL");
-  // 8 GiB: polvo gets 6g, and 2 GB a sandbox leaves room for one run at once.
+  // 8 GiB: polvo gets 6g, and 4 GB a sandbox leaves room for one run at once.
   assert.equal(env.POLVO_MEMORY, "6g");
   assert.equal(pe.POLVO_MAX_RUNS, "1");
   // Recorded as the installer's, so polvo sandbox on|off may size it again (never a value set by hand).

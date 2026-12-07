@@ -855,7 +855,7 @@ test("the run limit follows the isolation by install.sh's formula: 8 GiB, on low
   const w = world();
   let r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 0, r.all);
-  // Each sandbox takes 2 GB outside polvo's 6g: (8 - 6) / 2 = 1.
+  // Each sandbox takes 4 GB outside polvo's 6g: (8 - 6) / 4 = 0, raised to 1.
   assert.equal(runs(w), "1");
   assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "1");
   assert.match(r.out, /runs at once: 4 -> 1 \(POLVO_MAX_RUNS in polvo\.env\)/);
@@ -882,6 +882,13 @@ test("the run limit follows the isolation by install.sh's formula: 8 GiB, on low
   assert.equal(r.code, 0, r.all);
   assert.equal(env(w).POLVO_ISOLATION, "users");
   assert.equal(runs(w), "4");
+  // 16 GiB: (16 - 6) / 4 = 2 runs, as the template gives each sandbox 4 GB (2 GB would give 4).
+  const w16 = world();
+  writeFileSync(at(w16, "proc/meminfo"), `MemTotal:       ${16 * GiB} kB\nMemFree:  1 kB\n`);
+  r = polvo(w16, ["sandbox", "on", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(runs(w16), "2");
+  assert.equal(env(w16).POLVO_MAX_RUNS_AUTO, "2");
 });
 
 test("the run limit set by hand is never changed by sandbox on or off; nor one with no record of what polvo set", () => {

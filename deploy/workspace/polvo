@@ -1074,7 +1074,7 @@ sb_isolation() { kv_get "$ENV_FILE" POLVO_ISOLATION; }
 
 # sb_size_runs <isolation>: POLVO_MAX_RUNS in polvo.env for that isolation, by install.sh's
 # formula with this server's memory and POLVO_MEMORY: users 4 runs at once when polvo has 6 GB, 2
-# at 4-5 GB, else 1; sandcrab (memory - POLVO_MEMORY) / 2, from 1 to 4, as each sandbox takes 2 GB
+# at 4-5 GB, else 1; sandcrab (memory - POLVO_MEMORY) / 4, from 1 to 4, as each sandbox takes 4 GB
 # outside polvo's limit. Only a value polvo or install.sh wrote is changed: POLVO_MAX_RUNS_AUTO in
 # .env records it, and a POLVO_MAX_RUNS that differs from it (set by hand), or no record, is kept;
 # for sandcrab, one warning when what is kept (the app's default, 4, when unset) is above the
@@ -1088,7 +1088,7 @@ sb_size_runs() {
   mem=${mem%g}
   case $kb:$mem in *[!0-9:]* | :* | *:) return 0 ;; esac
   if [ "$1" = sandcrab ]; then
-    want=$(((kb / 1048576 - mem) / 2))
+    want=$(((kb / 1048576 - mem) / 4))
     [ "$want" -ge 1 ] || want=1
     [ "$want" -le 4 ] || want=4
   else
