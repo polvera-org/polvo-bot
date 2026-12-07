@@ -23,6 +23,7 @@ import {
   addDelegationEdge,
   createAgent,
   deleteAgent,
+  getAgent,
   getAgentBySlug,
   getAgentWithGrants,
   getAttachedSkillBody,
@@ -30,6 +31,7 @@ import {
   listAgentSkills,
   listDelegates,
   listGrantedCredentialIds,
+  restoreAgent,
   setAgentCredentials,
   setAgentSkills,
   updateAgent,
@@ -219,6 +221,26 @@ describe.skipIf(!reachable)("repositories", () => {
       expect(await withSpaceDb(S, (db) => hasDelegationEdge(db, agent.id, temp.id))).toBe(false);
       const again = await withSpaceDb(S, (db) => createAgent(db, { name: "Temp 2", slug: "temp" }));
       expect(again.id).not.toBe(temp.id);
+      // Back from the dead only while no live agent has its slug (`agents_slug_live_uq`).
+      await expect(withSpaceDb(S, (db) => restoreAgent(db, temp.id))).rejects.toSatisfy(
+        (err: unknown) => isUniqueViolation(err, "agents_slug_live_uq"),
+      );
+      expect(await withSpaceDb(S, (db) => getAgent(db, temp.id))).toMatchObject({
+        deletedAt: expect.any(Date),
+      });
+      await withSpaceDb(S, (db) => deleteAgent(db, again.id));
+      const back = await withSpaceDb(S, (db) => restoreAgent(db, temp.id));
+      expect(back).toMatchObject({ id: temp.id, slug: "temp", deletedAt: null });
+      // Again: the live row, unchanged. An unknown id: null.
+      expect(await withSpaceDb(S, (db) => restoreAgent(db, temp.id))).toMatchObject({
+        id: temp.id,
+        deletedAt: null,
+      });
+      expect(await withSpaceDb(S, (db) => restoreAgent(db, randomUUID()))).toBeNull();
+      expect(await withSpaceDb(S, (db) => getAgentBySlug(db, "temp"))).toMatchObject({
+        id: temp.id,
+      });
+      await withSpaceDb(S, (db) => deleteAgent(db, temp.id));
 
       const patched = await withSpaceDb(S, (db) =>
         updateAgent(db, child.id, { description: "Helps", model: undefined }),

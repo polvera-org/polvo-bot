@@ -249,6 +249,19 @@ export async function deleteAgent(db: Db, id: string): Promise<Agent | null> {
   return toAgent(row, db.kind);
 }
 
+/**
+ * A deleted agent live again (an agent merge's undo): clears `deleted_at`. Its lines are not
+ * drawn back; its grants were never removed. A live agent is returned as it is; an unknown id is
+ * null. Unique violation (23505, `agents_slug_live_uq`) while a live agent has its slug.
+ */
+export async function restoreAgent(db: Db, id: string): Promise<Agent | null> {
+  const row = await db.one(
+    sql`UPDATE agents SET deleted_at = NULL, updated_at = ${stamp(db.kind)}
+        WHERE id = ${id} AND deleted_at IS NOT NULL RETURNING *`,
+  );
+  return row ? toAgent(row, db.kind) : getAgent(db, id);
+}
+
 // ── Skills attached to an agent ────────────────────────────────────────────
 
 /**

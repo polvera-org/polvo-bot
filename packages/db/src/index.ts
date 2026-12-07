@@ -168,6 +168,7 @@ export const {
   listDelegates,
   hasDelegationEdge,
   getAgentsByIds,
+  restoreAgent,
 } = spaceFns(agents);
 export const {
   deleteAgent,

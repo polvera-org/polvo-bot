@@ -18,6 +18,7 @@ import {
   getAgentWithGrants,
   listAgentSkills,
   removeDelegationEdge,
+  restoreAgent,
   setAgentCredentials,
   setAgentSkills,
   setAgentWorkspaces,
@@ -25,7 +26,7 @@ import {
 } from "../repos/agents.js";
 import type { Agent, AgentCreate, AgentPatch, AgentWithGrants } from "../repos/agents.js";
 import { writeAudit } from "../repos/audit.js";
-import { archiveAgentThreads } from "../repos/threads.js";
+import { archiveAgentThreadIds, getThread, setThreadArchived } from "../repos/threads.js";
 import { sessionRow } from "../repos/conversation-rows.js";
 import type { Session } from "../repos/conversation-rows.js";
 import { getMembership, getSpace } from "../repos/landlord.js";
@@ -59,6 +60,11 @@ export interface AgentOps {
   createAgent(input: AgentCreate): Promise<Agent>;
   updateAgent(id: string, patch: AgentPatch): Promise<Agent | null>;
   deleteAgent(id: string): Promise<Agent | null>;
+  /**
+   * A deleted agent live again (`restoreAgent`); the live row when it is live already, null when
+   * unknown. Unique violation (`agents_slug_live_uq`) while a live agent has its slug.
+   */
+  restoreAgent(id: string): Promise<Agent | null>;
   setAgentSkills(agentId: string, skillIds: string[]): Promise<void>;
   setAgentCredentials(agentId: string, credentialIds: string[]): Promise<void>;
   setAgentWorkspaces(
@@ -66,7 +72,13 @@ export interface AgentOps {
     workspaceIds: string[],
     defaultWorkspaceId: string | null,
   ): Promise<void>;
-  archiveAgentThreads(agentId: string): Promise<void>;
+  /** Archives every chat of the agent not archived yet. Answers their ids. */
+  archiveAgentThreads(agentId: string): Promise<string[]>;
+  /**
+   * Un-archives the chats. Answers the ids of those that no longer exist; nothing is written for
+   * them.
+   */
+  unarchiveThreads(threadIds: string[]): Promise<string[]>;
   listAgentSkills(agentId: string): Promise<Skill[]>;
   /** A live agent added from `plugin`'s bundle under `key`. */
   findAgentBySource(plugin: string, key: string): Promise<Agent | null>;
@@ -106,22 +118,36 @@ export interface AgentOps {
    * what `fn` did, and the transaction goes on. Inside {@link inAgentsTx} only.
    */
   attempt<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * Runs `fn` once the transaction has committed ({@link inAgentsTx}), never when it rolls back:
+   * an event that tells others about the change. Outside a transaction ({@link withAgents}), at once.
+   */
+  afterCommit(fn: () => void): void;
 }
 
 let savepoints = 0;
 
-function agentOps(db: Db): AgentOps {
+function agentOps(db: Db, after: (() => void)[] | null): AgentOps {
   const ops: AgentOps = {
     getAgent: (id) => getAgent(db, id),
     getAgentWithGrants: (id) => getAgentWithGrants(db, id),
     createAgent: (input) => createAgent(db, input),
     updateAgent: (id, patch) => updateAgent(db, id, patch),
     deleteAgent: (id) => deleteAgent(db, id),
+    restoreAgent: (id) => restoreAgent(db, id),
     setAgentSkills: (agentId, skillIds) => setAgentSkills(db, agentId, skillIds),
     setAgentCredentials: (agentId, ids) => setAgentCredentials(db, agentId, ids),
     setAgentWorkspaces: (agentId, ids, d) => setAgentWorkspaces(db, agentId, ids, d),
-    async archiveAgentThreads(agentId) {
-      await archiveAgentThreads(db, agentId);
+    archiveAgentThreads: (agentId) => archiveAgentThreadIds(db, agentId),
+    async unarchiveThreads(threadIds) {
+      const missing: string[] = [];
+      // One client runs one query at a time: sequential.
+      for (const id of threadIds) {
+        const t = await getThread(db, id);
+        if (!t) missing.push(id);
+        else if (t.archivedAt) await setThreadArchived(db, id, false);
+      }
+      return missing;
     },
     listAgentSkills: (agentId) => listAgentSkills(db, agentId),
     async findAgentBySource(plugin, key) {
@@ -218,18 +244,31 @@ function agentOps(db: Db): AgentOps {
         throw err;
       }
     },
+    afterCommit(fn) {
+      if (after) after.push(fn);
+      else fn();
+    },
   };
   return ops;
 }
 
 /** Agent reads (and single-statement writes) on one connection. */
 export function withAgents<T>(space: SpaceRef, fn: (ops: AgentOps) => Promise<T>): Promise<T> {
-  return onSpace(space, (db) => fn(agentOps(db)));
+  return onSpace(space, (db) => fn(agentOps(db, null)));
 }
 
 /** Agent writes in one transaction on the space; a throw from `fn` rolls everything back. */
-export function inAgentsTx<T>(space: SpaceRef, fn: (ops: AgentOps) => Promise<T>): Promise<T> {
-  return inSpaceTx(space, (db) => fn(agentOps(db)));
+export async function inAgentsTx<T>(
+  space: SpaceRef,
+  fn: (ops: AgentOps) => Promise<T>,
+): Promise<T> {
+  let after: (() => void)[] = [];
+  const out = await inSpaceTx(space, (db) => {
+    after = [];
+    return fn(agentOps(db, after));
+  });
+  for (const f of after) f();
+  return out;
 }
 
 // ── Workspaces ──────────────────────────────────────────────────────────────

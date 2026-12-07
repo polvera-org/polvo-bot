@@ -204,11 +204,16 @@ export async function countOtherThreads(db: Db, agentId: string): Promise<number
 
 /** Archives every chat of the agent that is not archived yet. Returns how many. */
 export async function archiveAgentThreads(db: Db, agentId: string): Promise<number> {
+  return (await archiveAgentThreadIds(db, agentId)).length;
+}
+
+/** Archives every chat of the agent that is not archived yet. Returns their ids. */
+export async function archiveAgentThreadIds(db: Db, agentId: string): Promise<string[]> {
   const at = stamp(db.kind);
-  const res = await db.run(sql`
+  const rows = await db.all<{ id: string }>(sql`
     UPDATE threads SET archived_at = ${at}, updated_at = ${at}
-    WHERE agent_id = ${agentId} AND archived_at IS NULL`);
-  return res.changes;
+    WHERE agent_id = ${agentId} AND archived_at IS NULL RETURNING id`);
+  return rows.map((r) => r.id);
 }
 
 /** The newest channel binding of any segment of the chat, by `created_at`. */
