@@ -104,7 +104,7 @@ own (`req.env`); the base refuses a run with a secret on argv.
 | Variable | Value |
 | --- | --- |
 | `CRABAGENT_PROVIDER` | the provider |
-| `CRABAGENT_BASE_URL` | through the model proxy (every provider but `openai-compatible`): the proxy's URL plus `/v1`, and never for `anthropic` (`ANTHROPIC_BASE_URL` is the proxy's URL). Otherwise the base URL, when set |
+| `CRABAGENT_BASE_URL` | through the model proxy (a provider with a route, on crabagent's default address; not `openai-compatible`, nor a preset given another base URL): the proxy's URL plus `/v1`, and never for `anthropic` (`ANTHROPIC_BASE_URL` is the proxy's URL). Otherwise the base URL, when set |
 | `CRABAGENT_MODEL` | the run's model, else the first of the list. Absent for `anthropic` with neither (crabagent's own default); any other provider with neither is refused |
 | the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible` and `openai`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
 | `SANDCRAB_BACKEND` | the backend |
@@ -230,7 +230,8 @@ that runs a tool):
 - an unroutable provider (`openai-compatible`, or a preset on another base URL):
   `UNROUTABLE_PROVIDER`, which names the providers to choose;
 - a routed provider on a run without the proxy's grant: `NO_MODEL_PROXY`, never the key as a
-  fallback.
+  fallback. The profile cannot tell why there is no grant (no key saved, the proxy off or down, a
+  failed grant), so the sentence names both fixes: the API key on the plugin page, and the proxy.
 
 The host-sandbox backend itself is #295's; the rule is in place for it (`crabagentKeyRefusal`).
 

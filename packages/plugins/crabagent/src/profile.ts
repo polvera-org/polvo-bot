@@ -144,8 +144,13 @@ export const isOwnSandbox = (backend: CrabagentBackend | null): boolean => backe
 
 export const UNROUTABLE_PROVIDER =
   "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode or Anthropic, with no base URL, on the crabagent plugin page.";
+/**
+ * A routed run the engine gave no proxy token. The profile sees only `req.modelProxy`, not why it
+ * is missing: no API key saved (the upstream auth gave none), the proxy off or down, or a failed
+ * grant. So the sentence names both fixes.
+ */
 export const NO_MODEL_PROXY =
-  "polvo's model proxy is not running, and crabagent's tools run in its own process here, so it may not hold the provider key. The run was not started.";
+  "The run could not go through polvo's model proxy: no API key is saved on the crabagent plugin page, or the proxy is off or down. crabagent's tools run in its own process here, so it may not hold the provider key itself. The run was not started.";
 
 /**
  * The owner's rule for crabagent (#291): where its tools run in its own process (polvo's isolation,

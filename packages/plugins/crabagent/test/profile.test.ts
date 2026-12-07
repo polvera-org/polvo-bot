@@ -639,6 +639,10 @@ describe("the key under polvo's isolation (crabagent's tools in its own process)
   it("the sentences say what to do", () => {
     expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode or Anthropic/);
     expect(NO_MODEL_PROXY).toMatch(/model proxy/);
+    // No token reaches the profile both when no key is saved and when the proxy is down: name both.
+    expect(NO_MODEL_PROXY).toMatch(/no API key is saved on the crabagent plugin page/);
+    expect(NO_MODEL_PROXY).toMatch(/the proxy is off or down/);
+    expect(NO_MODEL_PROXY).not.toMatch(/proxy is not running/);
   });
 });
 

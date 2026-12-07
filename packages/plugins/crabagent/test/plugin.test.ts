@@ -102,6 +102,16 @@ describe("the manifest", () => {
     const backend = manifest.settings!.fields.find((f) => f.key === "backend")!;
     expect(backend).not.toHaveProperty("default");
   });
+
+  it("says where the key is: the model proxy for the presets, the process only off it", () => {
+    const { manifest } = crabagentPlugin;
+    const help = (key: string) => manifest.settings!.fields.find((f) => f.key === key)!.help!;
+    expect(manifest.description).not.toMatch(/run user and holds the model key/);
+    expect(manifest.description).toMatch(/holds the model key only for an OpenAI-compatible server or a provider on a base URL of its own/);
+    expect(manifest.description).toMatch(/per-run token from polvo's model proxy/);
+    expect(help("provider")).toMatch(/OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy/);
+    expect(help("baseUrl")).toMatch(/takes it off polvo's model proxy, and the key then sits in crabagent's process/);
+  });
 });
 
 describe("the registered harness", () => {
