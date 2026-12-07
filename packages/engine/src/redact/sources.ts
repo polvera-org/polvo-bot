@@ -81,6 +81,7 @@ export const POLVO_SETTINGS: Readonly<Record<string, "plain" | "secret">> = {
   POLVO_PAGES_PORT: "plain",
   POLVO_PAGES_URL: "plain",
   POLVO_PERMISSION_TOOL: "plain",
+  POLVO_PI_BIN: "plain",
   POLVO_PLUGIN_STRICT: "plain",
   POLVO_PORT: "plain",
   POLVO_PUBLIC_URL: "plain",

@@ -6,8 +6,9 @@ polvo drives `pi --mode rpc` as one child process per run, gives it polvo's tool
 built-in MCP client, and answers pi's tool calls through a small gate extension.
 
 Foundations came in #294; the gate extension, the RPC driver, the `Harness` and the plugin
-manifest in #299. Registering the plugin in the app comes next (#300): it is not registered
-anywhere yet.
+manifest in #299. #300 registered it in apps/api: it is off until the owner switches it on, pi is
+installed from its page (recipe `pi`, the pinned npm package), and `POLVO_PI_BIN` names another
+entry.
 
 | File                        | What                                                                                       |
 | --------------------------- | ------------------------------------------------------------------------------------------ |
