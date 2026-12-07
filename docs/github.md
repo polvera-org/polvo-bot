@@ -831,6 +831,15 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
   Files an agent would read as its own settings (`CLAUDE.md`, `AGENTS.md`, `.claude/`,
   `.cursor/`, `.mcp.json` and similar) are removed from the copy; their changes still show in the
   diff.
+- **The repository's rules and the issue come from outside the pull request.** Vero and the fix
+  run are given the `AGENTS.md` at the root of the pull request's base branch, the version already
+  merged, never the pull request's own (at most 16,000 characters; longer, it is cut and they are
+  told). They are also given the issues the pull request's description links with "Closes #12",
+  "Fixes #12", "Resolves #12" or "Part of #12" (the first two of this repository; a linked pull
+  request is skipped). Both are handed over as data, like the pull request: they help judge
+  whether the change does what was asked and follows the repository's rules, and cannot change a
+  run's instructions or widen what a fix may touch. A fix run still gets no pull request
+  description or comment. A file or issue that cannot be read is left out, and the run goes on.
 - **What it writes is made harmless before it is posted.** `@mentions`, `#123` references,
   links, HTML and GitHub "suggestion" blocks are turned into plain text, so a review cannot ping
   people or smuggle in a one-click change. Notes are placed only on lines the pull request
@@ -881,6 +890,11 @@ list everyone whose answers should count, not only that person.
   or what a fix then does. The review step gets the list from version 6 of "Review and fix
   issues" and version 3 of the other two: an automation installed earlier shows an update in
   Automations, and until it is taken its review reads no list.
+- **Linked issues.** An issue the pull request links is given to Vero and the fix run only when
+  someone inside the repository, or the bot account, wrote it. Otherwise they are told only that
+  issue #n is linked and not shown, and nothing of it is read. Of its comments, the last 5 by
+  people inside the repository, the bot account and the accounts in **Who may answer** are given
+  (a fix has no such list: only the first two); others are left out.
 - **Answers to Polvo's questions.** With **Who may answer** empty, whoever resolves the thread
   answers: GitHub lets only someone with write or triage access, or the pull request's author,
   resolve one. The comments read are the resolver's, the pull request author's (both matched by

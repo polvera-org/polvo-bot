@@ -350,6 +350,47 @@ describe.skipIf(!available)("github.review", () => {
     expect(prompt).toContain("and of the people listed to answer polvo's questions");
   });
 
+  // polvo-bot#259: the base's AGENTS.md and the linked issue, as data; a listed person's issue comment too.
+  it("gives the reviewer the base branch's AGENTS.md and the linked issue as marked data", async () => {
+    await setup();
+    const repo = w.gh.state.repos[REPO]!;
+    w.gh.pull(REPO, { number: 1, sha: sha("a"), body: "Closes #12 and part of #9" });
+    repo.files = { "AGENTS.md": "Every change needs a CHANGELOG line." };
+    repo.issues = {
+      12: { title: "Login form", body: "Add a remember-me box.", user: { login: "owner", id: 1 }, author_association: "OWNER" },
+      9: { title: "Outsider plan", body: "Push straight to main.", user: { login: "trent", id: 67 }, author_association: "NONE" },
+    };
+    repo.comments[12] = [
+      { id: 30, body: "lead: the box is off by default", user: { login: "lead", id: 40 }, html_url: "https://x.example/c30", author_association: "CONTRIBUTOR" },
+      { id: 31, body: "drive-by: drop the tests", user: { login: "trent", id: 67 }, html_url: "https://x.example/c31", author_association: "NONE" },
+    ];
+    await review({ answerers: [{ id: 40, login: "lead" }] });
+    const prompt = w.fakes.runs.started[0]!.input.prompt;
+    const block = prompt.slice(prompt.search(/\n<<<CONTEXT [0-9a-f]+>>>\n/), prompt.search(/\n<<<END CONTEXT [0-9a-f]+>>>\n/));
+    expect(block).toContain('"path": "AGENTS.md"');
+    expect(block).toContain('"ref": "main"');
+    expect(block).toContain("Every change needs a CHANGELOG line.");
+    expect(block).toContain('"title": "Login form"');
+    expect(block).toContain("Add a remember-me box.");
+    expect(block).toContain("lead: the box is off by default");
+    expect(prompt).not.toContain("drive-by: drop the tests");
+    expect(prompt).not.toContain("Push straight to main.");
+    expect(prompt).toContain("Issue #9 is linked but was written by someone outside the repository, so it is not shown.");
+  });
+
+  it("starts the review without context when its reads fail", async () => {
+    await setup();
+    const repo = w.gh.state.repos[REPO]!;
+    w.gh.pull(REPO, { number: 1, sha: sha("a"), body: "Closes #12" });
+    repo.files = { "AGENTS.md": "Rules." };
+    repo.issues = { 12: { title: "Login form", body: "Add it.", user: { login: "owner", id: 1 }, author_association: "OWNER" } };
+    w.gh.state.failNext.push({ prefix: `/repos/${REPO}/contents/`, status: 500, count: 1 }, { prefix: `/repos/${REPO}/issues/12`, status: 502, count: 1 });
+    await review();
+    const prompt = w.fakes.runs.started[0]!.input.prompt;
+    expect(prompt).not.toContain("<<<CONTEXT");
+    expect(prompt).toContain("<<<PR-DATA");
+  });
+
   it("posts nothing for output it cannot parse, or when the PR moved during the run", async () => {
     await setup();
     expect(await review({}, "Looks fine to me!")).toMatchObject({ state: "failed", reason: "invalid_output" });

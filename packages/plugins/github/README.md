@@ -95,13 +95,27 @@ Folders, not a setting here
 - **Input from outside the repository** (#116): the review prompt carries only comments by the
   pull request's author, the token's own account, the review step's `answerers` (the trigger's
   "Who may answer", by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or
-  `COLLABORATOR` (`discussionOf` in `src/review.ts`, `isInsider` in `src/common.ts`); branch names
+  `COLLABORATOR` (`discussionOf` in `src/context.ts`, `isInsider` in `src/common.ts`); branch names
   are inside its data block. With "Who may answer" empty, an answer in a question thread reads
   only the resolver's, the pull request author's (both by id; the author comes in the threads'
   GraphQL query) and such comments (`answerOf` in `src/questions.ts`). The association is as the
   token sees it: a member whose organisation membership is private reads as `CONTRIBUTOR`. A fork's review counts against `forkReviewsPerDay` (default 3,
   `gh_daily.fork_reviews`), never `reviewsPerDay`. A review's read checkout holds no symbolic
   link (`core.symlinks=false`, `packages/workspaces/src/pinned-checkouts.ts`).
+- **Rules and linked issues** (#259, `src/context.ts`): `contextOf` reads the base branch's root
+  `AGENTS.md` (`fileText` at `pull.base.ref`, never the head; cut at `RULES_MAX_CHARS` 16,000
+  with `cut: true`) and the issues the PR body links (`linkedIssues`: `close[sd]`, `fix(e[sd])`,
+  `resolve[sd]`, `part of` before `#n` or `<this repo>#n`, at most 2, in order; GitHub's
+  `closingIssuesReferences` is empty for a non-default base). An issue's title (300) and body
+  (8,000) are read only when its author `isInsider` or is the bot; else its number goes to
+  `hiddenIssues` and nothing more is read. Its comments follow `discussionOf` with no author, last
+  5, 2,000 each. A linked PR (`pull_request` set) is skipped. Every read goes through
+  `unreadableAs` (`agent rules`, `issues`, `comments`, `pull request`). `reviewPrompt` and
+  `fixPrompt` render it as one `<<<CONTEXT nonce>>>` block of `inertJson`, plus one host line per
+  hidden issue; an empty context leaves both prompts as they were. `review.ts` `run` passes the
+  review's `answerers`; `fix-try.ts` `startAttempt` uses the gate's `pull` on the first try and
+  reads the PR again on later ones. The fake serves `GET /issues/:n` (`FakeRepo.issues`, a PR as
+  an issue) and, with a bare repository, `GET /contents/:path?ref=` from git at that ref.
 - **What it writes on GitHub** (`src/markdown.ts`, plus `ci-pause.ts`, `sync.ts`, `questions.ts`)
   never names the product (#234): reviewing says `[auto-review]`, fixing, base syncs and CI waits
   say `[auto-fix]`. Headings `### [auto-review]`, `### [auto-fix]`, `### [auto-fix] stopped`,

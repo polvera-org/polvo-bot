@@ -6,6 +6,7 @@ import { getGhPr, getGhRun, updateGhRun, type GhRun } from "@polvo/db/github";
 import { Budget, ManagedWorkspaces, Runs, type NodeResult } from "@polvo/kernel";
 import { githubFixCheckoutBranch, type GithubFixNodeOutput } from "@polvo/shared";
 
+import type { GhPull } from "./api.js";
 import {
   baselineFailures,
   cachedBaseline,
@@ -17,6 +18,7 @@ import {
 } from "./checks.js";
 import { PLUGIN_ID } from "./common.js";
 import { TOKEN_SLOT } from "./connection.js";
+import { contextOf, type PrContext } from "./context.js";
 import { resolves, sayFixStop, type FixScope } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
 import { modelForTry, priorRows } from "./fix-checks.js";
@@ -24,7 +26,8 @@ import { ciBlockFor } from "./fix-ci.js";
 import { answer, isTerminal, startError } from "./fix-result.js";
 import { fixPrompt } from "./prompt.js";
 import { settleAnswers, type AnsweredFinding } from "./questions.js";
-import { emitRun, pauseOf } from "./scope.js";
+import { unreadableAs } from "./reads.js";
+import { botIdOrNull, emitRun, pauseOf, withApi } from "./scope.js";
 
 type Result = NodeResult<GithubFixNodeOutput>;
 type Patch = Parameters<typeof updateGhRun>[2];
@@ -34,10 +37,27 @@ export type TryScope = FixScope & { answered: AnsweredFinding[] };
 /** What one edit run of a fix is assumed to cost when the budget is asked (micro-USD). */
 export const FIX_ESTIMATE_MICROUSD = 500_000;
 
+/**
+ * The base's `AGENTS.md` and the linked issues (#259). The PR's body and base are not stored
+ * (`gh_prs`): the first try has the pull the gate read; a later try reads it again. A read that
+ * fails gives no context, and the try starts.
+ */
+async function contextFor(f: TryScope, pull: GhPull | undefined): Promise<PrContext | undefined> {
+  const { s, review } = f;
+  const read =
+    pull ??
+    (await withApi(s, (api) => api.pull(review.fullName, review.prNumber)).catch(
+      unreadableAs(s, { source: "pull request", repo: review.fullName, pr: review.prNumber }, null),
+    ));
+  if (!read) return undefined;
+  return contextOf(s, { repo: review.fullName, baseRef: read.base.ref, body: read.body ?? "", bot: await botIdOrNull(s) });
+}
+
 /** The edit run of try `attempt` (1-based), on a fresh pinned checkout of the reviewed head. */
 export async function startAttempt(
   f: TryScope,
-  o: { workspaceId: string; attempt: number; failures: CheckFailure[]; guard?: string },
+  // `pull`: the first try's, read at the gate. Absent: read again for the context.
+  o: { workspaceId: string; attempt: number; failures: CheckFailure[]; guard?: string; pull?: GhPull },
 ) {
   const { s, ctx, review } = f;
   const cfg = ctx.config;
@@ -55,6 +75,7 @@ export async function startAttempt(
     checks: checkFailuresPrompt(o.failures),
     ci: await ciBlockFor(f),
     guard: o.guard,
+    context: await contextFor(f, o.pull),
     ...(f.answered.length
       ? { answers: f.answered.map((a) => ({ askedOn: a.askedOn, comments: a.comments })) }
       : {}),
