@@ -18,7 +18,7 @@ what a run's sandbox holds and does not wall off is in
 | `sandcrab-server.service` | `/etc/systemd/system/sandcrab-server.service` | Sandcrab's own unit, unchanged: `packaging/systemd/sandcrab-server.service` at the tag `v0.1.0`. The release archive does not carry it, so polvo ships this copy |
 | `polvo.conf` | `/etc/systemd/system/sandcrab-server.service.d/polvo.conf` | polvo's drop-in: the read-write mount roots in `ReadWritePaths=` |
 | `server.toml` | `/etc/sandcrab/server.toml` | polvo's config for the server: Docker, polvo's uid, polvo's pool ranges, the mount roots. Every key is one of Sandcrab 0.1.0's |
-| `templates/polvo/sandcrab.toml` | `/etc/sandcrab/templates/polvo/sandcrab.toml` | The `polvo` template: an external image, 2 vCPU, 2048 MB |
+| `templates/polvo/sandcrab.toml` | `/etc/sandcrab/templates/polvo/sandcrab.toml` | The `polvo` template: an external image, 2 vCPU, 2048 MB (`POLVO_SANDBOX_MEMORY_MB` in `.env` changes it) |
 
 What goes where on the server:
 

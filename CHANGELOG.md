@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Server install
+
+- **The memory of each Sandcrab sandbox is a setting.** `POLVO_SANDBOX_MEMORY_MB` in the install
+  folder's `.env` (default 2048) is written into the installed `polvo` template by
+  `polvo sandbox on`, `polvo sandbox repin` and `polvo upgrade`, so an upgrade keeps it; the
+  template's `version` is raised once when the value changes, never on a rerun. The installer's
+  low-memory line and the run limit use the same value.
+- **At most 2 agent runs at once under the sandbox.** The installer and polvo size `POLVO_MAX_RUNS`
+  as the server's memory less Polvo's own limit, divided by the sandbox memory, from 1 to 2 (was
+  up to 4). `polvo upgrade` and `polvo sandbox repin` size again a run limit polvo set; one set by
+  hand in `polvo.env` is kept.
+
 ### Agents
 
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).

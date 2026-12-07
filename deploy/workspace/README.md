@@ -869,6 +869,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_NET_GATEWAY` | `172.30.44.1` | Its gateway: every request through a published port comes from it. |
 | `POLVO_TRUSTED_PROXY` | `POLVO_NET_GATEWAY` | The API's trusted proxies. The API refuses loopback in the container, `192.168.65.1` and anything wider than /24. |
 | `POLVO_MEMORY` | `6g` | The container's memory cap (`/tmp`, 2 GB of tmpfs, counts against it). |
+| `POLVO_SANDBOX_MEMORY_MB` | `2048` | Memory of each sandbox under `sandcrab` isolation, in MB (512 or more). `polvo sandbox on`, `polvo sandbox repin` and `polvo upgrade` write it into the installed template (its `version` is raised once, when the value changes) and size a run limit polvo set with it; a `POLVO_MAX_RUNS` set by hand is kept. |
 | `POLVO_CPUS` | `0` (no cap) | A CPU cap, like `2`. |
 | `POLVO_CONFIG_DIR` | `.` | Folder of `polvo.env`, `postgres.env` and `test-postgres.env`. |
 | `POLVO_DATA_VOLUME` | `polvo_data` | Volume mounted at `/var/lib/polvo`. Not used with `compose.sandcrab.yaml`. |
@@ -1101,7 +1102,7 @@ installing it (the questions, the proxy or Tailscale, the claim, the sandbox, tr
   `install.sh` has the release's pins (a clone's has none). The default is yes, or no under
   3.5 GiB of memory (a server sold as 4 GB reports about 3.8 GiB, so it gets yes). Chosen, it is
   turned on after the wall check with `polvo sandbox on --yes`, and `POLVO_MAX_RUNS` is sized so
-  `POLVO_MEMORY` plus 2 GB a run fits in memory (1 to 4); `.env` records the value written as
+  `POLVO_MEMORY` plus `POLVO_SANDBOX_MEMORY_MB` (2 GB by default) a run fits in memory (1 to 2); `.env` records the value written as
   `POLVO_MAX_RUNS_AUTO`, so `polvo sandbox on|off` may size it again (never a value set by hand;
   `on` warns in one line when the value it keeps is above the formula's).
   When it fails and polvo falls back (`polvo sandbox on` exit 10 or 11), polvo runs on `users`; the
