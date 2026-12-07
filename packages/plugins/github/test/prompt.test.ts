@@ -12,11 +12,16 @@ import {
   FIRST_REVIEW_SCOPE,
   fixPrompt,
   NEEDS_HUMAN_RUBRIC,
+  PERMISSIONS_RULE,
   RE_REVIEW_SCOPE,
   reviewPrompt,
   syncPrompt,
   type PrText,
 } from "../src/prompt.js";
+
+// #258: the rule both rubrics carry, as the issue wrote it.
+const PERMISSIONS_RULE_TEXT =
+  "A finding about who is allowed to do something has category `permissions`: a permission, owner, role, membership or login check added, removed or loosened, or a route, tool or action opened to more or fewer callers. It is never `minor` or `major`: it is `needs_human`. Ask whether the change is intended. A check that exists but can be bypassed is a bug: category `security`.";
 
 const pr: PrText = {
   repo: "acme/app",
@@ -34,7 +39,7 @@ const pr: PrText = {
 describe("reviewPrompt, standard rubric", () => {
   // Pinned byte for byte; s5-roster added the two lines that tell Wren this review's own labels win,
   // and #116 what the checkout does with symbolic links, whose comments the data holds, and the
-  // branch names inside the data (a fork's author names its head branch).
+  // branch names inside the data (a fork's author names its head branch); #258 the permissions rule and category.
   it("is pinned byte for byte", () => {
     expect(reviewPrompt(pr, "n0nce")).toMatchInlineSnapshot(`
       "Review pull request #7 of acme/app, pinned at commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.
@@ -64,13 +69,14 @@ describe("reviewPrompt, standard rubric", () => {
       Label each finding:
       - minor: style, lint, a typo, or a small obvious bug with a clear local fix;
       - needs_human: design, security, a behaviour change, or anything you are not sure of.
+      A finding about who is allowed to do something has category \`permissions\`: a permission, owner, role, membership or login check added, removed or loosened, or a route, tool or action opened to more or fewer callers. It is never \`minor\` or \`major\`: it is \`needs_human\`. Ask whether the change is intended. A check that exists but can be bypassed is a bug: category \`security\`.
       Point at the head version's line numbers. Write plain text: no markdown, no code fences, no @mentions, no links you were not given.
 
       End your final message with exactly one block in this format and nothing after it:
       \`\`\`polvo-findings
       { "version": 1, "summary": "<one short paragraph, plain text>", "findings": [
         { "severity": "minor" | "needs_human",
-          "category": "style" | "lint" | "typo" | "bug" | "design" | "security" | "behaviour" | "tests" | "other",
+          "category": "style" | "lint" | "typo" | "bug" | "design" | "security" | "permissions" | "behaviour" | "tests" | "other",
           "path": "src/a.ts" | null, "line": 12 | null,
           "title": "<one line, at most 120 characters>", "body": "<plain text, at most 2000>",
           "fix": "<for minor: what to change, in words, at most 1000>" | null } ] }
@@ -140,6 +146,16 @@ describe("reviewPrompt, autonomous rubric", () => {
     ]);
   });
 
+  // #258: permissions is its own category, always a question; condition 2 does not apply to it.
+  it("carries the permissions rule word for word, and the needs-human rubric unchanged", () => {
+    expect(PERMISSIONS_RULE).toBe(PERMISSIONS_RULE_TEXT);
+    expect(prompt).toContain(`\n${PERMISSIONS_RULE_TEXT}\n`);
+    expect(prompt).toContain("For a `permissions` finding, condition 2 does not apply");
+    expect(prompt.indexOf(PERMISSIONS_RULE_TEXT)).toBeGreaterThan(prompt.indexOf(NEEDS_HUMAN_RUBRIC));
+    expect(NEEDS_HUMAN_RUBRIC).not.toContain("permissions");
+    expect(FINDINGS_FORMAT_V2).toContain('"security" | "permissions" | "behaviour"');
+  });
+
   it("has no ledger block when nothing was settled", () => {
     expect(reviewPrompt({ ...pr, rubric: "autonomous" }, "n0nce")).not.toContain("LEDGER");
   });
@@ -167,6 +183,8 @@ describe("reviewPrompt, autonomous rubric", () => {
     expect(start).toBeGreaterThan(re.indexOf("<<<END PR-DATA n0nce>>>"));
     expect(JSON.parse(re.slice(start + "\n<<<OPEN n0nce>>>\n".length, end))).toEqual(open);
     expect(reviewPrompt({ ...pr, rubric: "autonomous", reReview: true }, "n0nce")).not.toContain("<<<OPEN");
+    expect(RE_REVIEW_SCOPE).toContain("a change to who is allowed to do something");
+    expect(RE_REVIEW_SCOPE).toContain("category `permissions` and severity `needs_human`");
   });
 });
 

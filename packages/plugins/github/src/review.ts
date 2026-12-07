@@ -47,7 +47,7 @@ import { isGithubError, type GhComment, type GhPull } from "./api.js";
 import { isFork, isInsider, PLUGIN_ID, shortError } from "./common.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
-import { countFindings, droppedText, findingKeys, heldBackText, parseFindings, scopeReReview } from "./findings.js";
+import { countFindings, droppedText, findingKeys, heldBackText, heldPermissionsText, parseFindings, scopeReReview } from "./findings.js";
 import { buildReview, buildReviewsUsed, diffIndex, POLVO_MARKER_RE, REVIEWS_MARKER_RE } from "./markdown.js";
 import { LEDGER_LINES, reviewPrompt, type LedgerLine, type OpenLine } from "./prompt.js";
 import { askQuestions } from "./questions.js";
@@ -574,6 +574,11 @@ export async function finishReview(
   if (!parsed.ok) return done({ state: "failed", reason: "invalid_output", message: parsed.error });
   for (const d of parsed.dropped)
     s.ctx.log.warn({ ledgerId: row.id, path: d.path, issue: d.issue }, "github: dropped a malformed finding");
+  // Who is allowed to do something is the owner's call (#258): the parser held each such finding as a question.
+  for (const h of parsed.held) {
+    const f = parsed.findings.findings[h.index]!;
+    s.ctx.log.warn({ ledgerId: row.id, path: f.path, title: f.title, was: h.severity }, "github: sent a permission finding to the owner");
+  }
   // A re-review is scoped (design §2.5): a new finding that maps to no earlier one is posted only
   // when it blocks the merge. The prompt asks for that; this holds it whatever the reviewer wrote.
   const history = rubric === "autonomous" ? await historyOf(s, row) : null;
@@ -583,7 +588,15 @@ export async function finishReview(
   const counts = countFindings(scoped.findings);
   const kept = { findings: scoped.findings, minor: counts.minor, needsHuman: counts.needsHuman };
   if (await pauseOf(s, row.fullName)) return done({ ...kept, state: "skipped", reason: "paused", message: "Paused before the review was posted." });
-  return post(c, row, { ...kept, major: counts.major, dropped: parsed.dropped.length, heldBack: scoped.heldBack.length, rubric, done });
+  return post(c, row, {
+    ...kept,
+    major: counts.major,
+    dropped: parsed.dropped.length,
+    heldBack: scoped.heldBack.length,
+    held: parsed.held.length,
+    rubric,
+    done,
+  });
 }
 
 function requestOf(row: GhRun): ReviewRequest {
@@ -616,6 +629,8 @@ async function post(
     dropped: number;
     /** New non-blocking findings a re-review held back (`scopeReReview`); named in the ledger message. */
     heldBack?: number;
+    /** `permissions` findings the host sent to the owner (`holdPermissions`); named in the ledger message. */
+    held?: number;
     rubric: GithubReviewRubric;
     done: (patch: Parameters<typeof updateGhRun>[2]) => Promise<ReviewStep>;
   },
@@ -645,7 +660,9 @@ async function post(
       ...kept,
       state: escalated ? "escalated" : "posted",
       reason: escalated ? "needs_human" : null,
-      message: [message, o.dropped ? droppedText(o.dropped) : "", o.heldBack ? heldBackText(o.heldBack) : ""].filter(Boolean).join(" "),
+      message: [message, o.dropped ? droppedText(o.dropped) : "", o.heldBack ? heldBackText(o.heldBack) : "", o.held ? heldPermissionsText(o.held) : ""]
+        .filter(Boolean)
+        .join(" "),
       reviewUrl: posted.html_url,
     });
     // "Review and fix issues" with nothing left on this head: the one ready comment (design §2.6).
