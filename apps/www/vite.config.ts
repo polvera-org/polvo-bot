@@ -79,7 +79,12 @@ function leanImports(): Plugin {
     name: "polvo-www:lean",
     enforce: "pre",
     resolveId: (id) => (LEAN.test(id) ? LEAN_ID : null),
-    load: (id) => (id === LEAN_ID ? `throw new Error("not available on polvo.work");` : null),
+    // syntheticNamedExports: a named import (`import { map } from "leaflet"`) binds to the
+    // default object instead of failing the build; the module throws before anything reads it.
+    load: (id) =>
+      id === LEAN_ID
+        ? { code: `throw new Error("not available on polvo.work");\nexport default {};`, syntheticNamedExports: true }
+        : null,
   };
 }
 

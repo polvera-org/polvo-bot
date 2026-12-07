@@ -90,7 +90,8 @@ describe("legal pages in the build", () => {
       expect(resolve(id), id).toBe(stub);
     }
     for (const id of ["react-markdown", "remark-gfm", "react", "mermaid-lite", "./katex"]) expect(resolve(id), id).toBeNull();
-    expect(String((lean.load as (id: string) => string | null)(stub!))).toMatch(/throw/);
+    const loaded = (lean.load as (id: string) => { code: string; syntheticNamedExports: boolean } | null)(stub!);
+    expect(loaded).toMatchObject({ code: expect.stringMatching(/^throw /), syntheticNamedExports: true });
   });
 
   it("sends every link to /terms or /privacy to a built page", () => {
