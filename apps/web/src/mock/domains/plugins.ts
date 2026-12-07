@@ -383,7 +383,39 @@ function programHealth(
 
 const CRABAGENT_MOCK_VERSION = "0.4.2";
 
+/** crabagent's own default base URL of each provider polvo's model proxy routes (profile.ts `CRABAGENT_UPSTREAMS`). */
+const CRABAGENT_ROUTED_BASE_URLS: Record<string, string> = {
+  anthropic: "https://api.anthropic.com",
+  openrouter: "https://openrouter.ai/api/v1",
+  opencode: "https://opencode.ai/inference/openai/v1",
+  openai: "https://api.openai.com/v1",
+};
+
+/** As the plugin's `profileOptions` then `crabagentRouteOf`: a preset at crabagent's default base URL (or none). */
+function crabagentRouted(cfg: Record<string, unknown>): boolean {
+  // A provider the plugin does not know is its default, OpenRouter; openai-compatible is never routed.
+  if (cfg.provider === "openai-compatible") return false;
+  const provider =
+    typeof cfg.provider === "string" && Object.hasOwn(CRABAGENT_ROUTED_BASE_URLS, cfg.provider)
+      ? cfg.provider
+      : "openrouter";
+  const preset = CRABAGENT_ROUTED_BASE_URLS[provider];
+  if (!preset) return false;
+  if (provider === "anthropic") return true;
+  const raw = typeof cfg.baseUrl === "string" ? cfg.baseUrl.trim() : "";
+  let baseUrl = "";
+  try {
+    const u = raw ? new URL(raw) : null;
+    if (u && (u.protocol === "https:" || u.protocol === "http:") && u.hostname) baseUrl = raw;
+  } catch {
+    // Not an address: the plugin drops it, as if unset.
+  }
+  const trim = (u: string) => u.replace(/\/+$/, "");
+  return !baseUrl || trim(baseUrl) === trim(preset);
+}
+
 /** As the real plugin's health: a backend it does not know, no run. Unset, polvo's isolation.
+ * With polvo's isolation, a provider the model proxy cannot reach (`UNROUTABLE_PROVIDER`).
  * Then its probe: no API key, no sign-in (`NOT_SIGNED_IN`); with one, "<version>, signed in."
  * Either way the backend's note follows. The message and fix are split as the API's `splitFix` does,
  * and the checks are the API's own two for a harness (plugins.routes.ts `checksOf`). */
@@ -398,6 +430,16 @@ function crabagentHealth(
       status: "unavailable",
       message:
         "crabagent's Sandcrab backend is not one it knows. Choose one under Advanced on the crabagent plugin page.",
+      checks: [
+        check("installed", "Installed on this machine", "unknown"),
+        check("signed-in", "Signed in", "problem"),
+      ],
+    };
+  if (backend === "polvo" && !crabagentRouted(cfg))
+    return {
+      status: "unavailable",
+      message:
+        "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode or Anthropic, with no base URL, on the crabagent plugin page.",
       checks: [
         check("installed", "Installed on this machine", "unknown"),
         check("signed-in", "Signed in", "problem"),

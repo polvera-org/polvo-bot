@@ -1,13 +1,14 @@
 // S-01 (design §6.3): the model proxy, against a fake upstream. Fake credentials only: an OAuth
 // token shaped like `claude setup-token`'s and an API key shaped like Anthropic's. With
 // POLVO_TEST_CLAUDE_TOKEN set, one real call checks the OAuth path end to end.
+import type { LookupAddress, LookupOptions } from "node:dns";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 
-import { createModelProxy, type ModelProxy } from "../../src/egress/model-proxy.js";
+import { createModelProxy, pinnedLookup, type ModelProxy } from "../../src/egress/model-proxy.js";
 
 const FAKE_OAUTH = "sk-ant-oat01-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE";
 const FAKE_KEY = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE";
@@ -253,6 +254,73 @@ describe("model proxy, upstreams (https and public addresses only)", () => {
       await pinned.close();
       await new Promise<void>((r) => tcp.close(() => r()));
     }
+  });
+
+  it("several checked addresses: all of them are pinned, and the client falls back past one that refuses", async () => {
+    // 127.0.0.2 has no listener (refused), 127.0.0.1 does: the client reaches the second, as it
+    // would a provider's next A or AAAA record. Both were checked; nothing else is resolved.
+    let connections = 0;
+    const tcp = createTcpServer((sock) => {
+      connections++;
+      sock.destroy();
+    });
+    await new Promise<void>((r) => tcp.listen(0, "127.0.0.1", () => r()));
+    const port = (tcp.address() as AddressInfo).port;
+    const pinned = createModelProxy({
+      port: 0,
+      log: createMemoryLogger(),
+      resolve: (host) => {
+        lookups.push(host);
+        return Promise.resolve([
+          { address: "127.0.0.2", family: 4 },
+          { address: "127.0.0.1", family: 4 },
+        ]);
+      },
+      addressAllowed: (ip) => ip === "127.0.0.1" || ip === "127.0.0.2",
+    });
+    await pinned.start();
+    try {
+      lookups.length = 0;
+      const token = pinned.grant({ baseUrl: `https://api.provider.example:${port}`, headers: {}, routes: ROUTES }, "r-pin-all");
+      const res = await call({ via: pinned, headers: { "x-api-key": token } });
+      expect(res.status).toBe(502);
+      expect(lookups).toEqual(["api.provider.example"]);
+      expect(connections).toBe(1);
+    } finally {
+      await pinned.close();
+      await new Promise<void>((r) => tcp.close(() => r()));
+    }
+  });
+});
+
+describe("pinnedLookup", () => {
+  const pinned = [
+    { address: "2001:db8::1", family: 6 },
+    { address: "93.184.216.34", family: 4 },
+    { address: "93.184.216.35", family: 4 },
+  ];
+  const ask = (opts: LookupOptions) =>
+    new Promise<{ address: string | LookupAddress[]; family?: number }>((done, fail) =>
+      pinnedLookup(pinned)("api.provider.example", opts, (err, address, family) =>
+        err ? fail(err) : done({ address, family }),
+      ),
+    );
+
+  it("answers `all` with every checked address, in order", async () => {
+    expect((await ask({ all: true })).address).toEqual(pinned);
+  });
+
+  it("answers a single address of the requested family, else the first", async () => {
+    expect(await ask({})).toEqual({ address: "2001:db8::1", family: 6 });
+    expect(await ask({ family: 4 })).toEqual({ address: "93.184.216.34", family: 4 });
+    expect(await ask({ family: "IPv4" })).toEqual({ address: "93.184.216.34", family: 4 });
+    expect(await ask({ family: 6 })).toEqual({ address: "2001:db8::1", family: 6 });
+    const v4only = await new Promise<{ address: string | LookupAddress[]; family?: number }>((done) =>
+      pinnedLookup([{ address: "93.184.216.34", family: 4 }])("h", { family: 6 }, (_e, address, family) =>
+        done({ address, family }),
+      ),
+    );
+    expect(v4only).toEqual({ address: "93.184.216.34", family: 4 });
   });
 });
 

@@ -35,11 +35,24 @@ async function gone(pid: number, ms: number): Promise<boolean> {
 /**
  * As the run user: a program that leaves its session (`setsid`), then the agent that started it
  * killed with SIGKILL, as crabagent would be. Returns the program's pid.
+ *
+ * The agent is killed only once the program has its own session (field 6 of /proc/<pid>/stat is
+ * its own pid): until `setsid` has run, the forked child is still in the agent's process group,
+ * and the launcher's kill of that group when the agent ends (local/exec.ts) would take it too. A
+ * real agent's leftover was started long before. At most 5 s; past it the shell exits 4 and the
+ * checks below fail.
  */
 async function leaveBehind(): Promise<number> {
   const r = await shAs(
     LEFTOVER,
-    'setsid sh -c "exec sleep 300" </dev/null >/dev/null 2>&1 & echo "$!"; kill -9 "$$"',
+    [
+      'setsid sh -c "exec sleep 300" </dev/null >/dev/null 2>&1 &',
+      'p=$!; i=0',
+      'while read -r _ _ _ _ _ sid _ < "/proc/$p/stat" && [ "$sid" != "$p" ]; do',
+      '  i=$((i + 1)); [ "$i" -lt 500 ] || exit 4; sleep 0.01',
+      'done',
+      'echo "$p"; kill -9 "$$"',
+    ].join("\n"),
   );
   expect(r.ok).toBe(false);
   const pid = Number(r.stdout.trim());

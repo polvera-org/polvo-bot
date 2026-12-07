@@ -19,7 +19,7 @@ import {
   hostSettings,
   profileOptions,
 } from "../src/plugin.js";
-import { NO_BACKEND, NO_RUN_USER } from "../src/profile.js";
+import { NO_BACKEND, NO_RUN_USER, UNROUTABLE_PROVIDER } from "../src/profile.js";
 import { API_KEY } from "./support.js";
 
 const hosted = (config: Record<string, unknown> = {}, secrets: Record<string, string> = {}, env: Record<string, string> = {}) =>
@@ -211,6 +211,38 @@ describe("health", () => {
     const host = await hosted({ binaryPath: FAKE_ACP_PATH }, { [CRABAGENT_API_KEY_SLOT]: API_KEY }, { POLVO_ISOLATION: "none" });
     try {
       expect(await host.kernel.health(host.space.id, CRABAGENT_PLUGIN_ID)).toEqual({ status: "unavailable", message: NO_RUN_USER });
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("with polvo's isolation, a provider the model proxy cannot reach is unavailable before the probe", async () => {
+    const open = await hosted(
+      { binaryPath: FAKE_ACP_PATH, provider: "openai-compatible", baseUrl: "https://llm.example/v1" },
+      { [CRABAGENT_API_KEY_SLOT]: API_KEY },
+    );
+    const preset = await hosted(
+      { binaryPath: FAKE_ACP_PATH, provider: "openrouter", baseUrl: "https://other.example/api/v1" },
+      { [CRABAGENT_API_KEY_SLOT]: API_KEY },
+    );
+    try {
+      expect(await open.kernel.health(open.space.id, CRABAGENT_PLUGIN_ID)).toEqual({ status: "unavailable", message: UNROUTABLE_PROVIDER });
+      expect(await preset.kernel.health(preset.space.id, CRABAGENT_PLUGIN_ID)).toEqual({ status: "unavailable", message: UNROUTABLE_PROVIDER });
+    } finally {
+      await preset.dispose();
+      await open.dispose();
+    }
+  });
+
+  it("in crabagent's own sandbox, an unroutable provider still goes to the probe", async () => {
+    const host = await hosted(
+      { binaryPath: FAKE_ACP_PATH, backend: "docker", provider: "openai-compatible", baseUrl: "https://llm.example/v1" },
+      { [CRABAGENT_API_KEY_SLOT]: API_KEY },
+    );
+    try {
+      const health = await host.kernel.health(host.space.id, CRABAGENT_PLUGIN_ID);
+      expect(health.message).not.toContain(UNROUTABLE_PROVIDER);
+      expect(health.message.endsWith(` ${DOCKER_BACKEND_NOTE}`)).toBe(true);
     } finally {
       await host.dispose();
     }

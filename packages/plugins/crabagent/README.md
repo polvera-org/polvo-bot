@@ -292,6 +292,9 @@ that runs a tool):
 
 That is the `polvo` backend (`crabagentRunRefusal`, which first refuses a run with no run user).
 Its `auth.env` never gives the key either, so even the health check's process holds `PROBE_KEY`.
+Health says the same before its probe: with the `polvo` backend, no run user is `NO_RUN_USER` and
+an unroutable provider is `UNROUTABLE_PROVIDER`, both unavailable, so the plugin page never shows
+ready a setting every run would refuse.
 
 ### The boundary
 
