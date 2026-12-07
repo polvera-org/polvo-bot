@@ -71,16 +71,24 @@ describe("reviewPrompt, standard rubric", () => {
       - minor: style, lint, a typo, or a small obvious bug with a clear local fix;
       - needs_human: design, security, a behaviour change, or anything you are not sure of.
       A finding about who is allowed to do something has category \`permissions\`: a permission, owner, role, membership or login check added, removed or loosened, or a route, tool or action opened to more or fewer callers. It is never \`minor\` or \`major\`: it is \`needs_human\`. Ask whether the change is intended. A check that exists but can be bypassed is a bug: category \`security\`.
-      Point at the head version's line numbers. Write plain text: no markdown, no code fences, no @mentions, no links you were not given.
+      Point at the head version's line numbers.
+      Write each finding for a visual, tech-savvy reader who is not always an engineer:
+      - Open the body with one plain sentence on the impact: what goes wrong, for whom, when. Then the detail.
+      - Use markdown: short paragraphs, bullet lists, **bold** for the key point. No headings: the title is the heading.
+      - Put code, file paths, identifiers, commands and values in \`backticks\`. A snippet over one line goes in a fenced block with its language (\`\`\`ts).
+      - Where an order of events, a flow or a race is easier seen than read, add a small \`\`\`mermaid diagram (a sequenceDiagram or a flowchart, a few nodes).
+      - The summary and the fix follow the same rules: the summary says in a sentence or two what the change risks; the fix says what to change, with a snippet when it helps.
+      - Never use links, images, HTML, @mentions, issue references (#12) or \`\`\`suggestion blocks: they are turned into plain text. Write a URL as \`code\`.
+      - In the JSON block below, a newline inside a string is written \`\\n\`.
 
       End your final message with exactly one block in this format and nothing after it:
       \`\`\`polvo-findings
-      { "version": 1, "summary": "<one short paragraph, plain text>", "findings": [
+      { "version": 1, "summary": "<one short paragraph, markdown>", "findings": [
         { "severity": "minor" | "needs_human",
           "category": "style" | "lint" | "typo" | "bug" | "design" | "security" | "permissions" | "behaviour" | "tests" | "other",
           "path": "src/a.ts" | null, "line": 12 | null,
-          "title": "<one line, at most 120 characters>", "body": "<plain text, at most 2000>",
-          "fix": "<for minor: what to change, in words, at most 1000>" | null } ] }
+          "title": "<one line, at most 120 characters>", "body": "<markdown, at most 2000>",
+          "fix": "<for minor: what to change, markdown, at most 1000>" | null } ] }
       \`\`\`
       With nothing to report, answer an empty list: \`"findings": []\`."
     `);
