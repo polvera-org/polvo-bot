@@ -24,8 +24,9 @@ for background; do not treat them as current instructions, and do not edit them.
 ## Rules
 
 - Work on a feature branch, never on `main` or `dev`. Make small commits, one logical change each,
-  in Conventional Commit style (`feat(web): ...`, `fix(api): ...`, `docs: ...`). Do not push unless
-  the person you work for asks you to.
+  in Conventional Commit style (`feat(web): ...`, `fix(api): ...`, `docs: ...`). Push your own
+  branch (never `dev`, `main` or a tag; the push guard refuses those anyway) and open the pull
+  request into `dev` once the local checks pass. Never merge: the owner merges.
 - Cut branches from `origin/dev`, and open every pull request into `dev` (`gh pr create --base
   dev`), never `main`: the default branch is `main`, so a bare `gh pr create` targets it. The owner
   merges `dev` into `main` once they have tested and validated it.
