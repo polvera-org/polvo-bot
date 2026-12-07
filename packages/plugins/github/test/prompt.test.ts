@@ -135,6 +135,13 @@ describe("reviewPrompt, autonomous rubric", () => {
     expect(prompt).toContain("removed, skipped or loosened is a major finding");
   });
 
+  // #258: a removed or loosened permission check is a question, not a major the fixer settles.
+  it("excepts permission checks from the removed-check-is-major rule", () => {
+    expect(prompt).toContain(
+      "A test, assertion or check that this change removed, skipped or loosened is a major finding, except a permission, owner, role, membership or login check: that is a `permissions` finding.",
+    );
+  });
+
   it("puts the ledger between nonce markers as data, after the PR's words", () => {
     const start = prompt.indexOf("\n<<<LEDGER n0nce>>>\n");
     const end = prompt.indexOf("\n<<<END LEDGER n0nce>>>\n");

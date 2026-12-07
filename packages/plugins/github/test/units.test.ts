@@ -247,6 +247,22 @@ describe("parseFindings", () => {
         });
       });
 
+      it.each(["major", "minor"])("offers no reviewer's fix for a version 2 permissions/%s that has none", (severity) => {
+        const parsed = parseFindings(v2([permission({ severity, fix: null, decision: severity === "major" ? "Chose X over Y because Z." : null })]), "autonomous");
+        expect(parsed).toMatchObject({ ok: true, dropped: [], held: [{ index: 0, severity }] });
+        if (!parsed.ok) return;
+        const held = parsed.findings.findings[0]!;
+        expect(held).toMatchObject({
+          severity: "needs_human",
+          fix: null,
+          decision: null,
+          question: "Is this change to who is allowed to do this intended?",
+          options: ["Yes, keep it as the pull request has it", "No, put it back as the base branch has it"],
+          recommended: "Yes, keep it as the pull request has it",
+        });
+        expect(JSON.stringify(held.options)).not.toContain("reviewer's fix");
+      });
+
       it("leaves a permissions/needs_human with the reviewer's own question as written", () => {
         const own = { ...permission({ severity: "needs_human", decision: null }), question: "Should members see billing?", options: ["yes", "no"], recommended: "no" };
         const parsed = parseFindings(v2([own]), "autonomous");

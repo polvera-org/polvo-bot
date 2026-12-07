@@ -95,16 +95,27 @@ export const PERMISSIONS_QUESTION = {
   recommended: "Yes, keep it as the pull request has it",
 } as const;
 
+/** The same question for a finding the reviewer gave no fix: its second option offers none. */
+export const PERMISSIONS_QUESTION_NO_FIX = {
+  question: PERMISSIONS_QUESTION.question,
+  options: ["Yes, keep it as the pull request has it", "No, put it back as the base branch has it"],
+  recommended: PERMISSIONS_QUESTION.recommended,
+} as const;
+
 /**
  * Who is allowed to do something is the owner's call (#258), whatever the reviewer labelled it: a
  * parsed `permissions` finding labelled `minor` (version 1) or `minor` or `major` (version 2)
- * becomes `needs_human`. In version 2 it gets the host's question; its `decision` is dropped and
- * its `fix` kept for the fixer, should the owner pick it. Null: the finding stands as written.
+ * becomes `needs_human`. In version 2 it gets the host's question (`PERMISSIONS_QUESTION`, or
+ * `PERMISSIONS_QUESTION_NO_FIX` when the reviewer gave no fix); its `decision` is dropped and its
+ * `fix` kept for the fixer, should the owner pick it. The fixer still never removes or loosens a
+ * check (`FIX_PERMISSION_RULE`, `fix-guard.ts`): such a fix is left and reported. Null: the
+ * finding stands as written.
  */
 export function holdPermissions(f: GithubFinding, version: 1 | 2): GithubFinding | null {
   if (f.category !== "permissions" || f.severity === "needs_human") return null;
   if (version === 1) return { ...f, severity: "needs_human" };
-  return { ...f, severity: "needs_human", ...PERMISSIONS_QUESTION, options: [...PERMISSIONS_QUESTION.options], decision: null };
+  const asked = f.fix === null ? PERMISSIONS_QUESTION_NO_FIX : PERMISSIONS_QUESTION;
+  return { ...f, severity: "needs_human", ...asked, options: [...asked.options], decision: null };
 }
 
 /** "N permission findings were sent to you instead of being fixed." for the ledger message. */

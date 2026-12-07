@@ -87,7 +87,8 @@ Folders, not a setting here
   `NEEDS_HUMAN_RUBRIC` does not apply to it). The host holds it: `holdPermissions`
   (`src/findings.ts`, pure, called by `parseFindings` after a finding parses) turns a `permissions`
   finding labelled `minor` (version 1) or `minor`/`major` (version 2) into `needs_human`, in
-  version 2 with `PERMISSIONS_QUESTION`, `decision` null and `fix` kept; `parseFindings` returns
+  version 2 with `PERMISSIONS_QUESTION` (or `PERMISSIONS_QUESTION_NO_FIX` when `fix` is null, so
+  no option offers a fix that does not exist), `decision` null and `fix` kept; `parseFindings` returns
   them as `held`, each is logged (`warn`) and the ledger message ends in `heldPermissionsText`.
   `blocksMerge` counts the category, so a re-review posts a new one. `findingsInScope` is
   unchanged: `minor` and `all` never take one, `answered` and `approved` do.
