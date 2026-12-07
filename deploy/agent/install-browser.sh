@@ -305,8 +305,10 @@ q_prefix=$(printf '%q' "$prefix")
 cat >"$tmp/wrapper" <<EOF
 #!/bin/bash
 # agent-browser for this user, written by polvo's deploy/agent/install-browser.sh. The defaults of
-# /opt/polvo/agent/bin/agent-browser (a value the caller set wins), and the libraries and fonts of
-# the install's sysroot when it has one, for this command only.
+# /opt/polvo/agent/bin/agent-browser (a value the caller set wins) except --no-sandbox, and the
+# libraries and fonts of the install's sysroot when it has one, for this command only. No
+# --no-sandbox: this host is not under the workspace's seccomp profile, so Chromium's own sandbox
+# can start; inside a container agent-browser adds --no-sandbox by itself.
 set -uo pipefail
 
 PREFIX=$q_prefix

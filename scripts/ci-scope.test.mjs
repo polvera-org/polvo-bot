@@ -146,6 +146,17 @@ describe("decide: changed packages only", () => {
     ])
       assert.equal(run([f]).isolation, true, f);
     assert.equal(run(["apps/api/src/compose/spaces.ts"]).isolation, false);
+    // What the image's `base` stage takes from deploy/agent: only the isolation job builds `base`,
+    // and its suites run the browser as a pool uid. The user-space installer is not in the image.
+    for (const f of [
+      "deploy/agent/browser.pin",
+      "deploy/agent/bin/agent-browser",
+      "deploy/agent/bin/gh",
+      "deploy/agent/libexec/git-credential-polvo",
+      "deploy/agent/hooks/pre-push",
+    ])
+      assert.equal(run([f]).isolation, true, f);
+    assert.equal(run(["deploy/agent/install-browser.sh"]).isolation, false);
     assert.equal(run(["packages/kernel/src/testing/conformance/harness.ts"]).isolation, false);
     // What starts processes as other users (01-launcher spec, finding F2).
     for (const f of [

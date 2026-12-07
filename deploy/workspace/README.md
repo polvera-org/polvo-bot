@@ -70,8 +70,14 @@ The agent's computer has its own folder, `/opt/polvo/agent`, root-owned, read an
 every run user: the GitHub CLI pinned by version and sha256 per architecture (`GH_VERSION`,
 `GH_SHA256_AMD64`, `GH_SHA256_ARM64` in the Dockerfile) at `libexec/gh`, and from
 [`../agent/`](../agent/README.md) the `gh` shim (`bin/gh`), git's credential helper
-(`libexec/git-credential-polvo`), the `pre-push` hook (`hooks/`) and the rules (`README.md`). The
-shim and the hook are guidance, not a security control.
+(`libexec/git-credential-polvo`), the `pre-push` hook (`hooks/`) and the rules (`README.md`); and
+the browser agents take screenshots with: `agent-browser` (`libexec/agent-browser`, its shim
+`bin/agent-browser`, linked from `/usr/local/bin` for runs without `/opt/polvo/agent/bin` on PATH)
+and Chrome for Testing's `chrome-headless-shell` (`libexec/chrome-headless-shell/`), both pinned by
+version and sha256 per architecture in [`../agent/browser.pin`](../agent/browser.pin). Their shared
+libraries and fonts are Debian packages of the `base` stage, and the build fails when `ldd` finds a
+library missing, when there is no font, or when `agent-browser` cannot screenshot a page as a pool
+user. The shim and the hook are guidance, not a security control.
 
 Node is 26 (`node:26-bookworm-slim`), which has no corepack. pnpm is installed at build time with
 `npm install -g`, at the version `package.json`'s `packageManager` pins (read from the file, so a

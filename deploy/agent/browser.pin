@@ -1,7 +1,7 @@
 # The browser an agent drives (issue #219): the agent-browser CLI and Chrome for Testing's
 # chrome-headless-shell engine, plus micromamba for the user-space fallback. Read by
-# deploy/agent/install-browser.sh; deploy/workspace/Dockerfile will read it for the image bake
-# (#303), so both use one source. Consumers read it
+# deploy/agent/install-browser.sh and by deploy/workspace/Dockerfile's base stage (through a bind
+# mount, not copied into the image), so both use one source. Consumers read it
 # KEY=VALUE by KEY (it is also valid sh) and refuse any download whose sha256 differs.
 #
 # agent-browser: the npm tarballs @agent-browser/cli-linux-{x64,arm64}-gnu-<version>.tgz from

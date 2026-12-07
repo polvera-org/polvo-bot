@@ -17,6 +17,10 @@
 ### Agents
 
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+- **A headless browser is in the image.** `agent-browser` and its engine, Chrome for Testing's
+  `chrome-headless-shell`, with their libraries and fonts, come with the image (about 335 MB more
+  on disk), so agents need no download to open a page in a browser. The screenshot step agents
+  use to check their own web work comes in a later change.
 
 ### Review loop
 
