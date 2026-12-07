@@ -1,12 +1,25 @@
 # Privacy Policy
 
-Last updated: 2026-12-07
+> **Draft: not approved and not published.** This text is waiting for review by the owner and a lawyer. The values below were picked for the draft and each one still needs a decision before publishing:
+>
+> - controller: Nicolas Leão, an individual based in Brazil,
+> - contact email: hello@polvo.work,
+> - legal basis: consent (LGPD art. 7, I; GDPR art. 6(1)(a)),
+> - waitlist retention: up to 24 months,
+> - server log retention for IP addresses: [LOG RETENTION PERIOD], to be confirmed against the waitlist server, its proxy and the host's logging,
+> - reply time for requests: 15 days,
+> - minimum age: 18,
+> - hosting provider and region: not named yet,
+> - service providers: none named yet (hosting provider only),
+> - publication date: set when approved.
+>
+> Remove this note and set the date below when the text is approved.
+
+Last updated: [DATE, set on approval]
 
 This policy covers polvo.work: the landing page and the waitlist. It says what we keep, why, for how long, and what you can ask us to do with it. It is written to be read in a few minutes.
 
 polvo.work is run by Nicolas Leão, an individual based in Brazil ("we"), who decides how this data is used (the controller, under Brazil's LGPD and the EU's GDPR). Questions go to hello@polvo.work.
-
-The [Terms of Use](https://polvo.work/terms) cover everything else about using this site.
 
 ## The short version
 
@@ -28,9 +41,11 @@ Reading the landing page sends nothing to us. Its fonts are served by our own si
 - **Your email address.** Required. It is how we invite you.
 - **Optional answers** about you and your work: your role, team size, which coding agents you use, what you spend on AI coding tools, what you would hand to an agent first, what gets in the way, one task you would hand off, how you would run Polvo, what price would feel fair, and whether you are open to a call.
 - **A GitHub handle or website**, only if you say yes to a call.
-- **Your choices on the last step:** that you accepted the Terms and this policy (and which version), and whether you want the newsletter.
+- **Your choices on the last step:** that you agreed to this policy (and which version), and whether you want the newsletter.
 
-Every question except the email and the Terms checkbox can be skipped.
+Every question except the email and the checkbox agreeing to this policy can be skipped.
+
+Giving us any of this is up to you, and you can refuse. Without your email and your agreement to this policy you cannot join the waitlist; nothing else follows from saying no. The newsletter and the call are optional, and saying no to them does not change your place on the waitlist. Skipping an optional question only means we know less about you when choosing who to invite first.
 
 ### What the page sends along
 
@@ -64,7 +79,7 @@ We rely on your consent, which you give when you submit the form and tick the bo
 
 Your waitlist entry is stored in a database on a server we run ourselves, rented from a hosting provider who stores it for us and has no other use for it. We do not send it to analytics, advertising or data-broker services. Because we are in Brazil and the server may be elsewhere, your data may be processed outside your country.
 
-To stop abuse, our server briefly uses your IP address to limit repeated sign-up attempts. This is held in memory only, for about a minute, and is not saved with your entry.
+To stop abuse, our server uses your IP address to limit repeated sign-up attempts. Your IP address is not stored with your waitlist entry, but it may appear in the logs of our server and our hosting provider, which are kept for up to [LOG RETENTION PERIOD] and then deleted.
 
 ## Calls
 
