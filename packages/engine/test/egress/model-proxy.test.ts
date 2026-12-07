@@ -121,6 +121,25 @@ describe("model proxy", () => {
     proxy.revoke(token);
   });
 
+  it("OpenAI-compatible under a base path (OpenRouter's /api): the bearer swapped, the path joined, nothing else routed", async () => {
+    const FAKE_BEARER = "sk-or-v1-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE";
+    const token = proxy.grant(
+      { baseUrl: `${upstreamUrl}/api`, headers: { authorization: `Bearer ${FAKE_BEARER}` }, routes: ["POST /v1/chat/completions"] },
+      "r-openai",
+    );
+    const before = seen.length;
+    const res = await call({ path: "/v1/chat/completions", headers: { authorization: `Bearer ${token}` } });
+    expect(res.status).toBe(200);
+    const got = seen.at(-1)!;
+    expect(got.url).toBe("/api/v1/chat/completions");
+    expect(got.headers.authorization).toBe(`Bearer ${FAKE_BEARER}`);
+    expect(JSON.stringify(got.headers)).not.toContain(token);
+    for (const path of ["/v1/responses", "/v1/models", "/api/v1/chat/completions", "/v1/chat/completions/../embeddings"])
+      expect((await call({ path, headers: { authorization: `Bearer ${token}` } })).status).toBe(403);
+    expect(seen.length).toBe(before + 1);
+    proxy.revoke(token);
+  });
+
   it("caps the request body", async () => {
     const token = proxy.grant(apiKey(), "r4");
     const res = await call({ headers: { "x-api-key": token }, body: "x".repeat(4096) });
