@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+
 ## 0.3.0 (2026-12-06)
 
 Any agent can be the main agent, each chat picks its model, folders and target branches under the
