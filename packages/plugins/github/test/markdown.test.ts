@@ -471,7 +471,7 @@ describe("agent markdown: the allowlist (contract §5)", () => {
       const out = agentMarkdown(t);
       expect(out).not.toMatch(/^(?:[ \t]*(?:>|[-*+]|\d+[.)])[ \t]*)*(?:~~~|```)/m);
     }
-    expect(agentMarkdown("> ~~~suggestion")).toBe("> \\~~~suggestion");
+    expect(agentMarkdown("> ~~~suggestion")).toBe("> \\~\\~\\~suggestion");
     expect(agentMarkdown("~~struck~~")).toBe("~~struck~~");
   });
 
@@ -501,7 +501,7 @@ describe("agent markdown: the allowlist (contract §5)", () => {
     expect(agentInline("Fix `run()`\n```suggestion\nx\n```")).toBe("Fix `run()` ```suggestion x ```");
     expect(agentInline("a `x|y` b|c", 100, { table: true })).toBe("a `x\\|y` b\\|c");
     expect(agentInline("# h")).toBe("\\# h");
-    expect(agentInline("~~~suggestion")).toBe("\\~~~suggestion");
+    expect(agentInline("~~~suggestion")).toBe("\\~\\~\\~suggestion");
     expect(agentInline("> q")).toBe("\\> q");
     expect(agentInline("see https://e.example/a).")).toBe("see `https://e.example/a`).");
   });

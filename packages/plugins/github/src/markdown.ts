@@ -16,7 +16,8 @@ import type { CheckResult, CheckRow } from "./checks.js";
 import { runTrailer } from "./mark.js";
 
 const ZWSP = "​";
-const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
+// No letter or digit before it: `\b` would miss `_https://…`, which GitHub autolinks.
+const URL_RE = /(?<![A-Za-z0-9])https?:\/\/[^\s<>"'`]+/gi;
 const META = /[\\`*_{}[\]()#+\-.!|<>~]/g;
 
 /** Control characters except newline and tab; line endings normalised. */
@@ -72,9 +73,7 @@ const FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
 const HEADING = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)])(?=[ \t]|$))*[ \t]*)#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 /** A setext underline (`===`, `---`), which would make the line above it a heading. */
 const SETEXT = /^((?:[ \t]*>)*[ \t]*)([=-][=\- \t]*)$/;
-/** A GFM table's delimiter row: the block it is in is a table. */
-const TABLE_DELIM = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-const WWW_RE = /\bwww\.[^\s<>"'`]+/gi;
+const WWW_RE = /(?<![A-Za-z0-9])www\.[^\s<>"'`]+/gi;
 
 /** A hidden marker starts `<!--`: agent text never carries one, in text or in code. */
 const noMarker = (s: string) => s.replace(/<!--/g, `<!-${ZWSP}-`);
@@ -99,7 +98,9 @@ function plainSegment(text: string, pipes = false): string {
       .replace(/@/g, `@${ZWSP}`)
       .replace(/#(?=\d)/g, `#${ZWSP}`)
       .replace(/\b(GH)-(?=\d)/gi, `$1-${ZWSP}`)
-      .replace(/\|/g, pipes ? "\\|" : "|");
+      .replace(/\|/g, pipes ? "\\|" : "|")
+      // A tilde run of 3 opens a fence after a quote or list marker too: escaped tilde by tilde (no `~~` left to strike through), like a lone backtick run.
+      .replace(/~{3,}/g, (r) => r.replace(/~/g, "\\~"));
   const urls = [...text.matchAll(URL_RE), ...text.matchAll(WWW_RE)].sort((a, b) => a.index - b.index);
   let out = "";
   let at = 0;
@@ -122,11 +123,11 @@ function runAt(line: string, i: number): number {
 /**
  * One line of inline markdown. Code spans are matched as CommonMark does (a run of n backticks to
  * the next run of exactly n), within the line; a run with no partner is escaped, so GitHub sees the
- * same spans and links nothing in them. `table`: the line is in a table, where a `|` inside code is
- * escaped, or GitHub would split the cell there and leave the rest of the span as text; `cell`: a
- * table cell the host built, where every `|` is escaped.
+ * same spans and links nothing in them. A `|` inside code is always escaped: GitHub splits a table's
+ * cells before it reads code spans, and a table can sit in a quote or a list. `cell`: a table cell
+ * the host built, where every `|` is escaped.
  */
-function inlineLine(line: string, table: boolean, cell = false): string {
+function inlineLine(line: string, cell = false): string {
   let out = "";
   let from = 0;
   let i = 0;
@@ -149,7 +150,8 @@ function inlineLine(line: string, table: boolean, cell = false): string {
     if (close < 0) out += "\\`".repeat(n);
     else {
       const inner = noMarker(line.slice(i + n, close));
-      out += "`".repeat(n) + (table || cell ? inner.replace(/\|/g, "\\|") : inner) + "`".repeat(n);
+      // Always escaped: a table can sit in a quote or a list, and GitHub splits its cells first.
+      out += "`".repeat(n) + inner.replace(/\|/g, "\\|") + "`".repeat(n);
     }
     i = close < 0 ? i + n : close + n;
     from = i;
@@ -158,12 +160,12 @@ function inlineLine(line: string, table: boolean, cell = false): string {
 }
 
 /** One line outside a fence: a heading made bold, a setext underline made text, then inline. */
-function blockLine(line: string, table: boolean): string {
+function blockLine(line: string): string {
   const h = HEADING.exec(line);
-  if (h) return h[2]?.trim() ? `${h[1]}**${inlineLine(h[2].trim(), false)}**` : h[1]!.trimEnd();
+  if (h) return h[2]?.trim() ? `${h[1]}**${inlineLine(h[2].trim())}**` : h[1]!.trimEnd();
   const s = SETEXT.exec(line);
   if (s) return `${s[1]}\\${s[2]}`;
-  return inlineLine(line, table);
+  return inlineLine(line);
 }
 
 /**
@@ -177,8 +179,7 @@ export function agentMarkdown(text: string, max = 4000): string {
   let fence: { run: string; indent: number } | null = null;
   let block: string[] = [];
   const flush = () => {
-    const table = block.some((l) => TABLE_DELIM.test(l) && l.includes("-"));
-    out.push(...block.map((l) => blockLine(l, table)));
+    out.push(...block.map(blockLine));
     block = [];
   };
   for (const line of lines) {
@@ -213,12 +214,13 @@ export function agentMarkdown(text: string, max = 4000): string {
 
 /**
  * One line of agent text as inline markdown, for a heading, a list item or a table cell (`table`).
- * What would open a block at the start of a list item (a heading, a quote, a tilde fence) is escaped.
+ * What would open a block at the start of a list item (a heading, a quote) is escaped; a tilde fence
+ * already is (`plainSegment`).
  */
 export const agentInline = (text: string, max = 200, o: { table?: boolean } = {}): string =>
   noMarker(
-    inlineLine(clean(text).replace(/\s+/g, " ").trim().slice(0, max), false, o.table ?? false).replace(
-      /^(#{1,6}(?= |$)|>|~{3,})/,
+    inlineLine(clean(text).replace(/\s+/g, " ").trim().slice(0, max), o.table ?? false).replace(
+      /^(#{1,6}(?= |$)|>)/,
       "\\$1",
     ),
   );
