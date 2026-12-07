@@ -388,12 +388,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
-      '@polvo/acp':
-        specifier: workspace:*
-        version: link:../acp
-      '@polvo/plugin-crabagent':
-        specifier: workspace:*
-        version: link:../plugins/crabagent
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6

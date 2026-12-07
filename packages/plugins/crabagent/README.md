@@ -245,8 +245,8 @@ the refusals, the session's folders and allowed roots, hardening, permissions, h
 (limits, a full context, model failures by class), compaction, cost, the model-proxy route, and
 that a launcher bound for harness runs never sees the process.
 
-`packages/engine/test/live/crabagent-mcp.test.ts` (in the engine's tests, where the real tool
-proxy is) and `test/live/real.test.ts` are skipped unless `CRABAGENT_LIVE_BIN`, `CRABAGENT_LIVE_BASE_URL` and
+`apps/api/test/live/crabagent-mcp.test.ts` (the engine's real tool proxy, with the engine's test
+kit; in the API's tests, the only package that may list a plugin) and `test/live/real.test.ts` are skipped unless `CRABAGENT_LIVE_BIN`, `CRABAGENT_LIVE_BASE_URL` and
 `CRABAGENT_LIVE_MODEL` are set (the plugin file's head lists every variable). They start real
 sandboxes and spend about ten model requests each.
 
@@ -276,7 +276,7 @@ resume was killed before it left):
 
 ### polvo's tools
 
-`packages/engine/test/live/crabagent-mcp.test.ts`, 3 December 2026, crabagent of Sandcrab
+`apps/api/test/live/crabagent-mcp.test.ts`, 3 December 2026, crabagent of Sandcrab
 `35e5bf7`, same host, backend and model. Real: the engine (threads, runs, the tool pipeline, the
 MCP proxy with its per-run bearer token, approvals, Stop), the ACP base, the profile built from
 the plugin's settings, the binary, its sandbox, the model. Not real: the two tools are test tools
@@ -295,7 +295,7 @@ all passing:
 
 3 December 2026, same host, backend, template and model, the binary rebuilt from `c76b16e`. Both
 live files again, one pass each, no regression: `test/live/real.test.ts` 6 of 6 and
-`packages/engine/test/live/crabagent-mcp.test.ts` 4 of 4, now with `CRABAGENT_ALLOWED_ROOTS` set
+`apps/api/test/live/crabagent-mcp.test.ts` 4 of 4, now with `CRABAGENT_ALLOWED_ROOTS` set
 on every run and the sessions folder made by crabagent.
 
 | What | Seen |

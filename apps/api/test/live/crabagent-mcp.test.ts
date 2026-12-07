@@ -10,6 +10,10 @@
 // Skipped unless CRABAGENT_LIVE_BIN, CRABAGENT_LIVE_BASE_URL and CRABAGENT_LIVE_MODEL are set; the
 // variables are those of `packages/plugins/crabagent/test/live/real.test.ts`. Lines starting
 // `live:` on stdout are what it measured.
+//
+// It lives in the API's tests, not the engine's: only @polvo/api may list a plugin
+// (scripts/package-edges.mjs). It uses the engine's own test kit, as test/isolation/purge.test.ts
+// does.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -22,10 +26,10 @@ import type { Harness, RunRequest } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { CRABAGENT_BIN, CRABAGENT_SETTLE_MS, crabagentProfile, profileOptions } from "@polvo/plugin-crabagent";
 
-import { owner, startEngine, until } from "../support/engine.js";
-import type { TestEngine } from "../support/engine.js";
-import { openTestDb, postgresReachable } from "../support/safety-db.js";
-import type { TestDb } from "../support/safety-db.js";
+import { owner, startEngine, until } from "../../../../packages/engine/test/support/engine.js";
+import type { TestEngine } from "../../../../packages/engine/test/support/engine.js";
+import { openTestDb, postgresReachable } from "../../../../packages/engine/test/support/safety-db.js";
+import type { TestDb } from "../../../../packages/engine/test/support/safety-db.js";
 
 const env = process.env;
 const BIN = env.CRABAGENT_LIVE_BIN ?? "";
