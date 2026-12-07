@@ -32,7 +32,7 @@ export const coreNodeTypes: AutomationNodeType[] = [
 /** As the real API: under a harness plugin's approvals choice while it is on automatic. */
 const AUTO_APPROVALS_WARNING = "Commands run without asking. The sandbox is the only boundary.";
 
-/** The approvals choice Claude Code, Codex and Antigravity share: ask (the default) or automatic. */
+/** The approvals choice Claude Code, Codex, Antigravity and pi share: ask (the default) or automatic. */
 const approvalsField = (help: string): PluginManifest["settings"]["fields"][number] => ({
   key: "approvals",
   kind: "select",
@@ -579,6 +579,83 @@ export const pluginManifests: PluginManifest[] = [
     },
     needsCredentials: [],
   },
+  // As the real pi plugin (packages/plugins/pi/src/plugin.ts): off until switched on, an API key
+  // of the provider chosen here, no sign-in.
+  {
+    id: "pi",
+    name: "pi",
+    version: "1.0.0",
+    icon: "terminal-window",
+    summary: "Runs agents on the pi coding agent, for people who already use pi.",
+    description:
+      "Agents chat, read files, and change files or run commands through the pinned pi coding agent (1.8.0) on this machine, with polvo's own settings, never your `~/.pi`. pi asks for nothing itself: polvo's gate answers each command and change, by asking you or, with approvals set to automatic, by itself. Model traffic goes through polvo with the API key you paste here. pi's cost is estimated by polvo from the tokens a run uses. A `.pi` folder in the agent's folders is removed before each run. Untrusted runs and the agent's own computer are not offered on pi.",
+    provides: ["harness", "ui"],
+    abilities: [
+      "Think, write and answer using Anthropic, OpenAI or OpenRouter models, with your API key.",
+      "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does).",
+      "Use the skills and tools you give them.",
+      "Read AGENTS.md from the folder. polvo removes a `.pi` folder from it before each run: it can start programs.",
+    ],
+    needs: [
+      "The pi coding agent 1.8.0, installed from this page.",
+      "An API key of the model provider you choose below.",
+    ],
+    requires: [],
+    contributes: {
+      harnesses: [
+        {
+          id: "pi",
+          name: "pi",
+          reportsCost: false,
+          models: [
+            { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+            { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+            { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
+            { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5 (OpenRouter)" },
+          ],
+        },
+      ],
+      channels: [],
+      automationNodes: [],
+      tools: [],
+      bundles: [],
+    },
+    settings: {
+      fields: [
+        {
+          key: "provider",
+          kind: "select",
+          label: "Model provider",
+          help: "Whose models pi uses. Paste that provider's API key below.",
+          options: [
+            { value: "anthropic", label: "Anthropic" },
+            { value: "openai", label: "OpenAI" },
+            { value: "openrouter", label: "OpenRouter" },
+          ],
+          default: "anthropic",
+        },
+        {
+          key: "apiKey",
+          kind: "secret",
+          label: "API key",
+          help: "The model provider's API key. Billed per use by that provider.",
+          credentialType: "api_key",
+        },
+        approvalsField(
+          "pi has no approval step of its own; polvo's gate asks about every command and file change outside the agent's folders. Ask: you approve each one. Auto: an agent on pi works without asking whenever polvo's checks for that pass, as if its own \"Work without asking\" switch were on; polvo notes each approval on the run. A read-only run, and anything touching `.pi`, `.claude` or polvo's own run files, is still refused.",
+        ),
+        {
+          key: "binaryPath",
+          kind: "text",
+          label: "pi CLI",
+          help: "Path to pi's `dist/bundle/cli.js`. Empty: the one installed from this page.",
+          advanced: true,
+        },
+      ],
+      actions: [],
+    },
+    needsCredentials: [],
+  },
   {
     id: "slack",
     name: "Slack",
@@ -965,6 +1042,12 @@ export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> 
     { id: "install_fails", label: "Not installed, and the install fails" },
   ],
   antigravity: [
+    { id: "ok", label: "Installed" },
+    { id: "not_installed", label: "Not installed" },
+    { id: "install_fails", label: "Not installed, and the install fails" },
+  ],
+  // Keyed or not is not a demo state here: paste a key on the page itself.
+  pi: [
     { id: "ok", label: "Installed" },
     { id: "not_installed", label: "Not installed" },
     { id: "install_fails", label: "Not installed, and the install fails" },

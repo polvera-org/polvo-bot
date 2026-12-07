@@ -351,6 +351,7 @@ describe("shell: Settings leads to everything tucked away", () => {
     ["leads and merging", "/settings/leads"],
     ["merging", "/settings/leads"],
     ["programs", "/settings/ai"],
+    ["pi", "/settings/ai"],
     ["sign out", "/settings/account"],
     ["spaces", "/settings/spaces"],
   ])("the old word %s still finds its page", (word, to) => {

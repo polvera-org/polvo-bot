@@ -76,6 +76,7 @@ The detail of each part lives next to its code.
 | crabagent harness | [packages/plugins/crabagent](../packages/plugins/crabagent/README.md) |
 | Antigravity harness | [packages/plugins/antigravity](../packages/plugins/antigravity/README.md) |
 | Cursor harness | [packages/plugins/cursor](../packages/plugins/cursor/README.md) |
+| pi harness | [packages/plugins/pi](../packages/plugins/pi/README.md) |
 | Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |
 | Research | [packages/plugins/research](../packages/plugins/research/README.md) |
 | GitHub | [packages/plugins/github](../packages/plugins/github/README.md) |

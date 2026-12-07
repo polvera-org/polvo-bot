@@ -267,6 +267,56 @@ async function writeAgentFiles(
   }
 }
 
+/** Where pi keeps what outlives a run in this space (`<stateDir>/pi`); null without a state dir. */
+function piStateDirOf(req: RunRequest): string | null {
+  return req.stateDir ? join(resolve(req.stateDir), PI_HARNESS_ID) : null;
+}
+
+/** The run's paths, before anything is made; `cleanup` is filled in by `writePiRunFiles`. */
+function runFilesOf(req: RunRequest, state: string | null, stripped: string[]): PiRunFiles {
+  return {
+    home: join(req.runDir, HOME_DIR),
+    agentDir: join(req.runDir, AGENT_DIR),
+    extDir: join(req.runDir, EXT_DIR),
+    gateFile: join(req.runDir, EXT_DIR, GATE_FILE),
+    sessionsDir: state ? join(state, "sessions") : join(req.runDir, RUN_SESSIONS_DIR),
+    forkSessionsDir:
+      state && req.fork && req.conversationId ? join(req.runDir, RUN_SESSIONS_DIR) : null,
+    modelsFile: null,
+    mcpFile: null,
+    systemFile: null,
+    skillsDir: piSkillsDirOf(req),
+    stripped,
+    cleanup: () => Promise.resolve(),
+  };
+}
+
+/** The folders that belong to this run alone: made fresh, removed after it. */
+function perRunFoldersOf(files: PiRunFiles, req: RunRequest, state: string | null): string[] {
+  const perRun = [files.home, files.agentDir, files.extDir];
+  if (!state) perRun.push(files.sessionsDir, join(req.runDir, RUN_SKILLS_DIR));
+  if (files.forkSessionsDir) perRun.push(files.forkSessionsDir);
+  return perRun;
+}
+
+/** Skills kept by hash in the space's state folder (`kept`), else written for this run only. */
+async function placeRunSkills(
+  root: string,
+  skills: SkillFile[],
+  req: RunRequest,
+  o: { kept: boolean; log: Logger; ops: PiFilesOptions["ops"] },
+): Promise<void> {
+  if (!o.kept) return writeRunSkills(root, skills, req);
+  await placeSkillFiles({
+    root,
+    files: skills,
+    req,
+    log: o.log,
+    parentMode: SKILLS_PARENT_MODE,
+    ...(o.ops ? { ops: o.ops } : {}),
+  });
+}
+
 /**
  * Writes what the run needs and removes `.pi` from its folders. Refuses a proxy run without a
  * provider (`provider`) and a bad skill file (`bad_path`) before anything is written; a write that
@@ -285,25 +335,9 @@ export async function writePiRunFiles(
   const skills = hasSkills(req) ? piSkillFiles(req) : null;
   const stripped = await stripPiControl(req, o.ops);
 
-  const state = req.stateDir ? join(resolve(req.stateDir), PI_HARNESS_ID) : null;
-  const files: PiRunFiles = {
-    home: join(req.runDir, HOME_DIR),
-    agentDir: join(req.runDir, AGENT_DIR),
-    extDir: join(req.runDir, EXT_DIR),
-    gateFile: join(req.runDir, EXT_DIR, GATE_FILE),
-    sessionsDir: state ? join(state, "sessions") : join(req.runDir, RUN_SESSIONS_DIR),
-    forkSessionsDir:
-      state && req.fork && req.conversationId ? join(req.runDir, RUN_SESSIONS_DIR) : null,
-    modelsFile: null,
-    mcpFile: null,
-    systemFile: null,
-    skillsDir: piSkillsDirOf(req),
-    stripped,
-    cleanup: () => Promise.resolve(),
-  };
-  const perRun = [files.home, files.agentDir, files.extDir];
-  if (!state) perRun.push(files.sessionsDir, join(req.runDir, RUN_SKILLS_DIR));
-  if (files.forkSessionsDir) perRun.push(files.forkSessionsDir);
+  const state = piStateDirOf(req);
+  const files = runFilesOf(req, state, stripped);
+  const perRun = perRunFoldersOf(files, req, state);
   const remove = (path: string) =>
     removePerRunFolder({ path, runAs: req.runAs, ...(o.ops ? { ops: o.ops } : {}) });
   const log = o.log ?? quiet;
@@ -338,18 +372,8 @@ export async function writePiRunFiles(
     if (state) await keptDir(state, req, READ_DIR_MODE, false);
     await keptDir(files.sessionsDir, req, SHARED_MODE, true);
     if (files.forkSessionsDir) await makeDir(files.forkSessionsDir, req, SHARED_MODE);
-    if (skills && files.skillsDir) {
-      if (state)
-        await placeSkillFiles({
-          root: files.skillsDir,
-          files: skills,
-          req,
-          log,
-          parentMode: SKILLS_PARENT_MODE,
-          ...(o.ops ? { ops: o.ops } : {}),
-        });
-      else await writeRunSkills(files.skillsDir, skills, req);
-    }
+    if (skills && files.skillsDir)
+      await placeRunSkills(files.skillsDir, skills, req, { kept: state !== null, log, ops: o.ops });
   } catch (err) {
     await cleanup();
     throw err;

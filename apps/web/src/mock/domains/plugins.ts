@@ -93,6 +93,12 @@ const PINNED: Record<string, { name: string; version: string; bytes: number; hos
     bytes: 278_000_000,
     host: "storage.googleapis.com",
   },
+  pi: {
+    name: "pi coding agent",
+    version: "1.8.0",
+    bytes: 175_000_000,
+    host: "registry.npmjs.org",
+  },
 };
 export const INSTALL_MS = 2000;
 
@@ -421,6 +427,57 @@ function crabagentHealth(
   };
 }
 
+const PI_PROVIDER_NAMES: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+};
+
+/** As the pi plugin's probe: installed, a provider chosen, its API key saved. No sign-in. */
+function piHealth(
+  cfg: Record<string, unknown>,
+  rt: PluginRuntimeRow,
+): Omit<PluginHealth, "checkedAt"> {
+  const version = PINNED.pi?.version ?? "";
+  const configured = typeof cfg.binaryPath === "string" && cfg.binaryPath ? cfg.binaryPath : null;
+  const missing = rt.scenario === "not_installed" || rt.scenario === "install_fails";
+  if (missing || (configured && !configured.endsWith("/dist/bundle/cli.js")))
+    return {
+      status: "unavailable",
+      message: `pi is not installed (${configured ?? "pi (not installed)"} is missing). Install it from the pi plugin page.`,
+      checks: [
+        check("installed", "Installed", "problem", "Not found"),
+        check("version", "Version", "unknown"),
+        check("key", "API key", "unknown"),
+      ],
+    };
+  const installed = [
+    check("installed", "Installed", "ok", configured ? `At ${configured}` : "From this page"),
+    check("version", "Version", "ok", version),
+  ];
+  const name = PI_PROVIDER_NAMES[typeof cfg.provider === "string" ? cfg.provider : "anthropic"];
+  if (!name)
+    return {
+      status: "unavailable",
+      message: "Choose a model provider on the pi plugin page.",
+      detail: { version },
+      checks: [...installed, check("key", "API key", "unknown")],
+    };
+  if (!rt.secretsSet.includes("apiKey"))
+    return {
+      status: "unavailable",
+      message: `Paste your ${name} API key on the pi plugin page.`,
+      detail: { version },
+      checks: [...installed, check("key", "API key", "problem", "Not saved")],
+    };
+  return {
+    status: "ok",
+    message: `pi ${version} is ready with your ${name} key.`,
+    detail: { version },
+    checks: [...installed, check("key", "API key", "ok", `Your ${name} key`)],
+  };
+}
+
 function healthOf(
   m: PluginManifest,
   cfg: Record<string, unknown>,
@@ -464,6 +521,7 @@ function healthOf(
       where: "from this page",
       fromPage: { account: "Google" },
     });
+  if (m.id === "pi") return piHealth(cfg, rt);
   if (m.id === "slack") {
     const need = [
       { key: "botToken", word: "bot token", has: rt.secretsSet.includes("botToken") },
@@ -603,9 +661,17 @@ export const autonomyUnsupported = (name: string): string =>
 /** The harnesses that run on the space's own sign-in, with no model proxy in between. */
 const OWN_SIGN_IN = ["codex", "antigravity"];
 
-/** As the engine's `harnessAutonomyRefusal`: Claude, Codex and Antigravity may; the mock plays the space's own sign-in. */
+/** The harnesses that reach their models through polvo's proxy and may work without asking. */
+const PROXIED_AUTONOMY = ["claude", "pi"];
+
+/**
+ * As the engine's `harnessAutonomyRefusal`: Claude, pi, Codex and Antigravity may; the mock plays
+ * the space's own sign-in for the last two.
+ */
 function autonomyRefusal(h: { id: string; name: string }): string | null {
-  return h.id === "claude" || OWN_SIGN_IN.includes(h.id) ? null : autonomyUnsupported(h.name);
+  return PROXIED_AUTONOMY.includes(h.id) || OWN_SIGN_IN.includes(h.id)
+    ? null
+    : autonomyUnsupported(h.name);
 }
 
 /**
@@ -642,7 +708,7 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
         // always take more folders, Cursor only on a 2026.x CLI. The mock plays an older Cursor
         // CLI, so the single-folder note has a harness to show on.
         manyFolders: h.id !== "cursor",
-        // As the real API: Claude Code, Codex and Antigravity.
+        // As the real API: Claude Code, Codex, Antigravity and pi.
         autonomy: autonomyRefusal(h) === null,
         autonomyReason: autonomyRefusal(h),
         autonomyWarning: ownLoginWarning(h),
