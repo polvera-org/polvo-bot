@@ -93,6 +93,12 @@ const PINNED: Record<string, { name: string; version: string; bytes: number; hos
     bytes: 278_000_000,
     host: "storage.googleapis.com",
   },
+  crabagent: {
+    name: "crabagent",
+    version: "0.3.0",
+    bytes: 5_413_658,
+    host: "github.com",
+  },
   pi: {
     name: "pi coding agent",
     version: "1.8.0",
@@ -381,7 +387,6 @@ function programHealth(
   };
 }
 
-const CRABAGENT_MOCK_VERSION = "0.4.2";
 
 /** crabagent's own default base URL of each provider polvo's model proxy routes (profile.ts `CRABAGENT_UPSTREAMS`). */
 const CRABAGENT_ROUTED_BASE_URLS: Record<string, string> = {
@@ -451,24 +456,30 @@ function crabagentHealth(
       : backend === "libkrun"
         ? "libkrun backend: each sandbox is a microVM of the run user's own, with no daemon."
         : "polvo's isolation: crabagent's tools run in its own process, as the space's run user or in the run's Sandcrab sandbox, like any other agent's.";
-  const installed = check(
-    "installed",
-    "Installed on this machine",
-    "ok",
-    `Version ${CRABAGENT_MOCK_VERSION}`,
-  );
+  const version = PINNED.crabagent?.version ?? "";
+  // As the ACP base's probe: the pinned binary missing comes before the key.
+  if (rt.scenario === "not_installed" || rt.scenario === "install_fails")
+    return {
+      status: "unavailable",
+      message: `The pinned crabagent (/opt/polvo-harness/crabagent/current/crabagent) is missing. Install it on the plugin page. ${note}`,
+      checks: [
+        check("installed", "Installed on this machine", "problem", "Not found"),
+        check("signed-in", "Signed in", "unknown"),
+      ],
+    };
+  const installed = check("installed", "Installed on this machine", "ok", `Version ${version}`);
   if (!rt.secretsSet.includes("apiKey"))
     return {
       status: "unavailable",
       message: "crabagent has no API key.",
       fix: `Paste the key of the chosen provider on the crabagent plugin page. ${note}`,
-      detail: { version: CRABAGENT_MOCK_VERSION },
+      detail: { version },
       checks: [installed, check("signed-in", "Signed in", "problem")],
     };
   return {
     status: "ok",
-    message: `crabagent ${CRABAGENT_MOCK_VERSION}, signed in. ${note}`,
-    detail: { version: CRABAGENT_MOCK_VERSION },
+    message: `crabagent ${version}, signed in. ${note}`,
+    detail: { version },
     checks: [installed, check("signed-in", "Signed in", "ok")],
   };
 }

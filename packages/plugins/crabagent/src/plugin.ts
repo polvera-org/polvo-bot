@@ -4,7 +4,7 @@
 // What the host passes in `HostContext.env` (the composition root fills it; the plugin reads no
 // process.env):
 //   POLVO_ISOLATION       "none" in development: no run user
-//   POLVO_CRABAGENT_BIN   the `crabagent` binary, overridden by the plugin setting
+//   POLVO_CRABAGENT_BIN   the `crabagent` binary (else the installed one), overridden by the plugin setting
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -32,6 +32,7 @@ import {
   modelsFromSetting,
   type CrabagentProvider,
 } from "./models.js";
+import { CRABAGENT_CLI_PIN } from "./pin.js";
 import {
   CRABAGENT_BACKENDS,
   CRABAGENT_BIN,
@@ -71,7 +72,7 @@ export const CRABAGENT_FACTS: PluginFacts = {
     "Read AGENTS.md and CLAUDE.md from the folders.",
   ],
   needs: [
-    "The `crabagent` binary on this computer (its path below, or POLVO_CRABAGENT_BIN).",
+    `crabagent ${CRABAGENT_CLI_PIN.version}, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).`,
     "A server install, where polvo runs agents as a run user or in a Sandcrab sandbox. Without one (POLVO_ISOLATION=none), libkrun or docker under Advanced, that the run user can use, and the Sandcrab template built on this computer.",
     "The API key of the chosen provider pasted below.",
   ],
@@ -217,7 +218,7 @@ const ADVANCED_FIELDS = [
     key: "binaryPath",
     kind: "text",
     label: "crabagent binary",
-    help: "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN.",
+    help: "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
     advanced: true,
   },
 ] as const;

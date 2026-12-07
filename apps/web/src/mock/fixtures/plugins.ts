@@ -456,7 +456,7 @@ export const pluginManifests: PluginManifest[] = [
       "Read AGENTS.md and CLAUDE.md from the folders.",
     ],
     needs: [
-      "The `crabagent` binary on this computer (its path below, or POLVO_CRABAGENT_BIN).",
+      "crabagent 0.3.0, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
       "A server install, where polvo runs agents as a run user or in a Sandcrab sandbox. Without one (POLVO_ISOLATION=none), libkrun or docker under Advanced, that the run user can use, and the Sandcrab template built on this computer.",
       "The API key of the chosen provider pasted below.",
     ],
@@ -566,7 +566,7 @@ export const pluginManifests: PluginManifest[] = [
           key: "binaryPath",
           kind: "text",
           label: "crabagent binary",
-          help: "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN.",
+          help: "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
           advanced: true,
         },
         approvalsField(
@@ -1049,6 +1049,11 @@ export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> 
     { id: "install_fails", label: "Not installed, and the install fails" },
   ],
   // Keyed or not is not a demo state here: paste a key on the page itself.
+  crabagent: [
+    { id: "ok", label: "Installed" },
+    { id: "not_installed", label: "Not installed" },
+    { id: "install_fails", label: "Not installed, and the install fails" },
+  ],
   pi: [
     { id: "ok", label: "Installed" },
     { id: "not_installed", label: "Not installed" },

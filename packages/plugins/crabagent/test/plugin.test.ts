@@ -123,6 +123,16 @@ describe("the manifest", () => {
     expect(text).not.toMatch(/A Sandcrab backend chosen below/);
   });
 
+  it("says the pinned crabagent installs from its page; a path or POLVO_CRABAGENT_BIN still overrides it", () => {
+    const { manifest } = crabagentPlugin;
+    expect(CRABAGENT_FACTS.needs[0]).toBe(
+      "crabagent 0.3.0, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
+    );
+    expect(manifest.settings!.fields.find((f) => f.key === "binaryPath")!.help).toBe(
+      "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
+    );
+  });
+
   it("says where the key is: the model proxy for the presets, the process only off it", () => {
     const { manifest } = crabagentPlugin;
     const help = (key: string) => manifest.settings!.fields.find((f) => f.key === key)!.help!;

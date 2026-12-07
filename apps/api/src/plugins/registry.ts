@@ -31,7 +31,7 @@ import {
   setupTokenCommand,
 } from "@polvo/plugin-claude";
 import { CODEX_PIN, codexLoginRecipe, codexPlugin } from "@polvo/plugin-codex";
-import { crabagentPlugin } from "@polvo/plugin-crabagent";
+import { CRABAGENT_CLI_PIN, crabagentPlugin, crabagentRecipe } from "@polvo/plugin-crabagent";
 import {
   CURSOR_CLI_PIN,
   createCursorHarness,
@@ -105,9 +105,8 @@ export interface FirstPartyOverrides {
 export function firstPartyPlugins(o: FirstPartyOverrides = {}): Plugin[] {
   return [
     // Codex, Antigravity, crabagent and pi are off until the owner switches them on
-    // (`defaultEnabled: false`). crabagent has no install recipe and no sign-in: its binary is
-    // named by POLVO_CRABAGENT_BIN or its own setting, its key is a secret field. pi has an
-    // install recipe but no sign-in either: an API key in a secret field (#264).
+    // (`defaultEnabled: false`). crabagent and pi have an install recipe but no sign-in: an API
+    // key in a secret field (#264, #296).
     ...(o.harnesses ?? [claudePlugin, cursorPlugin, codexPlugin, antigravityPlugin, crabagentPlugin, piPlugin]),
     o.slack ?? slackPlugin,
     o.research ?? createResearchPlugin(),
@@ -183,6 +182,7 @@ export function harnessRecipes(): HarnessRecipe[] {
     cursorRecipe(CURSOR_CLI_PIN),
     npmRecipe(CODEX_PIN),
     antigravityRecipe(ANTIGRAVITY_CLI_PIN, { failure: (kind, message) => new InstallFailure(kind, message) }),
+    crabagentRecipe(CRABAGENT_CLI_PIN, { failure: (kind, message) => new InstallFailure(kind, message) }),
     npmRecipe(PI_PIN),
   ];
 }
