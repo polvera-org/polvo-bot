@@ -247,7 +247,9 @@ that a launcher bound for harness runs never sees the process.
 
 `apps/api/test/live/crabagent-mcp.test.ts` (the engine's real tool proxy, with the engine's test
 kit; in the API's tests, the only package that may list a plugin) and `test/live/real.test.ts` are skipped unless `CRABAGENT_LIVE_BIN`, `CRABAGENT_LIVE_BASE_URL` and
-`CRABAGENT_LIVE_MODEL` are set (the plugin file's head lists every variable). They start real
+`CRABAGENT_LIVE_MODEL` are set (the plugin file's head lists every variable); the API's test is
+also skipped when no test database answers (Postgres through `TEST_DATABASE_URL`, or SQLite with
+`POLVO_TEST_DB=sqlite`). They start real
 sandboxes and spend about ten model requests each.
 
 ## Checked against
@@ -269,7 +271,7 @@ resume was killed before it left):
 
 | Timing | Seen |
 | --- | --- |
-| From the result to the process's end (stdin ended) | 1.1 to 1.9 s in the second and third pass (eight runs). In the first pass, with a settle time of 3 s, two of four runs were still there at 3 s and were killed; hence 5 s |
+| From the result to the process's end (stdin ended) | 1.1 to 1.9 s in the second and third pass (eight runs). In the first pass, with a settle time of 3 s, two of four runs were still there at 3 s and were killed. So the settle time is not taken from these timings but from crabagent's own bound (gone at the latest 8 s after stdin ends) plus half a second: 8.5 s (`CRABAGENT_SETTLE_MS`) |
 | Cancel, kill grace 15 s | left by itself after 1.9 and 1.8 s with code 143 (SIGTERM); no container left |
 | Cancel, kill grace 3 s | once not gone at 3 s, killed |
 | Cancel, kill grace 300 ms | killed each time; the container was still running right after (two passes) and gone within 3 s |
@@ -281,7 +283,8 @@ resume was killed before it left):
 MCP proxy with its per-run bearer token, approvals, Stop), the ACP base, the profile built from
 the plugin's settings, the binary, its sandbox, the model. Not real: the two tools are test tools
 (one read, one that asks the owner), the harness is registered by the engine's test kit and not
-by the plugin's `enable`, the database is SQLite, and there is no run user. One pass, four tests,
+by the plugin's `enable`, the database is the engine's test database (Postgres through
+`TEST_DATABASE_URL`, or SQLite with `POLVO_TEST_DB=sqlite`), and there is no run user. One pass, four tests,
 all passing:
 
 | Run | What was seen |
