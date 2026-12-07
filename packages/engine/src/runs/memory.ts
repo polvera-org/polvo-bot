@@ -6,7 +6,10 @@
 // `AgentFiles`): every path rule is `@polvo/workspaces`' (memory-files.ts); here the agent's two
 // folders are found, lines are cut and text is redacted. A file is redacted whole before any line
 // is cut from it (`redactLines`), so a secret that spans lines, such as a PEM key, is masked
-// whatever lines are asked for.
+// whatever lines are asked for. An agent merge (#242) reads an agent folder's committed tree, copies
+// the folder into a draft, replaces it from the draft and restores it to an earlier commit
+// (`tree`, `copyTo`, `replaceFrom`, `restoreTo`: `@polvo/workspaces`' memory-merge.ts), and reads
+// the draft's folder as the one root `merged` (`draftFiles`).
 import path from "node:path";
 
 import type {
@@ -19,7 +22,16 @@ import type {
 import { getAgent, getRun, setRunMemory, setRunMemoryUndo } from "@polvo/db";
 import type { Run } from "@polvo/db";
 import { SHARED_DIR, isWorkspaceError } from "@polvo/workspaces";
-import type { MemoryChanges, MemoryFilesInput, MemoryFolder, MemoryIndex, Workspaces } from "@polvo/workspaces";
+import type {
+  CopyMemoryResult,
+  MemoryChanges,
+  MemoryFilesInput,
+  MemoryFolder,
+  MemoryIndex,
+  MemoryTree,
+  MemoryWriteResult,
+  Workspaces,
+} from "@polvo/workspaces";
 
 import type { Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
@@ -79,6 +91,29 @@ export interface EngineMemory {
    * `not_found` when it is not there; any other refusal is `unreadable`. Throws on a failed read.
    */
   sharedNote(space: SpaceRef, name: string): Promise<SharedNote>;
+  /**
+   * The agent's memory folder at the last commit, after what was uncommitted in it is committed
+   * alone (`memoryTree`): `{ commit, tree }`, `tree` null for a folder with no committed file. An
+   * agent merge compares it with its draft's, and keeps `commit` to restore to.
+   */
+  tree(space: SpaceRef, agentId: string): Promise<MemoryTree>;
+  /** Copies the agent's memory folder into `to` (a draft chat's folder), regular files only (`copyMemory`). */
+  copyTo(space: SpaceRef, agentId: string, to: string): Promise<CopyMemoryResult>;
+  /** Makes the agent's memory folder hold exactly the regular files under `from`, as one commit (`replaceMemory`). */
+  replaceFrom(
+    space: SpaceRef,
+    agentId: string,
+    from: string,
+    message: string,
+  ): Promise<MemoryWriteResult & { skipped: number }>;
+  /** Puts the agent's memory folder back as it was at `commit`, as a new commit (`restoreMemory`). */
+  restoreTo(space: SpaceRef, agentId: string, commit: string, message: string): Promise<MemoryWriteResult>;
+  /**
+   * Read-only access to a draft's memory folder `dir` as the one root `merged`, with the rules and
+   * redaction of `files`. The returned service reads `dir` as this space's run user; the space and
+   * agent its methods are given are not read.
+   */
+  draftFiles(space: SpaceRef, dir: string): AgentFilesService;
 }
 
 /** A note of the shared memory folder, as `EngineMemory.sharedNote` answers it. */
@@ -140,7 +175,17 @@ export function createRunMemory(d: {
   spaces: Spaces;
   workspaces: Pick<
     Workspaces,
-    "memoryChanges" | "undoMemory" | "listMemory" | "readMemoryIndex" | "listMemoryFiles" | "readMemoryFile" | "searchMemoryFiles"
+    | "memoryChanges"
+    | "undoMemory"
+    | "listMemory"
+    | "readMemoryIndex"
+    | "listMemoryFiles"
+    | "readMemoryFile"
+    | "searchMemoryFiles"
+    | "memoryTree"
+    | "copyMemory"
+    | "replaceMemory"
+    | "restoreMemory"
   >;
   redactor: SecretRedactor;
 }): EngineMemory {
@@ -190,9 +235,10 @@ export function createRunMemory(d: {
   const noAgent = (p: string): AgentFileRefused => ({ ok: false, reason: "not_found", path: p.trim() });
   const iso = (d: Date) => d.toISOString();
 
-  const files: AgentFilesService = {
+  /** The files service over the folders `inputOf` names; null: none (an agent that is gone). */
+  const filesOver = (inputOf: (space: SpaceRef, agentId: string) => Promise<MemoryFilesInput | null>): AgentFilesService => ({
     async roots(space, agentId) {
-      const o = await filesOf(space, agentId);
+      const o = await inputOf(space, agentId);
       if (!o) return [];
       try {
         const r = await workspaces.listMemoryFiles(o, "");
@@ -202,7 +248,7 @@ export function createRunMemory(d: {
       }
     },
     async list(space, agentId, p) {
-      const o = await filesOf(space, agentId);
+      const o = await inputOf(space, agentId);
       if (!o) return noAgent(p);
       try {
         const r = await workspaces.listMemoryFiles(o, p);
@@ -216,7 +262,7 @@ export function createRunMemory(d: {
       }
     },
     async read(space, agentId, p, q = {}): Promise<AgentFileText> {
-      const o = await filesOf(space, agentId);
+      const o = await inputOf(space, agentId);
       if (!o) return noAgent(p);
       let r;
       try {
@@ -248,7 +294,7 @@ export function createRunMemory(d: {
       };
     },
     async search(space, agentId, query, q = {}) {
-      const o = await filesOf(space, agentId);
+      const o = await inputOf(space, agentId);
       if (!o) return noAgent(q.path ?? "");
       try {
         // Each hit file is redacted whole, and a key-like line masked, before its lines are cut.
@@ -264,7 +310,9 @@ export function createRunMemory(d: {
         throw asEngineError(err, redactor);
       }
     },
-  };
+  });
+
+  const files = filesOver(filesOf);
 
   async function sharedNote(space: SpaceRef, name: string): Promise<SharedNote> {
     const rt = await spaces.resolve(space);
@@ -286,9 +334,67 @@ export function createRunMemory(d: {
     }
   }
 
+  /** The agent's memory folder by slug in the space's memory root, for the merge operations. */
+  async function agentFolder(space: SpaceRef, agentId: string) {
+    const agent = await getAgent(space, agentId);
+    if (!agent || agent.deletedAt) throw new EngineError("not_found", "That agent does not exist.");
+    const rt = await spaces.resolve(space);
+    return { root: spaces.paths(rt).memoryRoot, dir: agent.slug, runAs: rt.runAs };
+  }
+
+  /** A missing folder or commit is a 404; anything else as the session actions map it. */
+  const mergeError = (err: unknown, what: string): unknown =>
+    isWorkspaceError(err, "notfound")
+      ? new EngineError("not_found", what, undefined, { cause: err })
+      : asEngineError(err, redactor);
+  const NO_FOLDER = "That agent has no memory folder.";
+
   return {
     files,
     sharedNote,
+
+    async tree(space, agentId) {
+      const { root, dir } = await agentFolder(space, agentId);
+      try {
+        return await workspaces.memoryTree({ root, dir, message: "Memory before an agent merge" });
+      } catch (err) {
+        throw mergeError(err, NO_FOLDER);
+      }
+    },
+
+    async copyTo(space, agentId, to) {
+      const { root, dir, runAs } = await agentFolder(space, agentId);
+      try {
+        return await workspaces.copyMemory({ root, dir, to, runAs });
+      } catch (err) {
+        throw mergeError(err, NO_FOLDER);
+      }
+    },
+
+    async replaceFrom(space, agentId, from, message) {
+      const { root, dir, runAs } = await agentFolder(space, agentId);
+      try {
+        return await workspaces.replaceMemory({ root, dir, from, runAs, message });
+      } catch (err) {
+        throw mergeError(err, NO_FOLDER);
+      }
+    },
+
+    async restoreTo(space, agentId, commit, message) {
+      const { root, dir, runAs } = await agentFolder(space, agentId);
+      try {
+        return await workspaces.restoreMemory({ root, dir, commit, runAs, message });
+      } catch (err) {
+        throw mergeError(err, "That memory commit, or the agent's memory folder, no longer exists.");
+      }
+    },
+
+    draftFiles(space, dir) {
+      return filesOver(async () => {
+        const rt = await spaces.resolve(space);
+        return { roots: [{ name: "merged", dir }], runAs: rt.runAs };
+      });
+    },
 
     async changes(space, runId) {
       const { run, sha, dir, root } = await withMemory(space, runId);

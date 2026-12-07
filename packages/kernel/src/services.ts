@@ -714,8 +714,11 @@ export interface FastModelService {
 // no link followed, no dotfile or sensitive file, no other agent's or space's folder, text files
 // only, read as the run user, capped. Text comes back redacted. Refusals are answers, not errors.
 
-/** The folders a call may read, by the name their paths start with. */
-export type AgentFileRoot = "memory" | "shared";
+/**
+ * The folders a call may read, by the name their paths start with. `merged`: an agent merge's draft
+ * memory folder, the one root of `EngineMemory.draftFiles` (never one of a call's).
+ */
+export type AgentFileRoot = "memory" | "shared" | "merged";
 
 export type AgentFileRefusal =
   | "not_found"
