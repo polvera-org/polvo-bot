@@ -375,6 +375,32 @@ function programHealth(
   };
 }
 
+/** As the real plugin's health: no backend, no run, and polvo never picks one. The checks are
+ * the API's own two for a harness (plugins.routes.ts `checksOf`). */
+function crabagentHealth(cfg: Record<string, unknown>): Omit<PluginHealth, "checkedAt"> {
+  if (cfg.backend !== "docker" && cfg.backend !== "libkrun")
+    return {
+      status: "unavailable",
+      message:
+        "crabagent has no Sandcrab backend. Choose docker or libkrun on the crabagent plugin page; polvo never picks one.",
+      checks: [
+        check("installed", "Installed on this machine", "unknown"),
+        check("signed-in", "Signed in", "problem"),
+      ],
+    };
+  return {
+    status: "ok",
+    message:
+      cfg.backend === "docker"
+        ? "crabagent answers. Docker backend: the run user needs the Docker socket, which is as good as root on this computer. Use it only on a computer one person owns."
+        : "crabagent answers. libkrun backend: each sandbox is a microVM of the run user's own, with no daemon.",
+    checks: [
+      check("installed", "Installed on this machine", "ok"),
+      check("signed-in", "Signed in", "ok"),
+    ],
+  };
+}
+
 function healthOf(
   m: PluginManifest,
   cfg: Record<string, unknown>,
@@ -491,6 +517,7 @@ function healthOf(
       return { status: "degraded", message: c.message, fix: c.fix, checks: [token] };
     return { status: "ok", message: c.message, checks: [token] };
   }
+  if (m.id === "crabagent") return crabagentHealth(cfg);
   if (m.id === "elevenlabs") {
     const key = rt.secretsSet.includes("apiKey");
     if (!key)

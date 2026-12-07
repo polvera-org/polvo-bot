@@ -834,6 +834,42 @@ describe("Codex and Antigravity: a sign-in the server keeps (the mock plays the 
   });
 });
 
+describe("crabagent", () => {
+  it("is on the list, switched off, and its page says a key is always pay per use", async () => {
+    renderApp("/plugins", polvera);
+    const off = await screen.findByRole("region", { name: /Switched off/ });
+    expect(within(off).getByRole("link", { name: /crabagent/ })).toHaveTextContent("Off");
+
+    mountApp("/plugins/crabagent");
+    await screen.findByRole("heading", { level: 1, name: /crabagent/ });
+    expect(screen.getByText(/An API key is always pay per use/)).toBeInTheDocument();
+    expect(screen.getByText(/The cost is exact only with Anthropic/)).toBeInTheDocument();
+    expect(screen.getByText(/always billed per use by that provider/)).toBeInTheDocument();
+  });
+
+  it("is not ready until a Sandcrab backend is chosen, as the real plugin says", async () => {
+    const { server } = renderApp("/plugins", polvera);
+    const health = async () => {
+      const res = await server.fetch("/api/plugins/crabagent", {
+        headers: { "x-space-id": SPACE.polvera },
+      });
+      return ((await res.json()) as { status: { health: { status: string; message: string } } })
+        .status.health;
+    };
+    const before = await health();
+    expect(before.status).toBe("unavailable");
+    expect(before.message).toMatch(/no Sandcrab backend/);
+    await server.fetch("/api/plugins/crabagent", {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ config: { backend: "libkrun" } }),
+    });
+    const after = await health();
+    expect(after.status).toBe("ok");
+    expect(after.message).toMatch(/libkrun backend/);
+  });
+});
+
 describe("approvals and transport", () => {
   it.each([
     ["codex", "Codex"],
