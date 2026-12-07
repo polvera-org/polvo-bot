@@ -73,6 +73,12 @@ const DOCS_PREFIXES = ["docs/", ".github/ISSUE_TEMPLATE/", ".claude/", ".minista
  */
 export const ISOLATION_PATHS = [
   "deploy/workspace/",
+  // What the image's `base` stage takes from deploy/agent (the browser pin, shims, credential
+  // helper, hook): this job is the one that builds `base`, and its suites run the browser.
+  "deploy/agent/browser.pin",
+  "deploy/agent/bin/",
+  "deploy/agent/libexec/",
+  "deploy/agent/hooks/",
   "packages/kernel/src/harness/",
   "packages/workspaces/",
   "packages/engine/src/runs/",
