@@ -469,7 +469,9 @@ describe("agent markdown: the allowlist (contract §5)", () => {
   it("neutralizes a fence opened after a quote or list marker (review)", () => {
     for (const t of ["> ~~~suggestion\n> evil\n> ~~~", "- ~~~suggestion\n  evil\n  ~~~", "> ```suggestion\n> evil\n> ```"]) {
       const out = agentMarkdown(t);
-      expect(out).not.toMatch(/^(?:[ \t]*(?:>|[-*+]|\d+[.)])[ \t]*)*(?:~~~|```)/m);
+      // No fence after a marker; one at the start of a line is lang-checked like any other.
+      expect(out).not.toMatch(/^(?:[ \t]*(?:>|[-*+]|\d+[.)])[ \t]*)+(?:~~~|```)/m);
+      expect(out).not.toMatch(/(?:~~~|```)suggestion/i);
     }
     expect(agentMarkdown("> ~~~suggestion")).toBe("> \\~\\~\\~suggestion");
     expect(agentMarkdown("~~struck~~")).toBe("~~struck~~");
