@@ -55,3 +55,11 @@ Tests live in `test/` and run under Vitest with jsdom and Testing Library agains
 mock (`test/helpers.tsx` provides `startMockServer`, `renderApp`, `mountApp` and `stubViewport`).
 Do not add browser automation suites; check visual and interactive changes in light and dark mode
 and at phone width (360 px) manually or with `agent-browser` (see [AGENTS.md](../../AGENTS.md)).
+
+For the visual check, `pnpm web:screenshot [route ...]` from the repository root shoots each route
+in light and dark at 1280x800 and 360x800 against the mock dev server, then stops the server and the
+browser. It needs the workspace packages built first
+(`pnpm turbo run build --concurrency=1 --filter=@polvo/web^...`) and `agent-browser` on `PATH`
+(install it without root with `bash deploy/agent/install-browser.sh`). The PNGs land in
+`apps/web/test/screenshots/` (gitignored), named `<route>-<theme>-<w>x<h>.png`;
+`pnpm web:screenshot --help` lists the options.

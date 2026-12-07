@@ -5,8 +5,8 @@
 ### Agents
 
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
-- `pnpm web:screenshot [route ...]` screenshots the web app in light and dark, wide and narrow,
-  with `agent-browser`: it starts the mock dev server on a free port of the run, forces the theme,
+- `pnpm web:screenshot [route ...]` screenshots the web app in light and dark, wide and narrow
+  (1280 and 360 px by default), with `agent-browser`: it starts the mock dev server on a free port of the run, forces the theme,
   and stops the server and the browser when done.
 
 ### Review loop

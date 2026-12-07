@@ -46,7 +46,7 @@ const ok = (data = {}) => { process.stdout.write(JSON.stringify({ success: true,
 const fail = (error) => { process.stdout.write(JSON.stringify({ success: false, data: null, error }) + "\\n"); process.exit(1); };
 const [cmd, ...rest] = args;
 if (env.FAKE_AB_FAIL_ON && cmd === env.FAKE_AB_FAIL_ON) fail(cmd + " broke");
-if (env.FAKE_AB_HANG_ON && cmd === env.FAKE_AB_HANG_ON) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+if (env.FAKE_AB_HANG_ON && cmd === env.FAKE_AB_HANG_ON) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.FAKE_AB_HANG_MS || 3000));
 if (cmd === "set" && rest[0] === "media") { state.media = rest[1]; save(); ok(); }
 if (cmd === "set" && rest[0] === "viewport") ok();
 if (cmd === "storage" && rest[0] === "local" && rest[1] === "set") { state.ls[rest[2]] = rest[3]; save(); ok(); }
@@ -70,7 +70,8 @@ if (cmd === "close") ok();
 fail("fake: unknown command " + args.join(" "));
 `;
 
-// The fake Vite: serves 200 on --port and records how it was started; FAKE_VITE_CRASH exits early.
+// The fake Vite: serves 200 on --port and records how it was started; FAKE_VITE_CRASH exits early,
+// FAKE_VITE_SLOW_EXIT takes 1.5 s to exit on SIGTERM (well inside the script's 5 s grace).
 const FAKE_VITE = `import fs from "node:fs";
 import http from "node:http";
 const argv = process.argv.slice(2);
@@ -82,6 +83,7 @@ fs.writeFileSync(process.env.FAKE_VITE_RECORD, JSON.stringify({
   NODE_OPTIONS: process.env.NODE_OPTIONS ?? null,
 }));
 if (process.env.FAKE_VITE_CRASH) { console.error("fake vite crashed: port taken"); process.exit(1); }
+if (process.env.FAKE_VITE_SLOW_EXIT) process.on("SIGTERM", () => setTimeout(() => process.exit(0), 1500));
 http.createServer((req, res) => res.end("<div id=root></div>")).listen(port, "127.0.0.1");
 `;
 
@@ -186,7 +188,7 @@ test("bad input exits 2 with a clear message and starts nothing", async () => {
     [["--bogus"], /unknown option --bogus/],
     [["--themes", "light,sepia"], /unknown theme "sepia"/],
     [["--themes", ""], /--themes needs/],
-    [["--widths", "800"], /bad viewport "800"/],
+    [["--widths", "800"], /bad viewport "800".*1280, 360 and 390 alone/],
     [["--widths", "1280x0"], /bad viewport "1280x0"/],
     [["--wait-ms", "-1"], /--wait-ms needs a whole number/],
     [["--port", "http"], /--port needs a port number/],
@@ -214,21 +216,23 @@ test("--port outside POLVO_PORT_BASE..+99 is refused", async () => {
 test("parseArgs: defaults, shorthand widths, --flag=value", () => {
   const d = parseArgs([], {});
   assert.deepEqual(d.routes, ["/"]);
+  // The narrow default is the 360 px phone width apps/web's README and DESIGN.md files check.
   assert.deepEqual(d.viewports, [
     { w: 1280, h: 800 },
-    { w: 390, h: 844 },
+    { w: 360, h: 800 },
   ]);
   assert.deepEqual(d.themes, ["light", "dark"]);
   assert.equal(d.waitMs, 300);
   assert.equal(d.full, false);
   assert.equal(d.allowErrors, false);
   const o = parseArgs(
-    ["/a", "/b", "--widths=390,1280,800x600", "--themes=dark", "--full", "--wait-ms", "0"],
+    ["/a", "/b", "--widths=390,360,1280,800x600", "--themes=dark", "--full", "--wait-ms", "0"],
     {},
   );
   assert.deepEqual(o.routes, ["/a", "/b"]);
   assert.deepEqual(o.viewports, [
     { w: 390, h: 844 },
+    { w: 360, h: 800 },
     { w: 1280, h: 800 },
     { w: 800, h: 600 },
   ]);
@@ -241,6 +245,10 @@ test("file names: route slug, theme and viewport", () => {
   assert.equal(slugOf("/"), "root");
   assert.equal(slugOf("/settings/general"), "settings-general");
   assert.equal(slugOf("/Team/?tab=x#y"), "team-tab-x-y");
+  assert.equal(
+    shotName("/settings/general", "dark", { w: 360, h: 800 }),
+    "settings-general-dark-360x800.png",
+  );
   assert.equal(
     shotName("/settings/general", "dark", { w: 390, h: 844 }),
     "settings-general-dark-390x844.png",
@@ -262,7 +270,7 @@ test("--url: forces media and the stored theme for both themes, shoots every rou
   assert.equal(r.code, 0, r.stderr);
   const out = path.join(r.dir, "shots");
   const names = ["root", "settings-general"].flatMap((s) =>
-    ["light", "dark"].flatMap((t) => ["1280x800", "390x844"].map((v) => `${s}-${t}-${v}.png`)),
+    ["light", "dark"].flatMap((t) => ["1280x800", "360x800"].map((v) => `${s}-${t}-${v}.png`)),
   );
   for (const n of names) {
     assert.ok(existsSync(path.join(out, n)), n);
@@ -273,7 +281,7 @@ test("--url: forces media and the stored theme for both themes, shoots every rou
   }
   assert.match(
     r.stdout,
-    /I looked at: \/ \/settings\/general \(1280x800, 390x844; light, dark\) — 8 screenshots saved in /,
+    /I looked at: \/ \/settings\/general \(1280x800, 360x800; light, dark\) — 8 screenshots saved in /,
   );
 
   // One session, every call in it, --json on each one whose answer is read.
@@ -309,10 +317,12 @@ test("--url: forces media and the stored theme for both themes, shoots every rou
   lines.forEach((l, i) => {
     if (!l.startsWith("open ") || lines[i + 1]?.startsWith("storage")) return;
     assert.equal(lines[i + 1], "wait --load networkidle --timeout 15000");
+    // Both loaders count: `Loading` (aria-label) and SkeletonList (aria-busy, label in hidden text).
     assert.match(
       lines[i + 2],
       /^wait --fn .*getElementById\("root"\).*\[role="status"\]\[aria-label\^="Loading"\].* --timeout 15000$/,
     );
+    assert.match(lines[i + 2], /\[role="status"\]\[aria-busy="true"\]/);
     assert.match(lines[i + 3], /^eval .*data-theme/);
   });
   assert.equal(lines.filter((l) => l.startsWith("screenshot")).length, 8);
@@ -495,6 +505,30 @@ test("SIGTERM mid-run closes the browser session and stops Vite", async () => {
   assert.equal(r.code, 143);
   assert.match(r.stderr, /SIGTERM, cleaning up/);
   assert.equal(r.calls.map(line).at(-1), "close");
+  assert.equal(alive(JSON.parse(readFileSync(record, "utf8")).pid), false, "vite left running");
+});
+
+test("SIGTERM: a call in flight that returns while Vite stops does not lead to a call after close", async () => {
+  const root = fakeRoot();
+  const record = path.join(root, "vite.json");
+  const port = await freeBlock();
+  // The first screenshot returns ~300 ms after it starts, while Vite takes 1.5 s to stop: without
+  // the stop, capture would go on to the next viewport and reopen the session after `close`.
+  const r = await run(["--port", String(port), "--wait-ms", "0"], {
+    env: {
+      POLVO_WEBSHOT_ROOT: root,
+      FAKE_VITE_RECORD: record,
+      FAKE_VITE_SLOW_EXIT: "1",
+      FAKE_AB_HANG_ON: "screenshot",
+      FAKE_AB_HANG_MS: "300",
+    },
+    signalWhen: /"screenshot"/,
+  });
+  assert.equal(r.code, 143);
+  assert.match(r.stderr, /SIGTERM, cleaning up/);
+  const lines = r.calls.map(line);
+  assert.equal(lines.filter((l) => l === "close").length, 1);
+  assert.equal(lines.at(-1), "close", `calls after close: ${lines.join(" | ")}`);
   assert.equal(alive(JSON.parse(readFileSync(record, "utf8")).pid), false, "vite left running");
 });
 

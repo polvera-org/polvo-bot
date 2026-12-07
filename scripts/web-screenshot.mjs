@@ -28,7 +28,12 @@ const ROOT = process.env.POLVO_WEBSHOT_ROOT || path.resolve(path.dirname(SELF), 
 const DEFAULT_OUT = "apps/web/test/screenshots";
 const DEFAULT_PORT = 4410;
 const RUN_PORTS = 100;
-const SHORTHAND = { 1280: { w: 1280, h: 800 }, 390: { w: 390, h: 844 } };
+// 360 is the phone width apps/web's README and route DESIGN.md files check; 390 is kept as a shorthand.
+const SHORTHAND = {
+  1280: { w: 1280, h: 800 },
+  390: { w: 390, h: 844 },
+  360: { w: 360, h: 800 },
+};
 const THEMES = ["light", "dark"];
 const DIST = [
   "packages/ui/dist",
@@ -50,12 +55,13 @@ Vite dev server in mock mode (signed in as the fixture owner, no API or database
 given, and stops it and the browser when done. Routes default to /.
 
   --out <dir>            where the PNGs go (default ${DEFAULT_OUT}, gitignored)
-                         named <route>-<theme>-<w>x<h>.png, e.g. settings-general-dark-390x844.png
+                         named <route>-<theme>-<w>x<h>.png, e.g. settings-general-dark-360x800.png
   --url <origin>         shoot a server that is already running instead of starting Vite
   --port <n>             Vite's port (default: the first free one in $POLVO_PORT_BASE..+99, or ${DEFAULT_PORT}
                          when POLVO_PORT_BASE is unset; must lie in that range when it is set)
   --api <url>            run Vite against a real API (VITE_MOCK=0, VITE_DEV_API_TARGET=<url>)
-  --widths <csv>         viewports, WxH (default 1280x800,390x844; 1280 and 390 alone also work)
+  --widths <csv>         viewports, WxH (default 1280x800,360x800; 1280, 360 and 390 alone
+                         also work, 390 meaning 390x844)
   --themes <csv>         light, dark or both (default light,dark)
   --full                 capture the full page, not only the viewport
   --wait-selector <css>  wait for this element after each load
@@ -76,7 +82,7 @@ export function parseArgs(argv, env = process.env, root = ROOT) {
     url: null,
     port: null,
     api: null,
-    viewports: [SHORTHAND[1280], SHORTHAND[390]],
+    viewports: [SHORTHAND[1280], SHORTHAND[360]],
     themes: [...THEMES],
     full: false,
     waitSelector: null,
@@ -183,7 +189,7 @@ function viewportOf(v) {
   const vp = m && { w: +m[1], h: +m[2] };
   if (!vp || vp.w < 1 || vp.h < 1 || vp.w > 8192 || vp.h > 8192)
     throw new UsageError(
-      `bad viewport "${v}": give WxH, e.g. 1280x800 (1280 and 390 alone also work)`,
+      `bad viewport "${v}": give WxH, e.g. 1280x800 (1280, 360 and 390 alone also work)`,
     );
   return vp;
 }
@@ -335,10 +341,14 @@ async function stopVite(vite) {
   }
 }
 
-/** One agent-browser call in our session, with --json; throws on failure, returns `data`. */
-function browser(bin, session) {
+/** One agent-browser call in our session, with --json; throws on failure, returns `data`. Once
+    `stopping()` is true it throws without spawning: a call after `close` would start a new browser
+    that nothing stops. */
+function browser(bin, session, stopping = () => false) {
   return (...args) =>
     new Promise((resolve, reject) => {
+      if (stopping())
+        return reject(new Error(`agent-browser ${args[0]}: not run, the browser is being closed`));
       const child = spawn(bin, ["--session", session, "--json", ...args], {
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -371,10 +381,13 @@ function browser(bin, session) {
     });
 }
 
-// Ready: the app mounted (when there is a #root) and none of its loaders is left (apps/web's
-// full-page `Loading` and `SkeletonList` are role="status" labelled "Loading…"; the toasts' status
-// region is not). A dev server mounts the loader long before the route's modules arrive.
-const PAGE_READY = `(() => { const r = document.getElementById("root"); return (!r || r.childElementCount > 0) && !document.querySelector('[role="status"][aria-label^="Loading"]'); })()`;
+// Ready: the app mounted (when there is a #root) and none of its loaders is left: apps/web's
+// full-page `Loading` is role="status" with aria-label "Loading…", and @polvo/ui's `SkeletonList`
+// (QueryView's pending state) is role="status" aria-busy="true" with its label in hidden text. The
+// toasts' status region is neither. A dev server mounts the loader long before the route's modules
+// arrive, and mock requests resolve in the page with no network traffic to wait on.
+export const LOADING_SELECTOR = `[role="status"][aria-label^="Loading"], [role="status"][aria-busy="true"]`;
+const PAGE_READY = `(() => { const r = document.getElementById("root"); return (!r || r.childElementCount > 0) && !document.querySelector('${LOADING_SELECTOR}'); })()`;
 const THEME_PROBE = `JSON.stringify({ dataTheme: document.documentElement.getAttribute("data-theme"), dark: matchMedia("(prefers-color-scheme: dark)").matches })`;
 const NEXT_FRAME = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`;
 
@@ -442,8 +455,11 @@ async function main(argv = process.argv.slice(2), env = process.env) {
   let vite = null;
   let opened = false;
   let cleaning = null;
+  // Set before the browser is closed, so a call that was in flight cannot lead capture to reopen it.
+  let stopping = false;
   const cleanup = () =>
     (cleaning ??= (async () => {
+      stopping = true;
       if (opened)
         spawnSync(bin, ["--session", session, "close"], {
           stdio: "ignore",
@@ -475,7 +491,7 @@ async function main(argv = process.argv.slice(2), env = process.env) {
     }
 
     mkdirSync(o.out, { recursive: true });
-    const ab = browser(bin, session);
+    const ab = browser(bin, session, () => stopping);
     opened = true;
     const saved = await capture(ab, origin, o, (f) => console.log(f));
 
