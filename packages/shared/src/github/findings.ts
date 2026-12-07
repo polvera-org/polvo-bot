@@ -9,6 +9,10 @@ export const GITHUB_FINDING_SEVERITIES = ["minor", "major", "needs_human"] as co
 export const githubFindingSeverity = z.enum(GITHUB_FINDING_SEVERITIES);
 export type GithubFindingSeverity = z.infer<typeof githubFindingSeverity>;
 
+/**
+ * `permissions` (#258): who is allowed to do something. The plugin holds such a finding as a
+ * question for the owner, whatever severity the reviewer wrote. Additive: stored rows still parse.
+ */
 export const GITHUB_FINDING_CATEGORIES = [
   "style",
   "lint",
@@ -16,6 +20,7 @@ export const GITHUB_FINDING_CATEGORIES = [
   "bug",
   "design",
   "security",
+  "permissions",
   "behaviour",
   "tests",
   "other",
