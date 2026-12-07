@@ -1,9 +1,26 @@
-// The crabagent profile: Sandcrab's own coding agent, one native binary launched as
-// `crabagent --template <template> acp`, speaking ACP v1 on stdio. A profile is data and pure
-// functions: it never spawns and never reads the disk.
+// The crabagent profile: Sandcrab's own coding agent, one native binary speaking ACP v1 on stdio.
+// A profile is data and pure functions: it never spawns and never reads the disk. Two ways to run:
 //
-// What sets it apart from every other harness: the agent's process runs none of the run's work.
-// Each session gets a Sandcrab sandbox the agent creates itself, with the session's folders mounted
+// `polvo` (the default, #295): `crabagent acp --host-sandbox`. Its tools run in its own process,
+// so polvo's per-run isolation is its whole boundary: like any other agent CLI the process starts
+// on the run launcher (no `placement`), as the space's run user under POLVO_ISOLATION=users or in
+// the run's Sandcrab sandbox under POLVO_ISOLATION=sandcrab. What crabagent cannot enforce there,
+// polvo does:
+// - Read-only folders: crabagent refuses a write into `_meta.sandcrab.readOnlyDirectories` in its
+//   file tools only; `bash` writes as the run user. The mirrors are read-only for that user at the
+//   OS level (host-owned, group read-only; a read-only mount in a sandbox: the launch spec gives
+//   them `ro`). No run user (POLVO_ISOLATION=none): no wall at all, so the run is refused.
+// - Leftovers: a program that calls `setsid`, or outlives a crabagent killed with SIGKILL, is
+//   ended by the run user's sweep when the space's last run ends, or with the run's sandbox.
+// - The flags this mode refuses (`--template`, `--network`, `--env`) and `SANDCRAB_BACKEND` are
+//   never passed; nor `SANDCRAB_CRABD`, `--templates-dir` or the owner's `SANDCRAB_HOME`.
+// - Keys: the state root (`SANDCRAB_HOME`) is a new empty per-run folder, so no key saved by
+//   `/login` is in it, and only the model proxy's token is in the environment: a provider the
+//   proxy cannot carry, or a run it was not granted, is refused (`crabagentKeyRefusal`).
+//
+// `libkrun` and `docker` (for a computer one person owns, POLVO_ISOLATION=none):
+// `crabagent --template <template> acp`. The agent's process runs none of the run's work. Each
+// session gets a Sandcrab sandbox the agent creates itself, with the session's folders mounted
 // at their own paths, and every file and command tool runs there. So:
 // - `placement: "host"`: the process starts on the host as the space's run user even when harness
 //   runs are sandboxed (`POLVO_ISOLATION=sandcrab`); it isolates its own tools. polvo's MCP token,
@@ -20,9 +37,10 @@
 //   CRABAGENT_PROVIDER, CRABAGENT_BASE_URL, CRABAGENT_MODEL     the model provider (the base URL
 //                                                               is the model proxy's when routed)
 //   <the provider's key variable>                               the model proxy's token, else the key
-//   SANDCRAB_BACKEND                                            docker | libkrun, never a default
-//   SANDCRAB_HOME, SANDCRAB_CRABD                               optional, from the plugin settings
-// and one path on argv, `--templates-dir <dir>`, when the setting names one.
+//   SANDCRAB_BACKEND                                            docker | libkrun (not for polvo)
+//   SANDCRAB_HOME, SANDCRAB_CRABD                               optional, from the plugin settings;
+//                                                               for polvo, SANDCRAB_HOME is per run
+// and one path on argv, `--templates-dir <dir>`, when the setting names one (not for polvo).
 //   CRABAGENT_SESSIONS_DIR                                      the session journals (resume)
 //   CRABAGENT_ACP_MODE, CRABAGENT_PERMISSION_TIMEOUT_SECS       ask; how long a request may wait
 //   CRABAGENT_MCP_CALL_TIMEOUT_SECS                             longer than polvo holds a tool call
@@ -45,8 +63,13 @@ export const CRABAGENT_MODES = { read: "ask", edit: "ask" } as const;
 /** `auto` runs every call without asking. */
 export const CRABAGENT_FORBIDDEN_MODES = ["auto"];
 
-export const CRABAGENT_BACKENDS = ["docker", "libkrun"] as const;
+/** `polvo`: polvo's own isolation (`acp --host-sandbox`). `libkrun`, `docker`: crabagent's own sandbox. */
+export const CRABAGENT_BACKENDS = ["polvo", "libkrun", "docker"] as const;
 export type CrabagentBackend = (typeof CRABAGENT_BACKENDS)[number];
+export const CRABAGENT_DEFAULT_BACKEND: CrabagentBackend = "polvo";
+
+/** The per-run state root of a `polvo` run (`SANDCRAB_HOME`), in the run's folder: new and empty each run. */
+export const CRABAGENT_STATE_DIR = "sandcrab-home";
 
 export const CRABAGENT_DEFAULT_TEMPLATE = "ts-dev";
 
@@ -142,6 +165,16 @@ export function crabagentRouteOf(o: Pick<CrabagentProfileOptions, "provider" | "
 /** Whether crabagent's tools run in a Sandcrab sandbox crabagent makes, apart from its process. */
 export const isOwnSandbox = (backend: CrabagentBackend | null): boolean => backend === "docker" || backend === "libkrun";
 
+/**
+ * What a `polvo` process gets in the key's variable outside a run (the health check): `session/new`
+ * needs one to be there and checks nothing else (no request is sent), so the probe still says
+ * whether crabagent starts a conversation, and the key stays with polvo.
+ */
+export const PROBE_KEY = "polvo-probe-not-a-key";
+
+export const NO_RUN_USER =
+  "crabagent's tools run in its own process with polvo's isolation, and this install runs agents as polvo's own user (POLVO_ISOLATION=none): nothing would keep its commands out of the read-only folders or end what they leave running. Choose libkrun or docker as the Sandcrab backend under Advanced on the crabagent plugin page.";
+
 export const UNROUTABLE_PROVIDER =
   "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode or Anthropic, with no base URL, on the crabagent plugin page.";
 /**
@@ -182,6 +215,10 @@ export const CRABAGENT_PERMISSION_TIMEOUT_SECS = 24 * 60 * 60;
  */
 export const CRABAGENT_SETTLE_MS = 8500;
 
+/** How long to wait after the result: crabagent's own sandbox needs CRABAGENT_SETTLE_MS; polvo's, the ACP default. */
+export const crabagentSettleMs = (backend: CrabagentBackend | null): number | undefined =>
+  isOwnSandbox(backend) ? CRABAGENT_SETTLE_MS : undefined;
+
 /**
  * How long polvo holds one call of its own tool (an approval the owner has not answered) before
  * it answers "pending" and the agent asks again with `wait`.
@@ -198,7 +235,7 @@ export const NOT_SIGNED_IN =
   "crabagent has no API key. Paste the key of the chosen provider on the crabagent plugin page.";
 
 export const NO_BACKEND =
-  "crabagent has no Sandcrab backend. Choose docker or libkrun on the crabagent plugin page; polvo never picks one.";
+  "crabagent's Sandcrab backend is not one it knows. Choose one under Advanced on the crabagent plugin page.";
 export const NO_MODEL =
   "crabagent has no model for this provider. Give the agent a model, or list models on the crabagent plugin page.";
 export const NO_BASE_URL =
@@ -208,7 +245,7 @@ export interface CrabagentProfileOptions {
   provider: CrabagentProvider;
   /** For `openai-compatible` (required) and the presets (another address of the same API). Never for `anthropic`. */
   baseUrl: string | null;
-  /** Null: no backend chosen, and every run is refused. */
+  /** Null: a backend that is not one of CRABAGENT_BACKENDS, and every run is refused. */
   backend: CrabagentBackend | null;
   template: string;
   models: HarnessModel[];
@@ -278,13 +315,16 @@ export function modelHostsOf(o: Pick<CrabagentProfileOptions, "provider" | "base
  * `sessions` in it: crabagent exits at start when its sessions folder belongs to another user,
  * and a folder polvo made belongs to polvo's user, not to the run user the process runs as.
  */
-export function crabagentHomes(req: RunRequest): AcpHomes {
+export function crabagentHomes(req: RunRequest, backend: CrabagentBackend | null = null): AcpHomes {
   const own = join(req.stateDir ?? req.runDir, CRABAGENT_HARNESS_ID);
+  // `polvo`: a state root of the run's own, made new (an earlier attempt's is removed first) and
+  // removed with the run, so it holds no key `/login` saved; never the owner's, never HOME's.
+  const stateRoot = backend === "polvo" ? join(req.runDir, CRABAGENT_STATE_DIR) : null;
   return {
-    env: { CRABAGENT_SESSIONS_DIR: join(own, "sessions") },
+    env: { CRABAGENT_SESSIONS_DIR: join(own, "sessions"), ...(stateRoot ? { SANDCRAB_HOME: stateRoot } : {}) },
     args: [],
     make: req.stateDir ? [own] : [],
-    perRun: req.stateDir ? [] : [own],
+    perRun: [...(req.stateDir ? [] : [own]), ...(stateRoot ? [stateRoot] : [])],
   };
 }
 
@@ -448,6 +488,29 @@ export function crabagentUpstreamAuth(o: Pick<CrabagentProfileOptions, "provider
   return { baseUrl: up.baseUrl, headers: up.headers(auth.value), routes: [...up.routes] };
 }
 
+/** `--host-sandbox` refuses `--template`, `--network`, `--env` and a backend: none is passed with it. */
+function argvOf(o: CrabagentProfileOptions, bin: string): string[] {
+  if (!isOwnSandbox(o.backend)) return [bin, "acp", "--host-sandbox"];
+  return [
+    bin,
+    "--template",
+    o.template,
+    // Without it a run finds no template: its cwd is the checkout, not Sandcrab's repository.
+    ...(o.templatesDir ? ["--templates-dir", o.templatesDir] : []),
+    "acp",
+  ];
+}
+
+/** crabagent's own sandbox's variables. None for `polvo`: its state root is the run's own (`crabagentHomes`). */
+function sandcrabEnv(o: CrabagentProfileOptions): Record<string, string> {
+  if (!o.backend || !isOwnSandbox(o.backend)) return {};
+  return {
+    SANDCRAB_BACKEND: o.backend,
+    ...(o.sandcrabHome ? { SANDCRAB_HOME: o.sandcrabHome } : {}),
+    ...(o.crabd ? { SANDCRAB_CRABD: o.crabd } : {}),
+  };
+}
+
 function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; env: Record<string, string> } {
   const { req, bins } = i;
   // Refused here, before anything starts: crabagent would exit with its own error, and polvo
@@ -461,22 +524,13 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
   if (!model && o.provider !== "anthropic") throw new AcpError("refused_run", NO_MODEL);
   const roots = crabagentAllowedRoots(req);
   return {
-    argv: [
-      bins[CRABAGENT_BIN] ?? CRABAGENT_BIN,
-      "--template",
-      o.template,
-      // Without it a run finds no template: its cwd is the checkout, not Sandcrab's repository.
-      ...(o.templatesDir ? ["--templates-dir", o.templatesDir] : []),
-      "acp",
-    ],
+    argv: argvOf(o, bins[CRABAGENT_BIN] ?? CRABAGENT_BIN),
     env: {
       CRABAGENT_PROVIDER: o.provider,
       // Only without a route, so never for Anthropic: it would win over the proxy's base URL.
       ...(o.baseUrl && !route ? { CRABAGENT_BASE_URL: o.baseUrl } : {}),
       ...(model ? { CRABAGENT_MODEL: model } : {}),
-      SANDCRAB_BACKEND: o.backend,
-      ...(o.sandcrabHome ? { SANDCRAB_HOME: o.sandcrabHome } : {}),
-      ...(o.crabd ? { SANDCRAB_CRABD: o.crabd } : {}),
+      ...sandcrabEnv(o),
       // The mode a session starts in; hardening sets it again and checks the report.
       CRABAGENT_ACP_MODE: CRABAGENT_MODES.read,
       CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
@@ -487,9 +541,21 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
   };
 }
 
+/**
+ * A run this backend must not take (`runRefusal`): `polvo` needs a run user, the only OS wall its
+ * tools have; then, for every backend, the key rule (`crabagentKeyRefusal`).
+ */
+export function crabagentRunRefusal(o: CrabagentProfileOptions, req: RunRequest): string | null {
+  // Without a backend the launch says to choose one.
+  if (!o.backend) return null;
+  if (o.backend === "polvo" && !req.runAs) return NO_RUN_USER;
+  return crabagentKeyRefusal(o, { ownSandbox: isOwnSandbox(o.backend), proxied: req.modelProxy != null });
+}
+
 export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
   const anthropic = o.provider === "anthropic";
   const routed = crabagentRouteOf(o) !== null;
+  const own = isOwnSandbox(o.backend);
   return {
     id: CRABAGENT_HARNESS_ID,
     name: "crabagent",
@@ -498,16 +564,16 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     models: o.models.length > 0 ? o.models.map((m) => ({ ...m })) : CRABAGENT_PROVIDER_MODELS[o.provider].map((m) => ({ ...m })),
     probeBin: CRABAGENT_BIN,
     launch: (i) => launch(o, i),
-    homes: crabagentHomes,
-    // On the host, as the run user: its tools run in the sandbox it makes (top of this file).
-    placement: "host",
+    homes: (req) => crabagentHomes(req, o.backend),
+    // crabagent's own sandbox: on the host, as the run user, its tools in the sandbox it makes.
+    // `polvo`: on the run launcher, inside polvo's isolation, as every other agent CLI (top of
+    // this file).
+    ...(own ? { placement: "host" as const } : {}),
     sessionDirs: crabagentSessionDirs,
-    // The key rule (`crabagentKeyRefusal`), for runs only: the health check opens no session that
-    // runs a tool. Without a backend the launch says to choose one.
-    runRefusal: (req) =>
-      o.backend ? crabagentKeyRefusal(o, { ownSandbox: isOwnSandbox(o.backend), proxied: req.modelProxy != null }) : null,
+    // For runs only: the health check opens no session that runs a tool.
+    runRefusal: (req) => crabagentRunRefusal(o, req),
     // No `computer`: a computer run is refused. Its tools would run in crabagent's sandbox, not
-    // in the agent's computer.
+    // in the agent's computer; with `polvo` the computer is not checked with crabagent yet.
     modes: { ...CRABAGENT_MODES },
     forbiddenModes: [...CRABAGENT_FORBIDDEN_MODES],
     // crabagent sends `current_mode_update` after every `session/set_mode`, changed or not.
@@ -534,7 +600,10 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     // nothing that starts a program; nothing is stripped.
     controlFiles: [],
     auth: {
-      env: (a): Record<string, string> => (a.kind === "secret" ? { [CRABAGENT_KEY_ENV[o.provider]]: a.value } : {}),
+      // `polvo`: never the key, even in the health check's environment (PROBE_KEY there); a run
+      // gets the proxy's token (`proxyEnv`) or is refused.
+      env: (a): Record<string, string> =>
+        a.kind === "secret" ? { [CRABAGENT_KEY_ENV[o.provider]]: own ? a.value : PROBE_KEY } : {},
       metered: (a) => a.kind === "secret",
       notSignedIn: NOT_SIGNED_IN,
     },

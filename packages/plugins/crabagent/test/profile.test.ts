@@ -195,7 +195,7 @@ describe("refused before anything starts", () => {
     expect(started(req)).toBe(false);
   };
 
-  it("no backend chosen: polvo never picks one", () => refusedWith(profileOf({ backend: null }), NO_BACKEND));
+  it("a backend it does not know: none is guessed", () => refusedWith(profileOf({ backend: null }), NO_BACKEND));
 
   it("an OpenAI-compatible provider with no base URL", () =>
     refusedWith(profileOf({ provider: "openai-compatible", baseUrl: null }), NO_BASE_URL));
@@ -603,27 +603,32 @@ describe("the key under polvo's isolation (crabagent's tools in its own process)
   });
 
   it("a run meets the rule before anything starts, for any backend that is not crabagent's own sandbox", async () => {
-    // The host-sandbox backend (#295) is not one of the settings yet: stand one in.
-    const hostSandbox = { backend: "polvo" as unknown as CrabagentProfileOptions["backend"] };
-    const refused = async (over: Partial<CrabagentProfileOptions>, message: string, modelProxy: RunRequest["modelProxy"]) => {
-      const profile = profileOf({ ...hostSandbox, ...over });
-      const req = request({ profile, request: { model: "m", modelProxy } });
+    // A run user, and the run launcher bound (it runs the scripted agent as the test's own user).
+    const runAs = { uid: process.getuid!(), gid: process.getgid!() };
+    const unbind = bindRunLauncher(createFakeLauncher());
+    try {
+      const refused = async (over: Partial<CrabagentProfileOptions>, message: string, modelProxy: RunRequest["modelProxy"]) => {
+        const profile = profileOf({ backend: "polvo", ...over });
+        const req = request({ profile, request: { model: "m", modelProxy, runAs } });
+        const { events } = await run(req, { profile });
+        expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+        expect((last(events) as { message: string }).message).toContain(message);
+        expect(started(req)).toBe(false);
+      };
+      await refused(open, UNROUTABLE_PROVIDER, PROXY);
+      await refused(routed, NO_MODEL_PROXY, undefined);
+      const profile = profileOf({ backend: "polvo", ...routed });
+      const req = request({ profile, request: { modelProxy: PROXY, runAs } });
       const { events } = await run(req, { profile });
-      expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
-      expect((last(events) as { message: string }).message).toContain(message);
-      expect(started(req)).toBe(false);
-    };
-    await refused(open, UNROUTABLE_PROVIDER, PROXY);
-    await refused(routed, NO_MODEL_PROXY, undefined);
-    const profile = profileOf({ ...hostSandbox, ...routed });
-    const req = request({ profile, request: { modelProxy: PROXY } });
-    const { events } = await run(req, { profile });
-    expect(last(events)).toMatchObject({ kind: "result", ok: true });
-    expect(JSON.stringify(launched(req))).not.toContain(API_KEY);
+      expect(last(events)).toMatchObject({ kind: "result", ok: true });
+      expect(JSON.stringify(launched(req))).not.toContain(API_KEY);
+    } finally {
+      unbind();
+    }
   });
 
   it("the health check is not a run: it is not refused, and it runs no tool", async () => {
-    const profile = profileOf({ backend: "polvo" as unknown as CrabagentProfileOptions["backend"], ...routed });
+    const profile = profileOf({ backend: "polvo", ...routed });
     const home = temp();
     const script = join(home, "script.json");
     writeFileSync(script, JSON.stringify(fakeAcpScript(profile, [])));
