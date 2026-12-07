@@ -17,6 +17,9 @@
 ### Agents
 
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+- crabagent's billing help now says what is true: an API key is always pay per use, so
+  Subscription changes nothing, and the cost is exact only with Anthropic (polvo estimates it for
+  OpenRouter, OpenAI and the others).
 - **A headless browser is in the image.** `agent-browser` and its engine, Chrome for Testing's
   `chrome-headless-shell`, with their libraries and fonts, come with the image (about 335 MB more
   on disk), so agents need no download to open a page in a browser. The screenshot step agents

@@ -102,6 +102,16 @@ describe("the manifest", () => {
     const backend = manifest.settings!.fields.find((f) => f.key === "backend")!;
     expect(backend).not.toHaveProperty("default");
   });
+
+  it("says a key is always pay per use, and the cost is exact only for Anthropic", () => {
+    const help = (key: string) => crabagentPlugin.manifest.settings!.fields.find((f) => f.key === key)?.help ?? "";
+    expect(help("billing")).toMatch(/An API key is always pay per use/);
+    expect(help("billing")).toMatch(/Subscription changes nothing/);
+    expect(help("billing")).toMatch(/exact only with Anthropic/);
+    expect(help("billing")).toMatch(/polvo estimates it/);
+    expect(help("billing")).not.toMatch(/runs count \$0/);
+    expect(help(CRABAGENT_API_KEY_SLOT)).toMatch(/always billed per use/);
+  });
 });
 
 describe("the registered harness", () => {
@@ -111,6 +121,15 @@ describe("the registered harness", () => {
       const h = host.registry.harness(CRABAGENT_PLUGIN_ID)!;
       expect(h.billing?.mode).toBe("metered");
       expect(JSON.stringify(h.billing)).not.toContain(API_KEY);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("a key bills per use even with Subscription chosen, as the help says", async () => {
+    const host = await hosted({ backend: "libkrun", billing: "subscription" }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
+    try {
+      expect(host.registry.harness(CRABAGENT_PLUGIN_ID)!.billing?.mode).toBe("metered");
     } finally {
       await host.dispose();
     }
