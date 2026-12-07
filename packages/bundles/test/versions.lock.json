@@ -48,8 +48,8 @@
     "hash": "5fc8689ab54c9142ed5ac34c262bf67f41cf342022612a7d8a7717d0ebb7cedc"
   },
   "core/live-qa": {
-    "version": 2,
-    "hash": "c260cb59ca554d1c262e6c46c0283bddcd9190e66181c28dde874eef1a1635bf"
+    "version": 1,
+    "hash": "6c0a4592aaf8402acd43b2b486bab70300fa145d6805f07b50b12ff48c00e5d0"
   },
   "core/make-a-code-change": {
     "version": 4,
