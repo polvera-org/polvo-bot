@@ -20,6 +20,11 @@
   permission, owner, role, membership or login check, or a route or action opened to more or fewer
   callers, is now its own category and always a question for you, whatever label the reviewer
   gave it: it is never fixed on its own. The review's message says how many were sent to you.
+- **The reviewer and the fixer know what a pull request is for.** Both are now given the
+  repository's `AGENTS.md` as its base branch has it (never the pull request's own version) and
+  the issues the description links with "Closes #n", "Fixes #n", "Resolves #n" or "Part of #n",
+  as data. An issue written by someone outside the repository is not shown, and only comments by
+  people inside the repository (and those listed in Who may answer) are given.
 
 ### Work loop
 
