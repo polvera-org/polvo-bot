@@ -30,7 +30,7 @@ Nothing here takes away a right the license gives you, or adds a condition the l
 
 ## 4. Your information
 
-What we collect, why, how long we keep it, and how to have it deleted is in the [Privacy Policy](https://polvo.work/privacy). In short: the answers you type, plus a few things noted along the way (the page that sent you, campaign tags in the link, which button brought you, your browser's language and type, and how far into the form you got).
+What we collect, why, how long we keep it, and how to have it deleted is in the [Privacy Policy](https://polvo.work/privacy). In short: each page view sends one anonymous count (the page, your timezone, the linking site's domain, campaign tags and your device type), kept only as daily totals. On the waitlist, we keep the answers you type, plus a few things noted along the way (the page that sent you, campaign tags in the link, which button brought you, your browser's language and type, and how far into the form you got).
 
 ## 5. Emails and calls
 
