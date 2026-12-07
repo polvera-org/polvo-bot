@@ -10,7 +10,9 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -99,10 +101,15 @@ function run(cmd, args, { env = baseEnv(), input = "", cwd = TMP } = {}) {
     let stderr = "";
     child.stdout.on("data", (c) => (stdout += c));
     child.stderr.on("data", (c) => (stderr += c));
+    // A command that cannot start (not on PATH): a failed result naming it, not a crash.
+    child.on("error", (e) =>
+      resolve({ code: null, stdout, stderr: `${stderr}spawn ${cmd}: ${e.message}\n` }),
+    );
     child.on("close", (code) => resolve({ code, stdout, stderr }));
     // A script that exits without reading its input (a refusal) closes the pipe: not an error.
+    // Nor is a pipe to a command that never started: its "error" above is the result.
     child.stdin.on("error", (e) => {
-      if (e.code !== "EPIPE") throw e;
+      if (e.code !== "EPIPE" && child.pid !== undefined) throw e;
     });
     child.stdin.end(input);
   });
@@ -487,13 +494,51 @@ const sockDirs = [];
 after(() => {
   for (const d of sockDirs) rmSync(d, { recursive: true, force: true });
 });
-// The caller's PATH without any dir that holds an agent-browser (a real install in ~/.local/bin,
-// the baked shim in an agent's box) and without relative entries, so the browser tests see only
-// the commands they set up themselves.
-const CALLER_PATH = (process.env.PATH ?? "")
-  .split(":")
-  .filter((d) => path.isAbsolute(d) && !existsSync(path.join(d, "agent-browser")))
-  .join(":");
+/**
+ * A PATH with no agent-browser on it and no relative entries. A dir that holds an agent-browser
+ * (a real install in ~/.local/bin, the baked shim in an agent's box, a distro package in /usr/bin)
+ * is not dropped, since it may hold bash, tar or curl too: it is replaced by a shadow dir under
+ * root that links every other entry of it.
+ */
+function withoutAgentBrowser(list, root) {
+  return list
+    .split(":")
+    .filter((d) => path.isAbsolute(d))
+    .map((d, i) => {
+      if (!existsSync(path.join(d, "agent-browser"))) return d;
+      const shadow = path.join(root, String(i));
+      mkdirSync(shadow, { recursive: true });
+      let names;
+      try {
+        names = readdirSync(d);
+      } catch (e) {
+        throw new Error(`cannot shadow ${d} (holds an agent-browser) on the test PATH: ${e.message}`);
+      }
+      for (const name of names) {
+        if (name !== "agent-browser") symlinkSync(path.join(d, name), path.join(shadow, name));
+      }
+      return shadow;
+    })
+    .join(":");
+}
+/** The first executable file named name on a PATH list, or "". */
+function onPath(name, list) {
+  for (const d of list.split(":")) {
+    const f = path.join(d, name);
+    try {
+      accessSync(f, constants.X_OK);
+      if (statSync(f).isFile()) return f;
+    } catch {
+      // Not there, or not executable: the next dir.
+    }
+  }
+  return "";
+}
+// The caller's PATH as the browser tests see it: only the agent-browser they set up themselves.
+const CALLER_PATH = withoutAgentBrowser(
+  process.env.PATH ?? "",
+  mkdtempSync(path.join(TMP, "path-")),
+);
 const browserEnv = (extra = {}) => ({
   PATH: CALLER_PATH,
   HOME: TMP,
@@ -781,6 +826,48 @@ test("test box: no agent-browser on its PATH until the test puts one there", asy
   assert.equal(r.stdout, "");
   const shim = await run("bash", ["-c", "type -P agent-browser"], { env: browserEnv() });
   assert.equal(shim.stdout, "");
+});
+
+test("test PATH: a dir with an agent-browser keeps its other tools, in its place", () => {
+  // As a distro package in /usr/bin or a Nix profile would: agent-browser next to the coreutils.
+  const work = mkdtempSync(path.join(TMP, "pathcase-"));
+  const shared = path.join(work, "shared");
+  const other = path.join(work, "other");
+  writeExe(path.join(shared, "agent-browser"), "#!/bin/bash\n");
+  writeExe(path.join(shared, "tar"), "#!/bin/bash\n");
+  writeExe(path.join(other, "curl"), "#!/bin/bash\n");
+  const list = withoutAgentBrowser(
+    `${other}:relative/bin::${shared}:${other}`,
+    path.join(work, "shadow"),
+  );
+  const dirs = list.split(":");
+  assert.equal(dirs.length, 3, list);
+  assert.equal(dirs[0], other);
+  assert.equal(dirs[2], other);
+  assert.ok(dirs[1].startsWith(path.join(work, "shadow")), list);
+  assert.equal(onPath("agent-browser", list), "");
+  assert.equal(onPath("tar", list), path.join(dirs[1], "tar"));
+  assert.equal(readFileSync(onPath("tar", list), "utf8"), "#!/bin/bash\n");
+  assert.equal(onPath("curl", list), path.join(other, "curl"));
+});
+
+test("test PATH: every tool the tests need from the caller is still on it", () => {
+  // Relative entries are dropped on purpose; only the caller's absolute dirs count.
+  const caller = (process.env.PATH ?? "")
+    .split(":")
+    .filter((d) => path.isAbsolute(d))
+    .join(":");
+  for (const tool of ["bash", "tar", "curl", "sha256sum", "unzip", "zip", "git"]) {
+    const had = onPath(tool, caller);
+    if (had) assert.notEqual(onPath(tool, CALLER_PATH), "", `${tool} (${had}) left the test PATH`);
+  }
+  assert.equal(onPath("agent-browser", CALLER_PATH), "");
+});
+
+test("run: a command that cannot start is a failed result naming it, not a crash", async () => {
+  const r = await run("polvo-no-such-command", [], { env: { PATH: CALLER_PATH } });
+  assert.equal(r.code, null);
+  assert.match(r.stderr, /spawn polvo-no-such-command: .*ENOENT/);
 });
 
 test("browser.pin: every key once, the pinned versions, 64-hex hashes", { skip: SKIP }, () => {
