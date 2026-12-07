@@ -148,8 +148,25 @@ crabagent's other limits (`CRABAGENT_MAX_TURNS`, retries, wall time, tokens and 
 loop limit, the compaction threshold and reserve) are not settings: polvo's own run limits (turns,
 time, budget) end a run, and crabagent's defaults stand below them.
 
-There is no install recipe yet: put the binary on the host and name it with `POLVO_CRABAGENT_BIN`
-or `binaryPath`.
+## The install
+
+In the workspace container, **Install crabagent** on the plugin page (or
+`POLVO_HARNESS_AUTO_INSTALL=crabagent`) runs the engine's `HarnessInstaller` with `crabagentRecipe`
+(`src/recipe.ts`) and the pin in `src/pin.ts`: Sandcrab's release `v0.3.0`,
+`crabagent-0.3.0-<x86_64|aarch64>-unknown-linux-musl.tar.gz` from
+`https://github.com/polvera-org/sandcrab/releases/download`. The archive's SHA-256 is checked, then
+`crabagent-0.3.0-<triple>/crabagent` alone is unpacked (`tar --no-same-owner
+--no-same-permissions`) and its own SHA-256 checked; only then is it put in place, 0755. The
+installer runs `crabagent --version` (`crabagent 0.3.0`) as its check user with the network refused,
+and switches `/opt/polvo-harness/crabagent/current` to it. That path reaches the plugin as
+`POLVO_CRABAGENT_BIN`; a `POLVO_CRABAGENT_BIN` set in the host's environment, or `binaryPath`,
+wins over it. `/opt/polvo-harness` is mounted read-only in every Sandcrab sandbox, so the same path
+runs under `POLVO_ISOLATION=users` and `POLVO_ISOLATION=sandcrab`.
+
+The build is static musl, so it runs on the container's glibc 2.36 (Sandcrab's glibc builds need
+2.39). A new pin: download both archives, check each against the release's `<archive>.sha256` and
+`SHA256SUMS`, hash the `crabagent` inside each, and record all four digests in `src/pin.ts`. Nothing
+is read from the release at install time but the archive itself.
 
 ## The launch
 
@@ -339,6 +356,9 @@ where the tools would share the process with a key, and that a launcher bound fo
 never sees the process of crabagent's own sandbox. `test/host-sandbox.test.ts`: the `polvo`
 backend on the run launcher, its argv, environment and per-run state root, the mirrors `ro` in the
 launch spec, the key never in an environment, and the refusals (no run user, no proxy grant).
+`test/recipe.test.ts`: the install recipe against archives made in the release's layout (both
+platforms' URLs and folders, an archive or a binary off its pin refused with nothing installed,
+`versionMatches`).
 
 Inside the workspace container (`pnpm test:isolation`, CI's isolation job):
 `packages/engine/test/isolation/files.test.ts` (a run user cannot change its space's mirror) and
@@ -443,6 +463,19 @@ runs as the caller):
   after the run.
 - a `setsid sleep` started by `bash` was still running after the run ended, as Sandcrab says:
   what the run user's sweep and the run's sandbox are for.
+
+### The release install (Sandcrab `v0.3.0`)
+
+7 December 2026, Linux x86_64. Both archives downloaded from the release; each SHA-256 equals the
+release's `<archive>.sha256`, its `SHA256SUMS` and GitHub's asset digest (the pins in
+`src/pin.ts`). x86_64: `file` says static-pie, `ldd` says statically linked, `--version` prints
+`crabagent 0.3.0`. The engine's real `HarnessInstaller` with `crabagentRecipe` and that pin, the
+release archive served from a loopback address: installed `0.3.0`, `current/crabagent` 0755 with
+the pinned binary digest; the same archive with one byte changed failed with the checksum message
+and left no `current`. That `current/crabagent` then ran the "`polvo` backend" check below with the
+same results (health `crabagent 0.3.0, signed in.`; the run ended `ok`). Not checked here: the
+`--version` check as the check user (no second uid on that computer: it ran as the caller). aarch64:
+both digests checked through the recipe's own `fetch`; never run.
 
 ## Not verified
 

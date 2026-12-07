@@ -545,11 +545,16 @@ from a harness's page go into `/opt/polvo-harness`.
 
 ### crabagent
 
-crabagent is Sandcrab's own coding agent. It is off until you switch it on, and Polvo cannot
-install it yet:
+crabagent is Sandcrab's own coding agent. It is off until you switch it on:
 
-- There is no install recipe. The binary must be inside Polvo's container, named by
-  `POLVO_CRABAGENT_BIN` in `polvo.env` or by the plugin's **crabagent binary** setting.
+- **Install crabagent** on its plugin page puts the version this release pins (Sandcrab's static
+  Linux build, `amd64` and `arm64`) in `/opt/polvo-harness/crabagent/current/crabagent`, like the
+  other agent CLIs: the download is checked against the archive's and the binary's pinned sha256,
+  then `crabagent --version` runs as the check user with no network before it is switched in.
+  `POLVO_HARNESS_AUTO_INSTALL=crabagent` installs it at start. `POLVO_CRABAGENT_BIN` in
+  `polvo.env`, or the plugin's **crabagent binary** setting, runs another binary instead.
+- The installed binary is reachable in both isolations: as the run user, and inside the run's
+  Sandcrab sandbox, which mounts `/opt/polvo-harness` read-only.
 - By default it runs inside Polvo's own isolation, like any other agent CLI: as the space's run
   user (`POLVO_ISOLATION=users`) or in the run's Sandcrab sandbox (`POLVO_ISOLATION=sandcrab`, the
   strongest). Its file and command tools run in its own process, so that isolation is its whole
