@@ -21,7 +21,7 @@ import {
   updateAgent,
   updateSpaceSettings,
 } from "@polvo/db";
-import { closeGhPrsExcept, saveGhIdentity, seeGhPr } from "@polvo/db/github";
+import { closeGhPrsExcept, saveGhIdentity, seeGhPr, upsertGhRepo } from "@polvo/db/github";
 import type { WorkCounts } from "@polvo/db";
 
 import {
@@ -596,6 +596,8 @@ describe.skipIf(!reachable)("work_status: in a space", () => {
         },
         new Date(Date.now() - 60_000),
       );
+    // The plugin polls the repository: its tracked pull requests are current.
+    await upsertGhRepo(t.space, "acme/app", { lastPollAt: new Date(), lastPollOutcome: "ok" });
     await seen(21);
     expect((await statusOf(open)).awaitingOwner).toBe(before + 1);
     // A pull request an agent opened with gh pr create, its child already closed: GitHub's list

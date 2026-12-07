@@ -12,7 +12,7 @@ import type { TestSpaces } from "./helpers.js";
 import { ts } from "../src/codec.js";
 import { createAgent } from "../src/repos/agents.js";
 import { createApproval, decideApproval } from "../src/repos/approvals.js";
-import { closeGhPrsExcept, saveGhIdentity, seeGhPr } from "../src/repos/github.js";
+import { closeGhPrsExcept, saveGhIdentity, seeGhPr, upsertGhRepo } from "../src/repos/github.js";
 import { createChild, setChildState } from "../src/repos/orchestration.js";
 import { createProposal, setProposalState } from "../src/repos/proposals.js";
 import { createReviewItem } from "../src/repos/review.js";
@@ -102,13 +102,13 @@ describe.skipIf(!reachable)("work counts", () => {
     });
   }
 
-  const approval = (w: World, expiresInMs: number) =>
+  const approval = (w: World, expiresInMs: number, binding: unknown = null) =>
     withSpaceDb(w.S, (db) =>
       createApproval(db, {
         originKind: "run",
         action: "Post",
         summary: "post",
-        binding: null,
+        binding,
         expiresInMs,
       }),
     );
@@ -154,20 +154,33 @@ describe.skipIf(!reachable)("work counts", () => {
   /** The GitHub plugin's account (`gh_identity`): the author of pull requests agents open. */
   const identity = (w: World, login: string | null = BOT) =>
     withSpaceDb(w.S, (db) => saveGhIdentity(db, { userId: 7, login }));
-  /** A pull request the GitHub plugin's poll tracks (`gh_prs`), open. */
-  const tracked = (
+  /** The GitHub plugin's last poll of `acme/app` (`gh_repos`): by default a good one just now. */
+  const polled = (
     w: World,
-    number: number,
-    o: { author?: string; draft?: boolean; base?: string } = {},
+    o: { paused?: boolean; at?: Date; outcome?: "ok" | "not_modified" | "rate_limited" | "error" } = {},
   ) =>
     withSpaceDb(w.S, (db) =>
+      upsertGhRepo(db, "acme/app", {
+        paused: o.paused ?? false,
+        lastPollAt: o.at ?? new Date(),
+        lastPollOutcome: o.outcome ?? "ok",
+      }),
+    );
+  /** A pull request the GitHub plugin's poll tracks (`gh_prs`), open, in a repository it polls. */
+  const tracked = async (
+    w: World,
+    number: number,
+    o: { author?: string; draft?: boolean; base?: string; head?: string } = {},
+  ) => {
+    await polled(w);
+    return withSpaceDb(w.S, (db) =>
       seeGhPr(
         db,
         {
           fullName: "acme/app",
           number,
           headSha: "a".repeat(40),
-          headRef: `polvo/pr-${number}`,
+          headRef: o.head ?? `polvo/pr-${number}`,
           baseRef: o.base ?? "dev",
           fromFork: false,
           draft: o.draft ?? false,
@@ -179,6 +192,7 @@ describe.skipIf(!reachable)("work counts", () => {
         new Date(Date.now() - 60_000),
       ),
     );
+  };
   /** The poll read the repo's open list: every tracked PR not in `open` is closed. */
   const stillOpen = (w: World, open: number[]) =>
     withSpaceDb(w.S, (db) => closeGhPrsExcept(db, "acme/app", open, new Date()));
@@ -413,6 +427,68 @@ describe.skipIf(!reachable)("work counts", () => {
     // A proposal that failed to publish waits on the owner: once.
     const p = await proposal(w, await child(w, "in_review"));
     await moveProposal(w, p.id, "failed");
+    expect(await awaiting(w)).toBe(1);
+  });
+
+  it("counts a proposal and the approval card that asks to open its pull request once; any other card on its own", async () => {
+    const w = await world();
+    const p = await proposal(w, await child(w, "in_review"));
+    // What requestPr stores: the card's binding names the proposal it opens.
+    await approval(w, DAY, { kind: "pr", proposalId: p.id, branch: "agent/x" });
+    expect(await awaiting(w)).toBe(1);
+    // A tool's card is tied to no proposal: it waits on the owner too.
+    await approval(w, DAY, { kind: "tool", tool: "post" });
+    expect(await awaiting(w)).toBe(2);
+    await approval(w, DAY);
+    expect(await awaiting(w)).toBe(3);
+  });
+
+  it("counts a tracked pull request of the plugin's account only from a branch Polvo named: the owner's own token opens theirs too", async () => {
+    const w = await world();
+    await identity(w);
+    // The plugin runs on a person's token: their own pull requests have the same author.
+    await tracked(w, 11, { head: "feature/x" });
+    await tracked(w, 12, { head: "main" });
+    expect(await awaiting(w)).toBe(0);
+    await tracked(w, 13, { head: "polvo/x" });
+    expect(await awaiting(w)).toBe(1);
+    await tracked(w, 14, { head: "agent/fix-306-1eedfc5c9eff" });
+    expect(await awaiting(w)).toBe(2);
+  });
+
+  it("does not count tracked pull requests of a repository no longer polled: paused, failing, or not polled for a day", async () => {
+    const w = await world();
+    await identity(w);
+    await tracked(w, 15);
+    expect(await awaiting(w)).toBe(1);
+    await polled(w, { paused: true });
+    expect(await awaiting(w)).toBe(0);
+    await polled(w, { outcome: "error" });
+    expect(await awaiting(w)).toBe(0);
+    await polled(w, { at: new Date(Date.now() - 2 * DAY) });
+    expect(await awaiting(w)).toBe(0);
+    // Rate limited: the poll goes on, the rows stand as the last good poll left them.
+    await polled(w, { outcome: "rate_limited" });
+    expect(await awaiting(w)).toBe(1);
+    await polled(w, { outcome: "not_modified" });
+    expect(await awaiting(w)).toBe(1);
+  });
+
+  it("without a row for the repository's poll, tracked pull requests do not count", async () => {
+    const w = await world();
+    await identity(w);
+    await tracked(w, 16);
+    await withSpaceDb(w.S, (db) => db.run(sql`DELETE FROM gh_repos WHERE full_name = 'acme/app'`));
+    expect(await awaiting(w)).toBe(0);
+  });
+
+  it("a stale draft flag of a repository no longer polled does not hide a pull request another record has open", async () => {
+    const w = await world();
+    const c = await child(w, "pr_open");
+    await withSpaceDb(w.S, (db) => setChildState(db, c.id, "pr_open", { patch: { prUrl: prUrl(17) } }));
+    await tracked(w, 17, { draft: true });
+    expect(await awaiting(w)).toBe(0);
+    await polled(w, { paused: true });
     expect(await awaiting(w)).toBe(1);
   });
 });

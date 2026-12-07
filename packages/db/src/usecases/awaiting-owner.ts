@@ -9,13 +9,32 @@
 // every open pull request with its author). So the records are read, not GitHub: each becomes a
 // thing with the keys it is known by (`child:`, `proposal:`, `url:`), and a thing counts only when
 // none of its keys was counted before. A pull request a record knows is merged, closed or a draft
-// (it waits on its author then) does not count.
+// (it waits on its author then) does not count. An approval card that asks to open a proposal's
+// pull request carries the proposal's id in its binding, and is that proposal, not a second thing.
+//
+// The poll's rows are trusted only while the repository is still polled: a paused repository, or
+// one whose poll fails or stopped, keeps rows that nothing closes, and they would count forever.
+import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { flag, num, stamp, strN } from "../repos/rows.js";
+import { flag, now, parsed, stamp, strN } from "../repos/rows.js";
 import { sql } from "../sql.js";
+import type { Sql } from "../sql.js";
 import { WAITING_PROPOSAL_STATES } from "../types.js";
 
 type Row = Record<string, unknown>;
+
+/** How recent a repository's last poll must be for its `gh_prs` rows to be read. */
+export const POLL_FRESH_MS = 24 * 60 * 60_000;
+
+/**
+ * `gh_prs p` rows of a repository the plugin still polls: not paused, its last poll recent and not
+ * an error (a rate-limited poll keeps going, and the rows stay as the last good poll left them).
+ */
+const polled = (db: Db): Sql => sql`EXISTS (
+  SELECT 1 FROM gh_repos r WHERE r.full_name = p.full_name
+    AND r.paused = ${bool.enc(false, db.kind)}
+    AND r.last_poll_outcome IN ('ok', 'not_modified', 'rate_limited')
+    AND r.last_poll_at > ${ts.enc(new Date(now().getTime() - POLL_FRESH_MS), db.kind)})`;
 
 const urlKey = (v: unknown): string | null => {
   const url = strN(v);
@@ -45,8 +64,11 @@ async function settledPulls(db: Db): Promise<Set<string>> {
   const work = await db.all<Row>(sql`
     SELECT pr_url, pr_state, pr_draft FROM session_work WHERE pr_url IS NOT NULL`);
   for (const r of work) if (r.pr_state !== "open" || flag(r.pr_draft)) out.add(urlKey(r.pr_url)!);
-  const tracked = await db.all<Row>(sql`SELECT url, draft, closed_at FROM gh_prs`);
-  for (const r of tracked) if (r.closed_at !== null || flag(r.draft)) out.add(urlKey(r.url)!);
+  // Closed is final as the poll last saw it; a draft flag only while the repository is polled.
+  const tracked = await db.all<Row>(sql`
+    SELECT p.url, p.draft, p.closed_at, ${polled(db)} AS polled FROM gh_prs p`);
+  for (const r of tracked)
+    if (r.closed_at !== null || (flag(r.polled) && flag(r.draft))) out.add(urlKey(r.url)!);
   return out;
 }
 
@@ -71,10 +93,15 @@ async function openPulls(db: Db): Promise<Pull[]> {
     WHERE w.pr_state = 'open' AND w.pr_url IS NOT NULL`);
   const published = await db.all<Row>(sql`
     SELECT id, child_id, pr_url FROM pr_proposals WHERE state = 'open' AND pr_url IS NOT NULL`);
-  // The pull requests the GitHub plugin's own account opened: the account agents' `gh` uses.
+  // The pull requests the GitHub plugin's own account opened (the account agents' `gh` uses) from a
+  // branch Polvo named: with a person's token the account is that person, and their own pull
+  // requests are not an agent's (the prefixes of the plugin's `isOwnBranch`). Only of a repository
+  // still polled: nothing closes the rows of one that is not.
   const tracked = await db.all<Row>(sql`
     SELECT p.url FROM gh_prs p JOIN gh_identity i ON i.login = p.author_login
-    WHERE p.closed_at IS NULL`);
+    WHERE p.closed_at IS NULL
+      AND (p.head_ref LIKE 'agent/%' OR p.head_ref LIKE 'polvo/%')
+      AND ${polled(db)}`);
   return [
     ...children.map((r) => pull(urlKey(r.pr_url), childKey(r.id))),
     ...work.map((r) => pull(urlKey(r.pr_url), childKey(r.child_id))),
@@ -88,9 +115,16 @@ async function openPulls(db: Db): Promise<Pull[]> {
 /** How many things wait on the owner now. A pure read. */
 export async function countAwaitingOwner(db: Db): Promise<number> {
   const once = onceCounter();
-  // The app clock, as approvals are stamped and expired with (`decideApproval`, the sweeper).
-  const approvals = await db.one<{ n: unknown }>(sql`
-    SELECT count(*) AS n FROM approvals WHERE status = 'pending' AND expires_at > ${stamp(db.kind)}`);
+  // The app clock, as approvals are stamped and expired with (`decideApproval`, the sweeper). A
+  // card that asks to open a proposal's pull request is that proposal (`binding.proposalId`).
+  const approvals = await db.all<Row>(sql`
+    SELECT id, binding FROM approvals WHERE status = 'pending' AND expires_at > ${stamp(db.kind)}`);
+  for (const r of approvals) {
+    const binding = parsed<unknown>(r.binding, db.kind);
+    const proposalId =
+      binding && typeof binding === "object" ? strN((binding as Row).proposalId) : null;
+    once.add(`approval:${String(r.id)}`, proposalId ? `proposal:${proposalId}` : null);
+  }
   const review = await db.all<Row>(sql`
     SELECT r.id, r.child_id, c.pr_url FROM review_items r
       LEFT JOIN children c ON c.id = r.child_id
@@ -106,5 +140,5 @@ export async function countAwaitingOwner(db: Db): Promise<number> {
     once.add(`proposal:${String(r.id)}`, childKey(r.child_id), urlKey(r.pr_url));
   const settled = await settledPulls(db);
   for (const p of await openPulls(db)) if (!(p.url && settled.has(p.url))) once.add(...p.keys);
-  return num(approvals?.n ?? 0) + once.count;
+  return once.count;
 }
