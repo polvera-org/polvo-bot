@@ -207,6 +207,13 @@ export async function archiveAgentThreads(db: Db, agentId: string): Promise<numb
   return (await archiveAgentThreadIds(db, agentId)).length;
 }
 
+/** Ids of the agent's chats that are not archived, children and routine chats too. */
+export async function listLiveThreadIds(db: Db, agentId: string): Promise<string[]> {
+  const rows = await db.all<{ id: string }>(sql`
+    SELECT id FROM threads WHERE agent_id = ${agentId} AND archived_at IS NULL ORDER BY id`);
+  return rows.map((r) => r.id);
+}
+
 /** Archives every chat of the agent that is not archived yet. Returns their ids. */
 export async function archiveAgentThreadIds(db: Db, agentId: string): Promise<string[]> {
   const at = stamp(db.kind);

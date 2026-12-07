@@ -26,7 +26,12 @@ import {
 } from "../repos/agents.js";
 import type { Agent, AgentCreate, AgentPatch, AgentWithGrants } from "../repos/agents.js";
 import { writeAudit } from "../repos/audit.js";
-import { archiveAgentThreadIds, getThread, setThreadArchived } from "../repos/threads.js";
+import {
+  archiveAgentThreadIds,
+  getThread,
+  listLiveThreadIds,
+  setThreadArchived,
+} from "../repos/threads.js";
 import { sessionRow } from "../repos/conversation-rows.js";
 import type { Session } from "../repos/conversation-rows.js";
 import { getMembership, getSpace } from "../repos/landlord.js";
@@ -74,6 +79,8 @@ export interface AgentOps {
   ): Promise<void>;
   /** Archives every chat of the agent not archived yet. Answers their ids. */
   archiveAgentThreads(agentId: string): Promise<string[]>;
+  /** Ids of the agent's chats that are not archived: what `archiveAgentThreads` would archive. */
+  liveThreadIds(agentId: string): Promise<string[]>;
   /**
    * Un-archives the chats. Answers the ids of those that no longer exist; nothing is written for
    * them.
@@ -139,6 +146,7 @@ function agentOps(db: Db, after: (() => void)[] | null): AgentOps {
     setAgentCredentials: (agentId, ids) => setAgentCredentials(db, agentId, ids),
     setAgentWorkspaces: (agentId, ids, d) => setAgentWorkspaces(db, agentId, ids, d),
     archiveAgentThreads: (agentId) => archiveAgentThreadIds(db, agentId),
+    liveThreadIds: (agentId) => listLiveThreadIds(db, agentId),
     async unarchiveThreads(threadIds) {
       const missing: string[] = [];
       // One client runs one query at a time: sequential.
