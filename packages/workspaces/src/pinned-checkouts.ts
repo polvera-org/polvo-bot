@@ -48,7 +48,8 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
      *    `origin` and any `credential.*` are removed; 6. agent configuration is stripped
      *    (`pinned.ts`) and, for `edit`, recorded so snapshots and commits never see it as deleted.
      * The PR's diff against `baseBranch` is written to `.polvo/pr/diff.patch` with `meta.json`: its
-     * own commits only, other branches merged into it left out (`pinned-scope.ts`; `meta.json`
+     * own commits only, work merged into it that another branch in the mirror holds left out
+     * (`pinned-scope.ts`, which says which branches count; `meta.json`
      * lists them as `mergedIn`, and says `scope: "all"` with a `scopeNote` where they could not be).
      * `merge` (edit only, github-loop design §4.3): `baseBranch` as fetched must be at `merge.sha`
      * (else `stale`); that commit is merged into the checkout without a commit, conflicts left as

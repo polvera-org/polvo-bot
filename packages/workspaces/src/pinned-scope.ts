@@ -1,5 +1,6 @@
 // What a pinned checkout's `.polvo/pr/diff.patch` is diffed from (polvo-bot#257): the pull request's
-// own change, without the work of other branches merged into its branch. Host-side, in the mirror:
+// own change, without the work of the repository's other branches merged into its branch (a commit
+// merged in that no other branch holds stays in: it is the PR's to review). Host-side, in the mirror:
 // `merge-tree` and `commit-tree` write objects only, never a ref.
 
 import type { Logger } from "@polvo/kernel";
@@ -37,10 +38,20 @@ const SCOPE_IDENT = {
 };
 const LONG = { timeoutMs: 300_000 };
 
+const lines = (out: string) => out.split("\n").filter(Boolean);
+
 /**
  * The branches merged into `sha` from elsewhere: on the first-parent chain `mergeBase..sha`, every
- * merge commit's other parents that are not in `baseRef` (a base merged in is an ordinary update),
- * keeping only those no other one contains. At most `limit`, in `git merge-base --independent` order.
+ * merge commit's other parents that
+ * - are not in `baseRef` (a base merged in is an ordinary update);
+ * - do not hold the PR's own work, i.e. its oldest commit on that chain (a merge-style `git pull`
+ *   of the PR's own remote branch, or a branch cut from the PR's branch and merged back);
+ * - are on another branch of the repository as the mirror fetched it (`refs/heads/*`), one that is
+ *   not `agent/*` (polvo's own) and holds none of the PR's own work (so not the PR's head branch):
+ *   only work already shared there can have been reviewed elsewhere. A commit merged in from a
+ *   branch only the author has (or a fork's) stays in the diff as the PR's own change.
+ * Keeping only those no other one contains. At most `limit`, in `git merge-base --independent`
+ * order.
  */
 async function foreignOf(
   hostGit: HostGit,
@@ -52,28 +63,36 @@ async function foreignOf(
     ["rev-list", "--first-parent", "--merges", "--parents", `${o.mergeBase}..${o.sha}`],
     LONG,
   );
-  const others = [
-    ...new Set(
-      merges.stdout
-        .split("\n")
-        .filter(Boolean)
-        .flatMap((l) => l.split(" ").slice(2)),
-    ),
-  ];
+  const others = [...new Set(lines(merges.stdout).flatMap((l) => l.split(" ").slice(2)))];
   if (!others.length) return [];
-  // An ancestor of a base commit is in the base too, so reducing first loses no foreign tip.
-  const tips = (await hostGit(mirror, ["merge-base", "--independent", ...others], LONG)).stdout
-    .split("\n")
-    .filter(Boolean);
-  const foreign: string[] = [];
-  for (const c of tips) {
-    const inBase = await hostGit(mirror, ["merge-base", "--is-ancestor", c, o.baseRef], {
-      ok: [0, 1],
-    });
-    if (inBase.code === 1) foreign.push(c);
-    if (foreign.length >= o.limit) break;
+  const chain = lines(
+    (await hostGit(mirror, ["rev-list", "--first-parent", `${o.mergeBase}..${o.sha}`], LONG))
+      .stdout,
+  );
+  // The chain is a line: a commit holding any of its commits holds this one. A parent holding it
+  // forked from the PR's own work, so it holds that work too, whatever else it brings.
+  const oldestOwn = chain[chain.length - 1];
+  if (!oldestOwn) return [];
+  const holds = async (c: string, ancestor: string) => {
+    const r = await hostGit(mirror, ["merge-base", "--is-ancestor", ancestor, c], { ok: [0, 1] });
+    return r.code === 0;
+  };
+  const sharedOn = async (c: string) => {
+    const args = ["for-each-ref", "--format=%(refname)", `--contains=${c}`];
+    const r = await hostGit(mirror, [...args, `--no-contains=${oldestOwn}`, "refs/heads/"], LONG);
+    return lines(r.stdout).filter((b) => b !== o.baseRef && !b.startsWith("refs/heads/agent/"));
+  };
+  const candidates: string[] = [];
+  for (const c of others) {
+    if (await holds(o.baseRef, c)) continue;
+    if (await holds(c, oldestOwn)) continue;
+    if ((await sharedOn(c)).length) candidates.push(c);
   }
-  return foreign;
+  if (!candidates.length) return [];
+  const tips = lines(
+    (await hostGit(mirror, ["merge-base", "--independent", ...candidates], LONG)).stdout,
+  );
+  return tips.slice(0, o.limit);
 }
 
 /**

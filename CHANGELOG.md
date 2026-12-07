@@ -7,9 +7,11 @@
 - **Reviews and fixes read only the pull request's own change.** When a pull request's branch has
   another branch merged in that its base does not have (a branch into `main` with `dev` merged
   in), that branch's work is no longer in the diff the reviewer and the fixer read, so it gets no
-  finding and the fixer leaves it alone. The review summary may mention that merging would bring
-  it into the base. If those branches conflict with the base, or there are more than 8, the diff
-  includes them as before and says so.
+  finding and the fixer leaves it alone. Only work another branch of the repository holds is left
+  out: work merged in from a branch only the author has (or a fork's), and a merge-style
+  `git pull` of the pull request's own branch, stay in the diff. The review summary may mention
+  that merging would bring it into the base. If those branches conflict with the base, or there
+  are more than 8, the diff includes them as before and says so.
 
 ## 0.3.0 (2026-12-06)
 

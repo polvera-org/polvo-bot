@@ -1,13 +1,15 @@
 // G3(b) and design §6.1.7: a checkout of a pull request pinned to one commit, with no way back to
 // the remote, no credentials, and no agent configuration from the repository.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import path from "node:path";
 
+import { createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { isStrippedConfigPath, strippedOf } from "../src/index.js";
-import { makeFixture, sh, type Fixture } from "./helpers.js";
+import { SCOPE_ALL_NOTE, diffScopeOf } from "../src/pinned-scope.js";
+import { git, type GitCall } from "../src/proc.js";
+import { makeFixture, sh, shStatus, type Fixture } from "./helpers.js";
 
 let f: Fixture;
 let mirrorPath: string;
@@ -269,6 +271,11 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
     sh(g.owner, "checkout", "-q", "main");
     return { sha, fetchRef };
   };
+  /** Push the owner's branches to the remote, and fetch every branch into the mirror (update base). */
+  const share = async (...branches: string[]) => {
+    for (const b of branches) sh(g.owner, "push", "-q", g.remote, `${b}:refs/heads/${b}`);
+    await g.ws.updateBase({ mirrorPath: mirror });
+  };
   // The base is fetched fresh on every pin (it may move): every other ref is compared.
   const refs = () =>
     sh(mirror, "for-each-ref", "--format=%(refname) %(objectname)")
@@ -321,6 +328,7 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
     sh(g.owner, "merge", "-q", "--no-ff", "-m", "Merge dev", "dev");
     commit("own-two.txt", "second own commit\n");
     const head = publish();
+    await share("dev");
     const mergeBase = sh(g.remote, "rev-parse", "main");
     const pinned = await pinBoth(head);
     expect(allOf(mergeBase, head.sha)).toContain("dev-only.txt");
@@ -345,6 +353,7 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
     for (const from of ["two-a", "two-c", "two-b"]) sh(g.owner, "merge", "-q", "--no-ff", "-m", `Merge ${from}`, from);
     commit("two-own-after.txt", "own after\n");
     const head = publish();
+    await share("two-a", "two-c", "two-b");
     for (const { mode, diff, meta } of await pinBoth(head)) {
       expect(diff, mode).toContain("+own after");
       for (const other of ["two-a.txt", "two-b.txt", "two-c.txt"]) expect(diff, mode).not.toContain(other);
@@ -364,6 +373,7 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
     commit("many-own.txt", "own\n");
     for (let i = 0; i < 9; i++) sh(g.owner, "merge", "-q", "--no-ff", "-m", `Merge ${i}`, `many-${i}`);
     const head = publish();
+    await share(...tips.map((_, i) => `many-${i}`));
     const mergeBase = sh(g.remote, "rev-parse", "main");
     for (const { mode, diff, meta } of await pinBoth(head)) {
       expect(diff, mode).toBe(allOf(mergeBase, head.sha));
@@ -411,11 +421,13 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
     sh(g.owner, "push", "-q", g.remote, "main:refs/heads/main");
     sh(g.owner, "checkout", "-q", "-b", "feat-conflict", "main");
     commit("conflict-own.txt", "own\n");
-    spawnSync("git", ["merge", "-q", "--no-ff", "-m", "Merge old", "old"], { cwd: g.owner });
+    // With the fixture's identity: without one, git refuses the merge before it writes MERGE_MSG.
+    expect(shStatus(g.owner, "merge", "-q", "--no-ff", "-m", "Merge old", "old")).toBe(1);
     put(g.owner, "README.md", "hello from both\n");
     sh(g.owner, "add", "-A");
     sh(g.owner, "commit", "-q", "--no-edit");
     const head = publish();
+    await share("old");
     const mergeBase = sh(g.remote, "rev-parse", "main");
     for (const { mode, diff, meta } of await pinBoth(head)) {
       expect(diff, mode).toBe(allOf(mergeBase, head.sha));
@@ -424,5 +436,110 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
         "This branch has other branches merged in; the diff includes their changes, which are not part of this pull request.",
       );
     }
+  });
+
+  /** The diff as before #257, all of it the pull request's own: nothing listed, no note. */
+  const expectWhole = async (head: { sha: string; fetchRef: string }, texts: string[]) => {
+    const mergeBase = sh(g.remote, "rev-parse", "main");
+    for (const { mode, diff, meta } of await pinBoth(head)) {
+      expect(diff, mode).toBe(allOf(mergeBase, head.sha));
+      for (const t of texts) expect(diff, mode).toContain(`+${t}`);
+      expect(meta, mode).toMatchObject({ mergeBase, scope: "own", mergedIn: [] });
+      expect(meta, mode).not.toHaveProperty("scopeNote");
+    }
+  };
+
+  test("a branch no other branch of the repository holds, merged in: its change stays in the diff", async () => {
+    // Made in the author's clone only (as on a fork): nothing says it was reviewed anywhere.
+    sh(g.owner, "checkout", "-q", "-b", "unshared", "main");
+    const unshared = commit("unshared.txt", "never pushed as a branch\n");
+    sh(g.owner, "checkout", "-q", "-b", "feat-unshared", "main");
+    commit("unshared-own.txt", "own\n");
+    sh(g.owner, "merge", "-q", "--no-ff", "-m", "Merge unshared", "unshared");
+    const head = publish();
+    // The pull request's own head branch holds it, and so does a polvo agent/* branch: neither counts.
+    sh(g.owner, "push", "-q", g.remote, `${unshared}:refs/test/unshared`);
+    await share("feat-unshared");
+    sh(mirror, "fetch", "-q", g.remote, "refs/test/unshared:refs/heads/agent/old-fix");
+    await expectWhole(head, ["never pushed as a branch", "own"]);
+    sh(mirror, "update-ref", "-d", "refs/heads/agent/old-fix");
+  });
+
+  test("a merge-style pull of the pull request's own branch: every own commit stays in the diff", async () => {
+    sh(g.owner, "checkout", "-q", "-b", "feat-pull", "main");
+    commit("pull-a.txt", "own a\n");
+    commit("pull-b.txt", "own b\n");
+    // The remote branch got a commit (a fix run pushed it), the local one another, then `git pull`.
+    sh(g.owner, "checkout", "-q", "-b", "feat-pull-remote", "feat-pull");
+    commit("pull-fix.txt", "pushed by a fix run\n");
+    sh(g.owner, "push", "-q", g.remote, "feat-pull-remote:refs/heads/feat-pull");
+    sh(g.owner, "checkout", "-q", "feat-pull");
+    commit("pull-c.txt", "own c\n");
+    sh(g.owner, "merge", "-q", "--no-ff", "-m", "Merge branch 'feat-pull' of origin", "feat-pull-remote");
+    const head = publish();
+    await g.ws.updateBase({ mirrorPath: mirror });
+    await expectWhole(head, ["own a", "own b", "pushed by a fix run", "own c"]);
+  });
+
+  test("a branch cut from the pull request's branch and merged back: its commits stay in the diff", async () => {
+    sh(g.owner, "checkout", "-q", "-b", "feat-stack", "main");
+    commit("stack-own.txt", "own first\n");
+    sh(g.owner, "checkout", "-q", "-b", "feat-stack-sub", "feat-stack");
+    commit("stack-sub.txt", "cut from the pull request\n");
+    sh(g.owner, "checkout", "-q", "feat-stack");
+    commit("stack-own-two.txt", "own second\n");
+    sh(g.owner, "merge", "-q", "--no-ff", "-m", "Merge feat-stack-sub", "feat-stack-sub");
+    const head = publish();
+    // Shared as a branch of its own: it is still the pull request's work.
+    await share("feat-stack-sub");
+    await expectWhole(head, ["own first", "cut from the pull request", "own second"]);
+  });
+
+  describe("a git step that fails: the diff from the merge base, scope all, and why is logged", () => {
+    const hostGit = (gitDir: string, args: string[], c: Omit<GitCall, "gitDir"> = {}) => git(args, { ...c, gitDir });
+    const WHY = "the pull request's own diff could not be told apart: the whole change is written";
+
+    test("a merge base that is not a commit", async () => {
+      const log = createMemoryLogger();
+      const mergeBase = "1".repeat(40);
+      const sha = sh(mirror, "rev-parse", "refs/heads/main");
+      expect(await diffScopeOf(hostGit, log, mirror, { baseBranch: "main", mergeBase, sha })).toEqual({
+        from: mergeBase,
+        scope: "all",
+        mergedIn: [],
+      });
+      expect(log.entries).toMatchObject([{ level: "warn", msg: WHY }]);
+    });
+
+    test("merging a merged-in branch onto the base fails: it is listed, with the note", async () => {
+      sh(g.owner, "checkout", "-q", "-b", "fail-dev", "main");
+      const dev = commit("fail-dev.txt", "on a shared branch\n");
+      sh(g.owner, "checkout", "-q", "-b", "feat-fail", "main");
+      commit("fail-own.txt", "own\n");
+      sh(g.owner, "merge", "-q", "--no-ff", "-m", "Merge fail-dev", "fail-dev");
+      const head = publish();
+      await share("fail-dev");
+      sh(mirror, "fetch", "-q", g.remote, `${head.fetchRef}:refs/test/fail`);
+      const mergeBase = sh(mirror, "merge-base", "refs/heads/main", head.sha);
+      const failing: typeof hostGit = (gitDir, args, c) =>
+        args[0] === "merge-tree" ? Promise.reject(new Error("merge-tree failed")) : hostGit(gitDir, args, c);
+      const log = createMemoryLogger();
+      try {
+        // The same history scopes cleanly when git works.
+        expect(await diffScopeOf(hostGit, log, mirror, { baseBranch: "main", mergeBase, sha: head.sha })).toMatchObject({
+          scope: "own",
+          mergedIn: [dev],
+        });
+        expect(await diffScopeOf(failing, log, mirror, { baseBranch: "main", mergeBase, sha: head.sha })).toEqual({
+          from: mergeBase,
+          scope: "all",
+          mergedIn: [dev],
+          scopeNote: SCOPE_ALL_NOTE,
+        });
+        expect(log.entries).toMatchObject([{ level: "warn", msg: WHY }]);
+      } finally {
+        sh(mirror, "update-ref", "-d", "refs/test/fail");
+      }
+    });
   });
 });

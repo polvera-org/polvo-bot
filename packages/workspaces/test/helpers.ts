@@ -26,15 +26,23 @@ const IDENT = {
   GIT_CONFIG_NOSYSTEM: "1",
 };
 
-/** Plain git for fixtures and assertions (the test's own trusted calls). */
-export function sh(cwd: string, ...args: string[]): string {
-  const r = spawnSync("git", ["-c", "protocol.file.allow=always", ...args], {
+const plainGit = (cwd: string, args: string[]) =>
+  spawnSync("git", ["-c", "protocol.file.allow=always", ...args], {
     cwd,
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...IDENT },
     encoding: "utf8",
   });
+
+/** Plain git for fixtures and assertions (the test's own trusted calls). */
+export function sh(cwd: string, ...args: string[]): string {
+  const r = plainGit(cwd, args);
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
+}
+
+/** As `sh`, for a call that is meant to fail (a merge that conflicts): its exit status. */
+export function shStatus(cwd: string, ...args: string[]): number | null {
+  return plainGit(cwd, args).status;
 }
 
 export interface Fixture {
