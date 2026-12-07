@@ -16,8 +16,9 @@ import type { CheckResult, CheckRow } from "./checks.js";
 import { runTrailer } from "./mark.js";
 
 const ZWSP = "​";
-// No letter or digit before it: `\b` would miss `_https://…`, which GitHub autolinks.
-const URL_RE = /(?<![A-Za-z0-9])https?:\/\/[^\s<>"'`]+/gi;
+// No letter or digit before it: `\b` would miss `_https://…`, which GitHub autolinks. A `|` ends
+// it: in a table GitHub splits cells on it before it reads code, so it stays text and is escaped there.
+const URL_RE = /(?<![A-Za-z0-9])https?:\/\/[^\s<>"'`|]+/gi;
 const META = /[\\`*_{}[\]()#+\-.!|<>~]/g;
 
 /** Control characters except newline and tab; line endings normalised. */
@@ -73,10 +74,17 @@ const FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
 const HEADING = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)])(?=[ \t]|$))*[ \t]*)#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 /** A setext underline (`===`, `---`), which would make the line above it a heading. */
 const SETEXT = /^((?:[ \t]*>)*[ \t]*)([=-][=\- \t]*)$/;
-const WWW_RE = /(?<![A-Za-z0-9])www\.[^\s<>"'`]+/gi;
+const WWW_RE = /(?<![A-Za-z0-9])www\.[^\s<>"'`|]+/gi;
 
 /** A hidden marker starts `<!--`: agent text never carries one, in text or in code. */
 const noMarker = (s: string) => s.replace(/<!--/g, `<!-${ZWSP}-`);
+
+/**
+ * `a` then `b`, with a zero-width space between them where a backtick ends `a` and one starts `b`:
+ * touching runs would merge into one GitHub reads differently (a URL's code next to a code span),
+ * leaving both unpartnered and what is between them live text.
+ */
+const glue = (a: string, b: string) => (a.endsWith("`") && b.startsWith("`") ? a + ZWSP + b : a + b);
 
 /** A URL without the trailing punctuation GitHub leaves out of a link, and an unbalanced `)`. */
 function urlEnd(url: string): string {
@@ -107,7 +115,7 @@ function plainSegment(text: string, pipes = false): string {
   for (const m of urls) {
     if (m.index < at) continue; // inside a URL already taken
     const url = urlEnd(m[0]);
-    out += esc(text.slice(at, m.index)) + codeUrl(url);
+    out = glue(out + esc(text.slice(at, m.index)), codeUrl(url));
     at = m.index + url.length;
   }
   return out + esc(text.slice(at));
@@ -146,17 +154,17 @@ function inlineLine(line: string, cell = false): string {
       }
       j += k || 1;
     }
-    out += plainSegment(line.slice(from, i), cell);
-    if (close < 0) out += "\\`".repeat(n);
+    out = glue(out, plainSegment(line.slice(from, i), cell));
+    if (close < 0) out = glue(out, "\\`".repeat(n));
     else {
       const inner = noMarker(line.slice(i + n, close));
       // Always escaped: a table can sit in a quote or a list, and GitHub splits its cells first.
-      out += "`".repeat(n) + inner.replace(/\|/g, "\\|") + "`".repeat(n);
+      out = glue(out, "`".repeat(n) + inner.replace(/\|/g, "\\|") + "`".repeat(n));
     }
     i = close < 0 ? i + n : close + n;
     from = i;
   }
-  return out + plainSegment(line.slice(from), cell);
+  return glue(out, plainSegment(line.slice(from), cell));
 }
 
 /** One line outside a fence: a heading made bold, a setext underline made text, then inline. */
@@ -266,8 +274,11 @@ export const POLVO_MARKER_RE = /<!-- polvo:[a-z]+ [a-z]+=[0-9a-f-]{36} -->/;
 const SEVERITY = { minor: "Minor", major: "Major", needs_human: "Needs a person" } as const;
 const ICON = { minor: "🟡", major: "🟠", needs_human: "🔴" } as const;
 
-/** A host or owner value shown as inline code: no backticks inside, one line. */
-const code = (text: string, max = 200) => `\`${clean(text).replace(/[`\n]/g, " ").slice(0, max)}\``;
+/**
+ * A host or owner value shown as inline code: no backticks inside, one line, and no hidden marker
+ * (a finding's path is the agent's, and the schema lets `<!-- polvo:… -->` through).
+ */
+const code = (text: string, max = 200) => `\`${noMarker(clean(text).replace(/[`\n]/g, " ").slice(0, max))}\``;
 
 /** Where a finding points, `path:line` as inline code, or "". */
 const where = (f: GithubFinding): string => (f.path ? code(`${f.path}${f.line ? `:${f.line}` : ""}`, 400) : "");
@@ -594,9 +605,10 @@ export function buildFixPr(o: {
         ? `[auto-fix] made a fix for ${from} and stopped. Stopped: ${toGithubMarkdown(o.stopped, 1500).replace(/\n/g, " ")} Nothing was pushed. Re-run it, or push a fix.`
         : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
     "",
-    "| | Finding | Where |",
+    // The word with the mark: the marks differ only by colour.
+    "| Severity | Finding | Where |",
     "| --- | --- | --- |",
-    ...o.findings.map((f) => `| ${ICON[f.severity]} | ${agentInline(o.redact(f.title), 120, { table: true })} | ${f.path ? where(f).replace(/\|/g, "\\|") : "the whole pull request"} |`),
+    ...o.findings.map((f) => `| ${ICON[f.severity]} ${SEVERITY[f.severity]} | ${agentInline(o.redact(f.title), 120, { table: true })} | ${f.path ? where(f).replace(/\|/g, "\\|") : "the whole pull request"} |`),
     "",
     // One finding reads in place; more fold away under the table, which already says what they are.
     ...(n > 1 ? ["<details>", "<summary>What each finding said, and the suggested fix</summary>", "", ...blocks, "", "</details>"] : blocks),
