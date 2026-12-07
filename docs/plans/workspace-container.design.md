@@ -519,7 +519,7 @@ worth keeping it for is owner decision D2. Step 1 is safe either way.
 - Run it with **NEW** `pnpm test:isolation`: `docker compose run --rm` of the dev service with
   the vitest command. On the Mac and in CI alike.
 - **CI:** a second job, `isolation`, in `.github/workflows/ci.yml` on `ubuntu-24.04` (Docker is
-  preinstalled): build target `base` with the layer cache, run the suite. It runs on pushes to
+  preinstalled; since 2026-12-07 the job runs on Blacksmith's `blacksmith-4vcpu-ubuntu-2404`): build target `base` with the layer cache, run the suite. It runs on pushes to
   `dev` and `main`, and on PRs only when `deploy/workspace/**`, `packages/kernel/src/harness/**`,
   `packages/workspaces/**` or `packages/engine/src/{runs,egress,sandbox}/**` change, to stay
   inside the free minutes. The first run's time is unknown; measure before making it required.
