@@ -305,7 +305,7 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
       out.push({
         mode,
         diff: readFileSync(path.join(pr2, "diff.patch"), "utf8"),
-        meta: JSON.parse(readFileSync(path.join(pr2, "meta.json"), "utf8")),
+        meta: JSON.parse(readFileSync(path.join(pr2, "meta.json"), "utf8")) as Record<string, unknown>,
       });
       await g.ws.removePinnedCheckout({ mirrorPath: mirror, checkoutPath: r.checkoutPath, pinRef: r.pinRef, branch: branch ?? null, runAs: null });
       expect(refs(), mode).toBe(before);
