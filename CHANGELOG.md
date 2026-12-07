@@ -12,6 +12,10 @@
   `git pull` of the pull request's own branch, stay in the diff. The review summary may mention
   that merging would bring it into the base. If those branches conflict with the base, or there
   are more than 8, the diff includes them as before and says so.
+- **A change to who is allowed to do something always comes to you.** A review finding about a
+  permission, owner, role, membership or login check, or a route or action opened to more or fewer
+  callers, is now its own category and always a question for you, whatever label the reviewer
+  gave it: it is never fixed on its own. The review's message says how many were sent to you.
 
 ## 0.3.0 (2026-12-06)
 

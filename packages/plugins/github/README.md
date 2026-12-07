@@ -82,6 +82,15 @@ Folders, not a setting here
   and the failing checks the refused try was given, or on the last try (or a cut patch) `escalated` /
   `fix_refused`, nothing delivered in any mode, and one `sayStopped` comment with paths and
   counts only.
+- **Permission findings** (#258): category `permissions` (`GITHUB_FINDING_CATEGORIES`), and
+  `PERMISSIONS_RULE` (`src/prompt.ts`) in both rubrics (under the autonomous one, condition 2 of
+  `NEEDS_HUMAN_RUBRIC` does not apply to it). The host holds it: `holdPermissions`
+  (`src/findings.ts`, pure, called by `parseFindings` after a finding parses) turns a `permissions`
+  finding labelled `minor` (version 1) or `minor`/`major` (version 2) into `needs_human`, in
+  version 2 with `PERMISSIONS_QUESTION`, `decision` null and `fix` kept; `parseFindings` returns
+  them as `held`, each is logged (`warn`) and the ledger message ends in `heldPermissionsText`.
+  `blocksMerge` counts the category, so a re-review posts a new one. `findingsInScope` is
+  unchanged: `minor` and `all` never take one, `answered` and `approved` do.
 - **Input from outside the repository** (#116): the review prompt carries only comments by the
   pull request's author, the token's own account, the review step's `answerers` (the trigger's
   "Who may answer", by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or
