@@ -1080,7 +1080,7 @@ sb_isolation() { kv_get "$ENV_FILE" POLVO_ISOLATION; }
 # for sandcrab, one warning when what is kept (the app's default, 4, when unset) is above the
 # formula's. Read when polvo starts: called before the restart that follows.
 sb_size_runs() {
-  local cur auto kb mem sbmb want kept
+  local cur auto kb mem sbmb want kept why=$SB_WHY
   cur=$(kv_get "$DIR/polvo.env" POLVO_MAX_RUNS)
   auto=$(kv_get "$ENV_FILE" POLVO_MAX_RUNS_AUTO)
   kb=$(awk '/^MemTotal:/ { print $2; exit }' "$HOST_ROOT/proc/meminfo" 2>/dev/null || true)
@@ -1088,7 +1088,9 @@ sb_size_runs() {
   mem=${mem%g}
   case $kb:$mem in *[!0-9:]* | :* | *:) return 0 ;; esac
   if [ "$1" = sandcrab ]; then
-    sbmb=$(sb_memory_mb) || return 0
+    # A bad value leaves the limit alone; the reason the caller may hold in SB_WHY stays.
+    sb_memory_mb || { SB_WHY=$why; return 0; }
+    sbmb=$SB_MEMORY_MB
     want=$(((kb / 1048576 - mem) * 1024 / sbmb))
     [ "$want" -ge 1 ] || want=1
     [ "$want" -le 2 ] || want=2
@@ -1311,17 +1313,20 @@ sb_config() {
   chmod 0700 "$SC_HOME"
 }
 
-# sb_memory_mb: the memory of each sandbox in MB, POLVO_SANDBOX_MEMORY_MB in .env (default 2048,
-# the template's own); fails, saying why in SB_WHY, on a value that is not a whole number from 512.
+# sb_memory_mb: the memory of each sandbox in MB into SB_MEMORY_MB, from POLVO_SANDBOX_MEMORY_MB in
+# .env (default 2048, the template's own); fails, saying why in SB_WHY, on a value that is not a
+# whole number from 512. Called in this shell, never in $(...): SB_WHY must reach the caller.
+SB_MEMORY_MB=""
 sb_memory_mb() {
   local mb
+  SB_MEMORY_MB=""
   mb=$(kv_get "$ENV_FILE" POLVO_SANDBOX_MEMORY_MB)
   mb=${mb:-2048}
   if [[ ! $mb =~ ^[1-9][0-9]*$ ]] || [ "$mb" -lt 512 ]; then
-    SB_WHY="POLVO_SANDBOX_MEMORY_MB=$mb in $ENV_FILE is not a whole number of MB from 512"
+    sb_fail "POLVO_SANDBOX_MEMORY_MB=$mb in $ENV_FILE is not a whole number of MB from 512"
     return 1
   fi
-  printf '%s' "$mb"
+  SB_MEMORY_MB=$mb
 }
 
 # bump <x.y.z>: x.y.(z+1).
@@ -1340,7 +1345,8 @@ bump() {
 # its pin), then pinned. The digest in use goes into .env.
 sb_template() {
   local ref=$SB_IMAGE@$SB_DIGEST src=$DIR/sandcrab/sandcrab-template.toml cur_v ship_v v out tmp old mb
-  mb=$(sb_memory_mb) || { sb_fail "$SB_WHY"; return 1; }
+  sb_memory_mb || return 1
+  mb=$SB_MEMORY_MB
   if ! rt image inspect "$ref" >/dev/null 2>&1; then
     say "pulling the sandbox template image $ref"
     out=$(rt pull "$ref" 2>&1) || sb_fail "the template image $ref could not be pulled: $(first_line "$out")" || return 1
