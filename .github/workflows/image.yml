@@ -99,7 +99,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       build: ${{ steps.v.outputs.build }}
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
 
@@ -190,7 +190,7 @@ jobs:
       AGENT_POOL: 61001-61008
       UNTRUSTED_POOL: 62001-62004
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
 
@@ -207,7 +207,7 @@ jobs:
           fi
 
       - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@v1
+        uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1.15.0
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -219,7 +219,7 @@ jobs:
       # No layer cache from earlier runs: a release builds from scratch.
       - name: Build and push by digest
         id: build
-        uses: useblacksmith/build-push-action@v2 # v7.4.0
+        uses: useblacksmith/build-push-action@9b0579bbec7a6cad2f171596c57e7ac1e7658850 # v2.3.0
         with:
           context: .
           file: deploy/workspace/Dockerfile
@@ -427,7 +427,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       CANDIDATE: polvo-template-smoke:candidate
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
 
@@ -440,7 +440,7 @@ jobs:
           fi
 
       - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@v1
+        uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1.15.0
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -451,7 +451,7 @@ jobs:
       # Pushed by digest only; publish tags it once build passed too. No layer cache.
       - name: Build and push by digest
         id: build
-        uses: useblacksmith/build-push-action@v2 # v7.4.0
+        uses: useblacksmith/build-push-action@9b0579bbec7a6cad2f171596c57e7ac1e7658850 # v2.3.0
         with:
           context: .
           file: deploy/workspace/Dockerfile
@@ -553,7 +553,7 @@ jobs:
           path: ${{ runner.temp }}/digests
 
       - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@v1
+        uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1.15.0
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -655,7 +655,7 @@ jobs:
       # The template's tested digest; publish tagged it and read the tag back.
       SANDBOX_DIGEST: ${{ needs.template.outputs.digest }}
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
 

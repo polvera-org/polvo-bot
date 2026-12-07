@@ -95,7 +95,7 @@ jobs:
       sha: ${{ steps.scope.outputs.sha }}
       force: ${{ steps.scope.outputs.force }}
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           fetch-depth: 0 # the merge base and the push's previous commit
           persist-credentials: false # the token never sits in .git/config beside PR code
@@ -166,7 +166,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -281,7 +281,7 @@ jobs:
       # Database suites fail instead of skipping when Postgres does not answer (ci.design 4.3).
       POLVO_REQUIRE_TEST_DB: "1"
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -398,7 +398,7 @@ jobs:
       # The same Postgres image as the test jobs, pinned.
       POLVO_PG_IMAGE: pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -474,7 +474,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -504,7 +504,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -553,7 +553,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -582,7 +582,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
