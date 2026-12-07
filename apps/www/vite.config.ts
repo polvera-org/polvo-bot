@@ -65,9 +65,27 @@ function legalPages(): Plugin {
   };
 }
 
+/** What the kit's Markdown loads on demand that no legal page uses: math, emoji, code highlighting, diagrams, maps. */
+const LEAN = /^(?:mermaid|katex(?:\/.*)?|remark-math|rehype-katex|rehype-highlight|remark-emoji|leaflet(?:\/.*)?)$/;
+const LEAN_ID = "\0polvo-www-lean";
+
+/**
+ * Those modules are each a large chunk (mermaid alone is megabytes), and the site never asks for
+ * them: docs/legal has no math, emoji, labelled code or diagrams. They resolve to one stub that
+ * rejects, and Markdown keeps the plain text. Same as packages/site-kit/src/vite.ts (leanImports).
+ */
+function leanImports(): Plugin {
+  return {
+    name: "polvo-www:lean",
+    enforce: "pre",
+    resolveId: (id) => (LEAN.test(id) ? LEAN_ID : null),
+    load: (id) => (id === LEAN_ID ? `throw new Error("not available on polvo.work");` : null),
+  };
+}
+
 // Dev ports are fixed per app (www 4400, web 4410, api 4420): fail loudly instead of drifting.
 export default defineConfig({
-  plugins: [react(), legalPages()],
+  plugins: [leanImports(), react(), legalPages()],
   // Tests read the workspace packages from source (no build needed); dev and build keep `dist/`.
   ...(process.env.VITEST ? { resolve: { alias: workspaceSource } } : {}),
   // Four pages, one app: /waitlist has its own title, description and canonical (waitlist.html);
