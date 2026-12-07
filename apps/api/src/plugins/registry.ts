@@ -40,6 +40,7 @@ import {
 } from "@polvo/plugin-cursor";
 import { createElevenLabsPlugin } from "@polvo/plugin-elevenlabs";
 import { createGithubPlugin } from "@polvo/plugin-github";
+import { PI_PIN, piPlugin } from "@polvo/plugin-pi";
 import { createResearchPlugin } from "@polvo/plugin-research";
 import { slackPlugin } from "@polvo/plugin-slack";
 
@@ -103,10 +104,11 @@ export interface FirstPartyOverrides {
 /** The plugins this host ships, in load order. `bundles` is the core catalog (the market). */
 export function firstPartyPlugins(o: FirstPartyOverrides = {}): Plugin[] {
   return [
-    // Codex, Antigravity and crabagent are off until the owner switches them on
+    // Codex, Antigravity, crabagent and pi are off until the owner switches them on
     // (`defaultEnabled: false`). crabagent has no install recipe and no sign-in: its binary is
-    // named by POLVO_CRABAGENT_BIN or its own setting, its key is a secret field.
-    ...(o.harnesses ?? [claudePlugin, cursorPlugin, codexPlugin, antigravityPlugin, crabagentPlugin]),
+    // named by POLVO_CRABAGENT_BIN or its own setting, its key is a secret field. pi has an
+    // install recipe but no sign-in either: an API key in a secret field (#264).
+    ...(o.harnesses ?? [claudePlugin, cursorPlugin, codexPlugin, antigravityPlugin, crabagentPlugin, piPlugin]),
     o.slack ?? slackPlugin,
     o.research ?? createResearchPlugin(),
     // GitHub reads POLVO_GITHUB_API_BASE / _GIT_BASE from the host env at load (tests: the fake).
@@ -181,6 +183,7 @@ export function harnessRecipes(): HarnessRecipe[] {
     cursorRecipe(CURSOR_CLI_PIN),
     npmRecipe(CODEX_PIN),
     antigravityRecipe(ANTIGRAVITY_CLI_PIN, { failure: (kind, message) => new InstallFailure(kind, message) }),
+    npmRecipe(PI_PIN),
   ];
 }
 

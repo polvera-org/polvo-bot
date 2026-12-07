@@ -183,6 +183,17 @@ function sessionOf(
   }
 }
 
+/** One stdout line as a JSON object; null for anything else. */
+function recordOf(line: string): Rec | null {
+  try {
+    const msg: unknown = JSON.parse(line);
+    return isRecord(msg) ? msg : null;
+  } catch {
+    // ignore: pi writes only JSON to stdout; anything else is not ours to read
+    return null;
+  }
+}
+
 export function createPiDriver(o: PiDriverOptions): PiDriver {
   const { req } = o;
   const log = o.log;
@@ -257,14 +268,8 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
   }
 
   function onLine(line: string): void {
-    let msg: unknown;
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      // ignore: pi writes only JSON to stdout; anything else is not ours to read
-      return;
-    }
-    if (!isRecord(msg)) return;
+    const msg = recordOf(line);
+    if (!msg) return;
     if (msg.type === "response") return calls.answer(msg);
     if (msg.type === "extension_ui_request") return onUi(msg);
     if (failed) return;

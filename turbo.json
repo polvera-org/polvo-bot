@@ -81,9 +81,14 @@
       "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
       "outputs": [".vitest/**"]
     },
+    "@polvo/www#build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/legal/**"],
+      "outputs": ["dist/**"]
+    },
     "@polvo/www#test": {
       "dependsOn": ["^transit"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/bundles/content/agents/**"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/bundles/content/agents/**", "$TURBO_ROOT$/docs/legal/**"],
       "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
       "outputs": [".vitest/**"]
     },

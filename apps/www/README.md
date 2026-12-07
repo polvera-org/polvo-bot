@@ -10,6 +10,8 @@ page's sections in order.
 
 | Where        | What lives there                                                                                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `legal/`     | The legal pages at `/terms` and `/privacy`: their names and paths (`pages.ts`) and their text (`docs.ts`, read from `docs/legal/*.md`, the owner-approved wording: edit it there). `page/LegalPage.tsx` sets it with the kit's `Markdown`; `prerender.tsx` renders it for the build |
+| `waitlist/`  | The waitlist form at `/waitlist`: its definition (`form.json`, a copy of the forms server's canonical `forms/waitlist.json`), the rules read from it (`form.ts`), the forms server client (`client.ts`), what is captured without asking (`capture.ts`) and `Wizard.tsx` |
 | `content.ts` | Every word on the page, in one place, so wording can be reviewed together                                                                                     |
 | `cast.ts`    | The bundled agent cast shown on the page (checked against `packages/bundles/content/agents` by `test/cast.test.ts`)                                           |
 | `page/`      | The page itself: `TopBar.tsx`, `Hero.tsx`, `Footer.tsx`, the other sections in `sections.tsx`, the parts sections share in `parts.tsx`, and `ThemeToggle.tsx` |
@@ -21,9 +23,28 @@ page's sections in order.
 | `lib/`       | Helpers with no page in them: the script engine (`script.ts`), `hooks.ts`, `theme.ts`, `icons.tsx`, `geometry.ts`                                             |
 | `styles/`    | The page's styles, one file per concern, `@polvo/ui` tokens only. `index.css` imports them in cascade order                                                   |
 
+`main.tsx` renders `page/WaitlistPage.tsx` instead of `App.tsx` when the path is `/waitlist`. The
+build has four pages: `index.html`, `waitlist.html`, `terms.html` and `privacy.html`, the same app
+with each page's own title, description and canonical. The host has to serve `<name>.html` for
+`/<name>` (the dev server and `vite preview` do), so link previews and search see the right page.
+
+`/terms` and `/privacy` are rendered at build time: the `polvo-www:legal` plugin in
+`vite.config.ts` renders `prerender.tsx` into the `<!--legal-page-->` slot of `terms.html` and
+`privacy.html` (the dev server does the same on each request), so the pages read without
+JavaScript. In the browser `main.tsx` hydrates them; the theme toggle appears only after
+hydration, because only the browser knows the saved theme.
+
+`visit.ts` sends one anonymous visit count per page load (`POST <VITE_FORMS_API>/v/hit`, a
+`sendBeacon` of JSON as text: the page, the timezone, the linking domain, the `utm_source`,
+`utm_medium` and `utm_campaign` tags and the landing button). No cookies, storage or IDs; nothing
+from a development build or a local server.
+
+The waitlist sends each step to `VITE_FORMS_API` (default `https://api.polvo.work`), `POST /f/waitlist` then `POST /f/waitlist/s/<token>`; the contract is at
+the top of `waitlist/client.ts`.
+
 ### Who imports whom
 
-`lib` ← `screen` ← `demo`, `scenes`, `diagrams`, `market` ← `page` ← `App`. A folder imports only
+`lib`, `legal`, `waitlist` ← `screen` ← `demo`, `scenes`, `diagrams`, `market` ← `page` ← `App`. A folder imports only
 from folders to its left. `demo`, `scenes`, `diagrams` and `market` never import each other.
 `content.ts` and `cast.ts` may be imported from anywhere. This is a convention: no check enforces
 it.

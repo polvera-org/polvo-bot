@@ -92,6 +92,9 @@ importers:
       '@polvo/plugin-github':
         specifier: workspace:*
         version: link:../../packages/plugins/github
+      '@polvo/plugin-pi':
+        specifier: workspace:*
+        version: link:../../packages/plugins/pi
       '@polvo/plugin-research':
         specifier: workspace:*
         version: link:../../packages/plugins/research

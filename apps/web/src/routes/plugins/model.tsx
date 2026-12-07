@@ -77,6 +77,7 @@ const ID_GLYPH = new Map<string, IconGlyph>([
   ["cursor", CursorIcon],
   ["codex", TerminalWindowIcon],
   ["antigravity", PlanetIcon],
+  ["pi", TerminalWindowIcon],
   ["slack", SlackLogoIcon],
   ["research", BinocularsIcon],
   ["elevenlabs", PhoneCallIcon],
