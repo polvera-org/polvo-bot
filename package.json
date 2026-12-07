@@ -16,6 +16,7 @@
     "dev:stack:status": "node scripts/dev-stack.mjs status",
     "dev:stack:reset": "node scripts/dev-stack.mjs reset",
     "dev:api": "node --env-file=apps/api/.env apps/api/dist/main.js",
+    "web:screenshot": "node scripts/web-screenshot.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test --continue",

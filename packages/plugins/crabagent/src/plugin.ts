@@ -278,7 +278,7 @@ export function createCrabagentPlugin(): Plugin {
             key: CRABAGENT_API_KEY_SLOT,
             kind: "secret",
             label: "API key",
-            help: "The key of the provider chosen above. Billed per use by that provider.",
+            help: "The key of the provider chosen above, always billed per use by that provider.",
             credentialType: "api_key",
           },
           {
@@ -306,7 +306,7 @@ export function createCrabagentPlugin(): Plugin {
           ...ADVANCED_FIELDS,
           approvalsSettingsField(APPROVALS_HELP),
           ...billingSettingsFields(
-            "Pay per use: the cost counts against your budgets and a run stops at its budget. Subscription: a flat plan of the provider pays, so runs count $0 here and stop at the turn and time limits below.",
+            "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. The cost is exact only with Anthropic, which crabagent prices itself; with OpenRouter, OpenAI and the others polvo estimates it from the tokens used, and the estimate errs high.",
           ),
         ],
       },

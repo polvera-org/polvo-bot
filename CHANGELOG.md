@@ -19,10 +19,16 @@
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
 - pi, the pi coding agent, as a harness plugin (off until switched on): installed from its page,
   with an Anthropic, OpenAI or OpenRouter API key.
+- crabagent's billing help now says what is true: an API key is always pay per use, so
+  Subscription changes nothing, and the cost is exact only with Anthropic (polvo estimates it for
+  OpenRouter, OpenAI and the others).
 - **A headless browser is in the image.** `agent-browser` and its engine, Chrome for Testing's
   `chrome-headless-shell`, with their libraries and fonts, come with the image (about 335 MB more
   on disk), so agents need no download to open a page in a browser. The screenshot step agents
   use to check their own web work comes in a later change.
+- `pnpm web:screenshot [route ...]` screenshots the web app in light and dark, wide and narrow
+  (1280 and 360 px by default), with `agent-browser`: it starts the mock dev server on a free port of the run, forces the theme,
+  and stops the server and the browser when done.
 
 ### Review loop
 

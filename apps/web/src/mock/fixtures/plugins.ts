@@ -439,6 +439,146 @@ export const pluginManifests: PluginManifest[] = [
     },
     needsCredentials: [],
   },
+  // As packages/plugins/crabagent (plugin.ts): off by default, the words as the real manifest's.
+  {
+    id: "crabagent",
+    name: "crabagent",
+    version: "1.0.0",
+    icon: "terminal-window",
+    summary:
+      "Runs agents on crabagent, Sandcrab's own coding agent, with its tools in a Sandcrab sandbox.",
+    description:
+      "Agents chat, read files, and change files or run commands through the `crabagent` binary on this machine. crabagent's own process runs on this computer as the space's run user and holds the model key; every file and command tool runs in a Sandcrab sandbox it creates for the conversation, with the agent's folders mounted and nothing else. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
+    provides: ["harness", "ui"],
+    abilities: [
+      "Think, write and answer using a model of the provider you choose: OpenRouter, OpenAI, any OpenAI-compatible server, or Anthropic.",
+      "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). Every file and command tool runs in a Sandcrab sandbox crabagent makes for the conversation, with only those folders in it.",
+      "Use the tools you give them.",
+      "Read AGENTS.md and CLAUDE.md from the folders.",
+    ],
+    needs: [
+      "The `crabagent` binary on this computer (its path below, or POLVO_CRABAGENT_BIN).",
+      "A Sandcrab backend chosen below, docker or libkrun, that the run user can use, and the Sandcrab template built on this computer.",
+      "The API key of the chosen provider pasted below.",
+    ],
+    requires: [],
+    contributes: {
+      harnesses: [
+        {
+          id: "crabagent",
+          name: "crabagent",
+          reportsCost: false,
+          models: [
+            { id: "openai/gpt-5.4-nano", name: "GPT-5.4 nano (OpenRouter)" },
+            { id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5 (OpenRouter)" },
+          ],
+        },
+      ],
+      channels: [],
+      automationNodes: [],
+      tools: [],
+      bundles: [],
+    },
+    settings: {
+      fields: [
+        {
+          key: "provider",
+          kind: "select",
+          label: "Model provider",
+          help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-5.4-mini; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. Anthropic goes through polvo's model proxy, so its key never reaches the agent's process.",
+          options: [
+            { value: "openrouter", label: "OpenRouter" },
+            { value: "openai", label: "OpenAI" },
+            { value: "openai-compatible", label: "OpenAI-compatible" },
+            { value: "anthropic", label: "Anthropic" },
+            { value: "opencode", label: "OpenCode (not verified)" },
+          ],
+          default: "openrouter",
+        },
+        {
+          key: "apiKey",
+          kind: "secret",
+          label: "API key",
+          help: "The key of the provider chosen above, always billed per use by that provider.",
+          credentialType: "api_key",
+        },
+        {
+          key: "models",
+          kind: "text",
+          label: "Models",
+          help: "Model ids as the provider names them, separated by commas, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` for OpenRouter or `gpt-5.4-mini` for OpenAI. Empty: a short list for the provider (none for OpenAI-compatible and OpenAI).",
+        },
+        {
+          key: "baseUrl",
+          kind: "text",
+          label: "Base URL",
+          help: "Required for OpenAI-compatible, ending in the version segment (`.../v1`). For OpenRouter (or the OpenCode preset): another address of the same service. Not used for Anthropic.",
+        },
+        {
+          key: "backend",
+          kind: "select",
+          label: "Sandcrab backend",
+          help: "Where crabagent makes its sandboxes. There is no default, and no run starts until one is chosen. libkrun: a microVM per conversation, started by the run user itself, no daemon. Docker: a container per conversation; the run user must reach the Docker socket, which is as good as root on this computer, so only where one person owns it.",
+          options: [
+            { value: "libkrun", label: "libkrun (microVM)" },
+            { value: "docker", label: "Docker" },
+          ],
+        },
+        {
+          key: "template",
+          kind: "text",
+          label: "Sandcrab template",
+          help: "The template a sandbox is made from. Its image must be built and pinned on this computer (Sandcrab's `templates/build.sh`).",
+          default: "ts-dev",
+          advanced: true,
+        },
+        {
+          key: "templatesDir",
+          kind: "text",
+          label: "Sandcrab templates folder",
+          help: 'Absolute path of the folder that holds the template\'s own folder (`--templates-dir`). Empty: crabagent looks in `templates` under the Sandcrab state folder, and a run fails with "template not found" when it is not there.',
+          advanced: true,
+        },
+        {
+          key: "sandcrabHome",
+          kind: "text",
+          label: "Sandcrab state folder",
+          help: "Absolute path of Sandcrab's state (SANDCRAB_HOME: template pins, images). The run user must be able to use it. Empty: `.sandcrab` in the run's home, which has no pinned template unless you built one there.",
+          advanced: true,
+        },
+        {
+          key: "crabdPath",
+          kind: "text",
+          label: "crabd binary",
+          help: "Absolute path of the static `crabd` (SANDCRAB_CRABD). Empty: crabagent's own lookup.",
+          advanced: true,
+        },
+        {
+          key: "contextWindow",
+          kind: "text",
+          label: "Context window (tokens)",
+          help: "The model's context window, when crabagent does not know the model: it assumes 128000 then, and compacts the conversation at 80 % of it. Empty: crabagent's own figure.",
+          advanced: true,
+        },
+        {
+          key: "binaryPath",
+          kind: "text",
+          label: "crabagent binary",
+          help: "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN.",
+          advanced: true,
+        },
+        approvalsField(
+          "crabagent asks before every file change, every command and every tool of yours. Ask: you approve each one. Auto: every agent on crabagent works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass; polvo notes each approval on the run. Its file and command tools run in the conversation's own sandbox either way. A run that does not pass and a read-only run still ask or are refused.",
+        ),
+        ...billingFields(
+          "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. The cost is exact only with Anthropic, which crabagent prices itself; with OpenRouter, OpenAI and the others polvo estimates it from the tokens used, and the estimate errs high.",
+          "metered",
+        ),
+      ],
+      actions: [],
+    },
+    needsCredentials: [],
+  },
   // As the real pi plugin (packages/plugins/pi/src/plugin.ts): off until switched on, an API key
   // of the provider chosen here, no sign-in.
   {
