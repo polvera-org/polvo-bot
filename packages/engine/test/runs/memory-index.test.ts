@@ -497,7 +497,7 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
 
   it("lists notes.md beside an empty MEMORY.md, loads none of it, and is not read again on resume", async () => {
     const agent = await t.agent({ name: "Old notes" });
-    const dir = keep(agent, { "MEMORY.md": "", "notes.md": "- the secret code is 1234\n" });
+    const dir = keep(agent, { "MEMORY.md": "", "notes.md": "- the secret code is «kumquat»\n" });
     utimesSync(path.join(dir, "MEMORY.md"), new Date("2026-11-01T00:00:00Z"), new Date("2026-11-01T00:00:00Z"));
     utimesSync(path.join(dir, "notes.md"), new Date("2026-11-20T00:00:00Z"), new Date("2026-11-20T00:00:00Z"));
     const ref = await t.engine.threads.open(t.space, agent.id);
@@ -508,7 +508,7 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
         "Files:",
         "<memory-files>",
         "- MEMORY.md (0 B, 2026-11-01)",
-        "- notes.md (26 B, 2026-11-20)",
+        "- notes.md (33 B, 2026-11-20)",
         "</memory-files>",
         "",
         "Contents of MEMORY.md, as of the start of this conversation:",
@@ -517,8 +517,9 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
         "</memory-index>",
       ].join("\n"),
     );
-    // Only the names: the notes themselves are not loaded.
-    expect(first.context).not.toContain("1234");
+    // Only the names: the notes themselves are not loaded. (A marker no path can hold: the
+    // context names the agent's folder, and a temp folder's name can hold any run of digits.)
+    expect(first.context).not.toContain("«kumquat»");
 
     const [r, l] = [reads, lists];
     const { req: second } = await say(resuming, ref.threadId, "again", fakeScripts.reply("hi again"));

@@ -51,12 +51,19 @@ function surface(): { name: string; type: string }[] {
 }
 
 describe("the public surface", () => {
+  /*
+   * The surface check builds a TypeScript program over everything the package imports (about 900
+   * files, most of them drizzle and kysely types): CPU only, nothing to wait on but the compiler.
+   * Measured 2026-12-07: 2.2 s idle, 12 s on 4 cores with 6 busy loops beside it, 24 s on a ninth
+   * of one core. The check host runs it in a CPU quota shared by overcommitted jobs, where it went
+   * past 60 s. Three minutes holds that load, and hides no hang: the check is synchronous.
+   */
   it("exports no handle, query or driver type, and no function that takes or returns one", () => {
     const exports = surface();
     expect(exports.length).toBeGreaterThan(100);
     const leaks = exports.filter((e) => HANDLES.test(e.name) || HANDLES.test(e.type));
     expect(leaks).toEqual([]);
-  }, 60_000);
+  }, 180_000);
 });
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
