@@ -66,24 +66,115 @@ export interface PiDriver {
 }
 
 type Rec = Record<string, unknown>;
-type Reply = { ok: true; data: Rec } | { ok: false; kind: "error" | "timeout" | "closed"; message: string };
+type Reply =
+  { ok: true; data: Rec } | { ok: false; kind: "error" | "timeout" | "closed"; message: string };
 
 /** Requests that only inform; pi waits for no answer. */
-const FIRE_AND_FORGET = new Set(["notify", "setStatus", "setWidget", "setTitle", "set_editor_text"]);
+const FIRE_AND_FORGET = new Set([
+  "notify",
+  "setStatus",
+  "setWidget",
+  "setTitle",
+  "set_editor_text",
+]);
 
 const firstLine = (s: string) => s.split("\n")[0]!.trim();
 
 /**
- * Whether a notice says polvo's tools did not load: an error about MCP or polvo, or pi 1.8.0's
- * one startup warning listing the servers that failed, naming polvo's (`reportProblems` in its
- * MCP extension: "MCP servers need attention:\n  polvo: failed ...").
+ * What a notice says about polvo's tools not loading, or null: an error about MCP or polvo (its
+ * first line), or pi 1.8.0's one startup warning listing the servers that failed (`reportProblems`
+ * in its MCP extension: "MCP servers need attention:\n  polvo: failed ..."), polvo's line of it.
  */
-function toolsFailed(n: Rec, server: string): boolean {
+function toolsFailed(n: Rec, server: string): string | null {
   const message = typeof n.message === "string" ? n.message : "";
-  if (n.notifyType === "error") return /\bmcp\b|polvo/i.test(message);
-  if (n.notifyType === "warning" && /^MCP servers need attention/.test(message))
-    return message.split("\n").some((l) => l.trim().startsWith(`${server}:`));
-  return false;
+  if (n.notifyType === "error") return /\bmcp\b|polvo/i.test(message) ? firstLine(message) : null;
+  if (n.notifyType !== "warning" || !/^MCP servers need attention/.test(message)) return null;
+  return (
+    message
+      .split("\n")
+      .find((l) => l.trim().startsWith(`${server}:`))
+      ?.trim() ?? null
+  );
+}
+
+/** A failure a retry would meet again, whose child must stop at once. */
+const STOP = { retry: false, kill: true } as const;
+
+/** Commands with an id, each matched to its `response` and bounded by its own timeout. */
+function createCalls(write: (rec: Rec) => void) {
+  let nextId = 0;
+  let closed = false;
+  const pending = new Map<string, (r: Reply) => void>();
+  const nextIdOf = () => `polvo-${++nextId}`;
+  return {
+    nextId: nextIdOf,
+    call(type: string, extra: Rec, timeoutMs: number): Promise<Reply> {
+      if (closed) return Promise.resolve({ ok: false, kind: "closed", message: "pi has gone" });
+      const id = nextIdOf();
+      return new Promise<Reply>((done) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          done({
+            ok: false,
+            kind: "timeout",
+            message: `pi did not answer ${type} in ${timeoutMs} ms`,
+          });
+        }, timeoutMs);
+        pending.set(id, (r) => {
+          clearTimeout(timer);
+          pending.delete(id);
+          done(r);
+        });
+        write({ id, type, ...extra });
+      });
+    },
+    /** A `response` record: settles the call with its id; one for no call of ours is dropped. */
+    answer(msg: Rec): void {
+      const done = typeof msg.id === "string" ? pending.get(msg.id) : undefined;
+      if (!done) return;
+      if (msg.success === true) done({ ok: true, data: isRecord(msg.data) ? msg.data : {} });
+      else
+        done({
+          ok: false,
+          kind: "error",
+          message: typeof msg.error === "string" ? msg.error : "refused",
+        });
+    },
+    /** pi has gone: every call still waiting is settled as closed, later ones at once. */
+    close(): void {
+      closed = true;
+      for (const done of [...pending.values()])
+        done({ ok: false, kind: "closed", message: "pi has gone" });
+    },
+  };
+}
+
+/** The `context` event of a `get_session_stats` answer; null right after a compaction. */
+function contextOf(r: Reply): HarnessEvent | null {
+  if (!r.ok) return null;
+  const usage = isRecord(r.data.contextUsage) ? r.data.contextUsage : null;
+  const used = usage?.tokens;
+  // Null right after a compaction, until a new reply reports usage.
+  if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return null;
+  const limit = usage?.contextWindow;
+  const limitTokens =
+    typeof limit === "number" && Number.isInteger(limit) && limit > 0 ? limit : null;
+  return { kind: "context", usedTokens: Math.round(used), limitTokens };
+}
+
+/** The session file get_state named, and its conversation id; or why the run cannot go on. */
+function sessionOf(
+  sessionsDir: string,
+  data: Rec,
+): { file: string; id: string } | { problem: string; retry: boolean } {
+  const file = data.sessionFile;
+  if (typeof file !== "string" || !file)
+    return { problem: "pi started without a session file, so the run was stopped.", retry: true };
+  try {
+    return { file, id: conversationIdOf(sessionsDir, file) };
+  } catch (err) {
+    return { problem: errorMessage(err), retry: false };
+  }
 }
 
 export function createPiDriver(o: PiDriverOptions): PiDriver {
@@ -91,42 +182,28 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
   const log = o.log;
   let transport: HarnessTransport | null = null;
   let emit: (ev: HarnessEvent) => void = () => {};
-  let nextId = 0;
-  const pending = new Map<string, (r: Reply) => void>();
   /** Gate requests not answered yet: cancel answers them, so an aborting pi never waits on one. */
   const openGates = new Set<string>();
   let ready = false;
   let failed = false;
   let cancelled = false;
-  let closed = false;
   let settle: (result: HarnessEvent | null) => void = () => {};
   const settled = new Promise<HarnessEvent | null>((r) => (settle = r));
   const state = createPiStreamState({ runId: req.runId, workdir: req.workdir });
 
   const write = (rec: Rec) => transport?.write(JSON.stringify(rec));
-
-  function call(type: string, extra: Rec, timeoutMs: number): Promise<Reply> {
-    if (closed) return Promise.resolve({ ok: false, kind: "closed", message: "pi has gone" });
-    const id = `polvo-${++nextId}`;
-    return new Promise<Reply>((done) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        done({ ok: false, kind: "timeout", message: `pi did not answer ${type} in ${timeoutMs} ms` });
-      }, timeoutMs);
-      pending.set(id, (r) => {
-        clearTimeout(timer);
-        pending.delete(id);
-        done(r);
-      });
-      write({ id, type, ...extra });
-    });
-  }
+  const calls = createCalls(write);
 
   function fatal(message: string, o2: { retry?: boolean; kill?: boolean } = {}): void {
     if (failed || cancelled) return;
     failed = true;
     ready = false;
-    emit({ kind: "error", message, fatal: true, ...(o2.retry === false ? { retry: false as const } : {}) });
+    emit({
+      kind: "error",
+      message,
+      fatal: true,
+      ...(o2.retry === false ? { retry: false as const } : {}),
+    });
     if (o2.kill) void transport?.kill();
     settle(null);
   }
@@ -143,7 +220,11 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     if (call) {
       const d = await decidePiPermission({ ...o.permissions, req, call, ready: () => ready });
       allow = d.allow;
-      if (!d.allow) log?.info({ runId: req.runId, tool: call.toolName, why: d.message }, "pi tool call refused");
+      if (!d.allow)
+        log?.info(
+          { runId: req.runId, tool: call.toolName, why: d.message },
+          "pi tool call refused",
+        );
     }
     // Cancel answered it meanwhile: never a second answer.
     if (openGates.has(id)) answerUi(id, { confirmed: allow });
@@ -153,11 +234,8 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     const id = typeof msg.id === "string" ? msg.id : null;
     const method = typeof msg.method === "string" ? msg.method : "";
     if (method === "notify") {
-      if (o.mcpOn && toolsFailed(msg, req.mcp?.name ?? "polvo"))
-        fatal(`pi could not load polvo's tools (${firstLine(String(msg.message))}), so the run was stopped.`, {
-          retry: false,
-          kill: true,
-        });
+      const why = o.mcpOn ? toolsFailed(msg, req.mcp?.name ?? "polvo") : null;
+      if (why) fatal(`pi could not load polvo's tools (${why}), so the run was stopped.`, STOP);
       return;
     }
     if (FIRE_AND_FORGET.has(method) || !id) return;
@@ -181,14 +259,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
       return;
     }
     if (!isRecord(msg)) return;
-    if (msg.type === "response") {
-      const id = typeof msg.id === "string" ? msg.id : null;
-      const done = id ? pending.get(id) : undefined;
-      if (!done) return;
-      if (msg.success === true) done({ ok: true, data: isRecord(msg.data) ? msg.data : {} });
-      else done({ ok: false, kind: "error", message: typeof msg.error === "string" ? msg.error : "refused" });
-      return;
-    }
+    if (msg.type === "response") return calls.answer(msg);
     if (msg.type === "extension_ui_request") return onUi(msg);
     if (failed) return;
     for (const ev of mapPiEvent(msg, state)) {
@@ -201,9 +272,8 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     try {
       for await (const line of t.lines) onLine(line);
     } finally {
-      closed = true;
       ready = false;
-      for (const done of [...pending.values()]) done({ ok: false, kind: "closed", message: "pi has gone" });
+      calls.close();
       settle(null);
     }
   }
@@ -211,63 +281,48 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
   /** The session file from get_state, reported as the conversation; false when the run must stop. */
   function openSession(data: Rec): boolean {
     if (o.session === "none") return true;
-    const file = data.sessionFile;
-    if (typeof file !== "string" || !file) {
-      fatal("pi started without a session file, so the run was stopped.");
+    const opened = sessionOf(o.sessionsDir, data);
+    if ("problem" in opened) {
+      fatal(opened.problem, opened.retry ? {} : { retry: false });
       return false;
     }
-    let id: string;
-    try {
-      id = conversationIdOf(o.sessionsDir, file);
-    } catch (err) {
-      fatal(errorMessage(err), { retry: false });
-      return false;
-    }
-    o.onSessionFile?.(file);
-    if (o.session === "report") emit({ kind: "conversation", id });
+    o.onSessionFile?.(opened.file);
+    if (o.session === "report") emit({ kind: "conversation", id: opened.id });
     return true;
   }
 
-  async function contextEvent(): Promise<HarnessEvent | null> {
-    const r = await call("get_session_stats", {}, o.statsTimeoutMs ?? STATS_TIMEOUT_MS);
-    if (!r.ok) return null;
-    const usage = isRecord(r.data.contextUsage) ? r.data.contextUsage : null;
-    const used = usage?.tokens;
-    // Null right after a compaction, until a new reply reports usage.
-    if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return null;
-    const limit = usage?.contextWindow;
-    const limitTokens = typeof limit === "number" && Number.isInteger(limit) && limit > 0 ? limit : null;
-    return { kind: "context", usedTokens: Math.round(used), limitTokens };
+  /** get_state or the prompt went wrong: fatal, the child stopped when it did not answer. */
+  const setupFailed = (what: string, r: Reply) => {
+    if (!r.ok && r.kind !== "closed")
+      fatal(`pi ${what} (${r.message}).`, { kill: r.kind === "timeout" });
+  };
+
+  /** After agent_settled: the context (bounded wait), then the one result. */
+  async function finish(): Promise<void> {
+    const result = await settled;
+    ready = false;
+    if (!result || cancelled || failed) return;
+    const stats = await calls.call("get_session_stats", {}, o.statsTimeoutMs ?? STATS_TIMEOUT_MS);
+    const context = contextOf(stats);
+    if (cancelled || failed) return;
+    if (context) emit(context);
+    emit(result);
   }
 
   async function run(): Promise<void> {
     const setupMs = o.setupTimeoutMs ?? SETUP_TIMEOUT_MS;
-    const st = await call("get_state", {}, setupMs);
-    if (!st.ok) {
-      if (st.kind === "timeout") fatal(`pi did not answer in time (${st.message}).`, { kill: true });
-      else if (st.kind === "error") fatal(`pi did not start (${st.message}).`);
-      return;
-    }
+    const st = await calls.call("get_state", {}, setupMs);
+    if (!st.ok) return setupFailed("did not start", st);
     if (!openSession(st.data) || cancelled) return;
     ready = true;
-    const p = await call("prompt", { message: o.message, ...(o.images.length ? { images: o.images } : {}) }, setupMs);
-    if (!p.ok) {
-      if (p.kind === "timeout") fatal(`pi did not take the prompt in time (${p.message}).`, { kill: true });
-      else if (p.kind === "error") fatal(`pi refused the prompt (${p.message}).`);
-      return;
-    }
-    if (p.data.disposition === "handled") {
-      ready = false;
-      if (!cancelled && !failed) emit({ kind: "result", ok: true, text: "", stopReason: "handled", numTurns: 0 });
-      return;
-    }
-    const result = await settled;
+    const images = o.images.length ? { images: o.images } : {};
+    const p = await calls.call("prompt", { message: o.message, ...images }, setupMs);
+    if (!p.ok) return setupFailed("did not take the prompt", p);
+    if (p.data.disposition !== "handled") return finish();
+    // pi handled the prompt itself (an extension command): no run started, nothing will settle.
     ready = false;
-    if (!result || cancelled || failed) return;
-    const context = await contextEvent();
-    if (cancelled || failed) return;
-    if (context) emit(context);
-    emit(result);
+    if (!cancelled && !failed)
+      emit({ kind: "result", ok: true, text: "", stopReason: "handled", numTurns: 0 });
   }
 
   return {
@@ -279,6 +334,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
         await run();
       } finally {
         // The kernel ends input and stops the child once drive returns; the reader ends with it.
+        // ignore: the reader's end is the transport's, which the kernel reports
         void reading.catch(() => undefined);
       }
     },
@@ -287,8 +343,8 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
       cancelled = true;
       ready = false;
       for (const id of [...openGates]) answerUi(id, { cancelled: true });
-      write({ id: `polvo-${++nextId}`, type: "clear_queue" });
-      write({ id: `polvo-${++nextId}`, type: "abort" });
+      write({ id: calls.nextId(), type: "clear_queue" });
+      write({ id: calls.nextId(), type: "abort" });
       settle(null);
     },
   };
@@ -317,11 +373,16 @@ export async function promptImages(
     try {
       const path = await realpath(resolve(root, a.path));
       const rel = relative(root, path);
-      if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new Error("it is outside the run's folder");
+      if (!rel || rel.startsWith("..") || isAbsolute(rel))
+        throw new Error("it is outside the run's folder");
       const st = await stat(path);
       if (!st.isFile()) throw new Error("it is not a file");
       if (st.size > max) throw new Error(`it is larger than ${max} bytes`);
-      out.push({ type: "image", data: (await readFile(path)).toString("base64"), mimeType: a.mime });
+      out.push({
+        type: "image",
+        data: (await readFile(path)).toString("base64"),
+        mimeType: a.mime,
+      });
     } catch (err) {
       o.log?.warn({ err, path: a.path }, "pi image attachment not sent");
     }

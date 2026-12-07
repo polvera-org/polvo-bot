@@ -177,7 +177,13 @@ function confinedRead(i: PiPermissionInput, args: Record<string, unknown>): bool
   const { req } = i;
   if (!READ_TOOLS.has(i.call.toolName)) return false;
   const paths = readPaths(i.call.toolName, args, req.workdir);
-  const roots = [req.workdir, ...(req.extraDirs ?? []), req.memoryDir, req.knowledgeDir, i.skillsDir];
+  const roots = [
+    req.workdir,
+    ...(req.extraDirs ?? []),
+    req.memoryDir,
+    req.knowledgeDir,
+    i.skillsDir,
+  ];
   const rs = roots.filter((r): r is string => !!r);
   return !!paths && paths.every((p) => rs.some((r) => within(r, p, false)));
 }
@@ -195,10 +201,15 @@ function decideByRules(i: PiPermissionInput): PiDecision | null {
   const { req, call } = i;
   if (call.toolName.startsWith(APP_PREFIX))
     return { allow: false, message: "polvo's tools are answered by the run's grant" };
-  if (req.purpose === "summary") return { allow: false, message: "a summary run does not use tools" };
-  if (req.profile === "untrusted") return { allow: false, message: "this run may not use that tool" };
+  if (req.purpose === "summary")
+    return { allow: false, message: "a summary run does not use tools" };
+  if (req.profile === "untrusted")
+    return { allow: false, message: "this run may not use that tool" };
   if (req.permission !== "edit" && !READ_TOOLS.has(call.toolName))
-    return { allow: false, message: "this run may read only, so it may not change files or run commands" };
+    return {
+      allow: false,
+      message: "this run may read only, so it may not change files or run commands",
+    };
   const control = controlNamed(i);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
   const args = isRecord(call.input) ? call.input : {};
@@ -211,7 +222,8 @@ async function decide(i: PiPermissionInput): Promise<PiDecision> {
   const ruled = decideByRules(i);
   if (ruled) return ruled;
   const { permissions, space } = i;
-  if (!permissions || !space) return { allow: false, message: "polvo cannot ask the owner for this run" };
+  if (!permissions || !space)
+    return { allow: false, message: "polvo cannot ask the owner for this run" };
   const request = piPermissionRequest(i.call, i.req.workdir);
   if (i.req.autonomy === true) {
     permissions.allowed(space, i.req.runId, request);

@@ -24,7 +24,9 @@ interface Asked extends RunPermissionsService {
   allowedLog: RunPermissionRequest[];
 }
 
-function permissions(answer: { allow: boolean; message: string } = { allow: true, message: "" }): Asked {
+function permissions(
+  answer: { allow: boolean; message: string } = { allow: true, message: "" },
+): Asked {
   const p: Asked = {
     asked: [],
     allowedLog: [],
@@ -102,7 +104,9 @@ describe("decidePiPermission: 1-4, refusals by the run's kind", () => {
   it.each(["bash", "edit", "write", "powershell", "some_new_tool"])(
     "4. a read run refuses %s without asking",
     async (tool) => {
-      const r = await decide(input(tool, { path: "a.ts", command: "ls" }, { req: { permission: "read" } }));
+      const r = await decide(
+        input(tool, { path: "a.ts", command: "ls" }, { req: { permission: "read" } }),
+      );
       expect(r.d).toEqual({ allow: false, message: expect.stringMatching(/read only/) as unknown });
       expect(r.asked).toBe(0);
     },
@@ -141,7 +145,10 @@ describe("decidePiPermission: 5, control files and polvo's run folder", () => {
 
   it("an edit's old and new text mentioning .claude/ is not refused for it", async () => {
     const r = await decide(
-      input("edit", { path: `${MEMORY}/notes.md`, edits: [{ oldText: "a", newText: "see .claude/" }] }),
+      input("edit", {
+        path: `${MEMORY}/notes.md`,
+        edits: [{ oldText: "a", newText: "see .claude/" }],
+      }),
     );
     expect(r.d).toEqual({ allow: true, notice: false });
   });
@@ -204,7 +211,9 @@ describe("decidePiPermission: 6, reads inside the run's folders need no card", (
   });
 
   it("a read of the skills folder is asked when the run has none", async () => {
-    const r = await decide(input("read", { path: `${SKILLS}/review/SKILL.md` }, { skillsDir: null }));
+    const r = await decide(
+      input("read", { path: `${SKILLS}/review/SKILL.md` }, { skillsDir: null }),
+    );
     expect(r.asked).toBe(1);
   });
 });
@@ -233,7 +242,11 @@ describe("decidePiPermission: 7, changes in the agent's own folders need no card
 
   it("no memory or knowledge folder: never", async () => {
     const r = await decide(
-      input("write", { path: `${MEMORY}/a.md`, content: "x" }, { req: { memoryDir: null, knowledgeDir: null } }),
+      input(
+        "write",
+        { path: `${MEMORY}/a.md`, content: "x" },
+        { req: { memoryDir: null, knowledgeDir: null } },
+      ),
     );
     expect(r.asked).toBe(1);
   });
@@ -257,19 +270,32 @@ describe("decidePiPermission: 8-9, autonomy or the owner", () => {
   });
 
   it("9. no refuses with the owner's message", async () => {
-    const i = input("bash", { command: "rm -rf build" }, { perms: permissions({ allow: false, message: "Not now." }) });
+    const i = input(
+      "bash",
+      { command: "rm -rf build" },
+      { perms: permissions({ allow: false, message: "Not now." }) },
+    );
     expect((await decide(i)).d).toEqual({ allow: false, message: "Not now." });
   });
 
   it("9. no with an empty message says the owner said no", async () => {
-    const i = input("bash", { command: "x" }, { perms: permissions({ allow: false, message: "" }) });
+    const i = input(
+      "bash",
+      { command: "x" },
+      { perms: permissions({ allow: false, message: "" }) },
+    );
     expect((await decide(i)).d).toEqual({ allow: false, message: "the owner said no" });
   });
 
   it("no RunPermissions service: refused, with autonomy too", async () => {
     for (const autonomy of [false, true]) {
-      const d = await decidePiPermission(input("bash", { command: "x" }, { perms: null, req: { autonomy } }));
-      expect(d).toMatchObject({ allow: false, message: expect.stringMatching(/cannot ask/) as unknown });
+      const d = await decidePiPermission(
+        input("bash", { command: "x" }, { perms: null, req: { autonomy } }),
+      );
+      expect(d).toMatchObject({
+        allow: false,
+        message: expect.stringMatching(/cannot ask/) as unknown,
+      });
     }
   });
 
@@ -302,7 +328,12 @@ describe("decidePiPermission: 8-9, autonomy or the owner", () => {
 
 describe("piPermissionRequest: the card", () => {
   it("a command: kind execute, the command as input, a one-line title", () => {
-    expect(piPermissionRequest({ toolCallId: "c", toolName: "bash", input: { command: "npm test\necho" } }, WORK)).toEqual({
+    expect(
+      piPermissionRequest(
+        { toolCallId: "c", toolName: "bash", input: { command: "npm test\necho" } },
+        WORK,
+      ),
+    ).toEqual({
       toolCallId: "c",
       toolName: "bash",
       kind: "execute",
@@ -313,7 +344,10 @@ describe("piPermissionRequest: the card", () => {
 
   it("a write: kind edit, its path relative in the title, the new text as the diff", () => {
     expect(
-      piPermissionRequest({ toolCallId: "c", toolName: "write", input: { path: `${WORK}/a.ts`, content: "x" } }, WORK),
+      piPermissionRequest(
+        { toolCallId: "c", toolName: "write", input: { path: `${WORK}/a.ts`, content: "x" } },
+        WORK,
+      ),
     ).toEqual({
       toolCallId: "c",
       toolName: "write",
@@ -326,10 +360,17 @@ describe("piPermissionRequest: the card", () => {
 
   it("an edit: kind edit, the path under file_path, edits kept", () => {
     const r = piPermissionRequest(
-      { toolCallId: "c", toolName: "edit", input: { path: "a.ts", edits: [{ oldText: "a", newText: "b" }] } },
+      {
+        toolCallId: "c",
+        toolName: "edit",
+        input: { path: "a.ts", edits: [{ oldText: "a", newText: "b" }] },
+      },
       WORK,
     );
-    expect(r).toMatchObject({ kind: "edit", input: { file_path: "a.ts", edits: [{ oldText: "a", newText: "b" }] } });
+    expect(r).toMatchObject({
+      kind: "edit",
+      input: { file_path: "a.ts", edits: [{ oldText: "a", newText: "b" }] },
+    });
   });
 
   it.each([
@@ -340,11 +381,15 @@ describe("piPermissionRequest: the card", () => {
     ["powershell", "execute"],
     ["mystery", "other"],
   ])("%s is kind %s", (tool, kind) => {
-    expect(piPermissionRequest({ toolCallId: "c", toolName: tool, input: {} }, WORK).kind).toBe(kind);
+    expect(piPermissionRequest({ toolCallId: "c", toolName: tool, input: {} }, WORK).kind).toBe(
+      kind,
+    );
   });
 
   it("an input that is not an object is kept under `input`", () => {
-    expect(piPermissionRequest({ toolCallId: "", toolName: "bash", input: "ls" }, WORK)).toMatchObject({
+    expect(
+      piPermissionRequest({ toolCallId: "", toolName: "bash", input: "ls" }, WORK),
+    ).toMatchObject({
       toolCallId: null,
       input: { input: "ls" },
     });
@@ -353,17 +398,25 @@ describe("piPermissionRequest: the card", () => {
 
 describe("parseGateCall", () => {
   it("reads the gate's JSON", () => {
-    expect(parseGateCall(JSON.stringify({ toolCallId: "c", toolName: "bash", input: { command: "ls" } }))).toEqual({
+    expect(
+      parseGateCall(
+        JSON.stringify({ toolCallId: "c", toolName: "bash", input: { command: "ls" } }),
+      ),
+    ).toEqual({
       toolCallId: "c",
       toolName: "bash",
       input: { command: "ls" },
     });
   });
 
-  it.each([undefined, 3, "not json", "[]", JSON.stringify({ toolName: "" }), JSON.stringify({ toolCallId: "c" })])(
-    "null for %j",
-    (m) => {
-      expect(parseGateCall(m)).toBeNull();
-    },
-  );
+  it.each([
+    undefined,
+    3,
+    "not json",
+    "[]",
+    JSON.stringify({ toolName: "" }),
+    JSON.stringify({ toolCallId: "c" }),
+  ])("null for %j", (m) => {
+    expect(parseGateCall(m)).toBeNull();
+  });
 });

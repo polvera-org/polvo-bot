@@ -5,9 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import type { HarnessEvent, RunPermissionRequest, RunPermissionsService, RunRequest } from "@polvo/kernel";
+import type {
+  HarnessEvent,
+  RunPermissionRequest,
+  RunPermissionsService,
+  RunRequest,
+} from "@polvo/kernel";
 import type { HarnessTransport } from "@polvo/kernel/harness";
-import { createMemoryLogger, removeRunDirs, tempRunRequest, testSpace } from "@polvo/kernel/testing";
+import {
+  createMemoryLogger,
+  removeRunDirs,
+  tempRunRequest,
+  testSpace,
+} from "@polvo/kernel/testing";
 
 import { GATE_TITLE } from "../src/gate-extension.js";
 import { createPiDriver, promptImages, type PiDriverOptions } from "../src/rpc.js";
@@ -24,7 +34,10 @@ function fakeTransport() {
   const queue: (string | null)[] = [];
   let wake: (() => void) | null = null;
   const written: Record<string, unknown>[] = [];
-  const waiters: { pred: (c: Record<string, unknown>) => boolean; resolve: (c: Record<string, unknown>) => void }[] = [];
+  const waiters: {
+    pred: (c: Record<string, unknown>) => boolean;
+    resolve: (c: Record<string, unknown>) => void;
+  }[] = [];
   let killed = 0;
   const push = (v: string | null) => {
     queue.push(v);
@@ -66,7 +79,10 @@ function fakeTransport() {
     raw: (line: string) => push(line),
     close: () => push(null),
     /** The next command of `type` the driver writes (already written ones count). */
-    next(type: string, pred: (c: Record<string, unknown>) => boolean = () => true): Promise<Record<string, unknown>> {
+    next(
+      type: string,
+      pred: (c: Record<string, unknown>) => boolean = () => true,
+    ): Promise<Record<string, unknown>> {
       const seen = written.find((c) => c.type === type && pred(c) && !taken.has(c));
       if (seen) {
         taken.add(seen);
@@ -135,7 +151,10 @@ const ok = (id: unknown, command: string, data?: unknown) => ({
 });
 
 /** Answers get_state with a session file, then the prompt as started. */
-async function start(s: ReturnType<typeof setup>, sessionFile = join(s.sessionsDir, "2026-12-07_abc.jsonl")) {
+async function start(
+  s: ReturnType<typeof setup>,
+  sessionFile = join(s.sessionsDir, "2026-12-07_abc.jsonl"),
+) {
   const gs = await s.pi.next("get_state");
   s.pi.send(ok(gs.id, "get_state", { sessionFile, sessionId: "abc", isStreaming: false }));
   const prompt = await s.pi.next("prompt");
@@ -146,7 +165,10 @@ async function start(s: ReturnType<typeof setup>, sessionFile = join(s.sessionsD
 function reply(s: ReturnType<typeof setup>, text = "Hello.") {
   s.pi.send({ type: "agent_start" });
   s.pi.send({ type: "turn_start" });
-  s.pi.send({ type: "message_start", message: { role: "user", content: [{ type: "text", text: "Say hello." }] } });
+  s.pi.send({
+    type: "message_start",
+    message: { role: "user", content: [{ type: "text", text: "Say hello." }] },
+  });
   s.pi.send({ type: "message_start", message: { role: "assistant", content: [] } });
   s.pi.send({
     type: "message_update",
@@ -179,12 +201,29 @@ describe("pi RPC driver: one prompt", () => {
     expect(prompt.id).not.toBe(s.pi.written[0]!.id);
     reply(s);
     const stats = await s.pi.next("get_session_stats");
-    s.pi.send(ok(stats.id, "get_session_stats", { contextUsage: { tokens: 1200, contextWindow: 200000, percent: 1 } }));
+    s.pi.send(
+      ok(stats.id, "get_session_stats", {
+        contextUsage: { tokens: 1200, contextWindow: 200000, percent: 1 },
+      }),
+    );
     await s.done;
-    expect(kinds(s.events)).toEqual(["conversation", "turn", "text", "text", "usage", "context", "result"]);
+    expect(kinds(s.events)).toEqual([
+      "conversation",
+      "turn",
+      "text",
+      "text",
+      "usage",
+      "context",
+      "result",
+    ]);
     expect(s.events[0]).toEqual({ kind: "conversation", id: "2026-12-07_abc.jsonl" });
     expect(s.events.at(-2)).toEqual({ kind: "context", usedTokens: 1200, limitTokens: 200000 });
-    expect(s.events.at(-1)).toMatchObject({ kind: "result", ok: true, text: "Hello.", stopReason: "stop" });
+    expect(s.events.at(-1)).toMatchObject({
+      kind: "result",
+      ok: true,
+      text: "Hello.",
+      stopReason: "stop",
+    });
   });
 
   it("a session file in a folder under the sessions folder keeps its relative path", async () => {
@@ -202,7 +241,11 @@ describe("pi RPC driver: one prompt", () => {
     await start(s);
     reply(s);
     const stats = await s.pi.next("get_session_stats");
-    s.pi.send(ok(stats.id, "get_session_stats", { contextUsage: { tokens: null, contextWindow: 200000, percent: null } }));
+    s.pi.send(
+      ok(stats.id, "get_session_stats", {
+        contextUsage: { tokens: null, contextWindow: 200000, percent: null },
+      }),
+    );
     await s.done;
     expect(kinds(s.events)).not.toContain("context");
     expect(s.events.at(-1)).toMatchObject({ kind: "result", ok: true });
@@ -213,9 +256,15 @@ describe("pi RPC driver: one prompt", () => {
     await start(s);
     reply(s);
     const stats = await s.pi.next("get_session_stats");
-    s.pi.send(ok(stats.id, "get_session_stats", { contextUsage: { tokens: 50, contextWindow: 0 } }));
+    s.pi.send(
+      ok(stats.id, "get_session_stats", { contextUsage: { tokens: 50, contextWindow: 0 } }),
+    );
     await s.done;
-    expect(s.events.find((e) => e.kind === "context")).toEqual({ kind: "context", usedTokens: 50, limitTokens: null });
+    expect(s.events.find((e) => e.kind === "context")).toEqual({
+      kind: "context",
+      usedTokens: 50,
+      limitTokens: null,
+    });
   });
 
   it("stats that never answer: the result comes after the bounded wait", async () => {
@@ -235,7 +284,12 @@ describe("pi RPC driver: one prompt", () => {
     const p = await s.pi.next("prompt");
     s.pi.send(ok(p.id, "prompt", { disposition: "handled" }));
     await s.done;
-    expect(s.events.at(-1)).toMatchObject({ kind: "result", ok: true, text: "", stopReason: "handled" });
+    expect(s.events.at(-1)).toMatchObject({
+      kind: "result",
+      ok: true,
+      text: "",
+      stopReason: "handled",
+    });
   });
 
   it("a refused prompt is a fatal error with pi's reason", async () => {
@@ -243,9 +297,19 @@ describe("pi RPC driver: one prompt", () => {
     const gs = await s.pi.next("get_state");
     s.pi.send(ok(gs.id, "get_state", { sessionFile: join(s.sessionsDir, "a.jsonl") }));
     const p = await s.pi.next("prompt");
-    s.pi.send({ id: p.id, type: "response", command: "prompt", success: false, error: "No API key found for anthropic" });
+    s.pi.send({
+      id: p.id,
+      type: "response",
+      command: "prompt",
+      success: false,
+      error: "No API key found for anthropic",
+    });
     await s.done;
-    expect(s.events.at(-1)).toMatchObject({ kind: "error", fatal: true, message: expect.stringContaining("No API key found") as unknown });
+    expect(s.events.at(-1)).toMatchObject({
+      kind: "error",
+      fatal: true,
+      message: expect.stringContaining("No API key found") as unknown,
+    });
     expect(kinds(s.events)).not.toContain("result");
   });
 
@@ -278,7 +342,14 @@ describe("pi RPC driver: the session", () => {
     const gs = await s.pi.next("get_state");
     s.pi.send(ok(gs.id, "get_state", { sessionFile: "/tmp/elsewhere/x.jsonl" }));
     await s.done;
-    expect(s.events).toEqual([{ kind: "error", fatal: true, retry: false, message: expect.stringMatching(/outside/) as unknown }]);
+    expect(s.events).toEqual([
+      {
+        kind: "error",
+        fatal: true,
+        retry: false,
+        message: expect.stringMatching(/outside/) as unknown,
+      },
+    ]);
     expect(s.pi.written.map((c) => c.type)).toEqual(["get_state"]);
   });
 
@@ -290,17 +361,20 @@ describe("pi RPC driver: the session", () => {
     expect(s.events.at(-1)).toMatchObject({ kind: "error", fatal: true });
   });
 
-  it.each(["fork", "none"] as const)("session %s: no conversation id is reported", async (session) => {
-    const s = setup({ session });
-    const seen: string[] = [];
-    await start(s, join(s.sessionsDir, "copy.jsonl"));
-    reply(s);
-    s.pi.send(ok((await s.pi.next("get_session_stats")).id, "get_session_stats", {}));
-    await s.done;
-    seen.push(...kinds(s.events));
-    expect(seen).not.toContain("conversation");
-    expect(seen.at(-1)).toBe("result");
-  });
+  it.each(["fork", "none"] as const)(
+    "session %s: no conversation id is reported",
+    async (session) => {
+      const s = setup({ session });
+      const seen: string[] = [];
+      await start(s, join(s.sessionsDir, "copy.jsonl"));
+      reply(s);
+      s.pi.send(ok((await s.pi.next("get_session_stats")).id, "get_session_stats", {}));
+      await s.done;
+      seen.push(...kinds(s.events));
+      expect(seen).not.toContain("conversation");
+      expect(seen.at(-1)).toBe("result");
+    },
+  );
 
   it("a fork reports its new session file to the harness, which removes it", async () => {
     const files: string[] = [];
@@ -314,7 +388,11 @@ describe("pi RPC driver: the session", () => {
   it("get_state that never answers: a fatal error, and the child is stopped", async () => {
     const s = setup({ setupTimeoutMs: 100 });
     await s.done;
-    expect(s.events.at(-1)).toMatchObject({ kind: "error", fatal: true, message: expect.stringMatching(/did not answer/) as unknown });
+    expect(s.events.at(-1)).toMatchObject({
+      kind: "error",
+      fatal: true,
+      message: expect.stringMatching(/did not answer/) as unknown,
+    });
     expect(s.pi.killed()).toBe(1);
   });
 
@@ -367,7 +445,10 @@ describe("pi RPC driver: the gate's requests", () => {
     const p = perms(true);
     const s = setup({ permissions: { skillsDir: null, permissions: p, space: testSpace() } });
     s.pi.send(gate("ui-0", "read", { path: "README.md" }));
-    expect(await s.pi.next("extension_ui_response")).toMatchObject({ id: "ui-0", confirmed: false });
+    expect(await s.pi.next("extension_ui_response")).toMatchObject({
+      id: "ui-0",
+      confirmed: false,
+    });
     s.pi.close();
     await s.done;
   });
@@ -375,8 +456,17 @@ describe("pi RPC driver: the gate's requests", () => {
   it("a gate message that is not a call is refused", async () => {
     const s = setup();
     await start(s);
-    s.pi.send({ type: "extension_ui_request", id: "ui-3", method: "confirm", title: GATE_TITLE, message: "{oops" });
-    expect(await s.pi.next("extension_ui_response")).toMatchObject({ id: "ui-3", confirmed: false });
+    s.pi.send({
+      type: "extension_ui_request",
+      id: "ui-3",
+      method: "confirm",
+      title: GATE_TITLE,
+      message: "{oops",
+    });
+    expect(await s.pi.next("extension_ui_response")).toMatchObject({
+      id: "ui-3",
+      confirmed: false,
+    });
     s.pi.close();
     await s.done;
   });
@@ -391,7 +481,11 @@ describe("pi RPC driver: the gate's requests", () => {
     const s = setup();
     await start(s);
     s.pi.send({ type: "extension_ui_request", id: "ui-9", ...req });
-    expect(await s.pi.next("extension_ui_response")).toEqual({ type: "extension_ui_response", id: "ui-9", cancelled: true });
+    expect(await s.pi.next("extension_ui_response")).toEqual({
+      type: "extension_ui_response",
+      id: "ui-9",
+      cancelled: true,
+    });
     s.pi.close();
     await s.done;
   });
@@ -400,7 +494,13 @@ describe("pi RPC driver: the gate's requests", () => {
     const s = setup();
     await start(s);
     for (const method of ["notify", "setStatus", "setWidget", "setTitle", "set_editor_text"])
-      s.pi.send({ type: "extension_ui_request", id: `ff-${method}`, method, message: "hi", notifyType: "info" });
+      s.pi.send({
+        type: "extension_ui_request",
+        id: `ff-${method}`,
+        method,
+        message: "hi",
+        notifyType: "info",
+      });
     reply(s);
     s.pi.send(ok((await s.pi.next("get_session_stats")).id, "get_session_stats", {}));
     await s.done;
@@ -411,20 +511,39 @@ describe("pi RPC driver: the gate's requests", () => {
 describe("pi RPC driver: polvo's tools failing to load", () => {
   it.each([
     { notifyType: "error", message: "MCP failed to load: connect ECONNREFUSED 127.0.0.1:4410" },
-    { notifyType: "warning", message: "MCP servers need attention:\n  polvo: failed (401 Unauthorized)\nRun /mcp to fix." },
-  ])("with polvo's tools: a fatal error that is not retried, and the child is stopped (%j)", async (n) => {
-    const s = setup({ mcpOn: true });
-    await start(s);
-    s.pi.send({ type: "extension_ui_request", id: "n1", method: "notify", ...n });
-    await s.done;
-    expect(s.events.at(-1)).toMatchObject({ kind: "error", fatal: true, retry: false, message: expect.stringMatching(/polvo's tools/) as unknown });
-    expect(s.pi.killed()).toBe(1);
-  });
+    {
+      notifyType: "warning",
+      message: "MCP servers need attention:\n  polvo: failed (401 Unauthorized)\nRun /mcp to fix.",
+    },
+  ])(
+    "with polvo's tools: a fatal error that is not retried, and the child is stopped (%j)",
+    async (n) => {
+      const s = setup({ mcpOn: true });
+      await start(s);
+      s.pi.send({ type: "extension_ui_request", id: "n1", method: "notify", ...n });
+      await s.done;
+      expect(s.events.at(-1)).toMatchObject({
+        kind: "error",
+        fatal: true,
+        retry: false,
+        message: expect.stringMatching(
+          /polvo's tools \((MCP failed to load: connect|polvo: failed \(401)/,
+        ) as unknown,
+      });
+      expect(s.pi.killed()).toBe(1);
+    },
+  );
 
   it("without polvo's tools such a notice is ignored", async () => {
     const s = setup({ mcpOn: false });
     await start(s);
-    s.pi.send({ type: "extension_ui_request", id: "n1", method: "notify", notifyType: "error", message: "MCP failed to load: x" });
+    s.pi.send({
+      type: "extension_ui_request",
+      id: "n1",
+      method: "notify",
+      notifyType: "error",
+      message: "MCP failed to load: x",
+    });
     reply(s);
     s.pi.send(ok((await s.pi.next("get_session_stats")).id, "get_session_stats", {}));
     await s.done;
@@ -434,9 +553,27 @@ describe("pi RPC driver: polvo's tools failing to load", () => {
   it("another notice, or another server's trouble, is not fatal", async () => {
     const s = setup({ mcpOn: true });
     await start(s);
-    s.pi.send({ type: "extension_ui_request", id: "n1", method: "notify", notifyType: "error", message: "Theme not found" });
-    s.pi.send({ type: "extension_ui_request", id: "n2", method: "notify", notifyType: "warning", message: "MCP servers need attention:\n  other: failed\nRun /mcp to fix." });
-    s.pi.send({ type: "extension_ui_request", id: "n3", method: "notify", notifyType: "info", message: "MCP servers are still connecting" });
+    s.pi.send({
+      type: "extension_ui_request",
+      id: "n1",
+      method: "notify",
+      notifyType: "error",
+      message: "Theme not found",
+    });
+    s.pi.send({
+      type: "extension_ui_request",
+      id: "n2",
+      method: "notify",
+      notifyType: "warning",
+      message: "MCP servers need attention:\n  other: failed\nRun /mcp to fix.",
+    });
+    s.pi.send({
+      type: "extension_ui_request",
+      id: "n3",
+      method: "notify",
+      notifyType: "info",
+      message: "MCP servers are still connecting",
+    });
     reply(s);
     s.pi.send(ok((await s.pi.next("get_session_stats")).id, "get_session_stats", {}));
     await s.done;
@@ -454,14 +591,26 @@ describe("pi RPC driver: cancel", () => {
       id: "ui-held",
       method: "confirm",
       title: GATE_TITLE,
-      message: JSON.stringify({ toolCallId: "c1", toolName: "bash", input: { command: "sleep 100" } }),
+      message: JSON.stringify({
+        toolCallId: "c1",
+        toolName: "bash",
+        input: { command: "sleep 100" },
+      }),
     });
     await new Promise((r) => setTimeout(r, 50));
     const before = s.pi.written.length;
     s.driver.onCancel();
     // Synchronously, before pi answers anything.
-    expect(s.pi.written.slice(before).map((c) => c.type)).toEqual(["extension_ui_response", "clear_queue", "abort"]);
-    expect(s.pi.written[before]).toEqual({ type: "extension_ui_response", id: "ui-held", cancelled: true });
+    expect(s.pi.written.slice(before).map((c) => c.type)).toEqual([
+      "extension_ui_response",
+      "clear_queue",
+      "abort",
+    ]);
+    expect(s.pi.written[before]).toEqual({
+      type: "extension_ui_response",
+      id: "ui-held",
+      cancelled: true,
+    });
     // pi settles the aborted run, then answers abort.
     s.pi.send({ type: "agent_end" });
     s.pi.send({ type: "agent_settled", aborted: true });
@@ -482,7 +631,9 @@ describe("pi RPC driver: cancel", () => {
       title: GATE_TITLE,
       message: JSON.stringify({ toolCallId: "c2", toolName: "read", input: { path: "a" } }),
     });
-    expect(await s.pi.next("extension_ui_response", (c) => c.id === "late")).toMatchObject({ confirmed: false });
+    expect(await s.pi.next("extension_ui_response", (c) => c.id === "late")).toMatchObject({
+      confirmed: false,
+    });
     s.pi.close();
     await s.done;
   });
@@ -512,8 +663,20 @@ describe("promptImages", () => {
 
   it("reads image attachments inside the workdir as base64", async () => {
     const log = createMemoryLogger();
-    const images = await promptImages(req([{ path: "shot.png", mime: "image/png" }, { path: "notes.txt", mime: "text/plain" }]), { log });
-    expect(images).toEqual([{ type: "image", data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64"), mimeType: "image/png" }]);
+    const images = await promptImages(
+      req([
+        { path: "shot.png", mime: "image/png" },
+        { path: "notes.txt", mime: "text/plain" },
+      ]),
+      { log },
+    );
+    expect(images).toEqual([
+      {
+        type: "image",
+        data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64"),
+        mimeType: "image/png",
+      },
+    ]);
   });
 
   it("skips, with a warning, an image outside the workdir, through a link, missing or too big", async () => {

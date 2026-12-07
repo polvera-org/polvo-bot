@@ -76,7 +76,10 @@ describe("gate extension: polvo's tools", () => {
   it("blocks a polvo tool the run was not granted, without asking", async () => {
     const h = await loadGate({ [GATE_ALLOWED_TOOLS_ENV]: "wait" });
     const { asked, ctx } = ctxAnswering(() => Promise.resolve(true));
-    const r = (await h.get("tool_call")!(call("mcp__polvo__merge"), ctx)) as Record<string, unknown>;
+    const r = (await h.get("tool_call")!(call("mcp__polvo__merge"), ctx)) as Record<
+      string,
+      unknown
+    >;
     expect(r).toMatchObject({ block: true });
     expect(String(r.reason)).toMatch(/polvo/);
     expect(asked).toEqual([]);
@@ -112,7 +115,11 @@ describe("gate extension: pi's own tools go to the host", () => {
     expect(await h.get("tool_call")!(call("bash", input), ctx)).toBeUndefined();
     expect(asked).toHaveLength(1);
     expect(asked[0]!.title).toBe(GATE_TITLE);
-    expect(JSON.parse(asked[0]!.message)).toEqual({ toolCallId: "call-1", toolName: "bash", input });
+    expect(JSON.parse(asked[0]!.message)).toEqual({
+      toolCallId: "call-1",
+      toolName: "bash",
+      input,
+    });
   });
 
   it.each([
@@ -123,10 +130,10 @@ describe("gate extension: pi's own tools go to the host", () => {
   ])("blocks unless the answer is strictly true: %s", async (_label, answer) => {
     const h = await loadGate({});
     const { ctx } = ctxAnswering(answer);
-    const r = (await h.get("tool_call")!(call("write", { path: "a", content: "x" }), ctx)) as Record<
-      string,
-      unknown
-    >;
+    const r = (await h.get("tool_call")!(
+      call("write", { path: "a", content: "x" }),
+      ctx,
+    )) as Record<string, unknown>;
     expect(r).toMatchObject({ block: true });
     expect(String(r.reason)).toMatch(/polvo refused/);
   });
