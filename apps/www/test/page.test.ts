@@ -6,6 +6,10 @@ import { describe, expect, it } from "vitest";
 import * as content from "../src/content";
 
 const html = readFileSync(fileURLToPath(new URL("../index.html", import.meta.url)), "utf8");
+const waitlistHtml = readFileSync(
+  fileURLToPath(new URL("../waitlist.html", import.meta.url)),
+  "utf8",
+);
 const words = JSON.stringify(content);
 
 describe("what the page says about itself", () => {
@@ -17,9 +21,30 @@ describe("what the page says about itself", () => {
     expect(html).toMatch(/<meta\s+property="og:description"/);
   });
 
+  it("gives /waitlist its own title, description and address, on the same app", () => {
+    expect(waitlistHtml).toContain(`<title>${content.WAITLIST.title}</title>`);
+    expect(waitlistHtml).toContain('<link rel="canonical" href="https://polvo.work/waitlist" />');
+    expect(waitlistHtml).toContain('<meta property="og:url" content="https://polvo.work/waitlist" />');
+    expect(waitlistHtml).toMatch(/<meta\s+name="description"\s+content="[^"]*waitlist/);
+    expect(waitlistHtml).toMatch(/<meta\s+property="og:title"\s+content="[^"]*waitlist/);
+    expect(waitlistHtml).toMatch(/<meta\s+property="og:description"/);
+    expect(waitlistHtml).toContain('<div id="root"></div>');
+    expect(waitlistHtml).toContain('<script type="module" src="/src/main.tsx"></script>');
+  });
+
+  it("says on the waitlist what it sends without asking", () => {
+    /* every key capture.ts reads, in the visitor's words */
+    const notice = content.WAITLIST.privacy;
+    expect(notice).toMatch(/page that sent you/);
+    expect(notice).toMatch(/campaign tags/);
+    expect(notice).toMatch(/which button brought you/);
+    expect(notice).toMatch(/browser's language/);
+  });
+
   it("never calls itself unfinished", () => {
     const unfinished = /in development|not released|isn.t released|unreleased|\bbeta\b/i;
     expect(html).not.toMatch(unfinished);
+    expect(waitlistHtml).not.toMatch(unfinished);
     expect(words).not.toMatch(unfinished);
   });
 
@@ -30,7 +55,8 @@ describe("what the page says about itself", () => {
     expect(content.MOCK.approval.summary).toContain("visible only to you");
     expect(content.DEMO.approval.summary).toContain("visible only to you");
     expect(words).not.toMatch(/app store listing|sign up|our servers|our cloud/i);
-    expect(content.YOURS.lede).toContain("no hosted version");
+    expect(content.YOURS.lede).toContain("Self-host today; managed hosting is coming.");
+    expect(words).not.toMatch(/no hosted (version|service)/i);
   });
 
   it("keeps Polvo the app's mascot and Ori the main agent", () => {
