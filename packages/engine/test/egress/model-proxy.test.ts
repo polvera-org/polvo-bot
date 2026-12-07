@@ -2,7 +2,7 @@
 // token shaped like `claude setup-token`'s and an API key shaped like Anthropic's. With
 // POLVO_TEST_CLAUDE_TOKEN set, one real call checks the OAuth path end to end.
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo } from "node:net";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMemoryLogger } from "@polvo/kernel/testing";
@@ -32,7 +32,8 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", () => r()));
   upstreamUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
-  proxy = createModelProxy({ port: 0, log, maxBodyBytes: 1024 });
+  // The fake upstream is plain http on loopback: only this test proxy may forward there.
+  proxy = createModelProxy({ port: 0, log, maxBodyBytes: 1024, insecureUpstreams: true });
   await proxy.start();
 });
 afterAll(async () => {
@@ -41,6 +42,7 @@ afterAll(async () => {
 });
 
 function call(o: {
+  via?: ModelProxy;
   path?: string;
   method?: string;
   headers?: Record<string, string>;
@@ -48,7 +50,7 @@ function call(o: {
 }): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = request(
-      `${proxy.url()}${o.path ?? "/v1/messages?beta=true"}`,
+      `${(o.via ?? proxy).url()}${o.path ?? "/v1/messages?beta=true"}`,
       { method: o.method ?? "POST", headers: { "content-type": "application/json", ...o.headers } },
       (res) => {
         let body = "";
@@ -155,6 +157,102 @@ describe("model proxy", () => {
     const logged = JSON.stringify(log.entries ?? log);
     expect(logged).not.toContain(FAKE_OAUTH);
     expect(logged).not.toContain(FAKE_KEY);
+  });
+});
+
+describe("model proxy, upstreams (https and public addresses only)", () => {
+  const strictLog = createMemoryLogger();
+  const lookups: string[] = [];
+  let answers: Record<string, string[]> = {};
+  let strict: ModelProxy;
+  beforeAll(async () => {
+    strict = createModelProxy({
+      port: 0,
+      log: strictLog,
+      resolve: (host) => {
+        lookups.push(host);
+        return Promise.resolve((answers[host] ?? []).map((address) => ({ address, family: address.includes(":") ? 6 : 4 })));
+      },
+    });
+    await strict.start();
+  });
+  afterAll(() => strict.close());
+
+  const refusedFor = async (baseUrl: string) => {
+    const token = strict.grant({ baseUrl, headers: { "x-api-key": FAKE_KEY }, routes: ROUTES }, "r-up");
+    const before = seen.length;
+    const res = await call({ via: strict, headers: { "x-api-key": token } });
+    strict.revoke(token);
+    expect(seen.length).toBe(before);
+    return res;
+  };
+
+  it("refuses a plain-http upstream, and never reaches it", async () => {
+    const res = await refusedFor(upstreamUrl);
+    expect(res.status).toBe(502);
+    expect(res.body).toContain("not allowed");
+    expect(JSON.stringify(strictLog.entries)).toContain("model proxy refused an upstream");
+  });
+
+  it("refuses an upstream at a private, loopback or link-local address, by literal or by name", async () => {
+    answers = {
+      "internal.example": ["10.1.2.3"],
+      "mixed.example": ["93.184.216.34", "192.168.1.1"],
+      "mapped.example": ["::ffff:127.0.0.1"],
+    };
+    for (const base of [
+      "https://127.0.0.1",
+      "https://169.254.169.254",
+      "https://[::1]",
+      "https://internal.example",
+      "https://mixed.example",
+      "https://mapped.example",
+    ])
+    {
+      const res = await refusedFor(base);
+      expect(res.status, base).toBe(502);
+      expect(res.body, base).toContain("not allowed");
+    }
+  });
+
+  it("a name that does not resolve is refused", async () => {
+    answers = {};
+    const res = await refusedFor("https://nowhere.example");
+    expect(res.status).toBe(502);
+    expect(res.body).toContain("could not be resolved");
+  });
+
+  it("a public upstream is resolved once and connected to by that address", async () => {
+    // A TCP listener stands in for the provider: the TLS handshake fails (502), but the
+    // connection shows where the proxy went. The address check is the only thing relaxed.
+    let connections = 0;
+    const tcp = createTcpServer((sock) => {
+      connections++;
+      sock.destroy();
+    });
+    await new Promise<void>((r) => tcp.listen(0, "127.0.0.1", () => r()));
+    const port = (tcp.address() as AddressInfo).port;
+    const pinned = createModelProxy({
+      port: 0,
+      log: createMemoryLogger(),
+      resolve: (host) => {
+        lookups.push(host);
+        return Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+      },
+      addressAllowed: (ip) => ip === "127.0.0.1",
+    });
+    await pinned.start();
+    try {
+      lookups.length = 0;
+      const token = pinned.grant({ baseUrl: `https://api.provider.example:${port}`, headers: {}, routes: ROUTES }, "r-pin");
+      const res = await call({ via: pinned, headers: { "x-api-key": token } });
+      expect(res.status).toBe(502);
+      expect(lookups).toEqual(["api.provider.example"]);
+      expect(connections).toBe(1);
+    } finally {
+      await pinned.close();
+      await new Promise<void>((r) => tcp.close(() => r()));
+    }
   });
 });
 
