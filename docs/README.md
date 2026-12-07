@@ -40,6 +40,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | Doc | What it covers |
 | --- | --- |
 | [Licensing](licensing.md) | The AGPL in plain words, third-party licences, fonts and icons |
+| [Terms of Use](legal/terms.md) | The Terms of Use for polvo.work and its waitlist (draft, under legal review) |
 | [Contributor licence agreement](../CLA.md) | What you grant the project when you contribute (draft) |
 | [Security policy](../SECURITY.md) | How to report a vulnerability, and what counts |
 | [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 |
