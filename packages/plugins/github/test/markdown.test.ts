@@ -9,6 +9,8 @@ import { buildCiPaused } from "../src/ci-pause.js";
 import { CI_UNREAD } from "../src/loop.js";
 import { hasValidMark, markedLedgerId, markKeyOf, runMark } from "../src/mark.js";
 import {
+  agentInline,
+  agentMarkdown,
   buildEscalation,
   buildFixPr,
   buildFixReply,
@@ -23,12 +25,14 @@ import {
   diffIndex,
   fixCommitMessage,
   fixTitle,
+  POLVO_MARKER_RE,
 } from "../src/markdown.js";
 import { buildInAppReply } from "../src/questions.js";
 import type { FakeGithub } from "../src/testing/index.js";
 import { productNamed, visibleText, type World } from "./support.js";
 
 const ID = "11111111-1111-4111-8111-111111111111";
+const ZWSP = "\u200b";
 const same = (s: string) => s;
 const minor: GithubFindingV2 = {
   severity: "minor",
@@ -331,5 +335,254 @@ describe("the trailer, old and new (#234)", () => {
     }
     expect(hasValidMark(key, "acme/app", commit(`x\n\nOther-Run: ${ID} ${mark}`))).toBe(false);
     expect(markedLedgerId(commit(`x\n\nOther-Run: ${ID} ${mark}`))).toBeNull();
+  });
+});
+
+describe("agent markdown: the allowlist (contract §5)", () => {
+  /** The lines of `text` outside fenced code, the way GitHub splits them. */
+  const outsideFences = (text: string) => {
+    let open: string | null = null;
+    return text.split("\n").filter((l) => {
+      const f = /^(`{3,}|~{3,})/.exec(l);
+      if (open) {
+        if (f && l.trim() === l.trim()[0]!.repeat(l.trim().length) && l.trim().length >= open.length) open = null;
+        return false;
+      }
+      if (f) {
+        open = f[1]!;
+        return false;
+      }
+      return true;
+    });
+  };
+
+  it("keeps emphasis, inline code, lists, quotes and tables", () => {
+    const text = [
+      "**A fatal error** before the answer does not stop `run()`.",
+      "",
+      "- first, with `a_b`",
+      "- second",
+      "",
+      "> quoted _here_",
+      "",
+      "| Step | Result |",
+      "| --- | --- |",
+      "| `a || b` | ok |",
+    ].join("\n");
+    expect(agentMarkdown(text)).toBe(
+      [
+        "**A fatal error** before the answer does not stop `run()`.",
+        "",
+        "- first, with `a_b`",
+        "- second",
+        "",
+        "> quoted _here_",
+        "",
+        "| Step | Result |",
+        "| --- | --- |",
+        "| `a \\|\\| b` | ok |",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps a fenced block in a plain language and a mermaid one, as written", () => {
+    const ts = "```ts\nif (!openSession(st.data) || cancelled) return; // @alice #12\n```";
+    expect(agentMarkdown(ts)).toBe(ts);
+    const mermaid = "```mermaid\nsequenceDiagram\n  A->>B: get_state\n  B--xA: fatal\n```";
+    expect(agentMarkdown(mermaid)).toBe(mermaid);
+    expect(agentMarkdown("~~~python\nx = 1\n~~~")).toBe("~~~python\nx = 1\n~~~");
+  });
+
+  it("turns a `suggestion` fence, or any info string that is not a plain name, into `text`", () => {
+    expect(agentMarkdown("```suggestion\nrm -rf /\n```")).toBe("```text\nrm -rf /\n```");
+    expect(agentMarkdown("```Suggestion\nx\n```")).toBe("```text\nx\n```");
+    expect(agentMarkdown("~~~suggestion\nx\n~~~")).toBe("~~~text\nx\n~~~");
+    expect(agentMarkdown("```{.js onclick=x}\nx\n```")).toBe("```text\nx\n```");
+    // The rest of an info string goes: only its first word is kept.
+    expect(agentMarkdown("```ts title=evil\nx\n```")).toBe("```ts\nx\n```");
+    // An indented fence (in a list) is written at the start of the line, so GitHub reads it as written.
+    expect(agentMarkdown("- a\n\n   ```suggestion\n   x\n   ```")).toBe("- a\n\n```text\nx\n```");
+  });
+
+  it("closes an unclosed fence, so the host's text after it is not swallowed", () => {
+    expect(agentMarkdown("see\n```ts\nconst a = 1;")).toBe("see\n```ts\nconst a = 1;\n```");
+    expect(agentMarkdown("````\n```\nstill code")).toBe("````\n```\nstill code\n````");
+    // Cut by the length cap mid-fence: closed too.
+    expect(agentMarkdown("```ts\n" + "x".repeat(50), 20)).toBe("```ts\n" + "x".repeat(14) + "\n```");
+    const built = buildReview({
+      findings: { version: 2, summary: "s", findings: [{ ...minor, path: null, line: null, body: "```\nopen", fix: "~~~\nopen" }] },
+      diff: diffIndex([]),
+      ledgerId: ID,
+      redact: same,
+    });
+    expect(outsideFences(built.body)).toContain(reviewMarkerLine);
+  });
+
+  it("strips HTML, images and links, and keeps a URL as inline code", () => {
+    const out = agentMarkdown('<img src=x onerror=1> <details><summary>x</summary> ![a](http://e.example/a.png) [b](https://e.example) see https://evil.example/x?a=1 and www.evil.example');
+    expect(out).not.toMatch(/(?<!\\)<[a-z]/i);
+    expect(out).toContain("\\<img src=x onerror=1>");
+    expect(out).toContain("!\\[a\\](`http://e.example/a.png`)");
+    expect(out).toContain("\\[b\\](`https://e.example`)");
+    expect(out).toContain("`https://evil.example/x?a=1`");
+    expect(out).toContain("`www.evil.example`");
+    // An entity cannot spell a character back: `&#64;alice` stays text.
+    expect(agentMarkdown("&#64;alice")).toBe(`&amp;#${ZWSP}64;alice`);
+  });
+
+  it("neutralizes mentions and issue references outside code, and leaves code as written", () => {
+    const out = agentMarkdown("Ask @alice and @org/team about #12, GH-3 and acme/app#4; `@bob #5` stays.");
+    expect(out).toBe(
+      `Ask @${ZWSP}alice and @${ZWSP}org/team about #${ZWSP}12, GH-${ZWSP}3 and acme/app#${ZWSP}4; \`@bob #5\` stays.`,
+    );
+    for (const l of outsideFences(out)) expect(l.replace(/`[^`]*`/g, "")).not.toMatch(/@[a-z]|#\d|GH-\d/i);
+    // A backtick with no partner is escaped, so what follows it is text GitHub links: it is neutralized.
+    expect(agentMarkdown("`@carol and #7")).toBe(`\\\`@${ZWSP}carol and #${ZWSP}7`);
+    // A backslash is literal: it cannot escape a backtick open and turn a code span into text.
+    expect(agentMarkdown("\\`@dan`")).toBe("\\\\`@dan`");
+    // In a table, a `|` in code would split the cell and leave the rest as text: it is escaped.
+    expect(agentMarkdown("| a |\n| - |\n| `x|@erin` |")).toBe("| a |\n| - |\n| `x\\|@erin` |");
+  });
+
+  it("makes a heading bold text and a setext underline plain, so nothing outranks the host's headings", () => {
+    expect(agentMarkdown("# Big\n## Smaller ##\n> ### Quoted\n- #### Listed\n#12 is not a heading")).toBe(
+      `**Big**\n**Smaller**\n> **Quoted**\n- **Listed**\n#${ZWSP}12 is not a heading`,
+    );
+    expect(agentMarkdown("Title\n=====\n\nOther\n---")).toBe("Title\n\\=====\n\nOther\n\\---");
+  });
+
+  it("never carries a hidden marker, in text or in code", () => {
+    const fake = `<!-- polvo:review run=${ID} -->`;
+    for (const t of [fake, `\`${fake}\``, `\`\`\`\n${fake}\n\`\`\``]) expect(POLVO_MARKER_RE.test(agentMarkdown(t))).toBe(false);
+  });
+
+  it("caps the length", () => {
+    expect(agentMarkdown("x".repeat(5000), 10)).toBe("x".repeat(10));
+    expect(agentInline("y".repeat(500), 12)).toBe("y".repeat(12));
+  });
+
+  it("agentInline: one line, code kept, no block structure", () => {
+    expect(agentInline("Fix `run()`\n```suggestion\nx\n```")).toBe("Fix `run()` ```suggestion x ```");
+    expect(agentInline("a `x|y` b|c", 100, { table: true })).toBe("a `x\\|y` b\\|c");
+    expect(agentInline("# h")).toBe("\\# h");
+    expect(agentInline("~~~suggestion")).toBe("\\~~~suggestion");
+    expect(agentInline("> q")).toBe("\\> q");
+    expect(agentInline("see https://e.example/a).")).toBe("see `https://e.example/a`).");
+  });
+});
+
+const reviewMarkerLine = `<!-- polvo:review run=${ID} -->`;
+
+describe("the layout", () => {
+  const bug: GithubFindingV2 = {
+    severity: "major",
+    category: "bug",
+    path: "packages/plugins/pi/src/rpc.ts",
+    line: 316,
+    title: "A fatal error before the `get_state` answer does not stop `run()`",
+    body: "A crash during start-up leaves the run **hanging** instead of failing.\n\n```ts\nif (!openSession(st.data) || cancelled) return;\n```",
+    fix: "Check `fatal` before `openSession`.",
+    question: null,
+    options: null,
+    recommended: null,
+    decision: "Chose a guard over a rewrite because it is local.",
+  };
+
+  it("gives each finding a heading, a meta row, the explanation and a suggested fix, with rules between", () => {
+    const built = buildReview({
+      findings: { version: 2, summary: "Two problems, one **serious**.", findings: [bug, { ...minor, line: 99 }] },
+      diff: diffIndex([]),
+      ledgerId: ID,
+      redact: same,
+    });
+    expect(built.body).toBe(
+      [
+        "### [auto-review]",
+        "",
+        "Two problems, one **serious**.",
+        "",
+        "**2 findings** · 🟠 Major: 1 · 🟡 Minor: 1 · 🔴 Needs a person: 0",
+        "",
+        "---",
+        "",
+        "#### 🟠 A fatal error before the `get_state` answer does not stop `run()`",
+        "",
+        "**Major** · bug · `packages/plugins/pi/src/rpc.ts:316`",
+        "",
+        "A crash during start-up leaves the run **hanging** instead of failing.",
+        "",
+        "```ts",
+        "if (!openSession(st.data) || cancelled) return;",
+        "```",
+        "",
+        "**Suggested fix**",
+        "",
+        "Check `fatal` before `openSession`.",
+        "",
+        "**Decision**",
+        "",
+        "Chose a guard over a rewrite because it is local.",
+        "",
+        "---",
+        "",
+        "#### 🟡 Typo",
+        "",
+        "**Minor** · typo · `src/a.ts:99`",
+        "",
+        "Spelled wrong.",
+        "",
+        "**Suggested fix**",
+        "",
+        "Rename it.",
+        "",
+        "---",
+        "",
+        "_Posted by an automated reviewer. Its findings are an agent's reading, not a verdict._",
+        reviewMarkerLine,
+      ].join("\n"),
+    );
+  });
+
+  it("an inline comment has no path: it is on its line", () => {
+    const built = buildReview({
+      findings: { version: 2, summary: "s", findings: [minor, bug] },
+      diff: diffIndex([{ filename: "src/a.ts", patch: "@@ -1,2 +1,2 @@\n a\n+b" }]),
+      ledgerId: ID,
+      redact: same,
+    });
+    expect(built.comments[0]!.body).toBe("#### 🟡 Typo\n\n**Minor** · typo\n\nSpelled wrong.\n\n**Suggested fix**\n\nRename it.");
+    expect(built.body).toContain("_One is a note on the changed lines; the rest are below._");
+  });
+
+  it("a landed fix: the headline, a table of what it fixed, and the details folded away", () => {
+    const text = buildFixPr({
+      prNumber: 3,
+      reviewUrl: "https://github.com/acme/app/pull/3#pullrequestreview-1",
+      findings: [bug, { ...minor, title: "a|b" }],
+      checks: { kind: "ci" },
+      ledgerId: ID,
+      redact: same,
+      landed: { sha: "c".repeat(40), branch: "feature-1", opened: false },
+    });
+    expect(text).toContain(
+      [
+        "### [auto-fix]",
+        "",
+        "[auto-fix] added `cccccccccccc` to `feature-1` for GitHub CI to check. It fixes 2 findings from the [review](https://github.com/acme/app/pull/3#pullrequestreview-1) of #3.",
+        "",
+        "| | Finding | Where |",
+        "| --- | --- | --- |",
+        "| 🟠 | A fatal error before the `get_state` answer does not stop `run()` | `packages/plugins/pi/src/rpc.ts:316` |",
+        "| 🟡 | a\\|b | `src/a.ts:2` |",
+        "",
+        "<details>",
+        "<summary>What each finding said, and the suggested fix</summary>",
+        "",
+        "#### 🟠 A fatal error",
+      ].join("\n"),
+    );
+    expect(text).toContain("Rename it.\n\n</details>\n\n**Decisions**\n- A fatal error before the `get_state` answer does not stop `run()`: Chose a guard over a rewrite because it is local.\n");
+    // One finding reads in place, with no fold.
+    expect(buildFixPr({ prNumber: 3, reviewUrl: null, findings: [minor], checks: { kind: "none" }, ledgerId: ID, redact: same })).not.toContain("<details>");
   });
 });

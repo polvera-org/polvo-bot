@@ -591,7 +591,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect((out as { summary: string }).summary).toBe(`Added fix commit ${prHead().slice(0, 12)} to ${OWN}. Its checks passed.`);
     const comment = w.gh.state.repos[REPO]!.comments[1]!.at(-1)!.body;
     expect(comment).toContain(`[auto-fix] added \`${prHead().slice(0, 12)}\` to \`${OWN}\``);
-    expect(comment).toContain("**Decisions**\n- Off by one: Chose \\< over \\<= because the loop is 0\\-based\\.");
+    expect(comment).toContain("**Decisions**\n- Off by one: Chose \\< over \\<= because the loop is 0-based.");
     expect(comment).toContain(`<!-- polvo:fix run=${fixId(out)} -->`);
     expect(w.fakes.audit.rows.map((x) => x.action)).toContain("github.fix.land");
     expect(w.workspaces.discarded).toHaveLength(1);

@@ -1,9 +1,15 @@
-// Everything polvo posts on GitHub is built here (contract §5). Agent-sourced text goes through
-// `toGithubMarkdown` after redaction, so it cannot mention anyone, link an issue, autolink a URL,
-// open a code fence (no `suggestion` block) or carry HTML. Structure (headings, lists, markers) is
-// added by the host after escaping. The visible text never names the product (#234): reviewing
-// says `[auto-review]`, fixing, syncing and waiting on CI say `[auto-fix]`. Only the hidden
-// `<!-- polvo:… -->` markers keep the name: they are how the plugin finds its own comments.
+// Everything polvo posts on GitHub is built here (contract §5). The host builds the structure
+// (headings, the meta rows, separators, tables, `<details>`); agent-sourced text is redacted, then
+// goes through one of two sanitizers. `agentMarkdown` (a finding's body, fix and decision, a
+// review's summary) is an allowlist: it keeps emphasis, inline code, lists, tables, block quotes and
+// fenced code in a plain language (`mermaid` too), and makes inert everything that acts on GitHub:
+// no @mention or issue reference outside code, no link, image or autolink (a URL becomes inline
+// code), no HTML, no `suggestion` fence, no heading above the host's, and no unclosed fence that
+// would swallow what the host writes after it. `toGithubMarkdown` (and `inlineText`) escape every
+// markdown character, for text that is never markdown: the owner's in-app answers, host messages.
+// The visible text never names the product (#234): reviewing says `[auto-review]`, fixing, syncing
+// and waiting on CI say `[auto-fix]`. Only the hidden `<!-- polvo:… -->` markers keep the name:
+// they are how the plugin finds its own comments.
 import type { GithubFinding, GithubFindings } from "@polvo/shared";
 
 import type { CheckResult, CheckRow } from "./checks.js";
@@ -56,6 +62,167 @@ export function toGithubMarkdown(text: string, max = 4000): string {
 export const inlineText = (text: string, max = 200): string =>
   toGithubMarkdown(text.replace(/\s+/g, " ").trim(), max);
 
+// ── agent markdown: the allowlist ───────────────────────────────────────────
+
+/** A fence's info string GitHub renders as a language: a plain name. `suggestion` never is one. */
+const FENCE_LANG = /^[a-z0-9][a-z0-9_+-]{0,30}$/i;
+/** A fence line at any indentation (CommonMark allows 0 to 3; more is rewritten too): indent, run, rest. */
+const FENCE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+/** An ATX heading, after any block quote or list markers: its text becomes bold. */
+const HEADING = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)])(?=[ \t]|$))*[ \t]*)#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+/** A setext underline (`===`, `---`), which would make the line above it a heading. */
+const SETEXT = /^((?:[ \t]*>)*[ \t]*)([=-][=\- \t]*)$/;
+/** A GFM table's delimiter row: the block it is in is a table. */
+const TABLE_DELIM = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const WWW_RE = /\bwww\.[^\s<>"'`]+/gi;
+
+/** A hidden marker starts `<!--`: agent text never carries one, in text or in code. */
+const noMarker = (s: string) => s.replace(/<!--/g, `<!-${ZWSP}-`);
+
+/** A URL without the trailing punctuation GitHub leaves out of a link, and an unbalanced `)`. */
+function urlEnd(url: string): string {
+  let u = url.replace(/[.,:;!?*_~'"]+$/, "");
+  while (u.endsWith(")") && u.split(")").length > u.split("(").length) u = u.slice(0, -1).replace(/[.,:;!?*_~'"]+$/, "");
+  return u;
+}
+
+/**
+ * Text outside code: a backslash is literal, and what would link, mention or open HTML is inert.
+ * `pipes`: a table cell the host built, where a `|` would end the cell.
+ */
+function plainSegment(text: string, pipes = false): string {
+  const esc = (s: string) =>
+    s
+      .replace(/\\/g, "\\\\")
+      .replace(/&/g, "&amp;")
+      .replace(/[<[\]]/g, (c) => `\\${c}`)
+      .replace(/@/g, `@${ZWSP}`)
+      .replace(/#(?=\d)/g, `#${ZWSP}`)
+      .replace(/\b(GH)-(?=\d)/gi, `$1-${ZWSP}`)
+      .replace(/\|/g, pipes ? "\\|" : "|");
+  const urls = [...text.matchAll(URL_RE), ...text.matchAll(WWW_RE)].sort((a, b) => a.index - b.index);
+  let out = "";
+  let at = 0;
+  for (const m of urls) {
+    if (m.index < at) continue; // inside a URL already taken
+    const url = urlEnd(m[0]);
+    out += esc(text.slice(at, m.index)) + codeUrl(url);
+    at = m.index + url.length;
+  }
+  return out + esc(text.slice(at));
+}
+
+/** The length of the backtick run at `i`. */
+function runAt(line: string, i: number): number {
+  let n = 0;
+  while (line[i + n] === "`") n++;
+  return n;
+}
+
+/**
+ * One line of inline markdown. Code spans are matched as CommonMark does (a run of n backticks to
+ * the next run of exactly n), within the line; a run with no partner is escaped, so GitHub sees the
+ * same spans and links nothing in them. `table`: the line is in a table, where a `|` inside code is
+ * escaped, or GitHub would split the cell there and leave the rest of the span as text; `cell`: a
+ * table cell the host built, where every `|` is escaped.
+ */
+function inlineLine(line: string, table: boolean, cell = false): string {
+  let out = "";
+  let from = 0;
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== "`") {
+      i++;
+      continue;
+    }
+    const n = runAt(line, i);
+    let close = -1;
+    for (let j = i + n; j < line.length; ) {
+      const k = runAt(line, j);
+      if (k === n) {
+        close = j;
+        break;
+      }
+      j += k || 1;
+    }
+    out += plainSegment(line.slice(from, i), cell);
+    if (close < 0) out += "\\`".repeat(n);
+    else {
+      const inner = noMarker(line.slice(i + n, close));
+      out += "`".repeat(n) + (table || cell ? inner.replace(/\|/g, "\\|") : inner) + "`".repeat(n);
+    }
+    i = close < 0 ? i + n : close + n;
+    from = i;
+  }
+  return out + plainSegment(line.slice(from), cell);
+}
+
+/** One line outside a fence: a heading made bold, a setext underline made text, then inline. */
+function blockLine(line: string, table: boolean): string {
+  const h = HEADING.exec(line);
+  if (h) return h[2]?.trim() ? `${h[1]}**${inlineLine(h[2].trim(), false)}**` : h[1]!.trimEnd();
+  const s = SETEXT.exec(line);
+  if (s) return `${s[1]}\\${s[2]}`;
+  return inlineLine(line, table);
+}
+
+/**
+ * Agent text as safe GitHub markdown (contract §5): see the header. `max` caps the input's length.
+ * Pass already-redacted text: this does not know the space's secrets. The result is a block: the
+ * host puts a blank line before and after it.
+ */
+export function agentMarkdown(text: string, max = 4000): string {
+  const lines = clean(text).slice(0, max).split("\n");
+  const out: string[] = [];
+  let fence: { run: string; indent: number } | null = null;
+  let block: string[] = [];
+  const flush = () => {
+    const table = block.some((l) => TABLE_DELIM.test(l) && l.includes("-"));
+    out.push(...block.map((l) => blockLine(l, table)));
+    block = [];
+  };
+  for (const line of lines) {
+    if (fence) {
+      const c = fence.run[0]!;
+      const end = new RegExp(`^[ \\t]*\\${c}{${fence.run.length},}[ \\t]*$`);
+      if (end.test(line)) {
+        out.push(fence.run);
+        fence = null;
+      } else out.push(noMarker(line.replace(new RegExp(`^ {0,${fence.indent}}`), "")));
+      continue;
+    }
+    const f = FENCE.exec(line);
+    // A backtick fence's info string has no backtick, or it is inline code (CommonMark).
+    if (f && !(f[2]![0] === "`" && f[3]!.includes("`"))) {
+      flush();
+      const lang = f[3]!.trim().split(/\s+/)[0] ?? "";
+      const safe = !lang || (FENCE_LANG.test(lang) && lang.toLowerCase() !== "suggestion") ? lang : "text";
+      fence = { run: f[2]!, indent: f[1]!.replace(/\t/g, "    ").length };
+      out.push(`${f[2]}${safe}`);
+      continue;
+    }
+    if (!line.trim()) {
+      flush();
+      out.push("");
+    } else block.push(line);
+  }
+  flush();
+  if (fence) out.push(fence.run);
+  return noMarker(out.join("\n")).trim();
+}
+
+/**
+ * One line of agent text as inline markdown, for a heading, a list item or a table cell (`table`).
+ * What would open a block at the start of a list item (a heading, a quote, a tilde fence) is escaped.
+ */
+export const agentInline = (text: string, max = 200, o: { table?: boolean } = {}): string =>
+  noMarker(
+    inlineLine(clean(text).replace(/\s+/g, " ").trim().slice(0, max), false, o.table ?? false).replace(
+      /^(#{1,6}(?= |$)|>|~{3,})/,
+      "\\$1",
+    ),
+  );
+
 // ── the diff ─────────────────────────────────────────────────────────────────
 
 /** Lines of the head version (RIGHT side) that a unified patch shows: added and context lines. */
@@ -95,11 +262,17 @@ export const questionMarker = (questionId: string) => `<!-- polvo:question id=${
 export const POLVO_MARKER_RE = /<!-- polvo:[a-z]+ [a-z]+=[0-9a-f-]{36} -->/;
 
 const SEVERITY = { minor: "Minor", major: "Major", needs_human: "Needs a person" } as const;
+const ICON = { minor: "🟡", major: "🟠", needs_human: "🔴" } as const;
 
-function where(f: GithubFinding): string {
-  if (!f.path) return "";
-  return ` (${inlineText(f.path, 400)}${f.line ? `, line ${f.line}` : ""})`;
-}
+/** A host or owner value shown as inline code: no backticks inside, one line. */
+const code = (text: string, max = 200) => `\`${clean(text).replace(/[`\n]/g, " ").slice(0, max)}\``;
+
+/** Where a finding points, `path:line` as inline code, or "". */
+const where = (f: GithubFinding): string => (f.path ? code(`${f.path}${f.line ? `:${f.line}` : ""}`, 400) : "");
+
+/** The meta row under a finding's heading: severity, category and where. */
+const metaRow = (f: GithubFinding, o: { where?: boolean } = {}) =>
+  [`**${SEVERITY[f.severity]}**`, f.category, ...(o.where === false || !f.path ? [] : [where(f)])].join(" · ");
 
 /** A `major` finding's decision (version 2), or null. */
 const decisionOf = (f: GithubFinding): string | null => ("decision" in f ? f.decision : null);
@@ -108,22 +281,39 @@ const decisionOf = (f: GithubFinding): string | null => ("decision" in f ? f.dec
 function optionLines(f: GithubFinding, redact: (s: string) => string): string[] {
   if (!("question" in f) || !f.question || !f.options) return [];
   return [
-    `**${inlineText(redact(f.question), 300)}**`,
+    `**${agentInline(redact(f.question), 300)}**`,
     "",
-    ...f.options.map((o) => `- ${inlineText(redact(o), 200)}${o === f.recommended ? " · recommended" : ""}`),
+    ...f.options.map((o) => `- ${agentInline(redact(o), 200)}${o === f.recommended ? " · recommended" : ""}`),
   ];
 }
 
-function findingLines(f: GithubFinding, redact: (s: string) => string, o: { decision?: boolean } = {}): string[] {
-  const lines = [`- **${inlineText(redact(f.title), 120)}**${where(f)} · ${f.category}`];
-  lines.push(`  ${toGithubMarkdown(redact(f.body), 2000).replace(/\n/g, "\n  ")}`);
-  if (f.fix) lines.push(`  Fix: ${toGithubMarkdown(redact(f.fix), 1000).replace(/\n/g, "\n  ")}`);
+/**
+ * One finding as its own block: a heading with its severity's mark and title, the meta row, the
+ * explanation, then the suggested fix, the decision and a question's options under labels of their
+ * own. `where: false`: an inline comment, already on its line.
+ */
+function findingBlock(
+  f: GithubFinding,
+  redact: (s: string) => string,
+  o: { decision?: boolean; where?: boolean } = {},
+): string[] {
   const decision = o.decision === false ? null : decisionOf(f);
-  if (decision) lines.push(`  Decision: ${toGithubMarkdown(redact(decision), 500).replace(/\n/g, "\n  ")}`);
   const options = optionLines(f, redact);
-  if (options.length) lines.push("", ...options.map((l) => (l ? `  ${l}` : l)));
-  return lines;
+  return [
+    `#### ${ICON[f.severity]} ${agentInline(redact(f.title), 120)}`,
+    "",
+    metaRow(f, o),
+    "",
+    agentMarkdown(redact(f.body), 2000),
+    ...(f.fix ? ["", "**Suggested fix**", "", agentMarkdown(redact(f.fix), 1000)] : []),
+    ...(decision ? ["", "**Decision**", "", agentMarkdown(redact(decision), 500)] : []),
+    ...(options.length ? ["", ...options] : []),
+  ];
 }
+
+/** Findings one after the other, a rule between them. */
+const findingBlocks = (list: GithubFinding[], redact: (s: string) => string, o: { decision?: boolean } = {}) =>
+  list.flatMap((f, i) => [...(i ? ["", "---", ""] : []), ...findingBlock(f, redact, o)]);
 
 export interface BuiltReview {
   body: string;
@@ -132,10 +322,11 @@ export interface BuiltReview {
 
 /**
  * One COMMENT review: inline comments for findings whose path and line are in the diff, the rest
- * in the body, which ends with the run's marker. Version 2 adds `major` findings, their count and
- * each one's decision, and a question's options with the recommended one marked; a version 1 review
- * reads as it always did. `questionsApart`: the questions get threads of their own
- * (`buildQuestion`), so the body only lists them.
+ * in the body, which ends with the run's marker. The body opens with the summary and the counts,
+ * then each finding in the body as its own block, the questions first. Version 2 adds `major`
+ * findings, their count and each one's decision, and a question's options with the recommended
+ * one marked. `questionsApart`: the questions get threads of their own (`buildQuestion`), so the
+ * body only lists them.
  */
 export function buildReview(o: {
   findings: GithubFindings;
@@ -149,41 +340,27 @@ export function buildReview(o: {
   const rest: GithubFinding[] = [];
   for (const f of findings.findings) {
     if (o.questionsApart && f.severity === "needs_human") rest.push(f);
-    else if (f.path && f.line && diff.get(f.path)?.has(f.line)) {
-      const decision = decisionOf(f);
-      const body = [
-        `**${SEVERITY[f.severity]} · ${f.category}:** ${inlineText(redact(f.title), 120)}`,
-        "",
-        toGithubMarkdown(redact(f.body), 2000),
-        ...(f.fix ? ["", `Fix: ${toGithubMarkdown(redact(f.fix), 1000)}`] : []),
-        ...(decision ? ["", `Decision: ${toGithubMarkdown(redact(decision), 500)}`] : []),
-        ...(optionLines(f, redact).length ? ["", ...optionLines(f, redact)] : []),
-      ].join("\n");
-      inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
-    } else rest.push(f);
+    else if (f.path && f.line && diff.get(f.path)?.has(f.line))
+      inline.push({ path: f.path, line: f.line, side: "RIGHT", body: findingBlock(f, redact, { where: false }).join("\n") });
+    else rest.push(f);
   }
-  const counts = (s: GithubFinding["severity"]) => findings.findings.filter((f) => f.severity === s).length;
+  const counts = (s: GithubFinding["severity"]) => `${ICON[s]} ${SEVERITY[s]}: ${findings.findings.filter((f) => f.severity === s).length}`;
+  const total = findings.findings.length;
   const parts = [
     "### [auto-review]",
     "",
-    findings.summary ? toGithubMarkdown(redact(findings.summary), 1500) : "No summary.",
+    findings.summary ? agentMarkdown(redact(findings.summary), 1500) : "No summary.",
     "",
-    findings.version === 2
-      ? `Major: ${counts("major")} · Minor: ${counts("minor")} · Needs a person: ${counts("needs_human")}`
-      : `Minor: ${counts("minor")} · Needs a person: ${counts("needs_human")}`,
+    `**${total} finding${total === 1 ? "" : "s"}** · ${(findings.version === 2 ? (["major", "minor", "needs_human"] as const) : (["minor", "needs_human"] as const)).map(counts).join(" · ")}`,
+    ...(inline.length && rest.length
+      ? ["", `_${inline.length === 1 ? "One is a note" : `${inline.length} are notes`} on the changed lines; the rest are below._`]
+      : []),
   ];
-  for (const sev of ["needs_human", "major", "minor"] as const) {
-    const list = rest.filter((f) => f.severity === sev);
-    if (!list.length) continue;
-    const apart = o.questionsApart && sev === "needs_human";
-    parts.push(
-      "",
-      `**${SEVERITY[sev]}**`,
-      ...(apart ? ["", `Each question has its own thread on this pull request. ${HOW_TO_ANSWER}`, ""] : []),
-      ...list.flatMap((f) => findingLines(f, redact)),
-    );
-  }
-  parts.push("", "_Posted by an automated reviewer. Its findings are an agent's reading, not a verdict._", reviewMarker(o.ledgerId));
+  const ordered = (["needs_human", "major", "minor"] as const).flatMap((sev) => rest.filter((f) => f.severity === sev));
+  if (o.questionsApart && ordered.some((f) => f.severity === "needs_human"))
+    parts.push("", `> Each question has its own thread on this pull request. ${HOW_TO_ANSWER}`);
+  if (ordered.length) parts.push("", "---", "", ...findingBlocks(ordered, redact));
+  parts.push("", "---", "", "_Posted by an automated reviewer. Its findings are an agent's reading, not a verdict._", reviewMarker(o.ledgerId));
   return { body: parts.join("\n"), comments: inline };
 }
 
@@ -205,9 +382,11 @@ export function buildQuestion(o: {
   const f = o.finding;
   return [
     ...(o.wholePr ? ["About this pull request as a whole.", ""] : []),
-    `**Question for you · ${f.category}:** ${inlineText(o.redact(f.title), 120)}${o.wholePr ? "" : where(f)}`,
+    `#### ${ICON[f.severity]} Question for you: ${agentInline(o.redact(f.title), 120)}`,
     "",
-    toGithubMarkdown(o.redact(f.body), 2000),
+    metaRow(f, { where: !o.wholePr }),
+    "",
+    agentMarkdown(o.redact(f.body), 2000),
     "",
     ...optionLines(f, o.redact),
     "",
@@ -281,9 +460,6 @@ export const CI_CHECKS = "[auto-fix] ran no checks of its own: GitHub CI on the 
 /** Under the checks table: what the sandbox cannot run, said plainly (spike §3.4). */
 export const SANDBOX_LIMITS =
   "The checks ran in a sandbox with no network, no secrets and no database. Tests that need a database or the network were skipped there, so a pass means \"not broken as far as these commands can tell\", not the same as CI.";
-
-/** A host or owner value shown as inline code: no backticks inside, one line. */
-const code = (text: string, max = 200) => `\`${clean(text).replace(/[`\n]/g, " ").slice(0, max)}\``;
 
 /** A GitHub web address the host got from GitHub, or null. */
 function webUrl(url: string | null): string | null {
@@ -404,8 +580,9 @@ export function buildFixPr(o: {
   const from = `${n} finding${n === 1 ? "" : "s"} from the ${review ? `[review](${review})` : "review"} of #${o.prNumber}`;
   const decisions = o.findings.flatMap((f) => {
     const d = decisionOf(f);
-    return d ? [`- ${inlineText(o.redact(f.title), 120)}: ${toGithubMarkdown(o.redact(d), 500).replace(/\n/g, " ")}`] : [];
+    return d ? [`- ${agentInline(o.redact(f.title), 120)}: ${agentInline(o.redact(d), 500)}`] : [];
   });
+  const blocks = findingBlocks(o.findings, o.redact, { decision: false });
   return [
     "### [auto-fix]",
     "",
@@ -415,8 +592,12 @@ export function buildFixPr(o: {
         ? `[auto-fix] made a fix for ${from} and stopped. Stopped: ${toGithubMarkdown(o.stopped, 1500).replace(/\n/g, " ")} Nothing was pushed. Re-run it, or push a fix.`
         : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
     "",
-    "**Findings**",
-    ...o.findings.flatMap((f) => findingLines(f, o.redact, { decision: false })),
+    "| | Finding | Where |",
+    "| --- | --- | --- |",
+    ...o.findings.map((f) => `| ${ICON[f.severity]} | ${agentInline(o.redact(f.title), 120, { table: true })} | ${f.path ? where(f).replace(/\|/g, "\\|") : "the whole pull request"} |`),
+    "",
+    // One finding reads in place; more fold away under the table, which already says what they are.
+    ...(n > 1 ? ["<details>", "<summary>What each finding said, and the suggested fix</summary>", "", ...blocks, "", "</details>"] : blocks),
     ...(decisions.length ? ["", "**Decisions**", ...decisions] : []),
     "",
     "**Checks**",
@@ -490,7 +671,7 @@ export function buildRoundsUsed(o: {
     "",
     `[auto-fix] made its ${o.rounds} fix round${o.rounds === 1 ? "" : "s"} on this pull request and stops here. ${n} finding${n === 1 ? " is" : "s are"} left for a person:`,
     "",
-    ...o.findings.flatMap((f) => findingLines(f, o.redact)),
+    ...findingBlocks(o.findings, o.redact),
     "",
     roundsMarker(o.ledgerId),
   ].join("\n");
@@ -507,7 +688,7 @@ export function buildEscalation(o: {
     "",
     "[auto-review] found things it should not decide alone. The owner has been asked.",
     "",
-    ...o.findings.flatMap((f) => findingLines(f, o.redact)),
+    ...findingBlocks(o.findings, o.redact),
     "",
     escalateMarker(o.reviewId),
   ].join("\n");
