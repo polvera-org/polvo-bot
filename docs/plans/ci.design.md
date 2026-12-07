@@ -17,6 +17,15 @@ out, set up on polvo-bot."
 > workflow) are **not built**; they stay here as the record of what a deploy would need. Deploys
 > stay manual: `deploy/homelab/deploy.sh release main` on the homelab.
 
+> **Runners moved to Blacksmith (2026-12-07, PR #334).** The workflows no longer run on
+> GitHub-hosted runners. Linux jobs use `blacksmith-4vcpu-ubuntu-2404`, the macOS leg of `scripts`
+> uses `blacksmith-6vcpu-macos-15`, the arm64 image build in `image.yml` uses
+> `blacksmith-4vcpu-ubuntu-2404-arm`, and checkout, the Docker builder and the image build use the
+> pinned `useblacksmith/*` actions. The sketches below still show `runs-on: ubuntu-24.04` and
+> `actions/checkout` as they were designed; `.github/workflows/` is the source of truth. Times,
+> minutes and memory figures in this file were measured on or derived from GitHub's 2 vCPU, 8 GB
+> `ubuntu-24.04` runner.
+
 ## 1. What we are building
 
 ```

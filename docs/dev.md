@@ -387,7 +387,7 @@ the script as `POLVO_ISOLATION_SUBNET`.
 ## CI on GitHub
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs install, build, lint, typecheck
-and test on `ubuntu-24.04`, with the database suites on Postgres 17 with pgvector and again on
+and test on Blacksmith's `blacksmith-4vcpu-ubuntu-2404` runner, with the database suites on Postgres 17 with pgvector and again on
 SQLite. The full guide is
 "Continuous integration" in [CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration); in short:
 
@@ -410,8 +410,8 @@ SQLite. The full guide is
   `TEST_DATABASE_URL` is unset or Postgres does not answer; with `POLVO_REQUIRE_TEST_DB`
   (`1`, `true` or `yes`) they fail instead. That is the one difference you want when you
   reproduce CI.
-- **`LINT_HEAP_MB`** sets lint's heap in MiB: 8192 by default, 6144 in CI (8 GB runner shared with
-  Postgres).
+- **`LINT_HEAP_MB`** sets lint's heap in MiB: 8192 by default, 6144 in CI (chosen for the old 8 GB
+  GitHub-hosted runner shared with Postgres).
 - **Reproduce it:** start a scratch Postgres with pgvector, export the two variables, then
   `pnpm install --frozen-lockfile`, `pnpm turbo run build --concurrency=2`,
   `LINT_HEAP_MB=6144 pnpm lint`, `pnpm turbo run typecheck --concurrency=2`,
@@ -420,9 +420,10 @@ SQLite. The full guide is
   files (`.github/`, `deploy/`, `scripts/`, `package.json`, `turbo.json`, vitest and eslint
   configs, lockfile, test support files) in the job summary with a warning. It never fails the
   run. Read those files before merging.
-- **Time and cost** (measured 2026-11-12, 2 vCPU runner): first run, cold cache, about 15 minutes;
-  warm push to `dev`, 8 minutes (lint 2.5, tests 3.7). 2,000 free minutes a month, each job
-  rounded up.
+- **Time and cost** (measured 2026-11-12 on the old GitHub-hosted `ubuntu-24.04` 2 vCPU runner,
+  not yet re-measured on Blacksmith): first run, cold cache, about 15 minutes; warm push to `dev`,
+  8 minutes (lint 2.5, tests 3.7). The 2,000 free minutes a month were GitHub's budget for its
+  hosted runners; Blacksmith runners are billed by Blacksmith.
 - **No branch protection** on the Free plan: "do not merge red" is a habit. Polvo's PR review and
   the CI status both show on the PR.
 
