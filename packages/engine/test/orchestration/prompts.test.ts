@@ -59,6 +59,17 @@ describe("taskMessage closing line", () => {
     expect(task()).toContain(NO_PUSH);
   });
 
+  // What spawn sends: each of the child's runs decides its own computer, so the task neither tells
+  // it to push nor not to; its run's guide (childGuide) does.
+  it("an independent child, its run left out: a report, and the run's instructions decide", () => {
+    const text = task({ kind: "independent" });
+    expect(text).toContain(
+      "end with a short report: what you changed, how you checked it, and what is left.",
+    );
+    expect(text).toContain("is in your instructions");
+    expect(text).not.toMatch(/do not push|do not open a pull request|gh pr create|refspec/i);
+  });
+
   it("a scratch child ends with its answer, on any run", () => {
     const text = task({ kind: "scratch", branch: null, computer: true });
     expect(text).toContain("end with your full answer");

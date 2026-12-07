@@ -5,9 +5,22 @@ import { randomBytes } from "node:crypto";
 import type { ChildKind, ChildState } from "@polvo/db";
 
 /**
+ * An independent child on a computer run (design 7.1: no proposal tools, real git and gh) sends
+ * its own work out (#308). Said by its run's guide (`childGuide`), and by `taskMessage` when told.
+ */
+export const CHILD_PUSHES =
+  "When you are done, push your own branch with an explicit refspec (never the base branch or a tag), and once your checks pass open its pull request into the base branch with gh pr create. Never merge: the owner does.";
+
+/** Any other child with a folder: its lead merges its work, or proposes its pull request. */
+export const childNoPush = (lead: string): string =>
+  `Do not push and do not open a pull request: ${lead} merges your work, or proposes it as a pull request the owner approves. If you are asked for a pull request, say in your report that the work is ready for one.`;
+
+/**
  * The task a child gets. Its last line says how the child's work leaves its copy (#308): a stacked
- * child is merged by its lead; an independent child goes out as a pull request, which the lead
- * proposes, or, on a computer run (design 7.1, no proposal tools), the child pushes and opens.
+ * child is merged by its lead, so its task says not to push. An independent child goes out as a
+ * pull request, which its lead proposes or, on a computer run, the child pushes and opens; whether
+ * a run is a computer run is decided by each of the child's own runs (`runs/request.ts`), so spawn
+ * leaves `computer` out and the task ends neutral: its run's guide (`childGuide`) says which.
  */
 export function taskMessage(p: {
   leadAgent: string;
@@ -18,7 +31,11 @@ export function taskMessage(p: {
    * stacked child.
    */
   kind?: ChildKind;
-  /** The lead's run is a computer run, so the child's is too (its grants are inherited). */
+  /**
+   * Only for an independent child: whether the run that reads the task is a computer run, when the
+   * caller knows it. Left out, the task leaves that to the run's guide. A stacked or scratch
+   * child's line is the same on any run.
+   */
   computer?: boolean;
   task: string;
   context?: string;
@@ -29,11 +46,17 @@ export function taskMessage(p: {
     : p.branch
       ? `This folder is your own copy, on the branch ${p.branch}. Nobody else edits it.`
       : "This folder is your own copy. Nobody else edits it.";
+  const report =
+    "When you are done, end with a short report: what you changed, how you checked it, and what is left.";
   const end = scratch
     ? `When you are done, end with your full answer: your report is the result ${p.leadAgent} gets, so put everything it needs in it, and say what you are unsure of.`
-    : p.kind === "independent" && p.computer
-      ? "When you are done, push your own branch with an explicit refspec (never the base branch or a tag), and once your checks pass open its pull request into the base branch with gh pr create. Never merge: the owner does. Then end with a short report: what you changed, how you checked it, the pull request, and what is left."
-      : `When you are done, end with a short report: what you changed, how you checked it, and what is left. Do not push and do not open a pull request: ${p.leadAgent} merges your work, or proposes it as a pull request the owner approves. If you are asked for a pull request, say in your report that the work is ready for one.`;
+    : p.kind !== "independent"
+      ? `${report} ${childNoPush(p.leadAgent)}`
+      : p.computer === true
+        ? `${CHILD_PUSHES} Then end with a short report: what you changed, how you checked it, the pull request, and what is left.`
+        : p.computer === false
+          ? `${report} ${childNoPush(p.leadAgent)}`
+          : `${report} Whether you send your work out as a pull request yourself, or ${p.leadAgent} proposes it, is in your instructions: they are written for each of your runs.`;
   const context = p.context?.trim();
   return [
     `You are working for ${p.leadAgent}, who leads the chat "${p.leadChat}". ${where}`,

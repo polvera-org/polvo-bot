@@ -17,7 +17,7 @@ import type { EngineExtension } from "../extension/index.js";
 import { createProposalExtension } from "../proposals/extension.js";
 import type { Proposals } from "../proposals/service.js";
 import { createProposalWatcher } from "../proposals/watch.js";
-import { leadGuide } from "./guide.js";
+import { childGuide, leadGuide } from "./guide.js";
 import { linkChildPull, listenMerge, mergeApproved, ownerMerge } from "./merge.js";
 import type { MergeOutcome } from "./merge.js";
 import { mergeTools } from "./merge-tools.js";
@@ -153,7 +153,14 @@ export function createOrchestration(
       };
     },
     async guide(scope) {
-      return (await leadOf(scope)) ? leadGuide({ computer: scope.computer?.box === true }) : null;
+      const computer = scope.computer?.box === true;
+      // An open child's run (#308): asked again once the run's computer is decided, so the line
+      // follows the child's own run, never its lead's run when it was spawned.
+      if (scope.threadId) {
+        const child = await getChildByThread(scope.space, scope.threadId);
+        if (child) return isClosed(child) ? null : childGuide({ kind: child.kind, computer });
+      }
+      return (await leadOf(scope)) ? leadGuide({ computer }) : null;
     },
     // Its lead's agent was deleted, so nobody can stop or merge these children any more: the
     // owner's delete drops them, as `stop_child` with `discard` does (the work stays on each
@@ -235,7 +242,7 @@ export type { OrchestrationRefusalReason } from "./refusals.js";
 export { childrenInput, messageChildInput, spawnInput, stopChildInput } from "./tools.js";
 export type { MessageChildInput, SpawnInput, StopChildInput } from "./tools.js";
 export { batchKey } from "./reports.js";
-export { leadGuide } from "./guide.js";
+export { childGuide, leadGuide } from "./guide.js";
 export {
   WORK_STATUS_TOOL,
   decideWorkStatus,

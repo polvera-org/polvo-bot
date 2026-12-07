@@ -476,9 +476,14 @@ with real git in its own copy, so the host takes those commits instead of undoin
 
 A computer lead is not offered the proposal tools. Its guide says merged children go out in its
 own pull request, which it pushes and opens with git and gh, and an independent child pushes and
-opens its own. That child's task ends the same way: push its own branch, open the pull request into
-the base branch once its checks pass, never merge; any other child's task says not to push. The
-chat's status line and its Changes sheet show those branches and pull requests
+opens its own. What a child is told about that follows its own run, not its lead's: each of a
+child's runs decides its computer for itself (its agent's "Work without asking", the egress proxy,
+a restart), and an open child's run gets a short guide for that run. On a computer run an
+independent child is told to push its own branch, open the pull request into the base branch once
+its checks pass, and never merge; on any other run it is told not to push, because its lead
+proposes the pull request. A stacked child is always told not to push, and a no-folder child gets
+no such guide. The task an independent child gets ends with its report and leaves this to its
+run's instructions. The chat's status line and its Changes sheet show those branches and pull requests
 ([github.md](github.md#the-agents-computer-real-git-and-gh)). Each run's details have a
 **Network** section: the hosts it reached and the ones refused.
 

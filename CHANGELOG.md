@@ -17,9 +17,11 @@
 
 - **An independent child on its own computer is told to push and open its pull request.** Its
   task used to end with "do not push and do not open a pull request", which contradicted its lead's
-  brief; now it ends with: push your own branch, open the pull request into the base branch once
-  your checks pass, never merge. Stacked children, and runs where pull requests go through the
-  app's proposals, keep the old line.
+  brief. Now each of the child's runs is told what fits that run: on a computer run, push your own
+  branch, open the pull request into the base branch once your checks pass, never merge; on any
+  other run (its agent's "Work without asking" off, no egress proxy, after a restart) the old line,
+  as its lead proposes the pull request. Its task ends with its report and leaves this to the run.
+  Stacked children keep the old line on every run.
 
 ## 0.3.0 (2026-12-06)
 

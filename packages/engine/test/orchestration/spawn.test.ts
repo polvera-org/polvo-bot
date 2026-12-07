@@ -128,8 +128,9 @@ describe.skipIf(!reachable)("spawn", () => {
     expect(task.prompt).toContain(`on the branch ${childSession!.branch}`);
     expect(task.prompt).toContain("Read the notes\nand more");
     expect(task.prompt).toContain("see notes.txt");
-    // Its lead merges it (#308): it does not push.
+    // Its lead merges it (#308): it does not push, said by its task and its run's guide.
     expect(task.prompt).toContain("Do not push and do not open a pull request");
+    expect(task.instructions).toContain("Do not push and do not open a pull request");
     const started = ofType(await t.events(sent.runId), "child.started");
     expect(started).toEqual([
       expect.objectContaining({ childId: child.id, kind: "stacked", title: "Read the notes" }),
@@ -159,12 +160,16 @@ describe.skipIf(!reachable)("spawn", () => {
     const rt = await t.engine.internals.spaces.resolve(t.space);
     const leadRef = checkoutRefOf(t.engine.internals.spaces, rt, leadSession!)!;
     expect(await t.engine.internals.deps.workspaces.isClean(leadRef)).toBe(false);
-    // Not a computer run: its pull request goes through the lead's proposal, so it does not push
-    // (#308; the computer run's line is pinned in prompts.test.ts).
+    // Whether it pushes is its own run's to say (#308), not the task's: the task ends with a report
+    // and leaves it to the instructions. Not a computer run: its pull request goes through the
+    // lead's proposal, so its run's guide says not to push (the computer run's line is pinned in
+    // guide.test.ts).
     const firstRun = (await listSessionRuns(t.space, childSession!.id))[0]!;
     const task = t.fake.runs.find((r) => r.runId === firstRun.id)!;
-    expect(task.prompt).toContain("Do not push and do not open a pull request");
-    expect(task.prompt).not.toContain("gh pr create");
+    expect(task.prompt).not.toMatch(/do not push|gh pr create/i);
+    expect(task.prompt).toContain("is in your instructions");
+    expect(task.instructions).toContain("Do not push and do not open a pull request");
+    expect(task.instructions).not.toContain("gh pr create");
     await t.settle();
   });
 
