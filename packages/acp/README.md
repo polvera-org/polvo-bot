@@ -144,6 +144,10 @@ with `ok: false` first). Paths only:
 content, a summary, the title, a command or a search (review N1). Commands are asked, so the
 order above checks them.
 
+A profile may refuse a run for a reason of its own (`profile.runRefusal(req)`, crabagent: a
+provider key beside its tools): on start, resume and prepare, before the sign-in is lent and
+anything spawned, never retried. The health check is not a run and never asks it.
+
 ## On the host (`local.ts`)
 
 - Every artifact in `bins` must be an absolute path that exists; otherwise the run is refused.
