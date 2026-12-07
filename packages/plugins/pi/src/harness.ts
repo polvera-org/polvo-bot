@@ -248,7 +248,7 @@ async function probePi(
     const version = v.ok ? v.stdout.trim().split("\n").at(-1) : undefined;
     return await lend(async (auth) => {
       if (auth.kind !== "key" || !auth.value.trim())
-        return down(`Paste a ${name} API key on the pi plugin page.`, version);
+        return down(`Paste your ${name} API key on the pi plugin page.`, version);
       // The key in its variable only, never on argv; never `--credentials` or a print command.
       const r = await execCapture(
         o.node,
