@@ -244,7 +244,8 @@ async function spawnLocked(
     spawnedByRunId: scope.runId,
   });
 
-  // 12. The task.
+  // 12. The task. No `computer`: whether the child pushes its own pull request depends on each of
+  // its own runs, not on this one, so its run's guide says it (#308).
   const branch = wd.session.branch ?? null;
   try {
     await engine.threads.send(space, ref.threadId, {
@@ -252,7 +253,7 @@ async function spawnLocked(
         leadAgent: lead.agent.name,
         leadChat: chatTitle(lead.thread, lead.agent.name),
         branch,
-        scratch: kind === "scratch",
+        kind,
         task: input.task,
         ...(input.context ? { context: input.context } : {}),
       }),

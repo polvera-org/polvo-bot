@@ -29,6 +29,16 @@
   it) until it is merged or closed, each once. Drafts are left out, and so are your own pull
   requests when the GitHub plugin uses your token, and those of a repository it no longer polls.
 
+### Agents
+
+- **An independent child on its own computer is told to push and open its pull request.** Its
+  task used to end with "do not push and do not open a pull request", which contradicted its lead's
+  brief. Now each of the child's runs is told what fits that run: on a computer run, push your own
+  branch, open the pull request into the base branch once your checks pass, never merge; on any
+  other run (its agent's "Work without asking" off, no egress proxy, after a restart) the old line,
+  as its lead proposes the pull request. Its task ends with its report and leaves this to the run.
+  Stacked children keep the old line on every run.
+
 ## 0.3.0 (2026-12-06)
 
 Any agent can be the main agent, each chat picks its model, folders and target branches under the
