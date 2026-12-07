@@ -71,8 +71,16 @@ export interface FakeRepo {
   branches?: Record<string, { sha: string; message: string; parents?: string[] }>;
   /** Branches GitHub reports as protected. */
   protectedBranches?: string[];
-  /** Files on the default branch, by path, for `GET /contents/:path`. */
+  /**
+   * Files on the default branch, by path, for `GET /contents/:path`. With a bare repository and a
+   * `?ref=`, the file is read from git at that ref instead.
+   */
   files?: Record<string, string>;
+  /**
+   * Issues by number, for `GET /issues/:n`. A number that is a PR answers the PR as an issue, with
+   * `pull_request` set. Comments are `comments[n]`, as a PR's.
+   */
+  issues?: Record<number, { title: string; body?: string; user: { login: string; id: number }; author_association?: string; state?: "open" | "closed" }>;
   /**
    * Checks on a commit, by sha, for `GET /commits/:sha/check-runs` and `/status`. `denied` lists
    * the reads that answer 403 (a token without the checks or statuses permission).
@@ -166,8 +174,13 @@ export interface FakeGithub {
     fullName: string,
     p: { number: number; files: Record<string, string>; title?: string; body?: string; base?: string; headRef?: string; message?: string },
   ): FakePull;
-  /** With `gitRoot`: the author pushes again to the PR's branch (its head moves). */
-  pushToHead(fullName: string, number: number, files: Record<string, string>, message?: string): FakePull;
+  /** With `gitRoot`: the author pushes again to the PR's branch (its head moves). A null file is deleted. */
+  pushToHead(fullName: string, number: number, files: Record<string, string | null>, message?: string): FakePull;
+  /**
+   * With `gitRoot`: a commit of `files` pushed to `branch` (made from `main` when missing), as a
+   * merge into a base would land. A null file is deleted. Answers the new tip.
+   */
+  pushTo(fullName: string, branch: string, files: Record<string, string | null>, message?: string): string;
   /**
    * Without a bare repository: a push of `commit` to `branch`, as GitHub takes it. A branch that
    * exists moves only by a fast-forward (its tip is one of the commit's parents) unless `force`.

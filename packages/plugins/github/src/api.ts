@@ -127,6 +127,16 @@ const comment = z.object({
   /** The writer's tie to the repository (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`…). */
   author_association: z.string().optional(),
 });
+/** An issue; GitHub serves a pull request here too, with `pull_request` set. */
+const issue = z.object({
+  number: z.number(),
+  title: z.string(),
+  body: z.string().nullable().optional(),
+  user: z.object({ login: z.string(), id: z.number() }).nullable(),
+  author_association: z.string().optional(),
+  state: z.string(),
+  pull_request: z.object({}).nullable().optional(),
+});
 const review = z.object({ id: z.number(), html_url: z.string() });
 const reviewComment = z.object({ id: z.number(), html_url: z.string() });
 const branch = z.object({ name: z.string(), protected: z.boolean().default(false) });
@@ -178,6 +188,7 @@ export type GhPull = z.infer<typeof pull>;
 export type GhPrFile = z.infer<typeof prFile>;
 export type GhCommit = z.infer<typeof commit>;
 export type GhComment = z.infer<typeof comment>;
+export type GhIssue = z.infer<typeof issue>;
 export type GhActionsRun = z.infer<typeof actionsRun>;
 export type GhActionsJob = z.infer<typeof actionsJob>;
 export type GhCheckRun = z.infer<typeof checkRun>;
@@ -373,6 +384,9 @@ export function createGithubApi(o: GithubApiOptions) {
           what: `the comments of ${fullName}#${n}`,
         })
       ).items,
+    /** An issue, or a pull request read as one (`pull_request` set). Untrusted text. */
+    issue: async (fullName: string, n: number) =>
+      (await json("GET", `${repoPath(fullName)}/issues/${n}`, issue, { what: `issue ${fullName}#${n}` })).data,
     /** Always a COMMENT review: this client cannot approve or request changes. */
     review: async (
       fullName: string,
