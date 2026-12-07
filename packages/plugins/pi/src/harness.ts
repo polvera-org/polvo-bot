@@ -149,6 +149,21 @@ interface ArgsInput {
   mcpOn: boolean;
 }
 
+/**
+ * The folder pi writes the run's session in: the space's kept sessions folder, but a fork's copy
+ * goes to the run's own folder (`files.forkSessionsDir`), so it is removed with the run however
+ * the run ends, even before pi names the file.
+ */
+function sessionDirOf(files: PiRunFiles, session: Session): string {
+  if (session !== "fork") return files.sessionsDir;
+  if (!files.forkSessionsDir)
+    throw new PiError(
+      "refused_run",
+      "This pi fork has no folder of its own for its copy, so the run was not started.",
+    );
+  return files.forkSessionsDir;
+}
+
 /** The flags after `node <pi>`. */
 function piArgs({ req, files, provider: p, session, from, mcpOn }: ArgsInput): string[] {
   const summary = req.purpose === "summary";
@@ -170,7 +185,8 @@ function piArgs({ req, files, provider: p, session, from, mcpOn }: ArgsInput): s
   args.push("-e", files.gateFile);
   if (session === "none") args.push("--no-session");
   else {
-    args.push("--session-dir", files.sessionsDir);
+    // A fork reads `from` in the kept folder and writes its copy in the run's own.
+    args.push("--session-dir", sessionDirOf(files, session));
     if (from) args.push(session === "fork" ? "--fork" : "--session", from);
   }
   if (files.skillsDir) args.push("--skill", files.skillsDir);
@@ -359,7 +375,8 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
     }
     let forkFile: string | null = null;
     const cleanup = async () => {
-      // A fork's copy of the session is the run's alone: it goes with it.
+      // A fork's copy of the session is the run's alone: it goes with it, at once when pi named it,
+      // and with the run's own sessions folder (`forkSessionsDir`) in any case.
       // ignore: a copy already gone is what cleanup wants
       if (forkFile) await unlink(forkFile).catch(() => undefined);
       forkFile = null;
@@ -368,7 +385,7 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
     const images = await promptImages(req, o.log ? { log: o.log } : {});
     const driver = createPiDriver({
       req,
-      sessionsDir: p.files.sessionsDir,
+      sessionsDir: sessionDirOf(p.files, p.session),
       session: p.session,
       message: promptText(req),
       images,

@@ -71,7 +71,8 @@ export type FakeScenario =
   | "dialog"
   | "handled"
   | "refuse_prompt"
-  | "compacted";
+  | "compacted"
+  | "no_state";
 
 export const MCP = {
   name: "polvo" as const,

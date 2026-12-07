@@ -277,6 +277,26 @@ describe("writePiRunFiles: sessions", () => {
     expect(readFileSync(join(f.sessionsDir, "s.jsonl"), "utf8")).toBe("{}\n");
   });
 
+  it("a fork gets its own sessions folder in the run's, removed with it", async () => {
+    const r = req({ conversationId: "earlier.jsonl", fork: true });
+    const f = await write(r);
+    expect(f.forkSessionsDir).toBe(join(r.runDir, "pi-sessions"));
+    expect(f.sessionsDir).toBe(join(resolve(r.stateDir!), "pi", "sessions"));
+    expect(mode(f.forkSessionsDir!)).toBe(0o2770);
+    expect(chowns.get(f.forkSessionsDir!)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
+    writeFileSync(join(f.forkSessionsDir!, "copy.jsonl"), "{}\n");
+    await f.cleanup();
+    expect(existsSync(f.forkSessionsDir!)).toBe(false);
+    expect(existsSync(f.sessionsDir)).toBe(true);
+  });
+
+  it("no fork, or no state folder: no fork folder", async () => {
+    expect((await write(req({ conversationId: "earlier.jsonl" }))).forkSessionsDir).toBeNull();
+    expect((await write(req({ fork: true }))).forkSessionsDir).toBeNull();
+    const none = await write(req({ conversationId: "earlier.jsonl", fork: true }, { state: false }));
+    expect(none.forkSessionsDir).toBeNull();
+  });
+
   it("without a state folder: the run's own, removed with it", async () => {
     const r = req({}, { state: false });
     const f = await write(r);

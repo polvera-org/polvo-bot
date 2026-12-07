@@ -6,7 +6,7 @@
 //
 // Env (set by the test in the run's env):
 //   FAKE_PI_SCENARIO  reply (default) | tool | error | crash | hang | mcp_error | dialog | handled
-//                     | refuse_prompt | compacted
+//                     | refuse_prompt | compacted | no_state
 //   FAKE_PI_TOOL      tool scenario: the tool name (default bash); FAKE_PI_TOOL_INPUT its input (JSON)
 //   FAKE_PI_RECORD    a JSON-lines file: `{ argv, env, cwd }` first, then what happened
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -230,6 +230,8 @@ async function handle(cmd) {
   record({ cmd });
   switch (cmd.type) {
     case "get_state":
+      // Started (a fork's copy already written), but never answers: the driver's setup times out.
+      if (scenario === "no_state") return;
       if (scenario === "mcp_error")
         out({
           type: "extension_ui_request",

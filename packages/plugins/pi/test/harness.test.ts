@@ -431,6 +431,29 @@ describe("pi harness: resume and fork", () => {
     expect(readdirSync(join(r.stateDir!, "pi", "sessions"))).toEqual(["earlier.jsonl"]);
   });
 
+  it("a fork writes its copy in the run's own sessions folder, never the kept one", async () => {
+    const r = req("reply", { conversationId: "earlier.jsonl", fork: true });
+    seedSession(r);
+    const { args } = await argsOf(r);
+    expect(valueOf(args, "--session-dir")).toBe(join(r.runDir, "pi-sessions"));
+    expect(existsSync(join(r.runDir, "pi-sessions"))).toBe(false);
+  });
+
+  it("a fork whose get_state never answers leaves no copy behind", async () => {
+    const r = req("no_state", { conversationId: "earlier.jsonl", fork: true });
+    seedSession(r);
+    const { events } = await collectRun(await harness({ setupTimeoutMs: 300 }).resume(r));
+    expect(events.find((e) => e.kind === "error")).toMatchObject({
+      fatal: true,
+      message: expect.stringMatching(/did not answer get_state/) as unknown,
+    });
+    expect(kinds(events)).not.toContain("result");
+    // Started as a fork, the fake wrote its copy at start, before going silent.
+    expect(fakeRecord(r)[0]!.argv).toContain("--fork");
+    expect(readdirSync(join(r.stateDir!, "pi", "sessions"))).toEqual(["earlier.jsonl"]);
+    expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
   it.each([
     ["a session that is gone", "missing.jsonl", {}],
     ["a path out of the folder", "../../etc.jsonl", {}],

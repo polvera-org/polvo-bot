@@ -80,21 +80,27 @@ const FIRE_AND_FORGET = new Set([
 
 const firstLine = (s: string) => s.split("\n")[0]!.trim();
 
+/** The line of `message` that names `server` as pi's MCP extension does (`polvo: failed ...`). */
+const serverLine = (message: string, server: string): string | null =>
+  message
+    .split("\n")
+    .find((l) => l.trim().startsWith(`${server}:`))
+    ?.trim() ?? null;
+
 /**
- * What a notice says about polvo's tools not loading, or null: an error about MCP or polvo (its
- * first line), or pi 1.8.0's one startup warning listing the servers that failed (`reportProblems`
- * in its MCP extension: "MCP servers need attention:\n  polvo: failed ..."), polvo's line of it.
+ * What a notice says about polvo's tools not loading, or null: an error from pi's MCP extension
+ * (starting "MCP", as in "MCP failed to load: ..."; its first line) or naming polvo's server as a
+ * `polvo:` line, or pi 1.8.0's one startup warning listing the servers that failed
+ * (`reportProblems` in its MCP extension: "MCP servers need attention:\n  polvo: failed ..."),
+ * polvo's line of it. Never a bare mention of "polvo": polvo's own folders (the run's, the
+ * space's state and skills) carry it in their paths, so any error naming one would match.
  */
 function toolsFailed(n: Rec, server: string): string | null {
-  const message = typeof n.message === "string" ? n.message : "";
-  if (n.notifyType === "error") return /\bmcp\b|polvo/i.test(message) ? firstLine(message) : null;
+  const message = typeof n.message === "string" ? n.message.trimStart() : "";
+  if (n.notifyType === "error")
+    return /^MCP\b/.test(message) ? firstLine(message) : serverLine(message, server);
   if (n.notifyType !== "warning" || !/^MCP servers need attention/.test(message)) return null;
-  return (
-    message
-      .split("\n")
-      .find((l) => l.trim().startsWith(`${server}:`))
-      ?.trim() ?? null
-  );
+  return serverLine(message, server);
 }
 
 /** A failure a retry would meet again, whose child must stop at once. */
@@ -280,6 +286,8 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
 
   /** The session file from get_state, reported as the conversation; false when the run must stop. */
   function openSession(data: Rec): boolean {
+    // A fatal error came first: nothing more is reported for this run.
+    if (failed) return false;
     if (o.session === "none") return true;
     const opened = sessionOf(o.sessionsDir, data);
     if ("problem" in opened) {
@@ -312,11 +320,15 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
   async function run(): Promise<void> {
     const setupMs = o.setupTimeoutMs ?? SETUP_TIMEOUT_MS;
     const st = await calls.call("get_state", {}, setupMs);
+    // A fatal error or a cancel read while waiting ends the run here: the kill is asynchronous,
+    // and lines pi already wrote (get_state's answer among them) keep arriving after it.
+    if (failed || cancelled) return;
     if (!st.ok) return setupFailed("did not start", st);
-    if (!openSession(st.data) || cancelled) return;
+    if (!openSession(st.data) || failed || cancelled) return;
     ready = true;
     const images = o.images.length ? { images: o.images } : {};
     const p = await calls.call("prompt", { message: o.message, ...images }, setupMs);
+    if (failed || cancelled) return;
     if (!p.ok) return setupFailed("did not take the prompt", p);
     if (p.data.disposition !== "handled") return finish();
     // pi handled the prompt itself (an extension command): no run started, nothing will settle.

@@ -534,6 +534,90 @@ describe("pi RPC driver: polvo's tools failing to load", () => {
     },
   );
 
+  it("an error naming polvo's server as its own line is fatal too", async () => {
+    const s = setup({ mcpOn: true });
+    await start(s);
+    s.pi.send({
+      type: "extension_ui_request",
+      id: "n1",
+      method: "notify",
+      notifyType: "error",
+      message: "Could not start MCP servers:\n  polvo: 401 Unauthorized",
+    });
+    await s.done;
+    expect(s.events.at(-1)).toMatchObject({
+      kind: "error",
+      fatal: true,
+      retry: false,
+      message: expect.stringContaining("(polvo: 401 Unauthorized)") as unknown,
+    });
+    expect(s.pi.killed()).toBe(1);
+  });
+
+  it("the notice read before get_state's answer: nothing follows the error, no prompt, gates refused", async () => {
+    const p = perms(true);
+    const s = setup({
+      mcpOn: true,
+      permissions: { skillsDir: null, permissions: p, space: testSpace() },
+    });
+    const gs = await s.pi.next("get_state");
+    // All in pi's stdout already, as when the notice and the answer are buffered together.
+    s.pi.send({
+      type: "extension_ui_request",
+      id: "n1",
+      method: "notify",
+      notifyType: "error",
+      message: "MCP failed to load: connect ECONNREFUSED 127.0.0.1:4410",
+    });
+    s.pi.send(ok(gs.id, "get_state", { sessionFile: join(s.sessionsDir, "a.jsonl") }));
+    s.pi.send({
+      type: "extension_ui_request",
+      id: "ui-late",
+      method: "confirm",
+      title: GATE_TITLE,
+      message: JSON.stringify({ toolCallId: "c1", toolName: "bash", input: { command: "ls" } }),
+    });
+    await s.done;
+    expect(await s.pi.next("extension_ui_response", (c) => c.id === "ui-late")).toMatchObject({
+      confirmed: false,
+    });
+    expect(p.asked).toEqual([]);
+    expect(s.events).toEqual([
+      {
+        kind: "error",
+        fatal: true,
+        retry: false,
+        message: expect.stringContaining("MCP failed to load") as unknown,
+      },
+    ]);
+    expect(s.pi.written.map((c) => c.type)).not.toContain("prompt");
+    expect(s.pi.killed()).toBe(1);
+  });
+
+  it("an error that only names a path under polvo's folders is not fatal", async () => {
+    const s = setup({ mcpOn: true });
+    await start(s);
+    for (const message of [
+      "Extension error (/var/lib/polvo/runs/r1/pi-ext/gate.mjs): boom",
+      "Failed to load skill /var/lib/polvo/state/pi/skills/abc/review/SKILL.md",
+      "Could not write session /var/lib/polvo/state/pi/sessions/x.jsonl: EACCES",
+      "Invalid /var/lib/polvo/runs/r1/pi-agent/mcp.json",
+    ])
+      s.pi.send({
+        type: "extension_ui_request",
+        id: "n1",
+        method: "notify",
+        notifyType: "error",
+        message,
+      });
+    reply(s);
+    s.pi.send(ok((await s.pi.next("get_session_stats")).id, "get_session_stats", {}));
+    await s.done;
+    expect(kinds(s.events)).not.toContain("error");
+    expect(s.events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    expect(s.pi.killed()).toBe(0);
+  });
+
   it("without polvo's tools such a notice is ignored", async () => {
     const s = setup({ mcpOn: false });
     await start(s);

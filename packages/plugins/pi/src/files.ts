@@ -65,6 +65,12 @@ export interface PiRunFiles {
   gateFile: string;
   /** `--session-dir`; kept by `cleanup` when in the state folder. */
   sessionsDir: string;
+  /**
+   * A fork's `--session-dir` (`<runDir>/pi-sessions`, removed by `cleanup`): pi writes its copy of
+   * the conversation there, so the copy goes with the run however it ends. Null when the run forks
+   * nothing (no state folder, no conversation or no `fork`).
+   */
+  forkSessionsDir: string | null;
   modelsFile: string | null;
   mcpFile: string | null;
   /** `--append-system-prompt <file>`. */
@@ -286,6 +292,8 @@ export async function writePiRunFiles(
     extDir: join(req.runDir, EXT_DIR),
     gateFile: join(req.runDir, EXT_DIR, GATE_FILE),
     sessionsDir: state ? join(state, "sessions") : join(req.runDir, RUN_SESSIONS_DIR),
+    forkSessionsDir:
+      state && req.fork && req.conversationId ? join(req.runDir, RUN_SESSIONS_DIR) : null,
     modelsFile: null,
     mcpFile: null,
     systemFile: null,
@@ -295,6 +303,7 @@ export async function writePiRunFiles(
   };
   const perRun = [files.home, files.agentDir, files.extDir];
   if (!state) perRun.push(files.sessionsDir, join(req.runDir, RUN_SKILLS_DIR));
+  if (files.forkSessionsDir) perRun.push(files.forkSessionsDir);
   const remove = (path: string) =>
     removePerRunFolder({ path, runAs: req.runAs, ...(o.ops ? { ops: o.ops } : {}) });
   const log = o.log ?? quiet;
@@ -328,6 +337,7 @@ export async function writePiRunFiles(
     await writeAgentFiles(files, req, o.provider ?? null);
     if (state) await keptDir(state, req, READ_DIR_MODE, false);
     await keptDir(files.sessionsDir, req, SHARED_MODE, true);
+    if (files.forkSessionsDir) await makeDir(files.forkSessionsDir, req, SHARED_MODE);
     if (skills && files.skillsDir) {
       if (state)
         await placeSkillFiles({

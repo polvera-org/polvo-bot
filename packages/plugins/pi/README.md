@@ -46,7 +46,9 @@ The agent dir is sticky: pi writes its own files in it, but the run user cannot 
 the host's (`models.json`, `system.md`), so a run cannot point its model traffic elsewhere.
 
 Without a `stateDir`, sessions go to `<runDir>/pi-sessions` and skills to `<runDir>/pi-skills`,
-both removed with the run (so such a run cannot be resumed). `cleanup()` removes only the run's
+both removed with the run (so such a run cannot be resumed). A fork reads the original from
+`<stateDir>/pi/sessions` but gets `<runDir>/pi-sessions` as its `--session-dir`, so pi's copy goes
+with the run however it ends, even before `get_state` names it. `cleanup()` removes only the run's
 own folders. A conversation id is the session file's path relative to the sessions folder;
 `resolveSessionPath` refuses `..`, absolute paths and links out of the folder. `.pi` is removed
 from the workdir and every extra folder (and their parents up to the checkout root) before the
@@ -121,7 +123,11 @@ The driver sends `get_state` (the session file, reported as the conversation id 
 except for a fork, whose copy is removed with the run), then the prompt (the run's context first,
 image attachments as `images`), answers gate requests while it maps events, and on
 `agent_settled` asks `get_session_stats` (bounded) for a `context` event before the one result.
-Cancel writes `clear_queue` then `abort` and does not wait for abort's answer.
+Cancel writes `clear_queue` then `abort` and does not wait for abort's answer. A fatal error read
+at any point, even before `get_state`'s answer, ends the run there: nothing more is reported, no
+prompt is sent and gate requests are refused. polvo's tools count as failed to load only on an
+error notice from pi's MCP extension (starting "MCP") or naming polvo's server as a `polvo:` line,
+or on the startup warning's `polvo:` line; never on a mere mention of a path under polvo's folders.
 
 ## Checked live against pi 1.8.0 (#299)
 
