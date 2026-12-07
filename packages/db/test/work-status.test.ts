@@ -1,7 +1,7 @@
 // The counts behind the `work_status` tool (daily loop design 2.1): runs with a slot and runs
 // waiting for one, children working and stuck, children started since a local midnight, and what
-// waits on the owner (open review items, live approvals, children whose pull request is open
-// without an open review item). Space-wide, one read, on both backends.
+// waits on the owner (open review items, live approvals, pull request proposals waiting on an
+// approval, and every open pull request an agent opened, each once). Space-wide, on both backends.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { readWorkCounts } from "../src/index.js";
@@ -12,7 +12,9 @@ import type { TestSpaces } from "./helpers.js";
 import { ts } from "../src/codec.js";
 import { createAgent } from "../src/repos/agents.js";
 import { createApproval, decideApproval } from "../src/repos/approvals.js";
+import { closeGhPrsExcept, saveGhIdentity, seeGhPr } from "../src/repos/github.js";
 import { createChild, setChildState } from "../src/repos/orchestration.js";
+import { createProposal, setProposalState } from "../src/repos/proposals.js";
 import { createReviewItem } from "../src/repos/review.js";
 import { createRun } from "../src/repos/runs.js";
 import {
@@ -125,8 +127,13 @@ describe.skipIf(!reachable)("work counts", () => {
       }),
     );
 
-  /** The child chat's folder has a pull request GitHub reports as `prState`. */
-  async function pullRequest(w: World, c: { thread: Thread }, prState: "open" | "merged") {
+  /** The chat's folder has a pull request GitHub reports as `prState` (the work watcher's row). */
+  async function pullRequest(
+    w: World,
+    c: { thread: Thread },
+    prState: "open" | "merged" | "closed" | null,
+    o: { url?: string; draft?: boolean } = {},
+  ) {
     await withSpaceDb(w.S, async (db) => {
       const ws = await createWorkspace(db, {
         name: `repo-${c.thread.id.slice(0, 8)}`,
@@ -134,9 +141,93 @@ describe.skipIf(!reachable)("work counts", () => {
         sourcePath: `/tmp/repo-${c.thread.id.slice(0, 8)}`,
       });
       const seg = await ensureCurrentSegment(db, c.thread.id);
-      await upsertSessionWork(db, seg.id, ws.id, { prState, prUrl: "https://example.test/pr/1" });
+      await upsertSessionWork(db, seg.id, ws.id, {
+        prState,
+        prUrl: prState ? (o.url ?? `https://example.test/pr/${c.thread.id}`) : null,
+        prDraft: o.draft ?? false,
+      });
     });
   }
+
+  const BOT = "polvo-bot";
+  const prUrl = (n: number) => `https://github.com/acme/app/pull/${n}`;
+  /** The GitHub plugin's account (`gh_identity`): the author of pull requests agents open. */
+  const identity = (w: World, login: string | null = BOT) =>
+    withSpaceDb(w.S, (db) => saveGhIdentity(db, { userId: 7, login }));
+  /** A pull request the GitHub plugin's poll tracks (`gh_prs`), open. */
+  const tracked = (
+    w: World,
+    number: number,
+    o: { author?: string; draft?: boolean; base?: string } = {},
+  ) =>
+    withSpaceDb(w.S, (db) =>
+      seeGhPr(
+        db,
+        {
+          fullName: "acme/app",
+          number,
+          headSha: "a".repeat(40),
+          headRef: `polvo/pr-${number}`,
+          baseRef: o.base ?? "dev",
+          fromFork: false,
+          draft: o.draft ?? false,
+          title: `PR ${number}`,
+          url: prUrl(number),
+          authorLogin: o.author ?? BOT,
+          labels: [],
+        },
+        new Date(Date.now() - 60_000),
+      ),
+    );
+  /** The poll read the repo's open list: every tracked PR not in `open` is closed. */
+  const stillOpen = (w: World, open: number[]) =>
+    withSpaceDb(w.S, (db) => closeGhPrsExcept(db, "acme/app", open, new Date()));
+
+  /** A pull request proposal of a child chat, in state `proposed`. */
+  async function proposal(w: World, c: Child & { thread: Thread }) {
+    return withSpaceDb(w.S, async (db) => {
+      const ws = await createWorkspace(db, {
+        name: `prop-${c.thread.id.slice(0, 8)}`,
+        sourceKind: "path",
+        sourcePath: `/tmp/prop-${c.thread.id.slice(0, 8)}`,
+      });
+      return createProposal(db, {
+        leadThreadId: w.leadThread.id,
+        sourceThreadId: c.thread.id,
+        sessionId: null,
+        workspaceId: ws.id,
+        childId: c.id,
+        parentId: null,
+        branch: "agent/x",
+        remoteBranch: null,
+        baseKind: "folder",
+        baseBranch: "dev",
+        tipSha: "b".repeat(40),
+        baseSha: "c".repeat(40),
+        title: "x",
+        body: "",
+        files: 1,
+        lines: 1,
+        reasons: [],
+        proposedBy: "agent",
+        runId: null,
+      });
+    });
+  }
+  const moveProposal = (
+    w: World,
+    id: string,
+    to: "approved" | "open" | "merged" | "rejected" | "failed",
+    patch: { prUrl?: string; prNumber?: number; pushedSha?: string } = {},
+  ) =>
+    withSpaceDb(w.S, (db) =>
+      setProposalState(db, id, to, {
+        from: ["proposed", "approved", "publishing", "open", "failed", "blocked"],
+        patch,
+      }),
+    );
+  const awaiting = async (w: World) =>
+    (await readWorkCounts(w.space, { since: since() })).awaitingOwner;
 
   const since = () => new Date(Date.now() - 60_000);
 
@@ -231,5 +322,97 @@ describe.skipIf(!reachable)("work counts", () => {
     await review(w, c.id);
     await pullRequest(w, c, "open");
     expect(await readWorkCounts(w.space, { since: since() })).toMatchObject({ awaitingOwner: 1 });
+  });
+
+  it("counts an open pull request the space's agents opened, from the GitHub plugin's tracked pull requests (#221)", async () => {
+    const w = await world();
+    await identity(w);
+    await tracked(w, 1);
+    // Someone else's, a draft (it waits on its author), and one that closed: none waits on the owner.
+    await tracked(w, 2, { author: "someone" });
+    await tracked(w, 3, { draft: true });
+    await tracked(w, 4);
+    await stillOpen(w, [1, 2, 3]);
+    expect(await awaiting(w)).toBe(1);
+    // Merged or closed on GitHub: the next poll closes the row, and nothing waits.
+    await stillOpen(w, [2, 3]);
+    expect(await awaiting(w)).toBe(0);
+  });
+
+  it("without the GitHub plugin's account, tracked pull requests do not count", async () => {
+    const w = await world();
+    await tracked(w, 1);
+    expect(await awaiting(w)).toBe(0);
+    await identity(w, null);
+    expect(await awaiting(w)).toBe(0);
+  });
+
+  it("counts a closed child's own pull request the watcher no longer links, while GitHub has it open (#221)", async () => {
+    const w = await world();
+    await identity(w);
+    // The child opened it with gh pr create; the lead closed the child; the review loop's fix
+    // commit moved the head out of the chat's history, so the watcher's row lost the link.
+    const c = await child(w, "pr_open", { closed: true });
+    await pullRequest(w, c, null);
+    await tracked(w, 5);
+    expect(await awaiting(w)).toBe(1);
+  });
+
+  it("counts one pull request once, whatever holds it: the watcher, the child, the proposal, the poll", async () => {
+    const w = await world();
+    await identity(w);
+    const c = await child(w, "pr_open");
+    await withSpaceDb(w.S, (db) => setChildState(db, c.id, "pr_open", { patch: { prUrl: prUrl(6) } }));
+    await pullRequest(w, c, "open", { url: prUrl(6).toUpperCase() });
+    const p = await proposal(w, c);
+    await moveProposal(w, p.id, "open", { prUrl: prUrl(6), prNumber: 6 });
+    await tracked(w, 6);
+    expect(await awaiting(w)).toBe(1);
+    // With an open review item on the child, the item is the one thing that waits.
+    await review(w, c.id);
+    expect(await awaiting(w)).toBe(1);
+  });
+
+  it("counts a pull request proposal waiting on the owner's approval, then its pull request until it merges (#221)", async () => {
+    const w = await world();
+    await identity(w);
+    const c = await child(w, "in_review");
+    const p = await proposal(w, c);
+    expect(await awaiting(w)).toBe(1);
+    // Approved and published: the same thing now waits on the owner's merge.
+    await moveProposal(w, p.id, "approved");
+    await moveProposal(w, p.id, "open", { prUrl: prUrl(7), prNumber: 7 });
+    await withSpaceDb(w.S, (db) => setChildState(db, c.id, "pr_open", { patch: { prUrl: prUrl(7) } }));
+    await tracked(w, 7);
+    expect(await awaiting(w)).toBe(1);
+    // New commits wait on the owner's approval to push: still the one pull request.
+    await moveProposal(w, p.id, "open", { pushedSha: "d".repeat(40) });
+    expect(await awaiting(w)).toBe(1);
+    // Merged: the poll closes the row and the proposal follows.
+    await stillOpen(w, []);
+    await moveProposal(w, p.id, "merged");
+    await withSpaceDb(w.S, (db) => setChildState(db, c.id, "pr_open", { patch: { closedAt: new Date() } }));
+    expect(await awaiting(w)).toBe(0);
+  });
+
+  it("does not count a rejected proposal, nor a pr_open child whose pull request GitHub reports closed", async () => {
+    const w = await world();
+    const rejected = await proposal(w, await child(w, "reported"));
+    await moveProposal(w, rejected.id, "rejected");
+    // Closed without merging: the child stays open for its lead, not for the owner.
+    const c = await child(w, "pr_open");
+    await withSpaceDb(w.S, (db) => setChildState(db, c.id, "pr_open", { patch: { prUrl: prUrl(8) } }));
+    await pullRequest(w, c, "closed", { url: prUrl(8) });
+    expect(await awaiting(w)).toBe(0);
+  });
+
+  it("does not count a draft the watcher read, nor a failed proposal twice", async () => {
+    const w = await world();
+    await pullRequest(w, await child(w, "done"), "open", { draft: true });
+    expect(await awaiting(w)).toBe(0);
+    // A proposal that failed to publish waits on the owner: once.
+    const p = await proposal(w, await child(w, "in_review"));
+    await moveProposal(w, p.id, "failed");
+    expect(await awaiting(w)).toBe(1);
   });
 });

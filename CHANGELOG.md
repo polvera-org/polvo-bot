@@ -13,6 +13,13 @@
   that merging would bring it into the base. If those branches conflict with the base, or there
   are more than 8, the diff includes them as before and says so.
 
+### Work loop
+
+- **The awaiting-owner cap counts every pull request an agent opened.** `work_status` now counts
+  pull request proposals waiting on your approval, and every open pull request the space's agents
+  opened (with `gh pr create` too, after the child is closed or the review loop pushed a fix to
+  it) until it is merged or closed, each once. Drafts are left out.
+
 ## 0.3.0 (2026-12-06)
 
 Any agent can be the main agent, each chat picks its model, folders and target branches under the
