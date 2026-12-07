@@ -433,12 +433,14 @@ export function parseTurboLs(out) {
 
 /**
  * The macOS script tests are slow to get a runner and billed at 10x, so they run only on the way to
- * main: pull requests into main, pushes to main, and manual runs. Pull requests into dev (or any
- * other base) and pushes to dev keep the Linux script tests alone.
+ * main: pushes to dev and main, pull requests into main, and manual runs. A push to dev stays in:
+ * the dev to main pull request runs no scope of its own (its head commit already carries dev's push
+ * run), and main only fast-forwards from dev, so dev's push run is the last check before main moves.
+ * Pull requests into dev (or any other base) keep the Linux script tests alone.
  */
 export function macosAllowed({ event, ref, baseRef }) {
   if (event === "pull_request") return baseRef === "main";
-  if (event === "push") return ref === "refs/heads/main";
+  if (event === "push") return ref === "refs/heads/dev" || ref === "refs/heads/main";
   return true;
 }
 
