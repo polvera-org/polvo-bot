@@ -43,12 +43,13 @@ import {
   type GithubRunReason,
 } from "@polvo/shared";
 
-import { isGithubError, type GhComment, type GhPull } from "./api.js";
-import { isFork, isInsider, PLUGIN_ID, shortError } from "./common.js";
+import { isGithubError, type GhPull } from "./api.js";
+import { isFork, PLUGIN_ID, shortError } from "./common.js";
+import { contextOf, discussionOf } from "./context.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
 import { countFindings, droppedText, findingKeys, heldBackText, heldPermissionsText, parseFindings, scopeReReview } from "./findings.js";
-import { buildReview, buildReviewsUsed, diffIndex, POLVO_MARKER_RE, REVIEWS_MARKER_RE } from "./markdown.js";
+import { buildReview, buildReviewsUsed, diffIndex, REVIEWS_MARKER_RE } from "./markdown.js";
 import { LEDGER_LINES, reviewPrompt, type LedgerLine, type OpenLine } from "./prompt.js";
 import { askQuestions } from "./questions.js";
 import { sayReady } from "./ready.js";
@@ -407,9 +408,13 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     return fail("checkout_failed", `The repository could not be prepared: ${shortError(err)}`);
   }
   const bot = await botIdOrNull(s);
-  const comments = await withApi(s, (api) => api.comments(req.repo, req.prNumber)).catch(
-    unreadableAs(s, { source: "comments", repo: req.repo, pr: req.prNumber, sha: row.headSha }, []),
-  );
+  const [comments, context] = await Promise.all([
+    withApi(s, (api) => api.comments(req.repo, req.prNumber)).catch(
+      unreadableAs(s, { source: "comments", repo: req.repo, pr: req.prNumber, sha: row.headSha }, []),
+    ),
+    // The base's AGENTS.md and the linked issues (#259): the base is the PR's own, not the default.
+    contextOf(s, { repo: req.repo, baseRef: pull.base.ref, body: pull.body ?? "", bot, listed: req.answerers }),
+  ]);
   const rubric = req.rubric ?? "standard";
   const history = rubric === "autonomous" ? await historyOf(s, row) : null;
   const prompt = reviewPrompt({
@@ -427,6 +432,7 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     body: pull.body ?? "",
     author: pull.user?.login ?? "",
     comments: discussionOf(comments, { bot, author: pull.user ?? null, listed: req.answerers }),
+    context,
   });
   try {
     const started = await services.get(Runs).start(s.space, {
@@ -448,31 +454,6 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     if (code === "unavailable" || code === "harness_unavailable") return fail("harness_error", shortError(err));
     return fail("checkout_failed", shortError(err));
   }
-}
-
-/**
- * The PR's comments the reviewer reads. polvo's own (the bot's id AND a marker, R-05) are never fed
- * back. Of the rest, only the words of the PR's author, of the token's own account (polvo's
- * unmarked comments, or an owner token's), of the accounts in "Who may answer" (`listed`, by id),
- * and of people inside the repository (`isInsider`): on a public repository anyone can comment,
- * and an outsider's comment must not steer a finding a fix then acts on. GitHub gives
- * `author_association` as the token sees it, so a member whose organisation membership is private
- * reads as CONTRIBUTOR; the list is how their words still reach the reviewer. A marker posted by
- * anyone else is discussion like any other, under the same rule.
- */
-export function discussionOf(
-  comments: GhComment[],
-  o: { bot: number | null; author: { login: string; id?: number | undefined } | null; listed?: GithubAnswerer[] | undefined },
-): { author: string; body: string }[] {
-  const byAuthor = (k: GhComment) =>
-    o.author !== null && k.user !== null && (o.author.id !== undefined ? k.user.id === o.author.id : k.user.login === o.author.login);
-  const byBot = (k: GhComment) => o.bot !== null && k.user?.id === o.bot;
-  const listed = new Set((o.listed ?? []).map((a) => a.id));
-  const byListed = (k: GhComment) => k.user !== null && listed.has(k.user.id);
-  return comments
-    .filter((k) => !(byBot(k) && POLVO_MARKER_RE.test(k.body ?? "")))
-    .filter((k) => byBot(k) || byAuthor(k) || byListed(k) || isInsider(k.author_association))
-    .map((k) => ({ author: k.user?.login ?? "", body: k.body ?? "" }));
 }
 
 /**

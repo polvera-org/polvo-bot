@@ -276,11 +276,11 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
 
   const budget = await ctx.services.get(Budget).check(s.space, { agentId: cfg.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
   if (!budget.ok) return f.end("skipped", "budget", "The budget for this agent or the space is used up.");
-  return launch(f);
+  return launch(f, pull);
 }
 
 /** Claims the node's row, takes the quota in one transaction, pins the edit checkout, starts the run. */
-async function launch(f: Fix): Promise<Result> {
+async function launch(f: Fix, pull: GhPull): Promise<Result> {
   const { s, ctx, review } = f;
   const cfg = ctx.config;
   const branch = githubFixBranch(review.prNumber, review.headSha);
@@ -336,7 +336,7 @@ async function launch(f: Fix): Promise<Result> {
     return settle("failed", "checkout_failed", `The repository could not be prepared: ${shortError(err)}`);
   }
   try {
-    const started = await startAttempt(f, { workspaceId, attempt: 1, failures: await firstFailures(f) });
+    const started = await startAttempt(f, { workspaceId, attempt: 1, failures: await firstFailures(f), pull });
     const running = (await updateGhRun(s.space, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now(), attempts: 1 })) ?? row;
     emitRun(s, running);
     return answer(running);
