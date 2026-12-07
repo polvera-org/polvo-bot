@@ -51,13 +51,17 @@ its own Linux user inside Polvo's container, behind a network filter of its own.
 not offered on arm64 because Sandcrab's release and the sandbox image are built for x86_64 only.
 [security.md](security.md#the-modes) explains what each mode protects.
 
-**Memory.** Each sandbox takes 4 GB of memory, outside Polvo's own limit. On a server with less
+**Memory.** Each sandbox takes 2 GB of memory by default, outside Polvo's own limit. On a server with less
 than about 4 GB the sandbox is off by default, and you can still say yes. The exact line is
 3.5 GiB of memory as the kernel reports it: a server sold as 4 GB reports a little less than 4
 (the kernel keeps its share), so it is above the line and gets the sandbox by default. With the
 sandbox, the installer sets how many agent runs may run at once (1 to 4) so that Polvo's own
-limit plus 4 GB a run fits in the memory: for example 1 run on a 4 or 8 GB server, 2 on 16 GB,
-4 on 24 GB.
+limit plus 2 GB a run fits in the memory, at most 2: for example 1 run on a 4 or 8 GB server, 2
+on 16 GB. To give each sandbox more, set `POLVO_SANDBOX_MEMORY_MB` (for example `4096`) in the
+install folder's `.env` and run `sudo polvo sandbox repin` (or give it to the first install:
+`POLVO_SANDBOX_MEMORY_MB=4096` in the installer's environment): the template takes the value, and it
+is kept across `polvo upgrade`. A `POLVO_MAX_RUNS` you set yourself in `polvo.env` is never
+changed.
 
 ## Install
 
@@ -518,7 +522,7 @@ its wall check fails on `users` the stack is stopped, so no agent runs without c
 (exit 5).
 
 **How many agent runs at once** (`POLVO_MAX_RUNS` in `polvo.env`) follows the isolation: `on`
-lowers it so that 4 GB a sandbox fits beside Polvo's own limit (1 run on an 8 GB server), and `off`
+lowers it so that `POLVO_SANDBOX_MEMORY_MB` (2 GB by default) a sandbox fits beside Polvo's own limit (1 run on an 8 GB server), and `off`
 or a fallback to `users` raises it again (4 runs there), by the installer's own formula. It changes
 only the value the installer or `polvo` wrote, which `.env` records in `POLVO_MAX_RUNS_AUTO`; a
 value you set by hand in `polvo.env` stays as it is. When `on` keeps one above what the formula
