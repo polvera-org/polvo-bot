@@ -71,14 +71,22 @@ describe("landing page", () => {
     }
   });
 
-  it("leaves the page only for the app and the waitlist, and has no form", () => {
+  it("leaves the page only for the app, the waitlist and the legal pages, and has no form", () => {
     const { container } = render(<App />);
     const outbound = [...container.querySelectorAll<HTMLAnchorElement>("a[href]")].filter(
       (a) => !a.getAttribute("href")!.startsWith("#"),
     );
     const app = outbound.filter((a) => a.getAttribute("href") === content.APP_URL);
     const join = outbound.filter((a) => a.getAttribute("href")!.startsWith("/waitlist?from="));
-    expect(app.length + join.length).toBe(outbound.length);
+    const legal = outbound.filter((a) => Object.hasOwn(content.LEGAL.pages, a.getAttribute("href")!));
+    expect(app.length + join.length + legal.length).toBe(outbound.length);
+    /* the footer links the Terms and the Privacy Policy, by path, in this tab */
+    expect(legal.map((a) => a.getAttribute("href"))).toEqual(["/terms", "/privacy"]);
+    for (const a of legal) {
+      expect(a.closest(".foot")).not.toBeNull();
+      expect(a).not.toHaveAttribute("target");
+      expect(a).toHaveTextContent(content.LEGAL.pages[a.getAttribute("href")!]!);
+    }
     expect(app.length).toBeGreaterThanOrEqual(1);
     for (const a of app) {
       expect(a).toHaveAttribute("rel", "noopener noreferrer");
