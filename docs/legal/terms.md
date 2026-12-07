@@ -1,12 +1,10 @@
 # Terms of Use
 
-Last updated: [DATE]
+Last updated: 2026-12-07
 
-> DRAFT for review by the owner and a lawyer. Not yet in force.
+These terms cover your use of polvo.work, the polvo website, and its waitlist. They're short on purpose. If something is unclear, write to us at hello@polvo.work.
 
-These terms cover your use of polvo.work, the polvo website, and its waitlist. They're short on purpose. If something is unclear, write to us at [CONTACT EMAIL].
-
-polvo.work is run by [LEGAL ENTITY] ("Polvera", "we", "us").
+polvo.work is run by Nicolas Leão, an individual based in Brazil ("we", "us"), until a company takes it over. If that happens, we'll update these terms and tell people on the waitlist.
 
 ## 1. What these terms cover
 
@@ -17,28 +15,28 @@ They do **not** cover the polvo software you download and run yourself. See sect
 
 ## 2. The open-source software has its own license
 
-polvo is open-source software, released under the GNU Affero General Public License, version 3 (AGPL-3.0). If you download, run, change, or share the code, the license governs that, not these terms. You can read it in the LICENSE file of the source repository, [REPOSITORY URL].
+polvo is open-source software, released under the GNU Affero General Public License, version 3 (AGPL-3.0). If you download, run, change, or share the code, the license governs that, not these terms. You can read it in the LICENSE file of the source repository, https://github.com/polvera-org/polvo-bot.
 
 Nothing here takes away a right the license gives you, or adds a condition the license doesn't have.
 
 ## 3. Joining the waitlist
 
-- You must be at least [MINIMUM AGE] years old to join.
+- You must be at least 18 years old to join.
 - Use an email address that's yours. Answer the questions honestly, or skip the optional ones.
 - One entry per person. Please don't submit forms in bulk or by script.
 - Joining doesn't guarantee an invite, a date, a price, or any particular feature. We invite people in the order and pace that make sense for the project, and we may close the waitlist at any time.
 - Any prices you see or pick in the form are questions, not offers.
-- You can leave the waitlist at any time by writing to [CONTACT EMAIL] [or by using the link in any email we send].
+- You can leave the waitlist at any time by writing to hello@polvo.work from the address you signed up with.
 
 ## 4. Your information
 
-What we collect, why, how long we keep it, and how to have it deleted is all in the [Privacy Policy](https://polvo.work/privacy). In short for the waitlist: the answers you type, plus a few things the page notes on its own (the page that sent you, campaign tags in the link, which button brought you, and your browser's language).
+What we collect, why, how long we keep it, and how to have it deleted is in the [Privacy Policy](https://polvo.work/privacy). In short: the answers you type, plus a few things noted along the way (the page that sent you, campaign tags in the link, which button brought you, your browser's language and type, and how far into the form you got).
 
 ## 5. Emails and calls
 
 - We'll email you about your waitlist spot and your invite.
 - The newsletter is separate and only arrives if you ticked its box. You can unsubscribe whenever you like.
-- If you said yes to a voice call with Polvo, our AI agent, we'll ask before scheduling one. You're talking to an AI on that call, and you can end it whenever you like. [Owner to confirm whether calls are recorded or transcribed; if so, say so here and in the Privacy Policy.]
+- If you said yes to a call, we'll email you before scheduling one. Before the call we'll tell you who or what you'll talk to (it may be Polvo, our AI agent), whether the call is recorded or transcribed, and which services handle it. You can say no, or end the call whenever you like.
 
 ## 6. Your feedback
 
@@ -54,7 +52,7 @@ Please don't:
 
 ## 8. Names and content
 
-"polvo", "Polvera", the logo, and the characters (Polvo, Ori, Mila, Pixel, Pena, Iza) belong to [LEGAL ENTITY]. The source code's license (section 2) governs the code. The AGPL doesn't grant use of our names or logo to brand your own product. [Owner to confirm whether site text and artwork have a separate license.]
+"polvo", "Polvera", the logo, and the characters (Polvo, Ori, Mila, Pixel, Pena, Iza) are ours. The source code's license (section 2) governs the code. The AGPL doesn't grant use of our names or logo to brand your own product. The website's text and artwork are not licensed for reuse unless a file says otherwise.
 
 ## 9. No warranties
 
@@ -62,7 +60,7 @@ The website and waitlist are offered as they are. We work to keep them up and co
 
 ## 10. Limits on liability
 
-To the extent the law allows, [LEGAL ENTITY] isn't liable for indirect or consequential losses from using the website or the waitlist. Nothing here limits liability that can't be limited by law, or your rights as a consumer where you live.
+To the extent the law allows, we aren't liable for indirect or consequential losses from using the website or the waitlist. Nothing here limits liability that can't be limited by law, or your rights as a consumer where you live.
 
 ## 11. The hosted service, later
 
@@ -74,10 +72,8 @@ We may update these terms. When we do, we'll change the date at the top, and if 
 
 ## 13. Law and disputes
 
-These terms are governed by the laws of [JURISDICTION]. Disputes go to the courts of [VENUE], except where your local consumer law gives you the right to bring them where you live.
+These terms are governed by the laws of Brazil. If you're a consumer, you can bring a dispute in the courts where you live. Nothing here removes a right your local consumer law gives you.
 
 ## 14. Contact
 
-[LEGAL ENTITY]
-[POSTAL ADDRESS, if required]
-[CONTACT EMAIL]
+hello@polvo.work
