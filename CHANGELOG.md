@@ -27,6 +27,9 @@
 - `pnpm web:screenshot [route ...]` screenshots the web app in light and dark, wide and narrow
   (1280 and 360 px by default), with `agent-browser`: it starts the mock dev server on a free port of the run, forces the theme,
   and stops the server and the browser when done.
+- The bundled "Test it live" skill now has agents check that dark mode really switched (an app's
+  stored theme beats `set media dark`), read every screenshot before reporting on it, and close the
+  browser when done.
 
 ### Review loop
 
