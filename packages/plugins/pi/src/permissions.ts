@@ -1,0 +1,270 @@
+// The host's answer to each call pi's gate sends (`gate-extension.ts`). pi has no approval gate of
+// its own, so this is the whole of it for pi's own tools, in a fixed order that mirrors the ACP
+// bridge (`@polvo/acp` bridge.ts):
+//   1. a run that is not ready, or is ending, refuses everything
+//   2. a summary run refuses every tool
+//   3. an untrusted run refuses (the harness refuses such runs up front too)
+//   4. a read run refuses anything but pi's read tools (read, grep, find, ls)
+//   5. anything naming a control file (`.pi`, `.claude/`) or polvo's run folder is refused
+//   6. a read tool whose every path is in the run's folders is allowed, without a card or notice
+//   7. an edit or write wholly inside the agent's memory or the space's shared folder is allowed
+//   8. a run working without asking (`req.autonomy`) allows, and records it on the run
+//   9. otherwise the owner is asked (`RunPermissions`); without the service the answer is no
+// It never throws and fails closed: an error anywhere is a refusal. The checks are lexical, like
+// the bridge's: paths are resolved against the run's cwd as pi resolves them, nothing is read from
+// the disk. A link inside a folder is not followed; the run user's own walls still hold.
+import { isAbsolute, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { errorMessage, isRecord } from "@polvo/base";
+import type {
+  RunPermissionRequest,
+  RunPermissionsService,
+  RunRequest,
+  SpaceRef,
+} from "@polvo/kernel";
+
+import { PI_CONTROL_FILES } from "./files.js";
+import type { GateCall } from "./gate-extension.js";
+import { piToolSummary } from "./stream.js";
+
+export type PiDecision = { allow: true; notice: boolean } | { allow: false; message: string };
+
+export interface PiPermissionInput {
+  call: GateCall;
+  req: Pick<
+    RunRequest,
+    | "runId"
+    | "workdir"
+    | "runDir"
+    | "memoryDir"
+    | "knowledgeDir"
+    | "extraDirs"
+    | "permission"
+    | "purpose"
+    | "profile"
+    | "autonomy"
+  >;
+  /** The run's skills folder (`--skill`), read like the run's own folders. */
+  skillsDir: string | null;
+  permissions: RunPermissionsService | null | undefined;
+  space: SpaceRef | null | undefined;
+  /** False before the run is set up and once it fails, is cancelled or has ended. */
+  ready: () => boolean;
+}
+
+/** pi 1.8.0's tools that only read. */
+const READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
+/** pi 1.8.0's tools that change files. */
+const WRITE_TOOLS = new Set(["edit", "write"]);
+/** Never approved whatever the run: Claude's settings folder, as in the ACP bridge. */
+const ALWAYS_CONTROL = [".claude/"];
+/** polvo's tools: the gate answers those itself, by the run's grant; the host never allows one. */
+const APP_PREFIX = "mcp__";
+
+const KINDS: Readonly<Record<string, string>> = {
+  bash: "execute",
+  powershell: "execute",
+  edit: "edit",
+  write: "edit",
+  read: "read",
+  grep: "search",
+  find: "search",
+  ls: "search",
+};
+
+/** Keys whose value is text written or matched, never a path or a command (pi's write and edit). */
+const TEXT_KEYS = new Set(["content", "oldText", "newText"]);
+
+const WALK_MAX_DEPTH = 32;
+const WALK_MAX_NODES = 20_000;
+
+/**
+ * Visits every value under `root` with the key it sits under (an array's items take the array's
+ * key; an object's keys are visited as strings under the key `""`). False when it stopped at its
+ * bounds before seeing everything.
+ */
+function walk(root: unknown, visit: (key: string, value: unknown) => void): boolean {
+  let nodes = 0;
+  const go = (key: string, v: unknown, depth: number): boolean => {
+    if (++nodes > WALK_MAX_NODES || depth > WALK_MAX_DEPTH) return false;
+    if (Array.isArray(v)) return v.every((x) => go(key, x, depth + 1));
+    if (isRecord(v))
+      return Object.entries(v).every(([k, x]) => {
+        visit("", k);
+        return go(k, x, depth + 1);
+      });
+    visit(key, v);
+    return true;
+  };
+  return go("", root, 0);
+}
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** True when `text` names `name` as a path segment: `.pi`, `a/.pi/x`, `"rm -rf .pi"`. */
+function namesPath(text: string, name: string): boolean {
+  const bare = name.replace(/\/+$/, "");
+  return new RegExp(`(^|[\\\\/\\s"'=:(\`@])${escape(bare)}($|[\\\\/\\s"';)\`])`).test(text);
+}
+
+/** What the call names that is refused outright, or null. */
+function controlNamed(i: PiPermissionInput): string | null {
+  const strings: string[] = [];
+  const whole = walk(i.call.input, (k, v) => {
+    if (typeof v === "string" && (k === "" || !TEXT_KEYS.has(k))) strings.push(v);
+  });
+  if (!whole) return "more than polvo can read";
+  const names = [...PI_CONTROL_FILES, ...ALWAYS_CONTROL];
+  for (const s of strings) {
+    if (i.req.runDir && s.includes(i.req.runDir)) return "polvo's run folder";
+    const hit = names.find((n) => namesPath(s, n));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** pi 1.8.0's own path normalisation (`utils/paths.js`): NBSP-like spaces, `@` prefix. */
+const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+/**
+ * A path as pi resolves it against `cwd`, or null when it is not one this rule can place: `~` (the
+ * run's HOME), a NUL, a `file:` URI that does not parse, anything but a string.
+ */
+function piPath(v: unknown, cwd: string): string | null {
+  if (typeof v !== "string" || !v || v.includes("\0")) return null;
+  let p = v.replace(UNICODE_SPACES, " ");
+  if (p.startsWith("@")) p = p.slice(1);
+  if (p === "~" || p.startsWith("~/")) return null;
+  if (/^file:\/\//.test(p)) {
+    try {
+      p = fileURLToPath(p);
+    } catch {
+      // ignore: a `file:` URI with a host or a bad escape is not a path here
+      return null;
+    }
+  }
+  return isAbsolute(p) ? resolve(p) : resolve(cwd, p);
+}
+
+/** `path` is `root` or inside it (`strict`: inside only). */
+function within(root: string, path: string, strict: boolean): boolean {
+  const rel = relative(resolve(root), path);
+  if (rel === "") return !strict;
+  return rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel);
+}
+
+/** A glob that could leave its folder: absolute, home-relative, or with a `..` segment. */
+const globLeaves = (g: unknown): boolean =>
+  typeof g === "string" && (isAbsolute(g) || g.startsWith("~") || g.split(/[\\/]/).includes(".."));
+
+/** The paths a read tool reads, or null when one cannot be placed. */
+function readPaths(name: string, args: Record<string, unknown>, cwd: string): string[] | null {
+  if (name === "read") {
+    const p = piPath(args.path, cwd);
+    return p ? [p] : null;
+  }
+  // grep, find, ls: a folder, the cwd by default; find's pattern and grep's glob are globs under it.
+  if ((name === "find" && globLeaves(args.pattern)) || (name === "grep" && globLeaves(args.glob)))
+    return null;
+  if (args.path === undefined) return [resolve(cwd)];
+  const p = piPath(args.path, cwd);
+  return p ? [p] : null;
+}
+
+/** 6: a read tool whose every path is in the run's folders. */
+function confinedRead(i: PiPermissionInput, args: Record<string, unknown>): boolean {
+  const { req } = i;
+  if (!READ_TOOLS.has(i.call.toolName)) return false;
+  const paths = readPaths(i.call.toolName, args, req.workdir);
+  const roots = [req.workdir, ...(req.extraDirs ?? []), req.memoryDir, req.knowledgeDir, i.skillsDir];
+  const rs = roots.filter((r): r is string => !!r);
+  return !!paths && paths.every((p) => rs.some((r) => within(r, p, false)));
+}
+
+/** 7: an edit or write of one file strictly inside the agent's memory or the shared folder. */
+function ownFoldersOnly(i: PiPermissionInput, args: Record<string, unknown>): boolean {
+  const { req } = i;
+  if (!WRITE_TOOLS.has(i.call.toolName)) return false;
+  const roots = [req.memoryDir, req.knowledgeDir].filter((d): d is string => !!d);
+  const p = piPath(args.path, req.workdir);
+  return !!p && roots.some((r) => within(r, p, true));
+}
+
+function decideByRules(i: PiPermissionInput): PiDecision | null {
+  const { req, call } = i;
+  if (call.toolName.startsWith(APP_PREFIX))
+    return { allow: false, message: "polvo's tools are answered by the run's grant" };
+  if (req.purpose === "summary") return { allow: false, message: "a summary run does not use tools" };
+  if (req.profile === "untrusted") return { allow: false, message: "this run may not use that tool" };
+  if (req.permission !== "edit" && !READ_TOOLS.has(call.toolName))
+    return { allow: false, message: "this run may read only, so it may not change files or run commands" };
+  const control = controlNamed(i);
+  if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
+  const args = isRecord(call.input) ? call.input : {};
+  if (confinedRead(i, args) || ownFoldersOnly(i, args)) return { allow: true, notice: false };
+  return null;
+}
+
+async function decide(i: PiPermissionInput): Promise<PiDecision> {
+  if (!i.ready()) return { allow: false, message: "the run is not ready for it, or is ending" };
+  const ruled = decideByRules(i);
+  if (ruled) return ruled;
+  const { permissions, space } = i;
+  if (!permissions || !space) return { allow: false, message: "polvo cannot ask the owner for this run" };
+  const request = piPermissionRequest(i.call, i.req.workdir);
+  if (i.req.autonomy === true) {
+    permissions.allowed(space, i.req.runId, request);
+    return { allow: true, notice: true };
+  }
+  const answer = await permissions.ask(space, i.req.runId, request);
+  return answer.allow
+    ? { allow: true, notice: false }
+    : { allow: false, message: answer.message || "the owner said no" };
+}
+
+/**
+ * Answers one call pi's gate sent. Never throws: an error on the way (the service, a bad input)
+ * is a refusal. `notice`: the host allowed it itself and recorded that on the run.
+ */
+export async function decidePiPermission(i: PiPermissionInput): Promise<PiDecision> {
+  try {
+    return await decide(i);
+  } catch (err) {
+    return { allow: false, message: `polvo could not decide (${errorMessage(err)})` };
+  }
+}
+
+/** The approval card's request: pi's tool name, canonical input, the new text of a write. */
+export function piPermissionRequest(call: GateCall, workdir: string): RunPermissionRequest {
+  const args = isRecord(call.input) ? call.input : { input: call.input };
+  const { path, ...rest } = args;
+  const input = typeof path === "string" ? { file_path: path, ...rest } : args;
+  const diff =
+    call.toolName === "write" && typeof path === "string" && typeof args.content === "string"
+      ? { diff: { path, text: args.content } }
+      : {};
+  return {
+    toolCallId: call.toolCallId || null,
+    toolName: call.toolName,
+    kind: KINDS[call.toolName] ?? "other",
+    title: piToolSummary(call.toolName, args, workdir),
+    input,
+    ...diff,
+  };
+}
+
+/** The call in a gate confirm's message, or null when it is not one. */
+export function parseGateCall(message: unknown): GateCall | null {
+  if (typeof message !== "string") return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(message);
+  } catch {
+    // ignore: not the gate's JSON, so not a call to answer
+    return null;
+  }
+  if (!isRecord(v) || typeof v.toolName !== "string" || !v.toolName) return null;
+  if (typeof v.toolCallId !== "string") return null;
+  return { toolCallId: v.toolCallId, toolName: v.toolName, input: v.input };
+}
