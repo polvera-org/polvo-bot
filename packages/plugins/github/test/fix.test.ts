@@ -207,7 +207,7 @@ describe.skipIf(!available)("github.fix", () => {
     expect(body).toMatchObject({ title: "[auto-fix] findings in #1", head: BRANCH, base: "feature-1" });
     expect(body.draft).toBeUndefined();
     expect(body.body).toContain(`@${ZWSP}maintainer`);
-    expect(body.body).toContain(`\\#${ZWSP}12`);
+    expect(body.body).toContain(`#${ZWSP}12`);
     expect(body.body).not.toContain("```suggestion");
     expect(body.body).toContain("`https://evil.example/x`");
     expect(body.body).toContain(`[review](${review.reviewUrl})`);

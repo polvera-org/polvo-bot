@@ -24,6 +24,14 @@
 
 ### Review loop
 
+- **Review and fix comments are easier to read.** Each finding is its own block: a heading with
+  its severity, a line with its category and `file:line`, the explanation, then the suggested fix,
+  with a rule between findings and the counts under the summary. Reviewers now write markdown for
+  a reader who is not always an engineer: the impact first, code and paths in `backticks`,
+  snippets in code blocks, and a `mermaid` diagram where a flow is easier seen than read. A fix
+  comment opens with what was added where, then a table of the findings it fixed, their detail
+  folded away when there are several. What could ping someone, link an issue, carry HTML or a
+  "suggestion" block is still turned into plain text.
 - **Reviews and fixes read only the pull request's own change.** When a pull request's branch has
   another branch merged in that its base does not have (a branch into `main` with `dev` merged
   in), that branch's work is no longer in the diff the reviewer and the fixer read, so it gets no

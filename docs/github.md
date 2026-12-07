@@ -840,10 +840,12 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
   whether the change does what was asked and follows the repository's rules, and cannot change a
   run's instructions or widen what a fix may touch. A fix run still gets no pull request
   description or comment. A file or issue that cannot be read is left out, and the run goes on.
-- **What it writes is made harmless before it is posted.** `@mentions`, `#123` references,
-  links, HTML and GitHub "suggestion" blocks are turned into plain text, so a review cannot ping
-  people or smuggle in a one-click change. Notes are placed only on lines the pull request
-  changed.
+- **What it writes is made harmless before it is posted.** A finding keeps the markdown that
+  helps a reader (bold and italics, `inline code`, lists, tables, quotes, code blocks in a plain
+  language, and `mermaid` diagrams), but `@mentions` and `#123` references outside code, links,
+  images, HTML, headings and GitHub "suggestion" blocks are turned into plain text, a URL is shown
+  as code, and a code block left open is closed. So a review cannot ping people, link an issue or
+  smuggle in a one-click change. Notes are placed only on lines the pull request changed.
 - **The token stays with Polvo** for reviews and fixes. Only Polvo's own process uses it, to talk
   to GitHub. It is never in an agent's environment, folder or prompt, and it is only ever sent to
   GitHub. A computer run, which the owner starts, gets it lent per command (see
