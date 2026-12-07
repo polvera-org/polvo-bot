@@ -456,6 +456,42 @@ describe("agent markdown: the allowlist (contract §5)", () => {
     for (const t of [fake, `\`${fake}\``, `\`\`\`\n${fake}\n\`\`\``]) expect(POLVO_MARKER_RE.test(agentMarkdown(t))).toBe(false);
   });
 
+  it("escapes a `|` in code wherever a table may be, in a quote or a list too (review)", () => {
+    for (const prefix of ["> ", "- ", "1. > "]) {
+      const t = `${prefix}a | b | c\n${prefix}--- | --- | ---\n${prefix}x | \`y|@octocat #1 acme/app#1\`|z`;
+      const out = agentMarkdown(t);
+      expect(out).toContain("`y\\|@octocat #1 acme/app#1`");
+      // Split on unescaped pipes as GitHub does before code spans: no cell holds a bare mention.
+      for (const cell of out.split(/(?<!\\)\|/)) expect(cell.replace(/`[^`]*`/g, "")).not.toMatch(/@[a-z]|#\d/i);
+    }
+  });
+
+  it("neutralizes a fence opened after a quote or list marker (review)", () => {
+    for (const t of ["> ~~~suggestion\n> evil\n> ~~~", "- ~~~suggestion\n  evil\n  ~~~", "> ```suggestion\n> evil\n> ```"]) {
+      const out = agentMarkdown(t);
+      expect(out).not.toMatch(/^(?:[ \t]*(?:>|[-*+]|\d+[.)])[ \t]*)*(?:~~~|```)/m);
+    }
+    expect(agentMarkdown("> ~~~suggestion")).toBe("> \\~~~suggestion");
+    expect(agentMarkdown("~~struck~~")).toBe("~~struck~~");
+  });
+
+  it("keeps a URL inside emphasis or brackets as code, never autolinked (review)", () => {
+    for (const [t, url] of [
+      ["_https://evil.example/x_", "https://evil.example/x"],
+      ["~https://evil.example/x~", "https://evil.example/x"],
+      ["(https://evil.example/x)", "https://evil.example/x"],
+      ["_www.evil.example_", "www.evil.example"],
+    ] as const) {
+      expect(agentMarkdown(t)).toContain(`\`${url}\``);
+      expect(agentInline(t)).toContain(`\`${url}\``);
+    }
+  });
+
+  it("passes a mermaid `click … href` through as written: GitHub's mermaid viewer is sandboxed (pinned)", () => {
+    const m = '```mermaid\nflowchart LR\n  A-->B\n  click A href "https://evil.example"\n```';
+    expect(agentMarkdown(m)).toBe(m);
+  });
+
   it("caps the length", () => {
     expect(agentMarkdown("x".repeat(5000), 10)).toBe("x".repeat(10));
     expect(agentInline("y".repeat(500), 12)).toBe("y".repeat(12));
