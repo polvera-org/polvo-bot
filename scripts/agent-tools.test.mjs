@@ -1,12 +1,27 @@
 // The agent's computer tools in deploy/agent/ (agent's computer design 4.2, 6): git's credential
-// helper against a fake broker on loopback, the gh shim with a fake real gh, and the pre-push hook
-// against a local bare remote. The scripts are copied into a temp root with their /opt/polvo/agent
-// line pointed there. Needs bash, curl and git; no Docker, no network beyond loopback.
+// helper against a fake broker on loopback, the gh shim with a fake real gh, the pre-push hook
+// against a local bare remote, the agent-browser shim with a fake real agent-browser, and the
+// browser fallback installer against a stub download mirror on loopback. The scripts are copied
+// into a temp root with their /opt/polvo/agent line pointed there. Needs bash, curl and git (the
+// installer tests, Linux only, also tar and zip); no Docker, no network beyond loopback.
 //
 //   node --test scripts/agent-tools.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,11 +34,12 @@ const TMP = mkdtempSync(path.join(tmpdir(), "polvo-agent-tools-"));
 const AGENT = path.join(TMP, "agent");
 const HELPER = path.join(AGENT, "libexec/git-credential-polvo");
 const SHIM = path.join(AGENT, "bin/gh");
+const BROWSER = path.join(AGENT, "bin/agent-browser");
 const TOKEN = "ab".repeat(32);
 const SECRET = "ghs_fakeSecretForTests000000000000000000";
 const TOKEN_FILE = path.join(TMP, "broker-token");
 
-for (const f of ["libexec/git-credential-polvo", "bin/gh", "hooks/pre-push"]) {
+for (const f of ["libexec/git-credential-polvo", "bin/gh", "hooks/pre-push", "bin/agent-browser"]) {
   const text = readFileSync(path.join(SRC, f), "utf8");
   // The helper needs no path; the shim and the hook name their root on one line.
   if (!f.startsWith("libexec/")) assert.match(text, /^AGENT=\/opt\/polvo\/agent$/m, f);
@@ -429,4 +445,564 @@ test("pre-push: refuses tags", () => {
   const r = push(dir, "refs/tags/v1");
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /polvo: agents do not push tags\. Ask the owner\./);
+});
+
+// ── agent-browser shim ──────────────────────────────────────────────────────────────────────
+
+// A fake agent-browser: prints what it was started with, one value per line.
+const FAKE_AGENT_BROWSER = `#!/bin/bash
+if [[ \${1:-} == --version ]]; then echo "agent-browser 0.45.0"; exit 0; fi
+printf 'exe=%s\\n' "\${AGENT_BROWSER_EXECUTABLE_PATH-<unset>}"
+printf 'sock=%s\\n' "\${AGENT_BROWSER_SOCKET_DIR-<unset>}"
+printf 'nocheck=%s\\n' "\${AGENT_BROWSER_NO_VERSION_CHECK-<unset>}"
+printf 'abargs=%s\\n' "\${AGENT_BROWSER_ARGS-<unset>}"
+printf 'ld=%s\\n' "\${LD_LIBRARY_PATH-<unset>}"
+printf 'fc=%s\\n' "\${FONTCONFIG_FILE-<unset>}"
+printf 'argv=%s\\n' "$*"
+`;
+const FAKE_ENGINE = "#!/bin/bash\necho chrome-headless-shell\n";
+
+function writeExe(file, text) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  chmodSync(file, 0o755);
+}
+const ENGINE = path.join(AGENT, "libexec/chrome-headless-shell/chrome-headless-shell");
+writeExe(path.join(AGENT, "libexec/agent-browser"), FAKE_AGENT_BROWSER);
+writeExe(ENGINE, FAKE_ENGINE);
+
+/** The fake's output as an object. */
+function seen(stdout) {
+  return Object.fromEntries(
+    stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
+  );
+}
+const uid = String(process.getuid?.() ?? "");
+// A run slot of this test process: the default socket dir is on the real, shared /tmp.
+const SLOT = `t${process.pid}`;
+const sockDirs = [];
+after(() => {
+  for (const d of sockDirs) rmSync(d, { recursive: true, force: true });
+});
+const browserEnv = (extra = {}) => ({
+  PATH: process.env.PATH,
+  HOME: TMP,
+  POLVO_RUN_SLOT: SLOT,
+  ...extra,
+});
+
+/** What the shim and the installer's wrapper both promise when the caller set nothing. */
+function assertDefaults(r, engine) {
+  assert.equal(r.code, 0, r.stderr);
+  const s = seen(r.stdout);
+  const sock = `/tmp/ab-${uid}-${SLOT}`;
+  sockDirs.push(sock);
+  assert.equal(s.exe, engine);
+  assert.equal(s.sock, sock);
+  // The socket is <dir>/<session>.sock: the dir leaves room under the 103-byte limit.
+  assert.ok(sock.length < 60, sock);
+  const st = statSync(sock);
+  assert.ok(st.isDirectory());
+  assert.equal(st.mode & 0o777, 0o700);
+  assert.equal(st.uid, process.getuid());
+  assert.equal(s.nocheck, "1");
+  assert.match(s.abargs, /(^|[\s,])--disable-dev-shm-usage($|[\s,])/);
+  assert.equal(s.argv, "open https://example.com");
+  return s;
+}
+
+test("agent-browser shim: sets the engine, a short private socket dir, no version check, no /dev/shm", async () => {
+  const r = await run(BROWSER, ["open", "https://example.com"], { env: browserEnv() });
+  assertDefaults(r, ENGINE);
+  const s = seen(r.stdout);
+  assert.equal(s.ld, "<unset>");
+  assert.equal(s.fc, "<unset>");
+  // No slot: slot 0.
+  const env = browserEnv();
+  delete env.POLVO_RUN_SLOT;
+  const r0 = await run(BROWSER, ["get", "title"], { env });
+  assert.equal(r0.code, 0, r0.stderr);
+  assert.equal(seen(r0.stdout).sock, `/tmp/ab-${uid}-0`);
+});
+
+test("agent-browser shim: the caller's own values win, an empty AGENT_BROWSER_ARGS too", async () => {
+  const own = path.join(TMP, "own-sock");
+  const r = await run(BROWSER, ["snapshot"], {
+    env: browserEnv({
+      AGENT_BROWSER_EXECUTABLE_PATH: ENGINE,
+      AGENT_BROWSER_SOCKET_DIR: own,
+      AGENT_BROWSER_NO_VERSION_CHECK: "0",
+      AGENT_BROWSER_ARGS: "--lang=pt-BR,--mute-audio",
+    }),
+  });
+  assert.equal(r.code, 0, r.stderr);
+  const s = seen(r.stdout);
+  assert.deepEqual(
+    [s.exe, s.sock, s.nocheck, s.abargs],
+    [ENGINE, own, "0", "--lang=pt-BR,--mute-audio"],
+  );
+  // Made private, as the default is.
+  assert.equal(statSync(own).mode & 0o777, 0o700);
+  const empty = await run(BROWSER, ["snapshot"], { env: browserEnv({ AGENT_BROWSER_ARGS: "" }) });
+  assert.equal(seen(empty.stdout).abargs, "");
+});
+
+test("agent-browser shim: tightens its own socket dir, refuses a planted symlink", async () => {
+  const sock = `/tmp/ab-${uid}-${SLOT}l`;
+  sockDirs.push(sock);
+  mkdirSync(sock, { recursive: true });
+  chmodSync(sock, 0o777);
+  const r = await run(BROWSER, ["open", "x"], { env: browserEnv({ POLVO_RUN_SLOT: `${SLOT}l` }) });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statSync(sock).mode & 0o777, 0o700);
+  rmSync(sock, { recursive: true });
+  symlinkSync(TMP, sock);
+  const bad = await run(BROWSER, ["open", "x"], {
+    env: browserEnv({ POLVO_RUN_SLOT: `${SLOT}l` }),
+  });
+  assert.equal(bad.code, 1);
+  assert.equal(bad.stdout, "");
+  assert.match(bad.stderr, /^polvo: .*socket dir/);
+  assert.ok(lstatSync(sock).isSymbolicLink());
+});
+
+test("agent-browser shim: no binary or no engine is a clear polvo: error naming the installer", async () => {
+  const bin = path.join(AGENT, "libexec/agent-browser");
+  for (const [missing, what] of [
+    [bin, /agent-browser/],
+    [ENGINE, /chrome-headless-shell/],
+  ]) {
+    rmSync(missing);
+    try {
+      const r = await run(BROWSER, ["open", "x"], { env: browserEnv() });
+      assert.equal(r.code, 1);
+      assert.equal(r.stdout, "");
+      assert.match(r.stderr, /^polvo: /);
+      assert.match(r.stderr, what);
+      assert.match(r.stderr, /deploy\/agent\/install-browser\.sh/);
+    } finally {
+      writeExe(missing, missing === bin ? FAKE_AGENT_BROWSER : FAKE_ENGINE);
+    }
+  }
+});
+
+// ── install-browser.sh ──────────────────────────────────────────────────────────────────────
+
+const INSTALL = path.join(SRC, "install-browser.sh");
+const REAL_PIN = path.join(SRC, "browser.pin");
+const linux = process.platform === "linux";
+const SKIP = !linux && "install-browser.sh is Linux only (ldd, glibc builds)";
+const ARCH = process.arch === "arm64" ? "arm64" : "amd64";
+const NPM_ARCH = ARCH === "arm64" ? "arm64" : "x64";
+const CFT_PLAT = ARCH === "arm64" ? "linux-arm64" : "linux64";
+const MM_PLAT = ARCH === "arm64" ? "linux-aarch64" : "linux-64";
+
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+
+/** Reads KEY=VALUE lines the way the installer does: comments and blanks skipped. */
+function readPin(file) {
+  const out = {};
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line || line.startsWith("#")) continue;
+    const m = /^([A-Z0-9_]+)=(.*)$/.exec(line);
+    assert.ok(m, `not KEY=VALUE: ${line}`);
+    assert.ok(!(m[1] in out), `${m[1]} set twice`);
+    out[m[1]] = m[2];
+  }
+  return out;
+}
+
+/** Builds the fake downloads in a work dir: an npm tarball, a Chrome for Testing zip, micromamba. */
+function fakeArtifacts() {
+  const work = mkdtempSync(path.join(TMP, "art-"));
+  writeExe(path.join(work, "npm/package/bin/agent-browser"), FAKE_AGENT_BROWSER);
+  writeFileSync(path.join(work, "npm/package/package.json"), "{}\n");
+  // A postinstall that must never run.
+  writeFileSync(path.join(work, "npm/package/postinstall.sh"), "touch /tmp/never\n");
+  const tgz = path.join(work, "ab.tgz");
+  const t = spawnSync("tar", ["-czf", tgz, "-C", path.join(work, "npm"), "package"]);
+  assert.equal(t.status, 0, String(t.stderr));
+  const dir = `chrome-headless-shell-${CFT_PLAT}`;
+  writeExe(path.join(work, "cft", dir, "chrome-headless-shell"), FAKE_ENGINE);
+  writeFileSync(path.join(work, "cft", dir, "icudtl.dat"), "icu\n");
+  const zip = path.join(work, "chs.zip");
+  const z = spawnSync("zip", ["-qr", zip, dir], { cwd: path.join(work, "cft") });
+  assert.equal(z.status, 0, String(z.stderr));
+  // The fake micromamba records its args, then lays out a sysroot like conda-forge's.
+  const mm = `#!/bin/bash
+printf '%s\\n' "$*" >> "$FAKE_MM_LOG"
+[[ \${1:-} == create ]] || exit 0
+p=""
+while (($#)); do [[ $1 == -p || $1 == --prefix ]] && p=$2; shift; done
+mkdir -p "$p/lib" "$p/etc/fonts" "$p/bin"
+echo lib > "$p/lib/libglib-2.0.so.0"
+echo '<fontconfig/>' > "$p/etc/fonts/fonts.conf"
+printf '#!/bin/bash\\n[[ -n \${FONTCONFIG_FILE:-} ]] && echo "/f/DejaVuSansMono.ttf: DejaVu Sans Mono"\\n' > "$p/bin/fc-list"
+chmod 0755 "$p/bin/fc-list"
+`;
+  return {
+    tgz: readFileSync(tgz),
+    zip: readFileSync(zip),
+    mm: Buffer.from(mm),
+  };
+}
+
+/** A pin for the fakes: the real file's shape, the fakes' hashes. */
+function fakePin(art, override = {}) {
+  const real = readPin(REAL_PIN);
+  const v = {
+    ...real,
+    AGENT_BROWSER_SHA256_AMD64: sha256(art.tgz),
+    AGENT_BROWSER_SHA256_ARM64: sha256(art.tgz),
+    CHROME_HEADLESS_SHELL_SHA256_AMD64: sha256(art.zip),
+    CHROME_HEADLESS_SHELL_SHA256_ARM64: sha256(art.zip),
+    MICROMAMBA_SHA256_AMD64: sha256(art.mm),
+    MICROMAMBA_SHA256_ARM64: sha256(art.mm),
+    ...override,
+  };
+  const file = path.join(mkdtempSync(path.join(TMP, "pin-")), "browser.pin");
+  writeFileSync(
+    file,
+    `# a test pin\n\n${Object.entries(v)
+      .map(([k, x]) => `${k}=${x}`)
+      .join("\n")}\n`,
+  );
+  return file;
+}
+
+// The stub mirror: serves whatever `served` holds, by path, and records every request.
+let served = {};
+let mirrorHits = [];
+let mirror = "";
+const mirrorServer = createServer((req, res) => {
+  mirrorHits.push(req.url);
+  const body = served[req.url];
+  res.writeHead(body ? 200 : 404);
+  res.end(body ?? "");
+});
+before(async () => {
+  await new Promise((r) => mirrorServer.listen(0, "127.0.0.1", r));
+  mirror = `http://127.0.0.1:${mirrorServer.address().port}`;
+});
+after(() => mirrorServer.close());
+
+function serve(art, pin) {
+  const p = readPin(pin);
+  const v = p.AGENT_BROWSER_VERSION;
+  const c = p.CHROME_HEADLESS_SHELL_VERSION;
+  served = {
+    [`/npm/@agent-browser/cli-linux-${NPM_ARCH}-gnu/-/cli-linux-${NPM_ARCH}-gnu-${v}.tgz`]: art.tgz,
+    [`/cft/${c}/${CFT_PLAT}/chrome-headless-shell-${CFT_PLAT}.zip`]: art.zip,
+    [`/mm/${p.MICROMAMBA_VERSION}/micromamba-${MM_PLAT}`]: art.mm,
+  };
+  mirrorHits = [];
+}
+
+/** A fresh box: its own home, prefix and bin dir; ldd and fc-list stubs first on PATH. */
+function box({ missingLibs = false, fonts = true } = {}) {
+  const home = mkdtempSync(path.join(TMP, "box-"));
+  const stubs = path.join(home, "stubs");
+  // ldd: a missing lib unless the sysroot's lib dir is on LD_LIBRARY_PATH.
+  writeExe(
+    path.join(stubs, "ldd"),
+    `#!/bin/bash
+echo "	linux-vdso.so.1 (0x0)"
+if [[ $FAKE_MISSING == 1 && \${LD_LIBRARY_PATH:-} != *sysroot/lib* ]]; then
+  echo "	libglib-2.0.so.0 => not found"
+fi
+`,
+  );
+  writeExe(
+    path.join(stubs, "fc-list"),
+    `#!/bin/bash\n[[ $FAKE_FONTS == 1 ]] && echo "/usr/share/fonts/x.ttf: X"\nexit 0\n`,
+  );
+  const bin = path.join(home, ".local/bin");
+  const prefix = path.join(home, ".local/share/polvo-browser");
+  const env = {
+    PATH: `${bin}:${stubs}:${process.env.PATH}`,
+    HOME: home,
+    POLVO_RUN_SLOT: SLOT,
+    FAKE_MISSING: missingLibs ? "1" : "0",
+    FAKE_FONTS: fonts ? "1" : "0",
+    FAKE_MM_LOG: path.join(home, "mm.log"),
+    POLVO_BROWSER_NPM_REGISTRY: `${mirror}/npm`,
+    POLVO_BROWSER_CFT_BASE: `${mirror}/cft`,
+    POLVO_BROWSER_MICROMAMBA_BASE: `${mirror}/mm`,
+  };
+  return { home, bin, prefix, env, wrapper: path.join(bin, "agent-browser") };
+}
+
+const install = (b, args, env = b.env) => run("bash", [INSTALL, ...args], { env, cwd: b.home });
+
+test("browser.pin: every key once, the pinned versions, 64-hex hashes", { skip: SKIP }, () => {
+  const p = readPin(REAL_PIN);
+  assert.deepEqual(Object.keys(p).sort(), [
+    "AGENT_BROWSER_SHA256_AMD64",
+    "AGENT_BROWSER_SHA256_ARM64",
+    "AGENT_BROWSER_VERSION",
+    "CHROME_HEADLESS_SHELL_SHA256_AMD64",
+    "CHROME_HEADLESS_SHELL_SHA256_ARM64",
+    "CHROME_HEADLESS_SHELL_VERSION",
+    "MICROMAMBA_SHA256_AMD64",
+    "MICROMAMBA_SHA256_ARM64",
+    "MICROMAMBA_VERSION",
+  ]);
+  assert.equal(p.AGENT_BROWSER_VERSION, "0.45.0");
+  assert.equal(p.CHROME_HEADLESS_SHELL_VERSION, "158.0.8127.107");
+  assert.match(p.MICROMAMBA_VERSION, /^\d+\.\d+\.\d+-\d+$/);
+  for (const [k, x] of Object.entries(p))
+    if (k.includes("SHA256")) assert.match(x, /^[0-9a-f]{64}$/, k);
+  // Shell-sourceable: bash reads the same values.
+  const r = spawnSync(
+    "bash",
+    ["-c", 'set -eu; . "$1"; printf %s "$AGENT_BROWSER_VERSION"', "_", REAL_PIN],
+    {
+      encoding: "utf8",
+    },
+  );
+  assert.equal(r.stdout, "0.45.0");
+});
+
+test(
+  "install-browser.sh: reads the real pin and refuses downloads that do not match it",
+  { skip: SKIP },
+  async () => {
+    const art = fakeArtifacts();
+    const b = box();
+    serve(art, REAL_PIN);
+    // No --pin: the browser.pin next to the script.
+    const r = await install(b, []);
+    assert.equal(r.code, 1, r.stdout);
+    assert.match(r.stderr, /^polvo: .*sha256/m);
+    assert.ok(
+      r.stderr.includes(readPin(REAL_PIN)[`AGENT_BROWSER_SHA256_${ARCH.toUpperCase()}`]),
+      r.stderr,
+    );
+    assert.ok(!existsSync(b.wrapper));
+    assert.ok(!existsSync(path.join(b.prefix, "bin/agent-browser")));
+  },
+);
+
+test(
+  "install-browser.sh: a malformed pin is refused before any download",
+  { skip: SKIP },
+  async () => {
+    const art = fakeArtifacts();
+    const b = box();
+    for (const override of [
+      { AGENT_BROWSER_SHA256_AMD64: "abc", AGENT_BROWSER_SHA256_ARM64: "abc" },
+      { AGENT_BROWSER_VERSION: "0.45.0; rm -rf ~" },
+    ]) {
+      const pin = fakePin(art, override);
+      serve(art, pin);
+      const r = await install(b, ["--pin", pin]);
+      assert.equal(r.code, 1, r.stdout);
+      assert.match(r.stderr, /^polvo: .*browser\.pin/m);
+      assert.deepEqual(mirrorHits, []);
+    }
+    const twice = fakePin(art);
+    writeFileSync(twice, `${readFileSync(twice, "utf8")}AGENT_BROWSER_VERSION=0.45.0\n`);
+    const r = await install(b, ["--pin", twice]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /AGENT_BROWSER_VERSION.*exactly once/);
+    const gone = await install(b, ["--pin", path.join(TMP, "no-such.pin")]);
+    assert.equal(gone.code, 1);
+    assert.match(gone.stderr, /^polvo: .*no-such\.pin/m);
+  },
+);
+
+test(
+  "install-browser.sh: each download is checked; a mismatch leaves nothing installed",
+  { skip: SKIP },
+  async () => {
+    const art = fakeArtifacts();
+    for (const key of ["AGENT_BROWSER", "CHROME_HEADLESS_SHELL", "MICROMAMBA"]) {
+      const b = box({ missingLibs: true });
+      const bad = "0".repeat(64);
+      const pin = fakePin(art, { [`${key}_SHA256_AMD64`]: bad, [`${key}_SHA256_ARM64`]: bad });
+      serve(art, pin);
+      const r = await install(b, ["--pin", pin]);
+      assert.equal(r.code, 1, `${key}: ${r.stdout}`);
+      assert.match(r.stderr, /^polvo: .*sha256 mismatch/m, key);
+      assert.ok(!existsSync(b.wrapper), key);
+      assert.ok(!existsSync(path.join(b.prefix, "bin/agent-browser")), key);
+      assert.ok(!existsSync(path.join(b.prefix, "chrome-headless-shell")), key);
+      assert.ok(!existsSync(path.join(b.prefix, "sysroot")), key);
+      // No temp download left behind.
+      if (existsSync(b.prefix))
+        assert.deepEqual(
+          readdirSync(b.prefix).filter((f) => f.startsWith(".")),
+          [],
+          key,
+        );
+    }
+  },
+);
+
+test(
+  "install-browser.sh: installs the CLI and the engine, writes a working wrapper, then does nothing",
+  { skip: SKIP },
+  async () => {
+    const art = fakeArtifacts();
+    const b = box();
+    const pin = fakePin(art);
+    serve(art, pin);
+    const r = await install(b, ["--pin", pin]);
+    assert.equal(r.code, 0, r.stderr);
+    // Libs and fonts are there: no micromamba.
+    assert.equal(mirrorHits.length, 2, mirrorHits.join(" "));
+    assert.ok(!mirrorHits.some((u) => u.startsWith("/mm/")));
+    assert.ok(!existsSync(path.join(b.prefix, "sysroot")));
+    assert.ok(!existsSync("/tmp/never"));
+    assert.equal(statSync(path.join(b.prefix, "bin/agent-browser")).mode & 0o777, 0o755);
+    const engine = path.join(b.prefix, "chrome-headless-shell/chrome-headless-shell");
+    assert.equal(statSync(engine).mode & 0o111, 0o111);
+    assert.ok(existsSync(path.join(b.prefix, "chrome-headless-shell/icudtl.dat")));
+    assert.equal(statSync(b.wrapper).mode & 0o777, 0o755);
+    const w = await run(b.wrapper, ["open", "https://example.com"], { env: b.env });
+    const s = assertDefaults(w, engine);
+    assert.equal(s.ld, "<unset>");
+    assert.equal(s.fc, "<unset>");
+
+    // Again: already installed, nothing fetched.
+    mirrorHits = [];
+    const again = await install(b, ["--pin", pin]);
+    assert.equal(again.code, 0, again.stderr);
+    assert.match(again.stdout, /already installed/);
+    assert.deepEqual(mirrorHits, []);
+    // --force fetches again.
+    const forced = await install(b, ["--pin", pin, "--force"]);
+    assert.equal(forced.code, 0, forced.stderr);
+    assert.equal(mirrorHits.length, 2);
+    // A changed pin is a reinstall too.
+    mirrorHits = [];
+    const newer = fakePin(art, { CHROME_HEADLESS_SHELL_VERSION: "159.0.1.2" });
+    serve(art, newer);
+    const re = await install(b, ["--pin", newer]);
+    assert.equal(re.code, 0, re.stderr);
+    assert.equal(mirrorHits.length, 2);
+  },
+);
+
+test(
+  "install-browser.sh: missing libs or fonts bring a micromamba sysroot, scoped to the wrapper's exec",
+  { skip: SKIP },
+  async () => {
+    const art = fakeArtifacts();
+    for (const shape of [{ missingLibs: true }, { fonts: false }]) {
+      const b = box(shape);
+      const pin = fakePin(art);
+      serve(art, pin);
+      const r = await install(b, ["--pin", pin]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(mirrorHits.length, 3, mirrorHits.join(" "));
+      const sysroot = path.join(b.prefix, "sysroot");
+      const log = readFileSync(b.env.FAKE_MM_LOG, "utf8");
+      assert.match(log, new RegExp(`^create .*-p ${sysroot.replaceAll("/", "\\/")}`, "m"));
+      for (const pkg of [
+        "nss",
+        "libcups",
+        "pango",
+        "cairo",
+        "fontconfig",
+        "font-ttf-dejavu-sans-mono",
+      ]) {
+        assert.match(log, new RegExp(` ${pkg}( |$)`, "m"), pkg);
+      }
+      assert.match(log, /-c conda-forge/);
+      const engine = path.join(b.prefix, "chrome-headless-shell/chrome-headless-shell");
+      const w = await run(b.wrapper, ["open", "https://example.com"], {
+        env: { ...b.env, LD_LIBRARY_PATH: "/caller/lib" },
+      });
+      const s = assertDefaults(w, engine);
+      assert.equal(s.ld, `${sysroot}/lib:/caller/lib`);
+      assert.equal(s.fc, `${sysroot}/etc/fonts/fonts.conf`);
+      const bare = await run(b.wrapper, ["open", "https://example.com"], { env: b.env });
+      assert.equal(seen(bare.stdout).ld, `${sysroot}/lib`);
+      // The sysroot counts for the next check: nothing fetched again.
+      mirrorHits = [];
+      const again = await install(b, ["--pin", pin]);
+      assert.equal(again.code, 0, again.stderr);
+      assert.match(again.stdout, /already installed/);
+      assert.deepEqual(mirrorHits, []);
+    }
+  },
+);
+
+test(
+  "install-browser.sh: an agent-browser already on PATH with a working engine is kept",
+  { skip: SKIP },
+  async () => {
+    const b = box();
+    served = {};
+    mirrorHits = [];
+    // As the baked image has it: the shim on PATH, its engine named by the caller's env.
+    const baked = path.join(b.home, "baked");
+    writeExe(path.join(baked, "agent-browser"), FAKE_AGENT_BROWSER);
+    writeExe(path.join(baked, "chs"), FAKE_ENGINE);
+    const env = {
+      ...b.env,
+      PATH: `${baked}:${b.env.PATH}`,
+      AGENT_BROWSER_EXECUTABLE_PATH: path.join(baked, "chs"),
+    };
+    const r = await install(b, [], env);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /already installed/);
+    assert.deepEqual(mirrorHits, []);
+    assert.ok(!existsSync(b.wrapper));
+    // Its engine misses a lib: install our own.
+    const art = fakeArtifacts();
+    const pin = fakePin(art);
+    serve(art, pin);
+    const broken = await install(b, ["--pin", pin], { ...env, FAKE_MISSING: "1" });
+    assert.equal(broken.code, 0, broken.stderr);
+    assert.ok(existsSync(b.wrapper));
+    // Ours is not the one on PATH: say so.
+    assert.match(broken.stderr, /another agent-browser comes first on PATH/);
+  },
+);
+
+test(
+  "install-browser.sh: never prints the proxy, even when a download fails through it",
+  { skip: SKIP },
+  async () => {
+    const art = fakeArtifacts();
+    const b = box();
+    const pin = fakePin(art);
+    serve(art, pin);
+    const proxy = "http://user:proxySecret123@127.0.0.1:9";
+    const env = {
+      ...b.env,
+      http_proxy: proxy,
+      HTTPS_PROXY: proxy,
+      HTTP_PROXY: proxy,
+      https_proxy: proxy,
+      NO_PROXY: "",
+      no_proxy: "",
+    };
+    const r = await install(b, ["--pin", pin], env);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /^polvo: could not download /m);
+    assert.ok(!`${r.stdout}${r.stderr}`.includes("proxySecret123"));
+    assert.ok(!`${r.stdout}${r.stderr}`.includes("@127.0.0.1"));
+    assert.ok(!existsSync(b.wrapper));
+    served = {};
+    const missing = await install(b, ["--pin", pin]);
+    assert.equal(missing.code, 1);
+    assert.match(missing.stderr, /^polvo: could not download /m);
+  },
+);
+
+test("install-browser.sh: --help, and an unknown flag is refused", { skip: SKIP }, async () => {
+  const b = box();
+  const h = await install(b, ["--help"]);
+  assert.equal(h.code, 0);
+  assert.match(h.stdout, /--pin/);
+  assert.match(h.stdout, /--force/);
+  const u = await install(b, ["--nope"]);
+  assert.equal(u.code, 2);
+  assert.match(u.stderr, /^polvo: unknown option --nope/m);
 });
