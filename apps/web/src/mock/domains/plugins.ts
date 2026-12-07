@@ -387,7 +387,6 @@ function programHealth(
   };
 }
 
-
 /** crabagent's own default base URL of each provider polvo's model proxy routes (profile.ts `CRABAGENT_UPSTREAMS`). */
 const CRABAGENT_ROUTED_BASE_URLS: Record<string, string> = {
   anthropic: "https://api.anthropic.com",

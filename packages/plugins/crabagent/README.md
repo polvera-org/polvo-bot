@@ -141,7 +141,7 @@ The template (`template`, default `ts-dev`; `libkrun` and `docker` only) needs t
 | `sandcrabHome` | `SANDCRAB_HOME`, absolute (`libkrun`, `docker`) |
 | `crabdPath` | `SANDCRAB_CRABD`, absolute (`libkrun`, `docker`) |
 | `contextWindow` | `CRABAGENT_CONTEXT_WINDOW`, tokens. Empty: crabagent's own figure (per model family, else 128000) |
-| `binaryPath` | the binary, absolute. Empty: `POLVO_CRABAGENT_BIN` |
+| `binaryPath` | the binary, absolute. Empty: `POLVO_CRABAGENT_BIN`, else the installed one |
 | `approvals`, `billing` | as every ACP harness |
 
 crabagent's other limits (`CRABAGENT_MAX_TURNS`, retries, wall time, tokens and cost per turn, the

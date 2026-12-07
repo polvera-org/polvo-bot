@@ -569,10 +569,11 @@ To go back, restore the two lines from step 2 and `docker compose up -d --wait`.
 
 ### Harness CLIs: install, then sign in
 
-The image has no harness CLI (Claude Code, Cursor, Codex, Antigravity, pi). Each is installed into
-the `harness` volume (`/opt/polvo-harness`) from its plugin's page (`/plugins/claude`,
-`/plugins/cursor`, `/plugins/codex`, `/plugins/antigravity`, `/plugins/pi`): **Install Claude
-Code** under "Is it working?". Codex, Antigravity and pi are off until you switch them on under
+The image has no harness CLI (Claude Code, Cursor, Codex, Antigravity, crabagent, pi). Each is
+installed into the `harness` volume (`/opt/polvo-harness`) from its plugin's page
+(`/plugins/claude`, `/plugins/cursor`, `/plugins/codex`, `/plugins/antigravity`,
+`/plugins/crabagent`, `/plugins/pi`): **Install Claude Code** under "Is it working?". Codex,
+Antigravity, crabagent and pi are off until you switch them on under
 Settings › Plugins. Only the space's owner can press it. The page shows the download as it
 runs and says what went wrong if it fails.
 
@@ -602,10 +603,13 @@ runs and says what went wrong if it fails.
   and lockfile pinned in the plugin, from `registry.npmjs.org`; npm checks every tarball against
   the lockfile. Antigravity (`agy`, recipe `antigravity`) is a tarball from
   `storage.googleapis.com` whose SHA-256, and that of the binary inside, must equal the pin.
+  crabagent (recipe `crabagent`) is Sandcrab's static musl build, a release tarball from
+  `github.com` whose SHA-256, and that of the binary inside, must equal the pin, the same way.
   pi is the pi coding agent (`@earendil-works/pi-coding-agent`, recipe `pi`, about 175 MB), an
   npm package installed the same way as the Codex adapter.
   Details: [the Codex README](../../packages/plugins/codex/README.md),
   [the Antigravity README](../../packages/plugins/antigravity/README.md),
+  [the crabagent README](../../packages/plugins/crabagent/README.md),
   [the pi README](../../packages/plugins/pi/README.md).
 - **At first start**, optionally: `POLVO_HARNESS_AUTO_INSTALL=claude` (or `claude,cursor`) in
   `polvo.env` installs those CLIs in the background after the API starts, when none is installed
