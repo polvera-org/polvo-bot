@@ -400,7 +400,7 @@
   "consent": {
     "newsletterField": "newsletter",
     "termsField": "terms",
-    "termsVersion": "2026-12-06"
+    "termsVersion": "2026-12-07"
   },
   "honeypot": "_gotcha",
   "successMessage": "You're on the list. We'll be in touch.",
