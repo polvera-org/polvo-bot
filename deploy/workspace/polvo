@@ -1088,7 +1088,8 @@ sb_size_runs() {
   mem=${mem%g}
   case $kb:$mem in *[!0-9:]* | :* | *:) return 0 ;; esac
   if [ "$1" = sandcrab ]; then
-    sbmb=$(sb_memory_mb) || return 0
+    sb_memory_mb || return 0
+    sbmb=$SB_MEMORY_MB
     want=$(((kb / 1048576 - mem) * 1024 / sbmb))
     [ "$want" -ge 1 ] || want=1
     [ "$want" -le 2 ] || want=2
@@ -1311,8 +1312,11 @@ sb_config() {
   chmod 0700 "$SC_HOME"
 }
 
-# sb_memory_mb: the memory of each sandbox in MB, POLVO_SANDBOX_MEMORY_MB in .env (default 2048,
-# the template's own); fails, saying why in SB_WHY, on a value that is not a whole number from 512.
+# sb_memory_mb: SB_MEMORY_MB, the memory of each sandbox in MB, POLVO_SANDBOX_MEMORY_MB in .env
+# (default 2048, the template's own); fails, saying why in SB_WHY, on a value that is not a whole
+# number from 512. Sets globals rather than printing, so it is never called in a subshell that
+# would drop SB_WHY.
+SB_MEMORY_MB=""
 sb_memory_mb() {
   local mb
   mb=$(kv_get "$ENV_FILE" POLVO_SANDBOX_MEMORY_MB)
@@ -1321,7 +1325,7 @@ sb_memory_mb() {
     SB_WHY="POLVO_SANDBOX_MEMORY_MB=$mb in $ENV_FILE is not a whole number of MB from 512"
     return 1
   fi
-  printf '%s' "$mb"
+  SB_MEMORY_MB=$mb
 }
 
 # bump <x.y.z>: x.y.(z+1).
@@ -1340,7 +1344,8 @@ bump() {
 # its pin), then pinned. The digest in use goes into .env.
 sb_template() {
   local ref=$SB_IMAGE@$SB_DIGEST src=$DIR/sandcrab/sandcrab-template.toml cur_v ship_v v out tmp old mb
-  mb=$(sb_memory_mb) || { sb_fail "$SB_WHY"; return 1; }
+  sb_memory_mb || { sb_fail "$SB_WHY"; return 1; }
+  mb=$SB_MEMORY_MB
   if ! rt image inspect "$ref" >/dev/null 2>&1; then
     say "pulling the sandbox template image $ref"
     out=$(rt pull "$ref" 2>&1) || sb_fail "the template image $ref could not be pulled: $(first_line "$out")" || return 1
