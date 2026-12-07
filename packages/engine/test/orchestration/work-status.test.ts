@@ -12,12 +12,16 @@ import type { Origin } from "@polvo/kernel";
 import { MAIN_AGENT_REF } from "@polvo/base";
 import {
   createAutomation,
+  createProposal,
   fireAutomation,
   getMainAgent,
   listAgents,
+  setChildState,
+  setProposalState,
   updateAgent,
   updateSpaceSettings,
 } from "@polvo/db";
+import { closeGhPrsExcept, saveGhIdentity, seeGhPr } from "@polvo/db/github";
 import type { WorkCounts } from "@polvo/db";
 
 import {
@@ -40,7 +44,7 @@ import type {
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { until } from "../support/engine.js";
-import { outputOf, reply, startCrew, toolStep } from "./support.js";
+import { family, outputOf, reply, startCrew, toolStep } from "./support.js";
 import type { Crew } from "./support.js";
 
 const IDLE: WorkCounts = {
@@ -537,5 +541,72 @@ describe.skipIf(!reachable)("work_status: in a space", () => {
     await t.done(sent.runId);
     const r = t.results(WORK_STATUS_TOOL)[before];
     expect(r?.ok).toBe(false);
+  });
+
+  it("counts a child's pull request proposal waiting on the owner, then its pull request until GitHub closes it, once (#221)", async () => {
+    await saveGhIdentity(t.space, { userId: 7, login: "polvo-bot" });
+    const f = await family(t, { title: "pr waits" });
+    const open = { fromHour: 0, toHour: 24, awaitingOwnerCap: 1 };
+    const before = (await statusOf(open)).awaitingOwner;
+    const p = await createProposal(t.space, {
+      leadThreadId: f.leadThreadId,
+      sourceThreadId: f.child.childThreadId,
+      sessionId: null,
+      workspaceId: t.ws.id,
+      childId: f.child.id,
+      parentId: null,
+      branch: f.childBranch,
+      remoteBranch: null,
+      baseKind: "folder",
+      baseBranch: "dev",
+      tipSha: "b".repeat(40),
+      baseSha: "c".repeat(40),
+      title: "pr waits",
+      body: "",
+      files: 1,
+      lines: 1,
+      reasons: [],
+      proposedBy: "agent",
+      runId: null,
+    });
+    expect(await statusOf(open)).toMatchObject({
+      awaitingOwner: before + 1,
+      go: false,
+      why: `${before + 1} ${before === 0 ? "thing waits" : "things wait"} on the owner (cap 1).`,
+    });
+    // Approved and published: its pull request waits on the owner's merge, still one thing.
+    const url = "https://github.com/acme/app/pull/21";
+    await setProposalState(t.space, p.id, "open", { from: ["proposed"], patch: { prUrl: url, prNumber: 21 } });
+    await setChildState(t.space, f.child.id, "pr_open", { patch: { prUrl: url } });
+    const seen = (number: number, author = "polvo-bot") =>
+      seeGhPr(
+        t.space,
+        {
+          fullName: "acme/app",
+          number,
+          headSha: "a".repeat(40),
+          headRef: `polvo/pr-${number}`,
+          baseRef: "dev",
+          fromFork: false,
+          draft: false,
+          title: `PR ${number}`,
+          url: `https://github.com/acme/app/pull/${number}`,
+          authorLogin: author,
+          labels: [],
+        },
+        new Date(Date.now() - 60_000),
+      );
+    await seen(21);
+    expect((await statusOf(open)).awaitingOwner).toBe(before + 1);
+    // A pull request an agent opened with gh pr create, its child already closed: GitHub's list
+    // (the GitHub plugin's poll) is what still knows it. Someone else's does not count.
+    await seen(22);
+    await seen(23, "someone");
+    expect((await statusOf(open)).awaitingOwner).toBe(before + 2);
+    // Merged: the poll closes both, the proposal and the child follow, and nothing waits.
+    await closeGhPrsExcept(t.space, "acme/app", [23], new Date());
+    await setProposalState(t.space, p.id, "merged", { from: ["open"] });
+    await setChildState(t.space, f.child.id, "pr_open", { patch: { closedAt: new Date() } });
+    expect((await statusOf(open)).awaitingOwner).toBe(before);
   });
 });
