@@ -2,15 +2,39 @@
 
 ## Unreleased
 
+### Server install
+
+- **The memory of each Sandcrab sandbox is a setting.** `POLVO_SANDBOX_MEMORY_MB` in the install
+  folder's `.env` (default 2048) is written into the installed `polvo` template by
+  `polvo sandbox on`, `polvo sandbox repin` and `polvo upgrade`, so an upgrade keeps it; the
+  template's `version` is raised once when the value changes, never on a rerun. The installer's
+  low-memory line and the run limit use the same value.
+- **At most 2 agent runs at once under the sandbox.** The installer and polvo size `POLVO_MAX_RUNS`
+  as the server's memory less Polvo's own limit, divided by the sandbox memory, from 1 to 2 (was
+  up to 4). `polvo upgrade` and `polvo sandbox repin` size again a run limit polvo set; one set by
+  hand in `polvo.env` is kept.
+
 ### Agents
 
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
 - crabagent's billing help now says what is true: an API key is always pay per use, so
   Subscription changes nothing, and the cost is exact only with Anthropic (polvo estimates it for
   OpenRouter, OpenAI and the others).
+- **A headless browser is in the image.** `agent-browser` and its engine, Chrome for Testing's
+  `chrome-headless-shell`, with their libraries and fonts, come with the image (about 335 MB more
+  on disk), so agents need no download to open a page in a browser. The screenshot step agents
+  use to check their own web work comes in a later change.
 
 ### Review loop
 
+- **Review and fix comments are easier to read.** Each finding is its own block: a heading with
+  its severity, a line with its category and `file:line`, the explanation, then the suggested fix,
+  with a rule between findings and the counts under the summary. Reviewers now write markdown for
+  a reader who is not always an engineer: the impact first, code and paths in `backticks`,
+  snippets in code blocks, and a `mermaid` diagram where a flow is easier seen than read. A fix
+  comment opens with what was added where, then a table of the findings it fixed, their detail
+  folded away when there are several. What could ping someone, link an issue, carry HTML or a
+  "suggestion" block is still turned into plain text.
 - **Reviews and fixes read only the pull request's own change.** When a pull request's branch has
   another branch merged in that its base does not have (a branch into `main` with `dev` merged
   in), that branch's work is no longer in the diff the reviewer and the fixer read, so it gets no

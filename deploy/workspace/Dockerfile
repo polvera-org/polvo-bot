@@ -126,10 +126,21 @@ FROM ${DEBIAN_IMAGE} AS base
 #   build-essential  agents build native packages (design 4.1; first to go if size matters, 4.3)
 #   xz-utils unzip zip  archives agents and package managers unpack
 #   less procps file    everyday shell tools agents expect (ps, file, a pager for git)
+#   libglib2.0-0 libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0
+#   libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0
+#   libgbm1 libdrm2 libexpat1 libudev1 libasound2
+#                    what chrome-headless-shell (the agents' browser engine, below) links: native
+#                    amd64 and arm64, ~30 MB with their dependencies, found by the system ld.so
+#                    without LD_LIBRARY_PATH; the ldd check below fails the build if one is missing
+#   fontconfig fonts-dejavu-core  fonts for its screenshots (without a font no text is drawn);
+#                    /etc/fonts/fonts.conf finds them without FONTCONFIG_FILE
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl jq gpgv util-linux nftables iproute2 git openssh-client ripgrep \
       python3 build-essential xz-utils unzip zip less procps file \
+      libglib2.0-0 libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 \
+      libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 \
+      libgbm1 libdrm2 libexpat1 libudev1 libasound2 fontconfig fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 
 # Node from the official image of the same Debian release (glibc matches): the binary, npm and
@@ -225,6 +236,62 @@ COPY --chmod=0755 deploy/agent/bin/gh /opt/polvo/agent/bin/gh
 COPY --chmod=0755 deploy/agent/libexec/git-credential-polvo /opt/polvo/agent/libexec/git-credential-polvo
 COPY --chmod=0755 deploy/agent/hooks/pre-push /opt/polvo/agent/hooks/pre-push
 COPY --chmod=0644 deploy/agent/README.md /opt/polvo/agent/README.md
+
+# The browser agents take screenshots with (issue #219), root-owned like gh: the agent-browser CLI
+# at libexec/agent-browser and Chrome for Testing's chrome-headless-shell, its engine, in
+# libexec/chrome-headless-shell/. Versions and the sha256 of each architecture's download come
+# from deploy/agent/browser.pin, which deploy/agent/install-browser.sh reads too; bind-mounted, not
+# copied, as the image does not need it. A new version without new sums fails the build, on purpose.
+# No AGENT_BROWSER_* in ENV: a harness child's env is built from scratch, and the shim below
+# (bin/agent-browser) sets the defaults itself.
+RUN --mount=type=bind,source=deploy/agent/browser.pin,target=/tmp/browser.pin \
+    set -eu; \
+    pin() { v=$(sed -n "s/^$1=//p" /tmp/browser.pin); [ -n "$v" ] || { echo "browser.pin has no $1" >&2; exit 1; }; echo "$v"; }; \
+    arch=$(dpkg --print-architecture); \
+    case "$arch" in \
+      amd64) npm_arch=x64; cft=linux64; sum_of=AMD64 ;; \
+      arm64) npm_arch=arm64; cft=linux-arm64; sum_of=ARM64 ;; \
+      *) echo "no agent-browser pin for $arch" >&2; exit 1 ;; \
+    esac; \
+    ab_version=$(pin AGENT_BROWSER_VERSION); ab_sum=$(pin "AGENT_BROWSER_SHA256_$sum_of"); \
+    chs_version=$(pin CHROME_HEADLESS_SHELL_VERSION); chs_sum=$(pin "CHROME_HEADLESS_SHELL_SHA256_$sum_of"); \
+    tmp=$(mktemp -d); \
+    curl -fsSL --proto '=https' -o "$tmp/agent-browser.tgz" \
+      "https://registry.npmjs.org/@agent-browser/cli-linux-${npm_arch}-gnu/-/cli-linux-${npm_arch}-gnu-${ab_version}.tgz"; \
+    echo "$ab_sum  $tmp/agent-browser.tgz" | sha256sum -c -; \
+    curl -fsSL --proto '=https' -o "$tmp/chrome-headless-shell.zip" \
+      "https://storage.googleapis.com/chrome-for-testing-public/${chs_version}/${cft}/chrome-headless-shell-${cft}.zip"; \
+    echo "$chs_sum  $tmp/chrome-headless-shell.zip" | sha256sum -c -; \
+    tar -xzf "$tmp/agent-browser.tgz" -C "$tmp" package/bin/agent-browser; \
+    install -o root -g root -m 0755 "$tmp/package/bin/agent-browser" /opt/polvo/agent/libexec/agent-browser; \
+    unzip -q "$tmp/chrome-headless-shell.zip" -d "$tmp"; \
+    mv "$tmp/chrome-headless-shell-$cft" /opt/polvo/agent/libexec/chrome-headless-shell; \
+    chown -R root:root /opt/polvo/agent/libexec/chrome-headless-shell; \
+    chmod -R a+rX,go-w /opt/polvo/agent/libexec/chrome-headless-shell; \
+    test -x /opt/polvo/agent/libexec/chrome-headless-shell/chrome-headless-shell; \
+    rm -rf "$tmp"
+COPY --chmod=0755 deploy/agent/bin/agent-browser /opt/polvo/agent/bin/agent-browser
+# Standard and QA runs have /usr/local/bin on PATH, computer runs /opt/polvo/agent/bin first: one
+# link, one home. Then the smoke check, as the page kit's in `prod`: no library of the engine
+# missing, at least one font, and agent-browser, as the first pool user, screenshots a page to a
+# PNG under the build's own seccomp profile (Docker's default, which refuses Chromium's sandbox as
+# deploy/workspace/seccomp.json does: the shim's --no-sandbox is what lets it start).
+RUN set -eu; \
+    ln -s /opt/polvo/agent/bin/agent-browser /usr/local/bin/agent-browser; \
+    libs=$(ldd /opt/polvo/agent/libexec/chrome-headless-shell/chrome-headless-shell); \
+    missing=$(echo "$libs" | grep 'not found' || true); \
+    if [ -n "$missing" ]; then echo "chrome-headless-shell needs what the image lacks:" >&2; echo "$missing" >&2; exit 1; fi; \
+    [ "$(fc-list | wc -l)" -gt 0 ] || { echo "no font: fc-list lists none" >&2; exit 1; }; \
+    /opt/polvo/agent/bin/agent-browser --version; \
+    u=${AGENT_UIDS%-*}; smoke=$(mktemp -d); chown "$u:$u" "$smoke"; \
+    ab() { setpriv --reuid="$u" --regid="$u" --clear-groups -- \
+      env -i HOME="$smoke" TMPDIR="$smoke" PATH=/usr/local/bin:/usr/bin:/bin agent-browser "$@"; }; \
+    ab open 'data:text/html,<h1>ok</h1>'; \
+    ab screenshot "$smoke/ok.png"; \
+    ab close; \
+    [ "$(head -c 8 "$smoke/ok.png" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] \
+      || { echo "agent-browser wrote no PNG" >&2; exit 1; }; \
+    rm -rf "$smoke" "/tmp/ab-$u-"* /tmp/ab-0-0
 
 # The firewall template; the entrypoint renders it.
 COPY --chmod=0644 deploy/workspace/polvo.nft /opt/polvo/workspace/polvo.nft
