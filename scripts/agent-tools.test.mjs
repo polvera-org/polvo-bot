@@ -631,14 +631,17 @@ function fakeArtifacts() {
   const zip = path.join(work, "chs.zip");
   const z = spawnSync("zip", ["-qr", zip, dir], { cwd: path.join(work, "cft") });
   assert.equal(z.status, 0, String(z.stderr));
-  // The fake micromamba records its args, then lays out a sysroot like conda-forge's.
+  // The fake micromamba records its args, then lays out a sysroot like conda-forge's: with
+  // FAKE_MM_FAIL=1 it fails half way, and FAKE_MM_LIB names one more library it brings.
   const mm = `#!/bin/bash
 printf '%s\\n' "$*" >> "$FAKE_MM_LOG"
 [[ \${1:-} == create ]] || exit 0
 p=""
 while (($#)); do [[ $1 == -p || $1 == --prefix ]] && p=$2; shift; done
 mkdir -p "$p/lib" "$p/etc/fonts" "$p/bin"
+[[ \${FAKE_MM_FAIL:-} == 1 ]] && { echo "solver failed"; exit 1; }
 echo lib > "$p/lib/libglib-2.0.so.0"
+[[ -n \${FAKE_MM_LIB:-} ]] && echo lib > "$p/lib/$FAKE_MM_LIB"
 echo '<fontconfig/>' > "$p/etc/fonts/fonts.conf"
 printf '#!/bin/bash\\n[[ -n \${FONTCONFIG_FILE:-} ]] && echo "/f/DejaVuSansMono.ttf: DejaVu Sans Mono"\\n' > "$p/bin/fc-list"
 chmod 0755 "$p/bin/fc-list"
@@ -673,13 +676,22 @@ function fakePin(art, override = {}) {
   return file;
 }
 
-// The stub mirror: serves whatever `served` holds, by path, and records every request.
+// The stub mirror: serves whatever `served` holds, by path, and records every request. STALL: the
+// headers and one byte of a large body, then nothing, never ending.
+const STALL = Symbol("stall");
 let served = {};
 let mirrorHits = [];
 let mirror = "";
+const stalled = [];
 const mirrorServer = createServer((req, res) => {
   mirrorHits.push(req.url);
   const body = served[req.url];
+  if (body === STALL) {
+    res.writeHead(200, { "content-length": String(1 << 20) });
+    res.write("x");
+    stalled.push(res);
+    return;
+  }
   res.writeHead(body ? 200 : 404);
   res.end(body ?? "");
 });
@@ -687,7 +699,10 @@ before(async () => {
   await new Promise((r) => mirrorServer.listen(0, "127.0.0.1", r));
   mirror = `http://127.0.0.1:${mirrorServer.address().port}`;
 });
-after(() => mirrorServer.close());
+after(() => {
+  for (const res of stalled) res.destroy();
+  mirrorServer.close();
+});
 
 function serve(art, pin) {
   const p = readPin(pin);
@@ -705,13 +720,19 @@ function serve(art, pin) {
 function box({ missingLibs = false, fonts = true } = {}) {
   const home = mkdtempSync(path.join(TMP, "box-"));
   const stubs = path.join(home, "stubs");
-  // ldd: a missing lib unless the sysroot's lib dir is on LD_LIBRARY_PATH.
+  // ldd: a missing lib unless the sysroot's lib dir is on LD_LIBRARY_PATH; FAKE_NEW_LIB, a lib a
+  // newer engine needs, unless a dir on LD_LIBRARY_PATH holds it.
   writeExe(
     path.join(stubs, "ldd"),
     `#!/bin/bash
 echo "	linux-vdso.so.1 (0x0)"
 if [[ $FAKE_MISSING == 1 && \${LD_LIBRARY_PATH:-} != *sysroot/lib* ]]; then
   echo "	libglib-2.0.so.0 => not found"
+fi
+if [[ -n \${FAKE_NEW_LIB:-} ]]; then
+  IFS=: read -ra dirs <<< "\${LD_LIBRARY_PATH:-}"
+  for d in "\${dirs[@]}"; do [[ -e $d/$FAKE_NEW_LIB ]] && exit 0; done
+  echo "	$FAKE_NEW_LIB => not found"
 fi
 `,
   );
@@ -962,6 +983,109 @@ test(
     assert.ok(existsSync(b.wrapper));
     // Ours is not the one on PATH: say so.
     assert.match(broken.stderr, /another agent-browser comes first on PATH/);
+    // Again: ours is installed and works, the broken one first on PATH does not matter.
+    mirrorHits = [];
+    const again = await install(b, ["--pin", pin], { ...env, FAKE_MISSING: "1" });
+    assert.equal(again.code, 0, again.stderr);
+    assert.match(again.stdout, /already installed/);
+    assert.ok(again.stdout.includes(b.wrapper), again.stdout);
+    assert.deepEqual(mirrorHits, []);
+    assert.match(again.stderr, /another agent-browser comes first on PATH/);
+  },
+);
+
+test(
+  "install-browser.sh: its own install counts when its bin dir is not on PATH",
+  { skip: SKIP },
+  async () => {
+    const art = fakeArtifacts();
+    const b = box();
+    const pin = fakePin(art);
+    serve(art, pin);
+    const env = { ...b.env, PATH: b.env.PATH.replace(`${b.bin}:`, "") };
+    assert.ok(!env.PATH.split(":").includes(b.bin));
+    const r = await install(b, ["--pin", pin], env);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(mirrorHits.length, 2, mirrorHits.join(" "));
+    assert.match(r.stderr, /is not on PATH/);
+    mirrorHits = [];
+    const again = await install(b, ["--pin", pin], env);
+    assert.equal(again.code, 0, again.stderr);
+    assert.match(again.stdout, /already installed/);
+    assert.ok(again.stdout.includes(b.wrapper), again.stdout);
+    assert.deepEqual(mirrorHits, []);
+    assert.match(again.stderr, /is not on PATH/);
+  },
+);
+
+test(
+  "install-browser.sh: a failed sysroot rebuild puts the previous one back",
+  { skip: SKIP },
+  async () => {
+    const art = fakeArtifacts();
+    const b = box({ missingLibs: true });
+    const pin = fakePin(art);
+    serve(art, pin);
+    const first = await install(b, ["--pin", pin]);
+    assert.equal(first.code, 0, first.stderr);
+    const sysroot = path.join(b.prefix, "sysroot");
+    const marker = path.join(sysroot, "lib/marker");
+    writeFileSync(marker, "the previous sysroot\n");
+    const engine = path.join(b.prefix, "chrome-headless-shell/chrome-headless-shell");
+    const stillWorks = async (what) => {
+      assert.ok(existsSync(marker), what);
+      assert.ok(!existsSync(`${sysroot}.old`), what);
+      const w = await run(b.wrapper, ["open", "https://example.com"], { env: b.env });
+      const s = assertDefaults(w, engine);
+      assert.equal(s.ld, `${sysroot}/lib`, what);
+    };
+    // A newer engine needs one more library: the sysroot is rebuilt, and micromamba fails.
+    const newer = { ...b.env, FAKE_NEW_LIB: "libnew.so.1" };
+    const failed = await install(b, ["--pin", pin, "--force"], { ...newer, FAKE_MM_FAIL: "1" });
+    assert.equal(failed.code, 1, failed.stdout);
+    assert.match(failed.stderr, /^polvo: micromamba could not install/m);
+    assert.ok(existsSync(path.join(b.prefix, "micromamba.log")));
+    await stillWorks("micromamba failed");
+    // micromamba runs, and the library is still missing.
+    const short = await install(b, ["--pin", pin, "--force"], newer);
+    assert.equal(short.code, 1, short.stdout);
+    assert.match(short.stderr, /^polvo: chrome-headless-shell still misses: libnew\.so\.1/m);
+    await stillWorks("still misses");
+    // It brings the library: the new sysroot replaces the previous one.
+    const ok = await install(b, ["--pin", pin, "--force"], { ...newer, FAKE_MM_LIB: "libnew.so.1" });
+    assert.equal(ok.code, 0, ok.stderr);
+    assert.ok(existsSync(path.join(sysroot, "lib/libnew.so.1")));
+    assert.ok(!existsSync(marker));
+    assert.ok(!existsSync(`${sysroot}.old`));
+
+    // A first install whose sysroot falls short leaves no sysroot behind.
+    const fresh = box({ missingLibs: true });
+    const r = await install(fresh, ["--pin", pin], { ...fresh.env, FAKE_NEW_LIB: "libnew.so.1" });
+    assert.equal(r.code, 1, r.stdout);
+    assert.match(r.stderr, /still misses: libnew\.so\.1/);
+    assert.ok(!existsSync(path.join(fresh.prefix, "sysroot")));
+    assert.ok(!existsSync(fresh.wrapper));
+  },
+);
+
+test(
+  "install-browser.sh: a stalled download gives up instead of hanging",
+  { skip: SKIP },
+  async () => {
+    const art = fakeArtifacts();
+    const b = box();
+    const pin = fakePin(art);
+    serve(art, pin);
+    const v = readPin(pin).AGENT_BROWSER_VERSION;
+    served[`/npm/@agent-browser/cli-linux-${NPM_ARCH}-gnu/-/cli-linux-${NPM_ARCH}-gnu-${v}.tgz`] =
+      STALL;
+    const r = await install(b, ["--pin", pin], { ...b.env, POLVO_BROWSER_STALL_SECONDS: "1" });
+    assert.equal(r.code, 1, r.stdout);
+    assert.match(r.stderr, /^polvo: could not download agent-browser .*\(curl exit 28\)/m);
+    assert.ok(!existsSync(b.wrapper));
+    const bad = await install(b, ["--pin", pin], { ...b.env, POLVO_BROWSER_STALL_SECONDS: "0" });
+    assert.equal(bad.code, 1);
+    assert.match(bad.stderr, /^polvo: POLVO_BROWSER_STALL_SECONDS/m);
   },
 );
 

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Installs agent-browser and its engine for one user, without root or apt (issue #219): the
-# fallback for a box whose image does not bake them in. Idempotent: when an agent-browser on PATH
-# already runs with its engine's shared libraries and a font, it downloads nothing.
+# fallback for a box whose image does not bake them in. Idempotent: when its own install of this
+# pin (on PATH or not), or else the agent-browser on PATH, already runs with its engine's shared
+# libraries and a font, it downloads nothing.
 #
 # Otherwise, into ${POLVO_BROWSER_HOME:-$HOME/.local/share/polvo-browser}:
 #   bin/agent-browser          the CLI, unpacked from its pinned npm tarball (never `npm install`ed)
@@ -21,7 +22,8 @@ usage() {
 Usage: install-browser.sh [--pin <path>] [--force]
 
 Installs agent-browser and chrome-headless-shell for this user (no root), pinned by
-deploy/agent/browser.pin. Does nothing when a working agent-browser is already on PATH.
+deploy/agent/browser.pin. Does nothing when its own install of this pin, or the
+agent-browser on PATH, already works.
 
   --pin <path>  the pin file (default: browser.pin next to this script)
   --force       install even when agent-browser already works
@@ -147,33 +149,78 @@ has_fonts() {
   return 1
 }
 
-# working: an agent-browser on PATH that runs, whose engine finds its libraries and a font. Ours
-# also has to match this pin.
+# engine_ok <engine> [sysroot]: the engine is there, finds its libraries and sees a font.
+engine_ok() {
+  [[ -x $1 ]] || return 1
+  [[ -z $(missing_libs "$1" "${2:-}") ]] || return 1
+  has_fonts "${2:-}"
+}
+
+# ours_working: our own install, stamped with this pin, runs with its engine. Wherever PATH points.
+ours_working() {
+  local sys=""
+  [[ -x $wrapper ]] || return 1
+  cmp -s "$pin" "$prefix/browser.pin" || return 1
+  "$wrapper" --version >/dev/null 2>&1 || return 1
+  [[ -d $prefix/sysroot ]] && sys=$prefix/sysroot
+  engine_ok "${AGENT_BROWSER_EXECUTABLE_PATH:-$prefix/chrome-headless-shell/chrome-headless-shell}" "$sys"
+}
+
+# working: ours (above), or another agent-browser on PATH (the image's) that runs with its engine.
+# Sets working_bin to the one that works.
+working_bin=""
 working() {
-  local found engine sys=""
-  found=$(command -v agent-browser) || return 1
-  "$found" --version >/dev/null 2>&1 || return 1
-  if [[ $found -ef $wrapper ]]; then
-    cmp -s "$pin" "$prefix/browser.pin" || return 1
-    engine=${AGENT_BROWSER_EXECUTABLE_PATH:-$prefix/chrome-headless-shell/chrome-headless-shell}
-    [[ -d $prefix/sysroot ]] && sys=$prefix/sysroot
-  else
-    engine=${AGENT_BROWSER_EXECUTABLE_PATH:-$baked_engine}
+  local found
+  if ours_working; then
+    working_bin=$wrapper
+    return 0
   fi
-  [[ -x $engine ]] || return 1
-  [[ -z $(missing_libs "$engine" "$sys") ]] || return 1
-  has_fonts "$sys"
+  found=$(command -v agent-browser) || return 1
+  # Ours, and not working: checked above.
+  [[ ! $found -ef $wrapper ]] || return 1
+  "$found" --version >/dev/null 2>&1 || return 1
+  engine_ok "${AGENT_BROWSER_EXECUTABLE_PATH:-$baked_engine}" || return 1
+  working_bin=$found
+}
+
+# path_note: when ours is not the agent-browser PATH finds, say how to run it.
+path_note() {
+  local found
+  found=$(command -v agent-browser || true)
+  if [[ -z $found ]]; then
+    printf 'polvo: %s is not on PATH: add it, or run %s by its path.\n' "$bin_dir" "$wrapper" >&2
+  elif [[ ! $found -ef $wrapper ]]; then
+    printf 'polvo: another agent-browser comes first on PATH (%s): run %s by its path.\n' "$found" "$wrapper" >&2
+  fi
 }
 
 if [[ $force == 0 ]] && working; then
-  printf 'agent-browser is already installed and working (%s). Nothing to do; --force reinstalls.\n' "$(command -v agent-browser)"
+  printf 'agent-browser is already installed and working (%s). Nothing to do; --force reinstalls.\n' "$working_bin"
+  [[ $working_bin != "$wrapper" ]] || path_note
   exit 0
 fi
 
 # ── Downloads ────────────────────────────────────────────────────────────────────────────────
+# A download slower than 1 KB/s for this many seconds is a stall: curl gives up (and retries).
+stall_seconds=${POLVO_BROWSER_STALL_SECONDS:-60}
+[[ $stall_seconds =~ ^[1-9][0-9]*$ ]] || die "POLVO_BROWSER_STALL_SECONDS must be a whole number of seconds"
+
+sysroot=$prefix/sysroot
+# 1 while a new sysroot is not yet confirmed: a failure before the end removes it, and puts back
+# the previous one when sysroot_aside is 1 (it waits in $sysroot.old).
+sysroot_pending=0
+sysroot_aside=0
+cleanup() {
+  if [[ $sysroot_pending == 1 ]]; then
+    rm -rf "$sysroot"
+    [[ $sysroot_aside == 0 ]] || mv "$sysroot.old" "$sysroot"
+  fi
+  rm -rf "$tmp"
+}
+
 mkdir -p "$prefix"
 tmp=$(mktemp -d "$prefix/.install.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+trap cleanup EXIT
 
 sha256_of() {
   if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -182,7 +229,8 @@ sha256_of() {
 fetch() {
   local rc=0 got
   printf 'Downloading %s\n' "$1"
-  curl -fsL --connect-timeout 30 --retry 2 -o "$4" "$2" 2>/dev/null || rc=$?
+  curl -fsL --connect-timeout 30 --speed-limit 1024 --speed-time "$stall_seconds" --retry 2 \
+    -o "$4" "$2" 2>/dev/null || rc=$?
   [[ $rc == 0 ]] || die "could not download $1 from $2 (curl exit $rc). Nothing was installed."
   got=$(sha256_of "$4")
   [[ $got == "$3" ]] || die "sha256 mismatch for $1 from $2: expected $3 (browser.pin), got $got. Nothing was installed."
@@ -213,7 +261,6 @@ new_engine_dir=$tmp/cft/chrome-headless-shell-$cft_plat
 chmod 0755 "$new_engine_dir/chrome-headless-shell"
 
 # ── Libraries and fonts ──────────────────────────────────────────────────────────────────────
-sysroot=$prefix/sysroot
 missing=$(missing_libs "$new_engine_dir/chrome-headless-shell")
 if [[ -n $missing ]] || ! has_fonts; then
   if [[ -d $sysroot ]] && [[ -z $(missing_libs "$new_engine_dir/chrome-headless-shell" "$sysroot") ]] && has_fonts "$sysroot"; then
@@ -224,19 +271,26 @@ if [[ -n $missing ]] || ! has_fonts; then
     fetch "micromamba $mm_version" "$mm_url" "$mm_sha" "$tmp/micromamba"
     chmod 0755 "$tmp/micromamba"
     printf 'Installing libraries and fonts from conda-forge into %s\n' "$sysroot"
-    rm -rf "$sysroot"
+    # The installed wrapper still uses the previous sysroot: set it aside, back on any failure
+    # (cleanup). Built in place, not renamed later: a conda prefix names its own path.
+    rm -rf "$sysroot.old"
+    if [[ -e $sysroot ]]; then
+      mv "$sysroot" "$sysroot.old"
+      sysroot_aside=1
+    fi
+    sysroot_pending=1
     # Its log stays out of the output (it can name the proxy); kept, 0600, when it fails.
     # shellcheck disable=SC2086 # LIBS and FONTS are word lists.
     if ! MAMBA_ROOT_PREFIX=$tmp/mamba "$tmp/micromamba" create --yes --quiet --no-rc \
       -p "$sysroot" -c conda-forge --override-channels $LIBS $FONTS >"$tmp/micromamba.log" 2>&1; then
-      rm -rf "$sysroot"
       install -m 0600 "$tmp/micromamba.log" "$prefix/micromamba.log"
       die "micromamba could not install the libraries and fonts (its log: $prefix/micromamba.log). Nothing was installed."
     fi
   fi
   still=$(missing_libs "$new_engine_dir/chrome-headless-shell" "$sysroot")
-  [[ -z $still ]] || die "chrome-headless-shell still misses: $(printf '%s' "$still" | tr '\n' ' ')"
-  has_fonts "$sysroot" || die "no fonts in $sysroot after the install"
+  [[ -z $still ]] ||
+    die "chrome-headless-shell still misses: $(printf '%s' "$still" | tr '\n' ' '). Nothing was installed."
+  has_fonts "$sysroot" || die "no fonts in $sysroot after the install. Nothing was installed."
 fi
 
 # ── Put in place ─────────────────────────────────────────────────────────────────────────────
@@ -297,14 +351,12 @@ EOF
 chmod 0755 "$tmp/wrapper"
 mv -f "$tmp/wrapper" "$wrapper"
 "$wrapper" --version >/dev/null 2>&1 || die "the installed agent-browser does not run ($wrapper --version failed)"
+# The new sysroot is the one in use: the previous one can go.
+sysroot_pending=0
+rm -rf "$sysroot.old"
 # Last: the stamp that says this pin is installed.
 cp "$pin" "$prefix/browser.pin"
 
 printf 'Installed agent-browser %s with chrome-headless-shell %s in %s\n' "$ab_version" "$chs_version" "$prefix"
 printf 'Command: %s\n' "$wrapper"
-found=$(command -v agent-browser || true)
-if [[ -z $found ]]; then
-  printf 'polvo: %s is not on PATH: add it, or run %s by its path.\n' "$bin_dir" "$wrapper" >&2
-elif [[ ! $found -ef $wrapper ]]; then
-  printf 'polvo: another agent-browser comes first on PATH (%s): run %s by its path.\n' "$found" "$wrapper" >&2
-fi
+path_note
