@@ -119,6 +119,7 @@ describe("the registered harness", () => {
   it("follows the provider: its model hosts, its models, and work without asking only off the model proxy", async () => {
     const open = await hosted({ provider: "openai-compatible", baseUrl: "https://llm.example/v1", models: "local-a" }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
     const anthropic = await hosted({ provider: "anthropic" });
+    const openrouter = await hosted({ provider: "openrouter" }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
     try {
       const a = open.registry.harness(CRABAGENT_PLUGIN_ID)!;
       expect(a.modelHosts).toEqual(["llm.example"]);
@@ -128,7 +129,13 @@ describe("the registered harness", () => {
       expect(b.modelHosts).toEqual(["api.anthropic.com"]);
       expect(b).not.toHaveProperty("ownLoginAutonomy");
       expect(b.capabilities.cost).toBe("exact");
+      // A routed preset: the engine grants the proxy, so its "Work without asking" is Claude's rule.
+      const c = openrouter.registry.harness(CRABAGENT_PLUGIN_ID)!;
+      expect(c).not.toHaveProperty("ownLoginAutonomy");
+      expect(await c.withUpstreamAuth!((u) => u.baseUrl)).toBe("https://openrouter.ai/api");
+      expect("withUpstreamAuth" in a).toBe(false);
     } finally {
+      await openrouter.dispose();
       await open.dispose();
       await anthropic.dispose();
     }

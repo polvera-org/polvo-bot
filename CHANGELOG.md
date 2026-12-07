@@ -17,6 +17,10 @@
 ### Agents
 
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+- **crabagent's OpenRouter, OpenAI and OpenCode keys stay on the server.** Like Anthropic, they
+  now go through polvo's model proxy: crabagent gets a token for one run, never the key. An
+  OpenAI-compatible server, or a provider on another base URL, cannot go through the proxy and
+  is refused where crabagent's tools run in its own process.
 - **A headless browser is in the image.** `agent-browser` and its engine, Chrome for Testing's
   `chrome-headless-shell`, with their libraries and fonts, come with the image (about 335 MB more
   on disk), so agents need no download to open a page in a browser. The screenshot step agents

@@ -41,6 +41,7 @@ import {
   CRABAGENT_SETTLE_MS,
   NO_BACKEND,
   crabagentProfile,
+  crabagentRouteOf,
   hostOf,
   type CrabagentBackend,
   type CrabagentProfileOptions,
@@ -226,8 +227,8 @@ export function createCrabagentPlugin(): Plugin {
       auth: authLender(ctx),
       approvals: approvalsFromSettings(ctx.config),
       // Without a model-proxy route the run carries its key (as Codex): the agent's "Work
-      // without asking" switch is the one consent. Anthropic goes through the model proxy.
-      ...(options.provider === "anthropic" ? {} : { ownLoginAutonomy: true }),
+      // without asking" switch is the one consent. A routed provider goes through the proxy.
+      ...(crabagentRouteOf(options) ? {} : { ownLoginAutonomy: true }),
       billing: billingFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,
